@@ -38,6 +38,22 @@ items once absorbed, including the outside-PR exchange. Public contribution
 guidance stays focused on the change's value and scope. Candidate ideas remain
 proposals.
 
+The follow-up checked the 17 removed 2.x documents whose contents had diverged.
+Their current 3.0 responsibilities are covered; the room data owner now states
+the existing local-QR and complete-invitation boundary explicitly.
+
+## Catalog consumer control
+
+The accepted Native comparison fed the production AppPage, Stage and session
+consumer in an in-memory control. For 120 identical catalogs, messages,
+session updates, notifications and measured subscriber commits fell from
+120 to one. A new source and a changed title/page address each still caused
+one update; remount read the current catalog without another event. This
+measures notification work, not native catalog construction or WebView paint.
+The native performance scene is prepared with synthetic local media; no
+matching beta.67 window is currently running here, and older user windows
+were left alone.
+
 ## Recovery evidence
 
 A receiver trace on the existing isolated beta.66 topology had the alternate
