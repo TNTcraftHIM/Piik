@@ -39,13 +39,40 @@ the receiving method to the viewer, and the guide's steps for a webpage video
 describe the old choices. The App's timing while watching stays unmeasured,
 and the owner knows.
 
+## Take `2d3a4bbe` and `803b232e`: which surface a task gets
+
+The owner's answer on the rule: act on it where it has references and
+reasons, keep the context consistent, and record why. The rule, as the
+handbook's table already implies:
+
+- A tool kept in use beside the picture is a movable window: connections,
+  the room's small window, remote-control permissions.
+- A choice or adjustment made and left is a card attached to its opener.
+- What is typed, previewed and saved is the task dialog, left by Save,
+  Cancel or Close.
+
+Two places did not follow it. A person's reaction card closed itself before
+each send, against the handbook's "sending keeps it open for repeated
+interaction"; it now stays, and one press elsewhere closes it and still lands
+where it was aimed (checked: a press on the composer closes the card and
+focuses the composer). The profile editor was a form in a card that a stray
+press dismissed, dropping a half-written name; it is now the shared compact
+dialog, with the nickname first, and the site's question to a member without
+a name is the same dialog under its own title.
+
+Proposed for the handbook, yours to word: "The couch retains its movable full
+palette" describes no 3.0 surface, since a seat opens the same attached
+palette as a message or a voice row does; and the third line above could
+stand in the table with
+[Apple's popover guidance](https://developer.apple.com/design/human-interface-guidelines/popovers)
+("Always save work when automatically closing a nonmodal popover") beside
+the dialog pattern it already cites.
+
 ## Interface audit: what remains
 
 Eighty-one findings from the same atlas wait for my own check before any
-reaches you. Mine to settle first, as rules to agree with you: where a
-draggable window is used at all (the handbook says a tool kept beside the
-picture; the couch's reactions are a fixed card that closes on send, against
-it), and one form for the header and the exit of a card or dialog.
+reaches you. One rule is still mine to settle with you: one form for the
+header and the exit of a card or dialog.
 
 ## NAT
 
