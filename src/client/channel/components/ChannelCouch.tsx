@@ -1,4 +1,4 @@
-import { memberName, duplicateMemberNames } from "../member-name";
+import { memberName, duplicateMemberNames, memberSeatName } from "../member-name";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { CouchBench } from "../../components/living/CouchBench";
@@ -26,8 +26,9 @@ export interface ChannelCouchPerson extends Partial<ParticipantActivity> {
   collaboration?: boolean;
 }
 
-const SEAT_WIDTH = 96;
-const MIN_SEAT_WIDTH = 88;
+// People on the couch sit close together. A name that does not fit its seat is shortened, never the reverse.
+const SEAT_WIDTH = 70;
+const MIN_SEAT_WIDTH = 48;
 const SEAT_GUTTER = 24;
 const noSubscription = () => () => {};
 const noSnapshot = () => null;
@@ -93,7 +94,7 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
       <PawnSvg color={participantColor(person.userId)} identity={person.userId} host={person.owner}
         avatar={person.avatar} voice={voice} collaboration={person.collaboration} activity={primary?.status ?? primary?.icon}
         additionalActivity={badges.length > (person.collaboration ? 0 : 1)} />
-      <span className="lr-pawn-name">{name}</span>
+      <span className="lr-pawn-name">{memberSeatName(person.userId, person.name)}</span>
     </>;
     const pawnClass = `lr-pawn${person.userId === selfUserId ? " is-you" : ""}${session ? "" : " is-static"}`;
     const overflow = { text: name, selector: ".lr-pawn-name" };
