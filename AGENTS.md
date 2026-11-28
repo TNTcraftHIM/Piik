@@ -29,7 +29,9 @@ that departs from the canon goes to the owner before that departure is implement
   implementation, deployment and cleanup each permit what that kind of task
   needs. A skill, an example or an audit cannot widen it.
 - **Publication is the owner's.** Follow the applicable merge and release
-  authorization in [CONTRIBUTING](./CONTRIBUTING.md).
+  authorization in [CONTRIBUTING](./CONTRIBUTING.md). A contribution from
+  outside is merged only on the owner's approval of that pull request, given
+  before the merge.
 - **Shared history is not rewritten.** No force-push and no rewrite of pushed
   history without the owner's approval, and no commit to a branch another
   agent owns.
