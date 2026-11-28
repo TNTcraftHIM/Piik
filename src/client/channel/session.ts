@@ -2785,8 +2785,8 @@ export class ChannelSession {
     for (const offer of watchOffers(sources, selection.page.candidatePageURL(candidateId))) {
       try { return await this.commitWatchOffer(roomId, offer); }
       catch (error) {
-        // A start the room refused or its person cancelled has retired this selection. A source that would not load has not.
-        if (this.stages.get(roomId)?.sourceSelection !== selection || selection.controller.signal.aborted) throw error;
+        // A room refusal leaves the picker available for an explicit retry.
+        if (error instanceof ChannelCommandRejected || this.stages.get(roomId)?.sourceSelection !== selection || selection.controller.signal.aborted) throw error;
         failure = error;
       }
     }
@@ -3000,6 +3000,7 @@ export class ChannelSession {
         await this.joinWatchAndSyncClock(id, player, "direct");
         const activity = this.view.state?.watchActivities.find(activity => activity.id === id);
         if (!activity || this.pendingWatchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
+        this.watchRouting.delete(id);
         this.waitingWatchPages.delete(id);
         this.stage(player.roomId).confirmWatch(id, player);
         player.update(activity.playback);

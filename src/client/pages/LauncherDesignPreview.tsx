@@ -37,6 +37,7 @@ export function LauncherDesignPreview() {
   const [sites, setSites] = useState<SiteBookmark[]>(query.get("state") === "empty" ? [] : samples);
   const [ready, setReady] = useState(query.get("state") === "ready");
   const [dialog, setDialog] = useState<"bookmarks" | "host" | "about">();
+  const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(["https://weekend.example"]);
   const [startupSite, setStartupSite] = useState("");
   const [address, setAddress] = useState("");
@@ -52,7 +53,8 @@ export function LauncherDesignPreview() {
   }
   return <div className="lr-app lr-launcher-page">
     <AppHeader homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null} />
-    <main><LauncherWorkspace bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite} onManageBookmarks={() => setDialog("bookmarks")} ready={ready}
+    <main><LauncherWorkspace bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
+      onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }} ready={ready}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby="ld-invite-hint" /></span></label>
@@ -65,7 +67,7 @@ export function LauncherDesignPreview() {
     >{notice && <output aria-live="polite">{notice}</output>}</LauncherWorkspace></main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setReady(state === "ready"); setNotice(""); }} />)}</div></details>
     {dialog === "bookmarks" && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
-      <SiteManagement bookmarks={sites} sites={approved} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
+      <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
         onApprove={async origin => setApproved(items => [...items, origin])}
         onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
         onStartup={async (origin, enabled) => setStartupSite(enabled ? origin : "")}

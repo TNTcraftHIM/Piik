@@ -1,5 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { AppPage } from "../src/client/channel/app-link";
+import * as pagePlayback from "../src/client/channel/watch-page-media";
+import { AppPageMedia } from "../src/client/channel/watch-media";
 import { ChannelSession } from "../src/client/channel/session";
 import { watchSourceSchema } from "../src/client/channel/protocol";
 import { canWatchInBrowser, originalWatchURL, sharedWatchEmbed } from "../src/client/channel/watch-embed-source";
@@ -29,7 +31,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
   vi.stubGlobal("history", { state: null });
   const session = new ChannelSession();
   const candidateId = crypto.randomUUID();
-  const media = (name: string) => ({ id: crypto.randomUUID(), displayURL: "https://source.test/" + name + ".mp4", name, format: "file" });
+  const media = (name: string) => ({ id: crypto.randomUUID(), order: 0, displayURL: "https://source.test/" + name + ".mp4", name, format: "file" });
   const [a, b, c] = ["A", "B", "C"].map(media);
   let choices = [a];
   let delayDiscovery = false;
@@ -104,7 +106,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
   expect(dispose).toHaveBeenCalledOnce();
 });
 
-function pageSession(pageURL: string | null) {
+function pageSession(pageURL: string | null, respond?: (command: { type: string; [key: string]: unknown }) => unknown) {
   vi.stubGlobal("window", { localStorage: { getItem: () => null } });
   vi.stubGlobal("localStorage", { getItem: () => null });
   vi.stubGlobal("location", { origin: "https://source.test", hash: "" });
@@ -113,11 +115,13 @@ function pageSession(pageURL: string | null) {
   vi.stubGlobal("document", { documentElement: {}, createElement: () => { throw new Error("watch_media_unplayable"); } });
   const session = new ChannelSession();
   const candidateId = crypto.randomUUID();
-  const choice = { id: crypto.randomUUID(), displayURL: "https://source.test/film.mp4", name: "film.mp4", format: "file" };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://source.test/film.mp4", name: "film.mp4", format: "file" };
   const prepare = vi.fn(async (_id: unknown) => { throw new Error("watch_media_range_unsupported"); });
   const dispose = vi.fn();
   const request = vi.fn(async (_command: unknown, reply: (event: unknown) => void) => { reply({ type: "watch_ready", serverTime: performance.now() }); });
   const page = new AppPage(crypto.randomUUID(), "https://source.test/watch", async command => {
+    const response = respond?.(command);
+    if (response !== undefined) return response;
     if (command.type === "page_media_sources") return { choices: [choice], indexedCandidates: [], mpdCandidates: [], byteSource: null };
     if (command.type === "page_media_prepare") return prepare(command.choiceId);
     if (command.type === "page_select" || command.type === "page_read")
@@ -172,4 +176,35 @@ test("one address finds its own way: a media address starts, a webpage opens in 
     expect(await session.watchTogether("room", "https://media.test/list.m3u8")).toBe("started");
     expect(opened).toHaveBeenCalledTimes(1);
   } finally { session.close(); }
+});
+
+test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player's %s bytes", async current => {
+  const dash = crypto.randomUUID(), hls = crypto.randomUUID(), videoId = crypto.randomUUID(), sourceId = crypto.randomUUID();
+  const hlsBytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" };
+  const dashBytes = { ...hlsBytes, resourceId: crypto.randomUUID(), format: "dash" };
+  const selected = current === "dash" ? dashBytes : hlsBytes;
+  const respond = vi.fn((command: { type: string; [key: string]: unknown }) => {
+    if (command.type === "page_media_sources") return {
+      choices: [{ id: hls, name: "HLS", order: current === "hls" ? 0 : 1, displayURL: "https://source.test/video.m3u8", format: "hls" }],
+      mpdCandidates: [{ id: dash, name: "DASH", hostname: "source.test", order: current === "dash" ? 0 : 1 }],
+      indexedCandidates: [], byteSource: null,
+    };
+    if (command.type === "page_media_resource" && command.action === "inspect_mpd" && command.choiceId === dash)
+      return { sourceId, tracks: [{ id: videoId, kind: "video", label: "", mimeType: "video/mp4", codec: "avc1",
+        language: "", role: "", width: 1280, height: 720, bandwidth: null, frameRate: null }] };
+    if (command.type === "page_media_prepare_mpd" && command.sourceId === sourceId && command.videoId === videoId) return dashBytes;
+    if (command.type === "page_media_prepare" && command.choiceId === hls) return hlsBytes;
+    if (command.type === "page_patch" || command.type === "page_media_stop") return null;
+  });
+  const { session, page, candidateId, open, request } = pageSession("https://source.test/watch", respond);
+  // Supply ready playback in Node while exercising the actual page commands and room commit.
+  const playback = vi.spyOn(pagePlayback, "preparePageSuppliedWatchMedia").mockImplementation(async () =>
+    new AppPageMedia(page, candidateId, page.hold()) as unknown as pagePlayback.PageSuppliedMedia);
+  try {
+    await open();
+    await session.startPageWatch("room", candidateId);
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room");
+    expect(respond.mock.calls.map(([command]) => command).filter(command => command.type.startsWith("page_media_prepare")))
+      .toHaveLength(1);
+  } finally { playback.mockRestore(); session.close(); }
 });

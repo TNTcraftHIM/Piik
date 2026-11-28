@@ -5,6 +5,7 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
+import { SiteRow } from "./SiteRow";
 import "./site-management.css";
 
 type BookmarkDraft = { id?: string; name: string; origin: string };
@@ -28,17 +29,19 @@ export interface SiteManagementProps {
 }
 
 /** One site identity, with independent bookmark, device-consent and startup effects. */
-export function SiteManagement({ bookmarks, sites, currentOrigin, startupSite, ownedStartup, ownedSites, localSite,
-  busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onStartup, onResetWebsitePermissions, onOpen }: SiteManagementProps) {
+export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin, startupSite, ownedStartup, ownedSites, localSite,
+  busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onStartup, onResetWebsitePermissions, onOpen }: SiteManagementProps & { initialOrigin?: string }) {
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLElement>(null);
-  const focusReturn = useRef<{ origin?: string; index: number } | null>(null);
-  const [detail, setDetail] = useState<{ origin?: string; draft: BookmarkDraft }>();
+  const origins = [...new Set([...bookmarks.map(site => site.origin), ...sites, ...(localSite ? [localSite] : [])])];
+  const focusReturn = useRef<{ origin?: string; index: number } | null>(initialOrigin
+    ? { origin: initialOrigin, index: origins.indexOf(initialOrigin) } : null);
+  const [detail, setDetail] = useState<{ origin?: string; draft: BookmarkDraft } | undefined>(() =>
+    initialOrigin ? { origin: initialOrigin, draft: bookmarks.find(site => site.origin === initialOrigin) ?? { name: "", origin: initialOrigin } } : undefined);
   const [pending, setPending] = useState<"save" | "remove">();
   const [bookmarkError, setBookmarkError] = useState<CopyKey>();
   const busy = ownerBusy || pending !== undefined;
-  const origins = [...new Set([...bookmarks.map(site => site.origin), ...sites, ...(localSite ? [localSite] : [])])];
   const draftURL = detail ? siteEntryURL(detail.draft.origin) : null;
   const temporary = isQuickTunnelAddress(draftURL);
   const selected = detail?.origin;
@@ -54,7 +57,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, startupSite, o
       const previous = focusReturn.current;
       focusReturn.current = null;
       const index = previous.origin && origins.includes(previous.origin) ? origins.indexOf(previous.origin) : Math.min(previous.index, origins.length - 1);
-      panel.current?.querySelector<HTMLElement>(index >= 0 ? `[data-site-index="${index}"] button` : "[data-site-add] button")?.focus();
+      panel.current?.querySelector<HTMLElement>(index >= 0 ? `[data-site-index="${index}"] .lr-site-row-manage` : "[data-site-add] button")?.focus();
     }
   }, [Boolean(detail)]);
   function edit(origin?: string) {
@@ -119,11 +122,14 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, startupSite, o
       <header className="lr-site-list-header"><p>{t("client.sites.hint")}</p><span data-site-add><Btn id={`${id}-add`} icon="plus" size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" disabled={busy} onClick={() => edit()} /></span></header>
       {origins.length ? <ul className="lr-site-list">{origins.map((origin, index) => {
         const bookmark = bookmarks.find(site => site.origin === origin);
-        return <li key={origin} data-current={origin === currentOrigin || undefined}>
-          <div className="lr-site-identity"><strong>{bookmark?.name || origin}</strong>{bookmark?.name && <span dir="ltr">{origin}</span>}
-            <div className="lr-site-statuses">{bookmark && <span className="lr-site-status"><Glyph name="star" size={14} /><span>{t("client.sites.saved")}</span></span>}{(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="lock" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}{opensOnStart(origin) && <span className="lr-site-status"><Glyph name="play" size={14} /><span>{t("client.sites.startup")}</span></span>}{origin === currentOrigin && <span className="lr-site-status"><Glyph name="window" size={14} /><span>{t("client.sites.current")}</span></span>}</div>
-          </div>
-          <div className="lr-site-row-actions"><Btn icon="arrowRight" size="compact" title={{ text: `${t("client.bookmarks.open")} ${bookmark?.name || origin}` }} cap="client.bookmarks.open" disabled={busy} onClick={() => onOpen(origin)} /><span data-site-index={index}><Btn icon="sliders" quiet size="compact" title={{ text: `${t("client.sites.manage")} ${bookmark?.name || origin}` }} cap="client.sites.manage" disabled={busy} onClick={() => edit(origin)} /></span></div>
+        return <li key={origin} data-site-index={index} data-current={origin === currentOrigin || undefined}>
+          <SiteRow name={bookmark?.name} origin={origin} disabled={busy} onOpen={() => onOpen(origin)} onManage={() => edit(origin)}
+            statuses={<span className="lr-site-statuses">
+              {bookmark && <span className="lr-site-status"><Glyph name="star" size={14} /><span>{t("client.sites.saved")}</span></span>}
+              {(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="lock" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}
+              {opensOnStart(origin) && <span className="lr-site-status"><Glyph name="play" size={14} /><span>{t("client.sites.startup")}</span></span>}
+              {origin === currentOrigin && <span className="lr-site-status"><Glyph name="window" size={14} /><span>{t("client.sites.current")}</span></span>}
+            </span>} />
         </li>;
       })}</ul> : <p className="lr-site-empty">{t("client.sites.empty")}</p>}
     </>}

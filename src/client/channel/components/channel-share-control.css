@@ -1,5 +1,5 @@
 .c3-share-control { display: inline-flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.c3-share-unpaired { display: contents; }
+.c3-action-space { inline-size: var(--control-compact-size); block-size: var(--control-compact-size); }
 .lr-btn-split > .c3-share-control { display: grid; }
 .lr-btn-split .is-split-main { width: 100%; }
 .c3-share-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }

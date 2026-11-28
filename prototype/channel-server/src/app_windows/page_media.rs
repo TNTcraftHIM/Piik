@@ -352,9 +352,9 @@ impl Media {
                 .unwrap_or_default()
         };
         json!({
-            "choices": ordered.iter().filter(|choice| choice.direct && choice.format != Format::Dash).map(|c|json!({"id":c.id,"displayURL":c.url,"name":name(c),"format":c.format})).collect::<Vec<_>>(),
-            "mpdCandidates": ordered.iter().filter(|c| c.format == Format::Dash).map(|c|json!({"id":c.id,"name":name(c),"hostname":hostname(c)})).collect::<Vec<_>>(),
-            "indexedCandidates": ordered.iter().filter(|choice| choice.indexed).map(|c|json!({"id":c.id,"name":name(c),"hostname":hostname(c),"mimeType":c.mime_type,"totalSize":c.size})).collect::<Vec<_>>()
+            "choices": ordered.iter().filter(|choice| choice.direct && choice.format != Format::Dash).map(|c|json!({"id":c.id,"order":c.order,"displayURL":c.url,"name":name(c),"format":c.format})).collect::<Vec<_>>(),
+            "mpdCandidates": ordered.iter().filter(|c| c.format == Format::Dash).map(|c|json!({"id":c.id,"order":c.order,"name":name(c),"hostname":hostname(c)})).collect::<Vec<_>>(),
+            "indexedCandidates": ordered.iter().filter(|choice| choice.indexed).map(|c|json!({"id":c.id,"order":c.order,"name":name(c),"hostname":hostname(c),"mimeType":c.mime_type,"totalSize":c.size})).collect::<Vec<_>>()
         })
     }
 }
@@ -650,6 +650,11 @@ mod tests {
         let own = "https://media.test/film.mp4";
         media.observe_response(own.into(), (Format::File, Some(4096), "video/mp4".into(), None));
         assert_eq!(listed(&media.sources(frame, own)), [own, urls[0], urls[1], urls[2]]);
+        let mpd = "https://media.test/film.mpd";
+        media.observe_response(mpd.into(), (Format::Dash, Some(512), "application/dash+xml".into(), None));
+        let sources = media.sources(frame, mpd);
+        assert_eq!(sources["mpdCandidates"][0]["order"], 0);
+        assert_eq!(sources["choices"][0]["order"], 1);
     }
 
     #[test]

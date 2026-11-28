@@ -212,7 +212,7 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchEmbed: () => undefined,
       sourceSelectionCommitting: () => false, watchPage: () => ({ url: "https://video.test/player", candidates: [{ id: "player", pageURL: "https://video.test/player" }],
-        watchSources: { candidateId: "player", choices: direct ? [{ id: "video", name: "Owned video", displayURL: "https://video.test/video.mp4", format: "file" }] : [], indexed: [], mpd: [] } }),
+        watchSources: { candidateId: "player", choices: direct ? [{ id: "video", name: "Owned video", order: 0, displayURL: "https://video.test/video.mp4", format: "file" }] : [], indexed: [], mpd: [] } }),
     } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
     expect(html).toContain(t("en", "watch.browserSource.originalHelp"));
@@ -231,7 +231,7 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const candidate = { id: "player", pageURL: null, title: "Popup video", url: null, duration: 60 };
     const page = { url: "https://root.test/", candidates: [candidate], ...(inspected && { watchSources: {
-      candidateId: candidate.id, choices: [{ id: "file", name: "Video", displayURL: "https://media.test/film.mp4", format: "file" }], indexed: [], mpd: [],
+      candidateId: candidate.id, choices: [{ id: "file", name: "Video", order: 0, displayURL: "https://media.test/film.mp4", format: "file" }], indexed: [], mpd: [],
     } }) };
     const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchEmbed: () => undefined,
       sourceSelectionCommitting: () => false, watchPage: () => page } as unknown as ChannelController;

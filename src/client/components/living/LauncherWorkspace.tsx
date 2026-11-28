@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { BrandLockup, BrandMark } from "./BrandMark";
 import { Btn } from "./primitives";
 import { WelcomeLine } from "./WelcomeLine";
+import { SiteRow } from "./SiteRow";
 import type { SiteBookmark } from "../../lib/site-address";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
@@ -14,7 +15,7 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
   bookmarksError?: boolean;
   onRetryBookmarks(): void;
   onOpenBookmark(site: SiteBookmark): void;
-  onManageBookmarks(): void;
+  onManageBookmarks(origin?: string): void;
   ready: boolean;
   starting?: boolean;
   invitationForm: ReactNode;
@@ -23,9 +24,7 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
   children?: ReactNode;
 }) {
   const { t } = useCopy();
-  const showSaved = Boolean(bookmarks?.length || bookmarksError);
-  const manage = window.piikNativeWindow !== "integrated" && <Btn icon="star" quiet size="compact" title="client.launcher.manageSites" cap="client.launcher.manageSites" onClick={onManageBookmarks} />;
-  return <div className="lr-launcher-shell" data-app-shell data-saved={showSaved || undefined}>
+  return <div className="lr-launcher-shell" data-app-shell>
     <div className="lr-launcher-identity">
       <BrandLockup size={44} motion="once" className="lr-launcher-brand" suffix={<small>App</small>} />
     </div>
@@ -49,23 +48,22 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
       {footer && <footer className="lr-launcher-footer">{footer}</footer>}
     </div>
     <aside className="lr-launcher-sidebar">
-      {showSaved && <><div className="lr-launcher-saved-heading"><h2>{t("client.bookmarks.title")}</h2>
-        {manage}
+      <div className="lr-launcher-saved-heading"><h2>{t("client.bookmarks.title")}</h2>
+        {window.piikNativeWindow !== "integrated" && <Btn icon="star" quiet size="compact" title="client.launcher.manageSites"
+          cap="client.launcher.manageSites" onClick={() => onManageBookmarks()} />}
       </div>
       <nav className="lr-launcher-sites" aria-label={t("client.bookmarks.title")}>
-        {bookmarksError && <div className="lr-launcher-empty"><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" quiet cap="common.retry" title="common.retry" onClick={onRetryBookmarks} /></div>}
-        {bookmarks?.map(site => <button key={site.id} className="lr-launcher-site" onClick={() => onOpenBookmark(site)}>
-            <span className="lr-launcher-site-symbol"><Glyph name="globe" size={22} /></span>
-            <span><strong>{site.name || new URL(site.origin).hostname}</strong><small dir="ltr">{new URL(site.origin).host}</small></span>
-            <Glyph name="arrowRight" size={16} />
-          </button>)}
-      </nav></>}
+        {bookmarksError ? <div className="lr-launcher-empty"><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" quiet size="compact" cap="common.retry" title="common.retry" onClick={onRetryBookmarks} /></div>
+          : bookmarks?.length === 0 ? <p className="lr-launcher-empty">{t("client.sites.empty")}</p>
+          : !bookmarks ? <p className="lr-launcher-empty" role="status">{t("common.loading")}</p> : null}
+        {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
+          onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
+      </nav>
       <div className="lr-launcher-local">
         <span className="lr-launcher-local-icon"><Glyph name="display" size={20} /></span>
         <div><strong>{t("client.launcher.thisDevice")}</strong>
           <small role={starting ? "status" : undefined}>{t(starting ? "client.launch.starting" : ready ? "client.launcher.running" : "client.launcher.ready")}</small></div>
         {ready && <span className="lr-launcher-live-dot" aria-hidden="true" />}
-        {!showSaved && manage}
       </div>
     </aside>
   </div>;

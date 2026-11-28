@@ -102,8 +102,9 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
 export type WatchReplacement = { activityId: string; onOtherSources(): void };
 
 /** The picker closes before a start runs and this control can unmount with it, so a mounted owner supplies startAction. */
-export function ChannelShareControl({ channel, roomId, publicationId, watchActivityId, compact = false, variant, publicationActions, compactCaption, disabled, openRequested, onPickerRequestHandled, onWatch, startAction, onStopScreen }: {
+export function ChannelShareControl({ channel, roomId, publicationId, watchActivityId, compact = false, variant, stopAction, publicationActions, compactCaption, disabled, openRequested, onPickerRequestHandled, onWatch, startAction, onStopScreen }: {
   channel: ChannelController; roomId: string; publicationId?: string; watchActivityId?: string; compact?: boolean; variant?: "split"; publicationActions?: ReactNode; compactCaption?: boolean; disabled: boolean;
+  stopAction?: { run(): void; busy: boolean; disabled: boolean };
   openRequested?: boolean; onPickerRequestHandled?(): void; onWatch(replacement?: WatchReplacement): void;
   onStopScreen(roomId: string, publicationId: string): Promise<void>;
   startAction: ReturnType<typeof useSettingsAction>;
@@ -113,6 +114,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const splitTrigger = useRef<HTMLSpanElement>(null);
   const settingsTrigger = useRef<HTMLSpanElement>(null);
   const settingsPanel = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -187,7 +189,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
   // The inner grid scrolls independently, so its clipped outer scrollHeight cannot size placement.
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
   useAnchoredPopover(trigger, panel, { maxHeight: 560, preferredHeight: 560, minVisibleHeight: 360, returnFocus: sourceButton });
-  useAnchoredPopover(settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
+  useAnchoredPopover(variant === "split" ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
   const refresh = useCallback(() => {
@@ -281,23 +283,24 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
   }, [actionsHost, compactCaption, captureRequest, cancellable, settingsOpen, open]);
   if ((publicationId && !sharing) || (watchActivityId && !watching)) return null;
   const hasSettings = !watching || !!sharing || pageWatch;
-  const split = variant === "split" && hasSettings && !captureRequest && !cancellable;
+  const split = variant === "split";
   const actionTone = sharing || watching ? undefined : "primary";
   const tonal = split && !actionTone ? " is-tonal" : "";
   const cancelId = `${id}-cancel`;
-  const sourceControl = <span ref={trigger} className="c3-share-control">
-    {captureRequest ? <span className="c3-app-confirmation">
-        <Btn icon="window" title="native.confirmInApp" cap="native.confirmInApp" size="compact" tone="primary"
-          onClick={() => activateNativePicker(captureRequest.activationURL)} />
-      </span> : <Btn icon={sharing || watching ? "switchSource" : "cast"} title={{ text: sourceTitle }} cap={compact ? undefined : { text: label }}
+  const cancelLabel = preparation ? "host.capture.cancelPreparation" : "common.cancel";
+  const sourcePickerButton = <Btn icon={sharing || watching ? "switchSource" : "cast"} title={{ text: sourceTitle }} cap={compact ? undefined : { text: label }}
       className={split ? "is-split-main" + tonal : undefined} size="compact" tone={actionTone} quiet={!split && compact}
       hint={sharing || watching ? "hint-switch-source" : "hint-share-start"}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={watching ? undefined : open}
       hasPopup="dialog" controls={watching ? undefined : id} popoverTarget={watching ? undefined : id}
-      onClick={watching ? openWatchSource : undefined} />}
-    {cancellable && <Btn id={cancelId} icon="x" title={preparation ? "host.capture.cancelPreparation" : "common.cancel"}
-      cap={preparation ? "host.capture.cancelPreparation" : "common.cancel"} size="compact" quiet
-      onClick={() => {
+      onClick={watching ? openWatchSource : undefined} />;
+  const cancelButton = <Btn id={cancelId} icon="x" title={cancelLabel}
+      cap={compact || (split && captureRequest) ? undefined : cancelLabel} size="compact" quiet={!split}
+      className={split ? (captureRequest ? "is-split-more" : "is-split-main") : undefined}
+      hint="hint-close" hintText={preparation === "picker" ? "host.capture.chooseInSystem" : preparation ? "host.capture.preparingPicture" : undefined}
+      onClick={event => {
+        // The primary button can become the source picker during this click.
+        event?.preventDefault();
         const ownerDocument = trigger.current?.ownerDocument;
         const cancelButton = ownerDocument?.getElementById(cancelId);
         void channel.cancelScreenSelection(roomId).catch(() => {}).finally(() => {
@@ -306,7 +309,24 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
             if (activeElement === body || activeElement === cancelButton) sourceButton()?.focus({ preventScroll: true });
           });
         });
-      }} />}
+      }} />;
+  let primaryButton = sourcePickerButton;
+  if (captureRequest) {
+    primaryButton = <Btn icon="window" title="native.confirmInApp" cap={compact ? undefined : "native.confirmInApp"}
+      className={split ? "is-split-main" : undefined} size="compact" tone="primary" textTooltip
+      onClick={() => activateNativePicker(captureRequest.activationURL)} />;
+  } else if (split && cancellable) {
+    primaryButton = cancelButton;
+  } else if (stopAction) {
+    primaryButton = <Btn icon="stop" size="compact" tone="danger" title="host.stop" textTooltip
+      cap={compact ? undefined : "host.stop"} className={hasSettings ? "is-split-main" : undefined}
+      disabled={stopAction.disabled} busy={stopAction.busy} onClick={event => {
+        event?.preventDefault();
+        stopAction.run();
+      }} />;
+  }
+  const sourceControl = <span ref={trigger} className="c3-share-control">
+    {primaryButton}{!split && cancellable && cancelButton}
   </span>;
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
   const settingsUnavailable = !!(disabled || busy || qualityPending);
@@ -317,13 +337,13 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
   </span>;
   return <>{actionsHost && createPortal(<>{sourceControl}{publicationActions}</>, actionsHost)}
     <span className="c3-share-feedback" data-publication-actions={hasPublicationActions || undefined}><span className="c3-share-actions" role="group" aria-label={t("screen.screenSharing")}>
-    {variant === "split" ? <span className={split ? "lr-btn-split" : "c3-share-unpaired"}>{sourceControl}{settingsControl}</span>
+    {split ? <span ref={splitTrigger} className="lr-btn-split">{sourceControl}{captureRequest ? cancelButton : settingsControl || <span aria-hidden="true" className="c3-action-space" />}</span>
       : <>{hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}{settingsControl}</>}
     {externalInput && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
       label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
       quiet hasPopup="dialog" onClick={() => setExternalOpen(true)} />}
     </span>
-    {preparation ? <span className="c3-share-wait" role="status" aria-live="polite">
+    {preparation ? <span className={split ? "visually-hidden" : "c3-share-wait"} role="status" aria-live="polite">
       <span>{t(preparation === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture")} {t("host.capture.cancelPreparationHint")}</span>
     </span> : startAction.error && <span className="c3-share-wait c3-share-failure">
       <ChannelSettingsError error={startAction.error} />

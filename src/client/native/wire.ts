@@ -29,10 +29,10 @@ export const nativePageStateSchema = z.object({
 const nativePageURLSchema = z.string().url().max(4096).refine(value => /^https?:\/\//.test(value));
 export const nativePageCandidateSchema = z.object({ id: z.uuid(), pageURL: nativePageURLSchema.nullable(), title: z.string().max(512).refine(value => [...value].length <= 256), url: nativePageURLSchema.nullable(), duration: z.number().finite().nonnegative().nullable() });
 export type NativePageCandidate = z.infer<typeof nativePageCandidateSchema>;
-export const nativePageMediaChoiceSchema = z.object({ id: z.uuid(), displayURL: nativePageURLSchema, name: z.string().max(512).refine(value => [...value].length <= 256), format: watchFormatSchema });
+export const nativePageMediaChoiceSchema = z.object({ id: z.uuid(), order: z.uint32(), displayURL: nativePageURLSchema, name: z.string().max(512).refine(value => [...value].length <= 256), format: watchFormatSchema });
 export type NativePageMediaChoice = z.infer<typeof nativePageMediaChoiceSchema>;
 export const nativePageMpdCandidateSchema = z.object({
-  id: z.uuid(), name: z.string().max(512).refine(value => [...value].length <= 256),
+  id: z.uuid(), order: z.uint32(), name: z.string().max(512).refine(value => [...value].length <= 256),
   hostname: z.string().min(1).max(253).regex(/^[A-Za-z0-9.:[\]-]+$/),
 });
 export type NativePageMpdCandidate = z.infer<typeof nativePageMpdCandidateSchema>;
@@ -57,7 +57,7 @@ export type NativePageMpdSelection = z.infer<typeof nativePageMpdSelectionSchema
 export const NATIVE_PAGE_READ_BYTES = 64 * 1024;
 export const NATIVE_PAGE_METADATA_PREFIX_BYTES = 1024 * 1024;
 export const nativePageIndexedCandidateSchema = z.object({
-  id: z.uuid(), name: z.string().max(512).refine(value => [...value].length <= 256), hostname: z.string().min(1).max(253).regex(/^[A-Za-z0-9.:[\]-]+$/),
+  id: z.uuid(), order: z.uint32(), name: z.string().max(512).refine(value => [...value].length <= 256), hostname: z.string().min(1).max(253).regex(/^[A-Za-z0-9.:[\]-]+$/),
   mimeType: z.string().max(256), totalSize: z.number().int().positive().safe(),
 });
 export type NativePageIndexedCandidate = z.infer<typeof nativePageIndexedCandidateSchema>;

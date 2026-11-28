@@ -24,15 +24,24 @@ export type WatchOffer =
   | { kind: "website" };
 
 /**
- * What a start tries, first to last. The App lists the player's own address first and playlists in
- * the order the page asked for them, so the first complete source is the one the page is playing.
+ * Use Native's player URL first when it is readable. For a blob player the remaining frame resources
+ * carry observation order only. Try each resource's playback methods together.
  */
 export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexed" | "mpd">, pageURL: string | null): WatchOffer[] {
-  const offers: WatchOffer[] = sources.choices.flatMap(choice => [
-    { kind: "forward" as const, id: choice.id }, { kind: "direct" as const, id: choice.id }]);
-  for (const choice of sources.mpd) offers.push({ kind: "mpd", choiceId: choice.candidate.id });
+  const ranked: { order: number; offer: WatchOffer }[] = [];
+  for (const choice of sources.choices) {
+    ranked.push({ order: choice.order, offer: { kind: "forward", id: choice.id } },
+      { order: choice.order, offer: { kind: "direct", id: choice.id } });
+  }
+  for (const { candidate } of sources.mpd) {
+    ranked.push({ order: candidate.order, offer: { kind: "mpd", choiceId: candidate.id } });
+  }
   const tracks = defaultIndexedTracks(sources.indexed);
-  if (tracks) offers.push({ kind: "indexed", ...tracks });
+  if (tracks) {
+    const video = sources.indexed.find(choice => choice.candidate.id === tracks.videoId)!;
+    ranked.push({ order: video.candidate.order, offer: { kind: "indexed", ...tracks } });
+  }
+  const offers = ranked.sort((a, b) => a.order - b.order).map(value => value.offer);
   if (pageURL) offers.push({ kind: "website" });
   return offers;
 }

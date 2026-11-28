@@ -22,7 +22,7 @@ function fixture(kind: "av1" | "aac", change?: (parser: ISOFile) => void): Uint8
   return new Uint8Array(stream.buffer);
 }
 function selected(bytes: Uint8Array) {
-  const candidate = { id: crypto.randomUUID(), name: "Owned track", hostname: "media.test", mimeType: "video/mp4", totalSize: bytes.length };
+  const candidate = { id: crypto.randomUUID(), order: 0, name: "Owned track", hostname: "media.test", mimeType: "video/mp4", totalSize: bytes.length };
   const read = vi.fn<IndexedMetadataRead>(async (_id, offset, length) => ({
     mimeType: candidate.mimeType, totalSize: bytes.length, bytes: bytes.slice(offset, offset + length),
   }));
@@ -146,7 +146,7 @@ test.each([false, true])("indexed module load failure stays local and respects c
   try {
     const { inspectIndexedTrack: inspect } = await import("../src/client/channel/watch-indexed-source");
     const lifetime = new AbortController(), read = vi.fn<IndexedMetadataRead>();
-    const operation = inspect({ id: crypto.randomUUID(), name: "Owned track", hostname: "media.test", mimeType: "video/mp4", totalSize: 128 }, read, lifetime.signal);
+    const operation = inspect({ id: crypto.randomUUID(), order: 0, name: "Owned track", hostname: "media.test", mimeType: "video/mp4", totalSize: 128 }, read, lifetime.signal);
     const failure = expect(operation).rejects.toMatchObject(cancelled ? { name: "AbortError" } : { message: "watch_indexed_unsupported" });
     await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
     if (cancelled) lifetime.abort();

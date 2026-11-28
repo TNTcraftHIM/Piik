@@ -5552,7 +5552,7 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
   const app = await startFixtureApp(session);
   const pageId = crypto.randomUUID(), candidateId = crypto.randomUUID(), captureId = crypto.randomUUID();
   const resource = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
-  const choice = { id: crypto.randomUUID(), displayURL: "https://fixture.test/new.mp4", name: "New", format: "file" as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/new.mp4", name: "New", format: "file" as const };
   const dispose = vi.fn();
   const page = new appLink.AppPage(pageId, "https://fixture.test/page", async command => {
     if (command.type === "page_media_sources") return { choices: [choice], indexedCandidates: [], mpdCandidates: [], byteSource: null };
@@ -14298,7 +14298,7 @@ async function websiteSourceSelection(discover: () => Promise<unknown>) {
 }
 
 function mpdSelectionFixture() {
-  const candidate = { id: crypto.randomUUID(), name: 'Whole film', hostname: 'media.test' };
+  const candidate = { id: crypto.randomUUID(), order: 0, name: 'Whole film', hostname: 'media.test' };
   const track = (kind: 'video' | 'audio') => ({ id: crypto.randomUUID(), kind, label: kind, mimeType: `${kind}/mp4`,
     codec: kind === 'video' ? 'avc1.4d401e' : 'mp4a.40.2', language: kind === 'audio' ? 'en' : '', role: 'main',
     width: kind === 'video' ? 640 : null, height: kind === 'video' ? 360 : null, bandwidth: null, frameRate: null });
@@ -14533,7 +14533,7 @@ test('an actual page closure during rejected selection still retires its source 
 
 function indexedInspection(kind: "video" | "audio"): indexedSource.IndexedTrackInspection {
   const id = crypto.randomUUID(), codec = kind === "video" ? "avc1.640028" : "mp4a.40.2";
-  return { candidate: { id, name: kind, hostname: "media.test", mimeType: `${kind}/mp4`, totalSize: 100 },
+  return { candidate: { id, order: 0, name: kind, hostname: "media.test", mimeType: `${kind}/mp4`, totalSize: 100 },
     metadata: { kind, codec, duration: kind === "video" ? 60 : 61, firstPTS: 0, timescale: 1000, language: "und",
       ...(kind === "video" ? { width: 1920, height: 1080 } : { channels: 2, sampleRate: 48000 }) },
     recipe: { choiceId: id, totalSize: 100, codec, timescale: 1000, mediaOffset: 40, initBase64: "aW5pdA==", segments: [[60, 1000]] } };
@@ -14560,7 +14560,7 @@ test.each(['portable', 'forward'] as const)('a live %s selection keeps the prepa
     return { position: epoch + this.video.currentTime, paused: this.video.paused, rate: 1, duration: null, readyState: 4, ended: false,
       buffered: [[epoch, epoch + 12]], live: { active: true, seekable: [[epoch, epoch + 12]], syncPosition: epoch + 6 } };
   });
-  const choice = { id: crypto.randomUUID(), displayURL: 'https://fixture.test/live.m3u8', name: 'Live', format: 'hls' as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: 'https://fixture.test/live.m3u8', name: 'Live', format: 'hls' as const };
   const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'hls' as const };
@@ -14586,7 +14586,7 @@ test.each(['portable', 'forward'] as const)('a live %s selection keeps the prepa
 
 test('cancelling single-resource forwarding retains the incumbent and retires a late provider preparation', async () => {
   localProviderVideo();
-  const choice = { id: crypto.randomUUID(), displayURL: 'https://fixture.test/live.m3u8', name: 'Live', format: 'hls' as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: 'https://fixture.test/live.m3u8', name: 'Live', format: 'hls' as const };
   const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const incumbent = new WatchPlayer('first', true, new HTMLVideoMedia('https://fixture.test/old.mp4', 'file'), () => {});
   installWatchPlayer(session, 'old', incumbent);
@@ -14920,7 +14920,7 @@ test('local provider preparation failure releases only its reader and candidate,
 
 test.each(["preparation", "withdrawal"] as const)("a retired forwarding %s cannot stop the replacement page reader", async phase => {
   localProviderVideo();
-  const choice = { id: crypto.randomUUID(), displayURL: "https://fixture.test/next.mp4", name: "Next", format: "file" as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/next.mp4", name: "Next", format: "file" as const };
   let active: WatchByteSource | null = null;
   const replacementGrant = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
   const { session, socket, page, candidateId, commit, request } = await websiteSourceSelection(async () =>
@@ -15668,10 +15668,10 @@ test.each([false, true])('webpage discovery requires an explicit source choice (
   vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
   vi.spyOn(HTMLVideoMedia.prototype, 'ready').mockResolvedValue();
   const choices = [
-    { id: crypto.randomUUID(), displayURL: 'https://media.test/master.m3u8?grant=fixture', name: 'Master', format: 'hls' as const },
-    { id: crypto.randomUUID(), displayURL: 'https://media.test/other.m3u8', name: 'Other', format: 'hls' as const },
+    { id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/master.m3u8?grant=fixture', name: 'Master', format: 'hls' as const },
+    { id: crypto.randomUUID(), order: 1, displayURL: 'https://media.test/other.m3u8', name: 'Other', format: 'hls' as const },
   ];
-  const indexed = { id: crypto.randomUUID(), name: 'Observed track', hostname: 'media.test', mimeType: 'video/mp4', totalSize: 1000000 };
+  const indexed = { id: crypto.randomUUID(), order: 2, name: 'Observed track', hostname: 'media.test', mimeType: 'video/mp4', totalSize: 1000000 };
   const { session, page, candidateId, commit, request, socket } = await websiteSourceSelection(async () => ({ choices, indexedCandidates: [indexed], byteSource: null }));
   try {
     if (portable) page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [
@@ -15705,7 +15705,7 @@ test('failed webpage discovery keeps its selected page for an explicit original-
 });
 
 test.each(['direct', 'choice'] as const)('portable %s preparation failure retains its Page and existing watch for explicit original-page mode', async path => {
-  const choice = { id: crypto.randomUUID(), displayURL: 'https://media.test/denied.mp4', name: 'Denied', format: 'file' as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/denied.mp4', name: 'Denied', format: 'file' as const };
   const { session, page, candidateId, commit, dispose, socket } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const originalVideo = new WatchTestVideo(), candidateVideo = new WatchTestVideo();
   let nextVideo = originalVideo;
@@ -15735,7 +15735,7 @@ test.each(['direct', 'choice'] as const)('portable %s preparation failure retain
 });
 
 test('explicit file forwarding publishes the selected direct URL and retains the App reader', async () => {
-  const choice = { id: crypto.randomUUID(), displayURL: 'https://media.test/no-cors.mp4?signature=fixture', name: 'Original video', format: 'file' as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/no-cors.mp4?signature=fixture', name: 'Original video', format: 'file' as const };
   const discover = vi.fn(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const { session, page, candidateId, commit, dispose, socket } = await websiteSourceSelection(discover);
   commit.mockRestore();
@@ -15776,7 +15776,7 @@ test('explicit file forwarding publishes the selected direct URL and retains the
 
 test.each(['file', 'hls'] as const)('portable %s choice prepares main playback before transferring source ownership', async format => {
   if (format === 'hls') vi.stubGlobal('fetch', vi.fn(async () => new Response('#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts\n#EXT-X-ENDLIST\n')));
-  const choice = { id: crypto.randomUUID(), displayURL: `https://media.test/source.${format === 'hls' ? 'm3u8' : 'mp4'}`, name: 'Film', format };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: `https://media.test/source.${format === 'hls' ? 'm3u8' : 'mp4'}`, name: 'Film', format };
   const { session, page, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const video = new WatchTestVideo();
   vi.stubGlobal('document', { createElement: () => video });
@@ -15794,7 +15794,7 @@ test.each(['file', 'hls'] as const)('portable %s choice prepares main playback b
 });
 
 test('webpage source discovery waits for loaded media and cancellation releases that wait', async () => {
-  const choices = [{ id: crypto.randomUUID(), displayURL: 'https://media.test/delayed.m3u8', name: 'Film', format: 'hls' as const }];
+  const choices = [{ id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/delayed.m3u8', name: 'Film', format: 'hls' as const }];
   const discover = vi.fn(async () => ({ choices, indexedCandidates: [], byteSource: null }));
   const { session, page, candidateId, commit, dispose } = await websiteSourceSelection(discover);
   let readyState = 0;
@@ -15851,7 +15851,7 @@ test.each([false, true])('cancelled source discovery cannot restore the candidat
     await vi.waitFor(() => expect(answer).toBeDefined());
     expect(session.watchPage('first')?.watchSources).toBeDefined();
     await session.cancelScreenSelection('first');
-    answer({ choices: [{ id: crypto.randomUUID(), displayURL: 'https://media.test/late.m3u8', name: 'Late', format: 'hls' }], indexedCandidates: [], byteSource: null });
+    answer({ choices: [{ id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/late.m3u8', name: 'Late', format: 'hls' }], indexedCandidates: [], byteSource: null });
     await cancelled;
     expect(session.watchPage('first')).toBeUndefined();
     expect(commit).not.toHaveBeenCalled();
@@ -15861,7 +15861,7 @@ test.each([false, true])('cancelled source discovery cannot restore the candidat
 });
 
 test.each(['cancel', 'page-close'] as const)('failed direct-source discovery retires its event listener on %s', async retirement => {
-  const choice = { id: crypto.randomUUID(), displayURL: 'https://media.test/no-cors.mp4', name: 'Original', format: 'file' as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/no-cors.mp4', name: 'Original', format: 'file' as const };
   const discover = vi.fn(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const { session, page, candidateId, commit, dispose } = await websiteSourceSelection(discover);
   vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
@@ -17920,7 +17920,7 @@ test.each(['direct', 'fallback'] as const)('late original-page confirmation afte
 
 test.each(["forward", "original"] as const)("caption Host replaces %s through explicit opposite mode", async prior => {
   localProviderVideo();
-  const choice = { id: crypto.randomUUID(), displayURL: "https://fixture.test/new.mp4", name: "New", format: "file" as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/new.mp4", name: "New", format: "file" as const };
   const { session, socket, page, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const bytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
   commit.mockRestore();
@@ -18437,7 +18437,7 @@ test('original-page navigation keeps the page and publishes its popup candidate 
 
 test.each(['portable', 'forward'] as const)('a webpage without its own navigable URL keeps an explicit %s media source', async mode => {
   localProviderVideo();
-  const choice = { id: crypto.randomUUID(), displayURL: 'https://media.test/episode.mp4', name: 'Episode', format: 'file' as const };
+  const choice = { id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/episode.mp4', name: 'Episode', format: 'file' as const };
   const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
   vi.spyOn(page, 'prepareMedia').mockResolvedValue(source);
@@ -18675,5 +18675,52 @@ test.each(["pause", "unwatch"])("%s failure belongs to the picture control", asy
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code: "publication_unavailable" } });
     await rejected;
     expect(session.getSnapshot().error).toBe("directory_storage_failed");
+  } finally { session.close(); }
+});
+test("an automatic page offer stops at the room's refusal and keeps the page available for the sharer", async () => {
+  localProviderVideo();
+  const choice = { id: crypto.randomUUID(), displayURL: "https://fixture.test/media.mp4", name: "Film", format: "file" as const };
+  const { session, page, socket, candidateId, commit } = await websiteSourceSelection(async () => ({
+    choices: [choice], indexedCandidates: [], byteSource: null,
+  }));
+  commit.mockRestore();
+  vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" });
+  const starts = () => socket.sent.filter(command => command.type === "start_watch");
+  try {
+    const outcome = session.startPageWatch("first", candidateId, false).catch(error => error);
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    socket.receive({ type: "reply", roomId: "first", requestId: starts()[0].requestId,
+      result: { type: "error", code: "room_unavailable" } });
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first") && starts().length === 1).toBe(false));
+    expect(starts()).toHaveLength(1);
+    expect(await outcome).toMatchObject({message: "room_unavailable"});
+    expect(session.watchPage("first")?.pageId).toBe(page.id);
+  } finally { session.close(); }
+});
+test("a viewer explicitly switching automatic playback to the original App page retains that choice on media failure", async () => {
+  const { session, socket, page, candidateId } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
+  const site = new WatchTestVideo(); site.readyState = 4;
+  vi.stubGlobal("document", { documentElement: {}, createElement: () => site });
+  vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+  const bytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
+  const activity = { id: "app-choice", roomId: "first", viewerSessionIds: [], sessionId: bytes.sessionId, userId: "other",
+    source: { kind: "website" as const, url: page.url, mediaUrl: "https://fixture.test/film.mp4" }, byteSource: bytes,
+    playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  const joins = () => socket.sent.filter(command => command.type === "join_watch");
+  const confirm = () => socket.receive({ type: "reply", roomId: "first", requestId: joins().at(-1)!.requestId, result: { type: "watch_ready", serverTime: 1000 } });
+  try {
+    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    const initial = session.joinWatch(activity.id);
+    confirm(); await initial;
+    await session.prepareWatchPage("first", page.url, activity.id);
+    const selected = session.selectWatchPage("first", candidateId, activity.id);
+    await vi.waitFor(() => expect(joins()).toHaveLength(2));
+    confirm(); await selected;
+    const player = session.getSnapshot().watchPlayers.get(activity.id)!;
+    expect(player.media.page).toBe(page);
+    page.receive({ type: "page_sample", pageId: page.id, candidateId, event: "error" });
+    await vi.waitFor(() => expect(player.error).toBe("watch_media_failed"));
+    expect(joins().map(command => command.mode)).toEqual(["direct", "direct"]);
+    expect(session.getSnapshot().watchPlayers.get(activity.id)).toBe(player);
   } finally { session.close(); }
 });
