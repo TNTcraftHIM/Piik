@@ -463,8 +463,6 @@ pub async fn serve(
     let owner = lock_directory(&config.data_root)?;
     let sites = sites::Sites::open(&config.data_root)?;
     let startup_intent = sites.startup()?;
-    let publication = sites.publication()?;
-    let console_language = sites.console_language()?;
     let mut entry = format!("http://{address}/client");
     if !matches!(startup_intent, sites::StartupIntent::None) {
         entry.push_str("?start=1");
@@ -505,8 +503,8 @@ pub async fn serve(
         update,
     });
     // A site that has never started has no record, and so nothing to start with the App.
-    if let (sites::StartupIntent::Owned, Some(publication)) = (&startup_intent, publication) {
-        hosted::begin(&app, publication.request(console_language))
+    if matches!(startup_intent, sites::StartupIntent::Owned) {
+        hosted::begin_published(&app)
             .await
             .map_err(|(_, detail)| anyhow::anyhow!("{}", detail.0))?;
     }
@@ -545,6 +543,7 @@ pub async fn serve(
             post(diagnostics::export),
         )
         .route("/api/client-launcher/launch", post(hosted::launch))
+        .route("/api/client-launcher/reopen", post(hosted::reopen))
         .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
         .route("/api/client-launcher/site", post(approve))
         .route("/api/client-launcher/startup-site", post(startup))
@@ -4351,7 +4350,8 @@ mod lifecycle_tests {
         let router = Router::new()
             .route("/api/client-launcher", get(launcher))
             .route("/api/client-launcher/launch", post(hosted::launch))
-        .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
+            .route("/api/client-launcher/reopen", post(hosted::reopen))
+            .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
             .route("/api/client-launcher/site", post(approve))
             .route("/api/client-launcher/startup-site", post(startup))
             .route("/health", get(health))
@@ -4395,6 +4395,8 @@ mod lifecycle_tests {
                 .status()
         };
         let checks = std::panic::AssertUnwindSafe(async {
+            // Nothing has started here, so there is no record to start from.
+            assert_eq!(post("reopen", json!({})).await.status(), StatusCode::SERVICE_UNAVAILABLE);
             let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = first.local_addr().unwrap().port();
             drop(first);
@@ -4482,6 +4484,27 @@ mod lifecycle_tests {
             let current = state().await;
             assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
             assert!(current["startupMode"].is_null() && current.get("publicOrigin").is_none());
+            // A start that fails leaves what the next start reads as it was: here another port
+            // and a local address this device does not have.
+            let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let other_port = other.local_addr().unwrap().port();
+            drop(other);
+            let failed = post(
+                "launch",
+                json!({"mode":"local", "lanAddress":"203.0.113.9", "port":other_port, "language":"zh"}),
+            )
+            .await;
+            assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let current = state().await;
+            assert_eq!(current["sitePort"], port);
+            assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
+            assert!(app.registry.lock().await.sites.console_language().unwrap().is_none());
+            // The App starts the site again from its own record: the page that asks names nothing.
+            assert_eq!(post("reopen", json!({})).await.status(), StatusCode::OK);
+            let current = state().await;
+            assert_eq!(current["localSite"], local);
+            assert_eq!(current["publicOrigin"], invitation);
+            app.launch.lock().await.take().unwrap().close().await;
             assert_eq!(access_status(remote).await, StatusCode::OK);
             assert_eq!(
                 post("site", json!({"site":remote,"allowed":false}))

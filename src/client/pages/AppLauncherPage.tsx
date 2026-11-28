@@ -141,11 +141,7 @@ export function AppLauncherPage() {
       .then((state) => {
         if (read.signal.aborted) return;
         if (!restoredSettings) {
-          const published = state.publication, kept = published?.lanAddress;
-          setLanAddress(kept && state.lan?.addresses.some(entry => entry.address === kept) ? kept : state.lan?.selected);
-          if (published) setMode(published.mode === "external" ? "link" : published.mode);
-          // A kept address is offered again even after a start in another mode.
-          setPublicEntry({ existing: published?.mode === "external", origin: published?.publicOrigin ?? "" });
+          openForm(state);
           restoredSettings = true;
         }
         setServerState(state);
@@ -246,7 +242,49 @@ export function AppLauncherPage() {
     } catch { setError({ kind: "launch" }); setLaunching(false); }
   }
 
-  // The form submits its draft; the launcher's one press starts the site as it was last published.
+  /** The form as the App's record of the last start has it. A draft lives only while the form is open. */
+  function openForm(state: z.infer<typeof launcherStateSchema>): void {
+    const published = state.publication, kept = published?.lanAddress;
+    setLanAddress(kept && state.lan?.addresses.some(entry => entry.address === kept) ? kept : state.lan?.selected);
+    setMode(!published || published.mode === "external" ? "link" : published.mode);
+    // A kept address is offered again even after a start in another mode.
+    setPublicEntry({ existing: published?.mode === "external", origin: published?.publicOrigin ?? "" });
+    setPublicEntryError(false);
+    setPortDraft(undefined);
+  }
+
+  /** Asks the App for a start and enters the site. The App owns the start; this waits for its answer. */
+  async function startSite(path: "launch" | "reopen", request?: object): Promise<boolean> {
+    const finish = beginStateChange();
+    setLaunching(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/client-launcher/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request ?? {}),
+      });
+      if (response.status === 409) {
+        setLoading(true);
+        setReload(value => value + 1);
+        return true;
+      }
+      if (!response.ok) {
+        const failure = launcherErrorSchema.safeParse(await response.json().catch(() => null));
+        setError({ kind: "launch", ...(failure.success ? failure.data : {}) });
+        setLaunching(false);
+        return false;
+      }
+      await enterOwnedSite(windowNavigation);
+      return true;
+    } catch {
+      setError({ kind: "launch" });
+      setLaunching(false);
+      return false;
+    } finally { finish(); }
+  }
+
+  // The form submits its draft.
   async function launch(event?: FormEvent<HTMLFormElement>): Promise<void> {
     event?.preventDefault();
     if (starting ||
@@ -254,37 +292,21 @@ export function AppLauncherPage() {
     const external = mode === "link" && publicEntry.existing;
     const publicOrigin = external ? publicSiteOrigin(publicEntry.origin) : null;
     if (external && !publicOrigin) { setPublicEntryError(true); return; }
-    const finish = beginStateChange();
-    setLaunching(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/client-launcher/launch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: external ? "external" : mode,
-          ...(external ? { publicOrigin } : {}),
-          port: sitePort,
-          language: chineseOrEnglish(lang),
-          ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
-        }),
-      });
-      if (response.status === 409) {
-        setLoading(true);
-        setReload(value => value + 1);
-        return;
-      }
-      if (!response.ok) {
-        const failure = launcherErrorSchema.safeParse(await response.json().catch(() => null));
-        setError({ kind: "launch", ...(failure.success ? failure.data : {}) });
-        setLaunching(false);
-        return;
-      }
-      await enterOwnedSite(windowNavigation);
-    } catch {
-      setError({ kind: "launch" });
-      setLaunching(false);
-    } finally { finish(); }
+    await startSite("launch", {
+      mode: external ? "external" : mode,
+      ...(external ? { publicOrigin } : {}),
+      port: sitePort,
+      language: chineseOrEnglish(lang),
+      ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
+    });
+  }
+
+  // One press starts the site as it last started. The record is the App's, so the App builds that
+  // start and this page names nothing. A start that fails returns to the form, where its reason
+  // and every remedy are.
+  async function reopen(): Promise<void> {
+    if (starting) return;
+    if (!await startSite("reopen")) setPanel("launch");
   }
 
   async function changeSite(nextSite: string, setting: "site" | "startup-site" | "website-permissions" = "site", starAfterApproval = false, enabled = true): Promise<boolean> {
@@ -446,7 +468,7 @@ export function AppLauncherPage() {
           </a> : published ? <span className="lr-launcher-host-actions">
             <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => setPanel("launch")} />
             <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
-              onClick={() => { void launch(); }} />
+              onClick={() => { void reopen(); }} />
           </span> : <Btn icon="arrowRight" title="client.launch.configure" cap="client.launch.configure" busy={starting} disabled={starting}
             onClick={() => setPanel("launch")} />}
           published={published && (published.mode === "external" && published.publicOrigin
@@ -469,7 +491,8 @@ export function AppLauncherPage() {
         </LauncherWorkspace>} />}
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
-      {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting} onClose={() => setPanel(undefined)}>
+      {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
+        onClose={() => { setPanel(undefined); if (serverState) openForm(serverState); }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
           <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
             target={target && "/client?enter=1"} localCertificate={localCertificate}

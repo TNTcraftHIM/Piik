@@ -49,12 +49,28 @@ impl Sites {
             .map(|value| value.parse().map_err(Into::into))
             .transpose()
     }
-    pub fn set_domain_port(&self, port: NonZeroU16) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('domain_port',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [port.to_string()],
-        )?;
+    /// What a start that succeeded leaves for the next one: the port it bound, how the site is
+    /// published and the language its console was given. They are written together or not at
+    /// all, so a start that fails changes nothing the next start reads.
+    pub fn set_started(
+        &self,
+        port: NonZeroU16,
+        publication: &super::hosted::Publication,
+        console_language: Option<&str>,
+    ) -> Result<()> {
+        let write = self.0.unchecked_transaction()?;
+        {
+            let mut set = write.prepare(
+                "INSERT INTO app_setting(key,value) VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            )?;
+            set.execute(("domain_port", port.to_string()))?;
+            set.execute(("publication", serde_json::to_string(publication)?))?;
+            if let Some(language) = console_language {
+                set.execute(("console_language", language))?;
+            }
+        }
+        write.commit()?;
         Ok(())
     }
     pub fn open(directory: &Path) -> Result<Self> {
@@ -166,22 +182,6 @@ impl Sites {
             )
             .optional()?)
     }
-    pub fn set_console_language(&self, language: &str) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('console_language',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [language],
-        )?;
-        Ok(())
-    }
-    pub fn set_publication(&self, publication: &super::hosted::Publication) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('publication',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [serde_json::to_string(publication)?],
-        )?;
-        Ok(())
-    }
     pub fn local_namespace(&self) -> Result<Uuid> {
         let saved: Option<String> = self
             .0
@@ -270,8 +270,9 @@ mod tests {
         {
             let sites = Sites::open(directory.path())?;
             assert!(sites.publication()?.is_none());
-            sites.set_publication(&record)?;
-            sites.set_console_language("zh")?;
+            sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
+            // A later start that names no language leaves the console's as it was.
+            sites.set_started(NonZeroU16::new(8792).unwrap(), &record, None)?;
             sites.set_startup(&StartupIntent::Owned)?;
         }
         // The record outlives the App, with the preference on or off.
@@ -280,6 +281,7 @@ mod tests {
         assert_eq!(stored, r#"{"kind":"owned"}"#);
         sites.set_startup(&StartupIntent::None)?;
         assert_eq!(sites.console_language()?.as_deref(), Some("zh"));
+        assert_eq!(sites.domain_port()?.unwrap().get(), 8792);
         assert_eq!(
             serde_json::to_value(sites.publication()?.unwrap())?,
             serde_json::json!({"mode":"external", "publicOrigin":"https://piik.example"})
@@ -306,7 +308,7 @@ mod tests {
                 let site = "https://approved.example";
                 sites.approve(site, true, false)?;
                 sites.local_namespace()?;
-                sites.set_domain_port(NonZeroU16::new(12345).unwrap())?;
+                sites.set_started(NonZeroU16::new(12345).unwrap(), &serde_json::from_value(serde_json::json!({"mode":"link"}))?, None)?;
                 sites.set_startup(&StartupIntent::External(site.into()))?;
                 sites.save_bookmark(&Bookmark {
                     id: Uuid::new_v4(),
@@ -486,7 +488,7 @@ mod tests {
                 serde_json::json!({"kind": "external", "value": site})
             );
             assert!(sites.domain_port()?.is_none());
-            sites.set_domain_port(NonZeroU16::new(31337).unwrap())?;
+            sites.set_started(NonZeroU16::new(31337).unwrap(), &serde_json::from_value(serde_json::json!({"mode":"link"}))?, None)?;
             (namespace, sites.local_namespace()?)
         };
         let sites = Sites::open(&directory)?;

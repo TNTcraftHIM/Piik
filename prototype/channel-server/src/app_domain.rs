@@ -213,7 +213,37 @@ pub(super) async fn owner_target(app: &App) -> Result<String, (StatusCode, Json<
 }
 
 pub(super) async fn launch(State(app): State<Arc<App>>, Json(request): Json<Request>) -> ApiResult {
-    let mut progress = begin(&app, request).await?;
+    started(begin(&app, request).await?).await
+}
+
+/// Starts this device's site as it last started. The record is the App's, so the App builds the
+/// start from it and the page that asks names nothing: a draft left in a form cannot change it.
+pub(super) async fn reopen(State(app): State<Arc<App>>) -> ApiResult {
+    match begin_published(&app).await? {
+        Some(progress) => started(progress).await,
+        None => Err(Failure::new("configuration", "This site has not been started before").response()),
+    }
+}
+
+/// The start the record asks for, in the language the console last spoke. A site that has never
+/// started has no record and so nothing to begin.
+pub(super) async fn begin_published(
+    app: &Arc<App>,
+) -> Result<Option<watch::Receiver<Progress>>, (StatusCode, Json<Value>)> {
+    let saved = {
+        let registry = app.registry.lock().await;
+        registry
+            .sites
+            .publication()
+            .and_then(|publication| Ok((publication, registry.sites.console_language()?)))
+    };
+    match saved.map_err(|error| Failure::new("configuration", error).response())? {
+        (Some(publication), language) => begin(app, publication.request(language)).await.map(Some),
+        (None, _) => Ok(None),
+    }
+}
+
+async fn started(mut progress: watch::Receiver<Progress>) -> ApiResult {
     // The App owns startup. Closing this HTTP request only stops this wait.
     loop {
         match progress.borrow().clone() {
@@ -310,14 +340,6 @@ async fn run(
     } else {
         None
     };
-    if saved_port.map(NonZeroU16::get) != Some(port) {
-        app.registry
-            .lock()
-            .await
-            .sites
-            .set_domain_port(std::num::NonZeroU16::new(address.port()).expect("bound TCP port"))
-            .map_err(|error| Failure::new("configuration", error))?;
-    }
     let stun = match &https {
         Some(https) => Some(
             UdpSocket::bind((
@@ -392,13 +414,11 @@ async fn run(
         let mut registry = app.registry.lock().await;
         // The site started, so this is how it is published until its person starts it otherwise.
         let configured = registry.sites.publication().and_then(|previous| {
-            registry
-                .sites
-                .set_publication(&Publication::started(previous, &request))?;
-            match &request.language {
-                Some(language) => registry.sites.set_console_language(language),
-                None => Ok(()),
-            }
+            registry.sites.set_started(
+                NonZeroU16::new(address.port()).expect("bound TCP port"),
+                &Publication::started(previous, &request),
+                request.language.as_deref(),
+            )
         });
         if let Err(error) = configured {
             drop(registry);

@@ -81,7 +81,7 @@ function collect(node: ts.Node): void {
   if (ts.isVariableDeclaration(node) && /^(?:launcher.*|localCertificate)Schema$/.test(node.name.getText(source))) {
     declarations.push(`const ${node.getText(source)};`);
   }
-  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "enableDebug", "exportDebug", "launchURL", "enterOwnedSite", "launch"].includes(node.name?.text ?? "")) {
+  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "enableDebug", "exportDebug", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen"].includes(node.name?.text ?? "")) {
     declarations.push(node.getText(source));
   }
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
@@ -96,7 +96,7 @@ if (!diagnosticControl) throw new Error("Missing App launcher diagnostic control
 const diagnosticExecutable = ts.transpileModule(`(${diagnosticControl})`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText;
-const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, enableDebug, exportDebug, launch});`, {
+const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, enableDebug, exportDebug, launch, reopen, openForm});`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -130,7 +130,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup =
     && (state.Launching === true || (state.ServerState as { starting?: boolean } | undefined)?.starting === true) });
   const setters = Object.fromEntries([
     "Mode", "LanAddress", "ServerState", "Launching", "Error", "Loading", "PublicEntry", "PublicEntryError",
-    "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload",
+    "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload", "PortDraft", "Panel",
   ].map(name => [`set${name}`, vi.fn((value: unknown) => {
     state[name] = typeof value === "function" ? value(state[name]) : value;
   })]));
@@ -150,7 +150,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup =
       return nextTimer;
     },
     clearTimeout: (id: number) => timers.delete(id),
-  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; enableDebug(): Promise<void>; exportDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void> };
+  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; enableDebug(): Promise<void>; exportDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void };
   return { state, setters, ...actions, downloads, navigate: window.location.replace, focus: () => window.dispatchEvent(new Event("focus")),
     notifyApproval: (site: string, postMessage: ReturnType<typeof vi.fn>) => runInNewContext(`(${approvalEffect})()`, {
       approvalCurrent: (state.Sites as string[]).includes(site), requestedSite: site,
@@ -302,6 +302,38 @@ describe("App launcher state recovery", () => {
       expect(setItem).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
+  it("starts again by asking the App, which builds the start from its own record, and returns to the form when that fails", async () => {
+    const record = { ...saved, publication: { mode: "local" as const, lanAddress: "192.0.2.7" } };
+    const target = "http://127.0.0.1:8787/#piik-client=1";
+    const fetch = vi.fn().mockResolvedValueOnce(response(record))
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ target }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ target: `${target}&launch=again` }) });
+    // A draft left in the form, as after an edit that was cancelled.
+    const page = mount(fetch, { mode: "link", publicOrigin: "https://draft.example" });
+    try {
+      await settle(); await page.reopen();
+      expect(fetch.mock.calls[1]![0]).toBe("/api/client-launcher/reopen");
+      expect(fetch.mock.calls[1]![1].body).toBe("{}");
+      expect(page.navigate).toHaveBeenCalledWith(expect.stringContaining("launch=again"));
+      expect(page.state.Panel).toBeUndefined();
+    } finally { page.cleanup(); }
+
+    // The saved local address is gone from this device: the App refuses, and the form opens with the reason.
+    const refused = vi.fn().mockResolvedValueOnce(response(record))
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ reason: "local-network", detail: "Select an available local network address" }) });
+    const later = mount(refused);
+    try {
+      await settle(); await later.reopen();
+      expect(later.state).toMatchObject({ Panel: "launch", Launching: false,
+        Error: { kind: "launch", reason: "local-network" } });
+      expect(later.navigate).not.toHaveBeenCalled();
+      // Closing the form drops what was edited in it: it opens from the record again.
+      later.setters.setMode("link"); later.setters.setPortDraft(9000);
+      later.openForm({ ...record, lan: { ...saved.lan, addresses: [...saved.lan.addresses, { address: "192.0.2.7", name: "Other" }] } });
+      expect(later.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.7", PortDraft: undefined });
+    } finally { later.cleanup(); }
+  });
+
   it("launches with diagnostics enabled without sending its process flag to the room command", async () => {
     const target = "http://127.0.0.1:41234/#piik-client=1";
     const fetch = vi.fn(async () => response({ ...saved, debug: true }));
