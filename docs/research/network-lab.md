@@ -129,6 +129,16 @@ signaling use the production domain, room core and str0m socket adapter. The
 [NAT assessment](./nat-traversal.md#rust-integration) records the repaired
 preparation and recovery boundaries.
 
+In a two-Native Driver control, the VP8 source used port-preserving NAT and the
+receiver used a sequential allocator. The negotiation roles and three STUN
+destinations matched across runs. When both Native peers omitted coordinated
+preparation, neither SCTP nor a first frame arrived within 20 seconds in one run
+with all responders available and one with the third silent for the source.
+With preparation enabled, the source retained its survey socket and the receiver
+supplied its authenticated winning socket. Both original RTCs reported the
+prepared tuples as selected and exchanged SCTP. The receiver decoded the first
+VP8 frame in both runs under each STUN condition.
+
 At `3f52e4a8`, a Browser source and Browser receiver also delivered changing
 pictures, voice and source sound through a Native room operator. Confirmed
 history and a 1 MiB file with a matching digest traversed that ordinary path.
