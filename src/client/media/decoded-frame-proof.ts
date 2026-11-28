@@ -1,7 +1,7 @@
 const DECODED_FRAME_PROOF_INTERVAL_MS = 100;
 
 export interface DecodedFrameProofOptions {
-  readFramesDecoded: () => Promise<number | null>;
+  readFramesDecoded: () => Promise<ReadonlyArray<{ id: string; framesDecoded: number | null }>>;
   owns: () => boolean;
   requireProgress?: boolean;
   onProof: () => boolean;
@@ -12,7 +12,7 @@ export function observeDecodedFrameProof(
 ): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let baseline: number | null = null;
+  const baselines = new Map<string, number>();
 
   const stop = (): void => {
     stopped = true;
@@ -37,27 +37,19 @@ export function observeDecodedFrameProof(
       return;
     }
     try {
-      const framesDecoded = await options.readFramesDecoded();
+      const samples = await options.readFramesDecoded();
       if (stopped || !options.owns()) {
         stop();
         return;
       }
-      if (
-        framesDecoded !== null &&
-        Number.isFinite(framesDecoded) &&
-        framesDecoded >= 0
-      ) {
-        let proved = false;
-        if (options.requireProgress) {
-          if (baseline === null || framesDecoded < baseline) {
-            baseline = framesDecoded;
-          } else {
-            proved = framesDecoded > baseline;
-          }
-        } else {
-          proved = framesDecoded > 0;
+      for (const { id, framesDecoded } of samples) {
+        if (framesDecoded === null || !Number.isFinite(framesDecoded) || framesDecoded < 0) continue;
+        const baseline = options.requireProgress ? baselines.get(id) : 0;
+        if (baseline === undefined || framesDecoded < baseline) {
+          baselines.set(id, framesDecoded);
+          continue;
         }
-        if (proved && options.onProof()) {
+        if (framesDecoded > baseline && options.onProof()) {
           stop();
           return;
         }

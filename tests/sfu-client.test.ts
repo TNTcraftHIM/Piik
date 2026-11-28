@@ -670,6 +670,7 @@ describe("embedded SFU browser transport", () => {
                 framesDecoded,
               },
             ],
+            ["other-ssrc", { id: "other-ssrc", type: "inbound-rtp", kind: "video", framesDecoded: 0 }],
           ]),
       },
     });

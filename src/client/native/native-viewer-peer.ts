@@ -627,7 +627,7 @@ class NativeViewerPeer implements ViewerMediaPeer {
   private startObservation(bridge: NativeMediaBridge, connectionId: string): void {
     this.stopDecodedFrameProof();
     this.stopDecodedFrameObserver = observeDecodedFrameProof({
-      readFramesDecoded: () => bridge.decodedVideoFrames(),
+      readFramesDecoded: () => bridge.decodedVideoFrameSamples(),
       owns: () =>
         !this.disposed && this.bridge === bridge && this.connectionId === connectionId,
       onProof: () => this.isConnected() &&

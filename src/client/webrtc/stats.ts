@@ -490,11 +490,19 @@ function mediaRecord(
   return narrowed.length === 1 ? narrowed[0]! : null;
 }
 
-export function decodedVideoFrames(
+export function decodedVideoFrameSamples(
   report: RTCStatsReport,
   selector: StatsMediaSelector | null = null,
-): number | null {
-  return numberValue(mediaRecord(report, "receive", selector), "framesDecoded");
+): Array<{ id: string; framesDecoded: number | null }> {
+  const samples: Array<{ id: string; framesDecoded: number | null }> = [];
+  report.forEach((raw) => {
+    const record = raw as StatsRecord;
+    if (record.type !== "inbound-rtp" || record.kind !== "video" || record.isRemote === true) return;
+    if (selector?.trackIdentifier != null && stringValue(record, "trackIdentifier") !== selector.trackIdentifier) return;
+    if (selector?.rid != null && stringValue(record, "rid") !== selector.rid) return;
+    samples.push({ id: record.id, framesDecoded: numberValue(record, "framesDecoded") });
+  });
+  return samples;
 }
 
 export function maxEncodedVideoFrames(

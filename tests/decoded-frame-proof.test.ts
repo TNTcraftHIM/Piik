@@ -32,9 +32,9 @@ afterEach(() => {
 describe("decoded frame proof observer", () => {
   it("accepts the first cumulative frame on a fresh exact transport", async () => {
     const readFramesDecoded = vi
-      .fn<() => Promise<number | null>>()
-      .mockResolvedValueOnce(0)
-      .mockResolvedValueOnce(1);
+      .fn<() => Promise<Array<{ id: string; framesDecoded: number }>>>()
+      .mockResolvedValueOnce([{ id: "video", framesDecoded: 0 }])
+      .mockResolvedValueOnce([{ id: "video", framesDecoded: 1 }]);
     const onProof = vi.fn(() => true);
 
     observeDecodedFrameProof({
@@ -53,7 +53,7 @@ describe("decoded frame proof observer", () => {
     const onProof = vi.fn(() => true);
 
     observeDecodedFrameProof({
-      readFramesDecoded: async () => values.shift() ?? 8,
+      readFramesDecoded: async () => [{ id: "video", framesDecoded: values.shift() ?? 8 }],
       owns: () => true,
       requireProgress: true,
       onProof,
@@ -64,8 +64,26 @@ describe("decoded frame proof observer", () => {
     expect(onProof).toHaveBeenCalledOnce();
   });
 
+  it("requires progress on an individual inbound stream after resuming", async () => {
+    const onProof = vi.fn(() => true);
+    let samples = [{ id: "old", framesDecoded: 8 }];
+    observeDecodedFrameProof({
+      readFramesDecoded: async () => samples,
+      owns: () => true,
+      requireProgress: true,
+      onProof,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    samples = [{ id: "old", framesDecoded: 8 }, { id: "new", framesDecoded: 30 }];
+    await vi.advanceTimersByTimeAsync(100);
+    expect(onProof).not.toHaveBeenCalled();
+    samples = [{ id: "new", framesDecoded: 31 }];
+    await vi.advanceTimersByTimeAsync(100);
+    expect(onProof).toHaveBeenCalledOnce();
+  });
+
   it("serializes reads and ignores an in-flight result after ownership ends", async () => {
-    const first = deferred<number | null>();
+    const first = deferred<Array<{ id: string; framesDecoded: number }>>();
     let owned = true;
     const readFramesDecoded = vi.fn(() => first.promise);
     const onProof = vi.fn(() => true);
@@ -79,7 +97,7 @@ describe("decoded frame proof observer", () => {
     expect(readFramesDecoded).toHaveBeenCalledOnce();
     owned = false;
     stop();
-    first.resolve(3);
+    first.resolve([{ id: "video", framesDecoded: 3 }]);
     await Promise.resolve();
     await vi.runAllTimersAsync();
 

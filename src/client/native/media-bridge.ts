@@ -9,7 +9,7 @@ import { requireReceivingVideo } from "../webrtc/video-codec";
 import { RemoteInputChannel } from "../webrtc/remote-input-channel";
 import {
   collectConnectionMetrics,
-  decodedVideoFrames,
+  decodedVideoFrameSamples,
   type StatsAccumulator,
 } from "../webrtc/stats";
 import type { NativeClientEvent } from "./wire";
@@ -98,12 +98,13 @@ export class NativeMediaBridge {
 
   getRemoteInput(): RTCDataChannel | null { return this.remoteInput.current; }
 
-  async decodedVideoFrames(): Promise<number | null> {
+  async decodedVideoFrameSamples() {
     const track = this.stream.getVideoTracks()[0];
-    return decodedVideoFrames(
+    const samples = decodedVideoFrameSamples(
       await this.peer.getStats(),
       track ? { trackIdentifier: track.id } : null,
     );
+    return track || samples.length === 1 ? samples : [];
   }
 
   async start(expectedAudio = false): Promise<MediaStream> {

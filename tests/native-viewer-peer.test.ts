@@ -212,7 +212,7 @@ it.each(["viewer", "route"] as const)("retires a connected Native receiver on co
   vi.stubGlobal("RTCPeerConnection", class { close() {} });
   vi.spyOn(NativeMediaBridge.prototype, "start").mockResolvedValue({} as MediaStream);
   vi.spyOn(NativeMediaBridge.prototype, "collectMetrics").mockResolvedValue({ ...EMPTY_METRICS });
-  vi.spyOn(NativeMediaBridge.prototype, "decodedVideoFrames").mockResolvedValue(null);
+  vi.spyOn(NativeMediaBridge.prototype, "decodedVideoFrameSamples").mockResolvedValue([]);
   let onEvent!: (event: NativeClientEvent) => void;
   let onClose!: () => void;
   const client = {
@@ -698,9 +698,9 @@ it("defers local bridge decoded proof while its prepared Native network edge is 
   vi.stubGlobal("RTCPeerConnection", class { close() {} });
   vi.spyOn(NativeMediaBridge.prototype, "start").mockResolvedValue({} as MediaStream);
   vi.spyOn(NativeMediaBridge.prototype, "collectMetrics").mockResolvedValue({ ...EMPTY_METRICS });
-  let finishStats!: (frames: number) => void;
-  const stats = new Promise<number>(resolve => { finishStats = resolve; });
-  vi.spyOn(NativeMediaBridge.prototype, "decodedVideoFrames").mockReturnValue(stats);
+  let finishStats!: (frames: Array<{ id: string; framesDecoded: number }>) => void;
+  const stats = new Promise<Array<{ id: string; framesDecoded: number }>>(resolve => { finishStats = resolve; });
+  vi.spyOn(NativeMediaBridge.prototype, "decodedVideoFrameSamples").mockReturnValue(stats);
   let event!: (event: NativeClientEvent) => void;
   const client = {
     receiveOffer: vi.fn(async () => ({ answer: { type: "answer", sdp: "answer" }, audio: false, codec: "vp8" })),
@@ -718,7 +718,7 @@ it("defers local bridge decoded proof while its prepared Native network edge is 
     await peer.acceptSignal("host", { kind: "description", connectionId: "prepared", description: { type: "offer",
       sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=rtpmap:96 VP8/90000\r\n" } });
     state("connected"); state("disconnected");
-    finishStats(1);
+    finishStats([{ id: "video", framesDecoded: 1 }]);
     await vi.advanceTimersByTimeAsync(100);
     expect(decoded).not.toHaveBeenCalled();
     state("connected");
@@ -737,7 +737,7 @@ it.each(["first", "replacement", "failed-offer"])("keeps committed route recover
   vi.stubGlobal("RTCPeerConnection", class { close() {} });
   vi.spyOn(NativeMediaBridge.prototype, "start").mockResolvedValue({} as MediaStream);
   vi.spyOn(NativeMediaBridge.prototype, "collectMetrics").mockResolvedValue({ ...EMPTY_METRICS });
-  vi.spyOn(NativeMediaBridge.prototype, "decodedVideoFrames").mockResolvedValue(null);
+  vi.spyOn(NativeMediaBridge.prototype, "decodedVideoFrameSamples").mockResolvedValue([]);
   let onEvent!: (event: NativeClientEvent) => void;
   const receiveOffer = vi.fn(async () => ({ answer: { type: "answer", sdp: "v=0\r\n" }, audio: false, codec: "vp8" }));
   const client = {
