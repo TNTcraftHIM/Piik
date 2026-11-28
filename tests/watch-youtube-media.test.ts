@@ -15,6 +15,8 @@ class Player {
   getVideoUrl() { return "https://www.youtube.com/watch?v=M7lc1UVf-VE"; }
   getCurrentTime() { return this.position; }
   getDuration() { return 120; }
+  loaded = 0;
+  getVideoLoadedFraction() { return this.loaded; }
   getPlayerState() { return this.state; }
   getPlaybackRate() { return this.rate; }
   getAvailablePlaybackRates() { return [1,1.5]; }
@@ -63,7 +65,7 @@ test('cold SDK preparation stays pending through API ready until the visible can
   window.YT={Player};window.onYouTubeIframeAPIReady!();
   await Promise.resolve();await Promise.resolve();await Promise.resolve();
   const player=players[0];player.fire('onReady');await Promise.resolve();expect(ready).toBe(false);
-  expect((await media.read()).buffered).toBeNull();
+  expect((await media.read()).buffered).toEqual([]);
   const watch = new WatchPlayer("room", false, media, () => {});
   try {
     watch.calibrate(0, performance.now());
@@ -106,7 +108,7 @@ test('confirmed commands report real state, unsupported rates fail, hiding pause
   const {media,mount}=await setup();await mount();const player=players[0];player.fire('onReady');player.playVideo();
   await media.ready(new AbortController().signal);
   await media.patch({position:60,paused:true,rate:1.5});
-  expect(await media.read()).toMatchObject({position:60,paused:true,rate:1.5,buffered:null});
+  expect(await media.read()).toMatchObject({position:60,paused:true,rate:1.5,buffered:[]});
   await expect(media.patch({rate:1.25})).rejects.toThrow('watch_media_unsupported');
   media.presentation.setVisible(false);expect(media.playbackAvailable()).toBe(false);expect(player.state).toBe(2);
   media.close();expect(player.destroyed).toBe(true);

@@ -5,6 +5,8 @@ interface YouTubePlayer {
   getVideoUrl(): string;
   getCurrentTime(): number;
   getDuration(): number;
+  /** The part of the video the player shows as buffered, from 0 to 1. */
+  getVideoLoadedFraction(): number;
   getPlayerState(): number;
   getPlaybackRate(): number;
   getAvailablePlaybackRates(): number[];
@@ -177,9 +179,11 @@ export class YouTubeMedia implements WatchMedia {
     const p = this.player!, state = p.getPlayerState(), duration = p.getDuration();
     if (youtubeVideoId(p.getVideoUrl()) !== this.id) throw new Error("watch_source_changed");
     const readyState = !this.played || state === 3 ? 1 : state === 1 ? 3 : 2;
-    return { position: p.getCurrentTime(), paused: state === 3 ? this.paused : state !== 1,
+    // The player draws one buffered stretch, from where it plays to this point.
+    const position = p.getCurrentTime(), loaded = p.getVideoLoadedFraction() * duration;
+    return { position, paused: state === 3 ? this.paused : state !== 1,
       rate: p.getPlaybackRate(), duration: duration > 0 ? duration : null,
-      readyState, buffered: null, ended: state === 0 };
+      readyState, buffered: loaded > position ? [[position, loaded]] : [], ended: state === 0 };
   }
 
   async patch(value: WatchMediaPatch): Promise<void> {
