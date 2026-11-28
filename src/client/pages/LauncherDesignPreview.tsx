@@ -36,6 +36,7 @@ export function LauncherDesignPreview() {
   }} /> : null;
   const [sites, setSites] = useState<SiteBookmark[]>(query.get("state") === "empty" ? [] : samples);
   const [ready, setReady] = useState(query.get("state") === "ready");
+  const configured = query.get("state") === "configured";
   const [dialog, setDialog] = useState<"bookmarks" | "host" | "about">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(["https://weekend.example"]);
@@ -62,7 +63,11 @@ export function LauncherDesignPreview() {
         </form>
         <p id="ld-invite-hint" role={invalid ? "alert" : undefined}>{t(invalid ? "client.bookmarks.invalidAddress" : "client.launcher.invitationHint")}</p>
       </>}
-      localSiteAction={<Btn icon="arrowRight" title={ready ? "client.connect.continue" : "client.launch.configure"} cap={ready ? "client.connect.continue" : "client.launch.configure"} onClick={() => ready ? openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" }) : setDialog("host")} />}
+      published={configured && !ready ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
+      localSiteAction={configured && !ready ? <span className="lr-launcher-host-actions">
+        <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
+        <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setReady(true)} />
+      </span> : <Btn icon="arrowRight" title={ready ? "client.connect.continue" : "client.launch.configure"} cap={ready ? "client.connect.continue" : "client.launch.configure"} onClick={() => ready ? openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" }) : setDialog("host")} />}
       footer={<><span>Piik App <small>3.0</small></span><Btn icon="help" quiet size="dense" title={{ text: t("client.launcher.preview.versionHelp") }} cap={{ text: t("client.launcher.preview.versionHelp") }} onClick={() => setDialog("about")} /></>}
     >{notice && <output aria-live="polite">{notice}</output>}</LauncherWorkspace></main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setReady(state === "ready"); setNotice(""); }} />)}</div></details>

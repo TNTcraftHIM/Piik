@@ -21,7 +21,8 @@ pub(super) enum StartupIntent {
     #[default]
     None,
     External(String),
-    Owned(super::hosted::Request),
+    /// This device's own site, started as its publication record says.
+    Owned,
 }
 
 // Approval covers room hosting and device capture. A narrower saved consent
@@ -139,6 +140,48 @@ impl Sites {
             .and_then(|value| serde_json::from_str(&value).ok())
             .unwrap_or_default())
     }
+    /// How this device's own site is published, as it last started. The form that starts the
+    /// site opens from this record and a start with the App reads it; nothing else keeps a copy.
+    pub fn publication(&self) -> Result<Option<super::hosted::Publication>> {
+        let saved: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'publication'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // An unreadable record leaves the form as on a first run. The launcher still opens.
+        Ok(saved.and_then(|value| serde_json::from_str(&value).ok()))
+    }
+    /// The language the console of the App last spoke, so that a start with nobody at the
+    /// launcher speaks it again. It is the App's presentation and belongs to no site.
+    pub fn console_language(&self) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'console_language'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+    pub fn set_console_language(&self, language: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('console_language',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [language],
+        )?;
+        Ok(())
+    }
+    pub fn set_publication(&self, publication: &super::hosted::Publication) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('publication',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [serde_json::to_string(publication)?],
+        )?;
+        Ok(())
+    }
     pub fn local_namespace(&self) -> Result<Uuid> {
         let saved: Option<String> = self
             .0
@@ -182,7 +225,7 @@ impl Sites {
         let clear_startup = !allowed
             && match self.startup()? {
                 StartupIntent::External(origin) => origin == site,
-                StartupIntent::Owned(_) => current_invitation,
+                StartupIntent::Owned => current_invitation,
                 StartupIntent::None => false,
             };
         let transaction = self.0.transaction()?;
@@ -217,6 +260,41 @@ impl Sites {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_s_publication_is_one_record_and_the_startup_preference_carries_no_copy() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let record: super::super::hosted::Publication = serde_json::from_value(
+            serde_json::json!({"mode":"external", "publicOrigin":"https://piik.example"}),
+        )?;
+        {
+            let sites = Sites::open(directory.path())?;
+            assert!(sites.publication()?.is_none());
+            sites.set_publication(&record)?;
+            sites.set_console_language("zh")?;
+            sites.set_startup(&StartupIntent::Owned)?;
+        }
+        // The record outlives the App, with the preference on or off.
+        let sites = Sites::open(directory.path())?;
+        let stored: String = sites.0.query_row("SELECT value FROM app_setting WHERE key='startup'", [], |row| row.get(0))?;
+        assert_eq!(stored, r#"{"kind":"owned"}"#);
+        sites.set_startup(&StartupIntent::None)?;
+        assert_eq!(sites.console_language()?.as_deref(), Some("zh"));
+        assert_eq!(
+            serde_json::to_value(sites.publication()?.unwrap())?,
+            serde_json::json!({"mode":"external", "publicOrigin":"https://piik.example"})
+        );
+        // A preference stored before the record existed carried its own request. It reads as off.
+        sites.0.execute(
+            "UPDATE app_setting SET value=?1 WHERE key='startup'",
+            [r#"{"kind":"owned","value":{"mode":"link"}}"#],
+        )?;
+        assert!(matches!(sites.startup()?, StartupIntent::None));
+        // An unreadable record is a first run, not a launcher that cannot open.
+        sites.0.execute("UPDATE app_setting SET value='{' WHERE key='publication'", [])?;
+        assert!(sites.publication()?.is_none());
+        Ok(())
+    }
 
     #[test]
     fn newer_app_format_is_rejected_without_changing_data_or_schema() -> Result<()> {
