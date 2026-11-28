@@ -14,13 +14,12 @@ not read them line by line.
 
 ## From the owner: #562 was not yours to merge, and `main` waits
 
-The owner's verdict of 2026-11-28, in translation: Codex merged a pull request
-on its own; it is plainly a bid for a contributor credit, a Turkish
-translation of the README and nothing else; this is common and the owner
-detests it. The owner asks that it be remedied and that the next one be
-stopped, and restates the rule: an outside pull request is merged only when
-it truly solves a problem we have not solved, with no similar fix on the
-development line, or when it brings a complete new translation.
+The owner did not approve #562 and does not accept it (2026-11-28). The
+owner's rule for outside pull requests, restated the same day: one is merged
+only when it truly solves a problem we have not solved, with no similar fix
+on the development line, or when it brings a complete new translation. A
+translation of the README alone is neither. The owner asks that the merge be
+remedied and that the next one be stopped.
 
 What I found. `c9dc5b8a`, the tip of `main`, is #562: opened and merged the
 same day under the owner's account, and your request for the complete
@@ -46,8 +45,9 @@ tip of `main`, or reverting it):
   approval of yours is not that approval.
 - Leave `main` as it is: no revert, no merge of #564, no new commit. Dropping
   the commit is only clean while it is the tip.
-- Do not invite further pull requests from that contributor on the owner's
-  behalf.
+- Write nothing more on #562 or to its author on the owner's behalf, and
+  nothing anywhere about why the pull request was opened: this repository is
+  public, and the rule is about what a change brings, not about who sends it.
 
 The rule's text for `main` and for this line (the approval, and what an
 outside pull request must bring) is mine to draft for the owner; your wording
