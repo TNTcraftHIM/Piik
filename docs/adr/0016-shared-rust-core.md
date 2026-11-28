@@ -17,8 +17,6 @@ admission, ordering and routing rules must run in all three. Writing them once
 per runtime would let the three diverge, which is the cost ADR-0010 and
 ADR-0012 each accepted a larger runtime to avoid.
 
-The isolated 3.0 line implements this shared-core architecture.
-
 ## Decision
 
 1. One Rust crate, [`channel-core`](../../prototype/channel-core/src), owns
@@ -72,9 +70,6 @@ measurements establish current behavior. Track unresolved design conflicts in TO
   owns what an existing site and its users are told at the cutover.
 - Route calibration, relay preference and field measurement stay open in
   [TODO](../todo.md); this record does not decide them.
-
-The [documentation owner map](../standards/documentation.md#owners) distinguishes
-this architecture decision from detailed domain models and measured behavior.
 
 ## References
 

@@ -162,22 +162,15 @@ sample inputs. They do not add quality facts absent from the real workflow.
 
 ## Playback Ownership
 
-Each received picture input renders in its own `<video>` element, which owns
-that input's playback and frame proof. The displayed element owns the playback
-bar, sound output, picture-in-picture and fullscreen. A candidate input is
-displayed only after it has composited a frame, and it keeps the current local
-pause and volume. Adding, replacing or removing audio on the same binding
-updates only its sound output and preserves frame proof and local playback.
-Rotation belongs to the individual local player. Each new player starts at
-its original orientation.
+Each picture input has its own video element. A new input takes over the
+display, playback controls, sound and window modes after its first presented
+frame. Use `requestVideoFrameCallback()` where available and decoded progress
+otherwise. A handoff preserves local pause and volume. An audio track change
+updates only sound. Rotation is local to each player and starts at its
+original orientation.
 
-A connection, track object or `playing` event alone does not prove that a
-picture is visible. The page removes its waiting presentation only after the
-current binding composites a frame, using `requestVideoFrameCallback()` where
-available and decoded progress otherwise. Autoplay rejection exposes the play
-action. A pending `play()` canceled by pause or rebinding is not a media
-failure: cancellation alone does not invalidate frame proof or disable local
-playback.
+Autoplay rejection exposes the play action. A play attempt canceled by pause
+or rebinding preserves frame proof and local playback controls.
 
 Picture-in-picture uses the browser's native video window, including Safari's
 presentation-mode API. Native enter and leave events own its displayed state;

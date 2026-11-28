@@ -102,9 +102,10 @@ layout questions, so contributors can coordinate work and review.
    rename the three exports. Use `satisfies Partial<Record<CopyKey, string>>` for
    the message object, and retain `TitleFrameCatalog`
    and `PlayfulCatalog` from `zh.ts`.
+   See the [contribution criteria](../../CONTRIBUTING.md#ways-to-help).
    Chinese currently defines the key set; either existing language can provide
-   context. Include only translated messages; the formatter supplies English
-   for missing keys. Keep supplied placeholders correct and omit obsolete keys.
+   context. English fallback covers keys added in later updates. Keep supplied
+   placeholders correct and omit obsolete keys.
 2. Import the exports in [locales/index.ts](../../src/client/locales/index.ts)
    and add one registry entry. For example, **after translating** the catalogs:
 
@@ -125,9 +126,8 @@ layout questions, so contributors can coordinate work and review.
    English/Simplified Chinese coverage and matching placeholders in supplied
    translations. Use the
    [module map](../standards/engineering.md#module-map).
-4. State coverage in the PR. Website, film and documentation translations can be
-   contributed separately; update their language controls when adding a language.
-   For right-to-left scripts, implement and check text direction and layout.
+4. State coverage in the PR. For right-to-left scripts, implement and check
+   text direction and layout.
 
 System tags `zh-CN` and `zh-Hans` select Simplified Chinese; `zh-TW`, `zh-HK` and
 `zh-Hant` select Traditional Chinese. Saved explicit choices take precedence over

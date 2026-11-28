@@ -22,7 +22,7 @@ This example uses **SakuraFrp (樱花映射)**. If you run frps or use another p
 ### Desktop App
 
 - **3.0 beta.** In the launcher choose **Public address → Existing address** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then enter Piik from the launcher.
-- **2.8 and later 2.x releases.** Open PowerShell in the extracted App directory and run the command below. Replace the example HTTPS address with the public address from the tunnel log and replace the example port with the local port in the TCP tunnel settings. With v2.7.0, use the Server option below for a fixed address.
+- **2.8 and later 2.x releases.** Open PowerShell in the extracted App directory and run the command below. Replace the example HTTPS address with the public address from the tunnel log and replace the example port with the local port in the TCP tunnel settings. For older 2.x App versions, use the Server setup below for a fixed address.
 
 ```powershell
 .\piik-app.exe --link --public-origin https://piik.example.nyat.app:21080 --port 8787

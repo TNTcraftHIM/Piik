@@ -6,15 +6,13 @@
 
 ## Context
 
-`ChannelSession` in [session.ts](../../src/client/channel/session.ts) is one
-4,000-line class with about 45 private fields. It carries the domain connection
-and every activity a page can start: room reading and history, Browser room
+`ChannelSession` in [session.ts](../../src/client/channel/session.ts) originally held the domain connection
+and the resources for each page activity, including room reading and history, Browser room
 hosting, the App link, screen viewing, source selection and sharing,
 watch-together, voice, and archive restore. One reconciler, `applyState`,
 retires all of them from each snapshot.
 
-Three properties of this shape produce repeated defects. Each was verified on
-`f17a57e3`:
+At the reviewed revision (`f17a57e3`), three ownership problems recur.
 
 - Lifetimes share fields. `local`, `watching`, `screenShares`,
   `voiceParticipation` and `requests` each have several writers, including one
@@ -26,10 +24,7 @@ Three properties of this shape produce repeated defects. Each was verified on
   that the reconciler reads to decide retirement. `view.state`, a projection
   filtered by local intent, is read back as the previous authority state.
 
-On this line the file was changed by about 250 commits in thirty days. About
-140 were fixes, which added 967 lines net, and a third of all fix subjects on
-the line begin with keep, preserve or retain. The 15,000-line test writes
-private fields at about 44 places, which makes the class expensive to split.
+Tests that write private session fields couple activity lifetimes to the class layout.
 
 [Engineering](../standards/engineering.md#implementation-rules) requires one
 owner per lifetime. This decision applies that rule to the Browser session.
@@ -70,8 +65,8 @@ owner per lifetime. This decision applies that rule to the Browser session.
 | 6 | `BrowserHosting` | Hosted rooms and their cleanup | `hostedRooms` and `hostCleanup` |
 | 7 | Identity replacement in `useChannel` | The session itself | Restore's close, reconnect and rollback inside actions |
 
-Each step is a few commits that keep `npm test` passing, and the line can merge
-between steps. Step 0 adds only the dependency needed by the first RoomReader test.
+Each step can be verified and integrated independently. Step 0 adds only the
+dependency needed by the first RoomReader test.
 Request correlation stays with the session. RoomReader projects confirmed pages
 and applies live changes within the binding. Optimistic updates keep their
 operation identity until confirmation or failure.

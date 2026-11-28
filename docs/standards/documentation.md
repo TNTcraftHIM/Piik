@@ -10,11 +10,11 @@ verification procedures stay in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 | Topic | Owner | Keep here |
 | --- | --- | --- |
-| Settled core design | [Canon](../canon.md) | The founding ideas, stated generally; no dates, incidents, numbers or mechanisms. Only the owner changes it |
+| Settled core design | [Canon](../canon.md) | Founding design principles |
 | Universal constraints and navigation | `AGENTS.md` | Short mandatory boundaries and links; no procedure manual |
 | Reusable agent methods | `.agents/skills/*/SKILL.md` | Task triggers and methods under project constraints; link to domain rules and delivery rather than repeat them |
 | Branches, review, validation, PRs, releases and cleanup | `CONTRIBUTING.md` | Executable workflow |
-| Review in flight between agents | `.agents/handoff/` | One mailbox per reader, each with one writer: pending commits, open findings, questions and holds; items leave when absorbed |
+| Review in flight between agents | `.agents/handoff/` | Pending review work and open decisions |
 | Module boundaries, interface discipline and ablation | [Engineering](./engineering.md) | Module, contract, lifecycle and source navigation; shared coding rules |
 | Names, terminology, voice and interface languages | [Naming and copy](./naming.md) | Product/tool names, role labels, Chinese/English writing conventions and UI language selection |
 | Translation contributions | [Translation guide](../guide/translating.md) and its Chinese counterpart | Catalog editing, new-language registration and translation review |
@@ -80,23 +80,14 @@ Guides and product copy keep their ordinary reader-facing language.
    with real consumers; give it an entry in the documentation map. Delete
    replaced normative text elsewhere and link to the owner.
    When an entry point moves or a cross-module responsibility changes, update
-   the engineering index and its links to the relevant verification entry points.
-3. Keep current owners consistent. Update memory/status only when their compact
-   snapshot materially changes; put unresolved work in TODO. Checkpoint and
-   integration timing follows CONTRIBUTING, not an automatic extra commit for
-   every small edit.
+   the engineering source index.
+3. Update memory and status when their summaries materially change. Record
+   unresolved decisions in TODO and hold dependent implementation until resolved.
+   Remove work from TODO when its outcome is verified.
 
-When semantics are disputed, record the decision needed and hold only dependent
-implementation. At handoff or a material phase change, persist accepted rules,
-remaining work and actual blockers before relying on a conversation summary.
-Do not store tool transcripts, raw logs, temporary paths or repeated completed
-checklists as product truth.
-After an audit, put accepted constraints in their existing owners and unresolved
-work in TODO, then remove the report and handoff bundle. Do not create dated
-audit-summary directories or replacement archives of completed work.
-Remove repaired, sufficiently verified work from TODO and compact snapshots.
-An unmatched historical report alone does not create a permanent retest task;
-keep its discussion in the issue and reopen work when new evidence warrants it.
+Keep raw logs, tool transcripts, temporary paths and completed checklists out
+of durable product documentation. Keep evidence with its measured scope and
+retain open issues with the observation or decision that would settle them.
 
 Published copy describes Piik's behavior and design directly. Remove discarded
 design labels, private operational details and conversational comparisons to
@@ -143,8 +134,7 @@ it applies. Keep useful, non-obvious decisions in its body. Link to existing
 owners for details; add supporting files only when a real workflow needs them.
 Do not create nested instruction files merely to split a short document, copy
 the same rules into multiple tool formats, or require every installed skill on
-every turn. `CLAUDE.md` only imports `AGENTS.md` for a tool that does not read
-it natively. Relevant instructions remain applicable without repeated loading.
+every turn. A tool-specific entry file can import the shared instructions.
 
 When changing instructions, check actual task behavior: would a scoped layout
 fix trigger unrelated network gates, a review silently authorize edits, or a
@@ -157,13 +147,7 @@ or hooks without a demonstrated recurring need.
 
 ## Checks
 
-For documentation work use the existing link, whitespace and repository-hygiene
-checks; do not rerun unrelated media benchmarks. The shared
-[`required-project-paths.txt`](../../scripts/required-project-paths.txt) lists durable
-owners for both hygiene entry points. No additional checker is needed for each
-new convention.
-
-At a meaningful integration boundary check that current documents agree, links
-resolve, and memory/status/TODO still describe what remains. Expensive evidence
-retains its measured revision, environment and limits; rerun it when a relevant
-contract, dependency, platform, workload or unexplained failure changes.
+Check that changed links resolve, owners agree and status reflects remaining
+work. Preserve the source revision, environment and limits of measured evidence.
+Use the existing documentation and repository checks.
+[Verification entry points](../../CONTRIBUTING.md#verification-entrypoints)

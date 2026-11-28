@@ -21,16 +21,13 @@ This page indexes developer and maintainer references.
 | Translate Piik or improve wording | [Translation guide](./guide/translating.md) · [中文翻译教程](./guide/translating.zh-CN.md) |
 | Check release and platform readiness | [Current status](./status.md) |
 
-The introduction, getting-started, App and translation guides are available in English and Chinese.
-Technical references keep one shared version.
-
 ## Run from source
 
 This branch uses the shared Rust 3.0 runtime and Browser/WASM frontend. Install
 Node from [.node-version](../.node-version), npm from
 [package.json](../package.json), Rust 1.91.0 with the `wasm32-unknown-unknown`
 target, wasm-bindgen CLI 0.2.129 and cargo-about 0.9.3. The
-[Browser build owner](../prototype/channel-browser/README.md) describes these tools
+[Browser build instructions](../prototype/channel-browser/README.md) describes these tools
 and their path overrides. From the repository root:
 
 ```sh
@@ -52,7 +49,7 @@ On Windows, keep network executables at stable source-build paths, such as
 `prototype/channel-server/target/debug/piik-channel-prototype.exe`, or under your
 fixed `CARGO_TARGET_DIR`.
 For the self-contained App and platform capture requirements, follow the
-[Rust App owner](../prototype/channel-server/README.md#local-app-link) and
+[Rust App setup](../prototype/channel-server/README.md#local-app-link) and
 [packaging](./deployment.md#build-host).
 
 ## Work on Piik
@@ -76,7 +73,7 @@ and [website preview and publishing](./operations/website.md).
 
 | Topic | Its reference |
 | --- | --- |
-| The founding ideas everything else follows | [Canon](./canon.md) |
+| Piik’s product principles | [Canon](./canon.md) |
 | Published 2.x rooms, routing, Host and Viewer behavior | [2.x standards on main](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/README.md) |
 | 3.0 screen capture, quality controls and sound | [Media quality](./standards/media-quality.md) |
 | Why a design was chosen | [Architecture decisions](./adr/) |
@@ -88,7 +85,7 @@ and [website preview and publishing](./operations/website.md).
 | 3.0 forwarding design and candidate delivery details | [Channel, room and activity forwarding](./research/channel-forwarding-plan.md) |
 | 3.0 target channel modes, authority and moderation | [Server hosting design](./research/server-hosting-plan.md) |
 | 3.0 design compared with designs written from requirements alone | [Clean-room design review](./research/clean-room-design-review.md) |
-| How the topology should keep improving, and voice without a server | [Topology improvement evidence](./research/topology-improvement-design.md) |
+| Improving media routes and running voice without a server | [Topology improvement evidence](./research/topology-improvement-design.md) |
 | Stereo verification and HDR-to-SDR assessment | [Media fidelity](./research/media-fidelity.md) |
 
 ## Shared conventions

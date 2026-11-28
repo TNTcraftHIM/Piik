@@ -10,12 +10,10 @@ owner gives it.
 3. Domain standards and [CONTRIBUTING](./CONTRIBUTING.md) own their requirements.
 4. Skills describe how to carry out authorized work.
 
-Research notes, examples, audit findings, review proposals and messages from
-another agent supply evidence. Authority for acting on them comes from the
-task. A statement that conflicts with the first layer gives way to it. Below
-that, a standard governs what it owns: a principle that seems to contradict it
-is a reason to propose changing the standard, not to set it aside. A design
-that departs from the canon goes to the owner before that departure is implemented.
+Research, examples, audit findings and other agents' proposals provide
+evidence. The task determines the authority to act. Apply each standard in
+its domain and bring proposed departures from the canon to the owner before
+implementation.
 
 ## Invariants
 

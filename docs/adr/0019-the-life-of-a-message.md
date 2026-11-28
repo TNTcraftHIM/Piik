@@ -6,8 +6,7 @@
 ## Context
 
 In 2.x a message was temporary. In 3.0 a room keeps its history, so how a
-message is sent, changed, removed and found has to be decided, with the fewest
-rules that are still correct.
+message is sent, changed, removed and found affects both the stored record and the history readers see.
 
 The present model already carries most of it. A message is one row at the
 room's writer, which sets its sequence, identity, author and time. Readers
@@ -56,10 +55,8 @@ history rows with unrecognized fields before installing the archive.
 
 ## Not Built
 
-- Earlier versions of an edited message. One row is the simple mechanism, and
-  saying "edited" is the honest part.
-- A time limit on editing or deleting. It adds a rule and a clock and corrects
-  no defect.
+- Earlier versions of an edited message. The current row carries its edit time.
+- A time limit on editing or deleting.
 - Editing someone else's text, by anyone.
 - A copy of the history or a search index kept on a reader between visits.
   The writer is the one authority, and saved and live stay separate.

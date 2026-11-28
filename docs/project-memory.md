@@ -48,8 +48,6 @@ and [product standards](https://github.com/TNTcraftHIM/Piik/blob/main/docs/stand
 - The prototype stores Browser rooms in IndexedDB through WASM and Native
   rooms in SQLite. Confirmation follows the writer's storage commit. Runtime
   activities retire separately from saved identity, policy and history.
-  Live profile summaries and bounded historical profile reads use the same
-  Browser display cache for names, avatars, offline people and mention search.
 
 The [current network model](./research/channel-network-design.md) and
 [current room-data model](./research/channel-storage-and-identity.md) describe

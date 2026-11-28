@@ -9,22 +9,15 @@ have separate records. [3.0 status](./status.md#isolated-30-prototype) ·
 
 ## Current Evidence
 
-Same-source SDK and Linux Server artifacts with product versions 3.0 and 3.1
-completed both pairing directions. Their compiled versions appeared in the real
-Join and Welcome. Each pair created a private room, confirmed signed chat,
-retained it after the sender left and served it to another admitted reader.
-All four sessions received Leave confirmation. The standalone Server control
-also rejected a different major before consuming the launch ticket, then
-admitted a compatible client with that ticket exactly once.
+Same-source SDK and Linux Server artifacts built as 3.0 and 3.1 passed both
+pairing directions through real admission, signed chat and orderly leave.
+The standalone Server rejected a different major without consuming the launch
+ticket. Browser/App mixed-version acceptance remains open. [Open work](./todo.md#now)
 
-An isolated Windows runner at `56092074` exercised the actual WebView2 window
-lifecycle and local stop shortcut. It verified candidate retirement, window and
-browser-process exit, profile cleanup, and all four combinations of extra Shift
-and Win while stopping remote control. Held input was released and the same
-shortcut could be rebound. The same run loaded a synthetic video through the
-real HTTP webpage entry, selected it in the Native bridge, observed resource
-emptying and restored media readiness, then checked window and process cleanup.
-This covers App control 28 with local synthetic media.
+An isolated Windows WebView2 run at `56092074` verified window and process
+retirement, the local remote-control stop shortcut and release of held input.
+It exercised media readiness loss and restoration with a synthetic video loaded
+through the real HTTP webpage entry. The run covered App control 28.
 [Windows CI](https://github.com/TNTcraftHIM/Piik/actions/runs/45987669686/job/140467319818)
 
 The Windows x64 review builds opened WebView2, created a room and
@@ -48,32 +41,14 @@ static package checks; device behavior was not inferred from that build.
   acceptance remains open. Earlier Browser, App and Server controls covered
   offline identities, unread state, history paging, mentions, replies, thumbnail
   access with an offline holder, archive restoration and invalid-archive rejection.
-  Protocol-47 packaged Linux restart retained history lineage; restoring a room
-  archive replaced it atomically while serving the archived rows through signed
-  history replies. The frozen beta.56 Windows App and matching text participant
-  created a room and message, exited, and reopened the same data directory.
-  The original credential restored the same identity, room and confirmed row.
-  Actual Domain v1 and room v11 SQLite samples passed their integrity checks;
-  this used synthetic local data and two orderly process exits.
-  A separate two-Browser control reopened both pages on their original origin.
-  The IndexedDB writer restored its history under a new live binding; the reader
-  retained its identity and read position, then fetched the confirmed rows anew.
-  The beta.57 Windows App also wrote bookmarks, exact-origin approvals and
-  external/owned-site startup preferences through its local management API.
-  Reopening the retained databases preserved IDs, namespaces and the owned
-  listener port; revocation removed startup permission while retaining bookmarks.
-  The matching Linux amd64 package passed the Compose recipe's authenticated
-  hosted-room, archive rejection/recovery, volume recreation and shutdown checks.
-  Its matching Browser UI also exported and read back site v3, room v4 and
-  room-copy v2 archives. Site restore retained original credentials and revoked
-  the destination's old ones. Room restore kept access and replaced history
-  lineage; a copy assigned fresh ownership and message IDs. Both room archives
-  retained the synthetic original file and thumbnail. With the protocol-55
-  Server and independent Chrome sessions on loopback, site-host media cleanup
-  removed the old thumbnail, preserved text and attachment details, and let
-  the reader receive a new thumbnail. An unnamed guest skipped the nickname
-  prompt and kept the same label without a new prompt on return. The existing
-  saved-data formats were retained.
+  Local Windows and two-Browser restart controls covered saved identity, room
+  and history recovery with SQLite and IndexedDB. The Windows App also retained
+  local site preferences and exact-origin approvals across restart.
+  Linux amd64 Compose covered archive rejection, restoration and volume
+  recreation. Browser archive controls preserved intended credentials and room
+  access on restore, and assigned fresh ownership on room copy. These used
+  synthetic local data. Protocol-55 loopback covered media clearing and receipt
+  of a new thumbnail while preserving text and attachment details.
   [Room data](./research/channel-storage-and-identity.md) · [Field checks](./todo.md#now)
 - **Concurrent activities.** Local Browser and App controls covered source
   replacement and cancellation with the viewer still receiving, voice and drafts
@@ -85,10 +60,8 @@ static package checks; device behavior was not inferred from that build.
   Windows WebView retained picture-in-picture across a source replacement.
   Closing its system window kept the viewer joined, and the next source played
   inside the page without reopening picture-in-picture.
-  Protocol-48 Server/Browser loopback controls exercised master-off, voice-only
-  Hosted and files-only Browser-hosted forwarding with direct signaling blocked.
-  Writer and chat operation survived every setting; allowed audio progressed and
-  the allowed file completed with a matching digest.
+  Local protocol-48 forwarding controls preserved room-writer and chat operation
+  while applying the configured media and file policy.
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
   and voice-activation threshold/hold. Open mode loaded no gate worklet.
@@ -161,9 +134,8 @@ outside those checks. An isolated shutdown stall remains unexplained.
 
 macOS CI built Server/App, compiled the capture path and Native tests, and
 verified synthetic VideoToolbox H264 encode/decode and quality feedback.
-The `f13ddafa` macOS run also verifies that static refresh keeps the first
-late-arriving captured change and gives adjacent output frames distinct RTP
-timestamps. Its source-time roundtrip decoded all 60 submitted frames.
+The `f13ddafa` synthetic control covered static refresh, distinct RTP
+timestamps and source-time round-trip decoding.
 [Capture timing and roundtrip run](https://github.com/TNTcraftHIM/Piik/actions/runs/45926487008)
 Earlier checks exercised LaunchServices startup and startup-error cleanup.
 System Quit, Dock/Finder return, permissions, physical capture, sound and input

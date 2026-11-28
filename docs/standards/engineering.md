@@ -122,33 +122,21 @@ Validate representation at the interface, then supported operations at their
 owner before allocating or changing live state. An unsupported setting should
 use the existing operation rejection, without retiring an otherwise valid session.
 
-A capability description may exceed the reader's implementation. Intersect it
-with local support and budgets; do not treat a stronger peer as absent or grant
-resources from its declaration alone. Measurements are observations, not resource
-requests: their range need not match a setting or estimated network budget.
-An unusable optional metric should become unavailable without discarding valid
-evidence or closing media control. Identity, generation, authority and required
-state consistency remain strict; never clamp a measurement into an invented fact
-or read a missing one as zero, and accumulate observations only from a baseline
-of the same resource generation.
+Intersect peer capabilities with local support and budgets. Resource allocation
+still requires authorization. Detect optional platform support with bounded
+checks and actual operation results. Keep API availability, permission and
+successful execution distinct. Use runtime version as diagnostic context.
 
-Detect optional platform features through bounded capability checks and actual
-operation results, not OS/browser version allowlists. Keep API availability,
-permission and successful execution distinct; version data is diagnostic context.
-For a platform-specific failure, compare a current supported runtime before
-changing product behavior around an older test engine.
+Preserve valid observations when an optional metric is unavailable. A missing
+measurement stays unknown. Use measurement bounds independent of settings or
+budgets, and accumulate only from a baseline for the same resource generation.
+Do not clamp observations into invented facts.
+Validate identity, generation and required state.
 
-Preserve meaningful authorization and resource bounds; prove that a producer's
-valid aggregate output fits its consumer, including serialization overhead.
-
-When extending a boundary, exercise a representative new value, a larger peer
-capability and an unchanged consumer before calling the design extensible.
-Check both acceptance and the effect of rejection. For media, distinguish
-encode, decode and forwarding support. Optional presentation additions need a
-bounded unsupported-value policy separate from authority violations, following
-[versioning](./versioning.md#extending-interfaces).
-Use the existing owner; these checks do not justify a generic plugin
-framework, a flag per feature or executing unknown commands.
+Check that a producer's valid aggregate output fits its consumer, including
+serialization overhead. Exercise acceptance and rejection at both ends of an
+extended boundary. The versioning standard owns how released readers handle
+unfamiliar values and capabilities. [Extending interfaces](./versioning.md#extending-interfaces)
 
 ## Runtime Lifecycles
 
@@ -199,45 +187,20 @@ in [introduction design](./public-introduction.md) and the [website runbook](../
 
 ## Failure Boundaries
 
-Handle expected outcomes such as cancellation, malformed input and denial
-through the operation's existing contract. When an error prevents completion,
-stop the affected operation and report the failure to its waiting owner.
-Reuse existing recovery when restart, crash, timeout or network loss calls for
-the same action. See Armstrong's
-[error-handling philosophy](https://erlang.org/download/armstrong_thesis_2003.pdf)
-and [fail fast](https://martinfowler.com/ieeeSoftware/failFast.pdf).
+Use the operation's existing outcome for cancellation, invalid input and
+denial. When an error prevents completion, stop the affected operation and
+report it to the waiting owner. Reuse recovery whenever the required action
+is the same. [Error-handling philosophy](https://erlang.org/download/armstrong_thesis_2003.pdf)
 
-A check for a stale result, an ordering fix or routing a failure to its waiter
-can restore the contract at the existing owner. State the expected outcome
-and verify the affected path. Feature state and performance controls follow
-the requirements and lifetime of their own operation.
+Before adding a retry, timeout, queue or fallback, identify the concrete
+failure the existing owner cannot resolve. Consider trust, authority, privacy,
+irreversible effects, unresolved callers and demonstrated resource or user
+impact. Put necessary recovery at the owner that can repeat the operation safely
+and bound its work. [End-to-end argument](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf)
 
-For extra failure recovery, such as a retry, timeout, queue or fallback,
-consider what the existing path would leave unresolved.
-
-- invalid input crossing a trust boundary,
-- a failure to enforce authority or privacy,
-- a durable or irreversible effect, or work the requester cannot repeat,
-- a waiting party that receives no truthful outcome,
-- user or resource impact demonstrated by a report, measurement or trace
-  through real producers.
-
-First check whether correcting ownership or using the existing failure path
-settles the outcome. Put any necessary retry at the owner that can repeat the
-operation safely and bound the work. See the
-[end-to-end argument](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf).
-Share a rule in the core when its meaning and lifetime match across runtimes
-and sharing reduces total ownership cost.
-
-When ordinary success can hide a broken enhancement, helper or fallback,
-exercise a control that requires that path and observes its intended effect.
-Use the existing operation report to expose the outcome and the reason its
-owner knows. See [RFC 9170, sections 2.2 and 4.4](https://www.rfc-editor.org/rfc/rfc9170.html#section-2.2).
-
-A single correction at the owner can resolve several symptoms with the same
-cause. Explain what the existing path misses and how the change was verified.
-Record a question in [TODO](../todo.md) when it matters to future work, with
-the observation or decision that would settle it.
+Exercise optional paths directly when ordinary success could conceal their
+failure. Keep the result and reason in the owning operation's report.
+[RFC 9170, sections 2.2 and 4.4](https://www.rfc-editor.org/rfc/rfc9170.html#section-2.2)
 
 ## Implementation Rules
 
@@ -274,10 +237,8 @@ the observation or decision that would settle it.
   separate even when their numbers match; straightforward local arithmetic needs
   no ceremonial constants. Follow
   [ES.45](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Res-magic).
-- Time-sensitive work carries its due instant. Pace a sequence from its previous
-  scheduled instant so late wakes do not compound drift. Select a platform wait
-  against the measured timing need; a requested sleep duration is not a guarantee
-  about when the thread or async task will run.
+- Pace recurring work against scheduled deadlines when drift matters. Choose
+  waits using measured timing needs.
 - Keep simple logic at its call site. Extract a helper for actual reuse, a
   substantial boundary, or a distinct concept whose name makes the caller clearer.
   In longer orchestration, keep the main flow readable and move substantial
@@ -316,10 +277,9 @@ the observation or decision that would settle it.
   needed for shutdown outlives the stop request. Replacing an exclusive resource
   awaits its predecessor's retirement, shared by repeated callers; a shared
   lease is released only after its replacement is confirmed. Blocking retirement
-  runs outside the owner's state lock. Some dependencies never settle once
-  closed, as a Browser connection can leave its promises pending: abort the
-  owner's waits instead of awaiting them, and bound late work. Convenience
-  actions never block lifecycle handling.
+  runs outside the owner's state lock. Cancel owned waits when a retired
+  dependency can stay pending, and bound late work. Keep optional actions off
+  the lifecycle path.
   A release failure must not skip independent owned cleanup; return the error
   after that cleanup settles. Skipped queued work still settles its caller
   through the operation's existing completion owner.
@@ -339,11 +299,8 @@ the observation or decision that would settle it.
   then pass typed values inward. Do not repeat shape checks already guaranteed by a
   schema, constructor or internal contract. Authorization and mutable state or
   resource identity remain checked where they can change.
-  Keep domain error meanings stable and map them into shared localized UI when
-  rendering: retained state keeps the failure fact, raw exceptions stay in
-  diagnostics, and only a transient notice may resolve its copy once.
-  [Versioning](./versioning.md) determines which
-  extensions are compatible; an optional field is not automatically compatible.
+  Keep stable domain errors in state and resolve localized copy at presentation.
+  Keep raw exceptions in diagnostics.
   Bounded queues apply backpressure rather than turning a valid burst into
   session failure.
 - Deployment configuration describes available services; room preferences
@@ -360,11 +317,9 @@ the observation or decision that would settle it.
   migration paths belong in ADR/research unless they explain a surviving constraint.
   Support Windows, macOS and Linux; new text files use LF and new filenames use
   ASCII, with format exceptions in [`.gitattributes`](../../.gitattributes).
-  Scripts use stable executable paths; physical confidence stays explicit in
-  [verification status](../verification-status.md).
-  Cargo build scripts read build-specific paths from the
-  [runtime build environment](https://doc.rust-lang.org/cargo/reference/environment-variables.html#environment-variables-cargo-sets-for-build-scripts),
-  so a shared cache does not retain a previous source directory.
+  Scripts use stable executable paths. Resolve build-specific paths from the
+  current build environment to keep artifacts safe to reuse across checkouts.
+  [Cargo build-script environment](https://doc.rust-lang.org/cargo/reference/environment-variables.html#environment-variables-cargo-sets-for-build-scripts)
 - Update generated files through their source schema, template or generator and
   the existing regeneration command; do not patch generated output by hand.
 - Retained tools declare their direct package dependencies. Documented TypeScript
@@ -443,34 +398,16 @@ emphasizes understanding generated changes before transferring their review cost
 Judge progress by accepted behavior and maintainable boundaries, not generated
 volume or an agent's confidence.
 
-Before changing production recovery or state, trace the real request producers
-and their guards. A test that bypasses disabled controls or writes private state
-does not alone establish a reachable product defect. Reference scans, including
-hits from tests and previews, are leads rather than proof of product use or
-absence. Follow the actual producer-to-consumer path, for a healthy sibling as
-well as the failing child of a shared resource, and check the changed boundary;
-isolated helper tests can miss a mismatch between the two ends.
+Trace the real producer, guards and consumer to establish reachability. Test
+the changed boundary with the resources production retains. For shared
+resources, observe the affected child and healthy siblings. Follow acquisition,
+commit, failure and retirement through replacement. Include late results or
+cleanup from the retired instance when ownership changes asynchronously.
 
-Compare preparation with live operation, and current implementations with
-supported compatibility paths. Exercise optional failure after success and a
-dependency that remains pending after cancellation; a timeout constant or a
-close call alone proves no deadline. Keep the shared resources and endpoints
-production retains while changing the external condition, including partial
-restoration rather than only full recovery. New request/connection IDs alone do
-not prove that a dependency's cached observations, failure state or resource
-lease have been refreshed. Check capture, encoded output, actual send and remote
-decode separately. A dependency's algorithm does not prove its adapter preserves
-assumptions about pacing, measurement or ownership. Check both commit and
-rollback while the surviving media still flows.
-Keep the regression at the owning boundary and verify it rejects the old
-behavior. Report which failure sequences were exercised, rather than treating
-test counts, file coverage or an earlier audit as proof of lifecycle coverage.
+Keep the regression at the owning boundary and verify that it catches the prior
+behavior. Exercise the dependency where its lifetime, timing or retained state
+determines the outcome. Record which behavior and operating limits the check
+covers. [Verification entry points](../../CONTRIBUTING.md#verification-entrypoints)
 
-Trace acquisition, use, commit and retirement, including replacement and failure.
-For async ownership, check A starting, B replacing it, then A completing or
-cleaning up. Where compatibility is promised or being established for public
-release, check actual old/new readers as well as the happy path. Ordinary private
-changes do not require support for stale private clients. Run proportionate checks through
-[the standard entry points](../../CONTRIBUTING.md#verification-entrypoints).
-This discipline does not authorize an unrelated repository rewrite or a new
-test suite for every helper.
+Use actual released readers and writers where compatibility is promised.
+[Versioning](./versioning.md#extending-interfaces)
