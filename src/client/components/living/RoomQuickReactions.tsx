@@ -9,7 +9,7 @@ import { useAnchoredPopover } from "./use-anchored-popover";
 const QUICK_REACTIONS: readonly ReactionId[] = ["thumbsup", "thumbsdown", "tomato", "poop"];
 const SELF_QUICK_REACTIONS: readonly ReactionId[] = ["thumbsup", "thumbsdown", "laugh", "heart"];
 
-/** Brief person actions leave the conversation and composer available. */
+/** Participant reactions stay open for repeated sends. */
 export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, hostPeerId, reactionIds, canSend, onSend, onClose, side = "above" }: {
   id: string; trigger: HTMLElement; person: InteractionParticipant; selfPeerId: string | null; hostPeerId?: string;
   reactionIds: readonly ReactionId[]; canSend: boolean;
@@ -43,9 +43,6 @@ export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, 
       {identity ?? <RoomReactionTarget person={person} selfPeerId={selfPeerId} hostPeerId={hostPeerId} />}
     </div>
     <RoomReactionGrid reactionIds={personReactionIds(choices, person, selfPeerId)} canSend={canSend}
-      onSend={reaction => {
-        panel.current?.hidePopover();
-        onSend(reaction, person.peerId === selfPeerId ? undefined : person.peerId);
-      }} compact={!expanded} />
+      onSend={reaction => onSend(reaction, person.peerId === selfPeerId ? undefined : person.peerId)} compact={!expanded} />
   </div>;
 }

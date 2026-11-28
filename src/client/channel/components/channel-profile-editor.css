@@ -1,13 +1,10 @@
 .c3-profile-editor { display: inline-flex; flex: none; }
-.c3-name-popover { width: min(320px, calc(100vw - 24px)); padding: 16px; }
-.c3-name-popover h2 { margin: 0 0 12px; font-size: 16px; }
-.c3-name-popover form { display: grid; gap: 8px; }
-.c3-name-popover label { color: var(--muted); font-size: 12px; font-weight: 600; }
-.c3-name-popover .lr-input { min-width: 0; }
-.c3-name-popover .lr-input input { width: 100%; }
-.c3-profile-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.c3-profile-form { display: grid; gap: 10px; }
+.c3-profile-form > label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.c3-profile-form .lr-input { min-width: 0; }
+.c3-profile-form .lr-input input { width: 100%; }
+.c3-profile-form > .c3-form-actions { margin-top: 6px; }
 .c3-profile-status { margin: 0; color: var(--muted); font-size: 12px; }
-.c3-name-popover .c3-settings-error { margin: 0; color: var(--danger-ink); font-size: 12px; overflow-wrap: anywhere; }
 .c3-profile-picture > .c3-identity-upload { gap: 8px; margin: 0; }
 .c3-profile-picture .c3-identity-upload-actions { display: grid; justify-items: start; }
 .c3-profile-picture .c3-identity-image-preview { background: var(--profile-color); }

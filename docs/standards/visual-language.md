@@ -414,9 +414,10 @@ that every popup should acquire.
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
 | Use a tool outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
-An immediate command menu is not an editing form. Inputs, preview and submission
-belong to a named task surface, with one title and a clear return path. Keep long
-contents scrollable inside that surface, preserve access to its primary action,
+A card groups an object's details and actions. Keep immediate adjustments beside
+the object. Give a draft editor a title and explicit Save and Cancel actions.
+Keep it open when the user clicks outside. Keep long contents scrollable inside
+that surface, preserve access to its primary action,
 and return focus to the invoking object or its surviving neighbour. The actual
 operation owns pending feedback: saving and removing must not animate each
 other's buttons. Cancelling presentation does not undo a committed operation or
@@ -446,17 +447,15 @@ Persistent room utilities use the shared floating panel without reflowing the
 living room. The shell owns visibility, focus return, movement, resizing and
 viewport/keyboard bounds; contents retain their domain state. Support title-bar
 dragging, corner resizing and equivalent keyboard controls without a second
-placement menu. The couch's full interaction palette starts beside its chosen
-participant, stays open after sending and keeps its position when retargeted.
-One-shot settings and guidance retain their existing disclosures. Anchored
-menus use native popovers and shared viewport placement; a small parent panel
+placement menu. One-shot settings and guidance retain their existing disclosures.
+Anchored menus use native popovers and shared viewport placement; a small parent panel
 must not clip their actions. Browsers without the Popover API use one shared
 platform polyfill installed before UI mounting; controls retain the same
 visibility, focus and dismissal contract. Escape closes
 inner guidance first, then the most recently opened floating panel, then theater
 mode; an IME composition must not dismiss these surfaces.
 The interaction window keeps its conversation and composer available while
-reacting. A current participant's message avatar or voice avatar opens a small
+reacting. Selecting a participant on the channel couch opens a small
 attached palette with thumbs up/down and the two throwing props; one's own
 entry uses laugh and heart in place of throws. Throwing props use the same button
 and illustration size as other reactions; their artwork and a quiet background
@@ -464,8 +463,7 @@ distinguish them. More reactions expands
 the same curated choices on demand, with a labelled back arrow in the heading.
 Do not add a second roster or reflow the list. The native
 popover owns outside-click and Escape dismissal; sending keeps it open for
-repeated interaction. The couch retains its movable full palette. Both surfaces
-reuse target identity, reaction buttons and the existing send owner.
+repeated interaction.
 Live reactions can appear briefly in the conversation surface without moving its
 layout. Retention and export details belong in settings, not beside every entry.
 Detachable tools reuse the same content in the browser's own always-on-top frame.

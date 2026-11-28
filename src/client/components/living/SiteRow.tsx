@@ -4,6 +4,11 @@ import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import "./site-row.css";
 
+function siteAddress(origin: string): string {
+  const url = URL.canParse(origin) ? new URL(origin) : null;
+  return url?.protocol === "https:" ? url.host : origin;
+}
+
 /** The row opens a site. Its trailing action opens that site's details. */
 export function SiteRow({ name, origin, statuses, disabled, onOpen, onManage }: {
   name?: string;
@@ -17,11 +22,11 @@ export function SiteRow({ name, origin, statuses, disabled, onOpen, onManage }: 
   const statusId = useId();
   return <div className="lr-site-row lr-embedded-actions">
     <button className="lr-site-row-open" type="button" disabled={disabled} onClick={onOpen}
-      aria-label={`${t("client.bookmarks.open")} ${name || origin}`} aria-describedby={statuses ? statusId : undefined}>
+      aria-label={`${t("client.bookmarks.open")} ${name ? `${name}, ${origin}` : origin}`} aria-describedby={statuses ? statusId : undefined}>
       <span className="lr-site-row-symbol"><Glyph name="globe" size={20} /></span>
       <span className="lr-site-row-identity">
         {name && <strong>{name}</strong>}
-        <span className="lr-site-row-address" dir="ltr">{origin}</span>
+        <span className="lr-site-row-address" dir="ltr" title={origin}>{siteAddress(origin)}</span>
         {statuses && <span id={statusId}>{statuses}</span>}
       </span>
     </button>
