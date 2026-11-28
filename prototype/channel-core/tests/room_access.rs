@@ -767,6 +767,59 @@ fn open_site_visitors_enter_public_rooms_without_future_private_grants() {
 }
 
 #[test]
+fn topology_waits_for_pending_read_policy_and_resumes_after_the_writer_reply() {
+    use piik_channel_core::wire::Request;
+
+    let mut network = core();
+    let owner = Uuid::new_v4();
+    let reader = Uuid::new_v4();
+    let (owner_session, _, _) = admit(&mut network, owner,
+        json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+    let (reader_session, _, snapshot) = admit(&mut network, reader,
+        json!({"type":"join","name":"Reader"}));
+    let owner_user = snapshot.sessions.iter().find(|entry| entry.id == owner_session).unwrap().user_id;
+    let reader_user = snapshot.sessions.iter().find(|entry| entry.id == reader_session).unwrap().user_id;
+    let id = room(&mut network, owner, "private", false);
+    let key = invite(&mut network, owner, &id);
+    command(&mut network, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    let query = || json!({"type":"room_topology","roomId":id,"requestId":"inspect-policy"});
+    let has_topology = |effects: &Effects| effects.events.iter().any(|(recipient, event)|
+        *recipient == reader && matches!(event, Event::Reply { request_id, result: ReplyResult::Topology { .. }, .. }
+            if request_id == "inspect-policy"));
+    let has_error = |effects: &Effects, code: &str| effects.events.iter().any(|(recipient, event)|
+        *recipient == reader && matches!(event, Event::Reply { request_id, result: ReplyResult::Error { code: actual }, .. }
+            if request_id == "inspect-policy" && actual == code));
+    assert!(has_topology(&command(&mut network, reader, query())));
+
+    // A pending name edit leaves the previously applied read policy valid.
+    let pending = network.authority.handle(owner, Request::parse(&json!({
+        "type":"update_room","roomId":id,"name":"Renamed","requestId":"rename"
+    }).to_string()).unwrap(), 100);
+    assert!(pending.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    assert!(has_topology(&command(&mut network, reader, query())));
+    network.deliver(pending);
+
+    // The room writer refuses removing its owner, so reads resume unchanged.
+    let refused = network.authority.handle(owner, Request::parse(&json!({
+        "type":"revoke_room_access","roomId":id,"userId":owner_user,"requestId":"refused-revoke"
+    }).to_string()).unwrap(), 100);
+    assert!(refused.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    assert!(has_error(&command(&mut network, reader, query()), "room_unavailable"));
+    let reply = network.deliver(refused);
+    assert!(reply.events.iter().any(|(recipient, event)| *recipient == owner && matches!(event,
+        Event::Reply { request_id, result: ReplyResult::Error { .. }, .. } if request_id == "refused-revoke")));
+    assert!(has_topology(&command(&mut network, reader, query())));
+
+    let revoked = network.authority.handle(owner, Request::parse(&json!({
+        "type":"revoke_room_access","roomId":id,"userId":reader_user,"requestId":"revoke"
+    }).to_string()).unwrap(), 100);
+    assert!(revoked.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    assert!(has_error(&command(&mut network, reader, query()), "room_unavailable"));
+    network.deliver(revoked);
+    assert!(has_error(&command(&mut network, reader, query()), "room_access_required"));
+}
+
+#[test]
 fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
     let mut core = core();
     let owner = Uuid::new_v4();

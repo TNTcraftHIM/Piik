@@ -271,12 +271,29 @@ mod tests {
             let sites = Sites::open(directory.path())?;
             assert!(sites.publication()?.is_none());
             sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
+            let other = serde_json::from_value(serde_json::json!({"mode":"link"}))?;
+            sites.0.execute_batch("CREATE TEMP TRIGGER reject_language BEFORE INSERT ON app_setting
+                WHEN NEW.key='console_language' BEGIN SELECT RAISE(ABORT,'language refused'); END;")?;
+            let failed = sites.set_started(NonZeroU16::new(9000).unwrap(), &other, Some("en")).unwrap_err();
+            assert!(failed.to_string().contains("language refused"));
+            assert_eq!(sites.domain_port()?.unwrap().get(), 8791);
+            assert_eq!(sites.console_language()?.as_deref(), Some("zh"));
+            assert_eq!(serde_json::to_value(sites.publication()?.unwrap())?, serde_json::to_value(&record)?);
+            sites.0.execute_batch("DROP TRIGGER reject_language")?;
+            sites.set_started(NonZeroU16::new(9000).unwrap(), &other, Some("en"))?;
+            drop(sites);
+            let sites = Sites::open(directory.path())?;
+            assert_eq!(sites.domain_port()?.unwrap().get(), 9000);
+            assert_eq!(sites.console_language()?.as_deref(), Some("en"));
+            assert_eq!(serde_json::to_value(sites.publication()?.unwrap())?, serde_json::to_value(&other)?);
+            sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
             // A later start that names no language leaves the console's as it was.
             sites.set_started(NonZeroU16::new(8792).unwrap(), &record, None)?;
             sites.set_startup(&StartupIntent::Owned)?;
         }
         // The record outlives the App, with the preference on or off.
         let sites = Sites::open(directory.path())?;
+        assert!(matches!(sites.startup()?, StartupIntent::Owned));
         let stored: String = sites.0.query_row("SELECT value FROM app_setting WHERE key='startup'", [], |row| row.get(0))?;
         assert_eq!(stored, r#"{"kind":"owned"}"#);
         sites.set_startup(&StartupIntent::None)?;

@@ -1513,6 +1513,49 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
 }
 
 #[tokio::test]
+async fn metrics_batch_driver_preserves_scoped_siblings() -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+
+    let f = Fixture::new(vp8()).await?;
+    let result = async {
+        let retired = f.plans[0].id;
+        f.driver.pairs[&retired].pc.close().await?;
+        let measured = f.driver.connection_metrics("room", Some(f.publication.id)).await?;
+        ensure!(measured.len() == f.plans.len() - 1);
+        for plan in f.plans.iter().filter(|p| p.id != retired) {
+            let sample = measured.iter().find(|m| m.pair_id == plan.id).context("missing sibling")?;
+            ensure!(sample.peer_id == plan.peer_id);
+            ensure!(sample.connection_id == f.driver.pairs[&plan.id].pc.instance);
+        }
+        ensure!(f.driver.connection_metrics("room", Some(Uuid::new_v4())).await?.is_empty());
+        ensure!(f.driver.connection_metrics("other", Some(f.publication.id)).await?.is_empty());
+        Ok(())
+    }.await;
+    f.close().await;
+    result
+}
+
+#[tokio::test]
+async fn metrics_batch_keeps_current_instances() -> Result<()> {
+    let runtime = Runtime::new(None);
+    let pair = Uuid::new_v4();
+    let sibling = Uuid::new_v4();
+    let (retired, _) = crate::peer::tests::support::endpoint(&runtime, pair).await?;
+    let (healthy, _) = crate::peer::tests::support::endpoint(&runtime, sibling).await?;
+    let requested = vec![(pair, retired.instance), (sibling, healthy.instance)];
+    retired.close().await?;
+    let (replacement, _) = crate::peer::tests::support::endpoint(&runtime, pair).await?;
+    let batch = runtime.connection_metrics(requested.clone()).await?;
+    ensure!(batch.len() == 1 && batch[0].1.connection_id == healthy.instance);
+    let batch = runtime.connection_metrics(vec![(pair, replacement.instance)]).await?;
+    ensure!(batch.len() == 1 && batch[0].1.connection_id == replacement.instance);
+    runtime.task.abort();
+    runtime.stopped().await;
+    ensure!(runtime.connection_metrics(requested).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn metrics_keep_sdk_sample_clock_and_discard_retired_mid_events() -> Result<()> {
     let runtime = Runtime::new(None);
     let (pc, _) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;

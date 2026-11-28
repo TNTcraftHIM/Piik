@@ -1,7 +1,7 @@
 # Piik App
 
 This reference covers the 3.0 internal test App supplied to testers. Public
-downloads and the online Demo still use 2.x; use the [2.6.0 App reference](https://github.com/TNTcraftHIM/Piik/blob/v2.6.0/cmd/piik-app/README.md) for those versions.
+downloads and the online Demo still use 2.x; use the [2.x App reference](https://github.com/TNTcraftHIM/Piik/blob/v2.8.0/cmd/piik-app/README.md) for those versions.
 
 English · [简体中文](./README.zh-CN.md) · [Getting started](../../docs/guide/getting-started.md)
 
@@ -31,14 +31,13 @@ For a blocked Mac build, follow the [Mac opening steps](../../docs/guide/trouble
 ## Modes
 
 Select **Set up and start**, choose **Local network** or **Public invite**,
-then select **Open Piik**. To return to a running site, select **Continue**. Anyone opening its address can create a room;
-a private room needs its own invitation or password.
+then select **Open Piik**. App remembers a successful setup. Next time, select
+**Start** to reuse it or **Change settings** to edit it. To return to a running
+site, select **Continue**.
 
-The launcher's mode preference stays in the current interface. An App-owned startup
-choice also saves the mode in App and starts it on the next run. Returning to
-an already running site keeps its current mode. To choose another mode, first
-clear **Open my site when App starts** if enabled, finish your activities, then
-quit App normally and reopen the launcher.
+To change a running site's setup, clear **Open my site when App starts** if
+enabled, finish your activities and quit App normally. Reopen App and select
+**Change settings**.
 
 ### Local Network
 
@@ -102,8 +101,8 @@ Open **Bookmarks** in the launcher. Use **Open** beside a site to visit it, or
 
 - **Bookmark** saves the site's address and optional name for later visits.
 - **Open this site when App starts** opens an external site's fixed address.
-  For the current App-owned site, it saves the Local network or Public invite mode;
-  App starts that mode and opens its new ready address. The launcher names
+  For the current App-owned site, it uses the saved setup and opens the new
+  ready address. The launcher names
   this choice **Open my site when App starts (mode)**. Clear it to return to
   the launcher on the next start; the current site keeps running.
 - **Revoke App access** stops that site's App hosting and control connections.

@@ -1265,7 +1265,7 @@ impl Driver {
                     })
             })
         };
-        let mut connections = Vec::new();
+        let mut requested = Vec::new();
         for (id, pair) in &self.pairs {
             let has_flow = pair
                 .plan
@@ -1277,7 +1277,11 @@ impl Driver {
             {
                 continue;
             }
-            let measured = pair.pc.connection_metrics().await?;
+            requested.push((*id, pair.pc.instance));
+        }
+        let mut connections = Vec::new();
+        for (id, measured) in self.transport.connection_metrics(requested).await? {
+            let pair = &self.pairs[&id];
             let mut streams = Vec::new();
             for stream in measured.streams {
                 let flow_id = if stream.outgoing {
@@ -1315,7 +1319,7 @@ impl Driver {
                 });
             }
             connections.push(PeerConnectionMetrics {
-                pair_id: *id,
+                pair_id: id,
                 connection_id: measured.connection_id,
                 peer_id: pair.plan.peer_id,
                 sample_timestamp_ms: measured.sample_timestamp_ms,
