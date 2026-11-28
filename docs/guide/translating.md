@@ -99,10 +99,10 @@ layout questions, so contributors can coordinate work and review.
    messages and title labels, write natural [playful entries](#playful-copy), and
    rename the three exports. Use `Partial<Record<CopyKey, string>>` for optional
    message catalogs; retain `TitleFrameCatalog` and `PlayfulCatalog` from `zh.ts`.
-   You can reuse the English title/playful
-   catalogs until those optional surfaces are translated.
-   Chinese currently defines the key set; either existing language can provide
-   context. Include translated keys only; missing messages use the shared English fallback.
+   Translate all current interface messages, title labels and playful copy before
+   review. Chinese currently defines the key set; either existing language can
+   provide context. The shared English fallback remains available for keys added
+   in later updates.
 2. Import the exports in [locales/index.ts](../../src/client/locales/index.ts)
    and add one registry entry. For example, **after translating** the catalogs:
 

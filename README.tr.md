@@ -13,7 +13,13 @@
   <img src="https://img.shields.io/badge/viewers-up_to_20-36564f?style=flat-square" alt="En fazla 20 izleyici">
   <img src="https://img.shields.io/badge/media-P2P_first-36564f?style=flat-square" alt="Önce P2P medya">
 </p>
-<p align="center"><a href="./README.md">English</a> · <a href="./README.zh-CN.md">简体中文</a> · Türkçe</p>
+<div align="center">
+<a href="./README.md">English</a> · <a href="./README.zh-CN.md">简体中文</a>
+<details>
+<summary>Diğer diller</summary>
+Türkçe README
+</details>
+</div>
 
 Piik, arkadaşlarınızla özel canlı yayınlar (oyunlar, film geceleri, çizimler ve fotoğraflar) yapmak için ücretsiz, açık kaynaklı bir ekran paylaşım aracıdır. Ne paylaşacağınızı seçin ve bir davet gönderin. Arkadaşlarınız tarayıcılarından izler. Ayrıca Piik'i kendi sunucunuzda da barındırabilirsiniz.
 
