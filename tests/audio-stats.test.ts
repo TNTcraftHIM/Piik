@@ -69,7 +69,7 @@ function outboundReport(
 }
 
 describe("audio stats selection", () => {
-  it("uses the same fresh RTCP loss for voice and screen sound without inheriting replaced tracks", () => {
+  it("uses the receiver's last RTCP loss for voice and screen sound without inheriting replaced tracks", () => {
     const voicePrevious = createStatsAccumulator(), screenPrevious = createStatsAccumulator();
     const sample = (timestamp: number, feedbackTimestamp: number, track = "audio-a", fractionLost = 0.125) => {
       const report = outboundReport(timestamp, timestamp * 10, timestamp * 20);
@@ -87,7 +87,7 @@ describe("audio stats selection", () => {
     };
     expect(sample(1000, 900)).toBeNull();
     expect(sample(2000, 1900)).toBe(12.5);
-    expect(sample(3000, 1900)).toBeNull(); // Local polling is not a new RTCP report.
+    expect(sample(3000, 1900)).toBe(12.5); // What the receiver last reported stands until its next report.
     expect(sample(4000, 3900, "audio-b")).toBeNull(); // Reused feedback ID, different track.
     expect(sample(5000, 4900, "audio-b", 0.25)).toBe(25);
     expect(sample(6000, 5900, "audio-b", 0)).toBe(0);

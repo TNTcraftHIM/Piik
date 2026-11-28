@@ -326,6 +326,19 @@ identify the next attempt's timer or determine a general connection deadline.
 
 ### Slow Direct Signaling And Early Relay Preparation
 
+A beta.68 four-Browser control used an independent room writer, a source B,
+viewer C and a chat-only relay A. Routers blocked B–C UDP. A–C was requested
+at 43 ms; B–A followed the direct failure at 14.657 s, and C presented video
+at 16.692 s. Setting A's forwarding limit to zero removed its screen flows;
+a separate zero-limit run granted none during 55 seconds.
+
+Two private early-completion candidates were not adopted. A direction-specific
+hint did not activate when B–A connected first. Reusing ordinary frontiers covered
+both directions in the model, but its Browser control still allocated A–C only
+after direct failure. With A–C already confirmed, the baseline itself completed
+the route promptly. The captured state places the remaining delay between room
+advice and Channel pair allocation; it does not identify the admission condition.
+
 Four loopback Chromium clients compared on-demand recovery at `3c7059b0`
 with a variant that prepared relays while direct signaling was pending. Each
 build ran once per condition (ten runs). Before C subscribed to B's screen,

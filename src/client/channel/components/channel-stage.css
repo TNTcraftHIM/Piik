@@ -6,11 +6,12 @@
 .c3-monitor-directory-heading small, .c3-monitor-heading small { color: var(--muted); font-size: 11px; font-weight: 400; }
 .c3-monitor-offers { display: flex; flex-wrap: wrap; gap: 10px; }
 .c3-monitor-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 8px 10px; background: var(--wall); border: 1px solid var(--line); border-radius: var(--c3-surface-radius); }
-.c3-monitor-offer-identity { display: flex; flex: 1 1 220px; align-items: center; gap: 8px; min-width: 0; }
+.c3-monitor-offer-identity { display: flex; flex: 1 1 min-content; align-items: center; gap: 8px; min-width: 0; }
 .c3-monitor-offer-identity > svg { flex: none; width: 26px; height: 33px; }
 .c3-monitor-offer-identity > div { min-width: 0; }
-.c3-monitor-offer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.c3-monitor-offer-actions { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
 .c3-monitor-offer strong, .c3-monitor-source strong { display: block; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
+.c3-monitor-offer strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }
 .c3-monitor-offer small { display: block; font-size: 10px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
 .c3-monitor-offer .lr-btn { flex: none; }
 .c3-monitor-offer > .c3-picture-failure { flex-basis: 100%; }

@@ -21,6 +21,11 @@ export class WatchPlayer {
   stopRequested = false;
   blockedReason: "autoplay" | "local-seek" | null = null;
   get blocked(): boolean { return this.blockedReason !== null; }
+  private displacedWithoutRange = false;
+  get resyncAvailable(): boolean {
+    return this.displacedWithoutRange && this.offset !== null && this.alignedPlayback === this.playback &&
+      (this.localState?.readyState ?? 0) >= HAVE_FUTURE_DATA && this.media.playbackAvailable?.() !== false;
+  }
   private failure: string | typeof unsupportedRate | typeof retiredSource | null = null;
   get error(): string | null { return this.failure === unsupportedRate ? "watch_media_unsupported"
     : this.failure === retiredSource ? "watch_source_unavailable" : this.failure; }
@@ -33,6 +38,8 @@ export class WatchPlayer {
     return () => { this.mediaListeners.delete(listener); };
   };
   private offset: number | null = null;
+  /** The round trip of the reply the offset came from. The true offset lies within half of it either way. */
+  private offsetSpan = 0;
   private playback: WatchPlayback | null = null;
   private alignedPlayback: WatchPlayback | null = null;
   private prepared = false;
@@ -98,7 +105,8 @@ export class WatchPlayer {
       if (["waiting", "play", "playing", "pause", "seeked", "ratechange", "ended"].includes(event))
         void this.publish(event === "playing").catch(() => this.failMedia(new Error("watch_update_failed")));
     });
-    this.timer = setInterval(() => { void this.align(); }, 1000);
+    // A slow read must finish before periodic work can queue another alignment.
+    this.timer = setInterval(() => { if (!this.alignment) void this.align(); }, 1000);
   }
   async ready(signal: AbortSignal = this.lifetime.signal): Promise<void> {
     await this.media.ready(signal);
@@ -141,7 +149,7 @@ export class WatchPlayer {
       this.listening = { volume, muted };
     }
   }
-  inheritClock(player: WatchPlayer): void { this.offset = player.offset; }
+  inheritClock(player: WatchPlayer): void { this.offset = player.offset; this.offsetSpan = player.offsetSpan; }
   async restorePlayback(playback: WatchPlayback): Promise<void> {
     if (this.offset === null) throw new Error("watch_clock_unavailable");
     const state = await this.media.read();
@@ -151,7 +159,10 @@ export class WatchPlayer {
     await this.media.patch({ position: target, rate: playback.rate, paused: playback.paused });
   }
   calibrate(serverTime: number, start: number, end = performance.now()): void {
-    this.offset = serverTime - (start + end) / 2;
+    const offset = serverTime - (start + end) / 2, span = end - start;
+    // Prefer the shorter round trip while the offset intervals overlap.
+    const agrees = this.offset !== null && Math.abs(offset - this.offset) <= (span + this.offsetSpan) / 2;
+    if (!agrees || span <= this.offsetSpan) { this.offset = offset; this.offsetSpan = span; }
     this.alignedPlayback = null;
     void this.align(true);
   }
@@ -253,6 +264,11 @@ export class WatchPlayer {
     // A paused anchor identifies a fixed position, including one keyboard seek step.
     const tolerance = force && playback.paused ? 0 : this.media.seekTolerance ?? (force ? 0.12 : 0.35);
     const displaced = Math.abs(state.position - target) > tolerance;
+    const offerResync = !force && displaced && state.buffered === null;
+    if (this.displacedWithoutRange !== offerResync) {
+      this.displacedWithoutRange = offerResync;
+      this.changed();
+    }
     const prior = this.alignedPlayback;
     // A new anchor supersedes the issued command even while the provider reports an older sample.
     const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, clock), end) - target) > tolerance;

@@ -596,6 +596,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     </div>}
     {Array.from(stopped.errors, ([key, error]) => <div key={key} className="c3-notice is-error">
       <Glyph name="alert" size={20} /><div className="c3-notice-message"><strong>{error.label}</strong><ChannelSettingsError error={error.code} /></div>
+      <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
+        onClick={error.retry} />
       <Btn icon="x" title="notice.dismiss" hint="hint-close" size="compact" quiet onClick={() => stopped.clearError(key)} />
     </div>)}
     {state && failure.message && <div className="c3-notice is-error" role="alert"><Glyph name="alert" size={20} /><span className="c3-notice-message">{errorRoomName

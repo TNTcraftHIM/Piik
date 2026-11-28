@@ -325,7 +325,7 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 [data-layout="living"] .c3-workspace[hidden] { display: none; }
 [data-layout="living"] .c3-workspace.has-screens > .c3-monitor { flex: 1; }
 /* Discard the old horizontal footprint while the fitted tiles take their new width. */
-[data-layout="living"] .c3-monitor-grid[data-fitted]:not(.is-focused) { overflow-x: clip; }
+[data-layout="living"] .c3-monitor-grid[data-fitted]:not(.is-focused) { flex: 1 0 auto; overflow-x: clip; }
 [data-layout="living"] .c3-workspace:not(.has-screens) > .c3-monitor { flex: none; }
 [data-layout="living"] .c3-workspace .c3-conversation { flex: 1; }
 .c3-shell[data-layout="living"] > .c3-room-presence { grid-area: couch; position: relative; padding: 10px var(--room-inset) 14px; }
@@ -490,6 +490,8 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 [data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) > .c3-voice-room-info { contain: inline-size; }
 [data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) > .c3-voice-room-actions { grid-column: 1 / -1; }
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor { --stage-padding: 0px; padding: 0; }
+/* A phone's picture runs edge to edge. What is offered beside it is content and keeps the room's inset. */
+.c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor > .c3-monitor-directory { padding: 8px var(--room-inset) 4px; }
 [data-layout="living"][data-sidebars="phone"] .c3-monitor:not(.is-theater) .c3-monitor-heading:has(.c3-monitor-layout) { display: flex; justify-content: flex-end; }
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-heading > div:first-child { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-grid { gap: 4px; }
