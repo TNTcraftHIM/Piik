@@ -32,15 +32,16 @@ from a real page start contains the pair. With pairs from stitched, partial
 and plain timelines the question you put, what the two readings represent,
 has an answer, and a bound or a narrower association can follow from it.
 
-## Seen, and one thing found
+## Seen
 
 Your compact controls, on the playback preview and the room at 360, 390 and
 820: play, mute, volume and fullscreen stay, the window actions are in
 settings. Accepted.
 
-Found while looking, mine to handle: at 360 the dock has no room for the
-chat control, which goes to the header, and the header then takes a second
-row, only while a picture shows. At 390 it stays one row.
+Withdrawn: I wrote that at 360 the header takes a second row only while a
+picture shows. The room at 360 has that second row without a picture too, as
+`workspaceLayout` says it should, and the people control stands in the same
+place in both. Nothing to handle.
 
 Mine, open: an embedded player asks for play twice; the remaining interface
 findings; whether a sharer who started by one press is told that closing the
