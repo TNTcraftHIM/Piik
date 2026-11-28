@@ -48,7 +48,7 @@ export interface WatchReceiving {
   failed?: boolean;
   /** This endpoint moved to the sharer's bytes by itself after the site did not play. */
   fellBack?: boolean;
-  /** No connection carries the sharer's bytes to this endpoint yet. The room sets no end to that wait, so the person is told what it is. */
+  /** The current receiving plan has no upstream yet. */
   connecting?: boolean;
   pending?: boolean; disabled?: boolean; onPeer(): void; onDirect(): void;
 }
@@ -626,6 +626,13 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   useEffect(() => { if (ready) clearFailure?.(); }, [ready]);
   const nativeEntryBlocked = inputs?.some(input => !input.selected && input.switchReady)
     && !fullscreen.active && !(document.fullscreenEnabled && activeVideo?.parentElement?.requestFullscreen);
+  const windowControls = {
+    picture: { ...picture, toggle: pictureToggle },
+    canPlay: ready && !inputs?.some(input => !input.selected && input.switchReady),
+    theaterMode, onToggleTheater,
+    fullscreen: { ...fullscreen, ready: fullscreen.ready && !nativeEntryBlocked },
+    fullscreenFailed, toggleFullscreen: fullscreenToggle, quiet: true,
+  };
   return <div className="c3-video c3-mini-player" data-tooltip-player data-controls-hidden={visibility.hidden} data-thumbnail={thumbnail || undefined} inert={presentation === "background"}>
     {rendered.map(input => <ChannelVideoInput key={`${input.flowId}:${input.stream.id}`} input={input} visible={shown(input)} held={held && shown(input)}
       negotiatedFlowId={"localDisplayKey" in input ? undefined : input.flowId}
@@ -650,12 +657,12 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
             if (audio.level === 0) output.current?.setLevel(1);
             output.current?.setMuted(!silent);
           }} />
-        <input className="c3-mini-volume" type="range" min="0" max={audio.boostAvailable ? 2 : 1} step="0.05" value={hasAudio ? audio.level : 0}
+        {!thumbnail && <input className="c3-mini-volume" type="range" min="0" max={audio.boostAvailable ? 2 : 1} step="0.05" value={hasAudio ? audio.level : 0}
           disabled={!hasAudio} aria-label={t(volumeTitle)} aria-valuetext={hasAudio ? `${Math.round(audio.level * 100)}%` : t("playback.noAudio")}
           onChange={event => {
             const level = Number(event.currentTarget.value);
             output.current?.setLevel(level); output.current?.setMuted(false);
-          }} />
+          }} />}
       </>}
       <span className="c3-mini-space" />
       <RoomChatToggle session={interaction} quiet />
@@ -677,7 +684,16 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           if (event.target === event.currentTarget) setPictureOpen(event.newState === "open");
         }}>
         <PlaybackSettingsHeading onClose={() => picturePanel.current?.hidePopover()} />
-        {pictureOpen && <PlaybackSettings buffering={!owned && !localSource ? buffering : undefined} picture={{ pictureFit, pictureRotation,
+        {pictureOpen && thumbnail && !localSource && <div className="lr-audio-settings">
+          <AudioVolumeControl volume={hasAudio ? audio.level : 0} max={audio.boostAvailable ? 2 : 1}
+            disabled={!hasAudio} label={volumeTitle} onVolume={level => {
+              output.current?.setLevel(level); output.current?.setMuted(false);
+            }} />
+        </div>}
+        {pictureOpen && <PlaybackSettings buffering={!owned && !localSource ? buffering : undefined}
+          windowControls={<div className="c3-watch-settings-window">
+            <PlaybackWindowControls {...windowControls} group={thumbnail ? "all" : "display"} />
+          </div>} picture={{ pictureFit, pictureRotation,
           setPictureFit: (fit: VideoFit) => { setPictureFit(fit); saveRoomPreferences({ pictureFit: fit }); },
           setPictureRotation,
         }} preview={owned ? { autoPause: previewAutoPause, onChange: autoPause => {
@@ -689,11 +705,10 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
             picturePanel.current?.hidePopover(); pictureTrigger.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); onRetryPicture();
           }} /> : null} />}
       </div>
-      <PlaybackWindowControls picture={{ ...picture, toggle: pictureToggle }} quiet
-        canPlay={ready && !inputs?.some(input => !input.selected && input.switchReady)}
-        theaterMode={theaterMode} onToggleTheater={onToggleTheater}
-        fullscreen={{ ...fullscreen, ready: fullscreen.ready && !nativeEntryBlocked }} fullscreenFailed={fullscreenFailed}
-        toggleFullscreen={fullscreenToggle} />
+      {!thumbnail && <span className="c3-watch-wide-windows">
+        <PlaybackWindowControls {...windowControls} group="display" />
+      </span>}
+      {!thumbnail && fullscreen.supported && <PlaybackWindowControls {...windowControls} group="fullscreen" />}
     </div>
     <PlaybackControlsReveal controls={controls} controlsId={controlsId} hidden={visibility.hidden} />
   </div>;

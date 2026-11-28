@@ -25,8 +25,12 @@ test("picture feedback follows live publications across room views and reconnect
     await act(() => action.run("sourceA", fail, "A"));
     await act(() => root.render(createElement(Page, { owner: "page", room: "b" })));
     await act(() => action.run("sourceB", fail));
-    await act(() => action.run("sourceA", fail, "renamed"));
-    expect(action.errors.get("sourceA")).toEqual({ code: "picture_failed", label: "renamed" });
+    const stop = vi.fn(fail);
+    await act(() => action.run("sourceA", stop, "renamed"));
+    const feedback = action.errors.get("sourceA")!;
+    expect(feedback).toMatchObject({ code: "picture_failed", label: "renamed" });
+    await act(() => feedback.retry());
+    expect(stop).toHaveBeenCalledTimes(2);
     expect([...action.errors.keys()].sort()).toEqual(["sourceA", "sourceB"]);
     await act(() => action.run("sourceB", async () => {}));
     expect([...action.errors.keys()]).toEqual(["sourceA"]);

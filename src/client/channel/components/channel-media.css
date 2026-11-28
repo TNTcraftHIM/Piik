@@ -28,11 +28,12 @@
 .c3-watch-inline-volume { display: flex; width: clamp(var(--control-compact-size), 13cqi, calc(2 * var(--control-dense-size))); }
 .c3-watch-inline-volume input { width: 100%; min-width: 0; height: 28px; margin: 0; accent-color: var(--action); cursor: pointer; }
 .c3-watch-wide-windows { display: none; }
-.c3-watch-settings-window { display: grid; gap: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--control-edge); }
+.c3-watch-settings-window { display: grid; gap: 4px; }
+.c3-watch-receiving > .c3-watch-settings-window { padding-block-start: 8px; border-block-start: 1px solid var(--control-edge); }
 .c3-watch-settings-window > b { font-size: 12px; }
 @container (min-width: 600px) {
   .c3-watch-wide-windows { display: flex; }
-  .c3-watch-player:not([data-thumbnail]) .c3-watch-settings-window { display: none; }
+  .c3-mini-player:not([data-thumbnail]) .c3-watch-settings-window { display: none; }
 }
 .c3-mini-message .c3-watch-result { flex-direction: column; max-width: min(360px, calc(100% - 24px)); text-align: center; }
 .c3-monitor-tile:not(.is-thumbnail) > .c3-watch-player:is([data-external], [data-failed]) { min-height: 240px; }
@@ -84,8 +85,7 @@
 .c3-watch-status { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; font-weight: 650; }
 .c3-watch-time { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .c3-watch-position[data-seeking] .c3-watch-time { color: var(--action); }
-.c3-mini-player[data-thumbnail] .c3-mini-controls > :is(.lr-chat-overlay-toggle, .lr-remote-controls),
-.c3-mini-player[data-thumbnail] .c3-mini-controls:not(.c3-watch-controls) .lr-playback-window { display: none; }
+.c3-mini-player[data-thumbnail] .c3-mini-controls > :is(.lr-chat-overlay-toggle, .lr-remote-controls) { display: none; }
 .c3-mini-player[data-thumbnail] > .lr-remote-input-surface,
 /* A thumbnail drops the waiting status but keeps a failure: Retry picture stays reachable there. */
 .c3-mini-player[data-thumbnail]:not(.c3-watch-player) > .c3-mini-message:not([data-source-paused], :has(> .c3-picture-failure)),
@@ -202,7 +202,6 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  /* A sentence that says what the wait is wraps inside the picture, as a failure's message does. */
   max-width: calc(100% - 24px);
   padding: 10px 14px;
   border-radius: var(--c3-inset-radius);

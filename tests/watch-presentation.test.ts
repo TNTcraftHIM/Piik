@@ -336,7 +336,7 @@ describe("Webpage watch presentation", () => {
     expect(channelErrorPresentation("https://media.test/private?grant=secret", key => locales.en.copy[key]).message).not.toContain("secret");
   });
 
-  it("tells a viewer on the sharer's route that no connection carries the video yet, and what they can do", () => {
+  it("distinguishes a missing peer route from waiting for a picture", () => {
     setCopy({ lang: "en" });
     const element = { ownerDocument: { fullscreenEnabled: false, pictureInPictureEnabled: false, visibilityState: "visible" } };
     const player = { video: element, presentation: { kind: "video", element }, media: {}, subscribeMedia: () => () => {},
@@ -346,9 +346,9 @@ describe("Webpage watch presentation", () => {
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
       receiving: { peerAvailable: true, peerSupported: true, mode: "peer", browserSource: false, connecting, onPeer: vi.fn(), onDirect: vi.fn() },
     }));
-    expect(render(true)).toContain("Connecting to the sharer. If it does not connect, choose another way to receive.");
+    expect(render(true)).toContain("Waiting for a video connection.");
     // With a connection in place the wait is the ordinary one for a picture.
-    expect(render(false)).not.toContain("Connecting to the sharer");
+    expect(render(false)).not.toContain("Waiting for a video connection.");
     expect(render(false)).toContain(t("en", "watch.waiting"));
   });
 

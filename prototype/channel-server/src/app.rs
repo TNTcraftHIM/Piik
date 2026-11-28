@@ -140,7 +140,7 @@ type HostKey = (String, Uuid, Uuid);
 struct LocalSite {
     origin: String,
     invitation: String,
-    request: hosted::Request,
+    mode: hosted::Mode,
     permission: Arc<Permission>,
 }
 struct Registry {
@@ -858,20 +858,20 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     };
     // The running site says how it is published; when none runs, its record does.
     let publication = registry.sites.publication()?;
-    let running = registry.local.as_ref().map(|local| &local.request);
-    let planned = publication.as_ref().map(|record| record.request(None));
+    let running = registry.local.as_ref();
     let mode = match &startup {
-        sites::StartupIntent::Owned => running.or(planned.as_ref()).map(|request| &request.mode),
+        sites::StartupIntent::Owned => running
+            .map(|local| &local.mode)
+            .or_else(|| publication.as_ref().map(|record| &record.mode)),
         _ => None,
     };
     let public_origin = match running {
-        Some(request) => request.public_origin.as_deref(),
-        None => match &startup {
-            sites::StartupIntent::Owned => planned
-                .as_ref()
-                .and_then(|request| request.public_origin.as_deref()),
-            _ => None,
-        },
+        Some(local) if matches!(local.mode, hosted::Mode::External) => Some(local.invitation.as_str()),
+        None if matches!(startup, sites::StartupIntent::Owned) => publication
+            .as_ref()
+            .filter(|record| matches!(record.mode, hosted::Mode::External))
+            .and_then(|record| record.public_origin.as_deref()),
+        _ => None,
     };
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
         "ownedSites":registry.local.as_ref().map(|local| vec![&local.origin,&local.invitation]).unwrap_or_default(),
@@ -989,7 +989,7 @@ async fn verify_launcher_site(app: &App, origin: &str) -> std::result::Result<()
     // An active LAN listener and the loopback listener serve the same App-owned domain.
     // Its ephemeral HTTPS certificate belongs to that listener only.
     let local = app.registry.lock().await.local.as_ref()
-        .filter(|local| matches!(local.request.mode, hosted::Mode::Local) && local.invitation == origin)
+        .filter(|local| matches!(local.mode, hosted::Mode::Local) && local.invitation == origin)
         .map(|local| local.origin.clone());
     verify_site(local.as_deref().unwrap_or(origin)).await
 }
@@ -1042,7 +1042,7 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
     };
     verify_launcher_site(&app, &origin).await?;
     let local = app.registry.lock().await.local.as_ref().is_some_and(|site| {
-        site.origin == origin || (site.invitation == origin && matches!(site.request.mode, hosted::Mode::Local))
+        site.origin == origin || (site.invitation == origin && matches!(site.mode, hosted::Mode::Local))
     });
     let latest = navigation.latest.lock().unwrap();
     if *latest != intent {
@@ -4290,7 +4290,7 @@ mod lifecycle_tests {
         assert_eq!(verify_site(&lan_origin).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
         app.registry.lock().await.local = Some(LocalSite {
             origin: site_origin.clone(), invitation: lan_origin.clone(),
-            request: serde_json::from_value(json!({"mode":"local"})).unwrap(),
+            mode: hosted::Mode::Local,
             permission: Arc::new(Permission::new(Uuid::new_v4())),
         });
         available.store(true, Ordering::Relaxed);
@@ -4522,6 +4522,45 @@ mod lifecycle_tests {
         checks.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     }
 
+    #[test]
+    fn launcher_origin_uses_live_mode_or_the_owned_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Registry {
+            sites: sites::Sites::open(directory.path()).unwrap(),
+            approvals: BTreeMap::new(),
+            hosts: BTreeMap::new(),
+            local: None,
+        };
+        let saved = "https://saved.example";
+        let live = "https://live.example";
+        let port = 8787;
+        for (mode, expected) in [("local", None), ("external", Some(saved))] {
+            let record = serde_json::from_value(json!({"mode":mode,"publicOrigin":saved})).unwrap();
+            registry.sites.set_started(port.try_into().unwrap(), &record, None).unwrap();
+            registry.sites.set_startup(&sites::StartupIntent::None).unwrap();
+            let state = launcher_state(&registry, port).unwrap();
+            assert!(state.get("publicOrigin").is_none());
+            assert_eq!(state["publication"]["publicOrigin"], saved);
+
+            registry.sites.set_startup(&sites::StartupIntent::Owned).unwrap();
+            let state = launcher_state(&registry, port).unwrap();
+            assert_eq!(state["startupMode"], mode);
+            assert_eq!(state.get("publicOrigin").and_then(Value::as_str), expected);
+        }
+
+        for (mode, expected) in [(hosted::Mode::Link, None), (hosted::Mode::External, Some(live))] {
+            registry.local = Some(LocalSite {
+                origin: "http://127.0.0.1:8787".into(),
+                invitation: live.into(),
+                mode,
+                permission: Arc::new(Permission::new(Uuid::new_v4())),
+            });
+            let state = launcher_state(&registry, port).unwrap();
+            assert_eq!(state["startupSite"], live);
+            assert_eq!(state.get("publicOrigin").and_then(Value::as_str), expected);
+        }
+    }
+
     #[tokio::test]
     async fn owned_startup_tracks_the_live_invitation_and_not_a_hostname() {
         let directory = tempfile::tempdir().unwrap();
@@ -4559,7 +4598,7 @@ mod lifecycle_tests {
                     local: Some(LocalSite {
                         origin: "http://127.0.0.1:8787".into(),
                         invitation: invitation.into(),
-                        request: serde_json::from_value(json!({"mode":"link"})).unwrap(),
+                        mode: hosted::Mode::Link,
                         permission,
                     }),
                 }),

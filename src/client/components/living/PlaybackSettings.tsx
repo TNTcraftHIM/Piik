@@ -97,9 +97,9 @@ export function PlaybackSettingsHeading({ onClose }: { onClose(): void }) {
 }
 
 // Local display and connection intent; media and routing keep their owners.
-export function PlaybackSettings({ picture, preview, remoteTouch, route, relayVolunteer, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
+export function PlaybackSettings({ picture, windowControls, preview, remoteTouch, route, relayVolunteer, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
   picture?: PlaybackSettingsProps;
-  overlaySettings?: ReactNode; reconnect: ReactNode;
+  windowControls?: ReactNode; overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t } = useCopy();
   const routeHint = route?.rejected ? "playback.routeRejected" : route?.sfuOnly ? "playback.routeSfuOnly"
@@ -111,6 +111,7 @@ export function PlaybackSettings({ picture, preview, remoteTouch, route, relayVo
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("playback.viewControls")}</span></h3>
       </div>
+      {windowControls}
       <div className="lr-playback-picture-options"><PlaybackPictureControls settings={picture} captions /></div>
     </section>}
     {preview && <section aria-label={t("host.preview")}>

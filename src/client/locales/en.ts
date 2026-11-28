@@ -46,7 +46,7 @@ export const en: Record<CopyKey, string> = {
   "watch.forward.secure": "This browser cannot receive this video on this page. Watch in the App, or open the site at a trusted HTTPS address.",
   "watch.forward.viewing": "Receiving method",
   "watch.forward.fallback": "It did not play from the site here, so it now comes from the sharer.",
-  "watch.forward.connecting": "Connecting to the sharer. If it does not connect, choose another way to receive.",
+  "watch.forward.connecting": "Waiting for a video connection.",
   "watch.decodeFailed": "This browser could not decode the video. Try another browser.",
   "watch.sourceUnplayable": "Open the original page to check that the video plays, then retry or choose another source.",
   "watch.mediaAccessDenied": "The video site denied access. Check your access on the original page, then retry or choose another source.",
