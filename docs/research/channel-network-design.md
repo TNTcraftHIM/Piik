@@ -736,40 +736,37 @@ Candidate probes and other pairs retain their own lifetimes.
 
 An ordinary Native connection with exclusive sockets may send Browser peers one
 batch of at most 16 typed linear candidate hypotheses from three existing STUN
-observations on the same IPv4 base. Each base retains its original send order;
-the first complete qualifying cohort supplies the single batch. Discovery stays
-concurrent; no socket or probe is added. Native emission and Browser admission stop after their initial
-five-second window or connection, and retain the current ICE generation. Ordinary
-candidates and IPv6 continue through the SDK. Native receivers ignore these
-hypotheses; fixed Server listeners and coordinated Native preparation do not
-generate them. The limit bounds added targets, not the SDK's connectivity checks.
+observations on the same IPv4 base. The first base with three qualifying
+observations in original send order supplies the batch. Discovery uses existing
+sockets and probes. Native emission and Browser admission require the current
+ICE generation and end at connection or five seconds. The SDK continues
+processing ordinary and IPv6 candidates. Fixed Server listeners and coordinated
+Native preparation omit predictions, and Native receivers ignore them. The
+16-target budget applies to signaled hypotheses.
 
 Coordinated UDP preparation starts beside ordinary ICE on one authorized physical
 pair when at least two distinct supported STUN authorities are configured.
 Both capable Native endpoints survey concurrently. The first routable STUN
-destination starts the existing observation window; subsequent resolved
-destinations join the same socket, up to three, preserving send order.
-One reply or equal partial
-replies retain the survey socket and an unclassified observed endpoint. Two
-differing ports on the same mapped IP qualify for the irregular side. Sequential
-prediction still requires three complete observations. The existing plan pairs
-the irregular side's bounded pool with a search from a peer that retains a
-measured endpoint, whether stable or unclassified. Other named endpoints use
-the existing target check and sequential peer's bounded alternate. Conflicting
-public addresses end preparation.
-Ordinary ICE continues independently.
-The Offer owns the shared secret, and the
-responder publishes its observations only in the Answer. After mutual completion,
-the Runtime admits the socket, reader and candidates in one pump turn before
-polling that same RTC. Pair identity, ICE credentials, DTLS certificate
-and logical room/media leases remain unchanged; the SDK owns nomination.
-Preparation must reach mutual completion within five seconds. The current
-authorized RTC then owns the completed socket's handoff. Failure, refusal or a
-full preparation queue retires that work without failing ordinary ICE. The Native
-connection keeps its ordinary twenty-second ceiling, while channel discovery
-and room-operation deadlines retain their own scopes. With a common STUN-only
-configuration, a connected ordinary path ends preparation. Where TURN is configured
-and the selected path's provenance is unknown, preparation runs to its bounded end.
+destination starts the observation window. Up to three destinations use the
+same socket, with samples ordered by the original sends. A target-specific send
+failure preserves other replies. One reply or equal partial replies retain the
+socket and an unclassified measured endpoint. Two differing ports on one mapped
+IP qualify for the irregular role. Sequential prediction requires three complete
+observations. Conflicting public addresses end preparation.
+
+An irregular side can pool toward a peer's retained stable or unclassified
+endpoint. Other named endpoints use the target check and the sequential peer's
+bounded alternate. The Offer owns the shared secret. The responder publishes its
+observations in the Answer. After mutual completion within five seconds, the
+Runtime admits the socket, reader and candidates together before polling the
+original RTC. The pair retains its ICE credentials, DTLS certificate and logical
+leases. The SDK owns nomination.
+
+Ordinary ICE continues through preparation failure, refusal or a full queue.
+The Native connection has a twenty-second ceiling. Channel discovery and room
+operations own their deadlines. With STUN only, an ordinary connection ends
+preparation. With TURN configured and the selected path's origin unknown,
+preparation runs to its bounded end.
 When the local survey is stable and the remote survey is sequential, the retained
 socket alternates between two predicted targets. Authenticated traffic fixes one
 target before replies; both peers complete within the preparation's shared limits.

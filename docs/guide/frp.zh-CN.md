@@ -17,12 +17,12 @@
 2. 在「隧道列表」创建 **TCP** 隧道，选择允许网页流量的节点。本地 IP 填 `127.0.0.1`，本地端口填 Piik 的网页端口。远程端口留空让平台分配，**自动 HTTPS** 选 **自动**。这样朋友用 HTTPS，本机 Piik 仍接收 HTTP。[网页隧道设置](https://doc.natfrp.com/app/http.html) · [自动 HTTPS](https://doc.natfrp.com/frpc/auto-https.html)
 3. 到管理面板的「子域绑定」申请一个 `nyat.app` 子域名，点「新建绑定」并选中刚建的隧道。启动或重启隧道，等日志显示已为该域名加载证书。把日志里的**域名和公网端口一起**复制，加上 `https://`，即为下节要填的地址。[子域绑定与证书图文说明](https://doc.natfrp.com/bestpractice/domain-bind.html)
 
-## 让 Piik 生成正确的邀请
+## 在 Piik 中设置站点地址
 
 ### 桌面 App
 
 - 使用 **3.0 内测版**时，在启动页选 **公网地址 → 使用已有地址**，填入上一步的 HTTPS 地址。将隧道的本地目标与页面显示的 **本机转发目标** 对齐，点 **进入 Piik**。
-- 使用 **2.8 或之后的 2.x 版本**时，在解压后的 App 目录打开 PowerShell，运行下面的命令。把示例 HTTPS 地址替换为隧道日志里的公网地址，把 `8787` 换成 TCP 隧道设置里的本地端口。v2.7.0 如需使用固定地址，可采用下方的 Server 方式。
+- 使用 **2.8 或之后的 2.x 版本**时，在解压后的 App 目录打开 PowerShell，运行下面的命令。把示例 HTTPS 地址替换为隧道日志里的公网地址，把 `8787` 换成 TCP 隧道设置里的本地端口。较早的 2.x App 如需使用固定地址，可按下文配置 Server。
 
 ```powershell
 .\piik-app.exe --link --public-origin https://piik.example.nyat.app:21080 --port 8787
@@ -32,7 +32,7 @@
 
 在现有服务配置中选用对应版本的设置，然后重启 Piik Server。容器部署请把 frp 指向宿主机上发布的 Piik 网页端口。
 
-| 版本 | 本地网页端口 | 邀请使用的公网地址 |
+| 版本 | 本地网页端口 | 公网站点地址 |
 | --- | --- | --- |
 | 2.x Server | `PORT=8787` | `PUBLIC_BASE_URL=https://piik.example.nyat.app:21080` |
 | 3.0 Server | `PIIK_CHANNEL_PORT=8787` | `PIIK_CHANNEL_INVITATION_ORIGIN=https://piik.example.nyat.app:21080` |

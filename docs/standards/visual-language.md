@@ -365,24 +365,16 @@ language track. Low-frequency help stays unframed and quiet; it need not carry
 the outline or shadow of direct settings. Narrow layouts shorten captions or
 spacing before changing that hierarchy.
 
-Each target in a split button keeps the chosen control size when the pair
-stacks vertically. A navigation row takes its height from its mark, text,
-metadata and embedded controls. Its primary target covers the row around
-the independent actions.
+Stacked split buttons retain the target size of each action. A navigation
+row fits its contents and makes the area around its embedded actions
+selectable. The room mark and name select the row, while the chevron opens
+its roster. Use a 28 px line for fine pointers, with at least 24 px of width for the
+chevron and enough inset to keep it clear of the mark. Use compact controls
+for coarse pointers. [Fluent tree navigation](https://fluent2.microsoft.design/components/web/react/core/tree/usage)
 
-In a room directory, the room mark and name select the row. Its leading
-chevron opens the roster independently. On a fine pointer these embedded
-actions take a 28 px line, with at least 24 px of width for the leading
-target. The control uses the list inset to keep its glyph clear of the room
-mark. On a coarse pointer the row controls use compact targets.
-[Fluent tree navigation](https://fluent2.microsoft.design/components/web/react/core/tree/usage)
-also gives expansion and navigation separate targets.
+Give voice-dock room links a hit area of at least 24 by 24 px even for short
+names. Fit segmented options inside their track's padding and border. [WCAG target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)
 
-The arrangement and language selectors fit their options inside a compact
-track, accounting for its padding and border. A room name in the voice dock
-is a text navigation button with at least a 24 by 24 px target, including
-short names. [WCAG target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)
-measures the clickable area.
 Each reusable component loads the styles required for its own appearance and
 state layers. A meter or badge must not alter a control's grid merely because a
 sibling panel was not loaded. Check the actual product entry as well as the catalogue.

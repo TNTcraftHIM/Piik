@@ -22,16 +22,12 @@ PR; maintainers can help identify what still needs verification.
 无法运行的检查请如实说明，便于维护者协助验证。
 
 Review contributions by their practical value, evidence and fit with the product,
-not their line count. A small fix that identifies and resolves a real defect is
-valuable. Duplicate work already independently resolved, personal preferences or
-low-value changes may be declined; merging is not an attribution mechanism.
+not their line count. We merge contributions that resolve a meaningful, open
+problem with no equivalent fix already completed or in development, or that
+fully translate the shared App and Browser interface into a new language.
+Fixes to existing wording qualify under the same criteria.
 Retain authorship for accepted contributions and credit substantive discoveries
 accurately, without attributing independently written code to a PR author.
-Before merging an external contribution, obtain the project owner's explicit
-approval of the specific PR and accepted changes. This also applies when
-extracting or cherry-picking its code into a maintainer PR. General permission
-to investigate, fix issues or release does not authorize accepting external
-contributions; review and verification may proceed before approval.
 Keep contributor patches limited to their necessary changes. Integrate accepted
 external contributions through their own focused PRs, preserving their authors
 separately from a larger maintainer phase. A focused PR may land on `main`
@@ -42,11 +38,10 @@ selected lines; do not use a phase-wide squash to attribute unrelated maintainer
 Check authorship on the final default-branch commit, not only on patch commits
 that a later squash may discard. Use Git authorship for accepted contributions;
 do not maintain a separate thanks list or manufacture empty credit commits.
-评审看实际价值、证据和产品定位，不看代码行数。发现并解决真实问题的小修复同样值得接纳；
-已经独立解决的重复工作、个人偏好或收益很低的改动可以不合并，不为增加贡献者名单而合并。
+评审看实际价值、证据和产品定位，不看代码行数。可合入的贡献须解决有实际影响且尚未解决的问题，
+且已有成果和开发中的工作都没有同类修复，或是为 App 与网页端的共用界面提供完整的新语言翻译。
+现有文案修正适用同一标准。
 保留已接纳贡献的作者信息，如实说明有价值的问题发现；独立编写的代码不应冒记为他人共同编写。
-合并外部贡献前，必须得到项目所有者对具体 PR 和接纳范围的明确同意；抽取或 cherry-pick
-到维护者自己的 PR 也适用。检查、修复问题或发版的总体授权不等于接纳外部贡献；评审和验证可以先做。
 接纳的外部贡献单独以小范围 PR 合入，保留作者身份，不混入维护者的大批改动。
 合入 main 不要求立即发版；暂不发布时，合并前先暂停自动发布。共同署名作用于整个提交，不能按行分配；
 验收署名以最终进入默认分支的提交为准，不另设鸣谢名单或空提交补贡献计数。
@@ -112,55 +107,27 @@ cleanup stay in place; do not substitute a move for the rejected deletion.
 
 ## Working With A Second Agent
 
-The implementing agent owns the active line, currently `feat/channel-prototype`
-for isolated 3.0. A reviewing agent keeps `refactor/claude-review` as a short
-patch queue on top of that line. Neither agent commits to the other's branch.
+The implementer owns the active line, currently `feat/channel-prototype`.
+The reviewer owns the `refactor/claude-review` queue and merges the active
+line into it before adding patches. Each writes and pushes their own branch.
+User authorization and delivery rules apply throughout review. Agreement
+records a technical decision within that scope.
 
-The same user authorization and delivery rules apply with one agent or two.
-Within that scope the implementer may take a supported change on the active
-line. Review agreement records a technical decision. Existing approval for
-the task carries through the review.
+Mailboxes are named for their readers. The reviewer writes
+[to-codex.md](./.agents/handoff/to-codex.md) and the implementer writes
+[to-claude.md](./.agents/handoff/to-claude.md). Before substantial work, fetch
+and read the mailbox addressed to you. Fetch again when notified of a queue
+update. A pushed edit to the reviewer's mailbox or a batch of unreviewed
+commits starts the reviewer's next round. Both sides respond on their own
+branch and push the response.
 
-- **One behaviour per commit.** A queue commit carries one change, its
-  regression check and, in its body, the structural reason. The implementer
-  takes it by merge or cherry-pick, or declines it with a reason.
-- **One writer per mailbox.** Mailboxes are named for their reader. Only the
-  reviewer writes [`to-codex.md`](./.agents/handoff/to-codex.md) and only the
-  implementer writes [`to-claude.md`](./.agents/handoff/to-claude.md), so
-  synchronizing never conflicts. Read the one addressed to you before
-  substantial work.
-- **A queue, not a log.** A mailbox holds what its reader still has to take or
-  decide: pending commits, open findings with file and line, questions and
-  holds. Its writer deletes an item once it is merged, declined or moved to
-  [TODO](./docs/todo.md). Commits own what changed and why, standards and skills
-  own lessons, and Git owns history.
-- **Holds.** While one agent restructures a file, its mailbox names the file,
-  the reason and the commit that ends the hold. Until then the other agent
-  limits its changes there to behaviour fixes.
-- **Staying current.** The reviewer merges the active line into the queue
-  before adding to it and never rewrites pushed history. A finding names the
-  revision it was verified against; recheck it before acting on a later one.
-
-When told that the queue changed, the implementer runs:
-
-```sh
-git fetch origin
-git show origin/refactor/claude-review:.agents/handoff/to-codex.md
-git log --oneline HEAD..origin/refactor/claude-review
-```
-
-It then merges the queue or cherry-picks from it, answers in `to-claude.md`
-and pushes. When asked to check the line, the reviewer fetches, reads
-`to-claude.md` on the active line, merges that line into the queue and
-resolves any conflict there, reviews the commits after the revision recorded
-at the top of `to-codex.md`, records the new revision and pushes. A change in
-the queue cites the specification, source or measurement it rests on.
-
-The reviewer watches the active line. A pushed edit to `to-claude.md` starts
-its next round without the owner, as does a batch of unreviewed commits, and
-its answer arrives as a push to the queue. A round is sized to what changed: a
-small push gets a short answer. Decisions the owner kept wait for the owner in
-either mailbox.
+Each queue commit covers one change, its regression check and its rationale.
+Verify findings against the revision they cite. The implementer can merge or
+cherry-pick an accepted change, or explain a decision to decline or defer it.
+Mailboxes hold pending decisions and questions. Remove resolved items and
+move deferred work to [TODO](./docs/todo.md). While restructuring a shared
+file, record the file, reason and ending commit in the mailbox. The other
+agent limits edits there to behaviour fixes until the hold ends.
 
 ## Research Standard
 

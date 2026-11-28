@@ -543,6 +543,12 @@ Windows shared-sound configuration records distinguish default-output, process-t
 inclusion and process-tree exclusion, with the selected and Native process IDs.
 They contain no window titles, program paths, device identifiers or audio samples.
 
+Windows App reports also summarize window-loop queue delay once per observation
+window. The measured maximum is a sampled delay, not exact stall duration:
+timer granularity can lengthen the requested 16 ms sampling interval. One
+in-flight probe bounds backlog; threshold counts count late samples rather than
+time spent stalled. Renderer long frames remain in the separate Web report.
+
 A Browser page collects its own report only after **More options → Debug** or `?debug=1`;
 this does not enable App or Server collection. The page keeps up to 8,192 events
 and 8 MiB of compact event data in memory, so reloading or closing it loses that

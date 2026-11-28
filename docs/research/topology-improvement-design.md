@@ -1,4 +1,4 @@
-# Quiet Topology Improvement: Evidence And Independent Designs
+# Evidence for Quiet Topology Improvement
 
 - Date: 2026-11-26
 - Status: evidence for [ADR-0018](../adr/0018-quiet-topology-improvement.md),
@@ -8,11 +8,9 @@
 
 The [canon](../canon.md#media-and-network) asks for a topology that keeps
 improving by itself, judged by how playback goes, without disturbing what
-works. Three earlier rules stood in the way for stated reasons: no weighted
-route score, because an edge has too few samples; no probing of all pairs,
-because a probe is a real media session; and no periodic rebalancing, because
-it risks working playback. This note records what mature systems do about
-those three difficulties and what three independent designers proposed.
+works. Sparse observations make edge scores unreliable. Probing every pair consumes
+media resources, and periodic rebalancing risks interrupting playback. The
+question is when the expected benefit justifies a trial on a live stream.
 
 ## What Mature Systems Do
 
@@ -70,72 +68,31 @@ history over many sessions.
   [Intent to ship](https://www.mail-archive.com/blink-dev@chromium.org/msg10120.html) ·
   [Encoded Transform](https://w3c.github.io/webrtc-encoded-transform/)
 
-## Three Independent Designs
+## Candidate placement model
 
-Each designer received the requirements, the canon's principles, the facts of
-the platform and the evidence above, and read nothing in the repository. Two
-received the same brief. The third was asked to test whether the conventional
-answer is wrong for a group of 2 to 20. They are instances of one model
-family, so their agreement marks a design worth testing, not a proof. They
-also assumed one encoding per stream and counters that the Native runtime
-does not have. Frame counts are not comparable across layers or re-encoding,
-and in the present tree a report to the room authority sends a full snapshot
-to every session. [ADR-0018](../adr/0018-quiet-topology-improvement.md)
-therefore starts offline and decides a move by comparison.
+For an optional improvement, compare the incumbent and candidate while both
+carry the same stream under the same viewing intent. The overlap measures
+the benefit and cost of the handoff. A proposed search orders candidates by
+re-encoding generations, depth and proved headroom. If each move strictly
+decreases a bounded integer measure, a sequence of such moves terminates.
+Whether that ordering improves playback requires matched trials.
 
-All three agree on the following. The third designer concluded that the three
-earlier rules were right in substance.
-
-- **Voice is a direct mesh at every size**, with discontinuous transmission
-  on and one relay hop only for a pair that cannot connect. In a room with
-  voice, that mesh is the connection pool: every pair is connected and its
-  round-trip time is known.
-- **Nothing speculative across a site.** A viewer without voice keeps one
-  spare connection to an eligible parent. A pair's last result is remembered.
-- **No weighted score.** Candidates are ordered lexicographically over proved
-  facts, with margins.
-- **No separate media trial.** The overlap of a make-before-break switch is
-  the trial: the same frames in the same seconds on two paths, both loaded.
-- **One move at a time per stream.** Every voluntary move strictly lowers a
-  bounded quantity, so moves end.
-- **Blame before moving.** Siblings bad together mean the parent is full. A
-  node bad alone moves once, and a node still bad after moving is limited
-  locally and is left alone.
-- **Capacity is learned, not set.** A node starts from a prior, grows by one
-  when every child stays healthy under real load, shrinks when its sender
-  reports a limit or its children suffer together, and its proved value is
-  remembered across days.
-- **Health is frames rendered against frames the source sent**, confirmed by
-  loss or freezes. Freeze counters alone misfire on screen content.
-- **Failure** is detected when the source advances and the child receives
-  nothing for about two seconds. Only the head of the stalled subtree moves,
-  over a connection that already exists.
-- **Record first.** One report a second from each endpoint, a decision log,
-  and the planner run in shadow before it acts.
-- **Not built:** media probes, speed tests, a periodic global re-solve, media
-  standby, voice trees, an exact solver as the actuator, and any capacity
-  number shown to a person.
-
-| Topic | Positions |
+| Question | Evidence needed |
 | --- | --- |
-| Unit of capacity | Outgoing edges (one); the peak rate a node has carried (two) |
-| Moves for delay alone | Allowed above 30 ms and 20%, or 50 ms and 25% (two); refused until logs show the gap (one) |
-| Re-encode generations | At most one (one); at most two (one); ordered, not capped (one) |
-| Depth | At most three (one); not capped (two) |
+| Which pairs to try | Compare existing standby pairs with a targeted spare to an eligible parent. An idle pair supplies RTT. Its capacity still needs a loaded observation. |
+| When to try another child | Observe unmet demand and a healthy incumbent at the current fanout. Compare sender and receiver measurements before and after admission, including effects on siblings. Remembering capacity across days requires evidence that it repeats. |
+| Which path is impaired | A shared loss of cadence can start an investigation. Source capture, parent ingress or egress, and a shared access network can all affect siblings. Comparing paths requires matching layers, intervals and frame-rate intent. |
+| When to repair | Measure viewer delay after silent parent failure and how long an untreated stall lasts. Source-frame counters proposed for detection are unavailable on some runtimes. A static screen can legitimately produce no new frames. |
+| How much depth costs | Compare the delay and encoding cost of an extra hop against the coverage it affords. A direct voice mesh increases speaker upload. Browser relay measurements below cover Opus re-encoding on loopback. |
 
-## Compared With The Tree
-
-| Topic | The three designs | The tree |
-| --- | --- | --- |
-| Voice | Direct mesh, one relay hop for a failed pair | A tree per speaker under the room fanout |
-| Pool standby | The voice mesh, or one spare per viewer | Ring neighbours and a bounded alternate |
-| Capacity | Learned from what was carried | A peer count a person sets, 2 by default |
-| Parent choice | Generations, then depth, then proved headroom | Fewest hops, ties by session identifier |
-| Health | Rendered frames against source frames | Decoded frames in a window, which a static screen cannot supply |
-| A parent that degrades | Repair after sustained evidence and blame | Never replaced until it fails |
-| Voluntary improvement | Continuous, one proved move at a time | One shortcut to the source per viewer |
-| Silent parent | About two seconds, from frame counters | Connection failure, up to the consent timeout |
-| Proof before a switch | The overlap, both paths loaded | The same, already present |
+The alternatives assumed one encoding per stream and access to sender and
+receiver counters. Those assumptions break across layers or re-encoding.
+Reporting every second would also expose private path facts to the room and
+trigger a full snapshot per state change in the reviewed implementation.
+ADR-0018 proposes offline replay first and retains the shared connection pool,
+per-kind limits and receiver proof. Move thresholds, learning across days
+and additional runtime measurements remain open.
+[ADR-0018](../adr/0018-quiet-topology-improvement.md)
 
 ## Offline Placement Study
 
@@ -203,10 +160,9 @@ must still respect the live operation's overlap and proof budget.
 
 ## First Picture And The Order Of Pair Attempts
 
-The placement harness gained a clock. A pair that can connect confirms 0.5 s
-after it is asked for, a pair that cannot is reported failed after 5 s, as a
-Native endpoint gives up an ordinary attempt, or after 20 s, as a Browser
-does, and the proof of a new flow takes 0.5 s. The authority's own deadlines
+The timed placement model assumes 0.5 s for a successful pair and 0.5 s
+for flow proof. Failure is reported after 5 s or 20 s, modeling Native and
+Browser attempts respectively. The authority's own deadlines
 run as they do in a runtime. A warm viewer was on the site before it started
 watching. A cold one enables peer transport as it arrives, so it has no pair
 yet. Everything else is as in the study above, with the same invented NAT
@@ -270,28 +226,23 @@ trials and 2.279 s with the conditional second trial. Both existing viewers kept
 their selected streams. The alternate relay sent 19,130 and 18,924 RTP bytes per
 second of actual presentation respectively.
 
-A separate four-slot control gave another viewer's first attempt priority over
-the second trial. Both arms disabled standby to hold that competition fixed.
+Two four-slot controls gave W's first attempt priority over V's second
+trial. Both disabled standby. Times below are from Watch to first presented
+frame. The reverse-order control ran the conditional arm first and let W
+request before V.
 
-| First presented frame from Watch | Serial | Conditional second trial |
-| --- | ---: | ---: |
-| Viewer V | 17.699 s | 4.677 s |
-| Viewer W | 3.587 s | 3.844 s |
-| Sum | 21.286 s | 8.522 s |
+| Control | Serial V / W | Conditional V / W | Total wait, serial / conditional |
+| --- | ---: | ---: | ---: |
+| V requested first | 17.699 / 3.587 s | 4.677 / 3.844 s | 21.286 / 8.522 s |
+| W requested first | 18.914 / 3.405 s | 4.453 / 3.768 s | 22.319 / 8.221 s |
 
-All waiting viewers completed, and both arms stayed within four concurrent
-attempts. W reclaimed V's new fourth-slot trial after 239 ms; that crossing was
-later allocated twice more before succeeding. Existing streams kept their
-identity, but maximum presentation gaps varied, so unchanged continuity is not
-established.
-
-A reverse-order pair ran the conditional arm first and let W request before V.
-V reached its first frame in 18.914 s serially and 4.453 s conditionally; W took
-3.405 s and 3.768 s. Total waiting fell from 22.319 s to 8.221 s, with three
-versus four demand-started attempts and the same peak of four. Both existing
-streams remained selected; their maximum frame gaps were 396/486 ms versus
-416/521 ms. This also disabled standby and used the existing instrumented
-Server with the current Web entry.
+In the first control W reclaimed V's fourth slot after 239 ms. The same
+crossing was allocated twice more before succeeding. The reverse-order
+control started three demand-driven attempts serially and four conditionally.
+Peak concurrency stayed within four and all waiting viewers completed.
+Existing streams kept their identities. Their maximum frame gaps in the
+reverse-order control were 396/486 ms serially and 416/521 ms conditionally,
+so continuity still needs measurement.
 
 These are single paired runs on one Windows host with controlled UDP bridges.
 Independent networks and fourth-slot competition with ordinary standby remain

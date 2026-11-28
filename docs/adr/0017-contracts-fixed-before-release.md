@@ -13,18 +13,12 @@ consumer. [Versioning](../standards/versioning.md) promises that an older App
 keeps working with a newer site within a major version, and that forward
 upgrades preserve durable authority.
 
-The owner's direction for that promise: the first number of a version is the
-protocol, the second counts features and the third repairs; any two second
-numbers of one first number work together; and the way there is kept clean.
-Refusing what is not known and announcing a capability for each addition are
-not the way, because each leaves a check behind for every feature ever added.
-A room's writer makes this sharper than it is for a hosted service: it runs
-on a friend's App or Browser, so it is as often the oldest party in a room as
-the newest. The published 2.x line shows the cost of the other way: its
-server closes a connection over one field it does not know, its handshake
-requires one exact identifier, and its capability object has grown to
-fifteen entries, one per feature, which its promise to older peers keeps.
-The private 3.0 implementation currently has these boundaries:
+The product major defines protocol compatibility. Minor releases add features and
+patch releases fix them. A room writer can run on an older App or Browser, so
+either side of a request may lack a newer feature. Requiring exact versions
+or a permanent capability flag for every addition would constrain future releases.
+
+The private 3.0 baseline has two relevant boundaries.
 
 - Domain and signed room replies identify their waiting operation separately
   from observer notifications. Unknown outcomes end that operation without
@@ -101,10 +95,8 @@ their meaning, and a new form reaches only a party that asked for it.
 
 ## Not Decided Here
 
-- The serialization format. All three clean-room designs chose Protocol
-  Buffers for its evolution rules and breaking-change tooling. The decisions
-  above hold for the present JSON as well, so the format can be weighed
-  separately.
+- The serialization format. Protocol Buffers offers evolution rules and
+  breaking-change tooling. The compatibility rules also apply to JSON.
 - One SQLite schema in every runtime, using SQLite on the Browser's private
   file system in place of IndexedDB. It would make decision 5 structural. It
   needs a measurement of size and start-up cost first.
@@ -122,11 +114,8 @@ their meaning, and a new form reaches only a party that asked for it.
   refusing what they do not know. One wire field per feature is not added
   again. The descriptions a join already carries of what a party's runtime
   can do stay: they describe a machine, not a version.
-- A room is as new as its writer for whatever is stored. A person can act on
-  that sentence: the host updates. Keeping fields a writer cannot read, so
-  that newer clients could use them through an older host, was weighed and
-  left out: no feature in sight needs it, and it can be added later as one
-  more addition under these rules.
+- A writer's version determines which fields it can store. Preserving
+  unrecognized fields would require a future extension with a concrete consumer.
 - Acceptance requires exercising the first public contract with mixed-version
   artifacts. [TODO](../todo.md) tracks that work.
 

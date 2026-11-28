@@ -120,10 +120,10 @@ working, while existing access and the room password remain.
 
 Connecting App adds supported device features. Existing rooms keep their host.
 
-Open the star button, **Manage sites**, and choose **Save a site** to save a
-stable address. The site then appears under **Saved sites** in the launcher. Open temporary invitations
-with **Open a site or invitation**. If a temporary address stops working, ask
-the person who sent it for the latest link.
+On the App launcher, select the star button (**Manage sites**), then
+**Save a site**. Enter the stable address and save it. The site appears under
+**Saved sites**. For temporary invitations, use **Open a site or invitation**.
+If a temporary address stops working, ask your friend for the latest link.
 
 To review or revoke App access, open the site’s details in **Manage sites**.
 An approved site can appear there even when it hasn’t been saved. See the

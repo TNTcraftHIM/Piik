@@ -12,10 +12,8 @@ best upstream and downstream, and that it never disturb what works.
 Today a viewer is placed by fewest hops and stays there. Core tries one
 shortcut to the source per publication and session, and time alone never
 produces another attempt. A parent that plays badly is not replaced until it
-fails, and forwarding capacity is a peer count with a default of two. The
-[evidence](../research/topology-improvement-design.md) covers two surveys,
-three independent designs and the measurements taken in the
-[network lab](../research/network-lab.md#playable-route-improvement).
+fails, and forwarding capacity is a peer count with a default of two. See the [topology research](../research/topology-improvement-design.md) and
+[network measurements](../research/network-lab.md#playable-route-improvement).
 
 ## Decision
 

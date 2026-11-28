@@ -9,38 +9,22 @@ This document owns the laboratory's method and evidence limits. Product routing
 remains in the [network model](./channel-network-design.md); pending
 work remains in [TODO](../todo.md). The laboratory does not authorize NAT or
 adaptation changes.
+Detailed historical runs remain in the
+[record at c4e55b99](https://github.com/TNTcraftHIM/Piik/blob/c4e55b99b1eda5302d488ce21949f552a5f5003d/docs/research/network-lab.md).
 
 ## Browser Relay After Local Unwatch
 
-A Chrome 152.0.7977.82 control used four independent Browser sessions and real
-WebRTC, with synthetic capture, one source output and a relay feeding two
-viewers. After the relay started and stopped its own screen, then stopped local
-watching, received frames could continue while its decoded frames and
-jitter-buffer output stopped. The downstream pictures also stopped, with the
-pair identities and live sender tracks retained. The ordering is timing-sensitive;
-an initial passing transition did not establish stable recovery.
+In four real WebRTC Browser sessions on Chrome 152.0.7977.82, stopping a relay's
+own screen and then unwatching the upstream screen could stall its decoder and
+both downstream pictures while input RTP and sender tracks remained live.
+One empty `requestVideoFrameCallback` before player removal reproduced the
+stall in the reduced control. Chrome 156.0.8078.80 passed three cycles in
+that control and three in the G49 product with both encoding pools enabled.
+The first fixed engine version is unknown. Record the browser version.
 
-A reduced four-document control using the actual media modules passed with a
-plain visible player, then reproduced after registering one empty
-`requestVideoFrameCallback` before player removal. The same source and sequence
-passed three cycles on installed Chrome 156.0.8078.80. The complete G49 product
-also passed three cycles there with both encoding pools enabled; each downstream
-advanced 34–36 frames after the relay stopped local watching. The broader
-five-Browser media check passed selective viewing, voice, non-listening relay,
-signaling reconnection and relay-exit recovery on that runtime.
-
-The first fixed browser version and its underlying engine change are unknown.
-No application workaround was adopted. Bypassing encoding pools, isolating
-sender frames, requesting new keyframes and resetting the video element did
-not provide a reliable repair on 152. A metadata-only ring of 307 source outputs
-had increasing RTP timestamps and stable producer identity. These observations
-remain version-scoped; acceptance records must identify the actual runtime.
-
-The same acceptance run exposed a different measurement error after deafen:
-an unplayed audio track can receive RTP while decoded-sample counters stop.
-A focused control retained two relay outputs and increasing downstream audio
-samples while local listening was disabled. The fixture now checks received
-bytes/packets at the deafened node and decoded samples at actual listeners.
+For a deafened relay, check received audio bytes and packets locally and
+decoded samples at downstream listeners. An unplayed local track can stop
+advancing its decoded-sample counter. [Browser acceptance](../../prototype/channel-server/browser-acceptance.mjs)
 
 ## Design And References
 
@@ -495,80 +479,45 @@ were removed. These timings describe the two Linux lab fixtures.
 
 ### Recovery after a screen relay leaves
 
-Four Chromium sessions at `9bb55c3e` shared a synthetic screen through a
-relay. Closing the relay and then allowing direct signaling let the downstream
-viewer resume on its original subscription. In one run the viewer presented
-a frame on the new video track 330 ms after the relay window closed. The gap
-between the last presented frame on the old track and the first on the new
-track was 1,478 ms, including time spent closing the window.
+Four Chromium processes on Windows (protocol 47) used a moving 10 fps screen.
+The viewer retained its subscription after the relay left. Measure interruption
+from the last presented frame on the old track to the first on its replacement.
+In an instrumented hard exit, the first terminal RTC failure report arrived
+at 16.034 s. The room retired the dependent branch and the viewer presented
+the direct frame 134 ms later. The process exit interrupted both signaling
+and media.
 
-A separate run observed the direct route 335 ms after closure and first met
-its page-wide video frame-count condition at 20.19 s. That run did not record
-per-track video statistics or presentation callbacks, so the duration of its
-visible interruption is unknown. An independent room voice connection kept
-the same receiver and SSRC, with increasing received samples and audio energy.
-
-A protocol-47 Windows control used four independent Chromium processes and a
-moving synthetic source at about 10 fps. Normal page departure gave a 1.491 s
-last-old-frame to first-new-frame gap; an earlier normal run gave 0.184 s.
-Terminating the owned relay process gave a 15.905 s gap. The publisher observed
-that relay offline at 88.6 ms, but the viewer first observed its old flow retired
-at 15.792 s. Source frames continued advancing. Each fully instrumented arm
-ran once and recovered to source-direct playback. These observations locate
-the delay between offline signaling and flow retirement; they do not identify
-a particular timer or establish a typical recovery time. Both arms lost the
-control connection. The following control retains signaling during media loss.
-
-An additional instrumented hard exit measured a 16.119 s frame gap. The source
-and viewer observed RTC `disconnected` at 6.064 and 7.251 s. The first failure
-command came from the source-to-relay connection's RTC `failed` event at
-16.034 s. The room writer then synchronized that failed pair, retired the
-dependent branch and delivered a new direct frame 133.9 ms later. No earlier
-flow failure or route wake was observed. This run locates the main wait at the
-Browser's terminal RTC report; the 20-second identity expiry had not elapsed.
-It does not justify treating every transient disconnect as a failed path.
-
-A leaf-only experiment compared the same four-browser workload with early
-candidate preparation when the selected parent's signaling was offline and its
-RTC connection was disconnected. Default recovery took 16.127 s and the
-experiment 7.284 s, one sample each. The candidate used an already confirmed
-sibling connection and spare forwarding capacity; source output stayed at two.
-The old flow stayed selected until the candidate both decoded and presented.
-Core controls retained a healthy path on signaling-only loss, cancelled the
-candidate when the old path recovered, and respected zero forwarding capacity.
-Those controls were simulated. The experiment used a private fixture envelope,
-not a production wire change; Native, subtrees and other network conditions
-remain outside this measurement.
+A private leaf-only control prepared an already confirmed sibling path when
+the parent's signaling was offline and its RTC disconnected. Recovery took
+7.284 s against 16.127 s with default behavior, one sample each. The incumbent
+remained selected until the candidate decoded and presented. This comparison
+required spare forwarding capacity and covered a Browser leaf.
 
 ### Media Loss With Signaling Alive
 
-Four isolated Chromium 152 sessions used the beta.66 Server and Web/WASM from
-`9a55f859`. B shared through A to C; a fourth participant stayed in the lobby.
-The fixture first verified presented media on B→A→C. It then dropped either
-that screen's RTP/RTX or all A–C UDP for 40 seconds. B–C was already checking;
-its blocked directions were opened within 16 ms of installing the fault.
-The three participants retained their signaling sockets and completed six
-rounds of ordinary requests.
+Four isolated Linux Chromium 152 sessions used the beta.66 Server and Web/WASM
+(`9a55f859`). B shared through A to C. Once C presented frames, the fixture
+dropped one screen's RTP/RTX or all UDP on the A–C tuple for 40 s. It opened
+B–C within 16 ms of each fault. The original signaling sockets continued
+serving requests. Each fault ran once on private IPv4 host-candidate routes
+with mDNS hiding disabled.
 
-| One run per fault | B–C connected, sampled upper bound | B–C sending video observed | Room selected B–C | C presented its first direct frame |
-| --- | ---: | ---: | ---: | ---: |
-| Screen RTP/RTX only | 0.156 s | 1.154 s | 6.852 s | 6.897 s |
-| A–C UDP | 0.159 s | 1.156 s | 6.635 s | 6.705 s |
+| Fault | B–C connected by | Room selected B–C | First direct picture at C |
+| --- | ---: | ---: | ---: |
+| Screen RTP/RTX | 0.156 s | 6.852 s | 6.897 s |
+| A–C UDP | 0.159 s | 6.635 s | 6.705 s |
 
-The source kept encoding in both runs. With only screen packets dropped, the
-old ICE connection stayed connected and its data channel completed six echo
-rounds. With UDP blocked, the old pair first reported disconnected at 7.586 s
-and failed at about 17.59 s, after the direct picture was already presented.
-These runs demonstrate a switch before terminal ICE failure when a pending
-alternate becomes usable. They do not isolate a stalled-picture detector.
+The source kept encoding. During screen loss, the old data channel completed
+six round trips. Under UDP loss the old pair reported disconnected at 7.586 s
+and failed around 17.59 s, after the direct picture appeared.
 
-The Viewer compares candidates every two seconds and requires three passing
-quality windows plus presentation readiness. The traces place most of the
-wait between candidate transmission and route selection, but do not record
-candidate reception, decoding or every readiness report. They cannot assign
-all of that wait to one stage. Host candidates, explicit private routes and
-disabled mDNS hiding isolate this control from public NAT and proxy behavior.
-The times describe these samples, not a recovery bound.
+A screen-only trace instrumenting the candidate receiver placed presentation
+readiness at 0.981 s, the outgoing `decoded` report at 1.017 s,
+`switch_ready` at 7.026 s and the writer's selection at 7.028 s. The 6.009 s
+between wire reports agrees with three passing quality windows at two-second
+intervals. Individual window decisions were unobserved. Opening the alternate
+during the fault prevents attribution to stall detection alone.
+[Viewer readiness](../../src/client/channel/media.ts) · [Quality windows](../../src/client/media/candidate-quality-probe.ts)
 
 ### File forwarding during a room call
 
@@ -601,29 +550,19 @@ require measurements on those networks.
 
 ### First frame on a cold and reused connection
 
-Two older trials on `1e00d9e0` measured cold first pictures at 1,465/1,253 ms
-and rewatch at 711/451 ms. Rewatch followed previous decoding. Their first-ICE
-timestamp matched any connection, so it cannot isolate transport time for the
-video-carrying pair.
+Beta.58 Linux Server and Web (`f28d8205`, Domain 54) served a synthetic
+640×360 screen. Fresh Chromium 152 viewers had never subscribed or decoded a
+frame. The idle pair had completed ICE/DTLS with no media assigned. SDP and
+receiver tracks identified the carrying pair. The first video frame callback
+measured presentation.
 
-On 2026-11-26, the frozen beta.58 Linux package and Web (`f28d8205`, Domain 54)
-used fresh Chromium 152 receivers with no previous subscription or decoded
-frames. SDP and receiver tracks identified the actual video-carrying connection.
-The source was already publishing a synthetic 640×360 picture; a separate viewer
-continued decoding throughout. One cold/warm pair ran for each topology:
+| Route | Cold first picture | Confirmed idle pair |
+| --- | ---: | ---: |
+| Browser relay in ordinary kernel NAT | 1,235 ms | 1,048 ms |
+| Server Native relay with Browser-to-Browser UDP blocked | 279 ms | 199 ms |
 
-| Selected route | Cold first picture | Confirmed idle pair | Difference |
-| --- | ---: | ---: | ---: |
-| Browser relay in ordinary kernel NAT | 1,235.0 ms | 1,047.7 ms | 187.3 ms |
-| Server Native relay with Browser-to-Browser UDP blocked | 278.6 ms | 198.7 ms | 79.9 ms |
-
-The warm connection had completed ICE/DTLS and had no assigned media before
-Watch. Ordinary-path cold ICE completed at +213.0 ms; the Native-path cold
-connection was created at +42.6 ms and completed DTLS at +92.1 ms. The selected
-video's frame callback supplied first presentation. DOM observation and browser
-scheduling affect those timings. Each topology has one pair measured cold
-first; these controls establish useful reuse on these paths, not a field
-success rate or a reason to change standby budgets.
+Each topology ran once in cold-first order. These measurements establish reuse
+on the tested paths. Standby budgets and field hit rates require more evidence.
 
 ### Playable Route Improvement
 
@@ -668,78 +607,27 @@ from this trial. These controls do not support enabling automatic quality trials
 
 ### Native Desired Capacity
 
-A `dc15472f` control on 2026-11-14 exercised the current Native demand calculation
-through real media and SDK inputs. Once source observations were available, the
-desired target equalled preferred original video plus both audio flows, about
-5.1 Mbps; unknown startup retained its existing behavior. The target remained
-separate from the restricted output allocation and publication ceiling.
+**Demand and admission.** At `dc15472f`, measured original video and both
+audio flows contributed to Native desired demand while selected output remained
+constrained. In the `2e051685` SDK Netem control (20 ms each way, 100 kB
+queue), increasing desired demand from 2 to 5 Mbps triggered SDK probing.
+Selected RTP stayed at 2 Mbps on both links. The SDK estimate admitted a
+negotiated 3 Mbps optional flow on the 6 Mbps link and withheld it on the
+3 Mbps link. [str0m probe controller](https://github.com/TNTcraftHIM/str0m/blob/2d0d6eaaf4d19d7530588f695cd631eedf42acf5/src/bwe/probe/control.rs)
 
-Under the fixed 1.467 Mbps limit, the supplied low layer continued decoding.
-Removing the limit restored 640-pixel-wide output after 3.12 seconds; the final
-window delivered about 30 fps. The source track and healthy sibling retained
-their behavior. This verifies that control's delivery and recovery, without a
-route switch; it is not a comparative Internet performance or NAT-success result.
+**Decoded delivery.** On Windows the original-forwarding Driver at `86980991`
+reduced desired demand as optional source cadence fell. The capture-enabled
+Driver at `ebe92f57` kept selected outputs decoding at injected 100 kbps
+feedback and admitted optional video and audio together at 180 kbps. The
+downstream Windows decoder handled the derived VP8 and silent Opus. These
+controls measured admission and decoded delivery under injected feedback.
 
-A four-arm in-process control on `2e051685` used two real RTCs and the pinned
-[str0m probe controller](https://github.com/TNTcraftHIM/str0m/blob/2d0d6eaaf4d19d7530588f695cd631eedf42acf5/src/bwe/probe/control.rs)
-with its Netem: 25 seconds per arm, 20 ms each way, a 100 kB forward queue and
-no configured random loss. Selected RTP stayed at 2 Mbps. At 8 seconds,
-`minimum` stayed at 2 Mbps; the trial arm raised `desired` from 2 to 5 Mbps.
-Both media sections were already negotiated. The fixture admitted the fixed
-3 Mbps optional flow when the SDK estimate reached the combined 5 Mbps cost.
-
-| Link | Arm | Desired after request | Optional RTP after request |
-| --- | --- | --- | --- |
-| 6 Mbps | Steady | 2 Mbps | None requested |
-| 6 Mbps | Trial | 5 Mbps | 84.592 ms; estimate crossed 5 Mbps at 61 ms |
-| 3 Mbps | Steady | 2 Mbps | None requested |
-| 3 Mbps | Trial | 5 Mbps | Not admitted; estimate remained below 5 Mbps |
-
-Both trial arms emitted an SDK probe in the request's virtual-clock turn;
-exponential probing took precedence over allocation probing. All four arms
-received 6,244,500 bytes of selected RTP payload. Estimate, media, explicit
-padding and RTX were recorded separately. This supports keeping SDK probing:
-the constrained trial probed but lacked capacity. Full Native Driver admission
-and decoded-picture quality were outside this control; these timings are not
-field performance guarantees.
-
-A Windows Driver control on `86980991` kept injected feedback at 180 kbps and
-forwarded decodable synthetic VP8 and Opus silence. With selected video held at 10 fps,
-reducing the optional source from 10 to 2 fps lowered desired demand from
-269,727 to 159,099 bps. The Driver admitted optional picture and sound together
-after 2.018 seconds. Selected output identities stayed unchanged, and the
-received selected and optional media decoded through the existing Windows VP8
-and Opus decoders. This used the original-forwarding Driver without capture;
-received data was decoded offline. Capture-enabled derivation, physical audio,
-presented cadence and Internet performance remain separate checks.
-
-A capture-enabled control on `ebe92f57` used the production Driver, derived
-encoder pool, encoder subprocess protocol and Windows VP8/Opus decoders with
-synthetic frames and silent audio. At injected 100 kbps feedback, optional
-picture and sound waited while selected media retained its output identities
-and decoded progress. At 180 kbps the optional pair joined after 327 ms; all
-22 frames in that receive window came from the real derived worker. Reducing
-source cadence and retiring the optional subscription preserved selected media.
-Both encoder children exited normally. This verifies worker execution and
-decoded delivery; GUI presentation, physical sound and uncontrolled networks
-remain separate checks.
-
-The Windows RTC pump's timer was compared with the same pinned SDK at
-`9e359a52`. On the review machine's ordinary system tick, the Tokio wait left
-the loopback bandwidth estimate around 0.2–0.3 Mbps; meeting the SDK deadlines
-raised it above 11 Mbps. On a second Windows machine with a roughly 1 ms system
-timer resolution, both implementations already admitted the selected and
-optional media. Their single startup estimates were 1.206 and 1.831 Mbps;
-those samples do not establish a comparative bandwidth improvement.
-
-The platform owner uses one persistent high-resolution waitable timer and one
-stopping event per RTC pump. In a same-process 10-second comparison, this reduced
-worker CPU from 187.5 to 62.5 ms relative to one-millisecond sleep slices, with
-similar median lateness. Actual Native consent, LocalInput, deadline replacement
-and shutdown checks passed. Thread scheduling can still delay a wake. The
-[Windows timer](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)
-and [wait](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects)
-own timing; RTC still owns pacing, congestion control and consent.
+**Windows pacing.** At `9e359a52`, coarse system ticks delayed RTC pump
+deadlines and suppressed bandwidth estimation. A second machine with roughly
+1 ms timer resolution admitted optional media in both arms. One high-resolution
+timer and stopping event per pump reduced worker CPU from 187.5 to 62.5 ms
+over ten seconds versus 1 ms sleep slices. The SDK owns pacing, congestion
+control and consent. [Windows timer](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw) · [Wait API](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects)
 
 ### Duplicate NACK Feedback
 

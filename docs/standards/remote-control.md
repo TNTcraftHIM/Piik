@@ -40,10 +40,13 @@ to one process-wide source owner, not to several simultaneous shares.
 
 ## Release And Failure
 
-Viewers apply valid control-state transitions even with unfamiliar platform,
-reason or additional status descriptions. An unavailable update retires local
-input and request intent. State, mode and request/grant identifiers keep their
-validation.
+Viewers apply valid control-state transitions even with unfamiliar descriptive
+metadata. An unavailable update retires local input and pending requests.
+The input session validates control state and correlation with the current
+request and grant.
+[Compatibility rules](./versioning.md#extending-interfaces)
+· [Input schema](../../src/client/remote-control/protocol.ts)
+· [Input session tests](../../tests/remote-input.test.ts)
 
 An individual input execution failure drops that operation and preserves the
 grant. Failed key and button releases remain owned cleanup: only releases are

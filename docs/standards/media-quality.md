@@ -66,8 +66,7 @@ Piik does not automatically mute either microphone or switch between them.
   do not bypass device/system effects.
 - The screen publication reports its capture origin. The title and source name
   take precedence over the capture-origin label. An unfamiliar origin uses
-  the shared-screen fallback. Browser display-detail hints
-  apply only to the screen origin and depend on the clarity preference.
+  the shared-screen fallback.
 - Source-audio availability belongs to the Host capture owner. A live source
   input makes source audio available; a retained Native output track alone does
   not. This describes input presence, not measured
@@ -182,14 +181,11 @@ does not seed capture or overwrite its stored value with a fallback.
 Derived outputs must stay within their source bitrate ceiling, including when
 that ceiling is below a usual lower-output floor. Codec preflight must observe
 real encoded progress; cadence tolerance alone cannot make zero output pass.
-Frame rate, bitrate, and `maintain-resolution | balanced |
-maintain-framerate` retain their controls. A Browser display sender's
-`contentHint` follows the stored preference: `detail` for `maintain-resolution`,
-`motion` otherwise, because Chromium turns an explicit `balanced` into
-`maintain-resolution` for screen content. Browser relays use the publication's source kind, and
-camera senders use `motion`. Startup protection changes only the sender preference, the
-automatic codec preflight encodes with the share's mapped hint, and the
-encoding pool's carrier keeps its own transport hint.
+The picture preference is `maintain-resolution`, `balanced` or
+`maintain-framerate`. Browser senders and codec preflight use the `detail`
+content hint for a screen with `maintain-resolution` and `motion` otherwise.
+Relays use the publication's capture origin. Startup protection changes only
+the sender preference, and a pooled carrier keeps its own transport hint.
 Native H264 retains Constrained Baseline. Capture validates the coding-tool subset under
 RFC 6184, including equivalent Constrained Baseline constraint bytes, and reports
 the actual SPS profile/level; one vendor's byte spelling is not the contract.
@@ -428,15 +424,12 @@ VP8 uses the library encoder. Windows tunes the stock QP history and sampling
 for brief interruptions and low-frame-rate recovery; codec thresholds and the
 adaptation controller remain WebRTC-owned. Other platform producers retain their
 current fixed-output implementation pending equivalent physical acceptance.
-Android shares one Projection and captured texture across demand-driven
-MediaCodec outputs. Each output uses the pinned WebRTC FrameDropper before
-encoder submission, with encoded-byte feedback and the current allocation;
-each fresh admitted input advances the drop schedule even when a keyframe
-request bypasses dropping. Reusing a retained frame for a refresh does not
-advance the capture cadence. Dropping an output frame never stops the shared
-capture clock. Unsupported
-optional encoders leave the original usable. Its fixed spatial outputs and
-platform codec still bound extremely low-bandwidth delivery.
+Android shares one Projection and capture clock across demand-driven MediaCodec
+outputs. Each output's WebRTC FrameDropper uses its allocation and encoded-byte
+feedback. Its schedule advances once per fresh input, including requested
+keyframes. Dropping an output frame leaves capture running. If an optional
+encoder is unavailable, the original output stays usable. Fixed spatial outputs
+and the platform codec limit delivery at very low bandwidth.
 Each source groups compatible effective direct-child requests and keeps
 incompatible weak budgets independent. Per-group rates change in place; joining
 another group's output waits for accepted recovery and keeps the existing
@@ -465,16 +458,12 @@ outgoing fanout; native gain precedes the shared Opus encoder. Source replacemen
 preserves the level, and room voice remains independent. Viewer volume adds only
 local listening gain.
 
-Viewer volume starts on native audio output. An explicit setting away from 100%
-switches to a local Web Audio stream source and gain, from silence to 200%
-amplitude; this also avoids iPhone's system-owned `video.volume`. That output
-owns the sound while it runs, follows video pause and user mute, and rebinds
-when the audio track changes. It never modifies the received track or the
-stream relayed downstream, and unmounting closes the graph. Browsers without
-gain support keep 0–100%, and video-only system fullscreen hands sound back to
-the native controls at no more than 100% rather than running two outputs. The
-[Web Audio stream-source and gain nodes](https://www.w3.org/TR/webaudio/) scale
-amplitude, so loud source peaks can clip above 100%.
+Viewer sound starts on the native output. Changing volume from 100% uses local
+Web Audio gain from 0% to 200%. Boosted peaks can clip. One output follows
+the displayed track, pause and mute, and releases its resources with the
+player. Browsers without gain support and video-only system fullscreen use
+native volume up to 100%.
+[Web Audio gain](https://www.w3.org/TR/webaudio/#GainNode)
 
 Piik supports mono and stereo Opus content through the existing audio
 track. Mono inputs remain valid; Browser and Native mixing use a stereo output.

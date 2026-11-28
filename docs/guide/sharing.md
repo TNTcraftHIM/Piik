@@ -55,7 +55,7 @@ If Piik reports an unsupported video format, stop streaming, select **NV12** und
 
 In a 3.0 test room, select **Start sharing → Browser → Watch together** and paste a direct video URL or the page address from your browser’s address bar.
 
-- **Direct video link.** If you have a playable video link, select **Start watching together**.
+- **Direct video link.** Select **Start watching together**. If the dialog offers **Open webpage and select video** as its main action, select **Play direct video URL** to try the link in Piik’s player.
 - **YouTube or peertube.tv video.** For a supported YouTube link or a single public on-demand video on peertube.tv, select **Select video**, play the preview, then select **Start watching together**. Viewers open the same video in their browsers.
 - **Share a webpage video.** In the Windows Piik App, select **Open webpage and select video**. Sign in if needed, start the video, then return to Piik. If Piik finds several videos, select the one you want. When it finds only one, Piik prepares it automatically. To change how viewers receive the selected video, open **Playback method**. To pick video and audio tracks when offered, open **Track options**. Select **Start watching together** when ready.
 - **Choose how viewers watch.** With **Sync video on its webpage**, viewers open the same page in the Windows App, sign in if needed, select the matching video and confirm with **Watch together**. Each device loads from the site and follows the sharer's playback. If Piik offers a source that plays directly from the site, viewers can select **Watch** in a supported browser. When **Receive from sharer** is available, they can switch to receiving from the sharer's App, which uses the sharer's upload bandwidth.
@@ -69,7 +69,7 @@ Choose the next video and select **Switch video**. Cancelling leaves the current
 
 If you're already watching a shared webpage video in the Windows App, open **Playback settings → Open webpage and select video** to use the website's player. The current video keeps playing while you choose. Select the matching player and confirm with **Watch together**, or close the chooser to keep watching in Piik. When the source supports direct playback, use **Playback settings → Play directly from website** to return to Piik's player. If a player preview opens, press Play in it to switch.
 
-When viewers play directly from the site, each device loads the video independently. To switch episodes, the sharer selects **Switch source** and viewers join the new activity.
+To switch episodes, the sharer selects **Switch source**, then **Switch video** once the new video is ready. For a video Piik can play in the browser, current viewers automatically follow the switch. When the new video needs the website’s player, viewers can select it in the App.
 
 ## Share settings
 

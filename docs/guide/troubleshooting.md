@@ -280,9 +280,9 @@ storage to retry; that can remove retained files, identity or a Browser-hosted r
 ### The beta App reports `unsupported_storage_version`
 
 This error, or `unsupported_domain_checkpoint`, means the running version cannot
-read the saved format. Internal 3.0 builds do not migrate obsolete formats.
-Reopen the data with the Piik build that saved it. For a Browser-hosted room,
-use that build at the original site address in the original browser profile.
+read your saved data. Open it with the Piik build that saved it. For a
+Browser-hosted room, use that build at the original site address in the
+original browser profile.
 
 To try the new build while keeping the old data, use a separate browser profile,
 or start the desktop App or Server with a fresh data directory. The [saved-data reference](../../prototype/channel-server/README.md#saved-data-and-files) lists the directory settings.
@@ -382,9 +382,7 @@ with the codec comparison. If both codecs fail, also check
 
 ### When video will not connect
 
-If your browser reports that it could not decode or play the shared picture, select **Retry picture**. If the message returns, open the invitation in another browser and try the same share.
-
-1. **Viewer.** If the picture says **No route to this picture yet**, keep it open: watching starts by itself once a route is available. You can stop watching at any time. If the affected picture shows **Retry picture**, select it. If the preview works but you still have no picture, try another network such as a phone hotspot if you connected through a **public address**. For a **local or virtual LAN address**, stay connected to that network and [check local access and UDP firewall rules](#local-invitation-will-not-open).
+1. **Viewer.** If you see **No route to this picture yet**, keep the picture open to watch automatically when a route becomes available. If **Retry picture** appears, select it. If the browser still cannot decode or play the picture, try the same share in another browser. If the sharer’s preview works and you joined through a **public address**, try another network such as a phone hotspot. For a **local or virtual LAN address**, stay connected and [check local access and UDP firewall rules](#local-invitation-will-not-open).
 2. **Person sharing.** Check that the preview for that share is playing. If the preview is blank, check the selected window or screen.
 3. **Site operator and room manager.** Ask whether the site offers screen forwarding. If you manage the room, check **Use site forwarding** under **Room settings → Network**. If you turn it on, select **Save**. Piik can use the site when participants cannot deliver the picture.
 

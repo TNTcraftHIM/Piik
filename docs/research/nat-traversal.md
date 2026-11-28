@@ -1,6 +1,6 @@
 # Browser And Native NAT Traversal
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-28
 
 This document owns evidence and its limits. Current 3.0 behavior belongs to the
 [network model](./channel-network-design.md#reachability-and-repair), execution
@@ -8,6 +8,8 @@ methods to the [laboratory](./network-lab.md), and dependency pins to
 [Native provenance](../../prototype/channel-native/README.md#rtc-dependency).
 The historical section links to the released Go/Pion/LiveKit evidence. An isolated
 candidate is not a delivered product feature.
+Detailed historical trials remain in the
+[record at c4e55b99](https://github.com/TNTcraftHIM/Piik/blob/c4e55b99b1eda5302d488ce21949f552a5f5003d/docs/research/nat-traversal.md).
 
 ## Confirmed Boundaries
 
@@ -56,38 +58,26 @@ Controlled results establish these separate improvements:
 - TCP-header controls isolated approximately 0.94 seconds of additional
   Ping/ACK skew. Disabling Nagle through existing Native/App/Domain socket APIs
   removed that component without removing the injected network delay.
-- Concurrent observations reduced the local survey/Offer/Answer control from
-  561 ms to 250 ms with an 80 ms delay at each STUN destination. Each side still
-  sent three ordered requests. An unanswered Offer released its socket at the
-  existing five-second limit; this measurement begins after address resolution.
-- A matched sequential-mapping/APDF media control connected the retained Native
-  pair in 0.334 s, versus 6.104 s for the former replacement sequence. Both arms
-  delivered changing H.264 pictures, Opus sound and a file with the expected hash.
-  First observed viewer playback was 12.553 s versus 15.133 s, including Browser
-  startup and joining, so these are observation bounds, not exact decode-onset
-  latency. Each arm ran once. They establish this controlled path, not public
-  success rates.
-- An established TURN-to-direct transport control retained the original RTC,
-  ICE credentials, DTLS certificates and bidirectional DataChannel while adopting
-  an authenticated socket. With coturn still available, the late video window
-  moved from TURN to the exact prepared tuple; withholding that socket kept the
-  control on TURN. All 72 VP8 frames decoded with source-matching hashes and
-  continuous RTP sequence numbers. This used two Native transports in an
-  isolated Linux namespace, not full App signaling, physical capture or public networks.
+- With three delayed STUN destinations, issuing the observations concurrently
+  reduced survey and signaling time while preserving their original send order.
+- Under sequential mapping with address-and-port-dependent filtering (APDF),
+  retaining the existing RTC connected sooner than replacing it. Both paths
+  carried decoded video, audio and a verified file.
+- Two Native RTCs initially using coturn moved decoded video to the authenticated
+  prepared tuple while keeping their credentials, DTLS and DataChannel. Withholding
+  the prepared socket kept traffic on TURN.
 
 The adapter also translates the selected ICE implementation's terminal boundary.
 The reviewed [is 0.11.1 source](https://docs.rs/crate/is/0.11.1/source/src/agent.rs)
 emits `Disconnected` when no nominated or viable candidate remains, with no later
 `Failed` event; its default unanswered-check budget was about 21.5 seconds.
-Native sends exhaustion to the existing pair failure/replacement owner. Browser
+Native lets the SDK's send-consent gate determine when an established path retires. Browser
 disconnection retains Browser semantics, and short interruptions remain SDK-owned.
 
 ### Allocator Prediction Controls
 
-On 2026-11-26, six isolated Linux namespace arms compared two sequential
-targets and a stable/sequential search. Each arm ran twice with matching results.
-The routers used the existing laboratory allocator and filtering rules;
-identifiable synthetic UDP established both peer directions.
+Linux namespace controls varied where unrelated allocations fell relative to
+the peer's allocations. Bidirectional UDP reached different targets accordingly.
 
 | Allocation sequence | Existing search | Candidate search |
 | --- | --- | --- |
@@ -95,34 +85,19 @@ identifiable synthetic UDP established both peer directions.
 | Four foreign allocations between each side's fourth and fifth mappings | Target `+4` reached both peers | Target `+8` missed |
 | Stable/sequential, twelve foreign allocations before the sequential side | Eight sockets and two targets missed | One socket and 64 targets reached both peers |
 
-The stable side retained one source port, but its peer-directed connection
-tracking entries rose from two to 64. The production 64-request limit also
-covers triggered checks, so an initial scan must reserve part of that budget.
-Production authentication, pacing, ICE transfer and media remain the next
-acceptance boundary. The current runtime targets are unchanged.
+Searching 64 targets from a retained socket created 64 peer-directed tracking
+entries. The production request budget also covers triggered checks.
 
-A separate STUN census held two sockets and queried three observer IPs plus
-a second port on the first IP. Three programmed routers distinguished port
-preservation, address-dependent mapping and sequential per-flow mapping.
-The sequential router's eight observed ports were `40000–40007`; independent
-peer requests used `40008` and `40009`. Two deliberately withheld replies
-remained missing observations, with their actual tuples retained for scoring.
-Prediction comparisons need held-out target mappings and unknown outcomes;
-the observed minimum and maximum cannot define the allocator's support.
-Mapping and filtering remain separate observations under
-[RFC 4787](https://www.rfc-editor.org/rfc/rfc4787.html#section-4.1).
+A same-socket STUN census across three IPs and two ports distinguished port
+preservation, address-dependent mapping and sequential per-flow mapping in
+programmed routers. The next two peer mappings fell outside the observed port
+range. Prediction accuracy requires held-out peer mappings, including missing
+observations. Filtering requires its own measurement. [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787.html#section-4.1)
 
-The isolated allocator was also exercised through local STUN under programmed
-kernel routers. At `6a3b858a`, two single trials paired one stable peer with
-sequential or four-counter tuple-hashed mapping. Histories and ten candidate
-ports were frozen before touching the peer. Both trials delivered synthetic
-UDP in both directions, using 53 datagrams including observations and replies
-within a 64-datagram total budget. Advertised-port-only controls did not deliver.
-The tool's round-robin sampling was truncated to ten additional observations
-to preserve that budget. Replaying the earlier frozen observations reproduced
-the candidate order. This establishes the controlled UDP path; authenticated
-preparation, ICE nomination, media and public-network coverage remain separate.
-Production preparation is unchanged.
+With a stable peer and a sequential or four-counter tuple-hashed allocator,
+ten targets chosen before contacting the peer carried bidirectional synthetic
+UDP within a 64-datagram budget. Sending only to the advertised port failed in
+both controls. These experiments ended at UDP delivery.
 
 ### Native NAT64 Assessment
 
@@ -184,35 +159,14 @@ observed 255 losing sockets released, the original winner retained, and all owne
 sockets released on pair withdrawal while the participant/signaling stayed alive.
 These establish mechanism and ownership, not a population success rate.
 
-At `6f98d93c`, the stable peer searched up to 512 distinct ports within the
-520-request budget. In one natural Linux kernel NAT trial, it sent 186 requests
-to 186 ports before the original pair completed preparation and connected.
-With both routers dropping incoming peer traffic, the WAN capture recorded
-512 requests to 512 distinct ports from the stable peer and 512 requests to
-one port from the pool peer. In a separate withdrawal at pool readiness, the
-reader stayed alive as its namespace UDP socket count fell from 256 to zero.
-One natural trial cannot estimate a field success rate.
+With 256 pool sockets, a 2 ms schedule and a five-second lifetime, increasing
+the search from 512 to 1,024 targets raised the number of mappings reached by mutual checks from 55 to 63 across
+64 matched seeded SNAT/APDF mappings. No-hit traffic rose from 80 to 120 KiB
+per pair. A separate Rust preparation reached a mapping at target 586 and opened
+a DataChannel. Matched media controls carried video and audio under both budgets.
 
-A 2026-11-25 control compared 512 and 1,024 targets against 64 identical seeded
-kernel SNAT/APDF mappings, with 256 pool sockets, a 2 ms absolute schedule and
-one five-second lifetime. The larger search added eight mutual checks (55 to 63)
-without losing a previous hit. Mean IPv4/UDP traffic rose from 54.3 to 56.5 kB;
-the no-hit pair totals were 80 and 120 KiB. These are controlled mapping results,
-not a public-network success estimate.
-
-The actual Rust preparation and ICE path then ran eight prespecified attempts
-with fresh, unpaired random mappings. An actual hit at target 586 completed ICE
-and a DataChannel. Two controls per budget delivered changing decoded video and
-advancing audio on the retained prepared connection. Forced no-hit controls sent
-exactly 512 or 1,024 distinct search checks, kept the pool at 256 sockets, and
-ended at about 5,002 ms. The existing concurrency, winning-socket and withdrawal
-checks passed. The first four browser attempts retained their failed fixture
-dependency outcomes; they are not counted as decoded-media successes.
-
-This supports the 1,024-target budget without extending preparation time or
-adding sockets. A survey that has already consumed three seconds can leave room
-for only about 745 checks, so the target budget is a ceiling, not a promise to
-send all of them.
+The survey and search share a deadline. If the survey consumes three seconds,
+the remaining window can accommodate about 745 checks.
 
 The search divides ports 1,024–65,535 into 1,024 strata of 63 ports. It visits
 strata in bit-reversed order with a random rotation and draws an independent,
@@ -230,25 +184,19 @@ ports, the full-budget miss probability is at most `(62/63)^256`, about 1.664%,
 under independent uniform draws. Uniform distinct targets miss about 1.650%.
 These are static pool bounds, not unconditional dominance or field success rates.
 
-A 2026-11-27 Windows loopback control used four fixed 256-port pools at strides
-1, 2, 4 and 8. First hits occurred at targets 215, 384, 38 and 35. All four
-completed mutual authentication, adopted the winner into the original RTC and
-exchanged SCTP messages in both directions; losing sockets and preparation
-permits were released. The fixture counted all attempted targets at the existing
-2 ms cadence, dropping unmapped attempts before sending. Actual packets stayed
-on owned loopback sockets. The 1,024-target, 256-socket and five-second limits
-and the separate eight-socket sequential path remain unchanged. Physical NAT
-allocation, filtering and competing traffic require independent-network trials.
+Fixed 256-port loopback pools at strides 1, 2, 4 and 8 all completed mutual
+authentication and exchanged SCTP on the retained socket. This control exercised
+the search and handoff with a programmed allocator.
 
 Default observations use three documented services on different destination
 ports: [Cloudflare](https://developers.cloudflare.com/realtime/turn/faq/),
 [Google](https://webrtc.org/getting-started/peer-connections) and
 [Nextcloud](https://github.com/nextcloud/spreed/blob/main/docs/settings.md).
-Different ports reduce the chance that a per-destination counter appears to be
-one shared sequence. On 2026-11-27, two same-socket serial controls using the
-Native STUN decoder received three valid IPv4 XOR mappings in 931 and 870 ms,
-within the existing 1.5-second observation budget. Campus and carrier-network
-reachability still need the paired private-beta control.
+Different ports can expose counter differences hidden by a common destination
+port. A local Windows sample received first-attempt IPv4 Binding replies from
+all three defaults and sixteen ports on one observer address. The actual UDP
+egress was unverified with a proxy and tunnel present. The sample establishes
+STUN availability on that machine's active path during the measurement.
 
 A search window bounded by two counter observations remains experimental.
 The bounds imply containment only when the peer mappings use the same counter
@@ -258,57 +206,26 @@ missed by 64 bit-reversed probes starting at offset 1, while the current
 sequential strategy's first target hit offset 4. Window selection and probe
 ordering need a matched two-sided comparison before replacing that strategy.
 
-The frozen source archive had SHA-256
-`4371aafbe865676fe30d5cee7d21af781720a3ce664129c3d4c6cc4204ebdda2`
-and pinned str0m at `2d0d6eaaf4d19d7530588f695cd631eedf42acf5`.
+Native-to-Browser controls distinguish allocator behavior, candidate admission
+and media delivery.
 
-Native-to-Browser controls distinguish extra sockets from useful hypotheses:
-
-| Controlled model | Observation and limit |
+| Controlled model | Result |
 | --- | --- |
-| Random destination-dependent mapping, stable/APDF Browser; one versus eight Native sockets, ordinary ICE | Neither connected at 5 or 10 seconds. Browser checked all eight observed srflx endpoints, but peer mappings differed. A socket pool alone did not repair that model. |
-| Linear mapping; eight sockets in both arms | Ordinary ICE failed; 16 experimental targets from ordered STUN observations delivered SCTP after 1.49 seconds. Native released seven losers at 5 seconds; Browser ICE continued to the 10-second observation. This was not media or random-mapping evidence. |
-| Production one-base linear extension, matched Core24 | Real Domain/Native/Browser admission: suppressing generated hypotheses left the target disconnected; accepting them delivered moving video, Opus and reverse RTCP on the original socket. Browser closure retired the target. |
-| Address-dependent mapping, current one-base producer | Three ports on one IP appeared stable and emitted no hypotheses. Three IPs exposed the sequence; the same 16-target budget delivered bidirectional DataChannel in about 1.5 seconds with either SDP offerer. This tests SDP roles, not every media-sharing direction. |
-| Domain45 media directions, sequential Native mapping and stable Browser mapping, both APDF | The original predicted socket carried decoded H.264, advancing Opus samples and reverse RTCP in both Native-to-Browser and Browser-to-Native directions. Suppressing hypotheses left both controls disconnected after 10 seconds. The Native-output positive/negative pair had the same initial SDP role; the reverse pair did not, so their timings are not a directional comparison. |
+| Random destination-dependent mapping opposite a stable/APDF Browser | Ordinary ICE checked the observed addresses but failed with either one or eight Native sockets. Peer-facing mappings differed. |
+| Sequential Native mapping opposite a stable Browser, both APDF | The predicted socket carried decoded H.264, advancing Opus and reverse RTCP in both media directions. Suppressing hypotheses left both controls disconnected. SDP roles differed across the reverse-direction comparison, which limits timing comparisons. |
+| Address-dependent allocation | Three ports on one IP concealed the sequence. Three observer IPs exposed it and enabled bidirectional SCTP with either SDP offerer. Distinct hostnames alone do not guarantee distinct IPs. |
+| Multiple Native IPv4 bases | A stable or silent first base left the second base eligible. Two qualifying bases yielded one batch from a single base. Only measured mappings entered the Native SDK as local candidates. |
 
-The production media runner retained two overbroad failures: demanding media in
-the negative control without viewer demand, and treating an unselected source
-convergence pair as a Native retry. Saved pair identities, decode counters and
-packet capture independently establish the reported media result. They do not
-establish every cancellation path.
-
-The Domain45 direction control preserved a failed final assertion that expected
-retirement within 10 seconds of abrupt Browser closure, shorter than the session
-resume window. Its media result is supported by the same run's selected tuple,
-packet capture and decoded frames. Explicit participant Leave retired the other
-direction's target. These controls do not measure physical-network success rates.
-
-Current App-to-Browser production selects its one batch from complete same-base
-observations in the existing concurrent STUN work. A two-base RTC control
-reproduces zero hypotheses when the former preselected base has stable mappings;
-the candidate emits 16 from the other base's sequence. A silent first base also
-allows that batch. Two qualifying bases emit one batch without mixing their
-samples, and SDK mappings retain only the actual observations.
-The later eight-socket pool and resource experiments remain isolated
-candidates. Distinct STUN URLs or ports also
-do not guarantee distinct destination IPs; same-IP observations can conceal
-address-dependent mapping. [TODO](../todo.md) retains physical-network work.
+The separate eight-socket pool experiments remain research candidates.
+Abrupt Browser closure in the media control did not establish retirement
+within its ten-second observation window.
 
 ### Field Survey And Search Order
 
-On 2026-11-27 the owner's circle ran the standalone survey tool
-(`prototype/nat` on `claude/nat-model`, versions 0.1 to 0.5.3) on thirteen
-access networks in thirty-five runs: home lines, campus networks, phone
-hotspots and mobile data. From 0.5.2 it also asks an observer of our own on
-sixteen ports of one address
-([runbook](../operations/website.md#nat-survey-observer)). Every run is
-one-sided: no peer took part, and nothing here is a rate of connecting.
-
-The owner subsequently reported that beta.63 connected successfully across a
-campus network. Endpoint reports and the selected path were not supplied with
-that report, so it establishes a result for that build, not attribution to a
-particular prediction or preparation mechanism.
+A one-sided survey covered 13 home, campus and mobile access networks in
+35 runs. The survey included STUN observers on different IPs and, in later
+runs, sixteen ports on one observer IP. A separate beta.63 campus connection
+report lacked selected-pair evidence for attributing its success. [Observer runbook](../operations/website.md#nat-survey-observer)
 
 | What a network did | Networks |
 | --- | --- |
@@ -321,14 +238,10 @@ Four of the thirteen left through more than one public address, chosen by
 destination or by socket. One hotspot is counted in two rows: its two
 addresses behaved differently.
 
-Filtering was measured on nine of them by asking the observer to answer from
-its next port on a socket that had sent only to the first: on all nine,
-nothing came in. A subsequent isolated direct-link control with survey 0.5.5
-and observer 0.5.0 accepted the changed-port response. The scored socket had
-sent only to the primary port; captures at both ends matched the alternate
-source, transaction and mapped tuple. This validates the measurement path on
-that private link. A cold external positive and the location of losses in the
-nine field samples remain unestablished.
+On nine networks, a socket that sent only to the primary observer port received
+no response from the alternate port. An isolated direct-link control matched a
+valid alternate-port reply to its transaction. The field samples do not locate
+where those replies were lost.
 
 Where each destination has its counter, the observer's sixteen ports showed
 what the public servers could not. Each even port and the odd one above it
@@ -341,31 +254,12 @@ Where a counter starts cannot be read from other destinations' counters: the
 held-out replay reached 1 to 4 of about 65. Counters of popular destinations
 move in bursts, since every subscriber's traffic to them shares one.
 
-Two results follow, both counted in memory with filtering by address and
-port and no packet sent.
-
-**The order of a search.** A counter shared by the pool can produce neighbouring
-ports, making early range coverage useful. The first proposal used the 16-bit
-count with its bits reversed from a random start. Its raw 1,024-port prefix
-lies 64 apart before reserved ports are excluded, so a pool whose ports are an
-even distance apart is missed by half of the starts or more. The
-[product's search](#random-mapping-collision-control) keeps the comb and
-draws one port inside each of its 1,024 steps. With 256 sockets and 1,024
-packets, 4,000 trials a row:
-
-| Pool's ports | Distinct ports drawn at random | Bit-reversed count | One draw in each step |
-| --- | --- | --- | --- |
-| Drawn at random | 97.9% | 98.3% | 98.4% |
-| Neighbours on a quiet counter | 98.0% | 100% | 100% |
-| One counter, 1 port in 10 taken by others | 98.5% | 100% | 100% |
-| One counter, 1 port in 2 taken by others | 98.2% | 99.6% | 99.7% |
-| Every second port | 98.3% | 50.4% | 99.8% |
-| Every fourth port | 98.3% | 25.5% | 98.9% |
-| 64 apart | 98.4% | 3.5% | 98.5% |
-
-On neighbours either comb arrives at a median of 126 packets and a random
-draw at 166. `piik_nat::search::order` on the research line mirrors the
-product's order for the simulator.
+A simulation compared search orders using 256 pool sockets and 1,024 targets.
+For pools with consecutive ports, a bit-reversed search reached the pool in a
+median of 126 probes versus 166 for random targets. For a pool with stride four,
+a fixed bit-reversed order hit in 25.5% of 4,000 trials. Drawing independently
+within each stratum raised this to 98.9%. These results depend on the programmed
+pool. The static bounds and production order are given [above](#random-mapping-collision-control).
 
 **A pool between two observations.** Where one counter serves every
 destination, an observation just before the pool is made and one just after
@@ -374,128 +268,43 @@ counter, twice what the hotspot showed, a pool of eight sockets was reached
 within 52 packets in 95 of 100 trials and within 123 in all; a pool of 64
 within 28 in all.
 
-Together they suggest one form in place of separate paths for sequential and
-irregular mappings: the side that cannot name its port pools toward the
-other's endpoint between two observations and publishes, for each public
-address it has seen, the window they bound when there is one; the other side
-sends to the windows first and then to the whole range. The order inside a
-window belongs to the comparison recorded
-[above](#random-mapping-collision-control). Two sides that both cannot name a
-port remain out of reach.
+A window-first search followed by a full-range search is an experimental
+alternative when observations bracket peer allocations on the same counter
+and public address. Its ordering still needs a matched two-sided comparison.
+Prior work describes sequential prediction, random probes against a socket
+pool and empirical carrier allocation patterns. [Sequential prediction draft](https://datatracker.ietf.org/doc/html/draft-takeda-symmetric-nat-traversal-00), [pool analysis](https://tailscale.com/blog/how-nat-traversal-works), [carrier NAT measurements](https://arxiv.org/abs/1605.05606)
 
-None of this starts from nothing. Predicting a port from a counter is the
-[2003 draft](https://datatracker.ietf.org/doc/html/draft-takeda-symmetric-nat-traversal-00)
-this document already cites, a pool against random probes is the
-[analysis](https://tailscale.com/blog/how-nat-traversal-works) the product's
-pool follows, and a
-[2016 measurement](https://arxiv.org/abs/1605.05606) of carrier NATs found
-ports kept, counted and drawn in comparable shares, from one destination per
-session. A search on 2026-11-27, read from abstracts only, found no
-measurement of a counter per destination and no search order that serves a
-run and a draw alike; that is an absence in one search, not a claim of
-novelty.
+On two multi-exit networks, Cloudflare and Google consistently observed
+different public IPs. On another multi-exit campus network, both observed the
+same IP in all four runs. The same-port defaults also produced apparently
+sequential mappings on a campus where peer destinations used separate counters.
+In this survey Cloudflare answered in 34 of 35 runs and Google in all 35.
+The third current default on UDP 443 was outside this field sample.
 
-Two readings of the product's observation rest on the same data. It ends its
-enhancement when its servers answer through different addresses, and ordinary
-discovery goes on. Cloudflare and Google did so in every run on the hotspot
-with three addresses and on a network with two (four runs and three); on the
-campus with three addresses the two answered through one address in all four
-runs.
+Concurrent STUN transactions preserved original send order for classification
+while receiving independently. With delayed replies and a dropped first request,
+the sequential control exhausted the 1.5-second window and concurrent observation
+completed within it. A slow DNS result can still arrive too late for a complete
+classification. On a split-route fixture, choosing the source for the actual
+STUN destination restored its return path and allowed the peer check to reuse
+the socket. The active OS route determines what that source can reach.
 
-The other reading is of the default servers. Three on one port read three
-neighbouring ports from one socket in two campus runs, which the survey
-classifies as sequential while a peer's destination would take another
-counter. Of the present three on three ports the survey asked two.
-Cloudflare on 3478 answered in 34 of the 35 runs and Google on 19302 in all
-35, and the two lay more than 500 ports apart in every run on the two
-networks with a counter per destination. In the twelve latest runs they
-answered a first request at a median of 216 and 219 ms, and needed a second
-request in 3 of 11 and 1 of 9 measurable runs. The two former defaults nearer
-to these networks answered at 39 and 36 ms, but one of them left both
-requests unanswered in 9 of the 24 runs that ask twice, while another port
-of the same host answered. The third present default, on port 443, was never
-asked. The report does not measure all three services together.
-Physical two-sided runs are what would settle either reading;
-[TODO](../todo.md) retains them.
+Partial observations describe the measured endpoints. A single reply or equal
+partial replies retain an unclassified endpoint. Two differing ports on one
+public IP support the irregular role. Three complete observations are required
+for sequential prediction. Conflicting mapped IPs end preparation, and a
+target-specific send error preserves other replies. [RFC 5780 §4.3](https://www.rfc-editor.org/rfc/rfc5780.html#section-4.3)
 
-The product sends its observation transactions from one socket and waits for
-their replies together. One receive owner
-matches each source and transaction; classification uses send order rather
-than arrival order. The existing STUN client owns retransmission and the
-1.5-second observation deadline is unchanged. In an owned Windows loopback
-control with response delays of 400, 600 and 400 ms and the middle request
-dropped once, the serial baseline timed out at 1.51 seconds; concurrent
-observation completed in 905 ms on Windows and 902 ms on Linux.
-Wrong-source and wrong-transaction packets did
-not supply samples, silent servers timed out and released the socket, and
-stable, increasing, decreasing and irregular classifications retained their
-meaning. This establishes the scheduling benefit in that control, not worldwide
-service reachability.
-
-Preparation selects its local source using the OS route to a resolved STUN
-destination. The temporary UDP connect sends no request; the survey and later
-checks bind the resulting address. In an isolated split-route control, the
-former fixed private lookup selected a source to which the STUN responder had
-no return route. All three requests arrived, but preparation timed out after
-1.50 seconds. Destination-based selection received the first reply and reused
-that socket for the peer check. Cancellation released its port. This establishes
-the source-selection correction; proxy routing and public peer reachability
-remain properties of the actual network.
-
-DNS resolution and STUN transactions advance together on the survey socket.
-One or two resolved destinations remain usable when another lookup stalls.
-The 1.5-second observation window starts with the first routable destination,
-inside the existing five-second preparation lifetime. In the owned UDP control,
-a third DNS result after 1.8 seconds gives partial Irregular observations;
-waiting for all DNS results first still gives Sequential in that control.
-Earlier progress therefore trades away some late complete classifications.
-STUN transaction loss also preserves the valid observations.
-One response or equal partial replies supply an unclassified measured endpoint.
-Two differing mapped ports on one public IP qualify for the irregular/pool role;
-its peer can search from a retained measured endpoint. Only three complete replies
-can supply a sequential hypothesis. This role selection uses current observations as in
-[RFC 5780 sections 1 and 4.3](https://www.rfc-editor.org/rfc/rfc5780.html#section-4.3),
-not an unconditional property of the network. Public-address conflicts end the
-survey. Single-datagram rejection does not discard other replies, and the
-existing destination, packet, concurrency and time budgets stay in place.
-
-In a matched two-endpoint kernel-NAT control, one side preserved its port and
-the other allocated sequentially, both with destination filtering. The third
-STUN service was silent only for the port-preserving side. The former all-three
-requirement delivered no application data or frame within 20 seconds. The
-partial-observation candidate twice selected its authenticated socket on the
-original RTC, delivered bidirectional SCTP, and decoded the first synthetic VP8
-frame in 2.076 and 1.654 seconds. Both versions retained ordinary ICE at about
-0.35 seconds when both sides preserved ports. Both failed when both sides
-allocated sequentially and both lacked the third reply. These controls used
-isolated routing and STUN services; they do not estimate public-network success.
-The private signal change requires matching updated authority and Native builds.
-
-A second fixed control used port-preserving NAT against kernel random SNAT,
-destination filtering on both sides, and a silent third STUN service for each.
-Eight interleaved trials of the unclassified two-response baseline delivered no
-frame within 20 seconds; all eight trials using the two-response roles completed
-authentication, selected the prepared tuple on the original RTC, delivered SCTP
-both ways and decoded the first synthetic VP8 frame in 2.228–3.088 seconds.
-Each successful pool opened 256 sockets; search stopped after 24–316 requests.
-These are repeatability results for that topology, not a public success rate.
-Single companion controls retained ordinary ICE with two port-preserving ends
-and the measured partial-observation/full-sequential path. Two sequential ends with
-only two replies each did not start a random pool and remained unreachable.
-Choosing the irregular role releases the measured survey socket. Against a
-sequential peer it forgoes the former single-target attempt; an unclassified
-peer's measured target can instead support the existing pool. If that peer's
-mapping also varies, the bounded search can fail. Ordinary ICE keeps its
-independently gathered candidates.
-
-The final plan keeps equal partial replies unclassified and searches from the
-measured tuple. Follow-up controls decoded a VP8 frame in 2.734 seconds with two
-replies on that side, and 2.438 seconds with just one, while the random-mapping
-peer had two differing replies. Each ran once. When the named endpoint's mapping
-also varied, the search exhausted 1,024 targets and the pool used 256 sockets
-without completing authentication; ordinary ICE also failed in that control.
-Every used UDP port could be rebound after retirement. A separate authenticated
-control retained the sequential peer's alternate target when its primary failed.
+In isolated kernel-NAT controls with destination filtering, a port-preserving
+peer missing its third STUN reply carried bidirectional SCTP and decoded VP8
+with a fully observed sequential peer. With a random peer reporting two
+different ports, the search also carried SCTP and decoded VP8 from a retained
+endpoint measured by one or two replies. The matched baseline that treated
+both partial endpoints as unclassified delivered no frame in eight trials.
+The final one-reply and two-reply positive controls each ran once.
+Two partially observed sequential peers remained unreachable. If the retained
+endpoint's mapping varies toward the peer, the bounded search can exhaust its
+targets. Ordinary ICE keeps its independently gathered candidates.
 
 ### External Forwarding And Participant Relays
 
@@ -641,34 +450,18 @@ separate control reproduced a path-MTU stall during startup resource transfer.
 
 ## Native ICE Disconnection And Send Consent
 
-An in-process control at pinned SDK revision
-[`2d0d6eaa`](https://github.com/TNTcraftHIM/str0m/tree/2d0d6eaaf4d19d7530588f695cd631eedf42acf5)
-used two RTCs, real DTLS/SRTP and SCTP, and the SDK's virtual-time deadlines.
-Suppressing both STUN directions produced `Disconnected` about 21.5 seconds
-after the last successful response while the selected path still had permission
-to send. Restoring STUN recovered the same RTC and credentials; the following
-observation delivered 200 authenticated RTP packets and 200 SCTP messages.
+In the [pinned SDK control](https://github.com/TNTcraftHIM/str0m/tree/2d0d6eaaf4d19d7530588f695cd631eedf42acf5),
+suppressing STUN responses produced ICE disconnection after about 21.5 seconds.
+Restoring STUN while send consent remained valid recovered RTP and SCTP on the
+same RTC. After consent expired at 30 seconds, late checks on the old tuple
+did not restore delivery. Fresh credentials or another tuple did. Native uses
+the SDK's send authorization and expiry wakeup when deciding whether to keep an
+established connection. [RFC 7675 §5.1](https://www.rfc-editor.org/rfc/rfc7675.html#section-5.1)
 
-Send permission expired at 30 seconds. Late authenticated STUN and re-adding the
-old candidates produced no application output or STUN reply on the retired path.
-Fresh ICE credentials or another tuple restored delivery, retaining the
-[RFC 7675 consent boundary](https://www.rfc-editor.org/rfc/rfc7675.html#section-5.1).
-The control used a read-only SDK query of its existing output authorization gate.
-Native now preserves that recovery window and retires an established path when
-the SDK no longer permits sending, including while ICE is checking an alternate.
-A real Native regression preserved valid consent through ICE restart, and
-expired consent released the connection and held remote input. The existing
-SDK wakeups own expiry; no application timer was added.
-
-A matching G50 Browser → Native → Native → Browser control retained the middle
-pair and input identities through short STUN loss while the final viewer kept
-decoding. After prolonged loss, the middle pair retired 30.023 seconds after its
-last observed valid response and a fresh path resumed video. Separate mixed
-controls adopted an actually decoded candidate on an already confirmed spare,
-ignored its late proof after the original recovered, and respected a spare's
-zero forwarding limit. These local controls used synthetic capture and owned UDP
-bridges; cold three-hop discovery, Native GUI and independent-network acceptance
-remain separate. They do not identify a field incident's cause or a NAT success rate.
+A G50 Browser–Native–Native–Browser chain with synthetic media kept its middle pair
+and continued decoding through short STUN loss. Prolonged loss retired the pair
+at consent expiry and a fresh path resumed video. A confirmed spare took over
+after decode proof when it had forwarding capacity.
 
 ## Primary Sources
 

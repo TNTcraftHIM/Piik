@@ -140,83 +140,56 @@ the reasons and the sources. The rule:
   written for an older peer.
 
 A new required field or a new value in a set that released readers treat as
-closed changes the existing interface. A choice on an independently released
-wire interface, nested choices included, is open unless its owner identifies
-the invariant that closes it. An open choice
-defines the outcome of an unfamiliar value from its first release. An
-independently usable description skips an unfamiliar item. An unsupported
-optional operation ends as unavailable while the established path continues.
-A value that carries a constraint, an authority or a signed effect is never
-dropped: its request is refused as unsupported, or its record stays unknown.
-Omission preserves baseline state semantics and the action's constraints.
-Known forms with invalid contents retain their validation rules.
+closed changes the existing interface. Wire choices at every depth are open
+unless their owner identifies the invariant that closes them. Define the
+outcome of an unfamiliar value from the first release. A reader skips
+unfamiliar descriptive detail and preserves the surrounding state and
+authority. An unsupported optional operation ends as unavailable while
+established work continues. Values that carry constraints, authority or signed
+effects must be understood. Refuse an affected request as unsupported or treat
+its record as unknown. Omission preserves baseline state semantics and the
+action's constraints. Invalid contents still fail validation for their known form.
 
-A labeled ICE candidate carries a hypothesis. Candidate origins use 1 to 64 ASCII
-letters, digits, underscores or hyphens. The Domain forwards the label on an
-assigned pair. A receiver skips a candidate whose origin it does not support
-and continues processing the other signaling fields and ordinary ICE.
+Closed baseline choices include publication classes, which determine
+authorization, subscriptions and forwarding budgets, and the Domain's rules
+for hosting, room creation and access, which remain effective in welcome and
+later state. Watch keeps the selected player and clock with the activity and
+uses the reader selected by its byte format. A change to playback semantics
+requires a distinct request and a requested state form. Encoding priorities
+select adaptation behavior. Watch source kinds, clocks and byte formats, and
+encoding degradation priorities are closed baseline choices.
+Capture preparation requires a supported codec
+before a source can transfer or commit. [Domain and Watch model](../research/channel-network-design.md)
+· [Media quality](./media-quality.md)
 
-Screen source kinds are open capture-origin keys of 1–64 ASCII letters,
-digits, underscores or hyphens. Readers preserve their spelling. The
-screen and voice publication classes are closed because they determine
-authorization, subscriptions and forwarding budgets.
+The wire types and fixtures specify validation and fallback for descriptive
+extensions. [Core wire types](../../prototype/channel-core/src/wire.rs)
+· [Browser decoder](../../src/client/channel/protocol.ts)
+· [Browser wire tests](../../tests/channel-wire-images.test.ts)
+· [Browser session tests](../../tests/channel-session.test.ts)
+· [Page-media reader](../../src/client/native/wire.ts)
 
-Baseline Domain snapshots fix hosting mode, room creation policy and room
-access. They describe writer eligibility, permitted room creation and the
-access rule applied with room grants. Same-major additions must preserve
-their effective meaning for baseline readers in welcome and later state.
+Use the existing version handshake and requested forms for extensions.
+Do not add a support flag for each feature. Runtime descriptions remain scoped
+to the current runtime. The action owner
+validates authorization, identity, generation and state for each operation.
 
-Watch source kinds and clocks are closed: they choose the player and stay
-with the activity's ID. Its byte format chooses an implemented reader.
-New codecs may use these forms when the receiver supports them. Different
-playback semantics use a distinct request and a requested state form.
-
-Encoding degradation priorities select executable adaptation behavior and are
-fixed in the baseline. Codec choice remains with capture and media negotiation.
-
-Capture preparation requires a supported codec before transferring or committing
-the source. An unsupported codec ends that preparation. Codec names in live
-observations remain descriptions. Page-media observers dispatch the DOM event
-names they understand and ignore additional names; those names cannot become
-internal page-lifecycle events.
-
-No field is added to say that a party supports one feature. What a join says
-about its runtime (peer transport, UDP preparation, video layers) describes a
-machine and stays. Whether something is available now, and whether a person
-may do it, keep their own owners: neither a number nor a description grants an
-action, and the owner of an action still checks authorization, identity,
-generation and state.
-
-The first release exercises these rules at each independently implemented wire
-boundary, including a real mixed-version path: unknown fields, requests,
-replies and notifications, and a peer with a higher second number. A shared
-decoder needs one boundary test. A tolerant current reader does not change a
-released reader's contract: verify the released readers and the new producers
-in both directions before calling a change additive.
-
-Exercise extension points through their actual readers, including nested
-unfamiliar values inside valid enclosing messages and malformed known forms.
-Assert the operation's outcome and surviving state. Reuse production schemas
-and message-family fixtures to keep declared variants and their tests
-together. Before the first release this covers every message a released
-reader will parse and not only the points a change touched: a reader that is
-released cannot be taught later. Check specimen coverage against the actual
-receiver dispatch. Cover variants and optional branches carrying distinct nested
-choices, and exercise each unfamiliar value through its receiving owner.
+The first release exercises additive changes on a real mixed-version path,
+including a peer with a higher minor. Check every released message kind against
+the actual receiver dispatch at each independently implemented wire boundary.
+Use the existing message-family fixtures to exercise unfamiliar fields and
+kinds, nested choices including optional branches, and malformed known forms.
+Assert the operation's outcome and surviving state. One boundary test serves a
+shared decoder. Verify released readers and new producers in both directions
+before calling a change additive. [Remaining baseline checks](../todo.md)
 
 Native discovery distinguishes an incompatible Piik App from an absent App. The source picker
 offers update/refresh guidance and Browser operation. Do not reload, reinstall or interrupt
 an active share just because an unrelated product/build label changed.
 
-Domain results use `reply`; the signed room carriers `command`, `record` and
-`notice` mean request, requester reply and observer notification respectively.
-File and Watch controls declare the same roles on their existing business
-address. Unknown replies finish only the matching upstream read, preserving
-other file ranges; relay errors return to the waiting caller.
-The [Core wire types](../../prototype/channel-core/src/wire.rs),
-[Browser decoder](../../src/client/channel/protocol.ts) and
-[App discovery](../../src/client/channel/app-link.ts) own exact fields.
-[TODO](../todo.md) tracks the remaining public baseline checks.
+Unknown replies end only the matching operation. A relay returns an error
+to the waiting caller. [Signed room and peer controls](../../prototype/channel-core/src/conversation.rs)
+· [App discovery and control](../../src/client/channel/app-link.ts)
 
 ### Published 2.x
 

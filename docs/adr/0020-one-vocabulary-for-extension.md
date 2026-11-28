@@ -6,20 +6,14 @@
 ## Context
 
 The [canon](../canon.md#how-it-is-built) asks for a small core that is open to
-extension. The owner's direction: what a later extension needs from the first
-release is decided before that release; an interface for community code is
-built only when it can be general, simple and cheap to keep; until then the
-project is the only source of new features, and its own interfaces and
-protocols are designed for the growth and change to come.
+extension. The first release must leave room for compatible additions.
+The project supplies new features until it can support a general, simple
+community interface at a sustainable cost.
 
-The model is an agent harness built wholly from plugins on a small kernel: a
-plugin declares what it needs and provides, every registration can be undone,
-a seam has a definition, a provider and a consumer, and the product itself is
-composed from plugins only. One thing does not carry over. That harness serves
-one trusted person on one machine. In a room, other people are affected by
-code they never approved, stored history cannot be undone, and each
-participant may run different extensions, so the shared rules have to stay
-fixed.
+Typed extension points and reversible registrations fit local client tools.
+Room history is durable, participants may run different extensions, and a
+writer's decisions affect everyone. Shared admission and record semantics
+therefore stay with the compiled core.
 
 ## Decision
 

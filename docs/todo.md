@@ -12,35 +12,28 @@ the feedback period; they do not delay that delivery.
 
 ## Now
 
-- Capture a visible H.264 stall on an affected setup. Correlate presented frames, received frames and the selected route across the stall. Two foreground viewers continued playing in the [direct and Server relay controls](./research/network-lab.md#hosted-h264-with-two-viewers).
-
 ### Active work
 
 - [ ] **Current candidate priority: NAT connectivity.** Compare ordinary ICE
   and enhanced preparation when a configured STUN service is silent. Verify
-  successful-socket reuse and handoff, and the discovery of eligible room relays
-  after direct failure. Use matched connection and first-media controls before
-  changing sampling, deadlines or production defaults.
-  Regional reachability controls must identify proxy and tunnel
-  participation; an unclassified local Binding success is insufficient.
-- [ ] **Beta.62 native interaction performance.** Verify host-owned title-bar
-  gestures on the affected setup during More options, playback-popover closure
-  and native maximize/restore. Verify the opt-in window-loop timing report with
-  an actual delayed event and normal shutdown. Compare host queue delay with
-  renderer frames when investigating any remaining stall.
+  successful-socket reuse and handoff, plus relay discovery after direct failure.
+  Use matched connection and first-media controls. Identify proxies and tunnels
+  in regional reachability measurements.
+- [ ] **Windows interaction stalls.** On the reporting setup, compare host
+  queue delay and renderer frames during More options, playback-popover closure
+  and maximize/restore. Verify the opt-in timing report during a real delayed
+  event and normal shutdown.
 - [ ] **Native caption visual acceptance.** Verify the integrated caption's
   materials against the underlying page in both themes on the matching Windows
   package, including modal surfaces and maximize/restore.
   Restore touch dragging and the native caption context menu with host-owned
   gestures; keep CSS drag regions disabled.
-- [ ] **Beta.62 missing chat image thumbnails.** Trace a reported message's
-  inline preview, media-clear watermark, readable image and render binding.
-  Identify whether older history, newly sent images or both are affected.
-- [ ] **Beta.62 webpage startup latency.** The reported source eventually played
-  after a long wait. Identify its original-site or App-forwarded path and locate
-  the initial read, connection and first-picture delays without interrupting it.
-  Trace intermittent stalls and temporary position disagreement after seeking,
-  followed by automatic realignment, through the normal Sync watching entry.
+- [ ] **Missing chat thumbnails.** On the reporting setup, trace the message
+  through stored history, media clearing and rendering. Check whether the
+  failure affects older history, new messages or both.
+- [ ] **Webpage startup and seek delays.** On the reporting source, identify the
+  delivery path and measure time to the first read, connection and picture.
+  Trace stalls and position realignment after seeking through Sync watching.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with follow-latest,
   operation feedback and the remaining capture, embed
@@ -56,10 +49,6 @@ the feedback period; they do not delay that delivery.
   [Apple IPv4 source-selection fix](https://github.com/n0-computer/noq/pull/912)
   in macOS acceptance before changing the UDP dependency. Keep patch ownership
   in the [Native provenance](../prototype/channel-native/README.md#rtc-dependency).
-- [ ] **Native preparation test under load.** If the completed-success refusal
-  control fails again, retain its deadline and scheduling trace. One busy Windows
-  run failed while isolated repeats and an idle full run passed; do not infer a
-  product timeout change from that result.
 - [ ] **Audio device acceptance.** Verify physical output selection, unplugging
   and recovery across shared players. Keep failures actionable without silently
   changing the selected device. Check audible message alerts with the Windows
@@ -153,19 +142,15 @@ the feedback period; they do not delay that delivery.
   source with the updated App and Browser on that network. Record the selected
   player and sharing mode, then locate any remaining source-access or delivery failure.
   [Member-video controls](./verification-status.md#current-evidence)
-- [ ] **beta.33 shared-screen blur and brief stalls.** Correlate capture,
-  encoder input/output, requested/applied quality, selected route and receiver
-  cadence during an actual episode before attributing it to conservative probing.
-  Check equivalent 2.x timeout owners separately from the new webpage-player path.
 - [ ] **beta.32/33: no media with a weak site and strong source.** Capture the
   affected peers' source limit, selected route and first received media on
   independent networks. The [three-browser control](./research/network-lab.md#screen-capacity-with-an-unreachable-first-viewer)
   measures how a prior viewer's pending assignment occupies a source slot.
-- [ ] **Native performance under the reported workload.** Measure capture,
-  conversion, encoding and decoded cadence on the affected machines during
-  normal use and contention. Identify the limiting stage before changing quality
-  policy. Explicit hardware-encoder failure recovery does not establish smooth
-  playback or lower resource use while hardware encoding still succeeds.
+- [ ] **Shared-screen blur, stalls and Native performance.** On the affected
+  setups, correlate capture, conversion, encoding, applied quality, selected
+  route and received, decoded and presented frames during an actual episode.
+  Compare normal load and contention before changing quality policy. Keep 2.x
+  timeout analysis with its own runtime. [H.264 controls](./research/network-lab.md#hosted-h264-with-two-viewers)
 - [ ] **Windows H.264 format changes.** Verify hardware output renegotiation on
   the Intel setup reported in [#452](https://github.com/TNTcraftHIM/Piik/issues/452).
   Retain the hardware and software encoder's frame, bitrate and retirement
