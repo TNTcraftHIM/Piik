@@ -239,8 +239,6 @@ export class WatchPlayer {
     const previous = this.localState, previousAt = this.observedAt;
     this.observe(state); this.observedAt = now;
     if (this.owner) {
-      // A state the room did not take is still owed to it: its viewers keep the one before.
-      if (this.error === "watch_update_failed") void this.publish(true).catch(() => {});
       // Some platform players expose time but no user-seek event. Reuse this observation turn.
       if (this.media.seekEvents === false && previous) {
         const expected = previous.position + (previous.paused ? 0 : (now - previousAt) / 1000 * previous.rate);
