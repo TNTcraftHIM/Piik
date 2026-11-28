@@ -43,15 +43,13 @@ export function HostRemoteControl({ mode, platform, requests, disabled, onPolicy
   const controller = requests.find(request => request.state !== "pending");
   const policyAction = mode !== "off" ? "remote.apply" : draft === "room" ? "remote.enableRoom" : "remote.enable";
   const [shortcut, setShortcut] = useState<RemoteStopShortcut | null>(null);
-  const shortcutUnavailable = mode === "off" && Boolean(onShortcut) && !shortcut?.available;
+  const shortcutUnavailable = mode === "off" && Boolean(onShortcut) && !shortcut;
+  const preferredShortcut = readRoomPreferences().remoteStopKey;
   useEffect(() => {
     if (!open || !onShortcut) return;
     let current = true;
     setShortcut(null);
-    // Restore this Site's choice before allowing a new permission request.
-    const key = readRoomPreferences().remoteStopKey;
-    const load = mode === "off" ? onShortcut(key).catch(() => ({ key, available: false })) : onShortcut();
-    void load.then(value => { if (current) setShortcut(value); }, () => { if (current) setShortcut(null); });
+    void onShortcut().then(value => { if (current) setShortcut(value); }, () => { if (current) setShortcut(null); });
     return () => { current = false; };
   }, [open, mode, onShortcut]);
   useEffect(() => {
@@ -59,11 +57,11 @@ export function HostRemoteControl({ mode, platform, requests, disabled, onPolicy
     setPassword(""); setPreparing(false);
     if (mode !== "off") saveRoomPreferences({ remoteControlMode: mode });
   }, [mode]);
-  const perform = async (id: string, operation: () => Promise<void>) => {
+  const perform = async (id: string, operation: (identity: symbol) => Promise<void>) => {
     const identity = Symbol();
     latestOperation.current = identity;
     setPendingActions(current => new Map(current).set(id, identity)); setFailedId(null);
-    try { await operation(); if (latestOperation.current === identity) setPassword(""); }
+    try { await operation(identity); if (latestOperation.current === identity) setPassword(""); }
     catch { if (latestOperation.current === identity) setFailedId(id === "enable" ? "policy" : id.replace(/^stop:/, "")); }
     finally {
       setPendingActions(current => {
@@ -77,9 +75,24 @@ export function HostRemoteControl({ mode, platform, requests, disabled, onPolicy
     if (nextMode === "off") setPendingActions(current => {
       const next = new Map(current); next.delete("enable"); return next;
     });
-    return perform(nextMode !== "off" && mode === "off" ? "enable" : "policy", async () => {
-      try { await onPolicy(nextMode, password); }
-      finally { if (onShortcut) setShortcut(await onShortcut().catch(() => null)); }
+    const enabling = nextMode !== "off" && mode === "off";
+    return perform(enabling ? "enable" : "policy", async identity => {
+      try {
+        if (enabling && onShortcut) {
+          const registered = await onShortcut(preferredShortcut).catch(() => null);
+          if (latestOperation.current !== identity) return;
+          if (!registered?.available) {
+            setFailedId("shortcut");
+            return;
+          }
+        }
+        await onPolicy(nextMode, password);
+      } finally {
+        if (onShortcut && latestOperation.current === identity) {
+          const currentShortcut = await onShortcut().catch(() => null);
+          if (latestOperation.current === identity) setShortcut(currentShortcut);
+        }
+      }
     });
   };
   return <>
@@ -177,12 +190,12 @@ export function HostRemoteControl({ mode, platform, requests, disabled, onPolicy
           <span className={vis ? "visually-hidden" : undefined}>{t(platform === "darwin" && mode === "off" ? "remote.macPermission" : "remote.decisionFailed")}</span></p>}
         {!vis && <p className="lr-remote-note">{t(platform === "linux" && mode === "off" ? "remote.linuxEnable" : "remote.policyLifetime")}</p>}
         {onShortcut && shortcut && <>
-          <RemoteShortcutSelect host mac={platform === "darwin"} value={shortcut.key} disabled={busy || disabled}
+          <RemoteShortcutSelect host mac={platform === "darwin"} value={mode === "off" ? preferredShortcut : shortcut.key} disabled={busy || disabled}
             onChange={key => void perform("shortcut", async () => {
               setShortcut(await onShortcut(key));
               saveRoomPreferences({ remoteStopKey: key });
             })} />
-          {(!shortcut.available || failedId === "shortcut") && <p role="alert"><Glyph name="alert" size={14} />
+          {((!shortcut.available && (mode !== "off" || shortcut.key === preferredShortcut)) || failedId === "shortcut") && <p role="alert"><Glyph name="alert" size={14} />
             <span className={vis ? "visually-hidden" : undefined}>{t("remote.shortcutFailed")}</span></p>}
         </>}
         {!onShortcut && (mode === "room" || mode === "password" || requests.some(request => request.state !== "pending")) && <p className="lr-remote-note">
