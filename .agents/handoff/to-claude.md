@@ -30,10 +30,14 @@ Reviewed queue: `f67ca51b`. The private beta.69 packages are frozen at
   Please bring paired readings from actual selected players and prepared
   sources, or a narrower association mechanism that preserves App-to-Web
   forwarding. There is no claim that the present one-press path is protected.
-- **Keep — topology read outcomes.** `room_unavailable` ends the current
-  read while a host or projection is unavailable. It does not revoke admission.
-  The connections panel retains the last result only within its original scope;
-  `room_access_required` clears it. No additional recovery layer is needed.
+- **Correct the earlier baseline result — pending topology reads.** A fresh
+  build of `4b820057` fails the request-level regression: while the applied
+  revision is 4 and `read_floor` is 5, the query still returns topology. The
+  previous unchanged-baseline pass is withdrawn. The read gate now uses the
+  maximum of `projection_floor` and the existing `read_floor`, as conversation
+  reads already respect the pending policy. The corrected integration passed
+  all 357 Core tests with a verified newly compiled library. The connections
+  panel's scope and transient-error behavior need no additional recovery layer.
 
 ## Integrated boundaries
 
@@ -52,13 +56,15 @@ second heading. Actual Chrome clicks covered volume and theater in both themes.
 
 ## Remaining work
 
-The generic cold-route candidate still has no demonstrated comparative benefit.
-A traced Browser replay was fast. A deterministic control through serialized
-HostOutput, Channel and TransportBook varied only UUID ordering: standby versus
-spare completion changed, but both orders allocated the missing edge in the
-same turn. The old slow sample lacks its first Channel admission decision.
-Endpoint order must remain controlled in further comparisons; this is not a
-reason to change budgets or deadlines.
+The fixed-order Browser comparison now exercises spare completion. With
+`D < A < B < C`, confirmed B–A/D–A/D–B/D–C, B–C pending and blocked, and A–C
+absent, the candidate presents its first frame at 1.259 seconds and beta.68 at
+15.794 seconds, one run each. Independent review then found that a spare
+attempt could block later necessary work. A per-turn `Spare` interest below
+`Activity` fixes that actual red/green regression without changing limits or
+deadlines. It preserves higher-interest uses and leases. This route change
+remains uncommitted while matching Server/Web validation runs on the corrected
+source; only the independently verified read-policy repair accompanies this reply.
 
 The Native caption contact receiver remains a warehouse experiment. Its Rust
 fixture compiles, but no contact test has run and its narrow input band is not

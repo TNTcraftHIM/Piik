@@ -2196,7 +2196,7 @@ impl Channel {
             return Err("room_unavailable");
         }
         let binding = room.binding.as_ref().ok_or("room_unavailable")?;
-        if binding.applied_revision < binding.projection_floor {
+        if binding.applied_revision < binding.projection_floor.max(binding.read_floor) {
             return Err("room_unavailable");
         }
         let view = room
