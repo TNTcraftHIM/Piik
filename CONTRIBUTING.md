@@ -27,23 +27,11 @@ valuable. Duplicate work already independently resolved, personal preferences or
 low-value changes may be declined; merging is not an attribution mechanism.
 Retain authorship for accepted contributions and credit substantive discoveries
 accurately, without attributing independently written code to a PR author.
-An external contribution is accepted for what it brings: a fix for a real
-defect that neither `main` nor the development line has already fixed, or a
-complete piece of new work, such as a new interface language with every
-current message translated. Search both lines before reviewing. A translation
-of the README alone, a rewording with no defect behind it, or a duplicate of
-finished work does not meet this and is closed with thanks and a link to this
-section.
 Before merging an external contribution, obtain the project owner's explicit
-approval of the specific PR and accepted changes, in the owner's own words and
-before the merge. A maintainer's or an agent's review or approval is not that
-approval. This also applies when
+approval of the specific PR and accepted changes. This also applies when
 extracting or cherry-picking its code into a maintainer PR. General permission
 to investigate, fix issues or release does not authorize accepting external
-contributions; review and verification may proceed before approval. This
-paragraph is kept the same on `main` and on the development line: outside
-pull requests arrive on `main`, and a rule written on one line does not bind
-work on the other.
+contributions; review and verification may proceed before approval.
 Keep contributor patches limited to their necessary changes. Integrate accepted
 external contributions through their own focused PRs, preserving their authors
 separately from a larger maintainer phase. A focused PR may land on `main`
@@ -56,9 +44,6 @@ that a later squash may discard. Use Git authorship for accepted contributions;
 do not maintain a separate thanks list or manufacture empty credit commits.
 评审看实际价值、证据和产品定位，不看代码行数。发现并解决真实问题的小修复同样值得接纳；
 已经独立解决的重复工作、个人偏好或收益很低的改动可以不合并，不为增加贡献者名单而合并。
-外部贡献按它实际带来的东西取舍：修复了 `main` 和开发线都尚未修复的真实问题，或提供完整的新内容
-（例如翻译了全部现有界面文案的新语言）。只翻译 README、没有对应问题的措辞调整、与已完成工作重复的改动，
-致谢后关闭并指向本节。合并任何外部贡献之前，须先取得项目所有者对该 PR 的明确批准；维护者或代理的审查与批准不等于这一批准。
 保留已接纳贡献的作者信息，如实说明有价值的问题发现；独立编写的代码不应冒记为他人共同编写。
 合并外部贡献前，必须得到项目所有者对具体 PR 和接纳范围的明确同意；抽取或 cherry-pick
 到维护者自己的 PR 也适用。检查、修复问题或发版的总体授权不等于接纳外部贡献；评审和验证可以先做。
