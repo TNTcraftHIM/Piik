@@ -71,3 +71,22 @@ verified Web build. It includes the native drag repair and timing diagnostics.
 Windows/Android package checks and Linux loopback runtime passed; local Windows
 GUI and Android device acceptance remain open. The later catalog, chat-motion
 and document changes are not in that package. The 2.x candidate remains held.
+
+## Current queue
+
+The new couch and Watch commits at `f73b48b6` are under independent review.
+The Watch review reproduced a retry after an authority rejection, an automatic
+route overriding an explicit original-page choice, and lost resource ordering
+between DASH and HLS offer groups. Corrections and their controls are being
+integrated before taking that flow. The independent layout work covers the
+launcher/site row, share-control footprint and connection-window placement.
+
+`bd47a2e8` makes ordinary screen settings use the existing compact anchored
+panel behavior. Chrome checks at 320, 390 and 1280 px retain scrolling, close,
+focus return and playback while avoiding the full-height narrow overlay.
+
+A beta.67 Native Driver → Chrome control decoded and presented VP8 with all
+three local STUN responders answering and with the third silent. The silent
+responder received four requests and sent none; the other two each answered
+two. These are single-loopback data-plane samples, not public NAT or timing
+distribution evidence. Neither arm uses coordinated Native–Native preparation.
