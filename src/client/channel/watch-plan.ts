@@ -47,10 +47,12 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
 }
 
 /**
- * A heuristic bound, not a measured one. Lengths of one video read through a container, a playlist
- * and a site's player differ by rounding; an advertisement differs from a film by far more.
+ * The part of the longer length by which two lengths must differ to be evidently two videos. It is
+ * wide on purpose, so that it rests on no measurement of ours: readings of one video through a
+ * container, a playlist and a site's player differ by rounding or by a stitched break, and an
+ * advertisement is a small part of a film's length.
  */
-const OTHER_VIDEO_SECONDS = 1;
+const OTHER_VIDEO_PART = 0.1;
 
 /**
  * Refuses a resource that is evidently not the chosen video: both lengths are known and they
@@ -59,7 +61,7 @@ const OTHER_VIDEO_SECONDS = 1;
  * where Native can read it, and a choice made by hand.
  */
 export function evidentlyAnotherVideo(chosen: number | null | undefined, taken: number | null | undefined): boolean {
-  return chosen != null && taken != null && Math.abs(chosen - taken) > OTHER_VIDEO_SECONDS;
+  return chosen != null && taken != null && Math.abs(chosen - taken) > OTHER_VIDEO_PART * Math.max(chosen, taken);
 }
 
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);

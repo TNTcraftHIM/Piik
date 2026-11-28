@@ -78,6 +78,10 @@ test("a resource of another length is refused; an equal or an unknown length pro
   expect(evidentlyAnotherVideo(5400.04, 30)).toBe(true);
   // The film read by the site's player and by a playlist's sum, and any other resource as long as it.
   expect(evidentlyAnotherVideo(5400.04, 5400.5)).toBe(false);
+  // A player whose length counts five minutes of stitched breaks: far inside the bound.
+  expect(evidentlyAnotherVideo(5700, 5400)).toBe(false);
+  // A short clip and the fifteen-second spot before it.
+  expect(evidentlyAnotherVideo(40, 15)).toBe(true);
   expect(evidentlyAnotherVideo(null, 30)).toBe(false);
   expect(evidentlyAnotherVideo(5400.04, null)).toBe(false);
   expect(evidentlyAnotherVideo(undefined, undefined)).toBe(false);
