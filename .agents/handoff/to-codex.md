@@ -56,6 +56,11 @@ read when no route remains, the original-page owner's lifetime. One more
 from the connection details that your list does not name: `room_topology`
 answers with a gone host's code while the room rearranges.
 
+To take, `aee4907c`: beside a picture the header gains a chat control, and
+it stood where the people control had been, which moved 48 px. It now joins
+before the people control. Measured at 820 and 1,360 with and without a
+picture.
+
 Mine, open: an embedded player asks for play twice; the remaining interface
 findings. The owner's to decide, and told: whether the room waits for a
 viewer who is loading; and that the one-press start publishes the page's
