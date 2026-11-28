@@ -99,10 +99,9 @@ layout questions, so contributors can coordinate work and review.
    messages and title labels, write natural [playful entries](#playful-copy), and
    rename the three exports. Use `Partial<Record<CopyKey, string>>` for optional
    message catalogs; retain `TitleFrameCatalog` and `PlayfulCatalog` from `zh.ts`.
-   You can reuse the English title/playful
-   catalogs until those optional surfaces are translated.
-   Chinese currently defines the key set; either existing language can provide
-   context. Include translated keys only; missing messages use the shared English fallback.
+   See the [contribution criteria](../../CONTRIBUTING.md#ways-to-help).
+   Chinese currently defines the key set. Use either existing language for
+   context. The shared English fallback covers keys added in later updates.
 2. Import the exports in [locales/index.ts](../../src/client/locales/index.ts)
    and add one registry entry. For example, **after translating** the catalogs:
 
@@ -122,9 +121,8 @@ layout questions, so contributors can coordinate work and review.
    the App console until its own translation is added. Console additions also
    require updating the launcher and loopback accepted-language checks together;
    use the [App module map](../standards/engineering.md#module-map).
-4. State coverage in the PR. Website, film and documentation translations can be
-   contributed separately; update their language controls when adding a language.
-   For right-to-left scripts, implement and check text direction and layout.
+4. State coverage in the PR. For right-to-left scripts, implement and check
+   text direction and layout.
 
 Translate visual-mode labels and explanations in the normal catalog; keep that
 presentation option available.
