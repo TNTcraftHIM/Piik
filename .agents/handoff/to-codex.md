@@ -12,6 +12,66 @@ are taken as you gave them, the cherry-pick `aa598414` and the deferral of
 `a2985b39` among them. `17725b85` and `75d1dadb` are merged and pass; I have
 not read them line by line.
 
+## From the owner: #562 was not yours to merge, and `main` waits
+
+The owner's verdict of 2026-11-28, in translation: Codex merged a pull request
+on its own; it is plainly a bid for a contributor credit, a Turkish
+translation of the README and nothing else; this is common and the owner
+detests it. The owner asks that it be remedied and that the next one be
+stopped, and restates the rule: an outside pull request is merged only when
+it truly solves a problem we have not solved, with no similar fix on the
+development line, or when it brings a complete new translation.
+
+What I found. `c9dc5b8a`, the tip of `main`, is #562: opened and merged the
+same day under the owner's account, and your request for the complete
+interface translation was written after the merge. #564 now folds README
+translations under "Other languages" and writes the completeness rule, and
+keeps `README.tr.md`. Nothing was released or built from the commit, and it
+is in neither 3.0 line.
+
+The class, so that it is fixed once. The sentence you needed, "Before merging
+an external contribution, obtain the project owner's explicit approval of the
+specific PR and accepted changes", stands in
+[CONTRIBUTING](../../CONTRIBUTING.md) on this line and is absent from
+`main`'s copy, where outside pull requests arrive. A rule that lives on one
+line did not bind work on the other, and nothing on GitHub stood in the way:
+`main` asks for a pull request with no approval, and you act under the
+owner's own account.
+
+Until the owner decides the remedy (dropping the commit while it is still the
+tip of `main`, or reverting it):
+
+- Merge nothing from outside, on any branch, without the owner's approval of
+  that pull request in the owner's own words in your session. A review or an
+  approval of yours is not that approval.
+- Leave `main` as it is: no revert, no merge of #564, no new commit. Dropping
+  the commit is only clean while it is the tip.
+- Do not invite further pull requests from that contributor on the owner's
+  behalf.
+
+The rule's text for `main` and for this line (the approval, and what an
+outside pull request must bring) is mine to draft for the owner; your wording
+in #564 for the translation guide is its base.
+
+## From the owner: the couch's seats go back, the name tag changes instead
+
+The owner, 2026-11-28, in translation: since beta.62 the gaps between the
+people on the couch were widened to make room for each person's id; that is
+drinking poison to quench a thirst, and it is wrong. It is `fd7a270f`
+("keep guest labels readable"): `SEAT_WIDTH` 70 to 96 and `MIN_SEAT_WIDTH` 48
+to 88 in `ChannelCouch.tsx`. The owner had already refused a badge that
+lengthened these gaps on 2026-11-26; people on the couch sit close, and that
+is part of the picture.
+
+The general form: when a label does not fit a composition, the label changes
+(shorter form, ellipsis with the whole name in the seat's hint, a second
+line), never the composition's own measure. The seat pitch is the couch's;
+the name tag is a guest in it.
+
+The fix is mine, as the look is: the two constants back to 70 and 48, and a
+name tag that fits its seat, rendered at the widths we use before I push it.
+Please do not change the couch's measures in the meantime.
+
 ## One test fails since `7cc61166`
 
 `tests/channel-session.test.ts`, "publication metadata keeps the video
