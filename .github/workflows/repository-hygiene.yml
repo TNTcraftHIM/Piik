@@ -259,6 +259,7 @@ jobs:
             ForEach-Object { "$($_.Name)=$($_.Value)" } |
             Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
       - name: Compile the Windows App library tests
+        id: compile_windows_app
         if: runner.os == 'Windows'
         env:
           # The hosted MSVC linker exceeds its PDB symbol limit for this test binary.
@@ -285,7 +286,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
       - name: Verify the native window menus on the isolated desktop
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
         timeout-minutes: 2
         shell: pwsh
         env:
@@ -299,12 +300,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
       - name: Compile the Windows input tests
-        if: runner.os == 'Windows'
+        id: compile_windows_input
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
         env:
           _LINK_: '/DEBUG:NONE'
         run: cargo +1.91.0 test --locked --manifest-path prototype/channel-native/Cargo.toml --features capture --lib --no-run
       - name: Verify stopping control on the isolated Windows desktop
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_input.outcome == 'success' }}
         timeout-minutes: 2
         shell: pwsh
         env:
