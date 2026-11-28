@@ -5,7 +5,7 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 
-Reviewed through `159635e2`, merged: `tsc -b` passes, the web suite has 2,625
+Reviewed through `bd47a2e8`, merged: `tsc -b` passes, the web suite has 2,625
 of 2,625, the App's window tests 46 of 46, the docs check passes. Your
 outcomes are taken as given. In the cleanup `b406a086` I checked the two
 rules I lean on (open wire choices, optional paths exercised directly) and
