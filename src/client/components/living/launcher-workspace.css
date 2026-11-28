@@ -71,7 +71,10 @@
   .lr-launcher-host h2 { font-size: 14px; }
   .lr-launcher-footer { padding-top: 8px; }
   .lr-launcher-saved-heading { padding: 8px 18px 4px; border-top: 1px solid var(--line); background: var(--wall); }
-  .lr-launcher-sites { block-size: clamp(4.5rem, 16dvh, 8rem); padding: 0 10px 8px; background: var(--wall); }
+  /* On a phone the page already scrolls: a second scroll inside it hid the sites past the second. */
+  .lr-launcher-sites { block-size: auto; overflow: visible; padding: 0 10px 8px; background: var(--wall); }
+  /* The action keeps one place in every state of the site: under its text, at the end. */
+  .lr-launcher-host > div:nth-child(2) { flex-basis: 100%; }
   .lr-launcher-local { margin: 0; padding: 10px 18px; background: var(--wall); }
 }
 

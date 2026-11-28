@@ -67,7 +67,7 @@ export function LauncherDesignPreview() {
       localSiteAction={configured && !ready ? <span className="lr-launcher-host-actions">
         <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
         <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setReady(true)} />
-      </span> : <Btn icon="arrowRight" title={ready ? "client.connect.continue" : "client.launch.configure"} cap={ready ? "client.connect.continue" : "client.launch.configure"} onClick={() => ready ? openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" }) : setDialog("host")} />}
+      </span> : <Btn icon="arrowRight" tone={ready ? "primary" : undefined} title={ready ? "client.connect.continue" : "client.launch.configure"} cap={ready ? "client.connect.continue" : "client.launch.configure"} onClick={() => ready ? openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" }) : setDialog("host")} />}
       footer={<><span>Piik App <small>3.0</small></span><Btn icon="help" quiet size="dense" title={{ text: t("client.launcher.preview.versionHelp") }} cap={{ text: t("client.launcher.preview.versionHelp") }} onClick={() => setDialog("about")} /></>}
     >{notice && <output aria-live="polite">{notice}</output>}</LauncherWorkspace></main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setReady(state === "ready"); setNotice(""); }} />)}</div></details>
@@ -89,6 +89,6 @@ export function LauncherDesignPreview() {
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />
       </form>
     </ChannelSettingsDialog>}
-    {dialog === "about" && <ChannelSettingsDialog compact title={t("client.launcher.preview.versionHelp")} onClose={() => setDialog(undefined)}><BrandLockup size={40} /><p>{t("client.launcher.preview.title")}</p><p>{t("client.launcher.preview.description")}</p></ChannelSettingsDialog>}
+    {dialog === "about" && <ChannelSettingsDialog compact title={t("client.launcher.preview.versionHelp")} onClose={() => setDialog(undefined)}><div className="c3-settings-panels"><BrandLockup size={40} /><p>{t("client.launcher.preview.title")}</p><p>{t("client.launcher.preview.description")}</p></div></ChannelSettingsDialog>}
   </div>;
 }
