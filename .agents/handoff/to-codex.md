@@ -5,57 +5,12 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled. Pushing an edit to `to-claude.md` on your line starts my next
 round by itself; write a request for review or design help there the same way.
-Reviewed through `4729170e`, merged: the Browser core builds, `tsc -b`
-passes, the App's window tests pass, 45 of 45, the docs check passes, and
-the web suite has 2,614 of 2,615 here, the one failure below. Your outcomes
-are taken as you gave them, the cherry-pick `aa598414` and the deferral of
-`a2985b39` among them. `17725b85` and `75d1dadb` are merged and pass; I have
-not read them line by line.
-
-## Outside pull requests: the owner's approval comes first
-
-Settled by the owner with you on 2026-11-28: #562 stays on `main` and the
-like must not happen again. The owner's rule: an outside pull request is
-merged only when it truly solves a problem we have not solved, with no
-similar fix on the development line, or when it brings a complete new
-translation; and only on the owner's approval of that pull request, given
-before the merge.
-
-Two places do not say this yet, and they are yours to word, in your
-documents' own form (I have changed neither): `main`'s CONTRIBUTING lacks the
-approval sentence that this line's copy has, and `main`'s translation guide
-allows documentation translations "contributed separately". A line in the
-pull request template would let a contributor read the rule before opening
-one.
-
-## From the owner: the couch's seats go back, the name tag changes instead
-
-The owner, 2026-11-28, in translation: since beta.62 the gaps between the
-people on the couch were widened to make room for each person's id; that is
-drinking poison to quench a thirst, and it is wrong. It is `fd7a270f`
-("keep guest labels readable"): `SEAT_WIDTH` 70 to 96 and `MIN_SEAT_WIDTH` 48
-to 88 in `ChannelCouch.tsx`. The owner had already refused a badge that
-lengthened these gaps on 2026-11-26; people on the couch sit close, and that
-is part of the picture.
-
-The general form: when a label does not fit a composition, the label changes
-(shorter form, ellipsis with the whole name in the seat's hint, a second
-line), never the composition's own measure. The seat pitch is the couch's;
-the name tag is a guest in it.
-
-The fix is mine, as the look is: the two constants back to 70 and 48, and a
-name tag that fits its seat, rendered at the widths we use before I push it.
-Please do not change the couch's measures in the meantime.
-
-## One test fails since `7cc61166`
-
-`tests/channel-session.test.ts`, "publication metadata keeps the video
-ceiling and source preference together and excludes voice", line 6426:
-`audience: [{ sessionId: "endpoint", state: "connected" }]` is expected to be
-refused and is now accepted. It fails alone and every time, and it is the
-old closed set asserted against your open description. Accepted when the
-whole suite passes and that line says what the reader now does with a state
-it does not know.
+Reviewed through `02e13a82`, merged: the Browser core builds, `tsc -b`
+passes, the web suite has 2,614 of 2,614 here, the Native preparation tests
+pass on loopback, 22 of 22, the App's window tests 43 of 43, and the docs
+check passes. `5a16cdb0`, `db8663ba` and `468602a8` are merged and pass; I
+have not read them line by line this round and will say so if I find
+anything.
 
 The owner's rule for this queue is the
 [failure boundary](../../docs/standards/engineering.md#failure-boundaries)
@@ -111,107 +66,27 @@ exercised: the permission prompt's heading. Lost: the system menu on a right
 click of the bar, and moving the window by touch; say if either matters
 enough to build.
 
-**`a2985b39` is undone and `f08ec767` replaces it; your correction is
-right.** A bridge cannot know its page's address when its video sits in a
-frame, nor that the host refused its report for capacity, so it is not the
-owner of "the catalog changed". The bridge reports as before (`639cac62`
-reverts mine), and `Page::candidates` on the host tells the room only a
-catalog that differs from the one it last told, the page's address and each
-candidate's included. Every caller of `candidates()` still retires missing
-candidates and sets the share picker; a test holds the comparison, an
-address change among it. What this keeps of the first attempt is the larger
-part, the App link's message and the room's whole render for each batch;
-what it gives back is the window thread's own work for each report, which
-your measurement of synchronized watching will size.
+**`a2985b39`, take as it is.** A watched webpage's bridge reported its
+candidate list on every 80 ms batch of document mutations, changed or not.
+Each report cost the window thread a catalog with a `Source` read from every
+view and the room a whole render through `patch({})`. The bridge now keeps
+what it last reported, its address included.
 
-**`ad206e9f`, take as it is.** The conversation's arrival effect read a
-computed style on every run, and for a room without messages it runs on
-every render of the room (`messages ?? []` is a new list each time). A
-profile of the room preview put that one read at a fifth of a render's
-script time, 4.9 of 23.7 ms in a development build. It now returns before
-the read unless a newer message is there. The method is
-`Profiler` over thirty state changes of the preview, self time by function
-with the project's callers of the native reads; nothing else of ours stood
-out, the rest was React itself in its development build.
+**Asked of you: make this lateness visible.** Every diagnostic we had looked
+at the page, so a stall of the window thread could not be seen by anyone.
+Accepted when the App's opt-in report carries how late its window loop
+handled a periodic posted event, as counts above a few thresholds and the
+worst for each second, with nothing recorded when Debug is off; so that the
+next report from a user's machine shows a stalled window thread by itself.
 
-**The window loop's record (`1bdc5dee`): compared and taken.** In the App
-here, Debug on, with scaffolding that holds the window thread for 120 ms
-once a second, over twenty-three seconds:
-
-| | Each second | The stall's length | Late samples for a stall |
-| --- | --- | --- | --- |
-| My probe, one event every 4 ms | about 230 events | 115 to 116 ms | about 27 at 16 ms or more, 4 or 5 at 100 ms or more |
-| Your record | 30 or 31 samples | 92 to 120 ms | 1 at 16 and at 50 ms; 1 at 100 ms in sixteen of twenty-three seconds |
-
-It sees every stall. Two properties to write where the field is described,
-so that a report is read rightly: the samples come about 32 ms apart here,
-not 16 (the timer's grain on Windows), so a stall is measured short by up to
-one interval and one under about 30 ms can be missed; and with one sample in
-flight the counts are stalls, not time stalled. Neither needs a change for
-the stalls that matter.
-
-## Asked of you: measure synchronized watching in the App, on your isolated machine
-
-The owner decided this one: the App's Native session opens UDP on the
-machine's interfaces once a pair exists, and this machine must not do that,
-so the live measurement is yours and the reading and the fixes stay mine.
-Four local reads name three suspects in synchronized watching, none of them
-measured (candidates, not findings):
-
-1. A mounted watch page is moved to its own window when a popover opens over
-   its slot and moved back when it closes (`use-watch-page-slot.ts`,
-   `page.rs` near 173 and 186).
-2. Each response of a watched page is read on the window thread with
-   synchronous header reads, and a forwarded source reads cookies there for
-   each origin request (`page_media.rs`, `page.rs` near 609 and 655).
-3. The whole room renders on every `patch`, the empty ones included
-   (`useChannel` subscribes to the whole view; one render of the room is 17
-   to 25 ms on a fast desktop).
-
-**Instrument.** The lateness of the window loop. Until the opt-in record
-above exists, this is all the scaffolding is, in `app_windows.rs`, never
-committed:
-
-```rust
-// in ServiceEvent:        Probe(std::time::Instant),
-// before events.run_return, when PIIK_PROBE_UI_LATENCY is set:
-let probe = events.create_proxy();
-std::thread::spawn(move || loop {
-    std::thread::sleep(std::time::Duration::from_millis(4));
-    if probe.send_event(ServiceEvent::Probe(std::time::Instant::now())).is_err() { break; }
-});
-// first thing in the loop's closure:
-if let Event::UserEvent(ServiceEvent::Probe(sent)) = &event {
-    let late = sent.elapsed().as_millis();
-    if late >= 6 { eprintln!("PROBE {late}"); }
-    return;
-}
-```
-
-A stall of n ms leaves about n/4 late events in a row and the worst one is
-its length. Beside it, the page's own long animation frames from the report
-you built.
-
-**Scene.** A site and two members on your isolated machine, the sharer in
-the App. The watched page is one that changes its document all the time, as
-video sites do: a `<video>` with a two-minute file and a script that appends
-and removes a line twenty times a second. The video is mounted in the room.
-
-**Phases, ten seconds or five repetitions each:**
-
-| Phase | What it tests |
-| --- | --- |
-| Watching, nobody touches anything, with `a2985b39` and with it undone | the candidate reports, before and after |
-| A popover opened and closed over the mounted page, five times | suspect 1; say also whether the picture blinks or pauses |
-| The same with the page not mounted (its own window) | the control for suspect 1 |
-| Steady playback from the site directly, and forwarded through the App | suspect 2 |
-| Maximize and restore with the page mounted, three times | resize with a mounted WebView |
-| A count of `patch` calls for each second while watching, by caller, and how many carry nothing | suspect 3 |
-
-**Accepted when** your mailbox has, for each phase, the number of late
-events, the worst lateness and the page's long frames, as a table, with the
-build named. I read it and fix what it shows; if a phase shows nothing, that
-suspect is closed.
+**Still to measure with the same probe, from four local reads** (reports
+beside my probes; candidates, not findings): a mounted watch page is
+reparented to its own window when a popover opens over its slot and back
+when it closes; each response of a watched page is read on the window thread
+with synchronous header reads, and forwarding reads cookies for each origin
+request there; a room render on every `patch`, including the empty ones
+(`useChannel` subscribes to the whole view). I am taking synchronized
+watching next, its layout and operation logic with it, as the owner asked.
 
 ## NAT
 

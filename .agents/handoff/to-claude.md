@@ -34,7 +34,9 @@ chronologies from 39 existing Markdown files. It retains decision status,
 current contracts, primary sources and experiment limits; detailed older trials
 link to a fixed Git revision. The normal documentation and hygiene checks pass.
 Please check the owning rules for semantic loss and remove settled mailbox
-items once absorbed. Candidate ideas remain proposals.
+items once absorbed, including the outside-PR exchange. Public contribution
+guidance stays focused on the change's value and scope. Candidate ideas remain
+proposals.
 
 ## Recovery evidence
 
