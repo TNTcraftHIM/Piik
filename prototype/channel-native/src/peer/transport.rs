@@ -127,6 +127,7 @@ enum Command {
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
     TurnReady(Uuid, Uuid),
     Adopt(Uuid, Uuid, super::preparation::Prepared, oneshot::Sender<Result<bool>>),
+    Metrics(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportMetrics)>>),
     Run(Uuid, Uuid, Action),
     Remove(Uuid, Uuid, oneshot::Sender<()>),
     Stop,
@@ -483,6 +484,19 @@ pub(crate) struct Engine {
 }
 
 impl Runtime {
+    pub(super) async fn connection_metrics(
+        &self,
+        requested: Vec<(Uuid, Uuid)>,
+    ) -> Result<Vec<(Uuid, TransportMetrics)>> {
+        if requested.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (done, reply) = oneshot::channel();
+        self.tx.send(Command::Metrics(requested, done)).await
+            .map_err(|_| anyhow!("transport closed"))?;
+        reply.await.context("transport metrics interrupted")
+    }
+
     pub fn new(fixed: Option<Arc<ServerUdp>>) -> Self {
         Self::with_mapping(fixed, super::mapping::Mapping::start)
     }
@@ -637,6 +651,13 @@ impl Runtime {
                                 Ok(true)
                             })();
                             let _ = done.send(result);
+                        }
+                        Some(Command::Metrics(requested, done)) => {
+                            let metrics = requested.into_iter().filter_map(|(id, instance)| {
+                                let engine = engines.get(&id)?;
+                                (engine.handle.instance == instance).then(|| (id, engine.connection_metrics()))
+                            }).collect();
+                            let _ = done.send(metrics);
                         }
                         Some(Command::Run(id,instance,action))=>if let Some(engine)=engines.get_mut(&id).filter(|e|e.handle.instance==instance) { action(engine);engine.drain(); },
                         Some(Command::Remove(id,instance,done))=> {
@@ -1222,6 +1243,7 @@ impl Transport {
             }
         }
     }
+    #[cfg(test)]
     pub(super) async fn connection_metrics(&self) -> Result<TransportMetrics> {
         self.call(|engine| Ok(engine.connection_metrics())).await
     }
