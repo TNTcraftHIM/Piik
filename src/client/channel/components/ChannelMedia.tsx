@@ -48,6 +48,8 @@ export interface WatchReceiving {
   failed?: boolean;
   /** This endpoint moved to the sharer's bytes by itself after the site did not play. */
   fellBack?: boolean;
+  /** No connection carries the sharer's bytes to this endpoint yet. The room sets no end to that wait, so the person is told what it is. */
+  connecting?: boolean;
   pending?: boolean; disabled?: boolean; onPeer(): void; onDirect(): void;
 }
 
@@ -245,7 +247,8 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     {surface.kind !== "external" && (waiting || showOutputRecovery) && <div className="c3-mini-message">
       {showOutputRecovery ? <div className="c3-frame-wait c3-watch-result c3-watch-output">
         {thumbnail ? <span role="status">{t("voice.output.failed")}</span> : <PlaybackDeviceSelect />}
-      </div> : <span className="c3-frame-wait" role="status"><BrandMark size={thumbnail ? 24 : 32} motion="loop" />{t("watch.waiting")}</span>}
+      </div> : <span className="c3-frame-wait" role="status"><BrandMark size={thumbnail ? 24 : 32} motion="loop" />
+        {t(receiving?.connecting && !thumbnail ? "watch.forward.connecting" : "watch.waiting")}</span>}
     </div>}
     {pageId && <div ref={native.slot} className="c3-watch-native-slot" />}
     {surface.kind === "external" && thumbnail && !player.error && !player.blocked && !resync && <div className="c3-watch-page-thumbnail">

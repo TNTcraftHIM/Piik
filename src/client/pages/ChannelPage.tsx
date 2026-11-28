@@ -495,6 +495,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       receiving: !owned ? { peerAvailable: !!activity.byteSource, peerSupported: canReceivePeerWatch(activity.byteSource?.format, hlsSupported),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
         fellBack: player?.mode === "peer" && player.fallbackFrom === "direct",
+        connecting: player?.mode === "peer" && !state?.watchBytes.some(plan => plan.roomId === activity.roomId
+          && plan.activityId === activity.id && plan.receiving && plan.upstream !== null),
         browserSource, pending: busy("watch-video", activity.id), disabled: !connected,
         onPeer: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "peer", report)); },
         onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "direct", report)); } } : undefined,

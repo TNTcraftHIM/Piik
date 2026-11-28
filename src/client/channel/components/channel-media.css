@@ -202,6 +202,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  /* A sentence that says what the wait is wraps inside the picture, as a failure's message does. */
+  max-width: calc(100% - 24px);
   padding: 10px 14px;
   border-radius: var(--c3-inset-radius);
   background: var(--paper);
