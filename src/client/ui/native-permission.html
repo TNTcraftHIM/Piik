@@ -90,6 +90,12 @@ window.updateAppearance(request.theme, request.language);
 deny.focus({ preventScroll: true });
 // The host moves the window; a CSS drag region would load its window thread.
 const heading = document.querySelector('.c3-settings-dialog-heading');
+heading.addEventListener('pointerdown', event => {
+  if ((event.pointerType !== 'touch' && event.pointerType !== 'pen') || !event.isPrimary
+      || event.button !== 0 || event.target.closest('button')) return;
+  event.preventDefault();
+  window.ipc.postMessage('drag');
+});
 heading.addEventListener('mousedown', event => {
   if (event.button !== 0 || event.detail !== 1 || event.target.closest('button')) return;
   event.preventDefault();

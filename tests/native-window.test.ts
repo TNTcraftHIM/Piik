@@ -136,8 +136,21 @@ test("a press on the integrated bar asks the host to move the window, and never 
   expect(menu({ bar: true, control: true })).toBe(0);
   expect(menu({})).toBe(0);
   expect(menu({ bar: true }, 0)).toBe(0);
+  const contact = (pointerType: string, isPrimary = true, inside = { bar: true, control: false }) => {
+    const event = { type: "pointerdown", button: 0, detail: 0, pointerType, isPrimary,
+      target: new FakeElement(inside), preventDefault: vi.fn() };
+    listeners.get("pointerdown")!(event);
+    return event.preventDefault.mock.calls.length;
+  };
+  expect(contact("touch")).toBe(1);
+  expect(contact("pen")).toBe(1);
+  expect(asked().slice(-2)).toEqual([{ kind: "drag" }, { kind: "drag" }]);
+  expect(contact("mouse")).toBe(0);
+  expect(contact("touch", false)).toBe(0);
+  expect(contact("touch", true, { bar: true, control: true })).toBe(0);
   page.fullscreenElement = {};
   expect(press({ bar: true })).toBe(0);
   expect(menu({ bar: true })).toBe(0);
-  expect(asked()).toHaveLength(3);
+  expect(contact("touch")).toBe(0);
+  expect(asked()).toHaveLength(5);
 });

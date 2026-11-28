@@ -1361,6 +1361,56 @@ fn whole_webview_process_exits_retire_the_view() {
 }
 
 #[cfg(test)]
+use tokio_util::sync::CancellationToken;
+
+#[cfg(test)]
+struct FixtureServer {
+    stop: CancellationToken,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+#[cfg(test)]
+impl Drop for FixtureServer {
+    fn drop(&mut self) {
+        self.stop.cancel();
+        let result = self.thread.take().unwrap().join();
+        if !std::thread::panicking() {
+            result.unwrap();
+        }
+    }
+}
+#[cfg(test)]
+fn fixture_server(router: axum::Router) -> (FixtureServer, String) {
+    // Tao blocks this test's Tokio thread while it pumps WebView2 callbacks.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let fixture_url = format!("http://{}/", listener.local_addr().unwrap());
+    let stop = CancellationToken::new();
+    let shutdown = stop.clone();
+    let server = FixtureServer {
+        stop,
+        thread: Some(std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                    tokio::select! {
+                        result = axum::serve(listener, router) => result.unwrap(),
+                        _ = shutdown.cancelled() => {}
+                    }
+                });
+        })),
+    };
+
+    (server, fixture_url)
+}
+
+#[cfg(test)]
+#[path = "page_source_matrix.rs"]
+mod source_matrix;
+
+#[cfg(test)]
 #[tokio::test]
 #[ignore = "opens a WebView2 window on an interactive Windows desktop"]
 async fn cancelled_prepare_and_queued_close_release_native_windows() {
@@ -1377,50 +1427,14 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows},
     };
     use tokio::sync::mpsc;
-    use tokio_util::sync::CancellationToken;
     use webview2_com::{
         BrowserProcessExitedEventHandler,
         Microsoft::Web::WebView2::Win32::ICoreWebView2Environment5,
     };
 
-    struct FixtureServer {
-        stop: CancellationToken,
-        thread: Option<std::thread::JoinHandle<()>>,
-    }
-    impl Drop for FixtureServer {
-        fn drop(&mut self) {
-            self.stop.cancel();
-            let result = self.thread.take().unwrap().join();
-            if !std::thread::panicking() {
-                result.unwrap();
-            }
-        }
-    }
-    // Tao blocks this test's Tokio thread while it pumps WebView2 callbacks.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let fixture_url = format!("http://{}/", listener.local_addr().unwrap());
-    let stop = CancellationToken::new();
-    let shutdown = stop.clone();
-    let fixture = FixtureServer {
-        stop,
-        thread: Some(std::thread::spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(async move {
-                    let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-                    let router = Router::new().route("/", get(|| async {
-                        Html(include_str!("test-original-page.html"))
-                    }));
-                    tokio::select! {
-                        result = axum::serve(listener, router) => result.unwrap(),
-                        _ = shutdown.cancelled() => {}
-                    }
-                });
-        })),
-    };
+    let (fixture, fixture_url) = fixture_server(Router::new().route("/", get(|| async {
+        Html(include_str!("test-original-page.html"))
+    })));
 
     let profile = tempfile::Builder::new()
         .prefix("piik-page-lifetime-")
@@ -1535,13 +1549,15 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         reopened.views.borrow()[&reopened.root].view.webview().BrowserProcessId(&mut browser_pid).unwrap();
         OwnedHandle::from_raw_handle(OpenProcess(PROCESS_SYNCHRONIZE, false, browser_pid).unwrap().0)
     };
-    let browser_exited = Rc::new(std::cell::Cell::new(false));
-    let exited = browser_exited.clone();
+    let callback_time = Rc::new(std::cell::Cell::new(None));
+    let exit_time = callback_time.clone();
+    let exit_events = target.create_proxy();
     unsafe {
         environment
             .add_BrowserProcessExited(
                 &BrowserProcessExitedEventHandler::create(Box::new(move |_, _| {
-                    exited.set(true);
+                    exit_time.set(Some(Instant::now()));
+                    let _ = exit_events.send_event(ServiceEvent::TestBrowserExited);
                     Ok(())
                 })),
                 &mut 0,
@@ -1761,13 +1777,13 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     let mut close = Box::pin(connection.request(Operation::PageClose { page_id }));
     assert!(futures_util::poll!(&mut close).is_pending());
     assert_eq!(close.await.unwrap_err().to_string(), "page_player_timeout");
+    let teardown_start = Instant::now();
     pages.operation(commands.try_recv().unwrap(), &target, target.create_proxy());
     assert!(pages.pages.is_empty());
     assert!(*retired.borrow());
     assert_eq!(events.try_recv().unwrap()["type"], "page_closed");
     drop(pages);
-    let teardown_start = Instant::now();
-    let deadline = teardown_start + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     let mut pump_events = 0;
     let mut windows_gone_at = None;
     target.run_return(|event, _, flow| {
@@ -1783,24 +1799,24 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         if windows.is_empty() && windows_gone_at.is_none() {
             windows_gone_at = Some(teardown_start.elapsed());
         }
-        *flow = if (windows.is_empty() && browser_exited.get()) || Instant::now() >= deadline {
+        *flow = if (windows.is_empty() && callback_time.get().is_some()) || Instant::now() >= deadline {
             ControlFlow::Exit
         } else {
             ControlFlow::WaitUntil(deadline)
         };
     });
-    let process_state = match unsafe { WaitForSingleObject(HANDLE(browser.as_raw_handle()), 0) } {
-        WAIT_OBJECT_0 => "exited",
-        WAIT_TIMEOUT => "running",
+    let remaining_ms = deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
+    let process_exited = match unsafe { WaitForSingleObject(HANDLE(browser.as_raw_handle()), remaining_ms) } {
+        WAIT_OBJECT_0 => true,
+        WAIT_TIMEOUT => false,
         other => panic!("browser process wait failed: {other:?}"),
     };
-    eprintln!("WebView2 teardown: pid={browser_pid} process={process_state} callback={} windows_remaining={} windows_gone_at={windows_gone_at:?} events={pump_events} elapsed={:?}",
-        browser_exited.get(), windows.len(), teardown_start.elapsed());
+    let callback_at = callback_time.get().map(|at| at.duration_since(teardown_start));
+    eprintln!("WebView2 teardown: pid={browser_pid} process_exited={process_exited} callback_at={callback_at:?} windows_remaining={} windows_gone_at={windows_gone_at:?} events={pump_events} elapsed={:?}",
+        windows.len(), teardown_start.elapsed());
     assert!(windows.is_empty(), "Tao did not destroy all test windows");
-    assert!(
-        browser_exited.get(),
-        "WebView2 still owns the temporary profile"
-    );
+    assert!(process_exited, "browser process {browser_pid} did not exit before the teardown deadline");
+    assert!(callback_at.is_some(), "the test did not receive BrowserProcessExited before the teardown deadline");
     drop(environment);
     profile.close().unwrap();
     drop(fixture);
