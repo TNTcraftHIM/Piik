@@ -292,7 +292,7 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
   const retain = vi.spyOn(FileStore.prototype, "retain")
     .mockResolvedValueOnce({ file, evicted: [] })
     .mockImplementationOnce(() => new Promise(resolve => { finishRetain = resolve; }));
-  const remove = vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
+  const remove = vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
   vi.mocked(FileStore.prototype.list)
     .mockResolvedValueOnce([entry, other])
     .mockImplementationOnce(() => new Promise(resolve => { readOlderSnapshot = resolve; }))
@@ -312,8 +312,7 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
     command.mockClear();
 
     await files.clearLocalCache(key.roomId);
-    expect(remove).toHaveBeenCalledWith(key.roomId, expect.any(Function));
-    expect(remove.mock.calls[0][1](stale.key.messageSeq)).toBe(true);
+    expect(remove).toHaveBeenCalledWith(key.roomId);
     expect(command.mock.calls).toEqual([[{ type: "file_offer", ...key, sha256: attachment.sha256, available: false }]]);
     expect(retain.mock.calls[1][2]?.()).toBe(false);
     finishRetain({ file, evicted: [] });
@@ -424,7 +423,7 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
   }));
   const removeEntry = vi.fn(async (_name: string) => {});
   stubTransferStorage({ getFileHandle, removeEntry });
-  vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
+  vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new DOMException("Cache full", "QuotaExceededError"));
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({
     ...await hosting.loadRoomHosting(),
@@ -1183,7 +1182,7 @@ test("a late receive timeout preserves the completed session file until cache cl
     getFile: async () => file,
   }), removeEntry });
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new DOMException("Quota exceeded", "QuotaExceededError"));
-  vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
+  vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({
     ...await hosting.loadRoomHosting(),
     FileDelivery: class {

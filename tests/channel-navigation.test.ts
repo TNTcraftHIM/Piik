@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { rememberRoom, selectedRoom } from "../src/client/channel/navigation";
 import { useChannel } from "../src/client/channel/use-channel";
 import { reloadFromRoomLayer } from "../src/client/channel/use-room-pane";
 
@@ -64,4 +65,29 @@ test("hash invitation admission cannot replay an older room after navigation", a
   expect(session.acceptInvitation).toHaveBeenCalledTimes(2);
   admitFirst("first"); await first;
   expect(new URLSearchParams(location.hash.slice(1)).get("room")).toBe("second");
+});
+
+test("a room switch writes an address for the selected room and discards the previous room invite", () => {
+  const location = new URL("https://channel.test/?debug=1#room=first&invite=old-key&owner=owner-key&launch=launch-key&piik-client=1");
+  const page = { piikChannelRoom: "remembered", piikRoomPane: "chat" };
+  const entry = { state: page };
+  const replaceState = vi.fn((state, _title, url) => { entry.state = state; location.href = String(url); });
+  vi.stubGlobal("location", location);
+  vi.stubGlobal("history", Object.assign(entry, { replaceState }));
+  expect(selectedRoom()).toBe("first");
+  rememberRoom("first");
+  expect(new URLSearchParams(location.hash.slice(1)).get("invite")).toBe("old-key");
+  rememberRoom("second room");
+  expect(location.href).toBe("https://channel.test/?debug=1#room=second+room&owner=owner-key&launch=launch-key&piik-client=1");
+  expect(history.state).toEqual({ ...page, piikChannelRoom: "second room" });
+  expect(selectedRoom()).toBe("second room");
+  rememberRoom("");
+  expect(location.href).toBe("https://channel.test/?debug=1#owner=owner-key&launch=launch-key&piik-client=1");
+  expect(selectedRoom()).toBe("");
+});
+
+test("a roomless address can restore an older history entry's room", () => {
+  vi.stubGlobal("location", new URL("https://channel.test/"));
+  vi.stubGlobal("history", { state: { piikChannelRoom: "remembered" } });
+  expect(selectedRoom()).toBe("remembered");
 });

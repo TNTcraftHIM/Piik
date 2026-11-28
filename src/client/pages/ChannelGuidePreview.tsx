@@ -79,7 +79,8 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const [feedbackAudio] = useState(() => new FeedbackAudio());
   useEffect(() => () => { feedbackImport.current++; feedbackAudio.close(); }, [feedbackAudio]);
   function updateFeedback(patch: Partial<typeof feedbackSound>) {
-    const next = { ...feedbackCurrent.current, ...patch };
+    const next = { ...feedbackCurrent.current, ...patch,
+      ...(patch.muted && { muted: { ...feedbackCurrent.current.muted, ...patch.muted } }) };
     feedbackCurrent.current = next; setFeedbackSound(next); feedbackAudio.configure(next);
     if (next.enabled) feedbackAudio.activate();
   }

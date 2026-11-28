@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { rememberRoom } from "./navigation";
+import { rememberRoom, selectedRoom } from "./navigation";
 
 type RoomPane = "room" | "rooms" | "people" | "chat";
 type SidePane = Exclude<RoomPane, "room">;
@@ -28,9 +28,9 @@ export function reloadFromRoomLayer(url: string): void {
 }
 
 /** User-opened panes share one history entry above the room. */
-export function useRoomPane() {
+export function useRoomPane(restoreRoom?: (id: string) => void) {
   const [pane, display] = useState(paneFromHistory);
-  const closing = useRef<{ roomId?: string; pane?: SidePane } | null>(null);
+  const closing = useRef<{ roomId?: string; source?: string; pane?: SidePane } | null>(null);
   const layers = useRef<HTMLElement[]>([]);
   const returning = useRef(false);
   const hasLayerEntry = useRef(false);
@@ -66,14 +66,17 @@ export function useRoomPane() {
       returning.current = false;
       const destination = closing.current;
       closing.current = null;
-      if (destination?.roomId !== undefined) rememberRoom(destination.roomId);
+      if (restoreRoom) {
+        if (destination?.roomId !== undefined) rememberRoom(destination.roomId, destination.source);
+        restoreRoom(destination?.roomId ?? selectedRoom());
+      }
       if (destination?.pane) rememberPane(destination.pane);
       display(paneFromHistory());
       syncLayer();
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [syncLayer]);
+  }, [restoreRoom, syncLayer]);
 
   const navigate = useCallback((next: RoomPane, roomId?: string) => {
     const previous = paneFromHistory();
@@ -84,7 +87,7 @@ export function useRoomPane() {
     if (previous !== next || next === "room" && roomId !== undefined && history.state?.piikRoomLayer) {
       try {
         if (next === "room") {
-          closing.current = { roomId };
+          closing.current = { roomId, source: location.href };
           const depth = Number(previous !== "room") + Number(!!history.state?.piikRoomLayer);
           history.go(-depth);
           return;
@@ -103,8 +106,9 @@ export function useRoomPane() {
         closing.current = null;
       }
     }
+    if (restoreRoom && roomId !== undefined) rememberRoom(roomId);
     display(next);
-  }, []);
+  }, [restoreRoom]);
 
   return { pane, navigate, track };
 }

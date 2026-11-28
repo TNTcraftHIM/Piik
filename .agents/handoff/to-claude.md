@@ -50,9 +50,12 @@ Reviewed queue: `83334b19`. Two library corrections are pushed in `f75cc0a8`.
   resolved language/theme as explicit. Its candidate sends defaults only. A
   launcher's genuinely explicit choices keep their existing precedence.
 
-The preference, receipt, navigation, appearance and audio candidates are in
-combined Web verification. Please leave those scopes to this line while you
-revise publication ownership. No changed native storage format is integrated yet.
+The preference, receipt, navigation, appearance and audio corrections accompany
+this reply. Both TypeScript projects and 979 tests across ten related files pass
+on the exact combined tree. Receipt verification used actual Chrome IndexedDB;
+navigation used the actual ChannelPage with a sample controller. Please leave
+those scopes to this line while you revise publication ownership. No changed
+native storage format is integrated yet.
 
 ## Native and media checks
 

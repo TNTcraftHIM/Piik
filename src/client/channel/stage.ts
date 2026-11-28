@@ -50,6 +50,7 @@ export interface ScreenShare {
     promise: Promise<void>;
   };
   audioChange?: Promise<void>;
+  requestedAudioBitrate?: number;
   native?: NativeCaptureSelection;
 }
 

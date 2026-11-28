@@ -218,14 +218,12 @@ export class ChannelAttachments {
       const revision = this.cacheRevision;
       let receiptsLoaded: Promise<void> | undefined;
       if (typeof window !== "undefined" && typeof window.piikRevealDownload === "function") {
-        const clearing = cacheRooms.flatMap(roomId => this.cacheClears.get(cacheRoom(scope, roomId))?.pending ?? []);
-        receiptsLoaded = Promise.allSettled(clearing).then(() => store.receipts(cacheRooms)).then(entries => {
+        receiptsLoaded = store.receipts(cacheRooms).then(entries => {
           if (this.store !== store) return;
           let changed = false;
           for (const entry of entries) {
             const { key } = entry, id = fileKeyString(key);
             if (this.messageRemoved(key) || this.savedReceipts.has(id)
-              || (this.cacheClears.get(cacheRoom(scope, key.roomId))?.revision ?? 0) > revision
               || !this.rooms.some(room => room.id === key.roomId && room.authorized)) continue;
             this.savedReceipts.set(id, entry); changed = true;
           }
@@ -317,13 +315,8 @@ export class ChannelAttachments {
     if (previous?.pending) return previous.pending;
     const clear: CacheClear = { revision: ++this.cacheRevision };
     this.cacheClears.set(id, clear);
-    clear.pending = store.removeMessages(roomId, () => true).then(async () => {
+    clear.pending = store.clearRetained(roomId).then(async () => {
       if (!this.scope || cacheRoom(this.scope, roomId) !== id) return;
-      for (const [id, entry] of this.savedReceipts) {
-        if (entry.key.roomId !== roomId) continue;
-        this.savedReceipts.delete(id);
-        if (this.downloads.get(id)?.status.outcome === "saved") this.downloads.delete(id);
-      }
       for (const source of this.sources.values()) {
         if (source.key.roomId === roomId && source.storage !== "original" && source.storage !== "restored") this.withdraw(source, false);
       }
@@ -595,7 +588,6 @@ export class ChannelAttachments {
   download(key: ChannelFileKey, attachment: ChannelAttachment, inlineImage?: ImageRendition, surface?: Element): Promise<void> {
     if (!this.matchesRead(key, attachment)) return Promise.reject(new Error("attachment_unavailable"));
     const id = fileKeyString(key), previous = this.downloads.get(id), store = this.store, scope = this.scope;
-    const cacheRevision = scope ? this.cacheClears.get(cacheRoom(scope, key.roomId))?.revision : undefined;
     if (previous && sameContent(previous.attachment, attachment) && !previous.controller.signal.aborted
       && (previous.status.busy || isNativeSavePending(previous.status.outcome))) return previous.promise;
     previous?.controller.abort();
@@ -604,14 +596,11 @@ export class ChannelAttachments {
     download.promise = this.content(key, attachment, download.controller.signal, inlineImage).then(file => {
       download.controller.signal.throwIfAborted();
       const rememberSaved = store && scope ? (receipt: string) => {
-        const clear = this.cacheClears.get(cacheRoom(scope, key.roomId));
         if (this.store !== store || this.downloads.get(id) !== download || download.controller.signal.aborted
-          || this.messageRemoved(key) || !this.rooms.some(room => room.id === key.roomId && room.authorized)
-          || clear?.pending || clear?.revision !== cacheRevision) return;
+          || this.messageRemoved(key) || !this.rooms.some(room => room.id === key.roomId && room.authorized)) return;
         const entry = { key, sha256: attachment.sha256.toLowerCase(), receipt };
         this.savedReceipts.set(id, entry);
-        void store.saveReceipt(entry, () => this.savedReceipts.get(id) === entry
-          && this.cacheClears.get(cacheRoom(scope, key.roomId)) === clear).catch(() => {});
+        void store.saveReceipt(entry, () => this.savedReceipts.get(id) === entry).catch(() => {});
       } : undefined;
       downloadBlob(file, attachment.name, { document: attachmentDownloadDocument(surface?.ownerDocument), signal: download.controller.signal, rememberSaved, outcome: outcome => {
         if (this.downloads.get(id) !== download) return;

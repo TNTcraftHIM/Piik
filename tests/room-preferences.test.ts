@@ -210,3 +210,31 @@ it("persists the total screen buffer target independently, including zero and au
   expect(saveRoomPreferences({ screenBufferTargetMs: 4001 })).toBe(false);
   expect(readRoomPreferences().screenBufferTargetMs).toBeNull();
 });
+
+it("keeps another window's imported clip when a mounted session changes volume", async () => {
+  const values = storage();
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: window.localStorage, location: new URL("https://channel.test/") }));
+  vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 0; close() {} });
+  const { ChannelSession } = await import("../src/client/channel/session");
+  vi.stubGlobal("location", window.location);
+  vi.stubGlobal("history", { state: null });
+  const oldWindow = new ChannelSession();
+  oldWindow.start();
+  vi.resetModules();
+  const second = await import("../src/client/lib/room-preferences");
+  const clip = { name: "short.wav", data: "AAAA" };
+  second.saveRoomPreferences({ feedbackSound: { enabled: false, volume: 1, clips: { message: clip } } });
+  oldWindow.setFeedbackSound({ volume: .3 });
+  expect(second.readRoomPreferences("feedbackSound")).toMatchObject({ volume: .3, clips: { message: clip } });
+  const key = "piik:room-preferences:v1";
+  values.set(key, JSON.stringify({ ...JSON.parse(values.get(key)!), remoteTouchMode: "bad" }));
+  expect(second.readRoomPreferences("feedbackSound").clips?.message).toEqual(clip);
+  second.saveRoomPreferences({ feedbackSound: { enabled: false, volume: .7 } });
+  window.dispatchEvent(Object.assign(new Event("storage"), { key, storageArea: window.localStorage }));
+  expect(oldWindow.getSnapshot().feedbackSound.volume).toBe(.7);
+  oldWindow.close();
+  second.saveRoomPreferences({ feedbackSound: { enabled: false, volume: .2 } });
+  oldWindow.start();
+  expect(oldWindow.getSnapshot().feedbackSound.volume).toBe(.2);
+  oldWindow.close();
+});
