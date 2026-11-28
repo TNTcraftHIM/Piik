@@ -24,8 +24,7 @@ the feedback period; they do not delay that delivery.
 - [ ] **Native caption visual acceptance.** Verify the integrated caption's
   materials against the underlying page in both themes on the matching Windows
   package, including modal surfaces and maximize/restore.
-  Restore touch dragging and the native caption context menu with host-owned
-  gestures; keep CSS drag regions disabled.
+  Restore touch dragging with host-owned gestures; keep CSS drag regions disabled.
 - [ ] **Missing chat thumbnails.** On the reporting setup, trace the message
   through stored history, media clearing and rendering. Check whether the
   failure affects older history, new messages or both.

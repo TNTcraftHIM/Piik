@@ -222,9 +222,9 @@ Alternative paths and holders permit repair, not automatic room-owner takeover.
 ### Synchronized Video Sources
 
 The Browser source choice includes screen capture and synchronized video viewing.
-Each viewer loads the media source independently. A temporary room activity owns
-the source URL, sharer session, viewers and current playback anchor; it uses the
-existing room-command and snapshot path. It creates no media flow or encoder.
+A temporary room activity owns the source URL, sharer session, viewers and
+current playback anchor. Playback controls use the existing room-command and
+snapshot path; the selected receiving method owns media transfer.
 Only the sharer changes common play, pause, position and speed. Viewers own their
 local sound and viewing participation. Room access and session retirement govern
 the activity, and room history does not persist live playback.
@@ -334,6 +334,7 @@ original page in the viewer's App requires the viewer to choose its player.
 Local volume and mute follow the viewer across a retry. While a viewer chooses a
 player on the original webpage, the current player retains its subscription.
 The candidate replaces it after media readiness and room confirmation.
+[Playback plan](../../src/client/channel/watch-plan.ts)
 
 For an explicitly selected complete file or HLS source, the App may retain its byte source
 and publish the matching media URL in the same activity. Authorized room members

@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<video muted></video>
+<script>
+async function loadFixture() {
+  const fetchFixture = async (url, options) => {
+    const response = await fetch(url, options);
+    if (!response.ok) throw new Error(url + ' returned ' + response.status);
+    return response;
+  };
+  const master = await (await fetchFixture('/z-master.m3u8')).text();
+  const variant = new URL(master.trim().split('\n').at(-1), location.href);
+  const playlist = await (await fetchFixture(variant)).text();
+  const media = new MediaSource();
+  const video = document.querySelector('video');
+  const opened = new Promise(resolve => media.addEventListener('sourceopen', resolve, { once: true }));
+  video.src = URL.createObjectURL(media);
+  await opened;
+  const codec = master.match(/CODECS="([^"]+)"/)[1];
+  const type = 'video/mp4; codecs="' + codec + '"';
+  if (!MediaSource.isTypeSupported(type)) throw new Error('WebView2 MSE does not support ' + type);
+  const source = media.addSourceBuffer(type);
+  const append = async (start, end) => {
+    const response = await fetchFixture('/video', { headers: { Range: 'bytes=' + start + '-' + end } });
+    const bytes = await response.arrayBuffer();
+    await new Promise((resolve, reject) => {
+      source.onupdateend = resolve;
+      source.onerror = () => reject(new Error('MSE append failed at byte ' + start));
+      source.appendBuffer(bytes);
+    });
+  };
+  const map = playlist.match(/BYTERANGE="(\d+)@(\d+)"/);
+  const segment = playlist.match(/#EXT-X-BYTERANGE:(\d+)@(\d+)/);
+  for (const [, length, offset] of [map, segment]) {
+    await append(Number(offset), Number(offset) + Number(length) - 1);
+  }
+  media.endOfStream();
+}
+loadFixture().catch(error => chrome.webview.postMessage(JSON.stringify({
+  fixtureMediaError: String(error)
+})));
+</script>

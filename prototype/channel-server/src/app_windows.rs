@@ -172,6 +172,8 @@ fn disable_drag_regions(view: &WebView) {
 }
 #[derive(Clone)]
 enum ServiceEvent {
+    #[cfg(test)]
+    TestBrowserExited,
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
         std::sync::Arc<
