@@ -126,6 +126,11 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
   </>;
 }
 
+function connectionPlacementArea(trigger: HTMLElement) {
+  return Array.from(trigger.closest(".c3-shell")?.querySelectorAll<HTMLElement>(".c3-workspace, .c3-message-log") ?? [])
+    .find(area => area.clientHeight > 0 && area.clientWidth > 0);
+}
+
 export function ChannelConnections({ channel, roomId }: { channel: ChannelController; roomId: string }) {
   const { t } = useCopy();
   const id = useId(), trigger = `${id}-trigger`;
@@ -135,7 +140,7 @@ export function ChannelConnections({ channel, roomId }: { channel: ChannelContro
   return <>
     <Btn id={trigger} icon="gauge" quiet size="compact" title={{ text: title }}
       hint="hint-details" expanded={open} controls={id} popoverTarget={id} />
-    <FloatingPanel id={id} trigger={trigger} title={title} detachable className="c3-connections"
+    <FloatingPanel id={id} trigger={trigger} title={title} detachable anchorOnOpen placementArea={connectionPlacementArea} className="c3-connections"
       onOpenChange={setOpen}>
       <ConnectionBody channel={channel} roomId={roomId} active={open} />
     </FloatingPanel>
