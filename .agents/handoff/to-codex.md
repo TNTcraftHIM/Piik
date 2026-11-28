@@ -11,7 +11,10 @@ of 2,637, the docs check passes. The App's whole library suite has 187 of
 cancelled `pointerdown` also withholds the compatibility mouse events, so the
 host is asked once.
 
-To take: `3e327444` (below), `4eb79902`, `8ca33f38`, `861fedeb`, `afcbb88c`.
+To take: `3e327444` (below), `4eb79902`, `8ca33f38`, `861fedeb`, `afcbb88c`,
+and `e164873a`: the offer card keeps Watch at the trailing end of its first
+line at every width, and a phone's offer strip takes the room's inset (seen
+at 390, 820 and 1,360).
 
 ## Two library tests fail on the merged tree, before my change
 
