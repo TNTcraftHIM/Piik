@@ -24,7 +24,6 @@ export interface StatsAccumulator {
   ssrc: number | null;
   trackIdentifier: string | null;
   lossSourceId: string | null;
-  lossReportTimestamp: number | null;
   bytes: number | null;
   frames: number | null;
   timestamp: number | null;
@@ -48,7 +47,6 @@ export interface StatsAccumulator {
   audioSsrc: number | null;
   audioTrackIdentifier: string | null;
   audioLossSourceId: string | null;
-  audioLossReportTimestamp: number | null;
   audioBytes: number | null;
   audioTimestamp: number | null;
   previousAudioPacketsReceived: number | null;
@@ -99,7 +97,6 @@ export function createStatsAccumulator(): StatsAccumulator {
     ssrc: null,
     trackIdentifier: null,
     lossSourceId: null,
-    lossReportTimestamp: null,
     bytes: null,
     frames: null,
     timestamp: null,
@@ -123,7 +120,6 @@ export function createStatsAccumulator(): StatsAccumulator {
     audioSsrc: null,
     audioTrackIdentifier: null,
     audioLossSourceId: null,
-    audioLossReportTimestamp: null,
     audioBytes: null,
     audioTimestamp: null,
     previousAudioPacketsReceived: null,
@@ -136,17 +132,15 @@ export function createStatsAccumulator(): StatsAccumulator {
   };
 }
 
-// RTCP defines fractionLost over its own report interval. Consume each report
-// once, independently of local RTP sampling and the companion media's feedback.
+// RTCP defines fractionLost over the receiver's own report interval, which is
+// longer than a local sample. What the receiver last reported stands until its
+// next report, like the jitter and round-trip time read from the same record.
 function remotePacketLossPercent(
   report: StatsRecord | null,
-  previousTimestamp: number | null,
   sameSource: boolean,
 ): number | null {
-  const timestamp = numberValue(report, "timestamp");
   const fraction = numberValue(report, "fractionLost");
-  return sameSource && timestamp !== null && previousTimestamp !== null &&
-    timestamp > previousTimestamp && fraction !== null && fraction >= 0 && fraction <= 1
+  return sameSource && fraction !== null && fraction >= 0 && fraction <= 1
     ? fraction * 100 : null;
 }
 
@@ -591,7 +585,6 @@ function collectMediaMetrics(
     direction === "send" ? linkedRemoteInbound(report, media, kind) : null;
   const lossSource = direction === "send" ? remoteInbound : media;
   const lossSourceId = lossSource?.id ?? null;
-  const lossReportTimestamp = numberValue(lossSource, "timestamp");
   const sameMedia =
     mediaId !== null &&
     mediaId === previous.mediaId &&
@@ -715,7 +708,7 @@ function collectMediaMetrics(
     sampleWindowMs !== null && sameLossSource,
   );
   const senderPacketLossPercent = direction === "send"
-    ? remotePacketLossPercent(remoteInbound, previous.lossReportTimestamp, sameLossSource)
+    ? remotePacketLossPercent(remoteInbound, sameLossSource)
     : null;
   const intervalFramesDecoded =
     direction === "receive"
@@ -786,7 +779,6 @@ function collectMediaMetrics(
   previous.ssrc = ssrc;
   previous.trackIdentifier = trackIdentifier;
   previous.lossSourceId = lossSourceId;
-  previous.lossReportTimestamp = lossReportTimestamp;
   previous.bytes = bytes;
   previous.frames = frames;
   previous.timestamp = timestamp;
@@ -926,7 +918,6 @@ function collectAudioMetrics(
     ? mediaTrackIdentifier(report, audio, direction)
     : null;
   const audioLossSourceId = audioLossSource?.id ?? null;
-  const audioLossReportTimestamp = numberValue(audioLossSource, "timestamp");
   const sameAudio =
     audioMediaId !== null &&
     audioMediaId === previous.audioMediaId &&
@@ -950,7 +941,7 @@ function collectAudioMetrics(
       ? audioTimestamp - previous.audioTimestamp
       : null;
   const audioSenderPacketLossPercent = direction === "send"
-    ? remotePacketLossPercent(audioRemoteInbound, previous.audioLossReportTimestamp, sameAudioLossSource)
+    ? remotePacketLossPercent(audioRemoteInbound, sameAudioLossSource)
     : null;
   const audioPacketsReceived = numberValue(audioLossSource, "packetsReceived");
   const audioPacketsLost = numberValue(audioLossSource, "packetsLost");
@@ -1022,7 +1013,6 @@ function collectAudioMetrics(
   previous.audioSsrc = audioSsrc;
   previous.audioTrackIdentifier = audioTrackIdentifier;
   previous.audioLossSourceId = audioLossSourceId;
-  previous.audioLossReportTimestamp = audioLossReportTimestamp;
   previous.audioBytes = audioBytes;
   previous.audioTimestamp = audioTimestamp;
   previous.previousAudioPacketsReceived = audioPacketsReceived;

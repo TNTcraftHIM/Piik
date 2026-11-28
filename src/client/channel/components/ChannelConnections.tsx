@@ -65,10 +65,12 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
   const initial = screens.find(screen => channel.screenInputs.has(screen.id)) ?? screens.find(screen => channel.ownedScreens.has(screen.id)) ?? screens[0];
   const selected = publication === undefined ? initial?.id ?? "" : screens.some(screen => screen.id === publication) ? publication : "";
   const scope = JSON.stringify([state?.channel.id, channel.self?.id, sessionId, roomId, room?.delivery?.bindingId,
-    selected, screens.find(screen => screen.id === selected)?.sessionId, channel.appConnected]);
+    selected, screens.find(screen => screen.id === selected)?.sessionId]);
   useEffect(() => {
     if (!active || !ownerDocument || !room?.authorized || !room.available || !room.delivery) return;
     let stop = () => {};
+    // A read that fails is no reading. What this scope last read stands, and the note names the part not refreshed.
+    let graph: ChannelTopology | null = null, browser: ChannelConnectionSample[] = [], app: ChannelConnectionSample[] = [];
     const refresh = () => {
       stop();
       if (ownerDocument.visibilityState !== "visible") return;
@@ -83,13 +85,12 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
           owner.appConnected ? owner.appConnectionMetrics(roomId, selected || undefined, lifetime.signal) : Promise.resolve(null),
         ]);
         if (lifetime.signal.aborted) return;
-        const browser = metrics.status === "fulfilled" ? metrics.value.samples.map(sample => ({ ...sample,
-          ownerSessionId: sessionId!, connectionId: sample.pairId, selected: true })) : [];
-        const app = native.status === "fulfilled" && native.value ? collectNativeConnectionMetrics(native.value, nativePrevious) : [];
-        if (native.status === "rejected") nativePrevious.clear();
+        if (topology.status === "fulfilled") graph = topology.value;
+        if (metrics.status === "fulfilled") browser = metrics.value.samples.map(sample => ({ ...sample,
+          ownerSessionId: sessionId!, connectionId: sample.pairId, selected: true }));
+        if (native.status === "fulfilled") app = native.value ? collectNativeConnectionMetrics(native.value, nativePrevious) : [];
         const samples = [...browser, ...app].filter(sample => selected || owner.state?.publications.some(publication =>
           publication.id === sample.publicationId && publication.kind === "voice"));
-        const graph = topology.status === "fulfilled" ? topology.value : null;
         const appExpected = hasSelectedLocalDisplay(graph, sessionId!);
         const unavailable: Observations["unavailable"] = [];
         if (topology.status === "rejected") unavailable.push("connection.topologyUnavailable");

@@ -16,7 +16,8 @@ import { screenAudience } from "../src/client/channel/presentation";
 const t = (key: CopyKey) => key;
 
 describe("connection sampling lifetime", () => {
-  it("samples only the visible displaying document and rejects retired results", async () => {
+  /** The panel's observation effect, run outside React with its reads in the test's hands. */
+  function observation(reads: { appConnectionMetrics?: () => Promise<object | null> } = {}) {
     const source = ts.createSourceFile("ChannelConnections.tsx", readFileSync(new URL(
       "../src/client/channel/components/ChannelConnections.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     let effect: string | undefined;
@@ -27,15 +28,16 @@ describe("connection sampling lifetime", () => {
     visit(source);
     if (!effect) throw new Error("Missing connection observation effect");
     const ownerDocument = Object.assign(new EventTarget(), { visibilityState: "hidden" });
-    const requests: { signal: AbortSignal; finish(value: object): void }[] = [];
-    const updates: { topology: object }[] = [];
+    const requests: { signal: AbortSignal; finish(value: object): void; fail(reason: Error): void }[] = [];
+    const updates: { topology: object | null; metrics: object[]; unavailable: string[] }[] = [];
     const timers = new Map<number, { run(): void; delay: number }>();
     let sequence = 0;
     const channel = {
-      appConnected: true, state: { publications: [] },
-      roomTopology: (_room: string, _source: string, signal: AbortSignal) => new Promise<object>(finish => requests.push({ signal, finish })),
+      appConnected: true, state: { publications: [{ id: "voice", kind: "voice" }] },
+      roomTopology: (_room: string, _source: string, signal: AbortSignal) => new Promise<object>((finish, fail) => requests.push({ signal, finish, fail })),
       connectionMetrics: async () => ({ samples: [], unavailable: false }),
-      appConnectionMetrics: async () => null,
+      appConnectionMetrics: async (): Promise<object | null> => null,
+      ...reads,
     };
     const cleanup = runInNewContext(ts.transpileModule(`(${effect})()`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -43,12 +45,18 @@ describe("connection sampling lifetime", () => {
       active: true, ownerDocument, room: { authorized: true, available: true, delivery: {} },
       current: { current: channel }, roomId: "room", selected: "", scope: "scope", sessionId: "self",
       AbortController, Map, Promise, collectNativeConnectionMetrics, hasSelectedLocalDisplay: () => false,
-      setResult: (value: { topology: object }) => updates.push(value),
+      setResult: (value: typeof updates[number]) => updates.push(value),
       setTimeout: (run: () => void, delay: number) => { const id = ++sequence; timers.set(id, { run, delay }); return id; },
       clearTimeout: (id: number) => timers.delete(id),
     }) as () => void;
     const visibility = (value: "visible" | "hidden") => { ownerDocument.visibilityState = value; ownerDocument.dispatchEvent(new Event("visibilitychange")); };
     const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+    const next = () => { const [[id, timer]] = [...timers]; timers.delete(id); timer.run(); };
+    return { requests, updates, timers, cleanup, visibility, settle, next };
+  }
+
+  it("samples only the visible displaying document and rejects retired results", async () => {
+    const { requests, updates, timers, cleanup, visibility, settle } = observation();
     expect(requests).toHaveLength(0);
     visibility("visible");
     expect(requests).toHaveLength(1);
@@ -73,6 +81,30 @@ describe("connection sampling lifetime", () => {
     expect(requests).toHaveLength(3);
     expect(updates).toHaveLength(1);
     expect(timers.size).toBe(0);
+  });
+
+  it("keeps what a scope last read through a read that fails, and names the part that was not refreshed", async () => {
+    const stream = (bytes: number, sampleTimestampMs: number) => ({ sessionId: "app", bindingId: "binding", connections: [{
+      connectionId: "c", pairId: "p", peerId: "peer", rttMs: 20, bweBps: null, streams: [{
+        flowId: "f", publicationId: "voice", selected: true, direction: "send", media: "audio", outputId: null,
+        mid: "0", rid: null, codec: "audio/opus", bytes, sampleTimestampMs, rttMs: null, lossFraction: 0, jitterMs: 1 }] }] });
+    const app = [async () => stream(1_000, 1_000), async () => { throw new Error("request_pending"); }, async () => stream(4_000, 3_000)];
+    const { requests, updates, cleanup, visibility, settle, next } = observation({ appConnectionMetrics: () => app.shift()!() });
+    visibility("visible");
+    requests[0].finish({ plan: "first" }); await settle();
+    expect(updates[0]).toMatchObject({ topology: { plan: "first" }, unavailable: [] });
+    expect(updates[0].metrics).toHaveLength(1);
+
+    // The room is rearranging its routes and the App is busy: neither read answers this second.
+    next(); requests[1].fail(new Error("room_unavailable")); await settle();
+    expect(updates[1]).toMatchObject({ topology: { plan: "first" }, unavailable: ["connection.topologyUnavailable", "connection.appMetricsUnavailable"] });
+    expect(updates[1].metrics).toEqual(updates[0].metrics);
+
+    next(); requests[2].finish({ plan: "second" }); await settle();
+    expect(updates[2]).toMatchObject({ topology: { plan: "second" }, unavailable: [] });
+    // The App's counters kept their baseline across the read that failed: 3,000 bytes over two seconds.
+    expect(updates[2].metrics).toEqual([expect.objectContaining({ metrics: expect.objectContaining({ bitrateKbps: 12, sampleWindowMs: 2_000 }) })]);
+    cleanup();
   });
 });
 

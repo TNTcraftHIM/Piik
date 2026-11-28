@@ -45,7 +45,7 @@ function senderReport(
 }
 
 describe("packet loss evidence", () => {
-  it("uses each fresh sender RTCP fraction exactly once", () => {
+  it("keeps the receiver's last RTCP fraction until its next report", () => {
     const accumulator = createStatsAccumulator();
 
     const first = collectConnectionMetricsFromReport(
@@ -65,11 +65,11 @@ describe("packet loss evidence", () => {
     );
 
     expect(first.packetLossPercent).toBeNull();
-    expect(repeatedReport.packetLossPercent).toBeNull();
+    expect(repeatedReport.packetLossPercent).toBe(25);
     expect(freshReport.packetLossPercent).toBe(12.5);
   });
 
-  it("rebaselines sender loss on source or report-time changes", () => {
+  it("rebaselines sender loss when its source changes and refuses a fraction out of range", () => {
     const accumulator = createStatsAccumulator();
     collectConnectionMetricsFromReport(
       senderReport(1_000, "remote-a", 900, 0.1, 2),
@@ -86,11 +86,6 @@ describe("packet loss evidence", () => {
       "send",
       accumulator,
     );
-    const timestampRollback = collectConnectionMetricsFromReport(
-      senderReport(7_000, "remote-b", 4_000, 0.5, 1),
-      "send",
-      accumulator,
-    );
     const invalidFraction = collectConnectionMetricsFromReport(
       senderReport(9_000, "remote-b", 8_900, 1.1, 5),
       "send",
@@ -99,7 +94,6 @@ describe("packet loss evidence", () => {
 
     expect(sourceChanged.packetLossPercent).toBeNull();
     expect(stableSource.packetLossPercent).toBe(20);
-    expect(timestampRollback.packetLossPercent).toBeNull();
     expect(invalidFraction.packetLossPercent).toBeNull();
   });
 
