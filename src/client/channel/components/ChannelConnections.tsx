@@ -70,6 +70,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
     if (!active || !ownerDocument || !room?.authorized || !room.available || !room.delivery) return;
     let stop = () => {};
     // A read that fails is no reading. What this scope last read stands, and the note names the part not refreshed.
+    // A refusal of access is an answer, and retires what was read under the access that ended.
     let graph: ChannelTopology | null = null, browser: ChannelConnectionSample[] = [], app: ChannelConnectionSample[] = [];
     const refresh = () => {
       stop();
@@ -85,10 +86,16 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
           owner.appConnected ? owner.appConnectionMetrics(roomId, selected || undefined, lifetime.signal) : Promise.resolve(null),
         ]);
         if (lifetime.signal.aborted) return;
-        if (topology.status === "fulfilled") graph = topology.value;
-        if (metrics.status === "fulfilled") browser = metrics.value.samples.map(sample => ({ ...sample,
-          ownerSessionId: sessionId!, connectionId: sample.pairId, selected: true }));
-        if (native.status === "fulfilled") app = native.value ? collectNativeConnectionMetrics(native.value, nativePrevious) : [];
+        const denied = topology.status === "rejected" && (topology.reason as { message?: unknown } | null)?.message === "room_access_required";
+        if (denied) { graph = null; browser = []; app = []; }
+        else {
+          if (topology.status === "fulfilled") graph = topology.value;
+          if (metrics.status === "fulfilled") browser = metrics.value.samples.map(sample => ({ ...sample,
+            ownerSessionId: sessionId!, connectionId: sample.pairId, selected: true }));
+          if (native.status === "fulfilled") app = native.value ? collectNativeConnectionMetrics(native.value, nativePrevious) : [];
+        }
+        // The App that left takes its counters and their baseline with it.
+        if (denied || !owner.appConnected) { app = []; nativePrevious.clear(); }
         const samples = [...browser, ...app].filter(sample => selected || owner.state?.publications.some(publication =>
           publication.id === sample.publicationId && publication.kind === "voice"));
         const appExpected = hasSelectedLocalDisplay(graph, sessionId!);
