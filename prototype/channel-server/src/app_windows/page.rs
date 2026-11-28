@@ -1691,7 +1691,13 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         assert!(!page.views.borrow()[&page.root].window.is_visible());
     }
 
-    let opener_view = pages.pages.values().next().unwrap().root;
+    let page = pages.pages.values().next().unwrap();
+    let opener_view = page.root;
+    let catalog = page.reported.clone().unwrap();
+    assert_eq!(catalog["url"], fixture_url);
+    assert_eq!(catalog["candidates"].as_array().unwrap().len(), 1);
+    assert_eq!(catalog["candidates"][0]["id"], json!(candidate));
+    assert_eq!(catalog["candidates"][0]["pageURL"], fixture_url);
     pages.process_exited(opener_view);
     pages.process_exited(opener_view);
     assert!(!pages.close_window(opener));
@@ -1699,10 +1705,17 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         !*retired.borrow(),
         "closing the opener retired the selected popup"
     );
-    assert_eq!(pages.pages.values().next().unwrap().selected_view(), child);
-    let catalog = events.try_recv().unwrap();
-    assert_eq!(catalog["type"], "page_candidates");
-    assert_eq!(catalog["candidates"][0]["id"], json!(candidate));
+    let page = pages.pages.values().next().unwrap();
+    assert_eq!(page.root, child);
+    assert_eq!(page.selected, Some(candidate));
+    assert_eq!(page.selected_view(), child);
+    let child_url = page.views.borrow()[&child].view.url().unwrap();
+    let remaining = candidate_catalog(
+        page.id, child, &page.requested_url, &page.candidates,
+        &BTreeMap::from([(child, child_url)]),
+    );
+    assert_eq!(remaining, catalog);
+    assert_eq!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty));
 
     // A frame can report candidate loss before the next catalog, or the catalog can arrive first.
     let mut read = Box::pin(connection.request(Operation::PageRead { page_id, candidate_id: Some(candidate) }));
@@ -1720,7 +1733,8 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     }));
     assert!(futures_util::poll!(&mut select).is_pending());
     pages.operation(commands.try_recv().unwrap(), &target, target.create_proxy());
-    assert_eq!(events.try_recv().unwrap()["type"], "page_candidates");
+    // Selecting the same player keeps the published catalog until its candidate disappears.
+    assert_eq!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty));
     pages.message(child, &json!({
         "kind":"candidates", "document":child_frame, "frame":child_frame,
         "candidates":[], "removed":[child_media]
