@@ -6423,7 +6423,10 @@ test("publication metadata keeps the video ceiling and source preference togethe
   expect(publicationSchema.parse({ ...base, kind: "voice" }).videoSettings).toBeUndefined();
   const { audience: _audience, ...missingAudience } = base;
   expect(publicationSchema.safeParse({ ...missingAudience, kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings }).success).toBe(false);
-  expect(publicationSchema.safeParse({ ...base, kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings, audience: [{ sessionId: "endpoint", state: "connected" }] }).success).toBe(false);
+  const screen = { ...base, kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings };
+  const audience = [{ sessionId: "endpoint", state: "connected" }];
+  expect(publicationSchema.parse({ ...screen, audience }).audience).toEqual(audience);
+  expect(publicationSchema.safeParse({ ...screen, audience: [{ sessionId: "endpoint", state: 7 }] }).success).toBe(false);
   expect(publicationSchema.safeParse({ ...base, kind: "voice", audience: [{ sessionId: "endpoint", state: "active" }] }).success).toBe(false);
 });
 
