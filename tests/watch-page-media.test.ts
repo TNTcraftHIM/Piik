@@ -51,7 +51,7 @@ test('players on the same page release independent references', async () => {
 
 test.each(['unsubscribe', 'caller', 'page'] as const)('page-source %s retirement cancels metadata and suppresses its late publication', async retirement => {
   const bytes = readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url));
-  const candidate = { id: crypto.randomUUID(), name: 'Owned track', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
+  const candidate = { id: crypto.randomUUID(), order: 2, name: 'Owned track', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
   const dispose = vi.fn(), publish = vi.fn(), lifetime = new AbortController();
   let complete!: (value: unknown) => void, reading!: AbortSignal;
   const request = vi.fn(async (command: { type: string; action?: unknown }, signal: AbortSignal): Promise<unknown> => {
@@ -96,7 +96,7 @@ test('failed source checks retry on request while automatic discovery keeps thei
   const { default: initializeCore } = await import('../prototype/channel-browser/pkg/piik_channel_browser');
   await initializeCore({ module_or_path: readFileSync('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
   const bytes = Uint8Array.from(readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url)));
-  const working = { id: crypto.randomUUID(), name: 'Working track', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
+  const working = { id: crypto.randomUUID(), order: 2, name: 'Working track', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
   const failed = { ...working, id: crypto.randomUUID(), name: 'Failed track' };
   const publish = vi.fn();
   const page = new AppPage(crypto.randomUUID(), 'https://source.test/player', async () => ({

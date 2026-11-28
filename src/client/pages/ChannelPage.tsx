@@ -493,6 +493,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, appControl, layou
       owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state ? watchAudience(state, activity, channel.profiles) : [],
       receiving: !owned ? { peerAvailable: !!activity.byteSource, peerSupported: canReceivePeerWatch(activity.byteSource?.format, hlsSupported),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
+        fellBack: player?.mode === "peer" && player.fallbackFrom === "direct",
         browserSource, pending: busy("watch-video", activity.id), disabled: !connected,
         onPeer: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "peer", report)); },
         onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "direct", report)); } } : undefined,
@@ -568,11 +569,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, appControl, layou
     {bar && identity}
     <div className="c3-living-actions">
       <div ref={voiceSlot} className="c3-room-slot" />
-      {room?.authorized && (stopOwnShare ? <Btn icon="stop" size="compact" tone="danger" title="host.stop"
-        cap={phone || roomListCompact ? undefined : "host.stop"} disabled={!connected} busy={busy("stop", ownShareId)} onClick={stopOwnShare} />
-        : <ChannelShareControl variant="split" compact={phone || roomListCompact} channel={channel} roomId={roomId} onWatch={() => openWatchSource(roomId)}
-            disabled={!connected || !room.available} openRequested={pickerRoom === roomId} onPickerRequestHandled={() => setPickerRoom(null)} startAction={shareStart} onStopScreen={stopScreen} />)}
-      {chatInBar && chatToggle}
+      {room?.authorized && <ChannelShareControl variant="split" publicationId={ownShare?.id} watchActivityId={ownShare ? undefined : ownWatch?.id}
+            stopAction={stopOwnShare && { run: stopOwnShare, busy: busy("stop", ownShareId), disabled: !connected }} compact={phone || roomListCompact} channel={channel} roomId={roomId} onWatch={() => openWatchSource(roomId)}
+            disabled={!connected || !room.available} openRequested={pickerRoom === roomId} onPickerRequestHandled={() => setPickerRoom(null)} startAction={shareStart} onStopScreen={stopScreen} />}
+      {chatInBar && (chatToggle || <span className="c3-action-space" aria-hidden="true" />)}
     </div>
     {!bar && identity}
   </div>;

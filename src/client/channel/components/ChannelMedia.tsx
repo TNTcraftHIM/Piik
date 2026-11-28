@@ -46,6 +46,8 @@ import { mediaLanguageLabel } from "../../media/media-language";
 export interface WatchReceiving {
   peerAvailable: boolean; peerSupported: boolean; mode: "direct" | "peer"; browserSource: boolean;
   failed?: boolean;
+  /** This endpoint moved to the sharer's bytes by itself after the site did not play. */
+  fellBack?: boolean;
   pending?: boolean; disabled?: boolean; onPeer(): void; onDirect(): void;
 }
 
@@ -82,7 +84,8 @@ function WatchPlaybackSettings({ receiving, originalPage, playback, children, au
           {playback.rates.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
         </select></label> : audioAvailable && <p>{t("watch.following")}</p>}
       {!audioAvailable && <p>{t("playback.noAudio")}</p>}
-      {receiving && <><b>{t("watch.forward.viewing")}</b><p>{t("watch.forward.receiveHelp")}</p>
+      {receiving && <><b>{t("watch.forward.viewing")}</b>
+      <p role={receiving.fellBack ? "status" : undefined}>{t(receiving.fellBack ? "watch.forward.fallback" : "watch.forward.receiveHelp")}</p>
       {(receiving.peerAvailable || receiving.mode === "peer") && (receiving.peerSupported ? <Btn icon="share" title="watch.forward.peer" cap="watch.forward.peer" size="compact"
         pressed={receiving.mode === "peer"} disabled={!receiving.peerAvailable || receiving.disabled || receiving.pending
           || receiving.mode === "peer"} busy={receiving.pending} onClick={receiving.onPeer} />

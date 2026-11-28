@@ -171,14 +171,9 @@ function SourceOfferAction({ source, disabled, onWatch }: {
   let join = () => onWatch(source.id);
   if (source.kind === "watch") {
     const { receiving } = source;
-    if (source.browserSource) join = source.onJoin;
-    else if (source.onAppWatch) return <>
-      <ChannelAction icon="window" label={t("watch.openPage")}
-        disabled={disabled} busy={source.pending} onClick={source.onAppWatch} />
-      {receiving?.peerAvailable && receiving.peerSupported && <ChannelAction icon="share" label={t("watch.forward.peer")} quiet
-        disabled={disabled || receiving.disabled} busy={source.pending} onClick={receiving.onPeer} />}
-    </>;
-    else if (receiving?.peerAvailable && receiving.peerSupported) join = receiving.onPeer;
+    if (source.browserSource || receiving?.peerAvailable && receiving.peerSupported) join = source.onJoin;
+    else if (source.onAppWatch) return <ChannelAction icon="window" label={t("watch.openPage")}
+      disabled={disabled} busy={source.pending} onClick={source.onAppWatch} />;
     else {
       const hint = receiving?.peerAvailable ? t("watch.forward.secure")
         : source.originalPageUnavailable ?? (source.originalPageAvailable ? t("watch.connectApp") : undefined);

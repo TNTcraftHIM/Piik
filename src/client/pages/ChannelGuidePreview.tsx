@@ -296,9 +296,9 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
       if (mode === "original-page" || (candidate.url && mode !== "choose-source")) { received(); return true; }
       setWatchPage({ ...watchPage, watchSources: { candidateId, choices: [
         { id: "20000000-0000-4000-8000-000000000001", name: candidate.title, format: "file",
-          displayURL: candidate.url ?? "https://media.example/films/behind-the-scenes.mp4" },
+          order: 0, displayURL: candidate.url ?? "https://media.example/films/behind-the-scenes.mp4" },
         { id: "20000000-0000-4000-8000-000000000002", name: zh ? "自适应高清播放列表" : "Adaptive HD playback",
-          format: "hls", displayURL: "https://media.example/films/adaptive-hd/master.m3u8" },
+          order: 1, format: "hls", displayURL: "https://media.example/films/adaptive-hd/master.m3u8" },
       ], indexed: [], mpd: [] } });
       return false;
     },

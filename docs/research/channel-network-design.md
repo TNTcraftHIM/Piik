@@ -299,15 +299,14 @@ the next video is ready.
 When a confirmed successor has no Browser-playable source, its viewer retains
 ordinary participation while choosing a player or awaiting an offered source.
 A previously selected peer route, or the sole playable route on a Browser-only
-endpoint, can resume when the sharer offers a new byte source. Failure of an
-available direct URL still leaves the receiving-method choice to the viewer.
+endpoint, can resume when the sharer offers a new byte source.
 Leaving or losing room access retires the waiting intent.
 
 For explicit MP4, WebM and Ogg video links the Browser's own player verifies
 playability. HLS uses a supported playlist player and its timeline checks.
 Explicit static, unencrypted DASH links use the existing DASH player and the
 same media-time playback anchor.
-Each viewer fetches the media from its origin. The Native client supplies
+A viewer using direct playback fetches media from its origin. The Native client supplies
 the webpage-player connector without a separate browser extension. Website
 windows retain their own browsing context and do not inherit Piik device
 authority or room credentials. The Windows App can place a selected original
@@ -323,13 +322,16 @@ existing room authority carries playback state. The
 [implementation ledger](../todo.md) distinguishes direct-media delivery from
 website-connector work.
 
-The room offers direct playback first. For a source that needs the original
-webpage, viewers with a capable App can open that page and select their player.
-If the sharer also offers the media bytes, viewers can receive them over the
-room route. Browser-only viewers can join that transfer directly. Viewers can
-change an available receiving method in the player's settings. If direct
-playback fails, Retry reopens the viewer's player for the same activity. Local
-volume and mute follow the viewer across the retry. While a viewer chooses a
+The sharer submits a video or webpage address. For a page opened by the App,
+the sharer selects a video. Piik tries the playback methods available for that
+video. The sharer can also select a method or tracks manually. A room refusal
+ends the attempt and leaves the selection available for an explicit retry.
+
+For an automatic join, the viewer tries a playable site source first, then
+compatible bytes offered by the sharer. Each eligible route can be tried once
+for that join. A manual receiving-method choice takes precedence. Opening the
+original page in the viewer's App requires the viewer to choose its player.
+Local volume and mute follow the viewer across a retry. While a viewer chooses a
 player on the original webpage, the current player retains its subscription.
 The candidate replaces it after media readiness and room confirmation.
 
@@ -337,7 +339,7 @@ For an explicitly selected complete file or HLS source, the App may retain its b
 and publish the matching media URL in the same activity. Authorized room members
 receive that URL in their activity snapshot. The origin controls its expiry and
 access; ending the Piik activity does not invalidate an already shared URL. Each viewer tries
-that URL independently. A viewer that chooses the offered forwarding path
+that URL independently. A viewer using the offered forwarding path
 adds byte demand; other viewers keep loading from the origin. Clearing the
 byte source retires those transfers without ending direct playback. A peer
 viewer remains joined with an unavailable-source result and can choose another
@@ -348,14 +350,14 @@ read its bytes. Manifest-based formats retain their own fetch and timeline rules
 When a discovered media URL loads in the sharer's Browser player, that player
 owns playback in the Piik stage. Prepare it before replacing the current share;
 retire the discovery page after the room confirms the new activity. Loading
-failure keeps the original page available for an explicit original-page choice.
+failure leaves the selected page available to try another playback method.
 For selected media that needs the Native page's resources, retain that page only as
 the resource provider and pause its original player. The Piik player owns common
 playback through the same prepared reader; it does not subscribe to its own
 room route. Stopping remote forwarding preserves local playback and its reader;
 resuming forwarding reuses that resource. Ending the activity or closing its
-provider page retires both. Original-page playback remains a separate explicit
-choice when a source cannot be prepared in Piik.
+provider page retires both. Original-page playback is also available when the
+App can identify the selected video's page.
 
 An active Host webpage keeps its share action in the window caption. Reopening
 the selector borrows that document and its current player; it does not reload

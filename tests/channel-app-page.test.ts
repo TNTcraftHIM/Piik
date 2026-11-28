@@ -356,7 +356,7 @@ test("page media listings retain supported choices alongside future formats", as
   const { app, socket } = await setup();
   try {
     const page = await openPage(app, socket);
-    const file = { id: crypto.randomUUID(), name: "Clip", displayURL: "https://media.test/clip.mp4", format: "file" };
+    const file = { id: crypto.randomUUID(), order: 0, name: "Clip", displayURL: "https://media.test/clip.mp4", format: "file" };
     const hls = { ...file, id: crypto.randomUUID(), format: "hls" };
     const future = { format: "future" };
     const list = (choices: unknown[], byteSource: unknown = null) => {
@@ -376,7 +376,7 @@ test("page media listings retain supported choices alongside future formats", as
 test("MPD replies keep selectable tracks alongside future kinds and validate known descriptions", async () => {
   const { app, socket } = await setup();
   try {
-    const page = await openPage(app, socket), candidate = { id: crypto.randomUUID(), name: "Manifest", hostname: "media.test" };
+    const page = await openPage(app, socket), candidate = { id: crypto.randomUUID(), order: 0, name: "Manifest", hostname: "media.test" };
     const listing = page.mediaSources();
     socket.reply({ choices: [], indexedCandidates: [], mpdCandidates: [candidate], byteSource: null });
     expect((await listing).mpdCandidates).toEqual([candidate]);
@@ -582,7 +582,7 @@ test.each(['file', 'hls'] as const)('%s byte source registration retains the pag
     const choiceId = crypto.randomUUID();
     const choices = page.mediaSources();
     expect(socket.sent.at(-1)).toMatchObject({ type: 'page_media_sources', pageId });
-    socket.reply({ choices: [{ id: choiceId, displayURL: 'https://media.test/movie.m3u8', name: 'Movie', format }], indexedCandidates: [], mpdCandidates: [], byteSource: null });
+    socket.reply({ choices: [{ id: choiceId, displayURL: 'https://media.test/movie.m3u8', order: 0, name: 'Movie', format }], indexedCandidates: [], mpdCandidates: [], byteSource: null });
     expect((await choices).choices[0]?.format).toBe(format);
     const preparing = page.prepareMedia(choiceId, new AbortController().signal);
     expect(socket.sent.at(-1)).toMatchObject({ type: 'page_media_prepare', pageId, choiceId });
@@ -601,8 +601,8 @@ test("App 13 keeps indexed resource candidates separate from direct media choice
   const { app, socket } = await setup();
   try {
     const page = await openPage(app, socket);
-    const candidate = { id: crypto.randomUUID(), name: "Observed track", hostname: "media.test", mimeType: "video/mp4", totalSize: 1000000 };
-    const direct = { id: crypto.randomUUID(), displayURL: "https://media.test/movie.m3u8", name: "Movie", format: "hls" };
+    const candidate = { id: crypto.randomUUID(), order: 1, name: "Observed track", hostname: "media.test", mimeType: "video/mp4", totalSize: 1000000 };
+    const direct = { id: crypto.randomUUID(), displayURL: "https://media.test/movie.m3u8", order: 0, name: "Movie", format: "hls" };
     const sources = page.mediaSources();
     socket.reply({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], byteSource: null });
     await expect(sources).resolves.toEqual({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], byteSource: null });

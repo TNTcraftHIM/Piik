@@ -19,7 +19,7 @@ import "./channel-room-preview.css";
 
 const screenCounts = [0, 1, 2, 3, 4, 8];
 const sampleProgramStart = 1_700_000_000;
-const mpdTracks: WatchMpdChoice[] = [{ candidate: {"id":"10000000-0000-4000-8000-000000000001","name":"Whole film","hostname":"media.example"}, catalog: {
+const mpdTracks: WatchMpdChoice[] = [{ candidate: {"id":"10000000-0000-4000-8000-000000000001","order":0,"name":"Whole film","hostname":"media.example"}, catalog: {
   sourceId: "37d9d97c-6b56-46d1-b337-f6c2aaa5f24f", tracks: [
     {"bandwidth":100000,"codec":"avc1.42c01e","frameRate":null,"height":180,"id":"d59d3660-c3f2-44ac-aa21-8568fa49be8b","kind":"video","label":"same-video","language":"","mimeType":"video/mp4","role":"","width":320},
     {"bandwidth":200000,"codec":"avc1.42c01e","frameRate":null,"height":360,"id":"47ea7137-cded-4e77-8b85-abc102d4291f","kind":"video","label":"unused-video","language":"","mimeType":"video/mp4","role":"","width":640},
@@ -303,15 +303,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   }
   const profiles = new Map(users.map(user => [user.id, { ...sample.channel.profiles.get(user.id)!, ...user }]));
   const browserSourceChoices = [
-    { id: "sample-hls", name: "Evening playlist", displayURL: "https://video-cdn.media.example/films/evening-with-friends/alternate-audio/master.m3u8?private=not-in-title", format: "hls" as const },
-    { id: "sample-file", name: "An evening with friends.mp4", displayURL: "https://media.example/films/evening/video.mp4?private=not-in-title", format: "file" as const },
+    { id: "sample-hls", order: 0, name: "Evening playlist", displayURL: "https://video-cdn.media.example/films/evening-with-friends/alternate-audio/master.m3u8?private=not-in-title", format: "hls" as const },
+    { id: "sample-file", order: 1, name: "An evening with friends.mp4", displayURL: "https://media.example/films/evening/video.mp4?private=not-in-title", format: "file" as const },
   ];
   const indexedTracks: WatchIndexedChoice[] = ([
     { id: "00000000-0000-4000-8000-000000000001", name: "Video 1080p", hostname: "cdn-one.example", kind: "video", codec: "av01.0.08M.08", duration: 60, width: 1920, height: 1080 },
     { id: "00000000-0000-4000-8000-000000000002", name: "Video 1080p", hostname: "cdn-two.example", kind: "video", codec: "av01.0.08M.08", duration: 60, width: 1920, height: 1080 },
     { id: "00000000-0000-4000-8000-000000000003", name: "Audio", hostname: "audio.example", kind: "audio", codec: "mp4a.40.2", duration: 61, channels: 2 },
-  ] as const).map(track => {
-    const candidate = { id: track.id, name: track.name, hostname: track.hostname, mimeType: `${track.kind}/mp4`, totalSize: 100 };
+  ] as const).map((track, index) => {
+    const candidate = { id: track.id, order: index + browserSourceChoices.length, name: track.name, hostname: track.hostname, mimeType: `${track.kind}/mp4`, totalSize: 100 };
     if (new URLSearchParams(location.search).has("indexed-track-failed") && track.kind === "audio") return { candidate, error: "watch_indexed_unsupported" };
     return { candidate, inspection: { candidate,
       metadata: { ...track, firstPTS: 0, timescale: 1000, language: "und" },
@@ -326,6 +326,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     }, 3500);
     return () => window.clearTimeout(timer);
   }, [browserSourcePending]);
+  const sampleCandidates = (url: string) => new URLSearchParams(location.search).has("empty-candidates") ? []
+    : [{ id: "sample-video", pageURL: url, title: "An evening with friends", url: null, duration: 6127 },
+      ...(new URLSearchParams(location.search).has("many-videos") ? [{ id: "sample-trailer", pageURL: url, title: "Coming next week", url: null, duration: 32 }] : [])];
   const commitPageSelection = (roomId: string, activityId?: string, mediaUrl?: string) => {
     if (!activityId) setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "website", url: pageSample!.url, ...(mediaUrl ? { mediaUrl } : {}) },
       userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 42, paused: true, rate: 1, anchorTime: 0 } });
@@ -338,13 +341,28 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     watchPlayers, roomOpenFailures: unopened && hostOffline ? new Map([["friday", unopened]]) : sample.channel.roomOpenFailures,
     watchMediaChoices: async () => new URLSearchParams(location.search).has("mpd-tracks") ? { choices: [], indexed: [], mpd: mpdSample.map(({ candidate }) => ({ candidate })) }
       : new URLSearchParams(location.search).has("indexed-tracks") ? { choices: [], indexed: indexedTracks, mpd: [] }
-      : { choices: [{ id: "sample-file", name: "An evening with friends.mp4", displayURL: "https://media.example/evening.mp4", format: "file" as const },
-        ...(new URLSearchParams(location.search).has("many-choices") ? [{ id: "sample-hls", name: "Evening playlist", displayURL: "https://media.example/master.m3u8", format: "hls" as const }] : [])], indexed: [], mpd: [] },
+      : { choices: [{ id: "sample-file", order: 0, name: "An evening with friends.mp4", displayURL: "https://media.example/evening.mp4", format: "file" as const },
+        ...(new URLSearchParams(location.search).has("many-choices") ? [{ id: "sample-hls", order: 1, name: "Evening playlist", displayURL: "https://media.example/master.m3u8", format: "hls" as const }] : [])], indexed: [], mpd: [] },
     setWatchByteSource: async (_id, choiceId) => setForwarding(choiceId !== null),
     pagePlayer: new URLSearchParams(location.search).has("page-player"),
     watchPage: (_roomId, activityId) => pageSample?.activityId === activityId ? pageSample : undefined,
-    prepareWatchPage: async (_roomId, url, activityId) => setPageSample({ pageId: crypto.randomUUID(), url, activityId,
-      candidates: new URLSearchParams(location.search).has("empty-candidates") ? [] : [{ id: "sample-video", pageURL: url, title: "An evening with friends", url: null, duration: 240 }] }),
+    prepareWatchPage: async (_roomId, url, activityId) => setPageSample({ pageId: crypto.randomUUID(), url, activityId, candidates: sampleCandidates(url) }),
+    watchTogether: async (roomId, url) => {
+      if (new URLSearchParams(location.search).has("page-player") && !/\.(?:mp4|webm|ogv|m3u8|mpd)$/i.test(new URL(url).pathname)) {
+        setPageSample({ pageId: crypto.randomUUID(), url, candidates: sampleCandidates(url) });
+        return "choosing";
+      }
+      setWatchMode("owner"); setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "media", url },
+        userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 } });
+      return "started";
+    },
+    startPageWatch: async (roomId, candidateId) => {
+      if (new URLSearchParams(location.search).has("browser-source-failed")) {
+        setPageSample({ ...pageSample!, watchSources: { candidateId, choices: browserSourceChoices, indexed: [], mpd: [] } });
+        throw new Error("watch_media_unplayable");
+      }
+      setForwarding(true); commitPageSelection(roomId, undefined, browserSourceChoices[0].displayURL);
+    },
     focusWatchPage: async () => sample.received(), focusWatch: async () => { actionFails("watch-focus"); sample.received(); },
     cancelScreenSelection: async () => { setCapturePendingSample(false); setBrowserSourcePending(null); setPageSample(undefined); },
     selectWatchPage: async (roomId, candidateId, activityId, _reportError, mode) => {

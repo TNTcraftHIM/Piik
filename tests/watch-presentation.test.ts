@@ -157,8 +157,10 @@ describe("Webpage watch presentation", () => {
       watchEmbed: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
     expect(html.includes(t("en", "watch.connectApp"))).toBe(connectAdvice);
-    expect(html.includes('aria-label="Open webpage and select video"')).toBe(pagePlayer);
-    expect(html).toMatch(pagePlayer ? /type="button"[^>]*aria-label="Play direct video URL"/ : /type="submit"[^>]*aria-label="Start watching together"[^>]*disabled/);
+    // One action, whatever the address turns out to be: the kind of address is not a question for its person.
+    expect(html.match(/<button[^>]*type="submit"[^>]*>/g)).toHaveLength(1);
+    expect(html).toMatch(/type="submit"[^>]*aria-label="Start watching together"[^>]*disabled/);
+    expect(html).not.toContain("Open webpage and select video");
   });
 
   it.each([
@@ -174,13 +176,10 @@ describe("Webpage watch presentation", () => {
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
       channel, roomId: "room", initialURL, onClose: vi.fn(),
     }));
-    expect(html).toMatch(direct ? /type="submit"[^>]*aria-label="Start watching together"/ : /type="submit"[^>]*aria-label="Open webpage and select video"/);
-    if (appConnected) {
-      expect(html).toMatch(direct ? /type="button"[^>]*aria-label="Open webpage and select video"/ : /type="button"[^>]*aria-label="Play direct video URL"/);
-    } else {
-      expect(html.match(/<button[^>]*aria-label="Start watching together"[^>]*>/)?.[0]).not.toContain("disabled");
-      expect(html).not.toContain(t("en", "watch.connectApp"));
-    }
+    expect(html.match(/<button[^>]*type="submit"[^>]*aria-label="Start watching together"[^>]*>/)?.[0]).not.toContain("disabled");
+    expect(html).not.toContain('aria-label="Open webpage and select video"');
+    expect(html).not.toContain(t("en", "watch.connectApp"));
+    expect(direct || appConnected).toBe(true);
   });
 
   it("disables playback for a non-HTTP URL with a playlist extension", () => {
@@ -190,8 +189,7 @@ describe("Webpage watch presentation", () => {
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
       channel, roomId: "room", initialURL: "ftp://video.test/stream.m3u8", onClose: vi.fn(),
     }));
-    expect(html).toMatch(/type="submit"[^>]*aria-label="Open webpage and select video"[^>]*disabled=""/);
-    expect(html).toMatch(/type="button"[^>]*aria-label="Play direct video URL"[^>]*disabled=""/);
+    expect(html).toMatch(/type="submit"[^>]*aria-label="Start watching together"[^>]*disabled=""/);
   });
 
   it.each([[undefined, true], ["watch", true], [undefined, false]] as const)(
@@ -214,7 +212,7 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchEmbed: () => undefined,
       sourceSelectionCommitting: () => false, watchPage: () => ({ url: "https://video.test/player", candidates: [{ id: "player", pageURL: "https://video.test/player" }],
-        watchSources: { candidateId: "player", choices: direct ? [{ id: "video", name: "Owned video", displayURL: "https://video.test/video.mp4", format: "file" }] : [], indexed: [], mpd: [] } }),
+        watchSources: { candidateId: "player", choices: direct ? [{ id: "video", name: "Owned video", order: 0, displayURL: "https://video.test/video.mp4", format: "file" }] : [], indexed: [], mpd: [] } }),
     } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
     expect(html).toContain(t("en", "watch.browserSource.originalHelp"));
@@ -233,7 +231,7 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const candidate = { id: "player", pageURL: null, title: "Popup video", url: null, duration: 60 };
     const page = { url: "https://root.test/", candidates: [candidate], ...(inspected && { watchSources: {
-      candidateId: candidate.id, choices: [{ id: "file", name: "Video", displayURL: "https://media.test/film.mp4", format: "file" }], indexed: [], mpd: [],
+      candidateId: candidate.id, choices: [{ id: "file", name: "Video", order: 0, displayURL: "https://media.test/film.mp4", format: "file" }], indexed: [], mpd: [],
     } }) };
     const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchEmbed: () => undefined,
       sourceSelectionCommitting: () => false, watchPage: () => page } as unknown as ChannelController;
@@ -406,7 +404,7 @@ describe("Webpage watch presentation", () => {
     }
   });
 
-  it("offers direct playback first and keeps the App and sharer paths visible when available", () => {
+  it("offers a viewer one action wherever a route exists, and the webpage only when it is the one way", () => {
     setCopy({ lang: "en" });
     const source: WatchStageSource = { kind: "watch", id: "activity", userId: "friend", name: "Bo", title: "video.example/watch/evening",
       roomName: "Friday", audience: [], owned: false, subscribed: false, paused: true, website: true, originalPageAvailable: true, browserSource: false,
@@ -441,9 +439,9 @@ describe("Webpage watch presentation", () => {
     expect(render({ ...unsupported, browserSource: true })).not.toContain(t("en", "watch.pageUnsupported"));
     expect(render({ ...unsupported, receiving })).not.toContain(t("en", "watch.pageUnsupported"));
     const appAndForwarded = render({ ...source, receiving });
-    expect(appAndForwarded).toContain('aria-label="Open webpage and select video"');
-    expect(appAndForwarded).toContain('aria-label="Receive from sharer"');
-    expect(appAndForwarded).not.toContain('aria-label="Watch"');
+    expect(appAndForwarded).toContain('aria-label="Watch"');
+    expect(appAndForwarded).not.toContain('aria-label="Receive from sharer"');
+    expect(appAndForwarded).not.toContain('aria-label="Open webpage and select video"');
     const forwarded = render({ ...source, onAppWatch: undefined, receiving });
     expect(forwarded).toContain('aria-label="Watch"');
     expect(forwarded).not.toContain('aria-label="Receive from sharer"');
