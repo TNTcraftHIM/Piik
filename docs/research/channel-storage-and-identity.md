@@ -110,6 +110,9 @@ removing existing room grants. Public entry alone creates no grant for a later
 switch to private. A returning creator can reopen a saved room while its channel
 binding exists. The channel owner can remove that binding. Reading messages or files requires room admission.
 
+Copy and QR export use the same complete invitation URL, including its grant.
+The page generates the QR code locally.
+
 Scope local copies by domain, room and authenticated user, never nickname or
 room title. Source URLs locate the runtime; they are not the room's identity.
 Cached content remains a local copy when the room is offline. It cannot reopen
