@@ -17,7 +17,7 @@ import { chineseOrEnglish } from "../locales";
 import { Glyph } from "../ui/icons";
 import { currentThemePreference, subscribeTheme } from "../ui/theme";
 import { nativeBookmarkWindow } from "../ui/native-window";
-import { clientLaunchURL, isStartupSite, readPreferredAppMode, savePreferredAppMode, type AppMode, type ClientLaunchPresentation } from "../lib/app-launch";
+import { clientLaunchURL, isStartupSite, type AppMode, type ClientLaunchPresentation } from "../lib/app-launch";
 import { useReleaseUpdate } from "../lib/use-release-update";
 import { AppSiteBookmarks } from "./AppSiteBookmarks";
 import type { SiteManagementProps } from "../components/living/SiteManagement";
@@ -33,6 +33,9 @@ const launcherStateSchema = z.object({
   localSite: z.string().url().optional(),
   startupMode: z.enum(["local", "link", "external", ""]).nullish(),
   publicOrigin: z.string().url().optional(),
+  // How this device's site was published when it last started. The App owns the record; this form opens from it.
+  publication: z.object({ mode: z.enum(["local", "link", "external"]), publicOrigin: z.string().url().optional(),
+    lanAddress: z.string().optional() }).optional(),
   target: z.string().optional(),
   localCertificate: localCertificateSchema.optional(),
   starting: z.boolean().optional(),
@@ -61,11 +64,12 @@ export function AppLauncherPage() {
   useSyncExternalStore(subscribeTheme, currentThemePreference);
   const [loading, setLoading] = useState(true);
   const [launching, setLaunching] = useState(false);
-  const [mode, setMode] = useState<AppMode>(readPreferredAppMode);
+  const [mode, setMode] = useState<AppMode>("link");
   const [serverState, setServerState] = useState<z.infer<typeof launcherStateSchema>>();
   const { sites = [], startupSite = "", ownedSites = [], localSite, target, localCertificate,
     controlPort, windowNavigation = false, debug: appDebug } = serverState ?? {};
   const startupMode = serverState?.startupMode === "external" ? "link" : serverState?.startupMode || undefined;
+  const published = serverState?.publication;
   const [openOnApproval, setOpenOnApproval] = useState(false);
   const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string } | null>(null);
   const starting = error?.kind !== "load" && (launching || serverState?.starting === true);
@@ -137,9 +141,7 @@ export function AppLauncherPage() {
       .then((state) => {
         if (read.signal.aborted) return;
         if (!restoredSettings) {
-          setLanAddress(state.lan?.selected);
-          if (state.startupMode) setMode(state.startupMode === "external" ? "link" : state.startupMode);
-          setPublicEntry({ existing: !!state.publicOrigin, origin: state.publicOrigin ?? "" });
+          openForm(state);
           restoredSettings = true;
         }
         setServerState(state);
@@ -240,49 +242,71 @@ export function AppLauncherPage() {
     } catch { setError({ kind: "launch" }); setLaunching(false); }
   }
 
-  function changeMode(next: AppMode): void {
-    setMode(next);
-    savePreferredAppMode(next);
+  /** The form as the App's record of the last start has it. A draft lives only while the form is open. */
+  function openForm(state: z.infer<typeof launcherStateSchema>): void {
+    const published = state.publication, kept = published?.lanAddress;
+    setLanAddress(kept && state.lan?.addresses.some(entry => entry.address === kept) ? kept : state.lan?.selected);
+    setMode(!published || published.mode === "external" ? "link" : published.mode);
+    // A kept address is offered again even after a start in another mode.
+    setPublicEntry({ existing: published?.mode === "external", origin: published?.publicOrigin ?? "" });
+    setPublicEntryError(false);
+    setPortDraft(undefined);
   }
 
-  async function launch(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    if (starting ||
-      (mode === "local" && lan !== undefined && !lan.selected)) return;
-    const external = mode === "link" && publicEntry.existing;
-    const publicOrigin = external ? publicSiteOrigin(publicEntry.origin) : null;
-    if (external && !publicOrigin) { setPublicEntryError(true); return; }
+  /** Asks the App for a start and enters the site. The App owns the start; this waits for its answer. */
+  async function startSite(path: "launch" | "reopen", request?: object): Promise<boolean> {
     const finish = beginStateChange();
     setLaunching(true);
     setError(null);
     try {
-      const response = await fetch("/api/client-launcher/launch", {
+      const response = await fetch(`/api/client-launcher/${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: external ? "external" : mode,
-          ...(external ? { publicOrigin } : {}),
-          port: sitePort,
-          language: chineseOrEnglish(lang),
-          ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
-        }),
+        body: JSON.stringify(request ?? {}),
       });
       if (response.status === 409) {
         setLoading(true);
         setReload(value => value + 1);
-        return;
+        return true;
       }
       if (!response.ok) {
         const failure = launcherErrorSchema.safeParse(await response.json().catch(() => null));
         setError({ kind: "launch", ...(failure.success ? failure.data : {}) });
         setLaunching(false);
-        return;
+        return false;
       }
       await enterOwnedSite(windowNavigation);
+      return true;
     } catch {
       setError({ kind: "launch" });
       setLaunching(false);
+      return false;
     } finally { finish(); }
+  }
+
+  // The form submits its draft.
+  async function launch(event?: FormEvent<HTMLFormElement>): Promise<void> {
+    event?.preventDefault();
+    if (starting ||
+      (mode === "local" && lan !== undefined && !lan.selected)) return;
+    const external = mode === "link" && publicEntry.existing;
+    const publicOrigin = external ? publicSiteOrigin(publicEntry.origin) : null;
+    if (external && !publicOrigin) { setPublicEntryError(true); return; }
+    await startSite("launch", {
+      mode: external ? "external" : mode,
+      ...(external ? { publicOrigin } : {}),
+      port: sitePort,
+      language: chineseOrEnglish(lang),
+      ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
+    });
+  }
+
+  // One press starts the site as it last started. The record is the App's, so the App builds that
+  // start and this page names nothing. A start that fails returns to the form, where its reason
+  // and every remedy are.
+  async function reopen(): Promise<void> {
+    if (starting) return;
+    if (!await startSite("reopen")) setPanel("launch");
   }
 
   async function changeSite(nextSite: string, setting: "site" | "startup-site" | "website-permissions" = "site", starAfterApproval = false, enabled = true): Promise<boolean> {
@@ -441,8 +465,15 @@ export function AppLauncherPage() {
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
-          </a> : <Btn icon="arrowRight" title="client.launch.configure" cap="client.launch.configure" busy={starting} disabled={starting}
+          </a> : published ? <span className="lr-launcher-host-actions">
+            <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => setPanel("launch")} />
+            <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
+              onClick={() => { void reopen(); }} />
+          </span> : <Btn icon="arrowRight" title="client.launch.configure" cap="client.launch.configure" busy={starting} disabled={starting}
             onClick={() => setPanel("launch")} />}
+          published={published && (published.mode === "external" && published.publicOrigin
+            ? t("client.launcher.publishedExternal", { address: new URL(published.publicOrigin).host })
+            : t(published.mode === "local" ? "client.launcher.publishedLocal" : "client.launcher.publishedLink"))}
         >
             {panel !== "launch" && roomError}
             {localCertificate && <>
@@ -460,9 +491,10 @@ export function AppLauncherPage() {
         </LauncherWorkspace>} />}
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
-      {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting} onClose={() => setPanel(undefined)}>
+      {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
+        onClose={() => { setPanel(undefined); if (serverState) openForm(serverState); }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
-          <SiteStartControls mode={mode} onModeChange={changeMode} roomError={roomError}
+          <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
             target={target && "/client?enter=1"} localCertificate={localCertificate}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
             port={sitePort === undefined ? undefined : { value: sitePort, onChange: setPortDraft }}

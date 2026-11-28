@@ -659,6 +659,9 @@ cross-origin identity recovery; a new invitation alone does not
 restore an old user's management permission.
 
 App-held room data can survive a domain URL change without moving its files.
+App owns the last successful publication setup. Manual reopening and automatic
+startup read that setup; unsubmitted form drafts do not replace it. The bound
+port, publication settings and supplied console language are saved together.
 The App saves its local site's chosen loopback port and reuses it across starts,
 keeping the owner's browser origin stable for file caches and preferences.
 If that address is occupied, startup reports the address and allows retry after

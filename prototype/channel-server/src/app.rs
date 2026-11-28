@@ -502,8 +502,9 @@ pub async fn serve(
         launch: Mutex::new(None),
         update,
     });
-    if let sites::StartupIntent::Owned(request) = startup_intent {
-        hosted::begin(&app, request)
+    // A site that has never started has no record, and so nothing to start with the App.
+    if matches!(startup_intent, sites::StartupIntent::Owned) {
+        hosted::begin_published(&app)
             .await
             .map_err(|(_, detail)| anyhow::anyhow!("{}", detail.0))?;
     }
@@ -542,6 +543,7 @@ pub async fn serve(
             post(diagnostics::export),
         )
         .route("/api/client-launcher/launch", post(hosted::launch))
+        .route("/api/client-launcher/reopen", post(hosted::reopen))
         .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
         .route("/api/client-launcher/site", post(approve))
         .route("/api/client-launcher/startup-site", post(startup))
@@ -847,21 +849,27 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     let startup = registry.sites.startup()?;
     let site = match &startup {
         sites::StartupIntent::External(site) => site.as_str(),
-        sites::StartupIntent::Owned(_) => registry
+        sites::StartupIntent::Owned => registry
             .local
             .as_ref()
             .map(|local| local.invitation.as_str())
             .unwrap_or(""),
         sites::StartupIntent::None => "",
     };
+    // The running site says how it is published; when none runs, its record does.
+    let publication = registry.sites.publication()?;
+    let running = registry.local.as_ref().map(|local| &local.request);
+    let planned = publication.as_ref().map(|record| record.request(None));
     let mode = match &startup {
-        sites::StartupIntent::Owned(request) => Some(&request.mode),
+        sites::StartupIntent::Owned => running.or(planned.as_ref()).map(|request| &request.mode),
         _ => None,
     };
-    let public_origin = match registry.local.as_ref().map(|local| &local.request) {
+    let public_origin = match running {
         Some(request) => request.public_origin.as_deref(),
         None => match &startup {
-            sites::StartupIntent::Owned(request) => request.public_origin.as_deref(),
+            sites::StartupIntent::Owned => planned
+                .as_ref()
+                .and_then(|request| request.public_origin.as_deref()),
             _ => None,
         },
     };
@@ -871,6 +879,9 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
         "packageTarget":PACKAGE_TARGET,"controlPort":port,"debug":piik_channel_native::diagnostics::enabled()});
     if let Some(origin) = public_origin {
         state["publicOrigin"] = json!(origin);
+    }
+    if let Some(record) = &publication {
+        state["publication"] = serde_json::to_value(record)?;
     }
     if let Some(local) = &registry.local {
         state["localSite"] = json!(local.origin);
@@ -1168,12 +1179,12 @@ async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> Ap
     }
     let intent = if change.site.is_empty() {
         sites::StartupIntent::None
-    } else if let Some(local) = registry
+    } else if registry
         .local
         .as_ref()
-        .filter(|local| local.origin == change.site || local.invitation == change.site)
+        .is_some_and(|local| local.origin == change.site || local.invitation == change.site)
     {
-        sites::StartupIntent::Owned(local.request.clone())
+        sites::StartupIntent::Owned
     } else {
         sites::StartupIntent::External(change.site.clone())
     };
@@ -4339,7 +4350,8 @@ mod lifecycle_tests {
         let router = Router::new()
             .route("/api/client-launcher", get(launcher))
             .route("/api/client-launcher/launch", post(hosted::launch))
-        .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
+            .route("/api/client-launcher/reopen", post(hosted::reopen))
+            .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
             .route("/api/client-launcher/site", post(approve))
             .route("/api/client-launcher/startup-site", post(startup))
             .route("/health", get(health))
@@ -4383,6 +4395,8 @@ mod lifecycle_tests {
                 .status()
         };
         let checks = std::panic::AssertUnwindSafe(async {
+            // Nothing has started here, so there is no record to start from.
+            assert_eq!(post("reopen", json!({})).await.status(), StatusCode::SERVICE_UNAVAILABLE);
             let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = first.local_addr().unwrap().port();
             drop(first);
@@ -4396,6 +4410,9 @@ mod lifecycle_tests {
             let local = format!("http://127.0.0.1:{port}");
             assert_eq!(current["localSite"], local);
             assert_eq!(current["sites"], json!([]));
+            // The start is the site's record of how it is published, with no startup preference set.
+            assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
+            assert!(current["startupMode"].is_null());
             let response = post("startup-site", json!({"site":local})).await;
             assert_eq!(response.status(), StatusCode::OK);
             let current: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
@@ -4459,6 +4476,35 @@ mod lifecycle_tests {
             assert_eq!(access_status(&local).await, StatusCode::FORBIDDEN);
             let current = state().await;
             assert!(current.get("localSite").is_none());
+            // The stopped site is still known as it was published: the form opens from this.
+            assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
+            assert_eq!(current["startupMode"], "external");
+            assert_eq!(current["publicOrigin"], invitation);
+            assert_eq!(post("startup-site", json!({"site":""})).await.status(), StatusCode::OK);
+            let current = state().await;
+            assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
+            assert!(current["startupMode"].is_null() && current.get("publicOrigin").is_none());
+            // A start that fails leaves what the next start reads as it was: here another port
+            // and a local address this device does not have.
+            let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let other_port = other.local_addr().unwrap().port();
+            drop(other);
+            let failed = post(
+                "launch",
+                json!({"mode":"local", "lanAddress":"203.0.113.9", "port":other_port, "language":"zh"}),
+            )
+            .await;
+            assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let current = state().await;
+            assert_eq!(current["sitePort"], port);
+            assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
+            assert!(app.registry.lock().await.sites.console_language().unwrap().is_none());
+            // The App starts the site again from its own record: the page that asks names nothing.
+            assert_eq!(post("reopen", json!({})).await.status(), StatusCode::OK);
+            let current = state().await;
+            assert_eq!(current["localSite"], local);
+            assert_eq!(current["publicOrigin"], invitation);
+            app.launch.lock().await.take().unwrap().close().await;
             assert_eq!(access_status(remote).await, StatusCode::OK);
             assert_eq!(
                 post("site", json!({"site":remote,"allowed":false}))
@@ -4602,7 +4648,7 @@ mod lifecycle_tests {
         assert!(disk.approved().unwrap().contains_key(fresh));
         assert!(matches!(
             disk.startup().unwrap(),
-            sites::StartupIntent::Owned(_)
+            sites::StartupIntent::Owned
         ));
 
         db.execute_batch("DROP TRIGGER reject_revoke").unwrap();

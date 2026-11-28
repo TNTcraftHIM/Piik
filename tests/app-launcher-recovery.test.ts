@@ -15,7 +15,7 @@ import { SiteStartControls, type LocalCertificate } from "../src/client/componen
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
 import { Btn } from "../src/client/components/living/primitives";
 import { isQuickTunnelAddress, publicSiteOrigin, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
-import { clientLaunchURL, readPreferredAppMode, savePreferredAppMode, type AppMode } from "../src/client/lib/app-launch";
+import { clientLaunchURL, type AppMode } from "../src/client/lib/app-launch";
 import { appUpdateSchema } from "../src/client/lib/use-app-update";
 import { say } from "../src/client/ui/copy";
 
@@ -69,14 +69,11 @@ let effect: string | undefined;
 let approvalEffect: string | undefined;
 let startupRecoveryControl: string | undefined;
 let diagnosticControl: string | undefined;
-let modeInitializer: string | undefined;
 function collect(node: ts.Node): void {
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
     && node.arguments[1]?.getText(source).includes("approvalCurrent")) approvalEffect = node.arguments[0]!.getText(source);
   if (ts.isJsxExpression(node) && node.expression?.getText(source).startsWith("approvalCurrent && siteError?.startupEnabled"))
     startupRecoveryControl = node.expression.getText(source);
-  if (ts.isVariableDeclaration(node) && node.name.getText(source) === "[mode, setMode]"
-    && node.initializer && ts.isCallExpression(node.initializer)) modeInitializer = node.initializer.arguments[0]?.getText(source);
   if (ts.isJsxAttribute(node) && node.name.getText(source) === "diagnosticControl"
     && node.initializer && ts.isJsxExpression(node.initializer)) {
     diagnosticControl = node.initializer.expression!.getText(source);
@@ -84,7 +81,7 @@ function collect(node: ts.Node): void {
   if (ts.isVariableDeclaration(node) && /^(?:launcher.*|localCertificate)Schema$/.test(node.name.getText(source))) {
     declarations.push(`const ${node.getText(source)};`);
   }
-  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeMode", "changeSite", "manageSite", "approveSite", "enableDebug", "exportDebug", "launchURL", "enterOwnedSite", "launch"].includes(node.name?.text ?? "")) {
+  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "enableDebug", "exportDebug", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen"].includes(node.name?.text ?? "")) {
     declarations.push(node.getText(source));
   }
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
@@ -96,11 +93,10 @@ function collect(node: ts.Node): void {
 collect(source);
 if (!effect) throw new Error("Missing App launcher state-read owner");
 if (!diagnosticControl) throw new Error("Missing App launcher diagnostic control");
-if (!modeInitializer) throw new Error("Missing App launcher mode initializer");
 const diagnosticExecutable = ts.transpileModule(`(${diagnosticControl})`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText;
-const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeMode, changeSite, manageSite, approveSite, enableDebug, exportDebug, launch});`, {
+const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, enableDebug, exportDebug, launch, reopen, openForm});`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -109,11 +105,12 @@ const saved = {
   revision: "test", version: "development", debug: false, sitePort: 8787, siteAddress: "http://127.0.0.1:8787",
   lan: { addresses: [{ address: "192.0.2.1", name: "LAN" }], selected: "192.0.2.1" },
 };
-const response = (state: typeof saved & { detail?: string; target?: string; localCertificate?: LocalCertificate; startupMode?: "local" | "link" | "external"; publicOrigin?: string } = saved) => ({ ok: true, status: 200, json: async () => state });
+const response = (state: typeof saved & { detail?: string; target?: string; localCertificate?: LocalCertificate; startupMode?: "local" | "link" | "external"; publicOrigin?: string;
+  publication?: { mode: "local" | "link" | "external"; publicOrigin?: string; lanAddress?: string } } = saved) => ({ ok: true, status: 200, json: async () => state });
 
 function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup = false, publicOrigin }: { debug?: boolean; mode?: AppMode; startup?: boolean; publicOrigin?: string } = {}) {
   const downloads = vi.fn();
-  const initialMode = mode ?? runInNewContext(`(${modeInitializer})()`, { readPreferredAppMode }) as AppMode;
+  const initialMode: AppMode = mode ?? "link";
   const state: Record<string, unknown> = { Mode: initialMode };
   // Keep assertions about the rendered facts while the page owns one snapshot.
   for (const [name, field] of Object.entries({ ControlPort: "controlPort", Target: "target",
@@ -133,7 +130,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup =
     && (state.Launching === true || (state.ServerState as { starting?: boolean } | undefined)?.starting === true) });
   const setters = Object.fromEntries([
     "Mode", "LanAddress", "ServerState", "Launching", "Error", "Loading", "PublicEntry", "PublicEntryError",
-    "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload",
+    "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload", "PortDraft", "Panel",
   ].map(name => [`set${name}`, vi.fn((value: unknown) => {
     state[name] = typeof value === "function" ? value(state[name]) : value;
   })]));
@@ -144,7 +141,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup =
     ...setters, z, fetch, window, URLSearchParams, AbortController, downloadBlob: downloads,
     stateRead: { current: null }, pendingStateChanges: { current: 0 },
     windowNavigation: false, siteBusy: false, debugBusy: false, starting: false, sites: saved.sites, startupSite: saved.startupSite, openOnApproval: false,
-    mode: initialMode, lang: "en", appDebug: debug, lan: saved.lan, sitePort: saved.sitePort, savePreferredAppMode,
+    mode: initialMode, lang: "en", appDebug: debug, lan: saved.lan, sitePort: saved.sitePort,
     publicEntry: { existing: publicOrigin !== undefined, origin: publicOrigin ?? "" }, publicSiteOrigin,
     chineseOrEnglish: () => "en", clientLaunchURL, currentThemePreference: () => null, hasCopyPreference: () => false,
     controlPort: undefined, t: (key: string) => key,
@@ -153,7 +150,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup =
       return nextTimer;
     },
     clearTimeout: (id: number) => timers.delete(id),
-  }) as { cleanup(): void; changeMode(mode: AppMode): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; enableDebug(): Promise<void>; exportDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void> };
+  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; enableDebug(): Promise<void>; exportDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void };
   return { state, setters, ...actions, downloads, navigate: window.location.replace, focus: () => window.dispatchEvent(new Event("focus")),
     notifyApproval: (site: string, postMessage: ReturnType<typeof vi.fn>) => runInNewContext(`(${approvalEffect})()`, {
       approvalCurrent: (state.Sites as string[]).includes(site), requestedSite: site,
@@ -229,7 +226,8 @@ describe("App launcher state recovery", () => {
     }
   });
   it("restores an owned external entry within the public launch choice", async () => {
-    const fetch = vi.fn(async () => response({ ...saved, startupMode: "external", publicOrigin: "https://piik.example" }));
+    const fetch = vi.fn(async () => response({ ...saved, startupMode: "external", publicOrigin: "https://piik.example",
+      publication: { mode: "external", publicOrigin: "https://piik.example" } }));
     const page = mount(fetch);
     try {
       await settle();
@@ -281,25 +279,61 @@ describe("App launcher state recovery", () => {
       expect(page.navigate).not.toHaveBeenCalled();
     } finally { page.cleanup(); }
   });
-  it("restores explicit Browser mode choices on reload while running-state reads never save a preference", async () => {
-    const values = new Map<string, string>();
-    const setItem = vi.fn((key: string, value: string) => values.set(key, value));
-    vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem } });
-    const fetch = vi.fn(async () => response({ ...saved, target: "https://running.example" }));
+  it("opens the launch form from the App's record of how the site is published, and keeps none of its own", async () => {
+    const setItem = vi.fn();
+    vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem } });
+    const lan = { addresses: [{ address: "192.0.2.1", name: "LAN" }, { address: "192.0.2.7", name: "Other" }], selected: "192.0.2.1" };
     try {
-      const first = mount(fetch); await settle();
-      expect(first.state.Mode).toBe("link"); expect(setItem).not.toHaveBeenCalled();
-      first.changeMode("local"); first.cleanup();
-      const local = mount(fetch); await settle();
-      expect(local.state).toMatchObject({ Mode: "local", Target: "https://running.example" });
-      local.focus(); await settle();
-      expect(setItem).toHaveBeenCalledTimes(1); expect(local.state.Mode).toBe("local");
-      local.changeMode("link"); local.cleanup();
-      const link = mount(fetch); await settle();
-      expect(link.state.Mode).toBe("link"); expect(setItem).toHaveBeenCalledTimes(2);
-      link.cleanup();
+      // A first run has no record: the form is as it ships.
+      const first = mount(vi.fn(async () => response(saved))); await settle();
+      expect(first.state).toMatchObject({ Mode: "link", LanAddress: "192.0.2.1", PublicEntry: { existing: false, origin: "" } });
+      first.cleanup();
+      // With no startup preference at all, the record alone fills mode, address and LAN choice.
+      const local = mount(vi.fn(async () => response({ ...saved, lan,
+        publication: { mode: "local", lanAddress: "192.0.2.7", publicOrigin: "https://piik.example" } }))); await settle();
+      expect(local.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.7" });
+      // The address of another mode is offered again without being the choice.
+      expect(local.state.PublicEntry).toEqual({ existing: false, origin: "https://piik.example" });
+      local.cleanup();
+      // A LAN address this device no longer has gives its place to one it has.
+      const moved = mount(vi.fn(async () => response({ ...saved, publication: { mode: "local", lanAddress: "192.0.2.7" } }))); await settle();
+      expect(moved.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.1" });
+      moved.cleanup();
+      expect(setItem).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
+  it("starts again by asking the App, which builds the start from its own record, and returns to the form when that fails", async () => {
+    const record = { ...saved, publication: { mode: "local" as const, lanAddress: "192.0.2.7" } };
+    const target = "http://127.0.0.1:8787/#piik-client=1";
+    const fetch = vi.fn().mockResolvedValueOnce(response(record))
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ target }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ target: `${target}&launch=again` }) });
+    // A draft left in the form, as after an edit that was cancelled.
+    const page = mount(fetch, { mode: "link", publicOrigin: "https://draft.example" });
+    try {
+      await settle(); await page.reopen();
+      expect(fetch.mock.calls[1]![0]).toBe("/api/client-launcher/reopen");
+      expect(fetch.mock.calls[1]![1].body).toBe("{}");
+      expect(page.navigate).toHaveBeenCalledWith(expect.stringContaining("launch=again"));
+      expect(page.state.Panel).toBeUndefined();
+    } finally { page.cleanup(); }
+
+    // The saved local address is gone from this device: the App refuses, and the form opens with the reason.
+    const refused = vi.fn().mockResolvedValueOnce(response(record))
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ reason: "local-network", detail: "Select an available local network address" }) });
+    const later = mount(refused);
+    try {
+      await settle(); await later.reopen();
+      expect(later.state).toMatchObject({ Panel: "launch", Launching: false,
+        Error: { kind: "launch", reason: "local-network" } });
+      expect(later.navigate).not.toHaveBeenCalled();
+      // Closing the form drops what was edited in it: it opens from the record again.
+      later.setters.setMode("link"); later.setters.setPortDraft(9000);
+      later.openForm({ ...record, lan: { ...saved.lan, addresses: [...saved.lan.addresses, { address: "192.0.2.7", name: "Other" }] } });
+      expect(later.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.7", PortDraft: undefined });
+    } finally { later.cleanup(); }
+  });
+
   it("launches with diagnostics enabled without sending its process flag to the room command", async () => {
     const target = "http://127.0.0.1:41234/#piik-client=1";
     const fetch = vi.fn(async () => response({ ...saved, debug: true }));

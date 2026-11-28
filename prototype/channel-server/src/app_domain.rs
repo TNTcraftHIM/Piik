@@ -2,7 +2,7 @@
 #[path = "app_stun.rs"]
 mod stun;
 
-use super::{console::Console, sites::StartupIntent, stop_hosts, tunnel, ApiResult, App, Permission};
+use super::{console::Console, stop_hosts, tunnel, ApiResult, App, Permission};
 use crate::{domain::Domain, web};
 use axum::{extract::State, http::StatusCode, Json};
 use piik_channel_core::wire::HostingMode;
@@ -108,6 +108,49 @@ pub(super) struct Request {
     pub public_origin: Option<String>,
 }
 
+/// How this device's own site is published, as it last started: the one record the launch form
+/// opens from and a start with the App reads. An address is kept through a start in another mode,
+/// so that choosing its mode again finds it. The port and the language of the console are other
+/// facts with their own records, `Sites::domain_port` and `Sites::console_language`.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Publication {
+    pub mode: Mode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_origin: Option<String>,
+}
+impl Publication {
+    /// The record after a start by `request`: what the request names replaces, what it leaves
+    /// out stays as it was.
+    pub fn started(previous: Option<Self>, request: &Request) -> Self {
+        let (lan_address, public_origin) = previous
+            .map(|record| (record.lan_address, record.public_origin))
+            .unwrap_or_default();
+        Self {
+            mode: request.mode.clone(),
+            lan_address: request.lan_address.clone().or(lan_address),
+            public_origin: request.public_origin.clone().or(public_origin),
+        }
+    }
+    /// The start this record asks for, in the language the console last spoke: only what its
+    /// mode uses.
+    pub fn request(&self, language: Option<String>) -> Request {
+        Request {
+            mode: self.mode.clone(),
+            port: None,
+            lan_address: matches!(self.mode, Mode::Local)
+                .then(|| self.lan_address.clone())
+                .flatten(),
+            language,
+            public_origin: matches!(self.mode, Mode::External)
+                .then(|| self.public_origin.clone())
+                .flatten(),
+        }
+    }
+}
+
 impl Request {
     fn validate(&self) -> anyhow::Result<()> {
         match (&self.mode, &self.public_origin) {
@@ -170,7 +213,37 @@ pub(super) async fn owner_target(app: &App) -> Result<String, (StatusCode, Json<
 }
 
 pub(super) async fn launch(State(app): State<Arc<App>>, Json(request): Json<Request>) -> ApiResult {
-    let mut progress = begin(&app, request).await?;
+    started(begin(&app, request).await?).await
+}
+
+/// Starts this device's site as it last started. The record is the App's, so the App builds the
+/// start from it and the page that asks names nothing: a draft left in a form cannot change it.
+pub(super) async fn reopen(State(app): State<Arc<App>>) -> ApiResult {
+    match begin_published(&app).await? {
+        Some(progress) => started(progress).await,
+        None => Err(Failure::new("configuration", "This site has not been started before").response()),
+    }
+}
+
+/// The start the record asks for, in the language the console last spoke. A site that has never
+/// started has no record and so nothing to begin.
+pub(super) async fn begin_published(
+    app: &Arc<App>,
+) -> Result<Option<watch::Receiver<Progress>>, (StatusCode, Json<Value>)> {
+    let saved = {
+        let registry = app.registry.lock().await;
+        registry
+            .sites
+            .publication()
+            .and_then(|publication| Ok((publication, registry.sites.console_language()?)))
+    };
+    match saved.map_err(|error| Failure::new("configuration", error).response())? {
+        (Some(publication), language) => begin(app, publication.request(language)).await.map(Some),
+        (None, _) => Ok(None),
+    }
+}
+
+async fn started(mut progress: watch::Receiver<Progress>) -> ApiResult {
     // The App owns startup. Closing this HTTP request only stops this wait.
     loop {
         match progress.borrow().clone() {
@@ -267,14 +340,6 @@ async fn run(
     } else {
         None
     };
-    if saved_port.map(NonZeroU16::get) != Some(port) {
-        app.registry
-            .lock()
-            .await
-            .sites
-            .set_domain_port(std::num::NonZeroU16::new(address.port()).expect("bound TCP port"))
-            .map_err(|error| Failure::new("configuration", error))?;
-    }
     let stun = match &https {
         Some(https) => Some(
             UdpSocket::bind((
@@ -347,12 +412,13 @@ async fn run(
     let permission = Arc::new(Permission::new(namespace));
     {
         let mut registry = app.registry.lock().await;
-        // A successful retry can change how the same auto-started site is hosted.
-        let configured = registry.sites.startup().and_then(|startup| {
-            if matches!(startup, StartupIntent::Owned(_)) {
-                registry.sites.set_startup(&StartupIntent::Owned(request.clone()))?;
-            }
-            Ok(())
+        // The site started, so this is how it is published until its person starts it otherwise.
+        let configured = registry.sites.publication().and_then(|previous| {
+            registry.sites.set_started(
+                NonZeroU16::new(address.port()).expect("bound TCP port"),
+                &Publication::started(previous, &request),
+                request.language.as_deref(),
+            )
         });
         if let Err(error) = configured {
             drop(registry);
@@ -754,17 +820,49 @@ mod tests {
     }
 
     #[test]
+    fn a_start_replaces_what_it_names_and_keeps_the_address_of_another_mode() {
+        let request = |value: Value| serde_json::from_value::<Request>(value).unwrap();
+        let record = Publication::started(
+            None,
+            &request(json!({"mode":"external", "publicOrigin":"https://piik.example", "language":"en"})),
+        );
+        // The language of the console is the App's own setting and no part of this record.
+        assert_eq!(
+            serde_json::to_value(&record).unwrap(),
+            json!({"mode":"external", "publicOrigin":"https://piik.example"})
+        );
+        // A start on the local network names no public address and does not forget the one kept.
+        let local = Publication::started(
+            Some(record),
+            &request(json!({"mode":"local", "lanAddress":"192.0.2.7"})),
+        );
+        assert_eq!(
+            serde_json::to_value(&local).unwrap(),
+            json!({"mode":"local", "lanAddress":"192.0.2.7", "publicOrigin":"https://piik.example"})
+        );
+        // The start a record asks for carries only what its mode uses, so it is always a valid request.
+        let start = local.request(Some("zh".into()));
+        assert_eq!(start.language.as_deref(), Some("zh"));
+        assert!(start.public_origin.is_none() && start.lan_address.as_deref() == Some("192.0.2.7"));
+        start.validate().unwrap();
+        let again = Publication::started(Some(local), &request(json!({"mode":"external", "publicOrigin":"https://next.example"})));
+        let start = again.request(None);
+        assert!(start.lan_address.is_none() && start.public_origin.as_deref() == Some("https://next.example"));
+        start.validate().unwrap();
+        assert_eq!(serde_json::to_value(&again).unwrap()["lanAddress"], "192.0.2.7");
+    }
+
+    #[test]
     fn startup_request_does_not_freeze_the_http_port_override() {
         let missing: Request = serde_json::from_value(json!({"mode":"local"})).unwrap();
         assert!(missing.port.is_none());
         let request: Request =
             serde_json::from_value(json!({"mode":"local", "port":8787})).unwrap();
         assert_eq!(request.port.unwrap().get(), 8787);
-        let saved =
-            serde_json::to_value(super::super::sites::StartupIntent::Owned(request)).unwrap();
-        assert!(saved["value"].get("port").is_none());
-        let restored: Request = serde_json::from_value(saved["value"].clone()).unwrap();
-        assert!(restored.port.is_none());
+        let saved = serde_json::to_value(Publication::started(None, &request)).unwrap();
+        assert_eq!(saved, json!({"mode":"local"}));
+        let restored: Publication = serde_json::from_value(saved).unwrap();
+        assert!(restored.request(None).port.is_none());
         for port in [0, 65536] {
             assert!(
                 serde_json::from_value::<Request>(json!({"mode":"local", "port":port})).is_err()

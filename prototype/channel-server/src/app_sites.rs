@@ -21,7 +21,8 @@ pub(super) enum StartupIntent {
     #[default]
     None,
     External(String),
-    Owned(super::hosted::Request),
+    /// This device's own site, started as its publication record says.
+    Owned,
 }
 
 // Approval covers room hosting and device capture. A narrower saved consent
@@ -48,12 +49,28 @@ impl Sites {
             .map(|value| value.parse().map_err(Into::into))
             .transpose()
     }
-    pub fn set_domain_port(&self, port: NonZeroU16) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('domain_port',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [port.to_string()],
-        )?;
+    /// What a start that succeeded leaves for the next one: the port it bound, how the site is
+    /// published and the language its console was given. They are written together or not at
+    /// all, so a start that fails changes nothing the next start reads.
+    pub fn set_started(
+        &self,
+        port: NonZeroU16,
+        publication: &super::hosted::Publication,
+        console_language: Option<&str>,
+    ) -> Result<()> {
+        let write = self.0.unchecked_transaction()?;
+        {
+            let mut set = write.prepare(
+                "INSERT INTO app_setting(key,value) VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            )?;
+            set.execute(("domain_port", port.to_string()))?;
+            set.execute(("publication", serde_json::to_string(publication)?))?;
+            if let Some(language) = console_language {
+                set.execute(("console_language", language))?;
+            }
+        }
+        write.commit()?;
         Ok(())
     }
     pub fn open(directory: &Path) -> Result<Self> {
@@ -139,6 +156,32 @@ impl Sites {
             .and_then(|value| serde_json::from_str(&value).ok())
             .unwrap_or_default())
     }
+    /// How this device's own site is published, as it last started. The form that starts the
+    /// site opens from this record and a start with the App reads it; nothing else keeps a copy.
+    pub fn publication(&self) -> Result<Option<super::hosted::Publication>> {
+        let saved: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'publication'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // An unreadable record leaves the form as on a first run. The launcher still opens.
+        Ok(saved.and_then(|value| serde_json::from_str(&value).ok()))
+    }
+    /// The language the console of the App last spoke, so that a start with nobody at the
+    /// launcher speaks it again. It is the App's presentation and belongs to no site.
+    pub fn console_language(&self) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'console_language'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
     pub fn local_namespace(&self) -> Result<Uuid> {
         let saved: Option<String> = self
             .0
@@ -182,7 +225,7 @@ impl Sites {
         let clear_startup = !allowed
             && match self.startup()? {
                 StartupIntent::External(origin) => origin == site,
-                StartupIntent::Owned(_) => current_invitation,
+                StartupIntent::Owned => current_invitation,
                 StartupIntent::None => false,
             };
         let transaction = self.0.transaction()?;
@@ -219,6 +262,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_site_s_publication_is_one_record_and_the_startup_preference_carries_no_copy() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let record: super::super::hosted::Publication = serde_json::from_value(
+            serde_json::json!({"mode":"external", "publicOrigin":"https://piik.example"}),
+        )?;
+        {
+            let sites = Sites::open(directory.path())?;
+            assert!(sites.publication()?.is_none());
+            sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
+            let other = serde_json::from_value(serde_json::json!({"mode":"link"}))?;
+            sites.0.execute_batch("CREATE TEMP TRIGGER reject_language BEFORE INSERT ON app_setting
+                WHEN NEW.key='console_language' BEGIN SELECT RAISE(ABORT,'language refused'); END;")?;
+            let failed = sites.set_started(NonZeroU16::new(9000).unwrap(), &other, Some("en")).unwrap_err();
+            assert!(failed.to_string().contains("language refused"));
+            assert_eq!(sites.domain_port()?.unwrap().get(), 8791);
+            assert_eq!(sites.console_language()?.as_deref(), Some("zh"));
+            assert_eq!(serde_json::to_value(sites.publication()?.unwrap())?, serde_json::to_value(&record)?);
+            sites.0.execute_batch("DROP TRIGGER reject_language")?;
+            sites.set_started(NonZeroU16::new(9000).unwrap(), &other, Some("en"))?;
+            drop(sites);
+            let sites = Sites::open(directory.path())?;
+            assert_eq!(sites.domain_port()?.unwrap().get(), 9000);
+            assert_eq!(sites.console_language()?.as_deref(), Some("en"));
+            assert_eq!(serde_json::to_value(sites.publication()?.unwrap())?, serde_json::to_value(&other)?);
+            sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
+            // A later start that names no language leaves the console's as it was.
+            sites.set_started(NonZeroU16::new(8792).unwrap(), &record, None)?;
+            sites.set_startup(&StartupIntent::Owned)?;
+        }
+        // The record outlives the App, with the preference on or off.
+        let sites = Sites::open(directory.path())?;
+        assert!(matches!(sites.startup()?, StartupIntent::Owned));
+        let stored: String = sites.0.query_row("SELECT value FROM app_setting WHERE key='startup'", [], |row| row.get(0))?;
+        assert_eq!(stored, r#"{"kind":"owned"}"#);
+        sites.set_startup(&StartupIntent::None)?;
+        assert_eq!(sites.console_language()?.as_deref(), Some("zh"));
+        assert_eq!(sites.domain_port()?.unwrap().get(), 8792);
+        assert_eq!(
+            serde_json::to_value(sites.publication()?.unwrap())?,
+            serde_json::json!({"mode":"external", "publicOrigin":"https://piik.example"})
+        );
+        // A preference stored before the record existed carried its own request. It reads as off.
+        sites.0.execute(
+            "UPDATE app_setting SET value=?1 WHERE key='startup'",
+            [r#"{"kind":"owned","value":{"mode":"link"}}"#],
+        )?;
+        assert!(matches!(sites.startup()?, StartupIntent::None));
+        // An unreadable record is a first run, not a launcher that cannot open.
+        sites.0.execute("UPDATE app_setting SET value='{' WHERE key='publication'", [])?;
+        assert!(sites.publication()?.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn newer_app_format_is_rejected_without_changing_data_or_schema() -> Result<()> {
         for populated in [false, true] {
             let directory = tempfile::tempdir()?;
@@ -228,7 +325,7 @@ mod tests {
                 let site = "https://approved.example";
                 sites.approve(site, true, false)?;
                 sites.local_namespace()?;
-                sites.set_domain_port(NonZeroU16::new(12345).unwrap())?;
+                sites.set_started(NonZeroU16::new(12345).unwrap(), &serde_json::from_value(serde_json::json!({"mode":"link"}))?, None)?;
                 sites.set_startup(&StartupIntent::External(site.into()))?;
                 sites.save_bookmark(&Bookmark {
                     id: Uuid::new_v4(),
@@ -408,7 +505,7 @@ mod tests {
                 serde_json::json!({"kind": "external", "value": site})
             );
             assert!(sites.domain_port()?.is_none());
-            sites.set_domain_port(NonZeroU16::new(31337).unwrap())?;
+            sites.set_started(NonZeroU16::new(31337).unwrap(), &serde_json::from_value(serde_json::json!({"mode":"link"}))?, None)?;
             (namespace, sites.local_namespace()?)
         };
         let sites = Sites::open(&directory)?;

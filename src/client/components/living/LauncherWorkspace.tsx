@@ -10,7 +10,7 @@ import "./launcher-workspace.css";
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks,
-  ready, starting = false, invitationForm, localSiteAction, footer, children }: {
+  ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
   bookmarks?: readonly SiteBookmark[];
   bookmarksError?: boolean;
   onRetryBookmarks(): void;
@@ -20,6 +20,8 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
   starting?: boolean;
   invitationForm: ReactNode;
   localSiteAction: ReactNode;
+  /** How this device's site was last published, said in place of the first-run hint. */
+  published?: string;
   footer?: ReactNode;
   children?: ReactNode;
 }) {
@@ -41,7 +43,7 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
       </section>
       <section className="lr-launcher-host">
         <div className="lr-launcher-host-icon"><Glyph name={ready ? "check" : "cast"} size={26} /></div>
-        <div><h2>{t(ready ? "client.launcher.siteReady" : "client.launch.room")}</h2><p>{t(ready ? "client.launcher.siteReadyHint" : "client.launcher.hostHint")}</p></div>
+        <div><h2>{t(ready ? "client.launcher.siteReady" : "client.launch.room")}</h2><p>{ready ? t("client.launcher.siteReadyHint") : published ?? t("client.launcher.hostHint")}</p></div>
         {localSiteAction}
       </section>
       {children && <div className="lr-launcher-results">{children}</div>}

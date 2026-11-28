@@ -39,6 +39,9 @@
 .lr-launcher-host h2 { margin-bottom: 8px; }
 .lr-launcher-host p { font-size: 11px; line-height: 1.7; margin: 0; color: var(--muted); }
 .lr-launcher-host .lr-btn { flex-shrink: 0; margin-inline-start: auto; }
+/* Changing the settings and starting go together: they wrap as one group, never one alone on a line. */
+.lr-launcher-host-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-inline-start: auto; }
+.lr-launcher-host-actions > .lr-btn { margin-inline-start: 0; }
 .lr-launcher-results { display: block; padding-top: 12px; font-size: 11px; color: var(--muted); }
 .lr-launcher-results:empty { display: none; }
 .lr-launcher-public-address a { overflow-wrap: anywhere; }
