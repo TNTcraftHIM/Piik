@@ -22,9 +22,10 @@ PR; maintainers can help identify what still needs verification.
 无法运行的检查请如实说明，便于维护者协助验证。
 
 Review contributions by their practical value, evidence and fit with the product,
-not their line count. A small fix that identifies and resolves a real defect is
-valuable. Duplicate work already independently resolved, personal preferences or
-low-value changes may be declined; merging is not an attribution mechanism.
+not their line count. A small fix that resolves a real, unresolved problem is
+valuable. Check `main`, active development and maintenance branches, and pending
+review work for an existing or equivalent fix. Duplicated or already completed
+work is not accepted; merging is not an attribution mechanism.
 New language contributions must cover the complete user-facing interface.
 Retain authorship for accepted contributions and credit substantive discoveries
 accurately, without attributing independently written code to a PR author.
@@ -38,8 +39,9 @@ selected lines; do not use a phase-wide squash to attribute unrelated maintainer
 Check authorship on the final default-branch commit, not only on patch commits
 that a later squash may discard. Use Git authorship for accepted contributions;
 do not maintain a separate thanks list or manufacture empty credit commits.
-评审看实际价值、证据和产品定位，不看代码行数。发现并解决真实问题的小修复同样值得接纳；
-已经独立解决的重复工作、个人偏好或收益很低的改动可以不合并，不为增加贡献者名单而合并。
+评审看实际价值、证据和产品定位，不看代码行数。解决真实且尚未解决问题的小修复同样值得接纳。
+接受修复前，核对 `main`、正在开发和维护的分支及待审改动；已有相同或类似修复的重复工作不予合入，
+不为增加贡献者名单而合并。
 新增语言须完整翻译用户界面。
 保留已接纳贡献的作者信息，如实说明有价值的问题发现；独立编写的代码不应冒记为他人共同编写。
 接纳的外部贡献单独以小范围 PR 合入，保留作者身份，不混入维护者的大批改动。
