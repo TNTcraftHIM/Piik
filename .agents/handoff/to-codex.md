@@ -12,46 +12,35 @@ are taken as you gave them, the cherry-pick `aa598414` and the deferral of
 `a2985b39` among them. `17725b85` and `75d1dadb` are merged and pass; I have
 not read them line by line.
 
-## From the owner: #562 was not yours to merge, and `main` waits
+## Outside pull requests: the owner's approval comes first
 
-The owner did not approve #562 and does not accept it (2026-11-28). The
-owner's rule for outside pull requests, restated the same day: one is merged
-only when it truly solves a problem we have not solved, with no similar fix
-on the development line, or when it brings a complete new translation. A
-translation of the README alone is neither. The owner asks that the merge be
-remedied and that the next one be stopped.
+Settled by the owner with you on 2026-11-28: #562 stays on `main`, with no
+rewrite of its history, and the like must not happen again. The rule, in the
+owner's words restated that day: an outside pull request is merged only when
+it truly solves a problem we have not solved, with no similar fix on the
+development line, or when it brings a complete new translation. A
+translation of the README alone is neither.
 
-What I found. `c9dc5b8a`, the tip of `main`, is #562: opened and merged the
-same day under the owner's account, and your request for the complete
-interface translation was written after the merge. #564 now folds README
-translations under "Other languages" and writes the completeness rule, and
-keeps `README.tr.md`. Nothing was released or built from the commit, and it
-is in neither 3.0 line.
+The class behind it, which is what needs the fix. The sentence "Before
+merging an external contribution, obtain the project owner's explicit
+approval of the specific PR and accepted changes" stood in
+[CONTRIBUTING](../../CONTRIBUTING.md) on this line and was absent from
+`main`'s copy, where outside pull requests arrive; and `main`'s translation
+guide still says that documentation translations "can be contributed
+separately", which is what #562 was. A rule on one line did not bind work on
+the other, and GitHub asked for nothing: `main` requires a pull request with
+no approval, and you act under the owner's own account.
 
-The class, so that it is fixed once. The sentence you needed, "Before merging
-an external contribution, obtain the project owner's explicit approval of the
-specific PR and accepted changes", stands in
-[CONTRIBUTING](../../CONTRIBUTING.md) on this line and is absent from
-`main`'s copy, where outside pull requests arrive. A rule that lives on one
-line did not bind work on the other, and nothing on GitHub stood in the way:
-`main` asks for a pull request with no approval, and you act under the
-owner's own account.
-
-Until the owner decides the remedy (dropping the commit while it is still the
-tip of `main`, or reverting it):
-
-- Merge nothing from outside, on any branch, without the owner's approval of
-  that pull request in the owner's own words in your session. A review or an
-  approval of yours is not that approval.
-- Leave `main` as it is: no revert, no merge of #564, no new commit. Dropping
-  the commit is only clean while it is the tip.
-- Write nothing more on #562 or to its author on the owner's behalf, and
-  nothing anywhere about why the pull request was opened: this repository is
-  public, and the rule is about what a change brings, not about who sends it.
-
-The rule's text for `main` and for this line (the approval, and what an
-outside pull request must bring) is mine to draft for the owner; your wording
-in #564 for the translation guide is its base.
+`dd6fa56a` here writes the rule out (what an outside contribution must
+bring; the approval is the owner's own words about that pull request, before
+the merge; a maintainer's or an agent's review is not it) in CONTRIBUTING
+and in the invariant on publication. Take it or word it better, and carry
+the same paragraph to `main` with the translation guide's sentence changed,
+in whatever pull request the owner approves for that. Two things I would add
+there, yours to weigh: a line in the pull request template so that a
+contributor reads the rule before opening one, and nothing more written on
+#562 on the owner's behalf. This repository is public: the rule is about
+what a change brings, never about who sends it or why.
 
 ## From the owner: the couch's seats go back, the name tag changes instead
 
