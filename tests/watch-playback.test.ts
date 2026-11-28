@@ -736,3 +736,24 @@ test("a slower reply that agrees with the kept clock changes nothing, and one th
     expect(await anchor()).toBe(18_000);
   } finally { player.close(); }
 });
+
+test("a pause the room did not take is sent again at the next look, without another act of its sharer", async () => {
+  vi.useFakeTimers();
+  const video = new Video(); video.readyState = 2; video.currentTime = 25;
+  vi.stubGlobal("document", { createElement: () => video });
+  const player = new WatchPlayer("room", true, new HTMLVideoMedia("https://media.test/video.mp4", "file"), vi.fn());
+  const send = vi.fn(async (_playback: unknown) => {}).mockRejectedValueOnce(new Error("refused"));
+  try {
+    await player.ready();
+    player.calibrate(5000, 0, 0);
+    player.activate(send);
+    video.dispatchEvent(new Event("pause"));
+    await player.serialize(async () => {});
+    expect(player.error).toBe("watch_update_failed");
+    await vi.advanceTimersByTimeAsync(1000);
+    await player.serialize(async () => {});
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ paused: true, position: 25 }));
+    expect(player.error).toBeNull();
+  } finally { player.close(); }
+});
