@@ -14,7 +14,7 @@ import { joinItems, useCopy } from "../ui/copy";
 import { useChannel } from "../channel/use-channel";
 import { channelErrorPresentation } from "../components/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
-import { rememberRoom, selectedRoom } from "../channel/navigation";
+import { selectedRoom } from "../channel/navigation";
 import { useRoomPane } from "../channel/use-room-pane";
 import { useSurfaceDocument } from "../ui/panel-window";
 import { LayerHistory } from "../ui/layer-history";
@@ -85,16 +85,21 @@ export function ChannelPage() {
   const changeLayout = useCallback((value: RoomLayout) => {
     setLayout(value); saveRoomPreferences({ roomLayout: value });
   }, []);
-  const onSelect = useCallback((id: string) => { rememberRoom(id); setSelected(id); }, []);
+  useEffect(() => {
+    const restore = () => setSelected(selectedRoom());
+    window.addEventListener("hashchange", restore);
+    return () => window.removeEventListener("hashchange", restore);
+  }, []);
   const channel = useChannel();
-  return <ChannelRoomPage channel={channel} selected={selected} onSelect={onSelect} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
+  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
     appControl={<AppConnectionButton discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} connectedPort={channel.appPort} targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
 }
 
 /** Session and App connection owners supply data; this view keeps one set of room slots. */
-export function ChannelRoomPage({ channel, selected, onSelect, appControl, layout, offerLayout = false, onLayoutChange, previewOptions }: {
+export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appControl, layout, offerLayout = false, onLayoutChange, previewOptions }: {
   channel: ChannelController; selected: string; onSelect(id: string): void; appControl: ReactNode;
+  restoreRoom?: (id: string) => void;
   layout: RoomLayout; offerLayout?: boolean;
   onLayoutChange(value: RoomLayout): void;
   previewOptions?: ReactNode;
@@ -109,16 +114,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, appControl, layou
     roomId, replacingActivityId: replacement?.activityId, onOtherSources: replacement?.onOtherSources,
   });
   const preparingShare = useRef<object | null>(null);
-  const { pane: mobilePane, navigate: setMobilePane, track } = useRoomPane();
+  const { pane: mobilePane, navigate: setMobilePane, track } = useRoomPane(restoreRoom);
   const selectRoom = useCallback((id: string) => {
     preparingShare.current = null; setPickerRoom(null);
     onSelect(id); setSourceView(null); setMobilePane("room", id);
   }, [onSelect, setMobilePane]);
-  useEffect(() => {
-    const navigate = () => selectRoom(selectedRoom());
-    window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
-  }, [selectRoom]);
   useEffect(() => {
     const open = (event: Event) => {
       const { roomId, activityId } = (event as CustomEvent<{ roomId: string; activityId: string }>).detail;
@@ -172,6 +172,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, appControl, layou
     waitingWatches: ChannelController["waitingWatchPages"];
     waiting: Array<Omit<WaitingStageSource, "onClose" | "hidden"> & { roomId: string }>;
   }>({ focus: null, snapshot: state, sessionId, waitingWatches: channel.waitingWatchPages, waiting: [] });
+  if (sourceView.focus && sourceView.focus.roomId !== selected) setView({ ...sourceView, focus: null });
   function setSourceView(focus: typeof sourceView.focus) { setView(previous => ({ ...previous, focus })); }
   function closeWaiting(id: string) {
     if (channel.watchPlayers.has(id) || channel.waitingWatchPages?.has(id)) watchAction(id, () => channel.leaveWatch(id));

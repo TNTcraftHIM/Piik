@@ -919,12 +919,12 @@ test("a keyless room fragment supplies navigation without performing admission",
   } finally { session.close(); }
 });
 
-test("restoring the viewed room does not turn its navigation state into an invitation", async () => {
+test("an explicit room link takes priority over the restored view and its invitation is applied separately", async () => {
   history.replaceState({ piikChannelRoom: "second" }, "");
   const { session, socket } = await setup(1000, false, "room=first&invite=room-link");
   try {
     expect(socket.sent.find(command => command.type === "join")).toMatchObject({ ...PRODUCT_VERSION });
-    expect(socket.sent.filter(command => command.type === "browse" && command.active).map(command => command.roomId)).toEqual(["second"]);
+    expect(socket.sent.filter(command => command.type === "browse" && command.active).map(command => command.roomId)).toEqual(["first"]);
     const entering = socket.sent.find(command => command.type === "enter_room")!;
     expect(entering).toMatchObject({ roomId: "first", inviteKey: "room-link" });
     socket.receive({ type: "reply", requestId: entering.requestId, result: { type: "done" } });
@@ -2387,7 +2387,7 @@ test("an App description completing after unwatch cannot recreate a subscription
 
 test("verified App approval connects while loopback permission stays prompt and rejection permits a fresh retry", async () => {
   const { session, socket } = await setup();
-  vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://channel.test/") });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { setTimeout, clearTimeout, location: new URL("https://channel.test/") }));
   const permission = Object.assign(new EventTarget(), { state: "prompt" });
   const query = vi.fn(async () => permission);
   vi.stubGlobal("navigator", { permissions: { query } });
@@ -2489,8 +2489,8 @@ function microphoneMixer(clones: MediaStream[]) {
 
 test("sharing quality is remembered by the actual session across endpoint lifetimes", async () => {
   const preferences = new Map([["piik:quality-preference:v1", JSON.stringify(QUALITY_PROFILES["720p30"])]]);
-  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => preferences.get(key) ?? null,
-    setItem: (key: string, value: string) => preferences.set(key, value) } });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: { getItem: (key: string) => preferences.get(key) ?? null,
+    setItem: (key: string, value: string) => preferences.set(key, value) } }));
   const { session } = await setup();
   let resumed: ChannelSession | undefined;
   try {
@@ -2892,8 +2892,8 @@ test("voice shortcut retries total permission denial and remembers only accepted
 test("voice rooms share one microphone gain graph and release it after the last consumer", async () => {
   const preferences = new Map<string, string>();
   preferences.set("piik:room-preferences:v1", JSON.stringify({ voiceInput: { deviceId: "saved-device", volume: .7, voiceProcessing: false, strongerSuppression: true }, voiceListeningVolume: 1.2 }));
-  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => preferences.get(key) ?? null,
-    setItem: (key: string, value: string) => preferences.set(key, value) } });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: { getItem: (key: string) => preferences.get(key) ?? null,
+    setItem: (key: string, value: string) => preferences.set(key, value) } }));
   const { session, socket } = await setup();
   const clones = [remoteStream("first", [remoteTrack("audio")]), remoteStream("second", [remoteTrack("audio")])];
   const contexts = microphoneMixer([...clones]);
@@ -3012,8 +3012,8 @@ test.each(["failed", "cancelled"])("initial microphone worklet preparation %s cl
 test("push to talk gates the shared microphone before publishing and sends nothing per press", async () => {
   const key = "piik:room-preferences:v1";
   const preferences = new Map([[key, JSON.stringify({ voiceTransmission: { mode: "push", activationThreshold: -40 } })]]);
-  vi.stubGlobal("window", { localStorage: { getItem: (name: string) => preferences.get(name) ?? null,
-    setItem: (name: string, value: string) => preferences.set(name, value) } });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: { getItem: (name: string) => preferences.get(name) ?? null,
+    setItem: (name: string, value: string) => preferences.set(name, value) } }));
   vi.spyOn(MicrophoneInput.prototype, "level").mockReturnValue(.3);
   const { session, socket } = await setup(3, false);
   const roomTrack = remoteTrack("audio");
@@ -3691,6 +3691,7 @@ test("Browser source mute reaches the incumbent gain while picture quality is pe
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } }); await starting;
     const codec = setLocal.mock.lastCall![3];
     await session.setSourceAudio(id, { bitrate: 96_000 });
+    expect(session.getSnapshot().quality.maxAudioBitrate).toBe(96_000);
     expect(setLocal.mock.lastCall![3]).toBe(codec);
     const configure = vi.spyOn(ChannelMedia.prototype, "configureLocal").mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectQuality = reject; }));
     const changing = session.setScreenQuality(id, QUALITY_PROFILES["720p30"]).catch(error => error);
@@ -4367,7 +4368,15 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     appReply();
     await vi.waitFor(() => expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(2));
     expect(app.sent.at(-1)).toMatchObject({ settings: { bitrate: 192_000, gain: 1.5 } });
-    appReply(); await audioSettings;
+    if (outcome === "audio-stop-before-reply") {
+      const failedGain = expect(audioSettings).rejects.toThrow("audio_unavailable");
+      app.receive({ id: app.sent.at(-1)!.id, error: "audio_unavailable" });
+      await failedGain;
+      expect(session.sourceAudio(publication.id)).toMatchObject({ bitrate: 192_000, level: 0.5 });
+      expect(session.getSnapshot().quality.maxAudioBitrate).toBe(192_000);
+      const retryGain = session.setSourceAudio(publication.id, { level: 1.5 });
+      await appCommand("capture_audio_settings"); appReply(); await retryGain;
+    } else { appReply(); await audioSettings; }
     expect(session.sourceAudio(publication.id)).toMatchObject({ bitrate: 192_000, level: 1.5, muted: false, available: true });
 
     if (outcome === "audio-stop-before-reply") {
@@ -4661,6 +4670,7 @@ test("Browser source output gain and bitrate survive replacement and close with 
     expect(session.sourceAudio(publication.id)).toMatchObject({ level: 0.5, muted: false, hasAudio: true, available: true });
     expect(contexts[0].gain).toHaveBeenLastCalledWith(0.5, 0, 0.01);
     const originalProfile = session.screenQuality(publication.id)!.applied;
+    session.setQuality({ ...session.getSnapshot().quality, maxAudioBitrate: 96_000 });
     let applied!: () => void;
     const constraints = vi.fn(async (_value: MediaTrackConstraints) => {});
     constraints.mockImplementationOnce(() => new Promise<void>(resolve => { applied = resolve; }));
@@ -4692,13 +4702,13 @@ test("Browser source output gain and bitrate survive replacement and close with 
     expect(constraints).toHaveBeenLastCalledWith({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } });
     const liveProfile = { ...QUALITY_PROFILES["1080p60"], maxAudioBitrate: 192_000 };
     expect(session.screenQuality(publication.id)).toEqual({ applied: liveProfile, requested: liveProfile });
-    expect(session.getSnapshot().quality).toEqual(liveProfile);
+    expect(session.getSnapshot().quality).toEqual({ ...liveProfile, maxAudioBitrate: 96_000 });
     expect(session.sourceAudio(publication.id)).toMatchObject({ level: 0.5, muted: false, bitrate: 192_000 });
     expect(first.getTracks().every(track => !track.enabled)).toBe(true);
     constraints.mockRejectedValueOnce(new Error("unsupported profile"));
     await expect(session.setScreenQuality(publication.id, QUALITY_PROFILES["720p30"])).rejects.toThrow("unsupported profile");
     expect(session.screenQuality(publication.id)).toEqual({ applied: liveProfile, requested: liveProfile });
-    expect(session.getSnapshot().quality).toEqual(liveProfile);
+    expect(session.getSnapshot().quality).toEqual({ ...liveProfile, maxAudioBitrate: 96_000 });
     expect(session.getSnapshot().pending.has(`quality:${publication.id}`)).toBe(false);
     const rejectedMetadata = session.setScreenQuality(publication.id, QUALITY_PROFILES["720p30"]);
     const rejectedMetadataResult = expect(rejectedMetadata).rejects.toThrow("room_unavailable");
@@ -4765,7 +4775,11 @@ test("explicit source audio edits report sender rejection, restore sibling outpu
       socket.receive({ type: "state", state });
     }
     const [first, second] = state.publications;
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage }));
     await session.setSourceAudio(second.id, { bitrate: 96_000 });
+    expect(session.getSnapshot().quality.maxAudioBitrate).toBe(96_000);
+    await session.setSourceAudio(first.id, { level: 1 });
+    expect(session.getSnapshot().quality.maxAudioBitrate).toBe(96_000);
     const flow = (id: string, publicationId: string) => ({ id, publicationId, selected: true, inputFlowId: null });
     state.pairs = [
       { id: "first-pair", peerId: "first-peer", canReceiveVideoLayers: false, rooms: ["first", "second"], incoming: [], outgoing: [flow("first-output", first.id), flow("other-source", second.id)] },
@@ -4783,6 +4797,7 @@ test("explicit source audio edits report sender rejection, restore sibling outpu
     vi.spyOn(firstSender, "setParameters").mockRejectedValueOnce(rejected);
     const sibling = vi.spyOn(secondSender, "setParameters");
     await expect(session.setSourceAudio(first.id, { bitrate: 192_000 })).rejects.toBe(rejected);
+    expect(session.getSnapshot().quality.maxAudioBitrate).toBe(96_000);
     expect(sibling.mock.calls.map(([parameters]) => parameters.encodings[0].maxBitrate)).toEqual([192_000, 128_000]);
     expect([bitrate(firstSender), bitrate(secondSender), bitrate(otherSender)]).toEqual([128_000, 128_000, 96_000]);
     expect(session.sourceAudio(first.id)).toEqual(before);
@@ -4795,8 +4810,10 @@ test("explicit source audio edits report sender rejection, restore sibling outpu
       { payloadType: 111, mimeType: "audio/opus", clockRate: 48_000, channels: 2, sdpFmtpLine: "stereo=1;maxaveragebitrate=64000" },
     ] }));
     await session.setSourceAudio(first.id, { bitrate: 192_000 });
+    expect(session.getSnapshot().quality.maxAudioBitrate).toBe(192_000);
     expect([bitrate(firstSender), bitrate(secondSender), bitrate(otherSender)]).toEqual([64_000, 192_000, 96_000]);
     expect(session.sourceAudio(first.id)?.bitrate).toBe(192_000);
+    expect(JSON.parse(localStorage.getItem("piik:quality-preference:v1")!).maxAudioBitrate).toBe(192_000);
     expect(session.getSnapshot().error).toBeNull();
     expect(session.getSnapshot().ownedScreens).toEqual(new Set([first.id, second.id]));
     for (const peer of [firstPeer, secondPeer]) expect(peer.close).not.toHaveBeenCalled();
@@ -11246,8 +11263,8 @@ test.each(["reconnected", "cancelled", "rejected", "revoked", "rebound"] as cons
 test("Browser forwarding preferences persist by identity across rooms", async () => {
   const { session, socket } = await setup();
   const values = new Map<string, string>();
-  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value) } });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: { getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value) } }));
   try {
     expect(session.getSnapshot().forwardingLimit).toBe(-1);
     session.setForwardingLimit(0);
@@ -15318,7 +15335,7 @@ test.each([true, false])("App to browser embed handoff with moveBefore support %
   const { session, socket } = await setup(1000, false);
   const id = "embed-handoff", url = "https://www.youtube.com/embed/M7lc1UVf-VE";
   const { YouTubeMedia } = await import("../src/client/channel/watch-youtube-media");
-  vi.stubGlobal("window", { YT: { Player: class {} } });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { YT: { Player: class {} } }));
   vi.stubGlobal("document", { documentElement: supportsMove ? { moveBefore() {} } : {}, createElement: () => ({ remove() {} }) });
   const sample = { position: 0, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [] };
   vi.spyOn(YouTubeMedia.prototype, "ready").mockResolvedValue();

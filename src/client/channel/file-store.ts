@@ -158,7 +158,7 @@ export class FileStore {
     return this.removeRoomEntries(["files", "receipts"], roomId, removed);
   }
 
-  clearRetained(roomId: string, throughSeq: number, current: () => boolean): Promise<void> {
+  clearRetained(roomId: string, throughSeq = Infinity, current = () => true): Promise<void> {
     return this.removeRoomEntries(["files"], roomId, seq => seq <= throughSeq, current);
   }
 

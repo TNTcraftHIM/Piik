@@ -132,23 +132,30 @@ test("confirmed attachment receipts restore only for the current identity and or
   expect(files.status(key)).toEqual({ busy: false, error: "saved_copy_missing" });
   expect(f.clicked).toHaveLength(2);
 
-  const purge = vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
+  const purge = vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
   await files.download(key, file);
   f.report(f.clicked.at(-1)!.href, { status: "saved", receipt });
   await vi.waitFor(() => expect(files.hasSavedCopy(key, file)).toBe(true));
   expect(files.status(key).outcome).toBe("saved");
   await files.clearLocalCache(key.roomId);
+  expect(files.hasSavedCopy(key, file)).toBe(true);
+  expect(files.status(key).outcome).toBe("saved");
+
+  reveal.mockResolvedValueOnce("revealed");
+  await files.revealSavedCopy(key, file, { ownerDocument: f.document } as Element);
+  expect(reveal).toHaveBeenLastCalledWith(receipt);
+  vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
+  files.removeMessages(key.roomId, seq => seq === key.messageSeq);
   expect(files.hasSavedCopy(key, file)).toBe(false);
-  expect(files.status(key).outcome).toBeUndefined();
 
   await files.download(key, file);
   expect(files.status(key)).toMatchObject({ error: null, outcome: "requested" });
   const pending = f.clicked.at(-1)!;
   await files.clearLocalCache(key.roomId);
-  expect(purge).toHaveBeenCalledWith(key.roomId, expect.any(Function));
+  expect(purge).toHaveBeenCalledWith(key.roomId);
   f.report(pending.href, { status: "saved", receipt });
   await Promise.resolve();
-  expect(files.hasSavedCopy(key, file)).toBe(false);
+  expect(files.hasSavedCopy(key, file)).toBe(true);
   files.reset();
 });
 

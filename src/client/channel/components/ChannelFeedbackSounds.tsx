@@ -40,7 +40,7 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
         const name = clip?.name ?? t("interaction.feedbackBuiltIn");
         return <div key={cue} className="c3-feedback-clip">
           <SwitchItem checked={!muted} label={title} onChange={on => channel.setFeedbackSound({
-            muted: { ...channel.feedbackSound.muted, [cue]: !on },
+            muted: { [cue]: !on },
           })} />
           <div className="c3-feedback-clip-name">
             <Tooltip overflow={{ text: name, selector: "span" }}><span>{name}</span></Tooltip></div>

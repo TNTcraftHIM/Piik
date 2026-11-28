@@ -68,7 +68,12 @@ function storedRoomPreferences(): RoomPreferences {
     const stored = window.localStorage.getItem(STORAGE_KEY);
     if (cached && cached.stored === stored) return cached.preferences;
     cached = undefined;
-    const result = roomPreferencesSchema.safeParse(stored ? JSON.parse(stored) : {});
+    const raw = stored ? JSON.parse(stored) : {};
+    let result = roomPreferencesSchema.safeParse(raw);
+    if (!result.success && raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const issue of result.error.issues) delete raw[String(issue.path[0])];
+      result = roomPreferencesSchema.safeParse(raw);
+    }
     if (result.success) {
       if (stored && typeof structuredClone === "function") {
         cached = { stored, preferences: result.data };
@@ -90,8 +95,19 @@ export function readRoomPreferences(key?: keyof RoomPreferences) {
   return value;
 }
 
-export function saveRoomPreferences(patch: Partial<RoomPreferences>): boolean {
-  const result = roomPreferencesSchema.safeParse({ ...storedRoomPreferences(), ...patch });
+export function subscribeRoomPreferences(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (event.storageArea === window.localStorage && (event.key === STORAGE_KEY || event.key === null)) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}
+
+export function saveRoomPreferences(patch: Partial<RoomPreferences> | ((current: RoomPreferences) => Partial<RoomPreferences>)): boolean {
+  const current = typeof patch === "function" ? readRoomPreferences() : storedRoomPreferences();
+  const changes = typeof patch === "function" ? patch(current) : patch;
+  const result = roomPreferencesSchema.safeParse({ ...current, ...changes });
   if (!result.success) return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(result.data));

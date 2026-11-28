@@ -35,7 +35,7 @@ import { validBackupSequence, type BrowserRoomSnapshot, type BrowserRoomStage } 
 import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, type AppPageMediaSelection, type ChannelStopShortcut, type NativeCaptureSources, type NativeConnectionMetrics, type NativeExternalInputState, type NativeRelayCapacity } from "./app-link";
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
-import { readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
+import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
 import { MAX_RELAY_CAPACITY } from "../../shared/relay-capacity";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
@@ -429,12 +429,16 @@ export class ChannelSession {
   };
 
   setFeedbackSound = (patch: Partial<RoomPreferences["feedbackSound"]>): void => {
-    const feedbackSound = { ...this.view.feedbackSound, ...patch };
-    if (!Number.isFinite(feedbackSound.volume)) return;
-    feedbackSound.volume = Math.min(1, Math.max(0, feedbackSound.volume));
-    saveRoomPreferences({ feedbackSound });
-    this.applyFeedbackSound(feedbackSound);
+    if (patch.volume !== undefined && !Number.isFinite(patch.volume)) return;
+    const update = (current: RoomPreferences["feedbackSound"]) => ({
+      ...current, ...patch,
+      ...(patch.muted && { muted: { ...current.muted, ...patch.muted } }),
+      volume: Math.min(1, Math.max(0, patch.volume ?? current.volume)),
+    });
+    const saved = saveRoomPreferences(current => ({ feedbackSound: update(current.feedbackSound) }));
+    this.applyFeedbackSound(saved ? readRoomPreferences("feedbackSound") : update(this.view.feedbackSound));
   };
+  private releasePreferenceListener?: () => void;
   private applyFeedbackSound(feedbackSound: RoomPreferences["feedbackSound"]): void {
     this.patch({ feedbackSound });
     this.feedbackAudio.configure(feedbackSound);
@@ -447,11 +451,13 @@ export class ChannelSession {
     try {
       const clip = file ? await validateCustomFeedbackClip(file) : undefined;
       if (this.feedbackImports.get(cue) !== operation) throw new DOMException("Cancelled", "AbortError");
-      const clips = { ...this.view.feedbackSound.clips };
-      if (clip) clips[cue] = clip; else delete clips[cue];
-      const feedbackSound = { ...this.view.feedbackSound, clips };
-      if (!saveRoomPreferences({ feedbackSound })) throw new Error("feedback_clip_storage_failed");
-      this.applyFeedbackSound(feedbackSound);
+      const saved = saveRoomPreferences(({ feedbackSound }) => {
+        const clips = { ...feedbackSound.clips };
+        if (clip) clips[cue] = clip; else delete clips[cue];
+        return { feedbackSound: { ...feedbackSound, clips } };
+      });
+      if (!saved) throw new Error("feedback_clip_storage_failed");
+      this.applyFeedbackSound(readRoomPreferences("feedbackSound"));
     } finally { if (this.feedbackImports.get(cue) === operation) this.feedbackImports.delete(cue); }
   };
 
@@ -482,6 +488,8 @@ export class ChannelSession {
   private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined, newIdentity = false): void {
     if (this.closed) {
       this.closed = false;
+      this.releasePreferenceListener = subscribeRoomPreferences(() => this.applyFeedbackSound(readRoomPreferences("feedbackSound")));
+      if (typeof window !== "undefined") this.patch({ feedbackSound: readRoomPreferences("feedbackSound") });
       this.feedbackAudio.configure(this.view.feedbackSound);
     }
     this.releaseDebug ??= registerDebugCollector("channel", () => {
@@ -2412,7 +2420,7 @@ export class ChannelSession {
           await this.request({ type: "publish", publication: { id, roomId, kind: "screen", videoSettings: screenVideoSettings(profile) } });
         }),
         retire: id => this.retireScreenPublication(id),
-        remember: this.setQuality,
+        remember: profile => this.setQuality({ ...profile, maxAudioBitrate: this.view.quality.maxAudioBitrate }),
       });
       this.stages.set(roomId, stage);
     }
@@ -3585,6 +3593,7 @@ export class ChannelSession {
     const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? share.profile.maxAudioBitrate ?? 128_000 };
     if (!supportsCaptureProfile(profile) || !Number.isFinite(volume.level) || volume.level < 0 || volume.level > 2) return Promise.reject(new Error("invalid_audio_settings"));
     let appliedVolume = share.volume, appliedProfile = share.profile;
+    if (settings.bitrate !== undefined) share.requestedAudioBitrate = settings.bitrate;
     share.profile = profile; share.volume = volume;
     if (stopping) local!.audio!.setVolume(0);
     this.patch({});
@@ -3594,6 +3603,7 @@ export class ChannelSession {
       try {
         do {
           const volume = share.volume, profile = share.profile;
+          const requestedBitrate = share.requestedAudioBitrate;
           const local = this.local.get(publicationId);
           try {
             if (local) {
@@ -3619,6 +3629,10 @@ export class ChannelSession {
           }
           if (!current()) throw new DOMException("Capture cancelled", "AbortError");
           appliedVolume = volume; appliedProfile = profile;
+          if (requestedBitrate !== undefined) {
+            if (share.requestedAudioBitrate === requestedBitrate) share.requestedAudioBitrate = undefined;
+            this.setQuality({ ...this.view.quality, maxAudioBitrate: requestedBitrate });
+          }
           if (volume === share.volume) return;
         } while (current());
         throw new DOMException("Capture cancelled", "AbortError");
@@ -3630,7 +3644,7 @@ export class ChannelSession {
         }
         throw error;
       }
-    }).finally(() => { share.audioChange = undefined; this.patch({}); });
+    }).finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
     return share.audioChange;
   };
   startNativeScreen = (roomId: string, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection, reportError: ReportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
@@ -3909,6 +3923,8 @@ export class ChannelSession {
     this.releaseDebug?.(); this.releaseDebug = undefined;
     this.feedbackImports.clear();
     this.closed = true;
+    this.releasePreferenceListener?.();
+    this.releasePreferenceListener = undefined;
     this.feedbackAudio.close();
     this.endRecovery();
     if (this.retry !== null) clearTimeout(this.retry);
