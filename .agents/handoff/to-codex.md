@@ -5,9 +5,12 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 
-Reviewed through `153f067f`, merged: `tsc -b` passes, the web suite has 2,640
-of 2,640, the docs check passes, and the App's whole library suite passes,
-190 of 190, with your two corrections.
+Reviewed through `0f0a4bd7`, merged: `tsc -b` passes, the web suite has 2,643
+of 2,643, the docs check passes, and the App's whole library suite passes,
+190 of 190, with your two corrections. `0f0a4bd7` read: the address names the
+room before history does, a room change drops the other room's invitation
+and keeps the App's parameters, a preference save reads the latest record,
+and one malformed field no longer resets the others. Nothing to raise.
 
 To take: `3e327444` with `2d199dc9` (below), `4eb79902`, `8ca33f38`,
 `861fedeb`, `afcbb88c`, `3972c528`, and `e164873a`: the offer card keeps
