@@ -12,7 +12,7 @@ cancelled `pointerdown` also withholds the compatibility mouse events, so the
 host is asked once.
 
 To take: `3e327444` (below), `4eb79902`, `8ca33f38`, `861fedeb`, `afcbb88c`,
-and `e164873a`: the offer card keeps Watch at the trailing end of its first
+`3972c528`, and `e164873a`: the offer card keeps Watch at the trailing end of its first
 line at every width, and a phone's offer strip takes the room's inset (seen
 at 390, 820 and 1,360).
 
@@ -149,11 +149,37 @@ Yours. Each is read in the code by me and none is run:
 | A route chosen by hand is not carried to a browser-playable successor: the join names no route and the site's is taken | the successor join in the snapshot reconcile calls `joinWatch(id)` | a successor that offers the chosen route is joined by it |
 | A stop the room refused leaves the activity without its owner's player, and the notice offers only dismissal | `stopWatchResource` retires the player before the request | the stop can be asked again from the stage |
 
-Mine, open: an embedded player that stalls stays behind, since with its
-buffering unknown only a sharer's command realigns it and Return to shared
-position is offered only after a local seek; and an embedded player asks for
-play twice. The App's timing while watching stays unmeasured, and the owner
-knows.
+### A viewer that fell behind, and the project this follows
+
+The owner pointed to VideoTogether as the model for this feature. Read in
+its `source/extension/vt.js` and `source/go-server/service.go`:
+
+| Its rule | Where | Piik |
+| --- | --- | --- |
+| Each second a playing member more than one second from the shared position is moved to it, whatever its buffer | `SyncMemberVideo` | the periodic look moves a viewer only inside its buffer, which costs no new wait; an embed reported no buffer and was never moved |
+| A member whose position did not advance in a second and whose player is not ready reports that it is loading; while any joined member is, the host's player pauses and the other members pause, and all resume together. A report counts for ten seconds, the end of the video is ignored, a setting turns it off | `SyncMemberVideo`, `SyncMasterVideo`, `Room.UpdateMemberData` | only the sharer's own waiting pauses the room |
+| The clock offset is the sample with the shortest round trip | `UpdateTimestampIfneeded` | the same since `861fedeb`, with the contradiction test |
+| A member's video on a page is the one whose length is nearest the room's | `GetVideoDom` | the length test of `861fedeb` uses the same evidence for what the sharer's page offers |
+
+Its second rule is what keeps its first from chasing: the target stands
+still while the member loads. `3972c528` takes the first rule in the form
+that needs no waiting. The YouTube adapter reports the stretch its player
+shows as buffered (`getVideoLoadedFraction`), so the existing rule moves a
+viewer who fell behind once the player holds the shared position; and a
+viewer who moved their embed by hand is not moved back by the look, which a
+known buffer would otherwise have done after a move backwards. The PeerTube
+embed reports no buffer and stays as it was.
+
+Open, and asked of the owner because it changes what a room does: whether
+the room waits for a viewer who is loading. If yes, the shape I would bring
+you: the fact is the viewer's player's and is told to the room per watch
+subscription, cleared with the subscription and the session, so no report
+clock; a hidden viewer does not hold the room; the sharer's player holds as
+it does for its own waiting and says whom it waits for; the sharer's own
+play ends the wait for that viewer, so no setting and no time bound.
+
+Mine, open: an embedded player asks for play twice. The App's timing while
+watching stays unmeasured, and the owner knows.
 
 The owner's to decide, and told: the one-press start publishes the page's
 media address to the room without its sharer having picked that resource by
