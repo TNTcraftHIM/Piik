@@ -284,6 +284,20 @@ jobs:
             -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
+      - name: Verify the native window menus on the isolated desktop
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          _LINK_: '/DEBUG:NONE'
+          PIIK_ISOLATED_WINDOWS_DESKTOP: '1'
+        run: |
+          if (-not [Environment]::UserInteractive) { throw 'The menu check requires an isolated interactive desktop' }
+          $testName = 'app_windows::reveal::menu_tests::native_system_menu_targets_main_and_permission'
+          cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib $testName `
+            -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
       - name: Compile the Windows input tests
         if: runner.os == 'Windows'
         env:

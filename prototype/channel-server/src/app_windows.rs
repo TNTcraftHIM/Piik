@@ -143,10 +143,12 @@ enum ContentMessage {
     Drag,
     /// The second press of a double click there.
     Maximize,
+    SystemMenu,
 }
 
 #[derive(Clone)]
 enum WindowAction {
+    SystemMenu,
     Minimize,
     Maximize,
     Close,
@@ -988,6 +990,9 @@ pub fn run(mut config: Config, port: Option<u16>) -> Result<()> {
             }
             Event::UserEvent(ServiceEvent::Content(ContentMessage::Drag)) => {
                 if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Drag); }
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::SystemMenu)) => {
+                if let Some(main) = &window { caption::apply(&main.window, &WindowAction::SystemMenu); }
             }
             Event::UserEvent(ServiceEvent::Content(ContentMessage::Maximize)) => {
                 if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Maximize); }

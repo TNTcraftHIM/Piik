@@ -38,6 +38,11 @@ if (window.piikCaptionStandalone) {
     event.preventDefault();
     window.ipc.postMessage(event.detail === 2 ? 'maximize' : 'drag');
   });
+  addEventListener('contextmenu', event => {
+    if (event.button !== 2 || event.target.closest('.controls')) return;
+    event.preventDefault();
+    window.ipc.postMessage('systemmenu');
+  });
 }
 const actions = ['minimize', 'maximize', 'close'];
 if (!window.piikCaptionStandalone) actions.unshift('bookmarks');

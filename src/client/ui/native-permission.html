@@ -89,10 +89,16 @@ document.addEventListener('keydown', event => {
 window.updateAppearance(request.theme, request.language);
 deny.focus({ preventScroll: true });
 // The host moves the window; a CSS drag region would load its window thread.
-document.querySelector('.c3-settings-dialog-heading').addEventListener('mousedown', event => {
+const heading = document.querySelector('.c3-settings-dialog-heading');
+heading.addEventListener('mousedown', event => {
   if (event.button !== 0 || event.detail !== 1 || event.target.closest('button')) return;
   event.preventDefault();
   window.ipc.postMessage('drag');
+});
+heading.addEventListener('contextmenu', event => {
+  if (event.button !== 2 || event.target.closest('button')) return;
+  event.preventDefault();
+  window.ipc.postMessage('systemmenu');
 });
 window.ipc.postMessage('ready');
 </script>

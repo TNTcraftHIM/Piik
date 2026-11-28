@@ -19,9 +19,11 @@ export const nativeBookmarkWindow = window.piikNativeWindow === "system"
 // and describes appearance and the slot for the separately trusted caption controls.
 
 /** What a press on a window's bar means: the first one moves the window, the second maximizes. */
-export function barGesture(event: MouseEvent, bar: string, controls: string): "drag" | "maximize" | null {
+export function barGesture(event: MouseEvent, bar: string, controls: string): "drag" | "maximize" | "systemmenu" | null {
   const target = event.target instanceof Element ? event.target : null;
-  if (event.button !== 0 || event.detail > 2 || !target?.closest(bar) || target.closest(controls)) return null;
+  if (!target?.closest(bar) || target.closest(controls)) return null;
+  if (event.type === "contextmenu") return event.button === 2 ? "systemmenu" : null;
+  if (event.button !== 0 || event.detail > 2) return null;
   return event.detail === 2 ? "maximize" : "drag";
 }
 if (window.piikNativeWindow) {
@@ -95,13 +97,15 @@ if (window.piikNativeWindow && window.ipc) {
     // thread after each layout change and answers each pointer move over it there, which stalls
     // every window of the App; so the bar is ordinary content that asks on a press.
     const barControls = "button,a,input,select,textarea,[role=button],[popover],dialog,.lr-comic-tip-wrap.is-disabled-trigger";
-    addEventListener("mousedown", event => {
+    const handleBar = (event: MouseEvent) => {
       const gesture = document.fullscreenElement ? null : barGesture(event, headers, barControls);
       if (!gesture) return;
       // The system's move loop takes the release, so the page must not start a gesture of its own.
       event.preventDefault();
       ipc.postMessage(JSON.stringify({ kind: gesture }));
-    });
+    };
+    addEventListener("mousedown", handleBar);
+    addEventListener("contextmenu", handleBar);
     addEventListener("resize", schedule);
     addEventListener("scroll", schedule, { capture: true, passive: true });
     document.addEventListener("fullscreenchange", schedule);

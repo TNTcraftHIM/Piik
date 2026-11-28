@@ -4,6 +4,10 @@ use std::{os::windows::ffi::OsStrExt, path::Path};
 
 use uuid::Uuid;
 
+#[cfg(test)]
+#[path = "menu_tests.rs"]
+mod menu_tests;
+
 pub(super) const SCRIPT: &str = r#"(() => {
   if (window !== top) return;
   Object.defineProperty(window, 'piikRevealDownload', { value(receipt) {
