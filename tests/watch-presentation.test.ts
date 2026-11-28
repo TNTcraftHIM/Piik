@@ -336,6 +336,22 @@ describe("Webpage watch presentation", () => {
     expect(channelErrorPresentation("https://media.test/private?grant=secret", key => locales.en.copy[key]).message).not.toContain("secret");
   });
 
+  it("distinguishes a missing peer route from waiting for a picture", () => {
+    setCopy({ lang: "en" });
+    const element = { ownerDocument: { fullscreenEnabled: false, pictureInPictureEnabled: false, visibilityState: "visible" } };
+    const player = { video: element, presentation: { kind: "video", element }, media: {}, subscribeMedia: () => () => {},
+      blocked: false, error: null, mediaState: null, waitingForPicture: true } as unknown as WatchPlayer;
+    const render = (connecting: boolean) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player, owned: false, paused: false, label: "Video", presentation: "full", disabled: false, website: true, originalPageAvailable: false,
+      theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
+      receiving: { peerAvailable: true, peerSupported: true, mode: "peer", browserSource: false, connecting, onPeer: vi.fn(), onDirect: vi.fn() },
+    }));
+    expect(render(true)).toContain("Waiting for a video connection.");
+    // With a connection in place the wait is the ordinary one for a picture.
+    expect(render(false)).not.toContain("Waiting for a video connection.");
+    expect(render(false)).toContain(t("en", "watch.waiting"));
+  });
+
   it("offers peer reception only for an enabled source and a supported browser", () => {
     setCopy({ lang: "en" });
     const receiving = { peerAvailable: true, peerSupported: true, mode: "direct" as const, browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() };

@@ -495,6 +495,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       receiving: !owned ? { peerAvailable: !!activity.byteSource, peerSupported: canReceivePeerWatch(activity.byteSource?.format, hlsSupported),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
         fellBack: player?.mode === "peer" && player.fallbackFrom === "direct",
+        connecting: player?.mode === "peer" && state?.watchBytes.some(plan => plan.roomId === activity.roomId
+          && plan.activityId === activity.id && plan.receiving && plan.upstream === null),
         browserSource, pending: busy("watch-video", activity.id), disabled: !connected,
         onPeer: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "peer", report)); },
         onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "direct", report)); } } : undefined,
@@ -541,9 +543,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   <div className="c3-heading-actions"><div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
     {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
     {state && !overview && !roomToolOpen && <>
+      {!chatInBar && chatToggle}
       <Btn id="c3-people-trigger" icon="users" title={{ text: t("channel.people.users") }} size="compact" quiet textTooltip
         pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />
-      {!chatInBar && chatToggle}
     </>}
   </div></div>
   <div className="lr-top c3-global-tools">{standingTools}<HeaderControls appControl={appControl} personalControls={personalControls}

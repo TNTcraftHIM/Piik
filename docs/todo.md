@@ -72,6 +72,10 @@ the feedback period; they do not delay that delivery.
   action. Keep member-site field acceptance separate.
   Revisit quick source and video switching in Piik after the current NAT work;
   moving playback to the original webpage is not a substitute for that flow.
+  Prevent automatic selection of an advertisement from the selected player's
+  frame. Resource request order does not associate a blob player with its video;
+  establish that association or validate a selection policy on actual sources
+  before adopting a duration cutoff.
 - [ ] **Webpage viewer readiness.** Reproduce reports of a loading viewer shown
   as already watching, including Native original-page playback. Keep membership
   distinct from proved playable media in the viewer surface and participant list.

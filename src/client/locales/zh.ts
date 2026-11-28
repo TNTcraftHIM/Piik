@@ -44,6 +44,7 @@ export const zh = {
   "watch.forward.secure": "当前浏览器无法在此页面接收这种视频。请在 App 中观看，或通过受信任的 HTTPS 地址打开站点。",
   "watch.forward.viewing": "接收方式",
   "watch.forward.fallback": "这里从网站播放没成功，已改为从分享者接收。",
+  "watch.forward.connecting": "正在等待视频连接。",
   "watch.decodeFailed": "浏览器无法解码此视频。请尝试其他浏览器。",
   "watch.sourceUnplayable": "无法播放这个来源。请确认原网页能播放，再重试或选择其他来源。",
   "watch.mediaAccessDenied": "视频网站拒绝访问。请在原网页确认观看权限，再重试或选择其他来源。",

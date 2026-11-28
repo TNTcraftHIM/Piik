@@ -339,6 +339,13 @@ after direct failure. With A–C already confirmed, the baseline itself complete
 the route promptly. The captured state places the remaining delay between room
 advice and Channel pair allocation; it does not identify the admission condition.
 
+Matched planner comparisons must retain endpoint ordering as well as graph edges
+and pending attempts. In a serialized HostOutput-to-Channel control of the generic
+candidate, changing only UUID order changed whether A–C was proposed as standby
+or admitted by spare completion. Both orders allocated it in the same turn.
+An instrumented Browser replay also completed promptly. These controls do not
+reproduce the slow sample; its first Channel admission decision was not recorded.
+
 Four loopback Chromium clients compared on-demand recovery at `3c7059b0`
 with a variant that prepared relays while direct signaling was pending. Each
 build ran once per condition (ten runs). Before C subscribed to B's screen,
