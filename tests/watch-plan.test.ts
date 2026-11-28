@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { defaultIndexedTracks, defaultMpdTracks, sameVideo, watchOffers, watchRoutes } from "../src/client/channel/watch-plan";
+import { defaultIndexedTracks, defaultMpdTracks, evidentlyAnotherVideo, watchOffers, watchRoutes } from "../src/client/channel/watch-plan";
 import type { WatchIndexedChoice } from "../src/client/channel/watch-page-media";
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
@@ -73,11 +73,12 @@ test.each([true, false])("the App's source order survives mixed DASH and HLS lis
   expect(offers).toEqual([...(dashFirst ? [dash, ...hls] : [...hls, dash]), { kind: "website" }]);
 });
 
-test("what is taken out of a page is the chosen video when the two are as long, and an unknown length decides nothing", () => {
-  // The film read by the site's player and by a playlist's sum, then the advertisement the page loaded before it.
-  expect(sameVideo(5400.04, 5400.5)).toBe(true);
-  expect(sameVideo(5400.04, 30)).toBe(false);
-  expect(sameVideo(null, 30)).toBe(true);
-  expect(sameVideo(5400.04, null)).toBe(true);
-  expect(sameVideo(undefined, undefined)).toBe(true);
+test("a resource of another length is refused; an equal or an unknown length proves nothing and passes", () => {
+  // The advertisement the page loaded before the film.
+  expect(evidentlyAnotherVideo(5400.04, 30)).toBe(true);
+  // The film read by the site's player and by a playlist's sum, and any other resource as long as it.
+  expect(evidentlyAnotherVideo(5400.04, 5400.5)).toBe(false);
+  expect(evidentlyAnotherVideo(null, 30)).toBe(false);
+  expect(evidentlyAnotherVideo(5400.04, null)).toBe(false);
+  expect(evidentlyAnotherVideo(undefined, undefined)).toBe(false);
 });

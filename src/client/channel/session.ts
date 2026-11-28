@@ -2802,7 +2802,7 @@ export class ChannelSession {
   }, reportError);
   /**
    * Commits one thing the selected webpage can offer. A rejection before the room is asked leaves the selection for another offer.
-   * `chosen` says the software picked this offer for a video its person chose, so it must be that video.
+   * `chosen` says the software picked this offer for a video its person chose, so one that is evidently another video is refused.
    */
   private async commitWatchOffer(roomId: string, offer: WatchOffer, chosen = false): Promise<void> {
     const selection = this.stages.get(roomId)?.sourceSelection, page = selection?.page, sources = selection?.watchSources;

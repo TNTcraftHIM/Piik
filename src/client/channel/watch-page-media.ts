@@ -4,7 +4,7 @@ import { inspectIndexedTrack, type IndexedTrackInspection } from "./watch-indexe
 import { limitWatchReads } from "./watch-resource";
 import { HTMLVideoMedia } from "./watch-media";
 import { watchSourceSchema, type WatchByteSource, type WatchFormat, type WatchTimeline } from "./protocol";
-import { sameVideo } from "./watch-plan";
+import { evidentlyAnotherVideo } from "./watch-plan";
 
 export interface WatchIndexedChoice { candidate: NativePageIndexedCandidate; inspection?: IndexedTrackInspection; error?: string }
 export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: NativePageMpdCatalog; error?: string }
@@ -103,7 +103,7 @@ async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal:
   const main = await media.read();
   const state = main.live ? undefined : await page.read(candidateId);
   signal.throwIfAborted();
-  if (chosen && !sameVideo(state?.duration, main.duration)) throw new Error("watch_source_changed");
+  if (chosen && evidentlyAnotherVideo(state?.duration, main.duration)) throw new Error("watch_source_changed");
   await media.patch({ ...(state && { position: state.position, rate: state.rate }), paused: true });
   signal.throwIfAborted();
   // The main player starts after room confirmation; avoid overlapping original-page sound.

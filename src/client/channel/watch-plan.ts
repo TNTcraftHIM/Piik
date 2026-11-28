@@ -46,16 +46,20 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
   return offers;
 }
 
-/** Two readings of one video's length differ by a frame's or a segment's rounding. */
-const SAME_VIDEO_SECONDS = 1;
+/**
+ * A heuristic bound, not a measured one. Lengths of one video read through a container, a playlist
+ * and a site's player differ by rounding; an advertisement differs from a film by far more.
+ */
+const OTHER_VIDEO_SECONDS = 1;
 
 /**
- * What is taken out of a page for its person must be the video they chose. An advertisement the
- * page loaded first is a resource of the same frame, as playable as the film, and of another
- * length. Where a length is unknown there is nothing to compare.
+ * Refuses a resource that is evidently not the chosen video: both lengths are known and they
+ * differ. It establishes no identity. Two resources of one length both pass, and an unknown
+ * length checks nothing. What ties a resource to a video stays the page's own player address
+ * where Native can read it, and a choice made by hand.
  */
-export function sameVideo(chosen: number | null | undefined, taken: number | null | undefined): boolean {
-  return chosen == null || taken == null || Math.abs(chosen - taken) <= SAME_VIDEO_SECONDS;
+export function evidentlyAnotherVideo(chosen: number | null | undefined, taken: number | null | undefined): boolean {
+  return chosen != null && taken != null && Math.abs(chosen - taken) > OTHER_VIDEO_SECONDS;
 }
 
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);

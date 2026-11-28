@@ -129,7 +129,7 @@ test('failed source checks retry on request while automatic discovery keeps thei
   } finally { observer.unsubscribe(); page.close(); }
 });
 
-test('an offer the software picked must be as long as the chosen video, and a choice made by hand is left alone', async () => {
+test('an offer the software picked is refused when its length is evidently another video, and a choice made by hand is left alone', async () => {
   const video = new Video(), selection = new AbortController();
   vi.stubGlobal('document', { createElement: () => video });
   const page = new AppPage(crypto.randomUUID(), 'https://source.test/video', vi.fn(), vi.fn(), vi.fn());
