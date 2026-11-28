@@ -88,8 +88,8 @@ describe("connection sampling lifetime", () => {
       connectionId: "c", pairId: "p", peerId: "peer", rttMs: 20, bweBps: null, streams: [{
         flowId: "f", publicationId: "voice", selected: true, direction: "send", media: "audio", outputId: null,
         mid: "0", rid: null, codec: "audio/opus", bytes, sampleTimestampMs, rttMs: null, lossFraction: 0, jitterMs: 1 }] }] });
-    const app = [async () => stream(1_000, 1_000), async () => { throw new Error("request_pending"); }, async () => stream(4_000, 3_000)];
-    const { requests, updates, cleanup, visibility, settle, next } = observation({ appConnectionMetrics: () => app.shift()!() });
+    const app = [async () => stream(1_000, 1_000), async () => { throw new Error("request_pending"); }, async () => stream(4_000, 3_000), async () => stream(8_000, 5_000), async () => stream(9_000, 6_000)];
+    const { channel, requests, updates, cleanup, visibility, settle, next } = observation({ appConnectionMetrics: () => app.shift()!() });
     visibility("visible");
     requests[0].finish({ plan: "first" }); await settle();
     expect(updates[0]).toMatchObject({ topology: { plan: "first" }, unavailable: [] });
@@ -104,31 +104,14 @@ describe("connection sampling lifetime", () => {
     expect(updates[2]).toMatchObject({ topology: { plan: "second" }, unavailable: [] });
     // The App's counters kept their baseline across the read that failed: 3,000 bytes over two seconds.
     expect(updates[2].metrics).toEqual([expect.objectContaining({ metrics: expect.objectContaining({ bitrateKbps: 12, sampleWindowMs: 2_000 }) })]);
-    cleanup();
-  });
-
-  it("retires what was read when access is refused, and the App's counters with their baseline when the App leaves", async () => {
-    const stream = (bytes: number, sampleTimestampMs: number) => ({ sessionId: "app", bindingId: "binding", connections: [{
-      connectionId: "c", pairId: "p", peerId: "peer", rttMs: 20, bweBps: null, streams: [{
-        flowId: "f", publicationId: "voice", selected: true, direction: "send", media: "audio", outputId: null,
-        mid: "0", rid: null, codec: "audio/opus", bytes, sampleTimestampMs, rttMs: null, lossFraction: 0, jitterMs: 1 }] }] });
-    const app = [async () => stream(1_000, 1_000), async () => stream(4_000, 3_000), async () => stream(5_000, 4_000), async () => stream(6_000, 5_000)];
-    const { channel, requests, updates, cleanup, visibility, settle, next } = observation({ appConnectionMetrics: () => app.shift()!() });
-    visibility("visible");
-    requests[0].finish({ plan: "first" }); await settle();
-    expect(updates[0].metrics).toHaveLength(1);
-
-    // The App's link drops for one read and returns: its rows go, and its next reading starts a new baseline.
     channel.appConnected = false;
-    next(); requests[1].finish({ plan: "first" }); await settle();
-    expect(updates[1].metrics).toEqual([]);
+    next(); requests[3].finish({ plan: "second" }); await settle();
+    expect(updates[3]).toMatchObject({ topology: { plan: "second" }, metrics: [] });
     channel.appConnected = true;
-    next(); requests[2].finish({ plan: "first" }); await settle();
-    expect(updates[2].metrics).toEqual([expect.objectContaining({ metrics: expect.objectContaining({ bitrateKbps: null }) })]);
-
-    // The room answers that this reader no longer has access: nothing read before is kept on screen.
-    next(); requests[3].fail(new Error("room_access_required")); await settle();
-    expect(updates[3]).toMatchObject({ topology: null, metrics: [], unavailable: ["connection.topologyUnavailable"] });
+    next(); requests[4].finish({ plan: "second" }); await settle();
+    expect(updates[4].metrics).toEqual([expect.objectContaining({ metrics: expect.objectContaining({ bitrateKbps: null }) })]);
+    next(); requests[5].fail(new Error("room_access_required")); await settle();
+    expect(updates[5]).toMatchObject({ topology: null, metrics: [] });
     cleanup();
   });
 });

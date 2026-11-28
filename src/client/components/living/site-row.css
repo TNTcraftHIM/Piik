@@ -1,5 +1,6 @@
 .lr-site-row { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
-.lr-site-row-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; padding: 8px 4px; border: 0; border-radius: var(--c3-inset-radius); background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
+.lr-site-row-entry { flex: 1; min-width: 0; }
+.lr-site-row-open { display: flex; width: 100%; align-items: center; gap: 8px; min-width: 0; padding: 8px 4px; border: 0; border-radius: var(--c3-inset-radius); background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
 .lr-site-row-open:hover:not(:disabled) { background: var(--control-hover); }
 .lr-site-row-open:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .lr-site-row-open:disabled { cursor: default; opacity: .6; }

@@ -121,8 +121,8 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const audioTracks = player.media.audioTracks?.() ?? [];
   const audioOptions = audioTracks.map(track => ({ ...track, label: [mediaLanguageLabel(track.language, lang) || track.name,
     track.channels ? t("watch.forward.channels", { count: track.channels }) : undefined].filter(Boolean).join(" · ") }));
-  const localSeek = player.blockedReason === "local-seek";
-  const resumeLabel = localSeek ? "watch.resync" : "watch.resume";
+  const resync = player.blockedReason === "local-seek" || !player.blocked && player.resyncAvailable;
+  const resumeLabel = resync ? "watch.resync" : "watch.resume";
   const outputFailed = useSyncExternalStore(playbackOutput.subscribe, () => playbackOutput.failedFor(player.video), () => false);
   const showOutputRecovery = outputFailed && !player.error && !player.blocked;
   const waiting = player.waitingForPicture && !player.error && !player.blocked;
@@ -248,11 +248,11 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
       </div> : <span className="c3-frame-wait" role="status"><BrandMark size={thumbnail ? 24 : 32} motion="loop" />{t("watch.waiting")}</span>}
     </div>}
     {pageId && <div ref={native.slot} className="c3-watch-native-slot" />}
-    {surface.kind === "external" && thumbnail && !player.error && !player.blocked && <div className="c3-watch-page-thumbnail">
+    {surface.kind === "external" && thumbnail && !player.error && !player.blocked && !resync && <div className="c3-watch-page-thumbnail">
       {waiting ? <><BrandMark size={24} motion="loop" /><span role="status">{t("watch.waiting")}</span></>
         : <><Glyph name="globe" size={24} /><span>{t("watch.originalPage")}</span></>}
     </div>}
-    {surface.kind === "external" && !thumbnail && !player.error && !player.blocked && !native.mounted &&
+    {surface.kind === "external" && !thumbnail && !player.error && !player.blocked && !resync && !native.mounted &&
       <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
         {waiting && <BrandMark size={32} motion="loop" />}
         <span role={waiting ? "status" : undefined}>{t(waiting ? "watch.waiting" : "watch.inWindow")}</span>
@@ -280,7 +280,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
           details={owned && player.media.page && player.error === "watch_media_access_denied" ? ["diagnosis.sourcePageOpen"] : undefined} />}
       </>}
     </div></div>
-      : player.blocked && <div className="c3-mini-message"><Btn icon={localSeek ? "refresh" : "play"} title={resumeLabel} cap={resumeLabel} onClick={onResume} /></div>}
+      : (player.blocked || resync) && <div className="c3-mini-message"><Btn icon={resync ? "refresh" : "play"} title={resumeLabel} cap={resumeLabel} onClick={onResume} /></div>}
     {(hasControls || actionFeedback) && <div ref={controls} className={`c3-mini-controls c3-watch-controls lr-media-toolbar lr-media-controls lr-media-overlay`} data-tooltip-controls="playback" role="group" aria-label={t("playback.controls")}>
       {actionFeedback}
       {showTimeline && <div className="c3-watch-timeline">

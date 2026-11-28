@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
+import type { WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
 import { channelErrorPresentation } from "../src/client/components/error-presentation";
@@ -20,7 +21,7 @@ const watchButtonClicks = vi.hoisted(() => new Map<string, () => void>());
 vi.mock("../src/client/components/living/primitives", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/components/living/primitives")>();
   return { ...actual, Btn: (props: Parameters<typeof actual.Btn>[0]) => {
-    if ((props.title === "watch.play" || props.title === "watch.pause" || props.title === "watch.forward.direct") && props.onClick) {
+    if ((props.title === "watch.play" || props.title === "watch.pause" || props.title === "watch.resync" || props.title === "watch.forward.direct") && props.onClick) {
       const click = props.onClick;
       watchButtonClicks.set(props.title, click);
     }
@@ -38,6 +39,51 @@ function watchTimeReadout(html: string): string | undefined {
 }
 
 describe("Webpage watch presentation", () => {
+  it.each(["embed", "external"] as const)("offers a viewer the shared position after %s media recovers from buffering", async kind => {
+    vi.useFakeTimers();
+    setCopy({ lang: "en" });
+    let readyState = 3, position = 0;
+    const patch = vi.fn(async (_value: WatchMediaPatch) => {});
+    const player = new WatchPlayer("room", false, {
+      presentation: kind === "embed" ? { kind, element: {} as HTMLElement, setVisible() {}, mounted() {} } : { kind },
+      ready: async () => {}, listen: () => () => {}, close() {}, patch,
+      read: async () => ({ position, readyState, duration: 120, paused: false, ended: false, buffered: null, rate: 1 }),
+    }, () => {});
+    const render = () => renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player, owned: false, paused: false, label: "Video", presentation: "full", disabled: false,
+      website: true, originalPageAvailable: false, theaterMode: false, onToggleTheater() {},
+      onPlayback() {}, onResume: () => player.resume(), onFocusWindow() {},
+    }));
+    try {
+      await player.ready();
+      const now = performance.now();
+      player.calibrate(now, now, now);
+      player.update({ timeline: "media", position: 0, paused: false, rate: 1, anchorTime: now });
+      await vi.advanceTimersByTimeAsync(0);
+      readyState = 1;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(render()).not.toContain('aria-label="Sync playback"');
+      readyState = 3;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(player.blockedReason).toBeNull();
+      expect(render()).toContain('aria-label="Sync playback"');
+      readyState = 0;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(render()).not.toContain('aria-label="Sync playback"');
+      readyState = 3;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(render()).toContain('aria-label="Sync playback"');
+      patch.mockClear();
+      await watchButtonClicks.get("watch.resync")!();
+      expect(patch.mock.calls.filter(([value]) => "position" in value)).toEqual([[{ position: 13 }]]);
+      // Dispatch alone cannot establish that the iframe moved.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(render()).toContain('aria-label="Sync playback"');
+      position = 15;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(render()).not.toContain('aria-label="Sync playback"');
+    } finally { player.close(); vi.useRealTimers(); }
+  });
   it("reserves a native slot only for a full stage with a local page and shell bridge", () => {
     const render = (pageId?: string, nativeStage = true, selected = true) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
       player: { video: null, media: { page: { id: pageId, selectedCandidateId: selected ? "selected" : undefined } }, presentation: { kind: "external" } } as unknown as WatchPlayer,

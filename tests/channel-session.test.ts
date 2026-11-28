@@ -13619,6 +13619,47 @@ test.each(["only grant", "left", "revoked", "App page", "direct failure"] as con
     }
   } finally { session.close(); }
 });
+test.each(["explicit", "automatic", "unsupported"] as const)("browser successor follows the %s peer route decision", async choice => {
+  const { session, socket } = await setup(1000, false);
+  vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
+  const base = session.getSnapshot().state!;
+  const grant = () => ({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const });
+  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+    source: { kind: "website", url: "https://fixture.test/page" }, playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  const first = { ...old, id: "first-page", predecessor: { kind: "watch", id: old.id } };
+  vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
+  const reply = (id: string, mode: "peer" | "direct") => {
+    const join = socket.sent.findLast(c => c.type === "join_watch")!;
+    expect(join).toMatchObject({ id, mode });
+    socket.receive({ type: "reply", roomId: "first", requestId: join.requestId, result: { type: "watch_ready", serverTime: 1000 } });
+  };
+  vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/fixture.mp4"));
+  try {
+    const initial = { ...old, byteSource: grant() };
+    socket.receive({ type: "state", state: { ...base, watchActivities: [initial] } });
+    const joining = session.joinWatch(old.id, choice === "automatic" ? undefined : "peer");
+    await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: old.id, mode: "peer" }));
+    reply(old.id, "peer");
+    await joining;
+    socket.receive({ type: "state", state: { ...base, watchActivities: [initial], watchSubscriptions: [{ id: old.id, mode: "peer" }] } });
+    const successor = { ...first, source: { kind: "media", url: "https://media.test/next.mp4" }, byteSource: choice === "unsupported" ? undefined : grant() };
+    socket.receive({ type: "state", state: { ...base, watchActivities: [successor] } });
+    if (choice === "unsupported") {
+      await vi.waitFor(() => expect(session.getSnapshot().error).toBe("watch_source_unavailable"));
+      expect(socket.sent.filter(c => c.type === "join_watch" && c.id === first.id && c.mode)).toHaveLength(0);
+      expect(session.getSnapshot().state?.watchActivities.some(activity => activity.id === first.id)).toBe(true);
+      const manual = session.joinWatch(first.id, "direct");
+      reply(first.id, "direct");
+      await manual;
+      expect(session.getSnapshot().watchPlayers.get(first.id)?.mode).toBe("direct");
+      return;
+    }
+    const mode = choice === "automatic" ? "direct" : "peer";
+    await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: first.id, mode }));
+    reply(first.id, mode);
+    await vi.waitFor(() => expect(session.getSnapshot().watchPlayers.get(first.id)?.mode).toBe(mode));
+  } finally { session.close(); }
+});
 test("two waiting successors retain a viewer's peer choice when the App can open the page", async () => {
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
@@ -18519,7 +18560,6 @@ test.each(['indexed', 'mpd'] as const)('opaque webpage forwarding does not requi
 
 test('an App viewer follows a locator-free successor through its byte grant and can rejoin a renewed grant', async () => {
   const { session, socket } = await setup(1000, false);
-  const joins = vi.spyOn(session, 'joinWatch');
   vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
   const app = { pagePlayer: true, connected: true, preparePage: vi.fn(), close() {}, stopCaptures() {} } as unknown as appLink.ChannelApp;
   Object.assign(session, { app });
@@ -18547,11 +18587,9 @@ test('an App viewer follows a locator-free successor through its byte grant and 
     socket.receive({ type: 'state', state: subscribed('direct', first) });
     expect(reader).toHaveBeenCalledOnce();
     expect(socket.sent.findLast(command => command.type === 'join_watch')).toMatchObject({ id: next.id, mode: 'peer' });
-    const joining = joins.mock.results.at(-1)!.value;
     confirmWatchJoinOrLeave(socket);
-    await joining;
     socket.receive({ type: 'state', state: subscribed('peer', first) });
-    expect(session.getSnapshot().waitingWatchPages?.has(next.id)).toBe(false);
+    await vi.waitFor(() => expect(session.getSnapshot().waitingWatchPages?.has(next.id)).toBe(false));
     await expect(session.prepareWatchPage('first', 'https://ignored.test/', next.id, false)).rejects.toThrow('watch_page_unavailable');
     expect(connect).not.toHaveBeenCalled(); expect(app.preparePage).not.toHaveBeenCalled();
     await expect(session.joinWatch(next.id, 'direct')).rejects.toThrow('watch_source_unavailable');

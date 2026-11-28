@@ -256,6 +256,7 @@ export class ChannelSession {
   private waitingWatchPages = new Map<string, {
     roomId: string;
     priorMode: WatchMode;
+    explicitMode?: WatchMode;
     predecessor: { kind: "watch" | "screen"; id: string };
     browser: boolean;
   }>();
@@ -736,9 +737,10 @@ export class ChannelSession {
     for (const next of nextWatches) {
       const predecessor = next.predecessor!;
       // The receiving method is this page's choice: carry it from the source it watched, through any successor still pending.
-      const priorMode = [...this.waitingWatchPages].find(([id, waiting]) => id === predecessor.id || waiting.predecessor.id === predecessor.id)?.[1].priorMode
-        ?? previousState?.watchSubscriptions.find(sub => sub.id === predecessor.id)?.mode ?? "direct";
-      this.waitingWatchPages.set(next.id, { roomId: next.roomId, priorMode, predecessor, browser: canWatchInBrowser(next.source) });
+      const prior = [...this.waitingWatchPages].find(([id, waiting]) => id === predecessor.id || waiting.predecessor.id === predecessor.id)?.[1];
+      const explicitMode = prior ? prior.explicitMode : this.watchRouting.has(predecessor.id) ? undefined : this.watchPlayer(predecessor.id)?.mode ?? undefined;
+      const priorMode = prior?.priorMode ?? previousState?.watchSubscriptions.find(sub => sub.id === predecessor.id)?.mode ?? "direct";
+      this.waitingWatchPages.set(next.id, { roomId: next.roomId, priorMode, explicitMode, predecessor, browser: canWatchInBrowser(next.source) });
     }
     if (restoring) {
       // A leave made offline never reached the room, which still names the successor.
@@ -811,7 +813,7 @@ export class ChannelSession {
       }
       if (nextWatches.includes(next) || restoring && !player && (waiting.browser || !joined)) {
         const socket = this.socket;
-        const opening = waiting.browser ? this.joinWatch(id) : this.request({ type: "join_watch", roomId: waiting.roomId, id, mode: "direct" }, undefined, waiting.roomId);
+        const opening = waiting.browser ? this.joinWatch(id, waiting.explicitMode) : this.request({ type: "join_watch", roomId: waiting.roomId, id, mode: "direct" }, undefined, waiting.roomId);
         void opening.catch(error => {
           // The activity is gone: nothing to decline, and this entry keeps the receiving method for the successor the room names next.
           if (error instanceof Error && error.message === "watch_unavailable") return;
@@ -825,8 +827,13 @@ export class ChannelSession {
       if (waiting.browser || !joined || !next.byteSource || player || this.pendingWatchPlayer(id)) continue;
       const before = previousState?.watchActivities.find(activity => activity.id === id);
       if (before?.byteSource && previousState?.watchSubscriptions.some(sub => sub.id === id)) continue;
-      if (waiting.priorMode === "peer" || !(this.view.pagePlayer && originalWatchURL(next.source)) || next.playback.timeline === "program")
-        void this.joinWatch(id, "peer").catch(() => {});
+      if (waiting.priorMode === "peer" || !(this.view.pagePlayer && originalWatchURL(next.source)) || next.playback.timeline === "program") {
+        if (waiting.explicitMode === "peer") void this.joinWatch(id, "peer").catch(() => {});
+        else {
+          this.watchRouting.set(id, new Set(["peer"]));
+          void this.action(`watch-video:${id}`, () => this.joinWatchRoute(id, "peer")).catch(() => {});
+        }
+      }
     }
     for (const id of [...this.watchRouting.keys()]) {
       const player = this.watchPlayer(id);
@@ -3126,13 +3133,19 @@ export class ChannelSession {
     if (!next || !failed()) return;
     taken.add(next);
     const from = player.mode;
-    // The next route replaces the one that failed. When the room refuses it, its person is told why.
     await this.action(key, () => this.joinWatchRoute(id, next)).catch(() => {});
     const successor = this.watchPlayer(id);
     if (successor && successor !== player) { successor.fallbackFrom = from; this.patch({}); }
   }
   joinWatch = (id: string, mode?: WatchMode, reportError: ReportError = true): Promise<void> => this.action(`watch-video:${id}`, async () => {
-    if (mode) { this.watchRouting.delete(id); return this.joinWatchRoute(id, mode); }
+    if (mode) {
+      this.watchRouting.delete(id);
+      if (mode === "peer" && this.waitingWatchPages.get(id)?.browser) {
+        const activity = this.view.state?.watchActivities.find(value => value.id === id);
+        if (!activity || !(await this.watchRoutesOf(activity)).includes(mode)) throw new Error("watch_source_unavailable");
+      }
+      return this.joinWatchRoute(id, mode);
+    }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
     // The site's route asks nothing; only without it does what this browser can receive matter.

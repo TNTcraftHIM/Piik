@@ -15,8 +15,9 @@ the feedback period; they do not delay that delivery.
 ### Active work
 
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
-  and first media after direct failure. Identify proxies and tunnels in regional
-  reachability measurements.
+  and first media after direct failure on independent networks. Trace the remaining
+  cold-relay allocation delay before changing budgets or deadlines. Identify proxies
+  and tunnels in regional reachability measurements.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Verify the opt-in timing report during a real delayed
