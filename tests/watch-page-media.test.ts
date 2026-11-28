@@ -128,17 +128,3 @@ test('failed source checks retry on request while automatic discovery keeps thei
     expect(publish).toHaveBeenCalledTimes(2);
   } finally { observer.unsubscribe(); page.close(); }
 });
-
-test('an offer the software picked is refused when its length is evidently another video, and a choice made by hand is left alone', async () => {
-  const video = new Video(), selection = new AbortController();
-  vi.stubGlobal('document', { createElement: () => video });
-  const page = new AppPage(crypto.randomUUID(), 'https://source.test/video', vi.fn(), vi.fn(), vi.fn());
-  // The page's player holds the film; the address the page loaded first is a thirty-second advertisement.
-  vi.spyOn(page, 'read').mockResolvedValue({ position: 12, rate: 1, paused: false, readyState: 4, duration: 5400, ended: false, buffered: [] });
-  vi.spyOn(page, 'patch').mockResolvedValue();
-  await expect(preparePortableWatchMedia(page, 'https://source.test/advert.mp4', selection.signal, 'file', undefined, true)).rejects.toThrow('watch_source_changed');
-  expect(video.src).toBe('');
-  const media = await preparePortableWatchMedia(page, 'https://source.test/advert.mp4', selection.signal, 'file');
-  expect(video.src).toBe('https://source.test/advert.mp4');
-  media.close();
-});

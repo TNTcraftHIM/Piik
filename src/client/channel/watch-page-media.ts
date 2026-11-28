@@ -2,9 +2,9 @@ import type { AppPage } from "./app-link";
 import type { NativePageMediaChoice, NativePageIndexedCandidate, NativePageMpdCandidate, NativePageMpdCatalog } from "../native/wire";
 import { inspectIndexedTrack, type IndexedTrackInspection } from "./watch-indexed-source";
 import { limitWatchReads } from "./watch-resource";
-import { HTMLVideoMedia } from "./watch-media";
+import { HTMLVideoMedia, type WatchMedia } from "./watch-media";
 import { watchSourceSchema, type WatchByteSource, type WatchFormat, type WatchTimeline } from "./protocol";
-import { evidentlyAnotherVideo } from "./watch-plan";
+import { debugEvent } from "../lib/debug";
 
 export interface WatchIndexedChoice { candidate: NativePageIndexedCandidate; inspection?: IndexedTrackInspection; error?: string }
 export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: NativePageMpdCatalog; error?: string }
@@ -94,16 +94,18 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
   return { ready: refresh(), refresh: reset, unsubscribe };
 }
 
-/**
- * Prepare the main player without transferring the selected page's lifetime. `chosen` is set when
- * the software picked the resource for its person, who chose only the video.
- */
-async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal: AbortSignal, candidateId?: string, chosen = false): Promise<void> {
+/** Prepare the main player without transferring the selected page's lifetime. */
+async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal: AbortSignal, candidateId?: string): Promise<void> {
   await media.ready(signal);
   const main = await media.read();
   const state = main.live ? undefined : await page.read(candidateId);
   signal.throwIfAborted();
-  if (chosen && evidentlyAnotherVideo(state?.duration, main.duration)) throw new Error("watch_source_changed");
+  // Two readings that should be of one video: the length the page's own player reports and the
+  // length of what was taken out of the page for it. Kept only in a debug session its person opted
+  // into. Nothing here acts on them: they are the evidence a check against a wrong resource needs.
+  const forwarded = (media as WatchMedia).retainedByteSource;
+  debugEvent("channel", "watch-offer-lengths", { player: state?.duration ?? null, prepared: main.duration,
+    format: forwarded?.format ?? null, forwarded: !!forwarded });
   await media.patch({ ...(state && { position: state.position, rate: state.rate }), paused: true });
   signal.throwIfAborted();
   // The main player starts after room confirmation; avoid overlapping original-page sound.
@@ -112,21 +114,21 @@ async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal:
 }
 
 export async function preparePortableWatchMedia(page: AppPage, url: string, signal: AbortSignal,
-  format?: WatchFormat, candidateId?: string, chosen = false): Promise<HTMLVideoMedia> {
+  format?: WatchFormat, candidateId?: string): Promise<HTMLVideoMedia> {
   const media = new HTMLVideoMedia(url, format);
   try {
-    await prepareMainPlayback(page, media, signal, candidateId, chosen);
+    await prepareMainPlayback(page, media, signal, candidateId);
     return media;
   } catch (error) { media.close(); throw error; }
 }
 
 export async function preparePageSuppliedWatchMedia(page: AppPage, byteSource: WatchByteSource,
-  signal: AbortSignal, candidateId?: string, chosen = false): Promise<PageSuppliedMedia> {
+  signal: AbortSignal, candidateId?: string): Promise<PageSuppliedMedia> {
   signal.throwIfAborted();
   let media: PageSuppliedMedia | undefined;
   try {
     media = new PageSuppliedMedia(page, byteSource);
-    await prepareMainPlayback(page, media, signal, candidateId, chosen);
+    await prepareMainPlayback(page, media, signal, candidateId);
     return media;
   } catch (error) {
     media?.close();

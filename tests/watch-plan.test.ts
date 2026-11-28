@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { defaultIndexedTracks, defaultMpdTracks, evidentlyAnotherVideo, watchOffers, watchRoutes } from "../src/client/channel/watch-plan";
+import { defaultIndexedTracks, defaultMpdTracks, watchOffers, watchRoutes } from "../src/client/channel/watch-plan";
 import type { WatchIndexedChoice } from "../src/client/channel/watch-page-media";
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
@@ -71,18 +71,4 @@ test.each([true, false])("the App's source order survives mixed DASH and HLS lis
   const hls = [{ kind: "forward", id: id(2) }, { kind: "direct", id: id(2) }];
   const dash = { kind: "mpd", choiceId: id(3) };
   expect(offers).toEqual([...(dashFirst ? [dash, ...hls] : [...hls, dash]), { kind: "website" }]);
-});
-
-test("a resource of another length is refused; an equal or an unknown length proves nothing and passes", () => {
-  // The advertisement the page loaded before the film.
-  expect(evidentlyAnotherVideo(5400.04, 30)).toBe(true);
-  // The film read by the site's player and by a playlist's sum, and any other resource as long as it.
-  expect(evidentlyAnotherVideo(5400.04, 5400.5)).toBe(false);
-  // A player whose length counts five minutes of stitched breaks: far inside the bound.
-  expect(evidentlyAnotherVideo(5700, 5400)).toBe(false);
-  // A short clip and the fifteen-second spot before it.
-  expect(evidentlyAnotherVideo(40, 15)).toBe(true);
-  expect(evidentlyAnotherVideo(null, 30)).toBe(false);
-  expect(evidentlyAnotherVideo(5400.04, null)).toBe(false);
-  expect(evidentlyAnotherVideo(undefined, undefined)).toBe(false);
 });

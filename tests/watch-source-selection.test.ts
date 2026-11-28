@@ -204,8 +204,6 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
     await open();
     await session.startPageWatch("room", candidateId);
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room");
-    // The software picked this offer for a video its person chose, so the player is told to hold it to that video.
-    expect(playback.mock.calls.map(call => call[4])).toEqual([true]);
     expect(respond.mock.calls.map(([command]) => command).filter(command => command.type.startsWith("page_media_prepare")))
       .toHaveLength(1);
   } finally { playback.mockRestore(); session.close(); }
