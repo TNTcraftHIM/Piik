@@ -326,6 +326,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     }, 3500);
     return () => window.clearTimeout(timer);
   }, [browserSourcePending]);
+  const sampleCandidates = (url: string) => new URLSearchParams(location.search).has("empty-candidates") ? []
+    : [{ id: "sample-video", pageURL: url, title: "An evening with friends", url: null, duration: 6127 },
+      ...(new URLSearchParams(location.search).has("many-videos") ? [{ id: "sample-trailer", pageURL: url, title: "Coming next week", url: null, duration: 32 }] : [])];
   const commitPageSelection = (roomId: string, activityId?: string, mediaUrl?: string) => {
     if (!activityId) setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "website", url: pageSample!.url, ...(mediaUrl ? { mediaUrl } : {}) },
       userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 42, paused: true, rate: 1, anchorTime: 0 } });
@@ -343,8 +346,23 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setWatchByteSource: async (_id, choiceId) => setForwarding(choiceId !== null),
     pagePlayer: new URLSearchParams(location.search).has("page-player"),
     watchPage: (_roomId, activityId) => pageSample?.activityId === activityId ? pageSample : undefined,
-    prepareWatchPage: async (_roomId, url, activityId) => setPageSample({ pageId: crypto.randomUUID(), url, activityId,
-      candidates: new URLSearchParams(location.search).has("empty-candidates") ? [] : [{ id: "sample-video", pageURL: url, title: "An evening with friends", url: null, duration: 240 }] }),
+    prepareWatchPage: async (_roomId, url, activityId) => setPageSample({ pageId: crypto.randomUUID(), url, activityId, candidates: sampleCandidates(url) }),
+    watchTogether: async (roomId, url) => {
+      if (new URLSearchParams(location.search).has("page-player") && !/\.(?:mp4|webm|ogv|m3u8|mpd)$/i.test(new URL(url).pathname)) {
+        setPageSample({ pageId: crypto.randomUUID(), url, candidates: sampleCandidates(url) });
+        return "choosing";
+      }
+      setWatchMode("owner"); setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "media", url },
+        userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 } });
+      return "started";
+    },
+    startPageWatch: async (roomId, candidateId) => {
+      if (new URLSearchParams(location.search).has("browser-source-failed")) {
+        setPageSample({ ...pageSample!, watchSources: { candidateId, choices: browserSourceChoices, indexed: [], mpd: [] } });
+        throw new Error("watch_media_unplayable");
+      }
+      setForwarding(true); commitPageSelection(roomId, undefined, browserSourceChoices[0].displayURL);
+    },
     focusWatchPage: async () => sample.received(), focusWatch: async () => { actionFails("watch-focus"); sample.received(); },
     cancelScreenSelection: async () => { setCapturePendingSample(false); setBrowserSourcePending(null); setPageSample(undefined); },
     selectWatchPage: async (roomId, candidateId, activityId, _reportError, mode) => {

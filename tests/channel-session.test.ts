@@ -14011,6 +14011,47 @@ test.each(['activity', 'subscription'] as const)('watch authority %s removal ret
   } finally { session.close(); }
 });
 
+test.each(['none', 'direct'] as const)('a viewer who named %s route moves to the sharer when the site does not play, and a named route stays', async named => {
+  const { session, socket } = await setup(1000, false);
+  const site = new WatchTestVideo(), received = new WatchTestVideo(); site.readyState = 0; received.readyState = 0;
+  vi.stubGlobal('document', { documentElement: {}, createElement: vi.fn().mockReturnValueOnce(site).mockReturnValue(received) });
+  vi.stubGlobal('MediaSource', { isTypeSupported: () => true });
+  const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
+  const activity = { id: 'watch-routes', roomId: 'first', viewerSessionIds: [], sessionId: source.sessionId, userId: 'other',
+    source: { kind: 'media' as const, url: 'https://media.test/owned.mp4' }, byteSource: source,
+    playback: { timeline: 'media' as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  vi.spyOn((session as unknown as { watchBytes: { read: (...args: unknown[]) => Promise<never> } }).watchBytes, 'read')
+    .mockImplementation((...args) => { const signal = args.at(-1) as AbortSignal;
+      return new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })); });
+  const joins = () => socket.sent.filter(command => command.type === 'join_watch');
+  const confirm = () => socket.receive({ type: 'reply', roomId: 'first', requestId: joins().at(-1)!.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
+  try {
+    socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    const joining = named === 'none' ? session.joinWatch(activity.id) : session.joinWatch(activity.id, 'direct');
+    expect(joins().at(-1)!.mode).toBe('direct');
+    confirm(); await joining;
+    Object.assign(site, { error: { code: 2, message: '' } }); site.dispatchEvent(new Event('error'));
+    await vi.waitFor(() => expect(session.getSnapshot().watchPlayers.get(activity.id)?.error).toBe('watch_media_unavailable'), { timeout: 200 }).catch(() => {});
+    if (named === 'direct') {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(joins()).toHaveLength(1);
+      expect(session.getSnapshot().watchPlayers.get(activity.id)?.error).toBe('watch_media_unavailable');
+      return;
+    }
+    await vi.waitFor(() => expect(joins().at(-1)!.mode).toBe('peer'));
+    confirm();
+    await vi.waitFor(() => expect(session.getSnapshot().watchPlayers.get(activity.id)?.fallbackFrom).toBe('direct'));
+    const player = session.getSnapshot().watchPlayers.get(activity.id)!;
+    expect(player.mode).toBe('peer');
+    expect(site.src).toBe('');
+    // The sharer's bytes are the last route: a second failure stays with its message.
+    player.error = 'watch_source_unavailable';
+    socket.receive({ type: 'state', state: { ...session.getSnapshot().state! } });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(joins()).toHaveLength(2);
+  } finally { session.close(); }
+});
+
 test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watch source %s retires only the affected media and preserves room participation', async removal => {
   const { session, socket } = await setup(1000, false);
   const video = new WatchTestVideo(); video.readyState = 0;

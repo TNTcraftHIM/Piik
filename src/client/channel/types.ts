@@ -143,6 +143,10 @@ export type HostMediaTarget = "domain" | "app" | "browser";
 
 export interface ChannelActions {
   startWatch(roomId: string, url: string, reportError?: boolean): Promise<void>;
+  /** Starts from one address; "choosing" means its page or embedded player now asks its sharer which video. */
+  watchTogether(roomId: string, url: string, reportError?: boolean): Promise<"started" | "choosing">;
+  /** Starts the chosen video of the opened webpage by the first offer that works. */
+  startPageWatch(roomId: string, candidateId: string, reportError?: boolean): Promise<void>;
   prepareWatchEmbed(roomId: string, url: string, reportError?: boolean): Promise<void>;
   confirmWatchEmbed(roomId: string, reportError?: boolean): Promise<void>;
   watchEmbed(roomId: string): WatchMedia | undefined;

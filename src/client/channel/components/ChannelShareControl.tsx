@@ -19,6 +19,7 @@ import type { AppPageMediaSelection, NativeCaptureSources } from "../app-link";
 import type { ChannelController } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
 import { screenTitle } from "../presentation";
+import { formatMediaTime } from "../../media/media-time";
 import { useLayerHistory } from "../../ui/layer-history";
 import { channelErrorPresentation } from "../../components/error-presentation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
@@ -496,7 +497,6 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   const validURL = mediaURL !== null && watchSourceSchema.safeParse({ kind: "media", url: mediaURL.href }).success;
   const directFile = validURL && directWatchFormat(mediaURL) !== undefined;
   const appPageAvailable = channel.appConnected && channel.pagePlayer;
-  const openPage = appPageAvailable && !portableEmbed && !directFile;
   const pageSources = !activityId ? page?.watchSources : undefined;
   const sourceCandidate = page?.candidates.find(candidate => candidate.id === pageSources?.candidateId);
   type SourceChoice =
@@ -505,10 +505,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     | { kind: "indexed"; videoId: string; audioId?: string }
     | { kind: "mpd"; selection: Parameters<ChannelController["selectWatchMpdSource"]>[1] };
   const [sourceDraft, setSourceDraft] = useState<{ pageId: string; candidateId: string; choice: SourceChoice }>();
-  const [videoDraft, setVideoDraft] = useState<{ pageId: string; id: string }>();
   const videos = page?.candidates ?? [];
-  const picked = videoDraft?.pageId === page?.pageId ? videoDraft : undefined;
-  const candidate = picked ? videos.find(video => video.id === picked.id) : videos.length === 1 ? videos[0] : undefined;
   const videoName = (video: typeof videos[number], index: number) => video.title || t("watch.videoNumber", { number: String(index + 1) });
   const describeChoice = (choice: SourceChoice) => {
     switch (choice.kind) {
@@ -580,16 +577,13 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   useEffect(() => {
     if (activityId) prepareExistingWatch();
   }, [roomId, activityId]);
-  const singleVideoId = !activityId && !pageSources && videos.length === 1 ? videos[0].id : undefined;
   const prepareVideo = (id: string) => run(() => channel.selectWatchPage(roomId, id, undefined, false, "choose-source"));
-  const automaticPreparation = useRef<{ pageId: string; videoId: string } | null>(null);
-  useEffect(() => {
-    if (!page || !singleVideoId || busy) return;
-    const previous = automaticPreparation.current;
-    if (previous?.pageId === page.pageId && previous.videoId === singleVideoId) return;
-    automaticPreparation.current = { pageId: page.pageId, videoId: singleVideoId };
-    void prepareVideo(singleVideoId);
-  }, [page?.pageId, singleVideoId, busy]);
+  // One press on a found video: the sharer's starts by the first offer that works, a viewer's joins with it.
+  // When no offer starts, the session keeps what the page offered and this dialog shows it for a choice by hand.
+  const chooseVideo = (id: string) => {
+    if (activityId) void run(() => channel.selectWatchPage(roomId, id, activityId, false), committed => { if (committed) onClose(); });
+    else void run(() => channel.startPageWatch(roomId, id, false), onClose);
+  };
   const failure = error ?? pageSources?.error ?? null;
   const help = diagnoseChannelFact({ area: "error", code: failure });
   const close = () => {
@@ -604,7 +598,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       onOriginalPage={appPageAvailable ? () => { void run(async () => {
         await channel.cancelScreenSelection(roomId); await channel.prepareWatchPage(roomId, url.trim(), undefined, false);
       }); } : undefined} /> : page ? <div className="c3-settings-panels c3-external-input">
-      <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{url}</span></p>
+      <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{page.url}</span></p>
       {pageSources ? <>
         <h3 ref={pageSourcesHeading} tabIndex={-1}>{sourceTitle}</h3>
         {source ? <p className="lr-source-option-copy">{source.name !== sourceTitle && <strong>{source.name}</strong>}<small>{source.capability}</small></p>
@@ -653,26 +647,22 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
           </div>
         </details>}
       </> : <>
-        <p ref={pageInstruction} tabIndex={-1}>{t(busy && singleVideoId ? "common.loading" : videos.length ? "watch.chooseVideo" : "watch.waitForVideo")}</p>
+        <p ref={pageInstruction} tabIndex={-1}>{t(busy ? "watch.preparingVideo" : videos.length ? "watch.chooseVideo" : "watch.waitForVideo")}</p>
         {videos.length > 0 && <div className="lr-source-picker-list c3-watch-source-list" data-text-list>
-          {videos.map((video, index) => {
-            const name = videoName(video, index);
-            return <CaptureSourceCard key={video.id} title={name} action={t("watch.selectVideoNamed", { name: video.title || String(index + 1) })}
-              icon="play" selected={candidate?.id === video.id} disabled={busy}
-              onSelect={() => {
-                if (activityId) setVideoDraft({ pageId: page.pageId, id: video.id });
-                else void prepareVideo(video.id);
-              }} />;
-          })}
+          {videos.map((video, index) => <CaptureSourceCard key={video.id} title={videoName(video, index)}
+            description={video.duration ? formatMediaTime(video.duration) : undefined}
+            action={t("watch.selectVideoNamed", { name: video.title || String(index + 1) })}
+            icon="play" disabled={busy} onSelect={() => chooseVideo(video.id)} />)}
         </div>}
-        {activityId && <Btn icon="play" tone="primary" title={confirmLabel} cap={confirmLabel}
-          busy={busy} disabled={busy || !candidate}
-          onClick={() => {
-            if (candidate) void run(() => channel.selectWatchPage(roomId, candidate.id, activityId, false), committed => {
-              if (committed) onClose();
-            });
-          }} />}
-
+        {!activityId && videos.length > 0 && <details className="c3-settings-details">
+          <summary>{t("watch.manual")}</summary>
+          <p>{t("watch.manualHelp")}</p>
+          <div className="lr-source-picker-list c3-watch-source-list" data-text-list>
+            {videos.map((video, index) => <CaptureSourceCard key={video.id} title={videoName(video, index)}
+              action={t("watch.manualNamed", { name: video.title || String(index + 1) })}
+              icon="sliders" disabled={busy} onSelect={() => { void prepareVideo(video.id); }} />)}
+          </div>
+        </details>}
       </>}
       <div className="c3-share-title-actions">
         <Btn icon="window" quiet size="compact" title="watch.openedPage" cap="watch.openedPage" onClick={() => { void windowAction.run(() => channel.focusWatchPage(roomId, activityId)); }} />
@@ -685,10 +675,10 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
         <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={close} />
       </div></div> : <form className="c3-settings-panels c3-external-input" onSubmit={event => {
       event.preventDefault();
-      if (!busy && validURL) void run(() => portableEmbed ? channel.prepareWatchEmbed(roomId, url.trim(), false)
-        : openPage ? channel.prepareWatchPage(roomId, url.trim(), undefined, false) : channel.startWatch(roomId, url.trim(), false), portableEmbed || openPage ? undefined : onClose);
+      // One address and one press: which kind of address it is, and how it reaches people, is the session's to find out.
+      if (!busy && validURL) void run(() => channel.watchTogether(roomId, url.trim(), false), outcome => { if (outcome === "started") onClose(); });
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
-      <p>{t(portableEmbed ? "watch.embedHelp" : openPage ? "watch.pageHelp" : "watch.urlHelp")}</p>
+      <p>{t("watch.urlHelp")}</p>
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
         <input type="url" required maxLength={MAX_WATCH_URL_LENGTH} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
           onChange={event => setURL(event.target.value)} autoComplete="off" />
@@ -696,11 +686,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       {!channel.pagePlayer && !portableEmbed && !directFile && <p>{t(channel.appConnected ? "watch.pageUnsupported" : "watch.connectApp")}</p>}
       <div className="c3-share-title-actions">
         <div className="c3-share-title-actions">
-          <Btn type="submit" icon={openPage ? "globe" : "play"} tone="primary" title={portableEmbed ? "watch.selectVideo" : openPage ? "watch.openPage" : confirmLabel} cap={portableEmbed ? "watch.selectVideo" : openPage ? "watch.openPage" : confirmLabel} busy={busy} disabled={busy || !validURL} />
-          {appPageAvailable && !portableEmbed && <Btn icon={openPage ? "play" : "globe"} quiet
-            title={openPage ? "watch.directStart" : "watch.openPage"} cap={openPage ? "watch.directStart" : "watch.openPage"} disabled={busy || !validURL}
-            onClick={() => { if (openPage) void run(() => channel.startWatch(roomId, url.trim(), false), onClose);
-              else void run(() => channel.prepareWatchPage(roomId, url.trim(), undefined, false)); }} />}
+          <Btn type="submit" icon="play" tone="primary" title={confirmLabel} cap={confirmLabel} busy={busy} disabled={busy || !validURL} />
         </div>
         <div className="c3-share-title-actions">
           {onOtherSources && <Btn icon="cast" quiet title="watch.otherSources" cap="watch.otherSources" disabled={busy} onClick={() => {

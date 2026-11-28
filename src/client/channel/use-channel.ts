@@ -43,7 +43,7 @@ export function useChannel(): ChannelController {
     watchMediaChoices: session.watchMediaChoices, setWatchByteSource: session.setWatchByteSource,
     prepareWatchEmbed: session.prepareWatchEmbed, confirmWatchEmbed: session.confirmWatchEmbed, watchEmbed: session.watchEmbed,
     watchEmbedPreparation: session.watchEmbedPreparation,
-    startWatch: session.startWatch, joinWatch: session.joinWatch, leaveWatch: session.leaveWatch, cancelWatchPage: session.cancelWatchPage,
+    startWatch: session.startWatch, watchTogether: session.watchTogether, startPageWatch: session.startPageWatch, joinWatch: session.joinWatch, leaveWatch: session.leaveWatch, cancelWatchPage: session.cancelWatchPage,
     stopWatch: session.stopWatch, setWatchPlayback: session.setWatchPlayback, resumeWatch: session.resumeWatch,
     setScreenBufferTarget: session.setScreenBufferTarget,
     queryProfiles: session.queryProfiles, loadProfiles: session.loadProfiles,
