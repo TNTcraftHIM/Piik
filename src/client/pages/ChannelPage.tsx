@@ -541,9 +541,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   <div className="c3-heading-actions"><div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
     {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
     {state && !overview && !roomToolOpen && <>
+      {/* The group ends at the people control. The chat control exists only beside a picture and joins before it,
+          so the one that is always there keeps its place when a picture appears. */}
+      {!chatInBar && chatToggle}
       <Btn id="c3-people-trigger" icon="users" title={{ text: t("channel.people.users") }} size="compact" quiet textTooltip
         pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />
-      {!chatInBar && chatToggle}
     </>}
   </div></div>
   <div className="lr-top c3-global-tools">{standingTools}<HeaderControls appControl={appControl} personalControls={personalControls}
