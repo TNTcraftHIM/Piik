@@ -26,19 +26,29 @@ int wmain(int argc, wchar_t** argv) {
         frame.type=kind;
         auto& info=pen ? frame.penInfo.pointerInfo : frame.touchInfo.pointerInfo;
         info.pointerType=kind;
-        info.pointerId=1;
+        info.pointerId=0;
         info.ptPixelLocation=point;
         info.pointerFlags=flags;
         if (!pen) {
             frame.touchInfo.touchMask=TOUCH_MASK_CONTACTAREA;
             frame.touchInfo.rcContact={point.x-2,point.y-2,point.x+2,point.y+2};
         }
+        const char* phase=(flags & POINTER_FLAG_DOWN) ? "DOWN" : (flags & POINTER_FLAG_UP) ? "UP" : "UPDATE";
+        if (flags & POINTER_FLAG_DOWN) {
+            const int left=GetSystemMetrics(SM_XVIRTUALSCREEN), top=GetSystemMetrics(SM_YVIRTUALSCREEN);
+            const RECT area=pen ? RECT{} : frame.touchInfo.rcContact;
+            std::fprintf(stderr,"%s DOWN id=%u flags=%#x xy=(%ld,%ld) contact=(%ld,%ld,%ld,%ld) desktop=(%d,%d,%d,%d)\n",
+                pen ? "pen" : "touch",info.pointerId,flags,point.x,point.y,area.left,area.top,area.right,area.bottom,
+                left,top,left+GetSystemMetrics(SM_CXVIRTUALSCREEN),top+GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        }
+        DWORD error=ERROR_SUCCESS;
         for (int attempt=0; attempt<20; ++attempt) {
             if (pen ? InjectSyntheticPointerInput(device,&frame,1) : InjectTouchInput(1,&frame.touchInfo)) return true;
-            if (GetLastError()!=ERROR_NOT_READY) break;
+            error=GetLastError();
+            if (error!=ERROR_NOT_READY) break;
             Sleep(2);
         }
-        std::fprintf(stderr,"injection error %lu\n",GetLastError());
+        std::fprintf(stderr,"%s injection failed at (%ld,%ld), error=%lu\n",phase,point.x,point.y,error);
         return false;
     };
     const DWORD contact=POINTER_FLAG_INRANGE|POINTER_FLAG_INCONTACT;
@@ -50,9 +60,13 @@ int wmain(int argc, wchar_t** argv) {
         ok=inject(next,contact|POINTER_FLAG_UPDATE);
         if (ok) current=next;
     }
-    bool tracked=false;
+    bool tracked=false, measured=false;
     for (int i=0; ok && i<20; ++i) {
-        if (!GetWindowRect(window,&during)) break;
+        if (!GetWindowRect(window,&during)) {
+            std::fprintf(stderr,"GetWindowRect failed, error=%lu\n",GetLastError());
+            break;
+        }
+        measured=true;
         if (during.left-before.left>=70 && during.left-before.left<=120 &&
             abs(during.top-before.top)<=10 && during.right-during.left==before.right-before.left &&
             during.bottom-during.top==before.bottom-before.top) { tracked=true; break; }
@@ -61,6 +75,7 @@ int wmain(int argc, wchar_t** argv) {
     bool released=!down || inject(current,POINTER_FLAG_UP);
     if (device) DestroySyntheticPointerDevice(device);
     if (!tracked || !released) PostMessageW(window,WM_CANCELMODE,0,0);
-    std::printf("held delta=(%ld,%ld), tracked=%d, released=%d\n",during.left-before.left,during.top-before.top,tracked,released);
+    if (measured) std::printf("held delta=(%ld,%ld), tracked=%d\n",during.left-before.left,during.top-before.top,tracked);
+    if (down) std::printf("UP succeeded=%d\n",released);
     return ok && tracked && released ? 0 : 1;
 }

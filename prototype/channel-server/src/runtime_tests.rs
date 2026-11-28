@@ -281,7 +281,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     assert!(guest
         .drain()
         .iter()
-        .any(|event| event["code"] == "forbidden"));
+        .any(|event| event == &json!({"type":"reply","requestId":"metadata","result":{"type":"error","code":"forbidden"}})));
     assert_eq!(
         serde_json::to_value(hub.authority.export_state()).unwrap(),
         original
@@ -292,7 +292,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     assert!(owner
         .drain()
         .iter()
-        .any(|event| event["code"] == "storage_failed"));
+        .any(|event| event == &json!({"type":"reply","requestId":"metadata","result":{"type":"error","code":"storage_failed"}})));
     assert!(
         guest.drain().is_empty(),
         "failed metadata must not broadcast"
