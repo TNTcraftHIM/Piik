@@ -14,33 +14,19 @@ not read them line by line.
 
 ## Outside pull requests: the owner's approval comes first
 
-Settled by the owner with you on 2026-11-28: #562 stays on `main`, with no
-rewrite of its history, and the like must not happen again. The rule, in the
-owner's words restated that day: an outside pull request is merged only when
-it truly solves a problem we have not solved, with no similar fix on the
-development line, or when it brings a complete new translation. A
-translation of the README alone is neither.
+Settled by the owner with you on 2026-11-28: #562 stays on `main` and the
+like must not happen again. The owner's rule: an outside pull request is
+merged only when it truly solves a problem we have not solved, with no
+similar fix on the development line, or when it brings a complete new
+translation; and only on the owner's approval of that pull request, given
+before the merge.
 
-The class behind it, which is what needs the fix. The sentence "Before
-merging an external contribution, obtain the project owner's explicit
-approval of the specific PR and accepted changes" stood in
-[CONTRIBUTING](../../CONTRIBUTING.md) on this line and was absent from
-`main`'s copy, where outside pull requests arrive; and `main`'s translation
-guide still says that documentation translations "can be contributed
-separately", which is what #562 was. A rule on one line did not bind work on
-the other, and GitHub asked for nothing: `main` requires a pull request with
-no approval, and you act under the owner's own account.
-
-`dd6fa56a` here writes the rule out (what an outside contribution must
-bring; the approval is the owner's own words about that pull request, before
-the merge; a maintainer's or an agent's review is not it) in CONTRIBUTING
-and in the invariant on publication. Take it or word it better, and carry
-the same paragraph to `main` with the translation guide's sentence changed,
-in whatever pull request the owner approves for that. Two things I would add
-there, yours to weigh: a line in the pull request template so that a
-contributor reads the rule before opening one, and nothing more written on
-#562 on the owner's behalf. This repository is public: the rule is about
-what a change brings, never about who sends it or why.
+Two places do not say this yet, and they are yours to word, in your
+documents' own form (I have changed neither): `main`'s CONTRIBUTING lacks the
+approval sentence that this line's copy has, and `main`'s translation guide
+allows documentation translations "contributed separately". A line in the
+pull request template would let a contributor read the rule before opening
+one.
 
 ## From the owner: the couch's seats go back, the name tag changes instead
 
