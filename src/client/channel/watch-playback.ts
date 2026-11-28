@@ -279,11 +279,8 @@ export class WatchPlayer {
       return false;
     }
     if (this.error === "watch_live_position_unavailable") { this.error = null; this.changed(); }
-    // The periodic look moves a playing viewer only to a position its player already holds, so the
-    // move costs no new wait that would leave it behind again. Unknown buffering permits explicit
-    // host commands only, and a viewer who moved their player by hand is not moved back.
-    if (seekChanged || displaced && (force || state.readyState >= HAVE_FUTURE_DATA && buffered && this.blockedReason !== "local-seek"))
-      patch.position = target;
+    // Unknown buffering permits explicit host commands, not invented periodic drift correction.
+    if (seekChanged || displaced && (force || state.readyState >= HAVE_FUTURE_DATA && buffered)) patch.position = target;
     if (playback.paused && (!state.paused || pauseChanged)) patch.paused = true;
     const needsRate = state.rate !== playback.rate || force && prior && prior.rate !== playback.rate;
     if (needsRate && this.media.playbackRates && !this.media.playbackRates().includes(playback.rate)) {

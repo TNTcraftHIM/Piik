@@ -24,8 +24,6 @@ class Player {
   getVideoUrl() { return "https://www.youtube.com/watch?v=M7lc1UVf-VE"; }
   getCurrentTime() { return this.position; }
   getDuration() { return 120; }
-  loaded = 0;
-  getVideoLoadedFraction() { return this.loaded; }
   getPlayerState() { return this.state; }
   getPlaybackRate() { return this.rate; }
   getAvailablePlaybackRates() { return [1, 1.5]; }
@@ -248,55 +246,5 @@ test("resyncing a local seek while the host is playing retains a new platform de
     expect(player.blockedReason).toBe("autoplay");
     await vi.advanceTimersByTimeAsync(2000);
     expect(sdk.playVideo).toHaveBeenCalledOnce();
-  } finally { player.close(); }
-});
-
-test("a viewer that fell behind while its embedded player waited rejoins once the player holds the shared position", async () => {
-  vi.useFakeTimers();
-  const { media, sdk } = await setup();
-  const player = new WatchPlayer("room", false, media, () => {});
-  try {
-    await player.ready();
-    const now = performance.now();
-    player.calibrate(now, now, now);
-    player.update({ timeline: "media", position: 0, paused: false, rate: 1, anchorTime: now });
-    await vi.advanceTimersByTimeAsync(0);
-    const seeks = sdk.seeks.length;
-    // Ten seconds waiting for data: the room plays on and this player stands still.
-    sdk.state = 3; sdk.fire("onStateChange", 3);
-    await vi.advanceTimersByTimeAsync(10_000);
-    // It plays again from where it stood, holding only the next few seconds: nothing moves it yet.
-    sdk.loaded = 4 / 120; sdk.state = 1; sdk.fire("onStateChange", 1);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(sdk.seeks).toHaveLength(seeks);
-    expect(player.blockedReason).toBeNull();
-    // Its buffer now reaches past the shared position: one move, inside what it holds.
-    sdk.position = 1; sdk.loaded = 60 / 120;
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(sdk.seeks).toHaveLength(seeks + 1);
-    expect(sdk.seeks.at(-1)).toBeGreaterThan(11);
-    expect(sdk.seeks.at(-1)).toBeLessThan(13);
-  } finally { player.close(); }
-});
-
-test("a viewer who moved their embedded player back by hand is offered the return and not moved", async () => {
-  vi.useFakeTimers();
-  const { media, sdk } = await setup();
-  const player = new WatchPlayer("room", false, media, () => {});
-  try {
-    await player.ready();
-    const now = performance.now();
-    player.calibrate(now, now, now);
-    player.update({ timeline: "media", position: 60, paused: false, rate: 1, anchorTime: now });
-    await vi.advanceTimersByTimeAsync(100);
-    sdk.position = 60; sdk.loaded = 100 / 120; sdk.playVideo();
-    await vi.advanceTimersByTimeAsync(1000);
-    const seeks = sdk.seeks.length;
-    // Back thirty seconds to see something again; the shared position is still inside the buffer.
-    sdk.position = 31;
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(player.blockedReason).toBe("local-seek");
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(sdk.seeks).toHaveLength(seeks);
   } finally { player.close(); }
 });
