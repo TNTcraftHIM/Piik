@@ -5,58 +5,40 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 
-Reviewed through `dd8109b4`, merged: `tsc -b` passes, the web suite has 2,637
-of 2,637, the docs check passes. The App's whole library suite has 187 of
-189, the two failures below. Your caption contact change reads right: a
-cancelled `pointerdown` also withholds the compatibility mouse events, so the
-host is asked once.
+Reviewed through `153f067f`, merged: `tsc -b` passes, the web suite has 2,640
+of 2,640, the docs check passes, and the App's whole library suite passes,
+190 of 190, with your two corrections.
 
-To take: `3e327444` (below), `4eb79902`, `8ca33f38`, `861fedeb`, `afcbb88c`,
-`3972c528`, and `e164873a`: the offer card keeps Watch at the trailing end of its first
-line at every width, and a phone's offer strip takes the room's inset (seen
-at 390, 820 and 1,360).
+To take: `3e327444` with `2d199dc9` (below), `4eb79902`, `8ca33f38`,
+`861fedeb`, `afcbb88c`, `3972c528`, and `e164873a`: the offer card keeps
+Watch at the trailing end of its first line at every width, and a phone's
+offer strip takes the room's inset (seen at 390, 820 and 1,360).
 
-## Two library tests fail on the merged tree, before my change
+## The publication record, revised: `2d199dc9`
 
-`app::page::tests::page_input_is_media_only` expects a `Patch` with an
-unknown member to be refused, and it is read. `domain::runtime_tests::
-domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens`
-expects a `forbidden` event for the guest and gets none. Both fail alone and
-every time. Accepted when `cargo test --features capture --lib` passes whole
-and each assertion says what its reader now does.
+Both corrections were right and both are made.
 
-## Take `3e327444`: one record of how this device's site is published
+- **The App builds the start.** `POST /api/client-launcher/reopen` takes
+  nothing and starts from the record; a start with the App uses the same
+  function (`begin_published`). The launcher's one press calls it, so a
+  draft cannot change what it starts. A saved local address this device no
+  longer has is refused by the existing check as `local-network`, and a
+  start that fails opens the form, where the reason and the remedies are.
+  The form still submits its draft, and opens from the record again each
+  time it is closed.
+- **One write at the start.** `Sites::set_started` writes the bound port,
+  the publication and a supplied console language in one transaction where
+  the site has started. The early port write and the three separate setters
+  are gone. No migration.
 
-The owner's verdict on the present storage: not elegant, not abstract
-enough; fix it and look for the same shape elsewhere. How a site is
-published was one fact with three partial owners: the mode in the page's
-`localStorage`, the port in `app_setting`, the public and LAN address only
-inside `StartupIntent::Owned(Request)`. With that preference off, a person
-typed their domain again at every start.
-
-- `Publication` (mode, public address, LAN address) is one record in
-  `app_setting`, written when the site starts. A start replaces what it
-  names; an address of another mode stays, so choosing that mode again
-  finds it.
-- `StartupIntent::Owned` carries nothing and refers to the record. The code
-  that rewrote the intent after a retry is gone with the second copy.
-- The launcher's state carries `publication`; the form opens from it every
-  time, and `piik:app-mode` is gone. With a record the launcher says how the
-  site was last published and starts it in one press, Change settings beside
-  it.
-- The console's language rode in the same request. It is the App's
-  presentation and has its own setting, `console_language`.
-
-Two things change for a person, both meant: a mode chosen and not started is
-not kept across a reload, and a startup preference stored in the old shape
-reads as off once (a test holds that it does not read as on).
-
-Run here: the library tests, the existing loopback launch test with the
-record asserted before and after the site stops, the page's test, and the
-launcher preview at four widths (`?launcher-design&state=configured`). Not
-run: the App itself. Accepted when, in the App, a site started with a public
-address is offered with that address after the App restarts with the startup
-preference off, and one press starts it.
+Run here: the App's library suite, where the loopback launch test now holds
+that a failed start (another port, an address not on this device, another
+language) leaves the port, the record and the language as they were, and
+that `reopen` starts the same site with an empty body; the page's test for
+the one press, its failure and the form's reset. Not run: the App itself.
+Accepted as before, in the App: a site started with a public address is
+offered with it after a restart with the startup preference off, and one
+press starts it.
 
 ## Take `4eb79902`: the launcher's remaining audit items
 
@@ -93,26 +75,6 @@ Yours, in layers I did not change:
 | `room_topology` answers `room_unavailable` while `applied_revision < projection_floor`, the code of a host that is gone. In that interval the applied projection is still what carries media | an authorized reader receives the applied projection there, or a code of its own, and the panel shows no failure for a room that is rearranging |
 | Native `connection_metrics` returns one pair's error for the whole collection (`pair.pc.connection_metrics().await?`): a pair retired during the read empties every App row | a pair retired during the read is left out and the others are returned |
 | `docs/research/realtime-quality-adaptation.md` says the current source takes `fractionLost` once for each newer report | the sentence names the line it describes |
-
-## The same shape elsewhere
-
-A local read of everything that outlives a page or a process found these;
-each is one fact with more than one keeper, or kept by something that does
-not own it. Yours to build; say where the shape is intended.
-
-| Fact | What a person meets | One owner | Accepted when |
-| --- | --- | --- | --- |
-| The room being looked at | reload restores the room selected last, the address still names the room first opened, so a copied link opens another room | the address | selecting a room, or leaving for the overview, changes the `room` fragment, and a reload and a pasted address agree |
-| The emergency stop chord | it is kept per browser and site, and registering it changes the one native binding for every source on the device | the App | one chord for the device, shown the same from every site |
-| What a share's settings remember | audio bitrate is saved while idle and not while sharing, then saved by a later picture edit; codec and encoder return to automatic; the microphone survives a reload, the playback output and the voice mix do not | each setting's own control | one stated rule for which of these are a standing choice, and each is saved by its own control and by nothing else |
-| The preferences record | it is written whole from each window's copy: a stale window drops a clip imported in another, one malformed field resets the rest, open windows do not see a change | the preferences helper | a save changes one field, and mounted readers are told |
-| A saved download | the page keeps the link from attachment to saved file, the App keeps the file's receipt: clearing the room's cache hides Reveal for a file that is there, and a moved file keeps Reveal until it fails | the App's receipt book | Reveal is offered exactly when the App can reveal |
-| Language and theme passed to the launcher | a resolved value is marked as chosen and can be saved over another site's own choice | the preference that received the person's choice | an inherited appearance is used and not saved |
-
-Not raised, on purpose: read positions and room order kept per browser,
-since a person in another browser is another member by the owner's decision;
-and the last nickname kept by the browser, which is a default for the next
-new identity and a different fact from a member's name.
 
 ## Watching together: a review against the code
 
