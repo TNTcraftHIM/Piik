@@ -104,9 +104,6 @@ if (window.piikNativeWindow && window.ipc) {
       event.preventDefault();
       ipc.postMessage(JSON.stringify({ kind: gesture }));
     };
-    addEventListener("pointerdown", event => {
-      if ((event.pointerType === "touch" || event.pointerType === "pen") && event.isPrimary) handleBar(event);
-    });
     addEventListener("mousedown", handleBar);
     addEventListener("contextmenu", handleBar);
     addEventListener("resize", schedule);

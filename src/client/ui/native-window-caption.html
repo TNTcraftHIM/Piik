@@ -33,12 +33,6 @@ let maximized = false;
 if (window.piikCaptionStandalone) {
   document.body.dataset.standalone = '';
   // The host moves the window; a CSS drag region would load its window thread.
-  addEventListener('pointerdown', event => {
-    if ((event.pointerType !== 'touch' && event.pointerType !== 'pen') || !event.isPrimary
-        || event.button !== 0 || event.target.closest('.controls')) return;
-    event.preventDefault();
-    window.ipc.postMessage('drag');
-  });
   addEventListener('mousedown', event => {
     if (event.button !== 0 || event.detail > 2 || event.target.closest('.controls')) return;
     event.preventDefault();

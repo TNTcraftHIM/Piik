@@ -311,27 +311,6 @@ jobs:
             -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
-      - name: Verify permission caption touch and pen on the isolated desktop
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
-        timeout-minutes: 3
-        shell: pwsh
-        env:
-          PIIK_ISOLATED_WINDOWS_DESKTOP: '1'
-          _LINK_: '/DEBUG:NONE'
-        run: |
-          if (-not [Environment]::UserInteractive) { throw 'The contact check requires an interactive desktop' }
-          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dev = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
-          $env:PIIK_CONTACT_PROBE = Join-Path $env:RUNNER_TEMP 'piik-contact.exe'
-          cmd /c "call `"$dev`" -arch=x64 -no_logo && cl /nologo /EHsc /W4 /D_CRT_SECURE_NO_WARNINGS prototype/channel-server/src/app_windows/test_contact.cpp /Fe:`"$env:PIIK_CONTACT_PROBE`" user32.lib"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $failed = @()
-          foreach ($kind in 'touch','pen') {
-            $testName = "app_windows::reveal::menu_tests::native_permission_caption_$kind"
-            cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib $testName -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
-            if ($LASTEXITCODE -ne 0 -or $testOutput -notcontains 'running 1 test') { $failed += $kind }
-          }
-          if ($failed.Count) { throw "Permission caption checks failed for $($failed -join ', ')" }
       - name: Compile the Windows input tests
         id: compile_windows_input
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
