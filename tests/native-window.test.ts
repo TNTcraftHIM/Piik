@@ -119,9 +119,9 @@ test("a press on the integrated bar asks the host to move the window, and never 
   vi.stubGlobal("addEventListener", (type: string, listener: (event: unknown) => void) => listeners.set(type, listener));
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) => callback());
   await import("../src/client/ui/native-window");
-  const press = (inside: { bar?: boolean; control?: boolean }, detail = 1, button = 0) => {
-    const event = { button, detail, target: new FakeElement(inside), preventDefault: vi.fn() };
-    listeners.get("mousedown")!(event);
+  const press = (inside: { bar?: boolean; control?: boolean }, detail = 1, button = 0, type = "mousedown") => {
+    const event = { type, button, detail, target: new FakeElement(inside), preventDefault: vi.fn() };
+    listeners.get(type)!(event);
     return event.preventDefault.mock.calls.length;
   };
   const asked = () => messages.filter(message => message.kind !== "appearance" && message.kind !== "header");
@@ -130,7 +130,14 @@ test("a press on the integrated bar asks the host to move the window, and never 
   expect(asked()).toEqual([{ kind: "drag" }, { kind: "maximize" }]);
   // A control in the bar keeps its press, and so do the page below the bar, other buttons and a third click.
   for (const ignored of [press({ bar: true, control: true }), press({}), press({ bar: true }, 1, 2), press({ bar: true }, 3)]) expect(ignored).toBe(0);
+  const menu = (inside: { bar?: boolean; control?: boolean }, button = 2) => press(inside, 0, button, "contextmenu");
+  expect(menu({ bar: true })).toBe(1);
+  expect(asked().at(-1)).toEqual({ kind: "systemmenu" });
+  expect(menu({ bar: true, control: true })).toBe(0);
+  expect(menu({})).toBe(0);
+  expect(menu({ bar: true }, 0)).toBe(0);
   page.fullscreenElement = {};
   expect(press({ bar: true })).toBe(0);
-  expect(asked()).toHaveLength(2);
+  expect(menu({ bar: true })).toBe(0);
+  expect(asked()).toHaveLength(3);
 });

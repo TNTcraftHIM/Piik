@@ -80,6 +80,7 @@ impl Caption {
                     "ready" => ServiceEvent::CaptionReady(id),
                     "minimize" => ServiceEvent::Caption(id, WindowAction::Minimize),
                     "maximize" => ServiceEvent::Caption(id, WindowAction::Maximize),
+                    "systemmenu" if standalone => ServiceEvent::Caption(id, WindowAction::SystemMenu),
                     "drag" if standalone => ServiceEvent::Caption(id, WindowAction::Drag),
                     "close" => ServiceEvent::Caption(id, WindowAction::Close),
                     _ => return,
@@ -177,6 +178,11 @@ pub(super) fn apply(window: &Window, action: &WindowAction) {
     match action {
         WindowAction::Minimize => window.set_minimized(true),
         WindowAction::Maximize => window.set_maximized(!window.is_maximized()),
+        WindowAction::SystemMenu => {
+            if window.fullscreen().is_none() {
+                show_system_menu(window);
+            }
+        }
         WindowAction::Drag => {
             if window.fullscreen().is_none() {
                 let _ = window.drag_window();
@@ -184,6 +190,49 @@ pub(super) fn apply(window: &Window, action: &WindowAction) {
         }
         WindowAction::Close => {
             unreachable!("Close is routed by the exact window's lifecycle owner")
+        }
+    }
+}
+
+fn show_system_menu(window: &Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
+        UI::WindowsAndMessaging::{
+            EnableMenuItem, GetCursorPos, GetSystemMenu, PostMessageW, TrackPopupMenuEx,
+            MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE,
+            SC_SIZE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_SYSCOMMAND,
+        },
+    };
+
+    let hwnd = HWND(window.hwnd() as _);
+    let mut point = POINT::default();
+    // The window owns this menu. Windows returns zero when the user dismisses it.
+    unsafe {
+        let menu = GetSystemMenu(hwnd, false);
+        if menu.is_invalid() || GetCursorPos(&mut point).is_err() {
+            return;
+        }
+        // Opening the HMENU ourselves bypasses the standard caption's menu setup.
+        // Tao manages SC_CLOSE when the window's closable flag changes.
+        let maximized = window.is_maximized();
+        let minimized = window.is_minimized();
+        let normal = !maximized && !minimized;
+        for (item, enabled) in [
+            (SC_RESTORE, !normal),
+            (SC_MOVE, normal),
+            (SC_SIZE, normal && window.is_resizable()),
+            (SC_MINIMIZE, !minimized && window.is_minimizable()),
+            (SC_MAXIMIZE, !maximized && window.is_maximizable()),
+        ] {
+            let state = if enabled { MF_ENABLED } else { MF_GRAYED };
+            let _ = EnableMenuItem(menu, item, MF_BYCOMMAND | state);
+        }
+        let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+        let command = TrackPopupMenuEx(menu, flags.0, point.x, point.y, hwnd, None).0;
+        if command != 0 {
+            let position = (point.x as u16 as u32) | ((point.y as u16 as u32) << 16);
+            let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(position as isize));
         }
     }
 }

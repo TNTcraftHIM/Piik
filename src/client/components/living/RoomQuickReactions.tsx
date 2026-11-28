@@ -9,12 +9,7 @@ import { useAnchoredPopover } from "./use-anchored-popover";
 const QUICK_REACTIONS: readonly ReactionId[] = ["thumbsup", "thumbsdown", "tomato", "poop"];
 const SELF_QUICK_REACTIONS: readonly ReactionId[] = ["thumbsup", "thumbsdown", "laugh", "heart"];
 
-/**
- * A person's reactions, attached to wherever that person was pressed: a seat, a message, a voice
- * row. It is a choice made and left, so it is a card and not a window to move about; it stays open
- * through a send, because the next reaction is the likeliest next act, and a press elsewhere takes
- * it away and still lands where it was aimed.
- */
+/** Participant reactions stay open for repeated sends. */
 export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, hostPeerId, reactionIds, canSend, onSend, onClose, side = "above" }: {
   id: string; trigger: HTMLElement; person: InteractionParticipant; selfPeerId: string | null; hostPeerId?: string;
   reactionIds: readonly ReactionId[]; canSend: boolean;

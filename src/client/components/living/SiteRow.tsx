@@ -4,7 +4,6 @@ import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import "./site-row.css";
 
-/** A person knows a site by its host. The scheme is said only when it is not the secure one. */
 function siteAddress(origin: string): string {
   const url = URL.canParse(origin) ? new URL(origin) : null;
   return url?.protocol === "https:" ? url.host : origin;
@@ -23,7 +22,7 @@ export function SiteRow({ name, origin, statuses, disabled, onOpen, onManage }: 
   const statusId = useId();
   return <div className="lr-site-row lr-embedded-actions">
     <button className="lr-site-row-open" type="button" disabled={disabled} onClick={onOpen}
-      aria-label={`${t("client.bookmarks.open")} ${name || origin}`} aria-describedby={statuses ? statusId : undefined}>
+      aria-label={`${t("client.bookmarks.open")} ${name ? `${name}, ${origin}` : origin}`} aria-describedby={statuses ? statusId : undefined}>
       <span className="lr-site-row-symbol"><Glyph name="globe" size={20} /></span>
       <span className="lr-site-row-identity">
         {name && <strong>{name}</strong>}

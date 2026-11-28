@@ -12,11 +12,6 @@ import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-prefere
 import { memberName } from "../member-name";
 import "./channel-profile-editor.css";
 
-/**
- * A name and a picture are typed, previewed and saved, so they are edited in the named task
- * surface and leave it only by Save, Cancel or Close. A card that a press elsewhere dismisses is
- * for a choice made and left: it would drop a half-written name without a word.
- */
 export function ChannelProfileEditor({ name, avatar, color, disabled, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
   userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pencil" | "pawn";
   name: string; avatar: string | null; color: string; disabled: boolean; profileReady: boolean; busy: boolean;
@@ -25,7 +20,6 @@ export function ChannelProfileEditor({ name, avatar, color, disabled, profileRea
   const { t } = useCopy();
   const trigger = useRef<HTMLButtonElement>(null);
   const dismissed = useRef(false);
-  // "prompt" is the site's own question to a member without a name; "edit" is the member's press.
   const [open, setOpen] = useState<"edit" | "prompt" | null>(null);
   const editable = !disabled && profileReady && !busy;
   const identityKey = siteId ? JSON.stringify([siteId, userId]) : null;
@@ -44,7 +38,6 @@ export function ChannelProfileEditor({ name, avatar, color, disabled, profileRea
     } });
   };
   const close = () => {
-    // Leaving the question unanswered is an answer: the site does not ask this member again.
     if (open === "prompt" || (askUnnamedMemberName && !name)) dismissPrompt();
     setOpen(null);
   };
@@ -70,21 +63,20 @@ export function ChannelProfileEditor({ name, avatar, color, disabled, profileRea
   </>;
 }
 
-/** One opening owns its drafts: they begin from the saved profile and end with the dialog. */
 function ProfileDialog({ prompt, name, avatar, color, editable, waiting, busy, onSave, onSaved, onClose }: {
   prompt: boolean; name: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>; onSaved(unnamed: boolean): void; onClose(): void;
 }) {
   const { t } = useCopy();
   const id = useId(), input = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(name), [pictureDraft, setPicture] = useState<string | null>();
+  const [nameDraft, setDraft] = useState<string>(), [pictureDraft, setPicture] = useState<string | null>();
   const [preparing, setPreparing] = useState(false);
   const { error, run } = useSettingsAction();
+  const draft = nameDraft ?? name;
   const picture = pictureDraft === undefined ? avatar : pictureDraft;
-  // The name is what this surface asks first, so typing starts there once the dialog is shown.
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
-  return <ChannelSettingsDialog compact className="c3-profile-dialog" error={error} onClose={onClose}
+  return <ChannelSettingsDialog compact error={error} onClose={onClose}
     title={t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}>
     <form className="c3-settings-panels c3-profile-form" onSubmit={event => {
       event.preventDefault();

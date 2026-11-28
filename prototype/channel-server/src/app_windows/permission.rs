@@ -279,6 +279,7 @@ impl Prompt {
                     "ready" => ServiceEvent::PermissionReady(id),
                     "allow" => ServiceEvent::PermissionDecision(id, true),
                     "deny" => ServiceEvent::PermissionDecision(id, false),
+                    "systemmenu" => ServiceEvent::Caption(id, super::WindowAction::SystemMenu),
                     "drag" => ServiceEvent::Caption(id, super::WindowAction::Drag),
                     _ => return,
                 };
@@ -306,7 +307,7 @@ impl Prompt {
         self.window.id()
     }
     pub(super) fn window_action(&self, action: &super::WindowAction) {
-        if matches!(action, super::WindowAction::Drag) {
+        if matches!(action, super::WindowAction::Drag | super::WindowAction::SystemMenu) {
             super::caption::apply(&self.window, action);
         }
     }
