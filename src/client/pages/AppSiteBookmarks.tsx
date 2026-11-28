@@ -13,7 +13,7 @@ const bookmarksSchema = z.object({ bookmarks: z.array(z.object({ id: z.string(),
 
 type BookmarkView = {
   bookmarks?: SiteBookmark[]; loadError: boolean; retry(): void;
-  open(site: SiteBookmark): void; manage(): void; invitationForm: ReactNode;
+  open(site: SiteBookmark): void; manage(origin?: string): void; invitationForm: ReactNode;
 };
 
 /** Only the local launcher owns this directory and explicit main-window requests. */
@@ -34,7 +34,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [pending, setPending] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
   const [openError, setOpenError] = useState<string>();
   const [opening, setOpening] = useState(false);
-  const [managing, setManaging] = useState(false);
+  const [management, setManagement] = useState<{ origin?: string }>();
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const busy = bookmarkBusy || access.busy;
   useEffect(() => {
@@ -105,7 +105,8 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     } catch (error) { setOpenError(t(siteEntryError(error instanceof Error && error.message, siteEntryURL(target)) ?? "client.bookmarks.openFailed")); }
     finally { setOpening(false); }
   }
-  const editor = bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} currentOrigin={entry.site ? siteEntryURL(entry.site)?.origin : undefined}
+  const editor = bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} initialOrigin={management?.origin}
+      currentOrigin={entry.site ? siteEntryURL(entry.site)?.origin : undefined}
       onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={choose} />
       : loadError ? <div role="alert"><p>{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>
       : <p role="status">{t("common.loading")}</p>;
@@ -121,14 +122,14 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   </>;
   return <>
     {render ? render({ bookmarks, loadError, retry: refreshBookmarks,
-      open: site => choose(site.origin), manage: () => setManaging(true), invitationForm })
+      open: site => choose(site.origin), manage: origin => setManagement({ origin }), invitationForm })
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
         <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2></header>
         <div className="lr-site-bookmark-body">
           {editor}<div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>
         </div>
       </section>}
-    {render && managing && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManaging(false)}>{editor}</ChannelSettingsDialog>}
+    {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}
     {pending && <ChannelSettingsDialog compact closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
         {windowNavigation && <p>{t("client.bookmarks.switchHint")}</p>}
