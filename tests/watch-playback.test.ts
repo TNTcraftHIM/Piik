@@ -711,3 +711,28 @@ test("a new shared rate supersedes the rate still pending in the provider", asyn
     expect(state.rate).toBe(1);
   } finally { player.close(); }
 });
+
+test("a slower reply that agrees with the kept clock changes nothing, and one that contradicts it replaces it", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const state: WatchMediaState = { position: 0, duration: 60, rate: 1, paused: true, readyState: 4, ended: false, buffered: null };
+  const media: WatchMedia = { read: async () => ({ ...state }), patch: vi.fn(), ready: async () => {}, listen: () => () => {}, close: vi.fn() };
+  const player = new WatchPlayer("room", true, media, vi.fn());
+  const anchor = async () => (await player.sample()).anchorTime - now;
+  try {
+    await player.ready();
+    // Twenty milliseconds there and back: the site's clock is 5,000 ahead, give or take ten.
+    player.calibrate(5010, 0, 20);
+    expect(await anchor()).toBe(5000);
+    // Four seconds there and back, stamped ten milliseconds in: by its midpoint the clock would be 1,990 off.
+    player.calibrate(5010, 0, 4000);
+    expect(await anchor()).toBe(5000);
+    // A reply as quick as the first that disagrees with it: the clocks moved, as after a sleep.
+    player.calibrate(9010, 0, 20);
+    expect(await anchor()).toBe(9000);
+    // A slow reply that cannot be reconciled with the kept one replaces it too.
+    player.calibrate(20_000, 0, 4000);
+    expect(await anchor()).toBe(18_000);
+  } finally { player.close(); }
+});

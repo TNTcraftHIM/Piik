@@ -33,6 +33,8 @@ export class WatchPlayer {
     return () => { this.mediaListeners.delete(listener); };
   };
   private offset: number | null = null;
+  /** The round trip of the reply the offset came from. The true offset lies within half of it either way. */
+  private offsetSpan = 0;
   private playback: WatchPlayback | null = null;
   private alignedPlayback: WatchPlayback | null = null;
   private prepared = false;
@@ -98,7 +100,9 @@ export class WatchPlayer {
       if (["waiting", "play", "playing", "pause", "seeked", "ratechange", "ended"].includes(event))
         void this.publish(event === "playing").catch(() => this.failMedia(new Error("watch_update_failed")));
     });
-    this.timer = setInterval(() => { void this.align(); }, 1000);
+    // While an alignment runs, the periodic look asks for nothing more: joined to that turn it
+    // would hold the queue against its person's own pause or seek whenever a read outlasts the period.
+    this.timer = setInterval(() => { if (!this.alignment) void this.align(); }, 1000);
   }
   async ready(signal: AbortSignal = this.lifetime.signal): Promise<void> {
     await this.media.ready(signal);
@@ -141,7 +145,7 @@ export class WatchPlayer {
       this.listening = { volume, muted };
     }
   }
-  inheritClock(player: WatchPlayer): void { this.offset = player.offset; }
+  inheritClock(player: WatchPlayer): void { this.offset = player.offset; this.offsetSpan = player.offsetSpan; }
   async restorePlayback(playback: WatchPlayback): Promise<void> {
     if (this.offset === null) throw new Error("watch_clock_unavailable");
     const state = await this.media.read();
@@ -151,7 +155,11 @@ export class WatchPlayer {
     await this.media.patch({ position: target, rate: playback.rate, paused: playback.paused });
   }
   calibrate(serverTime: number, start: number, end = performance.now()): void {
-    this.offset = serverTime - (start + end) / 2;
+    const offset = serverTime - (start + end) / 2, span = end - start;
+    // A slower reply that agrees with the kept one says nothing new. One that contradicts it means
+    // the clocks moved against each other, and replaces it.
+    const agrees = this.offset !== null && Math.abs(offset - this.offset) <= (span + this.offsetSpan) / 2;
+    if (!agrees || span <= this.offsetSpan) { this.offset = offset; this.offsetSpan = span; }
     this.alignedPlayback = null;
     void this.align(true);
   }

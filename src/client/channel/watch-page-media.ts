@@ -4,6 +4,7 @@ import { inspectIndexedTrack, type IndexedTrackInspection } from "./watch-indexe
 import { limitWatchReads } from "./watch-resource";
 import { HTMLVideoMedia } from "./watch-media";
 import { watchSourceSchema, type WatchByteSource, type WatchFormat, type WatchTimeline } from "./protocol";
+import { sameVideo } from "./watch-plan";
 
 export interface WatchIndexedChoice { candidate: NativePageIndexedCandidate; inspection?: IndexedTrackInspection; error?: string }
 export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: NativePageMpdCatalog; error?: string }
@@ -93,12 +94,16 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
   return { ready: refresh(), refresh: reset, unsubscribe };
 }
 
-/** Prepare the main player without transferring the selected page's lifetime. */
-async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal: AbortSignal, candidateId?: string): Promise<void> {
+/**
+ * Prepare the main player without transferring the selected page's lifetime. `chosen` is set when
+ * the software picked the resource for its person, who chose only the video.
+ */
+async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal: AbortSignal, candidateId?: string, chosen = false): Promise<void> {
   await media.ready(signal);
   const main = await media.read();
   const state = main.live ? undefined : await page.read(candidateId);
   signal.throwIfAborted();
+  if (chosen && !sameVideo(state?.duration, main.duration)) throw new Error("watch_source_changed");
   await media.patch({ ...(state && { position: state.position, rate: state.rate }), paused: true });
   signal.throwIfAborted();
   // The main player starts after room confirmation; avoid overlapping original-page sound.
@@ -107,21 +112,21 @@ async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal:
 }
 
 export async function preparePortableWatchMedia(page: AppPage, url: string, signal: AbortSignal,
-  format?: WatchFormat, candidateId?: string): Promise<HTMLVideoMedia> {
+  format?: WatchFormat, candidateId?: string, chosen = false): Promise<HTMLVideoMedia> {
   const media = new HTMLVideoMedia(url, format);
   try {
-    await prepareMainPlayback(page, media, signal, candidateId);
+    await prepareMainPlayback(page, media, signal, candidateId, chosen);
     return media;
   } catch (error) { media.close(); throw error; }
 }
 
 export async function preparePageSuppliedWatchMedia(page: AppPage, byteSource: WatchByteSource,
-  signal: AbortSignal, candidateId?: string): Promise<PageSuppliedMedia> {
+  signal: AbortSignal, candidateId?: string, chosen = false): Promise<PageSuppliedMedia> {
   signal.throwIfAborted();
   let media: PageSuppliedMedia | undefined;
   try {
     media = new PageSuppliedMedia(page, byteSource);
-    await prepareMainPlayback(page, media, signal, candidateId);
+    await prepareMainPlayback(page, media, signal, candidateId, chosen);
     return media;
   } catch (error) {
     media?.close();

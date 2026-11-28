@@ -2783,7 +2783,7 @@ export class ChannelSession {
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
     let failure: unknown = new Error("watch_source_unavailable");
     for (const offer of watchOffers(sources, selection.page.candidatePageURL(candidateId))) {
-      try { return await this.commitWatchOffer(roomId, offer); }
+      try { return await this.commitWatchOffer(roomId, offer, true); }
       catch (error) {
         // A room refusal leaves the picker available for an explicit retry.
         if (error instanceof ChannelCommandRejected || this.stages.get(roomId)?.sourceSelection !== selection || selection.controller.signal.aborted) throw error;
@@ -2792,8 +2792,11 @@ export class ChannelSession {
     }
     throw failure;
   }, reportError);
-  /** Commits one thing the selected webpage can offer. A rejection before the room is asked leaves the selection for another offer. */
-  private async commitWatchOffer(roomId: string, offer: WatchOffer): Promise<void> {
+  /**
+   * Commits one thing the selected webpage can offer. A rejection before the room is asked leaves the selection for another offer.
+   * `chosen` says the software picked this offer for a video its person chose, so it must be that video.
+   */
+  private async commitWatchOffer(roomId: string, offer: WatchOffer, chosen = false): Promise<void> {
     const selection = this.stages.get(roomId)?.sourceSelection, page = selection?.page, sources = selection?.watchSources;
     if (!selection || !page || !sources || !page.candidates.some(value => value.id === sources.candidateId)) throw new Error("watch_page_unavailable");
     const signal = selection.controller.signal, candidateId = selection.pendingCandidateId;
@@ -2804,15 +2807,15 @@ export class ChannelSession {
       case "forward": {
         const choice = sources.choices.find(value => value.id === offer.id);
         if (!choice) throw new Error("watch_page_unavailable");
-        if (offer.kind === "direct") return this.commitPortableWatch(roomId, page, selection, choice.displayURL, choice.format);
+        if (offer.kind === "direct") return this.commitPortableWatch(roomId, page, selection, choice.displayURL, choice.format, chosen);
         const source = await page.prepareMedia(offer.id, signal, candidateId);
-        return this.commitPageSuppliedWatch(roomId, page, selection, source, source.format === choice.format ? directForwardMediaURL(choice) : undefined);
+        return this.commitPageSuppliedWatch(roomId, page, selection, source, source.format === choice.format ? directForwardMediaURL(choice) : undefined, chosen);
       }
       case "indexed": {
         const video = sources.indexed.find(value => value.candidate.id === offer.videoId)?.inspection;
         const audio = offer.audioId ? sources.indexed.find(value => value.candidate.id === offer.audioId)?.inspection : undefined;
         if (!video || offer.audioId && !audio) throw new Error("watch_indexed_unsupported");
-        return this.commitPageSuppliedWatch(roomId, page, selection, await page.prepareMedia(indexedMediaSelection(video, audio), signal, candidateId));
+        return this.commitPageSuppliedWatch(roomId, page, selection, await page.prepareMedia(indexedMediaSelection(video, audio), signal, candidateId), undefined, chosen);
       }
       case "mpd": {
         const catalog = await page.inspectMpd(offer.choiceId, signal, candidateId);
@@ -2820,7 +2823,7 @@ export class ChannelSession {
         // The sharer's own picture plays first, so a track this browser cannot play is never the default.
         const tracks = defaultMpdTracks(catalog, (mimeType, codec) => typeof MediaSource === "undefined" || MediaSource.isTypeSupported(`${mimeType}; codecs="${codec}"`));
         if (!tracks) throw new Error("watch_media_unsupported");
-        return this.commitPageSuppliedWatch(roomId, page, selection, await page.prepareMedia(tracks, signal, candidateId));
+        return this.commitPageSuppliedWatch(roomId, page, selection, await page.prepareMedia(tracks, signal, candidateId), undefined, chosen);
       }
     }
   }
@@ -2841,9 +2844,9 @@ export class ChannelSession {
     const url = page.candidatePageURL(candidateId);
     return { kind: "website", ...(url && { url }), ...(mediaUrl && { mediaUrl }) };
   }
-  private async commitPortableWatch(roomId: string, page: AppPage, selection: SourceSelection, url: string, format?: WatchFormat): Promise<void> {
+  private async commitPortableWatch(roomId: string, page: AppPage, selection: SourceSelection, url: string, format?: WatchFormat, chosen = false): Promise<void> {
     const source = this.watchPageSource(page, selection.pendingCandidateId, url);
-    const media = await preparePortableWatchMedia(page, url, selection.controller.signal, format, selection.pendingCandidateId);
+    const media = await preparePortableWatchMedia(page, url, selection.controller.signal, format, selection.pendingCandidateId, chosen);
     await this.commitWatch(roomId, source, media, selection);
   }
   selectWatchForwardSource = (roomId: string, choiceId: string, reportError = true): Promise<void> => this.action(`screen:${roomId}`,
@@ -2874,10 +2877,10 @@ export class ChannelSession {
     const byteSource = await page.prepareMedia(selected, selection.controller.signal, selection.pendingCandidateId);
     await this.commitPageSuppliedWatch(roomId, page, selection, byteSource);
   }, reportError);
-  private async commitPageSuppliedWatch(roomId: string, page: AppPage, selection: SourceSelection, byteSource: WatchByteSource, mediaUrl?: string): Promise<void> {
+  private async commitPageSuppliedWatch(roomId: string, page: AppPage, selection: SourceSelection, byteSource: WatchByteSource, mediaUrl?: string, chosen = false): Promise<void> {
     const candidateId = selection.pendingCandidateId;
     const source = this.watchPageSource(page, candidateId, mediaUrl);
-    const media = await preparePageSuppliedWatchMedia(page, byteSource, selection.controller.signal, candidateId).catch(async error => {
+    const media = await preparePageSuppliedWatchMedia(page, byteSource, selection.controller.signal, candidateId, chosen).catch(async error => {
       await selection.discovery?.refresh().catch(() => {});
       throw error;
     });
@@ -3111,11 +3114,12 @@ export class ChannelSession {
       && this.watchRouting.get(id) === taken && this.watchPlayer(id) === player && !this.pendingActions.has(key);
     if (!taken || player.owner || !failed()) return;
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
-    const next = activity && (await this.watchRoutesOf(activity)).find(route => !taken.has(route));
+    const next = activity && (await this.watchRoutesOf(activity).catch(() => [])).find(route => !taken.has(route));
     if (!next || !failed()) return;
     taken.add(next);
     const from = player.mode;
-    await this.action(key, () => this.joinWatchRoute(id, next), false).catch(() => {});
+    // The next route replaces the one that failed. When the room refuses it, its person is told why.
+    await this.action(key, () => this.joinWatchRoute(id, next)).catch(() => {});
     const successor = this.watchPlayer(id);
     if (successor && successor !== player) { successor.fallbackFrom = from; this.patch({}); }
   }

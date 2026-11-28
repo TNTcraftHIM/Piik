@@ -46,6 +46,18 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
   return offers;
 }
 
+/** Two readings of one video's length differ by a frame's or a segment's rounding. */
+const SAME_VIDEO_SECONDS = 1;
+
+/**
+ * What is taken out of a page for its person must be the video they chose. An advertisement the
+ * page loaded first is a resource of the same frame, as playable as the film, and of another
+ * length. Where a length is unknown there is nothing to compare.
+ */
+export function sameVideo(chosen: number | null | undefined, taken: number | null | undefined): boolean {
+  return chosen == null || taken == null || Math.abs(chosen - taken) <= SAME_VIDEO_SECONDS;
+}
+
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);
 
 /** The largest picture the page loaded, and the sound it loaded with it. */

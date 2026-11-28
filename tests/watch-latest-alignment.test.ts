@@ -98,3 +98,23 @@ test("retirement discards a queued shared update before a held read completes", 
   expect(close).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("a player that answers slower than the periodic look still takes its person's pause", async () => {
+  vi.useFakeTimers();
+  const state: WatchMediaState = { position: 0, duration: 60, rate: 1, paused: false, readyState: 4, ended: false, buffered: null };
+  // Each read of the original page takes longer than the second between two looks.
+  const read = vi.fn(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); return { ...state }; });
+  const patch = vi.fn(async (value: WatchMediaPatch) => { Object.assign(state, value); });
+  const media: WatchMedia = { read, patch, ready: async () => {}, listen: () => () => {}, close: vi.fn() };
+  const player = new WatchPlayer("owned", true, media, () => {});
+  try {
+    const ready = player.ready();
+    await vi.advanceTimersByTimeAsync(1100);
+    await ready;
+    await vi.advanceTimersByTimeAsync(1000);
+    const paused = player.patch({ paused: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(patch).toHaveBeenCalledWith({ paused: true });
+    await paused;
+  } finally { player.close(); }
+});
