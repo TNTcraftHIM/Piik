@@ -122,9 +122,7 @@ fn native_system_menu_targets_main_and_permission() {
     assert!(!unsafe { IsZoomed(owner).as_bool() });
 }
 
-#[test]
-#[ignore = "injects touch and pen into a prompt on an isolated interactive Windows desktop"]
-fn native_permission_caption_contact() {
+fn permission_caption_contact(kind: &str) {
     assert_eq!(std::env::var("PIIK_ISOLATED_WINDOWS_DESKTOP").as_deref(), Ok("1"));
     let probe = std::env::var_os("PIIK_CONTACT_PROBE").unwrap();
     let profile = tempfile::tempdir().unwrap();
@@ -139,41 +137,51 @@ fn native_permission_caption_contact() {
     let prompt = Prompt::new(&events, events.create_proxy(), &mut context, request,
         owner.clone(), &Theme::Light, Language::En).unwrap();
     let mut ready = false;
-    for kind in ["touch", "pen"] {
-        let mut child: Option<std::process::Child> = None;
-        let mut status = None;
-        let mut drags = 0;
-        let deadline = Instant::now() + Duration::from_secs(15);
-        events.run_return(|event, _, flow| {
-            match event {
-                Event::UserEvent(ServiceEvent::PermissionReady(id)) if id == prompt.id() => {
-                    prompt.show();
-                    ready = true;
-                }
-                Event::UserEvent(ServiceEvent::Caption(id, action @ WindowAction::Drag)) if id == prompt.id() => {
-                    drags += 1;
-                    prompt.window_action(&action);
-                }
-                _ => {}
+    let mut child: Option<std::process::Child> = None;
+    let mut status = None;
+    let mut drags = 0;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    events.run_return(|event, _, flow| {
+        match event {
+            Event::UserEvent(ServiceEvent::PermissionReady(id)) if id == prompt.id() => {
+                prompt.show();
+                ready = true;
             }
-            if ready && child.is_none() {
-                let hwnd = unsafe { GetWindow(HWND(owner.hwnd() as _), GW_ENABLEDPOPUP).unwrap() };
-                let mut rect = RECT::default();
-                unsafe { GetWindowRect(hwnd, &mut rect).unwrap() };
-                let x = (rect.left + rect.right) / 2;
-                let y = rect.top + (20.0 * owner.scale_factor()) as i32;
-                child = Some(std::process::Command::new(&probe)
-                    .args([format!("{}", hwnd.0 as usize), x.to_string(), y.to_string(), kind.into()])
-                    .spawn().unwrap());
+            Event::UserEvent(ServiceEvent::Caption(id, action @ WindowAction::Drag)) if id == prompt.id() => {
+                drags += 1;
+                prompt.window_action(&action);
             }
-            if let Some(child) = &mut child { status = child.try_wait().unwrap(); }
-            *flow = if status.is_some() || Instant::now() >= deadline { ControlFlow::Exit }
-                else { ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(20)) };
-        });
-        if status.is_none() {
-            if let Some(mut child) = child { let _ = child.kill(); let _ = child.wait(); }
+            _ => {}
         }
-        assert_eq!(drags, 1, "{kind} prompt drag IPC count");
-        assert!(status.is_some_and(|s| s.success()), "{kind} probe {status:?}");
+        if ready && child.is_none() {
+            let hwnd = unsafe { GetWindow(HWND(owner.hwnd() as _), GW_ENABLEDPOPUP).unwrap() };
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut rect).unwrap() };
+            let x = (rect.left + rect.right) / 2;
+            let y = rect.top + (20.0 * owner.scale_factor()) as i32;
+            child = Some(std::process::Command::new(&probe)
+                .args([format!("{}", hwnd.0 as usize), x.to_string(), y.to_string(), kind.into()])
+                .spawn().unwrap());
+        }
+        if let Some(child) = &mut child { status = child.try_wait().unwrap(); }
+        *flow = if status.is_some() || Instant::now() >= deadline { ControlFlow::Exit }
+            else { ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(20)) };
+    });
+    if status.is_none() {
+        if let Some(mut child) = child { let _ = child.kill(); let _ = child.wait(); }
     }
+    assert_eq!(drags, 1, "{kind} prompt drag IPC count");
+    assert!(status.is_some_and(|s| s.success()), "{kind} probe {status:?}");
+}
+
+#[test]
+#[ignore = "injects touch on an isolated interactive Windows desktop"]
+fn native_permission_caption_touch() {
+    permission_caption_contact("touch");
+}
+
+#[test]
+#[ignore = "injects pen on an isolated interactive Windows desktop"]
+fn native_permission_caption_pen() {
+    permission_caption_contact("pen");
 }

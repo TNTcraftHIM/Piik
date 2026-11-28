@@ -53,6 +53,7 @@ fn playlist_header() -> [(axum::http::HeaderName, HeaderValue); 1] {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[ignore = "opens WebView2 windows on an interactive Windows desktop"]
 async fn native_source_matrix() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (_fixture, base) = fixture_server(routes(Router::new()));
     let profile = tempfile::tempdir().unwrap();
     let mut target = EventLoopBuilder::<ServiceEvent>::with_user_event()

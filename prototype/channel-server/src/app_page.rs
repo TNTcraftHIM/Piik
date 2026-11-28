@@ -198,6 +198,9 @@ pub struct Patch {
 }
 impl Patch {
     pub fn validate(&self) -> Result<()> {
+        if self.position.is_none() && self.paused.is_none() && self.rate.is_none() {
+            bail!("invalid_watch_playback");
+        }
         if self.position.is_some_and(|v| !v.is_finite() || v < 0.)
             || self
                 .rate
@@ -1503,15 +1506,33 @@ mod tests {
             .await
             .unwrap();
     }
+    #[tokio::test]
+    async fn page_patch_requires_a_known_change_before_dispatch() {
+        let (events, _queue) = mpsc::channel(8);
+        let connection = Connection::new(Some(Arc::new(|command| {
+            if let Command::Request { operation, reply, .. } = command {
+                let Operation::PagePatch { patch, .. } = operation else { panic!("wrong operation") };
+                assert_eq!(serde_json::to_value(patch).unwrap(), serde_json::json!({"position":1.0}));
+                reply.send(Ok(Value::Bool(true))).unwrap();
+            }
+            true
+        })), events);
+        let id = Uuid::new_v4();
+        let operation = |patch: Value| serde_json::from_value(serde_json::json!({
+            "type":"page_patch", "pageId":id, "patch":patch
+        })).unwrap();
+        for empty in [serde_json::json!({}), serde_json::json!({"volume":0.5})] {
+            assert_eq!(connection.request(operation(empty)).await.unwrap_err().to_string(), "invalid_watch_playback");
+        }
+        let change = serde_json::json!({"position":1,"headers":{}});
+        assert_eq!(connection.request(operation(change)).await.unwrap(), Value::Bool(true));
+    }
+
     #[test]
     fn page_input_is_media_only() {
         assert!(valid_url("https://example.com/watch"));
         assert!(!valid_url("file:///secret"));
         assert!(!valid_url("https://name:password@example.com/"));
-        assert!(
-            serde_json::from_value::<Patch>(serde_json::json!({"position":1,"headers":{}}))
-                .is_err()
-        );
         assert!(Patch {
             position: None,
             paused: None,
