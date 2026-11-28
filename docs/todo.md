@@ -32,6 +32,9 @@ the feedback period; they do not delay that delivery.
 - [ ] **Webpage startup and seek delays.** On the reporting source, identify the
   delivery path and measure time to the first read, connection and picture.
   Trace stalls and position realignment after seeking through Sync watching.
+  Define the delivery owner's outcome for a completed route search before adding
+  a terminal Watch state; a missing upstream alone also covers pending attempts
+  and capacity that can become available.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with follow-latest,
   operation feedback and the remaining capture, embed
