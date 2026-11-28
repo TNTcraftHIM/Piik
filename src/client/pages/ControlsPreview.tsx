@@ -7,9 +7,6 @@ import { LedStrip } from "../components/living/Header";
 import { StageOverlay, StageTv } from "../components/living/Stage";
 import { LiveAudioExclusion } from "../components/living/AudioExclusionSelect";
 import type { NativeCaptureTarget } from "../native/wire";
-import { RoomInteractions } from "../components/living/RoomInteractions";
-import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../components/living/RoomChatOverlay";
-import { REACTION_IDS, type ReactionId } from "../../shared/room-interactions";
 import { PlaybackControls } from "../components/living/PlaybackControls";
 import { BrandMark } from "../components/living/BrandMark";
 import { SharingSettings } from "../components/living/SharingSettings";
@@ -37,7 +34,6 @@ import { useCopy } from "../ui/copy";
 import { PeoplePreview } from "./PeoplePreview";
 import { ChannelConnectionsPreview } from "./ChannelConnectionsPreview";
 import { RemoteControlsPreview } from "./RemoteControlsPreview";
-import { usePreviewInteractions } from "./use-preview-interactions";
 import "./controls-preview.css";
 
 const previewApplications = async () => SOURCES.sources;
@@ -399,14 +395,9 @@ export function ControlsPreview() {
       </div>
     </section>
     <BookmarkPreview />
-    <section id="interaction-preview" className="cp-section">
-      <header className="cp-section-head"><span className="cp-number">09</span><div><h2>{en ? "A little company" : "聊两句，丢个番茄。"}</h2>
-        <p>{en ? "Chat and reactions share one window." : "聊天与表情共用一个窗口。"}</p></div></header>
-      <InteractionControlsPreview />
-    </section>
     <RemoteControlsPreview />
     <section id="brand-preview" className="cp-section">
-      <header className="cp-section-head"><span className="cp-number">11</span><h2>{en ? "Brand motion" : "Mascot 动画"}</h2></header>
+      <header className="cp-section-head"><span className="cp-number">09</span><h2>{en ? "Brand motion" : "Mascot 动画"}</h2></header>
       <div className="cp-tools">
         {(["static", "once", "loop"] as const).map(motion => <figure className="cp-control-sample" key={motion}>
           <BrandMark size={88} motion={motion} />
@@ -416,44 +407,4 @@ export function ControlsPreview() {
       </div>
     </section>
   </>;
-}
-
-function InteractionControlsPreview() {
-  const [viewer, setViewer] = useState(false);
-  const { session, receiveSample } = usePreviewInteractions(viewer);
-  const [crowded, setCrowded] = useState(false);
-  const [reaction, setReaction] = useState<ReactionId>("heart");
-  const [theater, setTheater] = useTheaterMode();
-  const video = useRef<HTMLVideoElement>(null);
-  const { t, lang } = useCopy();
-  return <><div className="cp-tools">
-    <SwitchItem checked={viewer} onChange={setViewer} label={lang === "en" ? "Viewer perspective" : "观众视角"} />
-    <SwitchItem checked={crowded} onChange={setCrowded} label={lang === "en" ? "20 viewers" : "20 位观众"} />
-    <button type="button" className="lr-btn" onClick={() => receiveSample({
-      kind: "chat", text: lang === "en" ? "I'm here. Save me a seat!" : "来了，给我留个位置！",
-    })}><Glyph name="chat" size={18} />{lang === "en" ? "Receive a sample message" : "模拟收到消息"}</button>
-    <label className="lr-input cp-reaction-select"><span>{lang === "en" ? "Reaction" : "表情"}</span>
-      <select value={reaction} onChange={event => setReaction(event.target.value as ReactionId)}>
-        {REACTION_IDS.map(id => <option key={id} value={id}>{t(`interaction.reaction.${id}`)}</option>)}
-      </select>
-    </label>
-    <button type="button" className="lr-btn" onClick={() => receiveSample({ kind: "reaction", reaction,
-      targetPeerId: crowded ? "preview-friend-1" : viewer ? "preview-friend" : "preview-host",
-    })}><Glyph name="smile" size={18} />{lang === "en" ? "Receive a reaction" : "模拟收到表情"}</button>
-  </div><div className={theater ? "lr-room is-theater" : "cp-interaction-room"}><div className="lr-scene">
-  <StageTv label={t("interaction.title")} indicator={<StatusIndicator status={STATUS_CATALOG.connected} />}>
-    <video ref={video} poster={POSTER} playsInline />
-    <RoomChatOverlay session={session} visible />
-    <PlaybackControls videoRef={video} stream={null} canPlay={false} onPlay={() => {}}
-      theaterMode={theater} onToggleTheater={() => setTheater(value => !value)} onReconnect={() => {}} reconnectAvailable={false}
-      overlayAction={<RoomChatToggle session={session} />}
-      overlaySettings={session && <RoomChatOverlaySettings session={session} />} />
-  </StageTv><RoomInteractions session={session}
-    view={viewer ? "viewer" : "host"} host={{ key: "preview-host", name: "Piik", you: !viewer }} entries={
-      Array.from({ length: crowded ? 20 : 1 }, (_, index) => ({
-        key: index ? `preview-friend-${index}` : "preview-friend", name: index ? `Friend ${index + 1}` : "Piik friend",
-        you: viewer && index === 0,
-        status: deriveParticipantStatus({ upstream: { kind: "peer", peerId: "preview-host" }, mediaReady: true }, true),
-      }))
-    } /></div></div></>;
 }

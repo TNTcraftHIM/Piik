@@ -47,7 +47,6 @@
 .cp-sync small { color: var(--muted); font-size: 11px; }
 .cp-connection-panel { padding: 12px; border: 1px solid var(--control-edge); border-radius: 22px; background: var(--paper); }
 .cp-stage { max-width: 780px; margin: 22px auto; }
-.cp-interaction-room .lr-tv { max-width: 780px; margin: 22px auto; }
 .cp-poster { width: 100%; height: 100%; object-fit: cover; }
 .cp-stage-action { position: absolute; inset: 0; display: grid; place-items: center; }
 @media (max-width: 850px) { .cp-grid { grid-template-columns: 1fr; } }
@@ -59,7 +58,6 @@
   .cp-people-room { padding-inline: 0; }
   .cp-connection-panel { padding: 4px; }
 }
-.cp-reaction-select select { min-width: 0; border: 0; color: var(--ink); background: var(--paper); font-size: 16px; }
 .cp-permission-flow { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: start; gap: 24px; max-width: 1000px; }
 .cp-permission-viewer .lr-tv { width: 100%; margin-top: 0; }
 .cp-permission-flow h3 { margin: 0 0 14px; font-size: 15px; }
