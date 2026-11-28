@@ -96,16 +96,16 @@ pub(super) enum Mode {
     Link,
     External,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Request {
-    pub mode: Mode,
+    mode: Mode,
     // A launch override; persisted startup follows Sites::domain_port.
     #[serde(skip_serializing)]
     port: Option<NonZeroU16>,
     lan_address: Option<String>,
     language: Option<String>,
-    pub public_origin: Option<String>,
+    public_origin: Option<String>,
 }
 
 /// How this device's own site is published, as it last started: the one record the launch form
@@ -430,7 +430,7 @@ async fn run(
         registry.local = Some(super::LocalSite {
             origin: origin.clone(),
             invitation: invitation.clone(),
-            request: request.clone(),
+            mode: request.mode.clone(),
             permission: permission.clone(),
         });
     }
