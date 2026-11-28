@@ -16,7 +16,7 @@ import "./remote-control.css";
 type HostStopShortcut = RemoteStopShortcut & { stopShortcutLabel?: string | null };
 
 // Form drafts stay here; the App snapshot owns applied authorization.
-export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly = false, size, onPolicy, onDecide, onShortcut, stopShortcutLabel, gamepad, simultaneous, onSimultaneous }: {
+export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly = false, size, onPolicy, onDecide, onShortcut, stopShortcut, stopShortcutLabel, gamepad, simultaneous, onSimultaneous }: {
   mode: RemoteControlMode;
   platform: RemoteInputPlatform;
   requests: (RemoteControlRequest & { name: string })[];
@@ -26,6 +26,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
   onPolicy: (mode: RemoteControlMode, password?: string) => Promise<void>;
   onDecide: (id: string, allow: boolean) => Promise<void>;
   onShortcut?: (key?: number) => Promise<HostStopShortcut>;
+  stopShortcut?: number | null;
   stopShortcutLabel?: string | null;
   gamepad?: boolean;
   simultaneous?: boolean;
@@ -49,18 +50,14 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
   const controller = requests.find(request => request.state !== "pending");
   const policyAction = mode !== "off" ? "remote.apply" : draft === "room" ? "remote.enableRoom" : "remote.enable";
   const [shortcut, setShortcut] = useState<HostStopShortcut | null>(null);
-  const shortcutUnavailable = mode === "off" && Boolean(onShortcut) && shortcut?.stopShortcutLabel === undefined && !shortcut?.available;
+  const shortcutUnavailable = mode === "off" && Boolean(onShortcut) && !shortcut;
   useEffect(() => {
     if (!open || !onShortcut) return;
     let current = true;
     setShortcut(null);
-    // Restore this Site's choice before allowing a new permission request.
-    const key = readRoomPreferences("remoteStopKey");
-    const load = onShortcut().then(current => mode === "off" && current.stopShortcutLabel === undefined
-      ? onShortcut(key).catch(() => ({ key, available: false })) : current);
-    void load.then(value => { if (current) setShortcut(value); }, () => { if (current) setShortcut(null); });
+    void onShortcut().then(value => { if (current) setShortcut(value); }, () => { if (current) setShortcut(null); });
     return () => { current = false; };
-  }, [open, mode, onShortcut, stopShortcutLabel]);
+  }, [open, mode, onShortcut, stopShortcut, stopShortcutLabel]);
   useEffect(() => {
     setDraft(mode === "off" ? readRoomPreferences("remoteControlMode") : mode);
     setPassword(""); setPreparing(false);
@@ -88,8 +85,8 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
     });
     return perform(nextMode !== "off" && mode === "off" ? "enable" : "policy", async identity => {
       try {
-        if (nextMode !== "off" && onShortcut && shortcut?.stopShortcutLabel !== undefined && !shortcut.available) {
-          const registered = await onShortcut(readRoomPreferences("remoteStopKey"));
+        if (nextMode !== "off" && onShortcut && shortcut && !shortcut.available) {
+          const registered = await onShortcut(shortcut.key);
           if (latestOperation.current !== identity) return;
           setShortcut(registered);
           if (!registered.available) throw new Error("input_shortcut_unavailable");
