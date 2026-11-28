@@ -43,14 +43,28 @@ while still checking the live selected child and its eventual retirement.
 This is not whole-package or two-member playback acceptance. Beta.68 remains
 frozen at `e822c882`.
 
-The caption system-menu candidate now uses the owning HWND's Win32 menu and
-retains window notifications. Its real-menu fixture has compiled; interactive
-acceptance follows before packaging. Touch dragging remains unimplemented.
+The caption system-menu change is `65ce7101`. Its real-menu fixture compiled,
+but [run 46172433181](https://github.com/TNTcraftHIM/Piik/actions/runs/46172433181)
+failed the existing page-lifecycle test before reaching it: all tracked windows
+were destroyed, but BrowserProcessExited was not received within five seconds.
+The next run keeps that assertion and deadline and records the OS browser-process
+state. Independent menu and input tests now run after a successful compilation
+even if the lifecycle test fails; the job still fails. Touch dragging remains
+unimplemented.
 
-The current-version enhanced-STUN media comparison is preparing one controlled
-NAT topology with the same VP8 input in both arms; only one responder's behavior
-changes. Existing socket-transfer controls remain valid. Neither establishes
-regional reachability through this workstation's proxy or tunnel.
+`02b91986` removes the outdated combined interaction preview. The catalogue now
+links to the actual channel example for reactions and the connections window;
+the existing people preview retains the shared couch's 20-person case. Film and
+playback examples retain their independent consumers.
+
+The current-version Native control now compares matched negotiation roles on
+one port-preserving/sequential NAT topology. Without coordinated preparation,
+neither STUN condition delivered SCTP or VP8 within 20 seconds, once per condition.
+With preparation, both conditions delivered in two runs each. The source kept
+its survey socket and the receiver adopted its authenticated winning socket.
+Earlier ordinary observations had reversed UUID ordering and were excluded from
+the matched comparison. This supports the controlled handoff; independent networks
+and relay recovery remain open in TODO.
 
 The 2.x branch now takes the per-stream decoded-frame proof repair as `3281b5f1`.
 The multi-row Viewer regression fails before it and passes afterward; SFU resume

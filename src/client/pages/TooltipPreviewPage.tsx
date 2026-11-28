@@ -98,7 +98,7 @@ function TooltipCatalogue() {
           <a href="#pawn-appearance-preview">{en ? "Participant states" : "人物状态"}</a>
           <a href="#playback-preview">{en ? "Playback" : "播放栏"}</a><a href="#comic-preview">{en ? "Tooltips & comics" : "提示与漫画"}</a>
           <a href="#launcher-preview">{en ? "App launcher" : "模式选择"}</a>
-          <a href="#interaction-preview">{en ? "Chat & reactions" : "聊天与互动"}</a>
+          <a href="/__tooltip-preview?channel-room">{en ? "Chat & reactions" : "聊天与互动"}</a>
           <a href="#remote-control-preview">{t("remote.inputTools")}</a>
           <a href="#remote-permission-preview">{en ? "Input access requests" : "权限申请"}</a>
           <a href="#brand-preview">{en ? "Brand motion" : "Mascot 动画"}</a>
@@ -121,7 +121,7 @@ function TooltipCatalogue() {
             <li><a href="#option-preview">{en ? "Choices and toggles" : "选择与开关"}</a> · <code>Chip / SwitchItem / segmented-control.css</code></li>
             <li><a href="#sharing-preview">{en ? "Numeric settings and inline tabs" : "数值设置与页内选项卡"}</a> · <code>QualityPresets / SharingSettings</code></li>
             <li><a href="#playback-preview">{en ? "Brief attached settings" : "短时附着设置"}</a> · <code>useAnchoredPopover</code></li>
-            <li><a href="#interaction-preview">{en ? "Persistent and detachable tools" : "常驻与可独立的工具窗"}</a> · <code>FloatingPanel / usePanelWindow</code></li>
+            <li><a href="/__tooltip-preview?channel-room">{en ? "Persistent and detachable tools" : "常驻与可独立的工具窗"}</a> · <code>FloatingPanel / usePanelWindow</code></li>
           </ul>
           <p>{en ? "Source selection stays inside the television. Browser capture permissions, native select menus and operating-system window frames are platform UI, verified in their actual environment. Website and documentation navigation retain their page-specific layouts."
             : "选源界面留在电视内。浏览器采集授权、原生下拉菜单和操作系统窗框属于平台界面，在实际环境验收；官网与文档导航保留各自的页面布局。"}</p>

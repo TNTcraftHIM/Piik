@@ -1523,6 +1523,18 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         .environment()
         .cast::<ICoreWebView2Environment5>()
         .unwrap();
+    // Keep an OS handle to this fixture's browser so a missing COM callback can
+    // be distinguished from a browser still running at the teardown deadline.
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::{
+        Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    let mut browser_pid = 0;
+    let browser = unsafe {
+        reopened.views.borrow()[&reopened.root].view.webview().BrowserProcessId(&mut browser_pid).unwrap();
+        OwnedHandle::from_raw_handle(OpenProcess(PROCESS_SYNCHRONIZE, false, browser_pid).unwrap().0)
+    };
     let browser_exited = Rc::new(std::cell::Cell::new(false));
     let exited = browser_exited.clone();
     unsafe {
@@ -1754,7 +1766,10 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     assert!(*retired.borrow());
     assert_eq!(events.try_recv().unwrap()["type"], "page_closed");
     drop(pages);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let teardown_start = Instant::now();
+    let deadline = teardown_start + Duration::from_secs(5);
+    let mut pump_events = 0;
+    let mut windows_gone_at = None;
     target.run_return(|event, _, flow| {
         if let Event::WindowEvent {
             event: WindowEvent::Destroyed,
@@ -1764,12 +1779,23 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         {
             windows.remove(&window_id);
         }
+        pump_events += 1;
+        if windows.is_empty() && windows_gone_at.is_none() {
+            windows_gone_at = Some(teardown_start.elapsed());
+        }
         *flow = if (windows.is_empty() && browser_exited.get()) || Instant::now() >= deadline {
             ControlFlow::Exit
         } else {
             ControlFlow::WaitUntil(deadline)
         };
     });
+    let process_state = match unsafe { WaitForSingleObject(HANDLE(browser.as_raw_handle()), 0) } {
+        WAIT_OBJECT_0 => "exited",
+        WAIT_TIMEOUT => "running",
+        other => panic!("browser process wait failed: {other:?}"),
+    };
+    eprintln!("WebView2 teardown: pid={browser_pid} process={process_state} callback={} windows_remaining={} windows_gone_at={windows_gone_at:?} events={pump_events} elapsed={:?}",
+        browser_exited.get(), windows.len(), teardown_start.elapsed());
     assert!(windows.is_empty(), "Tao did not destroy all test windows");
     assert!(
         browser_exited.get(),
