@@ -4,12 +4,17 @@ use piik_channel_core::{wire::Request, Authority};
 use tokio::net::TcpListener;
 
 async fn local_endpoint(commands: &mpsc::Sender<HostCommand>) -> Result<Option<Uuid>> {
-    let (answer, response) = oneshot::channel();
-    commands
-        .send(HostCommand::LocalEndpoint(answer))
-        .await
-        .map_err(|_| anyhow!("host command closed"))?;
-    Ok(response.await?)
+    request(commands.reserve().await, HostCommand::LocalEndpoint).await
+}
+
+#[tokio::test]
+async fn host_request_reports_unavailable_before_or_after_handoff() {
+    let (commands, mut host) = mpsc::channel(1);
+    let response = request(commands.reserve().await, HostCommand::LocalEndpoint);
+    drop(host.try_recv().unwrap());
+    assert_eq!(response.await.unwrap_err().to_string(), "hosting_unavailable");
+    drop(host);
+    assert_eq!(local_endpoint(&commands).await.unwrap_err().to_string(), "hosting_unavailable");
 }
 
 #[tokio::test]

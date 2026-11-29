@@ -14,7 +14,7 @@ use piik_channel_core::{
 };
 use piik_channel_native::{
     backup::{self as native_backup, RoomSnapshot, StagedBackup},
-    session::{ExistingRoomRestore, HostCommand},
+    session::{self, ExistingRoomRestore, HostCommand},
 };
 use std::sync::MutexGuard;
 use tokio::sync::{mpsc, oneshot};
@@ -220,11 +220,10 @@ pub(super) async fn create_copy(
     .await
     .map_err(|cause| backup::error(StatusCode::INTERNAL_SERVER_ERROR, cause))??;
 
-    let (result, response) = oneshot::channel();
-    {
+    let response = {
         let mut hub = domain.hub.lock().unwrap();
-        let writer = room_commands(&hub)?
-            .try_reserve_owned()
+        let commands = room_commands(&hub)?;
+        let writer = commands.try_reserve()
             .map_err(|error| match error {
                 mpsc::error::TrySendError::Full(_) => creation_error("room_busy"),
                 mpsc::error::TrySendError::Closed(_) => creation_error("hosting_unavailable"),
@@ -232,12 +231,12 @@ pub(super) async fn create_copy(
         hub.authority
             .reserve_hosted_creation(&creation)
             .map_err(creation_error)?;
-        writer.send(HostCommand::CreateCopy {
+        session::request(Ok(writer), |result| HostCommand::CreateCopy {
             snapshot,
             scratch,
             result,
-        });
-    }
+        })
+    };
     // After handoff, the room writer's outcome owns the reservation even if the HTTP client leaves.
     tokio::spawn(async move {
         let room_id = &creation.summary().id;

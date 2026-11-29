@@ -6,7 +6,7 @@ use futures_util::{
     future::{AbortHandle, AbortRegistration, Abortable, BoxFuture},
     FutureExt,
 };
-use piik_channel_native::session::HostCommand;
+use piik_channel_native::session::{self, HostCommand};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Mutex};
@@ -510,9 +510,9 @@ impl Connection {
                     }
                     let _ = revoke.send(HostCommand::RevokeWatchReader { resource_id: root }).await;
                 });
-                let (result, response) = oneshot::channel();
-                host.send(HostCommand::RegisterWatchReader { resource_id: root, reader: reader.clone(), result }).await.map_err(|_| anyhow!("hosting_unavailable"))?;
-                let provider = response.await?.map_err(anyhow::Error::msg)?;
+                let provider = session::request(host.reserve().await, |result| HostCommand::RegisterWatchReader {
+                    resource_id: root, reader: reader.clone(), result,
+                }).await?.map_err(anyhow::Error::msg)?;
                 let source = piik_channel_core::wire::WatchByteSource { session_id: provider.session_id, resource_id: root, format };
                 let registration = Registration { reader, source: source.clone(), retired, cancel: cancel.clone(), provider_retired: provider.retired.clone() };
                 let _ = lifetime.send(provider.retired);
@@ -861,6 +861,16 @@ mod tests {
         assert!(connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).is_err());
         let Some(HostCommand::RevokeWatchReader { resource_id }) = commands.recv().await else { panic!("revoke expected") };
         assert_eq!(resource_id, old.resource_id);
+
+        let prepare = connection.prepare_media(page, None, Uuid::new_v4(), host.clone()).unwrap();
+        let lost_reply = async {
+            let Some(HostCommand::RegisterWatchReader { resource_id, .. }) = commands.recv().await else { panic!("register expected") };
+            resource_id
+        };
+        let (failed, unconfirmed) = tokio::join!(prepare, lost_reply);
+        assert_eq!(failed.unwrap_err().to_string(), "hosting_unavailable");
+        let Some(HostCommand::RevokeWatchReader { resource_id }) = commands.recv().await else { panic!("revoke expected") };
+        assert_eq!(resource_id, unconfirmed);
 
         // Only a subsequent explicit prepare registers a fresh reader in the next bank.
         let new_session = Uuid::new_v4();

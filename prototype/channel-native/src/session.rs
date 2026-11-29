@@ -731,6 +731,20 @@ pub enum HostCommand {
     EditCapture(EditCapture),
     PublishCaptureSettings(PublishCaptureSettings),
 }
+
+/// Hand the command to its reserved queue slot now so callers can time or detach just the reply.
+pub fn request<T>(
+    slot: Result<mpsc::Permit<'_, HostCommand>, mpsc::error::SendError<()>>,
+    command: impl FnOnce(oneshot::Sender<T>) -> HostCommand,
+) -> impl Future<Output = Result<T>> {
+    let (result, response) = oneshot::channel();
+    if let Ok(slot) = slot {
+        slot.send(command(result));
+    }
+    // A closed queue drops the sender here, just as a host that exits without answering does.
+    async move { response.await.map_err(|_| anyhow!("hosting_unavailable")) }
+}
+
 impl HostCommand {
     fn unavailable(self, local_endpoint: Option<Uuid>) {
         match self {
