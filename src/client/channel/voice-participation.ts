@@ -1,7 +1,7 @@
 import { debugOperation } from "../lib/debug";
 import type { RoomPreferences } from "../lib/room-preferences";
 import { audioInputConstraints } from "../media/audio-capture";
-import { acquireMediaStream } from "../media/capture-stream";
+import { acquireUserMedia } from "../media/capture-stream";
 import { MicrophoneInput } from "../media/microphone-input";
 import type { MicrophoneMode } from "../media/voice-gate";
 import type { ChannelCommand, ChannelSnapshot } from "./protocol";
@@ -65,7 +65,7 @@ function microphoneConstraints(settings: VoiceInput): MediaStreamConstraints {
 function captureVoiceMicrophone(settings: VoiceInput, signal: AbortSignal): Promise<MediaStream> {
   const requested = microphoneConstraints(settings);
   const complete = debugOperation("capture", "microphone", { requested });
-  return acquireMediaStream(() => navigator.mediaDevices.getUserMedia(requested), signal).then(stream => {
+  return acquireUserMedia(requested, signal).then(stream => {
     complete("applied", { trackId: stream.getAudioTracks()[0]?.id });
     return stream;
   }).catch(error => {

@@ -98,3 +98,63 @@ it("cancels deferred viewer playback when the room pauses before output is ready
     vi.unstubAllGlobals();
   }
 });
+
+it.each([false, true])("silences a wrong sink and restores the latest local mute intent (%s)", async finalMute => {
+  let headphonesAvailable = true;
+  const video = Object.assign(new EventTarget(), {
+    muted: false, volume: .6, paused: false, currentTime: 12, sinkId: "",
+    async setSinkId(id: string) {
+      if (id === "headphones" && !headphonesAvailable) throw new DOMException("Unavailable", "NotFoundError");
+      this.sinkId = id;
+    },
+    pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn(),
+  });
+  vi.stubGlobal("document", { createElement: () => video });
+  const media = new HTMLVideoMedia("https://source.test/watch.mp4", "file");
+  const retire = playbackOutput.attach({ async setSinkId(id: string) {
+    if (id === "speakers") { headphonesAvailable = false; throw new DOMException("Refused", "AbortError"); }
+  } } as HTMLMediaElement);
+  try {
+    await playbackOutput.choose("headphones");
+    await expect(playbackOutput.choose("speakers")).rejects.toThrow("Refused");
+    expect(video).toMatchObject({ muted: true, volume: .6, paused: false, currentTime: 12, sinkId: "speakers" });
+    media.muted = true;
+    media.muted = finalMute;
+    video.volume = .4;
+    video.dispatchEvent(new Event("volumechange"));
+    expect(video.muted).toBe(true);
+    expect(media.muted).toBe(finalMute);
+    await playbackOutput.choose("working");
+    expect(video).toMatchObject({ muted: finalMute, volume: .4, paused: false, currentTime: 12, sinkId: "working" });
+    expect(video.pause).not.toHaveBeenCalled();
+  } finally { media.close(); retire(); await playbackOutput.choose(""); vi.unstubAllGlobals(); }
+});
+
+it.each(["play", "pause", "close"])("honors the latest %s when initial output selection fails", async latest => {
+  let refuse!: (reason: Error) => void;
+  const applying = new Promise<void>((_, reject) => { refuse = reject; });
+  const video = Object.assign(new EventTarget(), {
+    muted: false, volume: .7, paused: true, currentTime: 10, duration: 60, readyState: 4,
+    playbackRate: 1, ended: false, buffered: { length: 0 },
+    setSinkId: vi.fn((id: string) => id === "headphones" ? applying : Promise.resolve()),
+    play: vi.fn(async () => { expect(video.muted).toBe(true); video.paused = false; }),
+    pause: vi.fn(() => { video.paused = true; }), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn(),
+  });
+  vi.stubGlobal("document", { createElement: () => video });
+  await playbackOutput.choose("headphones");
+  const media = new HTMLVideoMedia("https://source.test/watch.mp4", "file");
+  try {
+    await media.patch({ paused: false });
+    if (latest === "pause") await media.patch({ paused: true });
+    else if (latest === "close") media.close();
+    else await media.patch({ position: 20, paused: false });
+    expect(video.play).not.toHaveBeenCalled();
+    refuse(new DOMException("Unavailable", "NotFoundError"));
+    if (latest !== "close") await vi.waitFor(() => expect(playbackOutput.failedFor(media.video)).toBe(true));
+    expect(video.play).toHaveBeenCalledTimes(latest === "play" ? 1 : 0);
+    if (latest === "play") expect(video).toMatchObject({ paused: false, muted: true, currentTime: 20 });
+    await playbackOutput.choose("working");
+    expect(video.play).toHaveBeenCalledTimes(latest === "play" ? 1 : 0);
+    if (latest === "play") expect(video.muted).toBe(false);
+  } finally { media.close(); await playbackOutput.choose(""); vi.unstubAllGlobals(); }
+});

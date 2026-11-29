@@ -31,7 +31,7 @@ import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachm
 import { messageRemoved, type ChannelActions, type HostMediaTarget, type ReportError, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { BrowserHosting, browserRoomStorage } from "./browser-hosting";
-import { validBackupSequence, type BrowserRoomSnapshot, type BrowserRoomStage } from "../../../prototype/channel-browser/src/hosting-contract";
+import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../prototype/channel-browser/src/hosting-contract";
 import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, type AppPageMediaSelection, type ChannelStopShortcut, type NativeCaptureSources, type NativeConnectionMetrics, type NativeExternalInputState, type NativeRelayCapacity } from "./app-link";
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
@@ -2100,8 +2100,8 @@ export class ChannelSession {
   private async restoreRoomArchive(archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }> {
     const initial = this.sessionContext(), owner = roomId ? await this.backupOwner(roomId) : undefined;
     initial();
-    if (this.view.state!.channel.hostingMode === "hosted") {
-      if (!roomId || !owner) throw new Error("room_host_unavailable");
+    if (this.view.state!.channel.hostingMode === "hosted" && !owner?.native) throw new Error("room_host_unavailable");
+    if (roomId && owner?.native) {
       const target = { kind: "room" as const, domainId: this.view.state!.channel.id, roomId };
       const prepared = await prepareHostedRoomArchive(archive, target, initial);
       owner.current();
@@ -2115,15 +2115,10 @@ export class ChannelSession {
         metadata: async value => {
           initial();
           if (value.kind !== "room" || value.domainId !== this.view.state!.channel.id || (roomId && value.policy.id !== roomId)) throw new Error("backup_room_mismatch");
-          if (owner?.native) return;
           const runtime = await loadRoomHosting(); initial();
           stage = await runtime.BrowserRoomHost.stage(roomDatabaseName(value.domainId, value.policy.creatorId), JSON.stringify(value.policy));
         },
-        row: row => {
-          initial();
-          if (stage) return stage.append(row);
-          if (!validBackupSequence(row.seq)) throw new Error("invalid_backup_history");
-        },
+        row: row => { initial(); return stage!.append(row); },
         content: (digest, file) => { initial(); contents.set(digest, file); },
       });
       initial(); owner?.current();
@@ -2160,8 +2155,9 @@ export class ChannelSession {
       let expectedHost = owner?.native ? previousDelivery?.hostSessionId : this.view.sessionId;
       check(); owner?.current();
       if (native) {
-        const archive = source.kind === "restore" ? source.archive : await writeBackup(metadata, source.stage.rows,
-          async entry => contents.get(entry.attachment.sha256.toLowerCase())!);
+        // A portable import can acquire its App writer after switching to the archived identity.
+        const archive = source.kind === "restore" && (!source.stage || !metadata.retainedFiles.length)
+          ? source.archive : await writeBackup({ ...metadata, retainedFiles: [] }, source.stage!.rows);
         check(); owner?.current();
         if (!owner && (this.app !== app || !app?.connected)) throw new Error("app_disconnected");
         const restored = await native.restore(archive);
@@ -2954,7 +2950,7 @@ export class ChannelSession {
     const confirmPage = candidateId && byteSource ? async () => {
       await page.select(candidateId, false, byteSource.resourceId);
       delete selection.pendingCandidateId;
-      await page.patch({ paused: true });
+      await page.patch({ paused: true }, candidateId);
     } : undefined;
     await this.commitWatch(roomId, source, media, selection, byteSource, confirmPage);
   }
@@ -3063,11 +3059,14 @@ export class ChannelSession {
     return this.action(`watch-video:${id}`, async () => {
       const player = this.pendingWatchPlayer(id), media = player?.media;
       const page = media?.page;
-      if (!player || !(page instanceof AppPage) || !page.candidates.some(value => value.id === candidateId)) throw new Error("watch_page_unavailable");
+      if (!player || !(media instanceof AppPageMedia) || !(page instanceof AppPage) || !page.candidates.some(value => value.id === candidateId)) throw new Error("watch_page_unavailable");
       try {
         await page.select(candidateId, true);
+        player.signal.throwIfAborted();
+        media.bindCandidate(candidateId);
         await player.ready();
         await this.joinWatchAndSyncClock(id, player, "direct");
+        await player.inheritListening(this.watchPlayer(id));
         const activity = this.view.state?.watchActivities.find(activity => activity.id === id);
         if (!activity || this.pendingWatchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
         this.preferRoute(id, "direct");

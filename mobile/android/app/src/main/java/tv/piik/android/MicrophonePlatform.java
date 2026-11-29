@@ -10,7 +10,8 @@ import org.json.JSONObject;
 public final class MicrophonePlatform implements CaptureRequest {
   private final Context context;
   private final String deviceId;
-  private boolean requested, approved, denied, closed, foreground;
+  private String pickerId;
+  private boolean approved, denied, closed, foreground;
   private String error;
   private AudioRecord record;
   private AppRuntimeService service;
@@ -28,6 +29,13 @@ public final class MicrophonePlatform implements CaptureRequest {
     }
     return result.toString();
   }
+  public synchronized void queue(String id) {
+    service = AppRuntimeService.instance;
+    if (closed || service == null) throw new IllegalStateException("App runtime stopped");
+    pickerId = id;
+    service.captureRequests.add(this);
+  }
+  public String pickerId() { return pickerId; }
   public synchronized boolean isClosed() { return closed; }
   public synchronized boolean needsAudioPermission() {
     return !denied && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED;
@@ -53,18 +61,6 @@ public final class MicrophonePlatform implements CaptureRequest {
     notifyAll();
   }
   public synchronized AudioRecord audio() throws InterruptedException {
-    if (!requested && !closed) {
-      requested = true;
-      AppRuntimeService.main.post(() -> {
-        synchronized (this) {
-          if (closed) return;
-          service = AppRuntimeService.instance;
-          if (service == null) { error = "App runtime stopped"; close(); return; }
-          service.captureRequests.add(this);
-          service.notifyActivity();
-        }
-      });
-    }
     while (!closed && !approved) wait();
     if (error != null) throw new IllegalStateException(error);
     if (closed) throw new IllegalStateException("microphone stopped");

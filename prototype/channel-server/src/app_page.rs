@@ -108,8 +108,14 @@ pub enum Operation {
         #[serde(default)]
         candidate_id: Option<Uuid>,
     },
-    PagePatch {
+    PageReadElement {
         page_id: Uuid,
+        candidate_id: Uuid,
+    },
+    PagePatchCandidate {
+        page_id: Uuid,
+        candidate_id: Uuid,
+        original_page: bool,
         patch: Patch,
     },
     PageFocus {
@@ -190,6 +196,10 @@ pub enum ResourceRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Patch {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
@@ -198,10 +208,11 @@ pub struct Patch {
 }
 impl Patch {
     pub fn validate(&self) -> Result<()> {
-        if self.position.is_none() && self.paused.is_none() && self.rate.is_none() {
+        if self.position.is_none() && self.paused.is_none() && self.rate.is_none() && self.volume.is_none() && self.muted.is_none() {
             bail!("invalid_watch_playback");
         }
-        if self.position.is_some_and(|v| !v.is_finite() || v < 0.)
+        if self.volume.is_some_and(|v| !(0.0..=1.0).contains(&v))
+            || self.position.is_some_and(|v| !v.is_finite() || v < 0.)
             || self
                 .rate
                 .is_some_and(|v| !v.is_finite() || v <= 0. || v > 16.)
@@ -214,6 +225,10 @@ impl Patch {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MediaState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
     pub position: f64,
     pub paused: bool,
     pub rate: f64,
@@ -225,6 +240,8 @@ pub struct MediaState {
 impl MediaState {
     pub fn validate(&self) -> Result<()> {
         Patch {
+            volume: self.volume,
+            muted: self.muted,
             position: Some(self.position),
             rate: Some(self.rate),
             paused: None,
@@ -692,7 +709,7 @@ impl Connection {
                 bail!("invalid_watch_url");
             }
         }
-        if let Operation::PagePatch { patch, .. } = &operation {
+        if let Operation::PagePatchCandidate { patch, .. } = &operation {
             patch.validate()?;
         }
         let commit = match &operation {
@@ -1521,7 +1538,7 @@ mod tests {
         let (events, _queue) = mpsc::channel(8);
         let connection = Connection::new(Some(Arc::new(|command| {
             if let Command::Request { operation, reply, .. } = command {
-                let Operation::PagePatch { patch, .. } = operation else { panic!("wrong operation") };
+                let Operation::PagePatchCandidate { patch, .. } = operation else { panic!("wrong operation") };
                 assert_eq!(serde_json::to_value(patch).unwrap(), serde_json::json!({"position":1.0}));
                 reply.send(Ok(Value::Bool(true))).unwrap();
             }
@@ -1529,9 +1546,9 @@ mod tests {
         })), events);
         let id = Uuid::new_v4();
         let operation = |patch: Value| serde_json::from_value(serde_json::json!({
-            "type":"page_patch", "pageId":id, "patch":patch
+            "type":"page_patch_candidate", "pageId":id, "candidateId":Uuid::new_v4(), "originalPage":true, "patch":patch
         })).unwrap();
-        for empty in [serde_json::json!({}), serde_json::json!({"volume":0.5})] {
+        for empty in [serde_json::json!({}), serde_json::json!({"volume":1.5})] {
             assert_eq!(connection.request(operation(empty)).await.unwrap_err().to_string(), "invalid_watch_playback");
         }
         let change = serde_json::json!({"position":1,"headers":{}});
@@ -1544,6 +1561,8 @@ mod tests {
         assert!(!valid_url("file:///secret"));
         assert!(!valid_url("https://name:password@example.com/"));
         assert!(Patch {
+            volume: None,
+            muted: None,
             position: None,
             paused: None,
             rate: Some(17.)

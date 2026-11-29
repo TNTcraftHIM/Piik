@@ -51,6 +51,7 @@
   });
   resources.observe({ type: 'resource', buffered: true });
   const state = video => ({ position: video.currentTime, paused: video.paused, rate: video.playbackRate,
+    volume: video.volume, muted: video.muted,
     duration: Number.isFinite(video.duration) ? video.duration : null, readyState: video.readyState, ended: video.ended,
     buffered: Array.from({ length: video.buffered.length }, (_, index) => [video.buffered.start(index), video.buffered.end(index)]) });
   let timer;
@@ -121,7 +122,7 @@
       entry.lifetime = lifetime;
       byVideo.set(video, entry); elements.set(media, entry);
       for (const event of ['emptied', 'loadstart']) video.addEventListener(event, report, { signal: lifetime.signal });
-      for (const event of ['emptied', 'loadedmetadata', 'loadeddata', 'play', 'playing', 'pause', 'seeked', 'ratechange', 'ended', 'waiting', 'error']) {
+      for (const event of ['emptied', 'loadedmetadata', 'loadeddata', 'play', 'playing', 'pause', 'seeked', 'ratechange', 'volumechange', 'ended', 'waiting', 'error']) {
         video.addEventListener(event, () => {
           if (!video.isConnected) return;
           send({ kind: 'sample', media, resource: resource(entry), revision: entry.revision, event });
@@ -155,6 +156,8 @@
     try {
       if (command.kind === 'patch') {
         const value = command.patch;
+        if (value.volume !== undefined) video.volume = value.volume;
+        if (value.muted !== undefined) video.muted = value.muted;
         if (value.position !== undefined) video.currentTime = value.position;
         if (value.rate !== undefined) video.playbackRate = value.rate;
         if (value.paused !== undefined) {

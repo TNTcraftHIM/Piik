@@ -97,6 +97,7 @@ enum MediaEvent {
     Pause,
     Seeked,
     Ratechange,
+    Volumechange,
     Ended,
     Waiting,
     Error,
@@ -259,7 +260,7 @@ impl Page {
             self.emit(catalog);
         }
     }
-    fn request(&mut self, candidate_id: Option<Uuid>, selecting: bool, patch: Option<page::Patch>, reply: Reply) {
+    fn request(&mut self, candidate_id: Option<Uuid>, original_page: bool, selecting: bool, patch: Option<page::Patch>, reply: Reply) {
         self.pending.retain(|_, pending| !pending.reply.is_closed());
         let Some((id, candidate)) = candidate_id.or(self.selected)
             .and_then(|id| self.candidates.get(&id).map(|candidate| (id, candidate))) else {
@@ -281,7 +282,7 @@ impl Page {
         };
         let request = Uuid::new_v4();
         let command = json!({"bridge":"piik-page-command","kind":if patch.is_some(){"patch"}else{"read"},
-            "originalPage":self.original_page,"frame":candidate.frame,"media":candidate.source.media,"revision":candidate.source.revision,"request":request,"patch":patch});
+            "originalPage":original_page,"frame":candidate.frame,"media":candidate.source.media,"revision":candidate.source.revision,"request":request,"patch":patch});
         match self
             .views
             .borrow()
@@ -718,8 +719,9 @@ impl Pages {
         }
         let id = match &operation {
             Operation::PageSelect { page_id, .. }
+            | Operation::PageReadElement { page_id, .. }
             | Operation::PageRead { page_id, .. }
-            | Operation::PagePatch { page_id, .. }
+            | Operation::PagePatchCandidate { page_id, .. }
             | Operation::PageFocus { page_id }
             | Operation::PageHide { page_id }
             | Operation::PageClose { page_id }
@@ -764,7 +766,7 @@ impl Pages {
                     return;
                 }
                 if resource_id.is_some() {
-                    page.request(Some(candidate_id), true, None, reply);
+                    page.request(Some(candidate_id), false, true, None, reply);
                     return;
                 }
                 if page.selected.is_some_and(|id| id != candidate_id) {
@@ -786,10 +788,12 @@ impl Pages {
                 page.selected = Some(candidate_id);
                 page.original_page = original_page;
                 page.candidates();
-                page.request(None, true, None, reply);
+                page.request(None, original_page, true, None, reply);
             }
-            Operation::PageRead { candidate_id, .. } => page.request(candidate_id, false, None, reply),
-            Operation::PagePatch { patch, .. } => page.request(None, false, Some(patch), reply),
+            Operation::PageRead { candidate_id, .. } => page.request(candidate_id, false, false, None, reply),
+            Operation::PageReadElement { candidate_id, .. } => page.request(Some(candidate_id), true, false, None, reply),
+            Operation::PagePatchCandidate { candidate_id, original_page, patch, .. } =>
+                page.request(Some(candidate_id), original_page, false, Some(patch), reply),
             Operation::PageHide { .. } => {
                 let views = page.views.borrow();
                 let view = page

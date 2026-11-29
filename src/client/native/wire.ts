@@ -22,6 +22,7 @@ export const unsupportedVideoFormatSchema = unsupportedH264FormatSchema.or(
 );
 
 export const nativePageStateSchema = z.object({
+  volume: z.number().min(0).max(1).optional(), muted: z.boolean().optional(),
   position: z.number().finite().nonnegative(), paused: z.boolean(), rate: z.number().positive().max(16),
   duration: z.number().finite().nonnegative().nullable(), readyState: z.number().int().min(0).max(4), ended: z.boolean(),
   buffered: z.array(z.tuple([z.number().finite().nonnegative(), z.number().finite().nonnegative()]).refine(([start, end]) => end >= start)),
@@ -98,7 +99,7 @@ export const nativePageIndexedSelectionSchema = z.object({
   video: nativePageIndexedTrackRecipeSchema, audio: nativePageIndexedTrackRecipeSchema.optional(),
 }).strict().refine(value => value.video.choiceId !== value.audio?.choiceId);
 export type NativePageIndexedSelection = z.infer<typeof nativePageIndexedSelectionSchema>;
-const pageSampleEventSchema = z.enum(["emptied", "loadedmetadata", "loadeddata", "play", "playing", "pause", "seeked", "ratechange", "ended", "waiting", "error"]);
+const pageSampleEventSchema = z.enum(["emptied", "loadedmetadata", "loadeddata", "play", "playing", "pause", "seeked", "ratechange", "volumechange", "ended", "waiting", "error"]);
 export const nativePageEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("page_media_changed"), pageId: z.uuid() }),
   z.object({ type: z.literal("page_selection_lost"), pageId: z.uuid(), candidateId: z.uuid() }),

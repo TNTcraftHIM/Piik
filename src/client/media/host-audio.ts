@@ -1,7 +1,7 @@
 import type { BrowserCaptureSource } from "./quality";
 import { audioInputConstraints } from "./audio-capture";
 import { MicrophoneInput } from "./microphone-input";
-import { acquireMediaStream } from "./capture-stream";
+import { acquireUserMedia } from "./capture-stream";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { debugOperation } from "../lib/debug";
 
@@ -90,8 +90,8 @@ export class HostAudio {
     let stream: MediaStream | undefined, input: MicrophoneInput | undefined;
     try {
       const resumed = Promise.all([context.resume(), this.context.resume()]).then(() => true, () => false);
-      stream = await acquireMediaStream(() => navigator.mediaDevices.getUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
-        ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false }), request.signal);
+      stream = await acquireUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
+        ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false }, request.signal);
       if (!await waitForConnectionOperation(request.signal, () => resumed)) throw new Error("Microphone audio could not start");
       request.signal.throwIfAborted();
       if (!stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("No live microphone");

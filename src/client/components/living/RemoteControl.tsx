@@ -112,11 +112,14 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   }, [active]);
   useEffect(() => {
     setGamepadConnected(false);
-    if (!active || !gamepadAvailable) return;
-    const current = new RemoteGamepad(input, setGamepadConnected, window, document, !keyboardOpen);
+    if (!controlled || !gamepadAvailable) return;
+    const current = new RemoteGamepad(input, setGamepadConnected);
     gamepad.current = current;
     return () => { gamepad.current = null; current.dispose(); };
-  }, [active, gamepadAvailable, keyboardOpen, state?.grant, channel, input]);
+  }, [controlled, gamepadAvailable, state?.grant, channel, input]);
+  useEffect(() => {
+    gamepad.current?.setCapture(active, !keyboardOpen);
+  }, [active, keyboardOpen, controlled, gamepadAvailable, state?.grant, channel, input]);
   useLayoutEffect(() => {
     const video = videoRef.current;
     const element = surface.current;

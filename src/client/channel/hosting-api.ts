@@ -68,8 +68,7 @@ export class NativeRoomHosting {
           throw new RoomCreationInterrupted(failure.data.roomId, true);
         if (failure.data.error === "room_creation_unconfirmed")
           throw new RoomCreationInterrupted(failure.data.roomId, false);
-        if ((response.status >= 400 && response.status < 500) || failure.data.error === "hosting_unavailable"
-          || (response.status === 507 && failure.data.error === "restore_scratch_limit"))
+        if (submissionRejected(response.status, failure.data.error))
           throw new Error(failure.data.error);
         throw new RoomCreationInterrupted(failure.data.roomId, false);
       }
@@ -102,10 +101,16 @@ async function restoreRequest<T>(url: string, authorization: HeadersInit, archiv
     if (result.success) return result.data;
   } else if (response && response.status >= 400) {
     const failure = failureSchema.safeParse(value);
-    if (failure.success && (response.status < 500 || (response.status === 507 && failure.data.error === "restore_scratch_limit")))
+    if (failure.success && submissionRejected(response.status, failure.data.error))
       throw new Error(failure.data.error);
   }
   throw new Error(unconfirmed);
+}
+
+// Both room submission endpoints distinguish an unavailable command queue from a lost writer reply.
+function submissionRejected(status: number, error: string): boolean {
+  return (status >= 400 && status < 500) || (status === 503 && error === "hosting_unavailable")
+    || (status === 507 && error === "restore_scratch_limit");
 }
 
 async function hostingRequest(url: string, authorization: HeadersInit, archive?: Blob, signal?: AbortSignal): Promise<Response> {

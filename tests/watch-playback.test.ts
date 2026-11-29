@@ -819,3 +819,32 @@ test("a slower reply that agrees with the kept clock changes nothing, and one th
     expect(await anchor()).toBe(18_000);
   } finally { player.close(); }
 });
+
+test("original-page listening reads the selected element and never publishes a room edit", async () => {
+  const candidateId = crypto.randomUUID();
+  const state = { position: 9, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [], volume: 0, muted: true };
+  const request = vi.fn(async (command: { type: string; candidateId?: unknown; patch?: unknown }) => {
+    expect(command.candidateId).toBe(candidateId);
+    if (command.type === "page_read_element") return state;
+    expect(command.type).toBe("page_patch_candidate");
+    Object.assign(state, command.patch);
+    return null;
+  });
+  const page = new AppPage(crypto.randomUUID(), "https://video.test/", request, () => {}, () => {});
+  const player = new WatchPlayer("room", true, new AppPageMedia(page, candidateId), vi.fn());
+  const publish = vi.fn(async () => {});
+  try {
+    player.activate(publish);
+    await player.ready();
+    expect(player.localListening).toEqual({ volume: 0, muted: true });
+    expect(request.mock.calls.every(([command]) => command.type === "page_read_element")).toBe(true);
+    await player.setListening({ volume: 0.35, muted: false });
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ candidateId, patch: { volume: 0.35, muted: false } }), expect.anything());
+    state.volume = 0.6;
+    page.receive({ type: "page_sample", pageId: page.id, candidateId, event: "volumechange" });
+    await player.serialize(async () => {});
+    expect(player.localListening).toEqual({ volume: 0.6, muted: false });
+    expect(state).toMatchObject({ position: 9, rate: 1, paused: true });
+    expect(publish).not.toHaveBeenCalled();
+  } finally { player.close(); }
+});

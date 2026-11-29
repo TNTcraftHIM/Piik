@@ -1025,7 +1025,7 @@ pub fn run(mut config: Config, port: Option<u16>) -> Result<()> {
             Event::UserEvent(ServiceEvent::ResetWebsitePermissions(command)) => {
                 if let Some((site, reply)) = command.lock().unwrap().take() {
                     if let Some(profile) = &permission_profile {
-                        permission::reset(profile, &site, reply);
+                        permission::reset(profile, &site, pending.clone(), permission_events.clone(), reply);
                     } else {
                         let _ = reply.send(Err("Website permission reset is unavailable".into()));
                     }
@@ -1324,7 +1324,7 @@ pub fn run(mut config: Config, port: Option<u16>) -> Result<()> {
                 let _ = permission_events.send_event(ServiceEvent::Permission);
             }
             while present_permission && prompt.is_none() {
-                let Some(request) = pending.borrow_mut().pop_front() else {
+                let Some(mut request) = pending.borrow_mut().pop_front() else {
                     break;
                 };
                 if !request.is_current() {
@@ -1342,6 +1342,20 @@ pub fn run(mut config: Config, port: Option<u16>) -> Result<()> {
                             .map(|child| child.window.clone())
                     });
                 if let Some(owner) = owner {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::{
+                        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                    };
+                    match request.saved_state(permission_profile.as_ref(), &permission_events) {
+                        None => {
+                            pending.borrow_mut().push_front(request);
+                            break;
+                        }
+                        Some(state) if state != COREWEBVIEW2_PERMISSION_STATE_DEFAULT => {
+                            request.complete(state == COREWEBVIEW2_PERMISSION_STATE_ALLOW, false);
+                            continue;
+                        }
+                        _ => {}
+                    }
                     match Prompt::new(
                         target,
                         permission_events.clone(),

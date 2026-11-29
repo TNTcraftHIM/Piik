@@ -15,7 +15,7 @@ import { debugOperation } from "../lib/debug";
 import { debugTrack } from "../lib/debug-webrtc";
 import { applySenderCaptureConstraints, senderCaptureTrack } from "./sender-video-track";
 import { cameraCaptureConstraints } from "./capture-devices";
-import { acquireMediaStream } from "./capture-stream";
+import { acquireMediaStream, acquireUserMedia } from "./capture-stream";
 
 export type {
   DegradationPreference,
@@ -291,8 +291,8 @@ export type BrowserCaptureSource = "browser" | "camera";
 export async function captureBrowserSource(profile: QualityProfile, source: BrowserCaptureSource, deviceId = "", signal?: AbortSignal): Promise<MediaStream> {
   if (source !== "camera") return captureDisplay(profile, signal);
   requireCaptureProfile(profile);
-  const stream = await acquireMediaStream(() => navigator.mediaDevices.getUserMedia({ audio: false,
-    video: cameraCaptureConstraints(profile.resolution, profile.maxFramerate, deviceId) }), signal);
+  const stream = await acquireUserMedia({ audio: false,
+    video: cameraCaptureConstraints(profile.resolution, profile.maxFramerate, deviceId) }, signal);
   const track = stream.getVideoTracks()[0];
   if (!track || track.readyState === "ended") {
     stream.getTracks().forEach((track) => track.stop());

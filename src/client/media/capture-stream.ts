@@ -16,3 +16,16 @@ export async function acquireMediaStream(start: () => Promise<MediaStream>, sign
     });
   });
 }
+
+/** Device access can fail with AbortError even while the caller still wants capture. */
+export async function acquireUserMedia(constraints: MediaStreamConstraints, signal?: AbortSignal): Promise<MediaStream> {
+  try {
+    return await acquireMediaStream(() => navigator.mediaDevices.getUserMedia(constraints), signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error(constraints.audio ? "microphone_unavailable" : "capture_unavailable", { cause: error });
+    }
+    throw error;
+  }
+}

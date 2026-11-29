@@ -1,5 +1,5 @@
 import { watchPlaybackSchema, type WatchPlayback, type WatchMode } from "./protocol";
-import { watchSeekPosition, type WatchMedia, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
+import { watchSeekPosition, type WatchListening, type WatchMedia, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
 
 const mediaFailure = (error?: unknown): string => error instanceof Error && error.message ? error.message : "watch_media_failed";
 const HAVE_CURRENT_DATA = 2;
@@ -78,6 +78,10 @@ export class WatchPlayer {
     private changed: () => void, private closed: () => void = () => {}) {
     this.unlisten = media.listen(event => {
       if (event === "closed") { this.close(); this.closed(); return; }
+      if (event === "volumechange") {
+        void this.serialize(async () => this.observe(await media.read())).catch(() => {});
+        return;
+      }
       if (event === "source-unavailable") { this.sourceUnavailable(); return; }
       if (event === "error") void this.mediaError();
       if (event === "playing") {
@@ -143,17 +147,47 @@ export class WatchPlayer {
     this.changed();
     if (this.publishPlayback && state) void this.publish(true).catch(() => {});
   }
-  private listening?: Pick<HTMLVideoElement, "volume" | "muted">;
-  inheritListening(previous?: WatchPlayer): void {
-    const settings = previous?.video ?? previous?.listening;
+  private listening?: WatchListening;
+  get localListening(): WatchListening | undefined {
+    const surface = this.presentation;
+    if (surface.kind === "video") return { volume: surface.element.volume, muted: (surface.audio ?? surface.element).muted };
+    const state = this.localState;
+    if (this.media.setListening && state?.volume !== undefined && state.muted !== undefined)
+      return { volume: state.volume, muted: state.muted };
+  }
+  private pendingListening?: Partial<WatchListening>;
+  setListening(value: Partial<WatchListening>): Promise<void> {
+    const surface = this.presentation;
+    if (surface.kind === "video") {
+      if (value.volume !== undefined) surface.element.volume = value.volume;
+      if (value.muted !== undefined) (surface.audio ?? surface.element).muted = value.muted;
+      return Promise.resolve();
+    }
+    if (!this.media.setListening) return Promise.resolve();
+    if (this.pendingListening) {
+      Object.assign(this.pendingListening, value);
+      return Promise.resolve();
+    }
+    this.pendingListening = { ...value };
+    return this.serialize(async () => {
+      const change = this.pendingListening!;
+      this.pendingListening = undefined;
+      await this.media.setListening!(change);
+    });
+  }
+  inheritListening(previous?: WatchPlayer): void | Promise<void> {
+    const settings = previous?.localListening ?? previous?.listening;
     if (!settings) return;
     const { volume, muted } = settings;
-    const video = this.video;
-    if (video) {
-      video.volume = volume;
-      video.muted = muted;
+    const surface = this.presentation;
+    if (surface.kind === "video") {
+      surface.element.volume = volume;
+      (surface.audio ?? surface.element).muted = muted;
     } else {
       this.listening = { volume, muted };
+      if (this.media.setListening) return this.media.read().then(state => {
+        if (state.volume !== undefined && state.muted !== undefined) return this.setListening({ volume, muted });
+      });
     }
   }
   inheritClock(player: WatchPlayer): void { this.offset = player.offset; this.offsetSpan = player.offsetSpan; }

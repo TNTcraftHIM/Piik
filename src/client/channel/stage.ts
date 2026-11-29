@@ -248,7 +248,6 @@ export class Stage {
   confirmWatch(id: string, player: WatchPlayer): void {
     if (this.preparations.get(id) !== player) throw new DOMException("Cancelled", "AbortError");
     this.preparations.delete(id);
-    player.inheritListening(this.players.get(id));
     this.useWatch(id, player);
   }
 

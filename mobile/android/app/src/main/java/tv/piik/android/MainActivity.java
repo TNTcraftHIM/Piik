@@ -9,6 +9,7 @@ import android.widget.*;
 // Both requests use the existing visible-App permission queue; each retains
 // its own capture resource and cancellation lifetime.
 interface CaptureRequest extends AutoCloseable {
+  String pickerId();
   boolean isClosed();
   boolean needsAudioPermission();
   void audioPermission(boolean granted);
@@ -30,7 +31,7 @@ public final class MainActivity extends Activity {
   boolean mediaEntry() {
     Uri uri = getIntent().getData();
     return uri != null && "piik".equals(uri.getScheme()) && "media".equals(uri.getAuthority())
-        && uri.getQuery() == null && uri.getFragment() == null && uri.getPathSegments().size() <= 1;
+        && uri.getQuery() == null && uri.getFragment() == null && uri.getPathSegments().size() == 1;
   }
   boolean wakeEntry() {
     return getIntent().getData() != null && "piik://app".equals(getIntent().getData().toString());
@@ -112,7 +113,7 @@ public final class MainActivity extends Activity {
     if (current != this || !visible || isFinishing() || notificationRequest) return;
     if (mediaEntry() && (pending == null || pending.service != service)) { finish(); return; }
     if (service.failure != null) {
-      showRuntimeFailure();
+      showRuntimeFailure(service);
       return;
     }
     var owner = service.runtime;
@@ -157,15 +158,12 @@ public final class MainActivity extends Activity {
     if (pending.capture == null) {
       String captureId = getIntent().getData().getLastPathSegment();
       for (CaptureRequest candidate : service.captureRequests) {
-        boolean matches = candidate instanceof CapturePlatform screen
-            ? screen.captureId.equals(captureId) : captureId == null;
-        if (matches && service.captureRequests.remove(candidate)) { pending.capture = candidate; break; }
+        if (captureId.equals(candidate.pickerId()) && service.captureRequests.remove(candidate)) { pending.capture = candidate; break; }
       }
-      if (captureId != null && pending.capture == null) { finish(); return; }
-      if (pending.capture != null) pending.capture.presented(this);
+      if (pending.capture == null) { finish(); return; }
+      pending.capture.presented(this);
     }
     CaptureRequest capture = pending.capture;
-    if (capture == null) return;
     if (capture.isClosed()) { captureClosed(capture); return; }
     if (pending.projectionRequest || pending.audioRequest) return;
     if (capture.needsAudioPermission()) {
@@ -205,7 +203,7 @@ public final class MainActivity extends Activity {
     super.onDestroy();
   }
 
-  void showRuntimeFailure() {
+  void showRuntimeFailure(AppRuntimeService service) {
     LinearLayout failure = new LinearLayout(this);
     failure.setOrientation(LinearLayout.VERTICAL);
     failure.setPadding(24, 48, 24, 24);
@@ -216,7 +214,7 @@ public final class MainActivity extends Activity {
     restart.setText(R.string.restart_piik);
     restart.setOnClickListener(
         ignored -> {
-          AppRuntimeService.stop();
+          if (AppRuntimeService.instance == service) service.stopSelf();
           finish();
           startActivity(new Intent(this, MainActivity.class));
         });

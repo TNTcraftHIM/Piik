@@ -98,14 +98,28 @@ test("same element changes its resource without changing identity, and removing 
   expect(JSON.parse(bridge.bodies.at(-1)!)).toMatchObject({ candidates: [], removed: [id] });
 });
 
-test("original page seeks its selected element after a Blob resource replacement", async () => {
-  const bridge = candidateBridge(), video = ownedVideo(0);
-  bridge.setVideos([video]);
-  const { frame, candidates: [{ media, revision }] } = JSON.parse(bridge.bodies.at(-1)!);
-  video.currentSrc = "blob:https://owned.test/replacement";
-  await bridge.message({ data: { bridge: "piik-page-command", frame, media, revision, originalPage: true,
-    kind: "patch", request: webcrypto.randomUUID(), patch: { position: 12 } } });
-  expect(video.currentTime).toBe(12);
+test("original-page controls follow their bound element through Blob replacement and stop at removal", async () => {
+  const bridge = candidateBridge(), a = ownedVideo(0), b = ownedVideo(1);
+  bridge.setVideos([a, b]);
+  const { frame, candidates } = JSON.parse(bridge.bodies.at(-1)!);
+  const readB = { bridge: "piik-page-command", frame, media: candidates[1].media, revision: candidates[1].revision,
+    originalPage: true, kind: "read", request: webcrypto.randomUUID() };
+  b.currentSrc = "blob:https://owned.test/replacement";
+  await bridge.message({ data: readB });
+  expect(JSON.parse(bridge.bodies.at(-1)!)).toMatchObject({ request: readB.request, state: { position: 0 } });
+  await bridge.message({ data: { ...readB, originalPage: false } });
+  expect(JSON.parse(bridge.bodies.at(-1)!)).toMatchObject({ error: "page_candidate_unavailable" });
+  a.currentSrc = "blob:https://owned.test/old-player-next-video";
+  const seekA = { ...readB, media: candidates[0].media, revision: candidates[0].revision,
+    kind: "patch", patch: { position: 12 } };
+  await bridge.message({ data: seekA });
+  expect(a.currentTime).toBe(12);
+  expect(b.currentTime).toBe(0);
+  a.isConnected = false;
+  bridge.setVideos([b]);
+  await bridge.message({ data: seekA });
+  expect(JSON.parse(bridge.bodies.at(-1)!)).toMatchObject({ error: "page_candidate_unavailable" });
+  expect(b.currentTime).toBe(0);
 });
 
 test.each(["currentSrc", "src", "source"])("rebuilding the sole player of the same resource keeps its commands on the replacement (%s)", async declaration => {
@@ -342,4 +356,20 @@ test("candidate titles keep a supplementary character at the Native scalar limit
   bridge.setVideos([first, next]);
   const { candidates } = JSON.parse(bridge.bodies.at(-1)!);
   expect(candidates.map((candidate: { title: string }) => candidate.title)).toEqual([first.title, prefix + face]);
+});
+
+test("the page bridge reads and adjusts the selected video's own sound independently of playback", async () => {
+  const bridge = candidateBridge(), first = Object.assign(ownedVideo(0), { volume: 0.6, muted: false });
+  const chosen = Object.assign(ownedVideo(1), { volume: 0, muted: true });
+  bridge.setVideos([first, chosen]);
+  const { frame, candidates } = JSON.parse(bridge.bodies.at(-1)!);
+  const command = { bridge: "piik-page-command", frame, media: candidates[1].media, revision: candidates[1].revision,
+    originalPage: true, kind: "read", request: webcrypto.randomUUID() };
+  await bridge.message({ data: command });
+  expect(JSON.parse(bridge.bodies.at(-1)!)).toMatchObject({ state: { volume: 0, muted: true } });
+  await bridge.message({ data: { ...command, kind: "patch", patch: { volume: 0.35 } } });
+  expect(chosen).toMatchObject({ volume: 0.35, muted: true, currentTime: 0, playbackRate: 1, paused: true });
+  chosen.muted = false; chosen.dispatchEvent(new Event("volumechange"));
+  expect(JSON.parse(bridge.bodies.at(-1)!)).toMatchObject({ kind: "sample", media: command.media, event: "volumechange" });
+  expect(first.volume).toBe(0.6);
 });

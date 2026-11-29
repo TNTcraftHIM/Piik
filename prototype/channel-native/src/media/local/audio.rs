@@ -58,7 +58,7 @@ enum Request {
     CommitSystem(watch::Receiver<bool>, oneshot::Sender<Result<()>>),
     StopSystem(oneshot::Sender<Result<()>>),
     // None disables commentary while retaining the actor's current device and gain.
-    Microphone(Option<SourceMicrophoneSettings>, oneshot::Sender<Result<()>>),
+    Microphone(Option<SourceMicrophoneSettings>, Option<oneshot::Sender<Uuid>>, oneshot::Sender<Result<()>>),
     CancelMicrophone(oneshot::Sender<Result<()>>),
 }
 struct Preparing {
@@ -183,10 +183,14 @@ impl Control {
             .map_err(|_| anyhow!("capture_unavailable"))?;
         wait.await.map_err(|_| anyhow!("capture_unavailable"))?
     }
+    #[cfg(test)]
     pub async fn configure_microphone(&self, settings: Option<SourceMicrophoneSettings>) -> Result<()> {
+        self.configure_microphone_with_picker(settings, None).await
+    }
+    pub async fn configure_microphone_with_picker(&self, settings: Option<SourceMicrophoneSettings>, picker: Option<oneshot::Sender<Uuid>>) -> Result<()> {
         let (done, wait) = oneshot::channel();
         self.requests
-            .send(Request::Microphone(settings, done))
+            .send(Request::Microphone(settings, picker, done))
             .await
             .map_err(|_| anyhow!("capture_unavailable"))?;
         wait.await.map_err(|_| anyhow!("capture_unavailable"))?
@@ -314,7 +318,7 @@ fn run(
                                 response = Some((reply, Ok(())));
                             }
                         }
-                        Some(Request::Microphone(settings, reply)) => {
+                        Some(Request::Microphone(settings, _picker, reply)) => {
                             let next = settings.unwrap_or_else(|| SourceMicrophoneSettings {
                                 enabled: false, ..microphone.clone()
                             });
@@ -335,7 +339,11 @@ fn run(
                                 response = Some((reply, Ok(())));
                             } else {
                                 match open_microphone(next.device_id.clone()) {
-                                    Ok(capture) => pending = Some(Preparing::new(Input { capture, system: None }, PreparingKind::Microphone(next), reply)),
+                                    Ok(capture) => {
+                                        #[cfg(target_os = "android")]
+                                        if let (Some(picker), Some(id)) = (_picker, capture.picker_id) { let _ = picker.send(id); }
+                                        pending = Some(Preparing::new(Input { capture, system: None }, PreparingKind::Microphone(next), reply));
+                                    }
                                     Err(error) => { response = Some((reply, Err(error))); }
                                 }
                             }
@@ -1001,12 +1009,12 @@ mod tests {
                 assert!(settings.enabled);
                 settings.device_id = "previous-device".into();
                 settings.volume = 0.2;
-                assert!(owner.configure_microphone("room", previous, Some(successor), settings.clone()).is_err());
+                assert!(owner.configure_microphone("room", previous, Some(successor), settings.clone(), oneshot::channel().0).is_err());
                 settings.enabled = false;
-                assert!(owner.configure_microphone("other", previous, Some(successor), settings.clone()).is_err());
+                assert!(owner.configure_microphone("other", previous, Some(successor), settings.clone(), oneshot::channel().0).is_err());
                 // Off can arrive after selection or while the previous video has stopped.
                 let current = preparing_microphone.then_some(successor);
-                let off = owner.configure_microphone("room", previous, current, settings)?.await;
+                let off = owner.configure_microphone("room", previous, current, settings, oneshot::channel().0)?.await;
                 let stopped = mic_control.is_stopped();
                 let state = control.state.borrow().clone();
                 let pending_mic_stopped = candidate_control.is_stopped();
@@ -1017,7 +1025,7 @@ mod tests {
                 let edited = SourceMicrophoneSettings {
                     enabled: false, device_id: "chosen-while-off".into(), volume: 0.4,
                 };
-                let applied = owner.configure_microphone("room", successor, Some(successor), edited.clone())?.await?;
+                let applied = owner.configure_microphone("room", successor, Some(successor), edited.clone(), oneshot::channel().0)?.await?;
                 assert_eq!(applied, edited);
                 control.stop();
                 task.await?;

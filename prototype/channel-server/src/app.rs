@@ -2700,17 +2700,27 @@ async fn connection(
                         room_id,
                         settings,
                     } => {
+                        let (picker, ready) = oneshot::channel();
                         let update = captures.get(&publication_id)
                             .ok_or_else(|| anyhow!("capture_unavailable"))
                             .and_then(|capture| {
                                 let audio = capture.audio.as_ref().ok_or_else(|| anyhow!("capture_unavailable"))?;
                                 let current = capture.lease().map(|lease| lease.id);
-                                audio.configure_microphone(&room_id, capture_id, current, settings)
+                                audio.configure_microphone(&room_id, capture_id, current, settings, picker)
                             });
                         match update {
                             Ok(update) => {
+                                let events = control_events.clone();
                                 operations.push(async move {
-                                    control_reply(request.id, update.await.map(|microphone| json!(microphone)))
+                                    tokio::pin!(update);
+                                    let result = tokio::select! {
+                                        result = &mut update => result,
+                                        Ok(id) = ready => {
+                                            let _ = events.send(json!({"type":"picker_ready","requestId":request.id,"captureId":id})).await;
+                                            update.await
+                                        }
+                                    };
+                                    control_reply(request.id, result.map(|microphone| json!(microphone)))
                                 }.boxed());
                                 continue;
                             }
@@ -5281,11 +5291,12 @@ mod page_contract_tests {
         assert!(
             matches!(request.operation,Operation::Page(page::Operation::PagePrepare{page_id,..}) if page_id==id)
         );
-        let command = json!({"id":"request","type":"page_patch","pageId":id,"extra":true,
+        let candidate = Uuid::new_v4();
+        let command = json!({"id":"request","type":"page_patch_candidate","pageId":id,"candidateId":candidate,"originalPage":true,"extra":true,
             "patch":{"position":1.5,"paused":true,"rate":1.25,"cookie":"extra"}});
         let request = control_request(&command.to_string()).unwrap().unwrap();
-        let Operation::Page(page::Operation::PagePatch { page_id, patch }) = request.operation else { panic!() };
-        assert_eq!(page_id, id);
+        let Operation::Page(page::Operation::PagePatchCandidate { page_id, candidate_id, original_page: true, patch }) = request.operation else { panic!() };
+        assert_eq!((page_id, candidate_id), (id, candidate));
         assert_eq!(serde_json::to_value(patch).unwrap(), json!({"position":1.5,"paused":true,"rate":1.25}));
     }
 }
