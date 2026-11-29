@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useCopy, type CopyKey } from "../../ui/copy";
+import { onDocumentInactive } from "../../ui/document-active";
 import { Glyph } from "../../ui/icons";
 import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
@@ -15,7 +16,8 @@ import { readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "
 import { RemoteKeyboard } from "./RemoteKeyboard";
 import { RemoteMouse, placeRemotePointer, remotePointerRoom } from "./RemoteMouse";
 import { Btn, Pill } from "./primitives";
-import { videoFullscreenState, type FullscreenVideo } from "./video-fullscreen";
+import { isPictureInPicture } from "./use-picture-in-picture";
+import { videoFullscreenState } from "./video-fullscreen";
 import { picturePoint, pictureRect, rotatePicturePoint, rotatePictureDelta, videoRotation, type VideoFit, type VideoRotation } from "../../media/video-geometry";
 import { PlaybackControlsAttention } from "./use-playback-controls-visibility";
 import "./remote-control.css";
@@ -179,13 +181,12 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     reset(); viewport.current?.reset(); viewport.current?.refresh(); touchpad.current?.refresh();
   }, [pictureRotation, reset]);
   useEffect(() => {
-    const video = videoRef.current as FullscreenVideo | null;
+    const video = videoRef.current;
     if (!video) return;
     // Native PiP/fullscreen moves the picture away from the page's input surface.
     // DOM fullscreen retains that surface and can continue controlling normally.
     const syncPresentation = () => {
-      const external = document.pictureInPictureElement === video ||
-        video.webkitPresentationMode === "picture-in-picture" || videoFullscreenState(video).nativeActive;
+      const external = isPictureInPicture(video) || videoFullscreenState(video).nativeActive;
       const current = external ? "external" : video.paused || video.ended ? "paused" : "playing";
       // Invalidate the request as well as its grant before a late approval arrives.
       if (current !== "playing") release();
@@ -214,13 +215,11 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       reset(); setLocked(document.pointerLockElement === element);
       if (document.pointerLockElement === element) { setLockFailed(false); element?.focus({ preventScroll: true }); }
     };
-    window.addEventListener("blur", reset);
     document.addEventListener("pointerlockchange", lockChanged);
     return () => {
       mouseButtons.current.clear();
       element?.removeEventListener("wheel", wheel);
       window.removeEventListener("mouseup", mouseUp, true);
-      window.removeEventListener("blur", reset);
       document.removeEventListener("pointerlockchange", lockChanged);
       if (document.pointerLockElement === element) document.exitPointerLock();
       setLocked(false); setLockFailed(false);
@@ -229,23 +228,14 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   useEffect(() => {
     if (!controlled) return;
     const owners = [...new Set([document, ...(keyboardDocument ? [keyboardDocument] : [])])];
-    const hidden = () => {
-      reset();
+    const inactive = () => {
       // A visible detached keyboard is still an attended input surface.
       if (owners.every(owner => owner.hidden || owner.defaultView?.closed)) release();
+      else reset();
     };
-    const activity = (event: Event) => {
-      if ((event.currentTarget as Window).piikNativeActive === false) reset();
-    };
-    owners.forEach(owner => {
-      owner.addEventListener("visibilitychange", hidden);
-      owner.defaultView?.addEventListener("piik-window-activity", activity);
-    });
-    hidden();
-    return () => owners.forEach(owner => {
-      owner.removeEventListener("visibilitychange", hidden);
-      owner.defaultView?.removeEventListener("piik-window-activity", activity);
-    });
+    const stops = owners.map(owner => onDocumentInactive(owner, inactive));
+    inactive();
+    return () => stops.forEach(stop => stop());
   }, [controlled, keyboardDocument, release, reset]);
   useEffect(() => {
     if (!controlled) return;
