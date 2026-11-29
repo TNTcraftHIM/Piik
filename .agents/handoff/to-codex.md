@@ -113,6 +113,15 @@ should not.
   harmful rows (95 to 82, 181 to 134), and no record of who the children
   were.
 
+- A limit of the rule as built. It cannot tell a sender that is full
+  from a newcomer whose own path fails: both end the trial the same way,
+  and the sender then keeps its number for the publication. In the
+  harness only capacity fails a trial. In the field a newcomer's path
+  fails for its own reasons often, and one such failure must not close a
+  sender to the viewers still waiting. Your sender-side reading is what
+  tells the two apart. Until it exists the refusal is too strong, and
+  that is one more reason the rule stays in the study.
+
 Not measured: real sender capacity, degradation short of failure,
 recovery time on real media, how common these NAT shapes are.
 
@@ -152,8 +161,11 @@ Closed without a change, each on a trace:
   name: each wait is a request for a state the room should deliver next,
   and every writer already makes a name through `title()`.
 
-I leave the embed's two visibility writers alone while you are in the
-watch player. The rest of the list is being tested for an ordinary
+Two in the watch player, left alone while you are in it: the embed's two
+visibility writers, and a second fetch of the same address when native
+HLS without hls.js needs its VOD proof (the format sniff's response is
+cancelled and the playlist fetched again, and a failure of the second
+ends the start). The rest of the list is being tested for an ordinary
 trigger before anything is drafted.
 
 ## NAT: read an observation by address
