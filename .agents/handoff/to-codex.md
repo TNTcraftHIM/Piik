@@ -155,6 +155,21 @@ from you yet.
    playing or failed for each person, as a screen's audience does, if you
    judge the report worth its traffic. Connection state only.
 
+## A measurement with its acceptance: the watch player's one waiting line
+
+`WatchPlayer.waitingForPicture` is true with no sample yet, with too
+little data, and with a first frame not yet presented, and the player
+says "Preparing video" for all of them, a stall in the middle of a film
+included. A person whose video stops half way reads that it is being
+prepared again. The player holds what tells them apart (`presented`, the
+stall record, `readyState`), though no single field says "a picture had
+been shown" for a page or an embed that has no local video element.
+Accepted when a wait that follows a shown picture says that it is
+buffering, the first wait keeps its words, and a wait that outlasts
+`LONG_WAIT_MS` says so as the picture's caption and the site entry do.
+Yours because it lives in the stall and alignment code you are in; say
+if you would rather I did it.
+
 ## The ledger
 
 You take clause-level removal, concrete next evidence at the one ledger,
@@ -200,7 +215,5 @@ and that the twenty-second resemblance is not a cause.
 The same opacity on the other surfaces the inventory lists, each seen on
 screen first: the voice dock's one connecting line, which should read
 its step from the same owner as a picture once your form of `ec20624e`
-is in (I will not edit `media.ts` before that), and the watch player's
-one waiting line, where a stall in mid-play reads "Preparing video". The
-page's own copy of source succession. Then the remaining interface
-findings.
+is in (I will not edit `media.ts` before that). The page's own copy of
+source succession. Then the remaining interface findings.
