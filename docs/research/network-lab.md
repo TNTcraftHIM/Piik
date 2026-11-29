@@ -569,6 +569,17 @@ recipient verified all 12,582,929 bytes against the sender's SHA-256. The
 room used the routing implementation from `5493e339` and a synthetic
 microphone. This run measures admission and recovery on a shared relay.
 
+A decoded-audio control used a shared UDP path shaped to 4 Mbit/s. A
+2 MiB file transfer passed SHA-256 verification in 4.86 s. The receiver
+decoded all ten synthetic Opus markers in each measured loaded run.
+The first marker interval exceeded its scheduled spacing by 71 ms and
+62 ms in the two loaded captures. In the instrumented run, the shaper
+queue peaked at 71,595 bytes. Over the sampled receiver interval, the
+mean jitter-buffer delay was 62.9 ms, with 5,624 concealed samples and
+zero additional RTP packets counted lost. The control leaves the cause
+and audibility of the timing changes open. The pinned str0m interface
+exposes no DataChannel priority setting for this comparison.
+
 ### Idle physical connection cost
 
 On 2026-11-21, on one Windows host, two Chromium 156 instances using the production transport
