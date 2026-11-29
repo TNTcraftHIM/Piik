@@ -4,23 +4,17 @@ use super::*;
 #[test]
 fn pair_repair_uses_only_an_acknowledged_room_scope() {
     for invalidate_scope in [false, true] {
-        let mut binding = crate::remote::Binding {
-            id: Uuid::from_u128(1),
-            session: Uuid::from_u128(2),
-            connection: Uuid::from_u128(3),
-            revision: 24,
-            applied_revision: 23,
-            projection_floor: 23,
-            scope_floor: 23,
-            read_floor: 23,
-            replies: Default::default(),
-            failed_pairs: Default::default(),
-        };
+        let mut binding = crate::remote::Binding::for_test(
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(3),
+            24,
+            23,
+        );
         if invalidate_scope {
             binding.invalidate_scope();
         }
-        binding.revision += 1;
-        binding.projection_floor = binding.revision;
+        binding.retire_routes();
         assert_eq!(binding.awaiting_pair_failure(), !invalidate_scope);
     }
 }

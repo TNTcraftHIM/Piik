@@ -10,18 +10,18 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub(crate) struct Binding {
-    pub id: Uuid,
-    pub session: Uuid,
-    pub connection: Uuid,
-    pub revision: u64,
+    id: Uuid,
+    session: Uuid,
+    connection: Uuid,
+    revision: u64,
     // A failed link retires routes. A new binding or scope update also retires the previous participant set.
-    pub projection_floor: u64,
-    pub scope_floor: u64,
+    projection_floor: u64,
+    scope_floor: u64,
     // Signed conversation needs a covering read policy after registration or possible revocation.
-    pub read_floor: u64,
-    pub applied_revision: u64,
-    pub replies: BTreeMap<u64, ReplyOwner>,
-    pub failed_pairs: BTreeMap<(Uuid, Uuid), u64>,
+    read_floor: u64,
+    applied_revision: u64,
+    replies: BTreeMap<u64, ReplyOwner>,
+    failed_pairs: BTreeMap<(Uuid, Uuid), u64>,
 }
 
 impl Binding {
@@ -58,6 +58,153 @@ impl Binding {
     pub(crate) fn awaiting_pair_failure(&self) -> bool {
         self.scope_current() && !self.routes_current()
     }
+
+    pub(crate) fn id(&self) -> Uuid {
+        self.id
+    }
+
+    pub(crate) fn session(&self) -> Uuid {
+        self.session
+    }
+
+    pub(crate) fn connection(&self) -> Uuid {
+        self.connection
+    }
+
+    /// This is the binding with this id, held by this host session.
+    pub(crate) fn identified_by(&self, id: Uuid, session: Uuid) -> bool {
+        self.id == id && self.session == session
+    }
+
+    /// The binding has issued an input at this revision.
+    pub(crate) fn issued(&self, revision: u64) -> bool {
+        revision <= self.revision
+    }
+
+    pub(crate) fn reply(&self, revision: u64) -> Option<&ReplyOwner> {
+        self.replies.get(&revision)
+    }
+
+    pub(crate) fn route_wake_pending(&self) -> bool {
+        self.replies
+            .values()
+            .any(|owner| matches!(owner, ReplyOwner::RouteWake))
+    }
+
+    /// The input at this revision asked for a read policy that no output has covered yet.
+    pub(crate) fn needs_read_policy(&self, revision: u64) -> bool {
+        revision == self.read_floor && !self.read_policy_current()
+    }
+
+    /// An output at this revision carries routes that no failed link has retired.
+    pub(crate) fn routes_covered_by(&self, revision: u64) -> bool {
+        revision >= self.projection_floor
+    }
+
+    pub(crate) fn pair_failed(&self, pair: (Uuid, Uuid)) -> bool {
+        self.failed_pairs.contains_key(&pair)
+    }
+
+    /// What a registration asks for: the previous participant set is retired, as in
+    /// `invalidate_scope`, and signed conversation waits for a covering read policy.
+    pub(crate) fn invalidate_scope_and_read_policy(&mut self) {
+        self.invalidate_scope();
+        self.read_floor = self.revision;
+    }
+
+    /// A failed link retires the routes: the next input asks for a covering projection.
+    /// Returns the revision that asks for it.
+    pub(crate) fn retire_routes(&mut self) -> u64 {
+        self.revision += 1;
+        self.projection_floor = self.revision;
+        self.revision
+    }
+
+    pub(crate) fn take_reply(&mut self, revision: u64) -> Option<ReplyOwner> {
+        self.replies.remove(&revision)
+    }
+
+    /// Record the host's answer at this revision and release every reply that is now ready.
+    /// `current` says whether a waiting request's session and member still stand.
+    pub(crate) fn settle_reply(
+        &mut self,
+        revision: u64,
+        reply: Option<RoomReply>,
+        current: impl Fn(&RequestContext, &Member) -> bool,
+    ) -> Vec<RoomReply> {
+        if let Some(ReplyOwner::Request { completion, .. }) =
+            self.replies.get_mut(&revision)
+        {
+            *completion = Some(reply.unwrap().result);
+        } else {
+            self.replies.remove(&revision);
+        }
+        let ready: Vec<_> = self
+            .replies
+            .iter()
+            .filter_map(|(revision, owner)| {
+                let ReplyOwner::Request {
+                    context,
+                    member,
+                    completion: Some(result),
+                    ..
+                } = owner
+                else {
+                    return None;
+                };
+                let current = current(context, member);
+                (*revision <= self.applied_revision
+                    || !current
+                    || matches!(result, RoomResult::Unknown | RoomResult::Error { .. }))
+                .then_some((*revision, current))
+            })
+            .collect();
+        ready
+            .into_iter()
+            .map(|(revision, current)| {
+                let ReplyOwner::Request {
+                    context,
+                    completion,
+                    ..
+                } = self.replies.remove(&revision).unwrap()
+                else {
+                    unreachable!()
+                };
+                RoomReply {
+                    context,
+                    result: if current {
+                        completion.unwrap()
+                    } else {
+                        RoomResult::Unknown
+                    },
+                }
+            })
+            .collect()
+    }
+
+    /// A covering projection acknowledges delivery. Keep that receipt only while
+    /// `still_failing` says the physical failure still applies.
+    pub(crate) fn forget_acknowledged_failures(&mut self, still_failing: impl Fn((Uuid, Uuid)) -> bool) {
+        self.failed_pairs.retain(|&pair, revision| {
+            *revision > self.applied_revision || still_failing(pair)
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(id: Uuid, session: Uuid, connection: Uuid, revision: u64, applied_revision: u64) -> Self {
+        Self {
+            id,
+            session,
+            connection,
+            revision,
+            projection_floor: applied_revision,
+            scope_floor: applied_revision,
+            read_floor: applied_revision,
+            applied_revision,
+            replies: Default::default(),
+            failed_pairs: Default::default(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -75,11 +222,11 @@ pub(crate) type RetiredRoomReply = (String, RoomReply);
 
 #[derive(Clone)]
 pub(crate) struct RemoteRoom {
-    pub summary: RoomSummary,
-    pub reservation: Option<Uuid>,
-    pub known_sessions: BTreeSet<Uuid>,
-    pub binding: Option<Binding>,
-    pub projection: Option<RoomProjection>,
+    summary: RoomSummary,
+    reservation: Option<Uuid>,
+    known_sessions: BTreeSet<Uuid>,
+    binding: Option<Binding>,
+    projection: Option<RoomProjection>,
 }
 
 enum DirectoryView<'a> {
@@ -224,11 +371,10 @@ impl RemoteRoom {
         }
         // Keep the invalidation until this binding acknowledges a covering input,
         // including when its signaling socket cannot currently receive that input.
-        binding.revision += 1;
-        binding.projection_floor = binding.revision;
+        let revision = binding.retire_routes();
         binding
             .failed_pairs
-            .insert((first.min(second), first.max(second)), binding.revision);
+            .insert((first.min(second), first.max(second)), revision);
         true
     }
 
@@ -282,6 +428,157 @@ impl RemoteRoom {
             binding: None,
             projection: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hosted_for_test(binding: Binding, projection: RoomProjection) -> Self {
+        Self {
+            summary: projection.summary.clone(),
+            projection: Some(projection),
+            binding: Some(binding),
+            reservation: None,
+            known_sessions: Default::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_projection(&mut self, projection: RoomProjection) {
+        self.projection = Some(projection);
+    }
+
+    pub(crate) fn summary(&self) -> &RoomSummary {
+        &self.summary
+    }
+
+    pub(crate) fn projection(&self) -> Option<&RoomProjection> {
+        self.projection.as_ref()
+    }
+
+    pub(crate) fn projection_mut(&mut self) -> Option<&mut RoomProjection> {
+        self.projection.as_mut()
+    }
+
+    pub(crate) fn binding(&self) -> Option<&Binding> {
+        self.binding.as_ref()
+    }
+
+    pub(crate) fn binding_mut(&mut self) -> Option<&mut Binding> {
+        self.binding.as_mut()
+    }
+
+    pub(crate) fn is_bound(&self) -> bool {
+        self.binding.is_some()
+    }
+
+    fn hosted_by(&self, session: Uuid) -> bool {
+        self.binding
+            .as_ref()
+            .is_some_and(|binding| binding.session == session)
+    }
+
+    /// A creator's session holds the room until it registers as host.
+    pub(crate) fn is_reserved(&self) -> bool {
+        self.reservation.is_some()
+    }
+
+    pub(crate) fn reserved_by(&self, session: Uuid) -> bool {
+        self.reservation == Some(session)
+    }
+
+    pub(crate) fn reserve_for(&mut self, session: Uuid) {
+        self.reservation = Some(session);
+    }
+
+    /// A host session registers the room: the same binding continues on a new
+    /// connection when it resumes, otherwise a new binding replaces any earlier one.
+    /// Returns the binding id and the replies the earlier binding still owed.
+    pub(crate) fn bind(
+        &mut self,
+        session: Uuid,
+        connection: Uuid,
+        summary: RoomSummary,
+        resume: Option<Uuid>,
+    ) -> (Uuid, Vec<RetiredRoomReply>) {
+        let continuing = self
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.session == session && Some(binding.id) == resume);
+        let replies = self.drain_replies();
+        if continuing {
+            self.binding.as_mut().unwrap().connection = connection;
+            if self.summary != summary {
+                self.projection = None;
+            }
+        } else {
+            self.binding = Some(Binding {
+                id: Uuid::new_v4(),
+                session,
+                connection,
+                revision: 0,
+                projection_floor: 0,
+                scope_floor: 0,
+                read_floor: 0,
+                applied_revision: 0,
+                replies: BTreeMap::new(),
+                failed_pairs: BTreeMap::new(),
+            });
+            self.projection = None;
+            self.known_sessions.clear();
+        }
+        self.summary = summary;
+        self.reservation = None;
+        (self.binding.as_ref().unwrap().id, replies)
+    }
+
+    /// A retired session is no longer known here, and the room pauses if it was the host.
+    pub(crate) fn retire_session(&mut self, session: Uuid) -> Vec<RetiredRoomReply> {
+        self.known_sessions.remove(&session);
+        if self.hosted_by(session) {
+            self.pause()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Pauses and, unlike `pause`, also drops the projection, so the directory shows the
+    /// room by its summary alone. The creation policy uses it for a room it no longer permits.
+    pub(crate) fn pause_and_drop_projection(&mut self) -> Vec<RetiredRoomReply> {
+        let replies = self.pause();
+        self.projection = None;
+        replies
+    }
+
+    /// Apply a validated host output at this revision. Returns whether it left the
+    /// projection as it was.
+    pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
+        let binding = self.binding.as_mut().unwrap();
+        binding.projection_floor = revision;
+        binding.applied_revision = revision;
+        self.summary = next.summary.clone();
+        if let Some(previous) = &self.projection {
+            next.last_message_seq = next.last_message_seq.max(previous.last_message_seq);
+        }
+        let same_projection = self.projection.as_ref() == Some(&next);
+        // Public access alone applies to every visitor. Only a personal room
+        // interaction, or the host's private grant, qualifies for offline status.
+        self.known_sessions
+            .retain(|id| next.views.get(id).is_some_and(|view| view.authorized));
+        self.known_sessions
+            .extend(next.views.iter().filter_map(|(id, view)| {
+                (view.authorized
+                    && (self.summary.access == RoomAccess::Private
+                        || view.reading
+                        || next.participant_session_ids.contains(id)
+                        || !view.subscriptions.is_empty()
+                        || !view.watch_subscriptions.is_empty()
+                        || view
+                            .files
+                            .iter()
+                            .any(|plan| plan.receiving || plan.source_id == Some(*id))))
+                .then_some(*id)
+            }));
+        self.projection = Some(next);
+        same_projection
     }
 
     pub(crate) fn planning_sessions(
