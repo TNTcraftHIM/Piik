@@ -1,3 +1,4 @@
+@import "./ui/typography.css";
 @import "./ui/palette.css";
 @import "./ui/modal-backdrop.css";
 @import "./components/living/pawn.css";
@@ -48,9 +49,6 @@
   --c3-surface-radius: var(--radius);
   --c3-inset-radius: 12px;
   --c3-media-radius: calc(var(--c3-surface-radius) - 1px);
-  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Consolas, monospace;
 }
 
 html[data-theme="dark"] {
@@ -71,8 +69,8 @@ body {
   background: var(--wall);
   color: var(--ink);
   font-family: var(--font);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
   -webkit-font-smoothing: antialiased;
 }
 

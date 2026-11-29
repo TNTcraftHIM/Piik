@@ -26,6 +26,8 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Native caption visual acceptance.** Verify the integrated caption's
   materials against the underlying page in both themes on the matching Windows
   package, including modal surfaces and maximize/restore.
+  Verify shared typography, launcher sidebar collapse and the setup action
+  through the actual Native windows.
   Restore touch dragging with host-owned gestures; keep CSS drag regions disabled.
 - [ ] **Missing chat thumbnails.** On the reporting setup, trace the message
   through stored history, media clearing and rendering. Check whether the
@@ -71,8 +73,8 @@ views follow during the feedback period; they do not delay that delivery.
   the actual Native windows. After an explicit stop, verify the waiting tile,
   viewer dismissal and a separately started share that requires a new Watch
   action. Keep member-site field acceptance separate.
-  Revisit quick source and video switching in Piik after the current NAT work;
-  moving playback to the original webpage is not a substitute for that flow.
+  Verify changing the selected video or its media source through private
+  preview, confirmation and cancellation on the reporting website.
   Prevent automatic selection of an advertisement from the selected player's
   frame. Resource request order does not associate a blob player with its video;
   establish that association or validate a selection policy on actual sources

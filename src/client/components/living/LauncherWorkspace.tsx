@@ -10,12 +10,14 @@ import "./launcher-workspace.css";
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks,
-  ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
+  sidebarId, sidebarOpen, ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
   bookmarks?: readonly SiteBookmark[];
   bookmarksError?: boolean;
   onRetryBookmarks(): void;
   onOpenBookmark(site: SiteBookmark): void;
   onManageBookmarks(origin?: string): void;
+  sidebarId: string;
+  sidebarOpen: boolean;
   ready: boolean;
   starting?: boolean;
   invitationForm: ReactNode;
@@ -26,7 +28,7 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
   children?: ReactNode;
 }) {
   const { t } = useCopy();
-  return <div className="lr-launcher-shell" data-app-shell>
+  return <div className={`lr-launcher-shell${sidebarOpen ? "" : " is-sidebar-collapsed"}`} data-app-shell>
     <div className="lr-launcher-identity">
       <BrandLockup size={44} motion="once" className="lr-launcher-brand" suffix={<small>App</small>} />
     </div>
@@ -49,7 +51,7 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
       {children && <div className="lr-launcher-results">{children}</div>}
       {footer && <footer className="lr-launcher-footer">{footer}</footer>}
     </div>
-    <aside className="lr-launcher-sidebar">
+    <aside className="lr-launcher-sidebar" id={sidebarId} hidden={!sidebarOpen}>
       <div className="lr-launcher-saved-heading"><h2>{t("client.bookmarks.title")}</h2>
         {window.piikNativeWindow !== "integrated" && <Btn icon="star" quiet size="compact" title="client.launcher.manageSites"
           cap="client.launcher.manageSites" onClick={() => onManageBookmarks()} />}

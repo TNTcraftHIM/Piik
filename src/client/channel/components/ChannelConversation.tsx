@@ -504,6 +504,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       if (!event.dataTransfer.types.includes("Files")) return;
       event.preventDefault(); addFiles([...event.dataTransfer.files]);
     }}>
+    <div className="c3-chat-history-layout">
     <div className="c3-chat-heading">{onBack ? <BackButton onClick={onBack} /> : <><Glyph name="chat" size={18} /><strong>{t("conversation.chat")}</strong></>}
       <span>{roomName}</span></div>
     {(unreadLookupBusy || (unreadMessage ? offscreenUnread === unreadMessage : canSeekUnread)) &&
@@ -562,6 +563,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         }
         setFollowing(true);
       }} /></div>}
+    </div>
+    <div className="c3-chat-compose-layout">
     {files.length > 0 && <div className="c3-draft-files">{files.map(entry => <div key={entry.id}>
       <Glyph name="save" size={15} /><span>{entry.file.name}</span><small>{fileSize(entry.file.size)}</small>
       <ChannelAction icon="x" iconOnly quiet label={t("conversation.removeFile")} hint="hint-close"
@@ -653,6 +656,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         disabled={sendBlocked || !canSend || textTooLong || (!hasText && !files.length)} busy={working} hint="hint-chat-send" />
       </div>
     </form>}
+    </div>
   </section>;
 }
 

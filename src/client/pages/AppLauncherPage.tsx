@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { z } from "zod";
 
 import { BrandMark, BrandLockup } from "../components/living/BrandMark";
@@ -62,6 +62,8 @@ export function AppLauncherPage() {
   const { lang, t } = useCopy();
   // Rendered entry URLs follow theme changes before any browser link action.
   useSyncExternalStore(subscribeTheme, currentThemePreference);
+  const sidebarId = useId();
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [loading, setLoading] = useState(true);
   const [launching, setLaunching] = useState(false);
   const [mode, setMode] = useState<AppMode>("link");
@@ -388,7 +390,10 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" diagnosticControl={appDebug === undefined ? null : (
+      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client"
+        leadingControl={homeReady && <Btn icon="sidebar" quiet size="compact" title="client.bookmarks.title"
+          expanded={sidebarOpen} controls={sidebarId} onClick={() => setSidebarOpen(open => !open)} />}
+        diagnosticControl={appDebug === undefined ? null : (
         <Btn icon={appDebug ? "arrowDown" : "cpu"} size="compact" quiet
           title={appDebug ? "client.launch.debugExportHint" : "client.launch.debugHint"}
           cap={appDebug ? "client.launch.debugExport" : "debug.start"}
@@ -462,7 +467,7 @@ export function AppLauncherPage() {
         ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace
           bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} onRetryBookmarks={navigation.retry}
           onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage}
-          ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
+          sidebarId={sidebarId} sidebarOpen={sidebarOpen} ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
           </a> : published ? <span className="lr-launcher-host-actions">

@@ -6,49 +6,53 @@
 .lr-launcher-identity, .lr-launcher-sidebar { background: var(--wall); border-right: 1px solid var(--line); }
 .lr-launcher-identity { grid-area: brand; padding: clamp(16px, 4vh, 30px) 18px 0; }
 .lr-launcher-sidebar { grid-area: saved; display: flex; flex-direction: column; min-height: 0; padding: 0 18px 16px; }
+.lr-launcher-shell.is-sidebar-collapsed { grid-template: "brand" auto "main" minmax(0, 1fr) / minmax(0, 1fr); }
+.lr-launcher-shell.is-sidebar-collapsed > .lr-launcher-identity { border-inline-end: 0; }
+.lr-launcher-shell.is-sidebar-collapsed .lr-launcher-brand { margin-bottom: 0; }
+.lr-launcher-sidebar[hidden] { display: none; }
 .lr-launcher-brand { flex: none; margin: 0 8px clamp(16px, 5vh, 40px); gap: 12px; }
 .lr-launcher-brand strong { font-size: 30px; letter-spacing: -1px; }
-.lr-launcher-brand small { font-size: 13px; font-weight: 500; letter-spacing: 0; margin-left: 7px; color: var(--muted); }
+.lr-launcher-brand small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); letter-spacing: 0; margin-left: 7px; color: var(--muted); }
 .lr-launcher-saved-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 7px 12px; }
-.lr-launcher-saved-heading h2 { font-size: 13px; color: var(--muted); margin: 0; }
+.lr-launcher-saved-heading h2 { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); color: var(--muted); margin: 0; }
 .lr-launcher-sites { display: grid; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-local { display: flex; flex: none; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 16px 6px 0; margin-top: auto; }
 .lr-launcher-local strong, .lr-launcher-local small { display: block; }
-.lr-launcher-local strong { font-size: 12px; }
-.lr-launcher-local small { font-size: 11px; color: var(--muted); margin-top: 5px; }
+.lr-launcher-local strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.lr-launcher-local small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-top: 5px; }
 .lr-launcher-local-icon { color: var(--muted); }
 .lr-launcher-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); margin-left: auto; }
 .lr-launcher-main { grid-area: main; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; }
 .lr-launcher-main > * { flex: none; }
 .lr-launcher-welcome { position: relative; padding: 0 0 clamp(8px, 2vh, 18px); }
-.lr-launcher-eyebrow { color: var(--action-text); font-size: 12px; font-weight: 650; margin: 0 0 12px; }
+.lr-launcher-eyebrow { color: var(--action-text); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); margin: 0 0 12px; }
 .lr-launcher-welcome h1 { font-size: clamp(30px, 3.5vw, 42px); line-height: 1.2; letter-spacing: -.045em; font-weight: 750; margin: 0 0 12px; }
-.lr-launcher-welcome > .lr-launcher-description { font-size: 13px; color: var(--muted); line-height: 1.7; margin: 0; }
-.lr-launcher-welcome > .lr-welcome { margin-top: 10px; color: var(--muted); font-size: 12px; font-weight: 500; text-align: start; }
+.lr-launcher-welcome > .lr-launcher-description { font-size: var(--type-body-size); line-height: var(--type-body-line); color: var(--muted); margin: 0; }
+.lr-launcher-welcome > .lr-welcome { margin-top: 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); text-align: start; }
 .lr-launcher-welcome-mark { float: right; color: var(--action-text); padding: 38px 0 0 18px; transform: rotate(8deg); }
 .lr-launcher-join { padding: 12px 0 18px; }
-.lr-launcher-host h2 { margin: 0 0 12px; font-size: 15px; font-weight: 650; }
+.lr-launcher-host h2 { margin: 0 0 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 .lr-launcher-join form { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 10px; }
 .lr-launcher-join .lr-input { flex: 1; min-width: 0; background: var(--wall); }
-.lr-launcher-join input { min-width: 0; width: 100%; font-size: 13px; }
-.lr-launcher-join p { font-size: 11px; line-height: 1.7; margin: 12px 0 0; color: var(--muted); }
+.lr-launcher-join input { min-width: 0; width: 100%; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+.lr-launcher-join p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 12px 0 0; color: var(--muted); }
 .lr-launcher-join p[role=alert] { color: var(--danger-ink); }
 .lr-launcher-host { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
 .lr-launcher-host > div:nth-child(2) { flex: 1 0 min(100%, 12rem); }
 .lr-launcher-host-icon { color: var(--muted); }
 .lr-launcher-host h2 { margin-bottom: 8px; }
-.lr-launcher-host p { font-size: 11px; line-height: 1.7; margin: 0; color: var(--muted); }
+.lr-launcher-host p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
 .lr-launcher-host .lr-btn { flex-shrink: 0; margin-inline-start: auto; }
 /* Changing the settings and starting go together: they wrap as one group, never one alone on a line. */
 .lr-launcher-host-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-inline-start: auto; }
 .lr-launcher-host-actions > .lr-btn { margin-inline-start: 0; }
-.lr-launcher-results { display: block; padding-top: 12px; font-size: 11px; color: var(--muted); }
+.lr-launcher-results { display: block; padding-top: 12px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-results:empty { display: none; }
 .lr-launcher-public-address a { overflow-wrap: anywhere; }
-.lr-launcher-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: auto; padding-top: 12px; color: var(--muted); font-size: 11px; }
+.lr-launcher-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: auto; padding-top: 12px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-launcher-footer .lr-client-version { margin: 0; }
 .lr-launcher-footer small { margin-left: 6px; }
-.lr-launcher-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.lr-launcher-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-launcher-empty p { margin: 0 0 8px; }
 @media (max-width: 850px) {
   .lr-launcher-shell { grid-template-columns: 240px minmax(0, 1fr); }
@@ -68,7 +72,6 @@
   .lr-launcher-join { padding-block: 8px 12px; }
   .lr-launcher-host { padding-top: 12px; gap: 10px; }
   .lr-launcher-host-icon { display: none; }
-  .lr-launcher-host h2 { font-size: 14px; }
   .lr-launcher-footer { padding-top: 8px; }
   .lr-launcher-saved-heading { padding: 8px 18px 4px; border-top: 1px solid var(--line); background: var(--wall); }
   /* On a phone the page already scrolls: a second scroll inside it hid the sites past the second. */
@@ -80,7 +83,7 @@
 
 .lr-launcher-join form > label { flex: 1 0 min(100%, 14rem); }
 .lr-launcher-join form > label > .lr-input { display: flex; }
-.lr-launcher-join form > label > span:first-child:not(.lr-input):not(.visually-hidden) { display: block; margin-bottom: 12px; font-size: 15px; font-weight: 650; }
+.lr-launcher-join form > label > span:first-child:not(.lr-input):not(.visually-hidden) { display: block; margin-bottom: 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 @media (max-height: 650px) and (min-width: 601px) {
   .lr-launcher-shell { margin-block: 8px; }
   .lr-launcher-main, .lr-launcher-identity { padding-top: 16px; }

@@ -17,14 +17,6 @@ export function memberName(id: string, name: string | undefined, distinguish = f
   return `${name || say("channel.people.guest")} ${memberTag(id)}`;
 }
 
-/**
- * The same person where a seat is all the room there is. A label fits the place it stands in:
- * a name stands alone and an unnamed member is their tag, and the whole name stays in the hint.
- */
-export function memberSeatName(id: string, name: string | undefined): string {
-  return name === "" ? memberTag(id) : memberName(id, name);
-}
-
 export function duplicateMemberNames(people: readonly { name: string }[]): Set<string> {
   const seen = new Set<string>(), duplicates = new Set<string>();
   for (const { name } of people) {

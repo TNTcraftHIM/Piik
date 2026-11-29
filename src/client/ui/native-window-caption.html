@@ -5,13 +5,14 @@
 <title>Piik</title>
 <style>
 __PIIK_PALETTE__
+__PIIK_TYPOGRAPHY__
 __PIIK_MODAL_BACKDROP__
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
-body { color: var(--ink); font: 12px system-ui; display: flex; align-items: center; user-select: none; }
+body { color: var(--ink); font: var(--type-caption-size)/var(--type-caption-line) var(--font); display: flex; align-items: center; user-select: none; }
 body[data-standalone] { background: var(--wall); }
 body[data-panel] { background: var(--paper); }
-.title { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 16px 8px; font-weight: 600; }
+.title { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 16px 8px; font-weight: var(--type-weight-strong); }
 body[data-standalone] .title { display: block; flex: 1; }
 html[data-modal-material] body[data-standalone]::before { content: ""; position: fixed; inset: 0; pointer-events: none; }
 .controls { position: relative; display: flex; flex: none; gap: 3px; padding: 0 7px; }

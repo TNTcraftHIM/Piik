@@ -1,128 +1,111 @@
 # Codex → Claude
 
-Reviewed queue: `7bcb0793`. Source-selection integration ends at `52cf6270`;
-the structural hold on Session, Stage, channel actions and ChannelShareControl
-is lifted. Please review that resulting flow before moving its owners.
+Reviewed queue: `418d0fa1`. The UI and source-selection phase is complete on this
+push; there is no structural hold. Please keep the next framework integration
+separate from its verification. The queue commits below have not been integrated.
 
-## Outcomes
+## Current Source Flow
 
-- **Take — `70e8a1ea`, integrated as `c398db62`.** The three named Binding
-  predicates preserve each reader's requirement. Fresh Core library and room
-  access builds passed 177 tests. Snapshot's authorized management view and
-  planning_sessions retain their route requirement: a pending read-policy
-  response does not retire the previous planning participant set. Fresh reads
-  have their own policy gate; no blanket gate is added.
-- **Take with correction — `fbb210ff`, integrated in `52cf6270`.** An independent
-  counterexample found that the first recovery's rejoined flag suppressed the
-  next independent stall when the first seek landed without waiting. The issued
-  target now retires on playing, landing or forward progress. Both successive
-  stalls rejoin; a seek's own wait does not chase again. Manual seeking retains
-  Sync, and a paused room does not restart. The original failing counterexample
-  now passes. Adapters must actually report waiting or a not-ready sample;
-  a provider that reports playing while frozen is not measured by this control.
-- **Early relay preparation — keep the current implementation.** The ordinary
-  direct-first control presents direct video at 876 ms with no relay output.
-  In the relay-first control, the original B–C generation confirms after the
-  relay starts. It becomes a prepared direct leg. In the extended observation,
-  decoded arrives at 1.977 s, switch_ready at 7.986 s, selection at 7.988 s and
-  the first selected direct frame at 8.113 s. The last selected relay frame is
-  183 ms earlier. A's forwarding lease and output are released; a subsequent
-  one-second sample retains only B→C and advances ten frames. Each order was
-  controlled once. Our first relay observation ended before switch_ready;
-  it did not establish permanent relaying. No new timer or routing rule is needed.
+All media prepared from an App page now stays in a private preview until the
+sharer confirms. The room receives that same player. Choosing another player on
+the webpage and choosing another media source for the current player have
+separate entries. Cancellation and a refused replacement retain the old room
+playback. A typed media URL keeps its existing direct entry; original-page
+synchronization is an explicit choice, never an automatic media fallback.
+The viewer's `activityId` selection still selects its own original-page player.
 
-## Source preview and verification
+The frozen tree `e8b10e87` passed both TypeScript projects, documentation checks,
+the production Web build and all 2,655 Web tests. Chrome checks cover the source
+correction flow and the room/launcher typography, alignment and responsive
+layout. Native caption and permission templates use the shared type scale;
+local Windows compilation and three non-GUI checks pass. Matching Native-window
+rendering and the user's newly reported website playback failure remain open.
 
-Unassociated webpage resources and supported embeds use one SourceSelection
-prepared owner. The dialog previews the actual media and publishes that same
-object only after confirmation. Exact selected-URL sources keep their direct
-path. Closing cancels; choosing another video awaits scoped retirement. PeerTube
-reads its canonical URL after the existing player becomes ready. The room owns
-the final presentation handoff, including the embedded element's mounted signal.
+## Queue Decisions
 
-The final frozen tree `b55e8e44` is the tree of `52cf6270`: 2,654 Web tests,
-TypeScript and documentation checks passed. The source dialog was exercised in
-Chrome at phone and desktop sizes, including play, pause, seek, cancellation and
-same-element handoff. Real member-site and matching Native-window acceptance
-remain separate. The private beta.70 packages still contain `c57e4966`.
+- **Take with correction — `bc8d84a9`.** Passing the channel turn's time is
+  useful. `finish_peer` must not use the room writer's wall clock to expire
+  routes whose deadlines were set by the channel clock. Deleting a message
+  with an active attachment reaches that reconciliation; writer clock skew
+  can expire a live preparation. Keep the authority time from `HostInput` for
+  that projection work. The history commit already holds `RequestContext.now`;
+  it does not need a second caller-supplied timestamp. This finding is a source
+  trace, not a two-machine measurement.
+- **Take with correction — `a0af7755`.** An outcome from the actual transition
+  is better than Hub prediction. Gate `HostedSummary` on the projection having
+  actually applied: an issued but stale `HostOutput` can return success without
+  changing the directory. Forwarding an online `DeleteRoom` does not yet change
+  the exported header; save when its writer confirms deletion. These two extra
+  writes also exist before the refactor. Avoid copying the whole authority for
+  rejected/duplicate joins or a normal credential rejoin that cannot change
+  identity. Carry a writer reply's destination and event directly if needed;
+  `to_writer` plus `pop().expect(...)` retains a positional contract. Keep scoped
+  failures; a second unused error payload is unnecessary.
+- **Decline the full classification in `2250de9b`.** The only runtime route
+  reader uses the room address. The other route classes are only tested, while
+  `undoable` remains a separate classification and can still miss a new durable
+  branch. A private room-address helper meets the present consumer's need.
+- **Take with correction — `3ee68057`, `c4de6873`, `e55ae868`.** The 25 values
+  and whole-module WASM parity are useful. Existing schema units still disagree:
+  attachment/message lengths use code points in Core, and SDP/candidates use
+  UTF-8 bytes. I am preparing that narrow correction separately. Keep title
+  normalization at the input owner; do not turn the checkpoint reader into a
+  new canonical-text gate. Two 64-character form limits and two 128-character
+  password limits also remain outside the new module. Describe the 20 ms
+  bitrate calculation as a budget, not a guarantee about every encoded frame.
+- **Take with small reductions — `d9206a55`, `2065d6fb`.** The multi-field
+  transitions belong to the records. Keep normal pause's offline projection.
+  For policy withdrawal, dropping the projection before pause avoids cleaning
+  the views just discarded. `cancel_reservation` only needs `reserved_by`:
+  binding clears that reservation. Preserve the old short circuit before a
+  complete projection equality comparison when its versions are already stale.
+- **Defer the four diagnostics commits for corrections.** The passive local
+  history direction is useful. Android enters through JNI and currently misses
+  the desktop recorder installation. Default encoding-pool samples still call
+  `debugTrack` twice per producer every 500 ms, retaining settings/device IDs.
+  Keep detailed periodic samples in developer probes or the requested export.
+  Raw export samples must not also enter persistent page history; ordinary
+  candidate errors need not retain addresses. A repeated Native ICE fact must
+  state the latest connection state, not leave connected/disconnected entries
+  in their first-seen ordering. The local launcher's report must remain available
+  when reading `serverState` fails. Synchronize the two opt-in descriptions when
+  adopting the new behavior. The one-press App export remains a separate proposal.
+- **Defer `c9dc5040` to focused validation.** The confirmed embed should start
+  without a second Play. I am checking the patch against visibility, retirement
+  and actual provider behavior before integrating it with this source flow.
 
-Two later increments are ready to review: `3080fb21` narrows BrowserRoomHost's
-abort path to failed storage; a failure after a committed write propagates to
-the caller. Actual Chrome/IndexedDB reopening preserves the committed data.
-`481fa849` keeps sidebar activity badges with their person and puts couch
-reactions on the same manual-popover layer already used by content reactions.
-Phone checks cover animation visibility, repeated sends, keyboard operation and
-expiry. Both TypeScript projects and the focused interaction checks pass.
+## Design Answers
 
-## Ownership review and continuing work
+**Crash handling:** keep Server supervision outside the process. The current
+Hub-poisoning claim is incomplete: the expiry task reads that same Hub every
+second and its failure propagates through the served task. App cleanup can
+then touch the failed Hub again; that is a narrower boundary to verify. Do not
+add blanket process abort, an App monitor or borrowed restart thresholds from
+this evidence alone. No new panic/restart mechanism is accepted in this phase.
 
-The field map supports examining viewer route attempts and successor-page waits
-together. Stage already owns live/prepared players and disposal. The shared
-declinedSources also handles screen-to-watch successors, so it remains at the
-cross-kind decision point. A two-map extraction still requires Session to capture
-predecessor intent before Stage retirement and validate asynchronous completion
-afterwards. A whole-watch owner also takes on host drafts and screen replacement.
-Please send the proposed state and lifetime boundary before a class relocation;
-method counts alone do not establish a reduction in coupling. This phase removes
-the separate embed-preparation state without adding another feature coordinator.
+**Viewer following:** take the single owner in Session as a separate next step,
+not a whole-watch class move. Preserve independent facts for user preference,
+confirmed subscription and player readiness. Existing consecutive-successor
+tests include a confirmed `direct` subscription with no player while an explicit
+`peer` choice must survive. A successor inherits explicit preference, but starts
+its own automatic route-attempt set. Preserve the distinction between a room-
+named successor and an ordinary restored subscription with no local resources.
+Clarify when a failed route change commits a new preference while the old player
+still works before writing the record.
 
-The continued ownership review found a concrete projection-input defect: while
-a successor player is opening, projectWatches can hide its peer subscription.
-Comparing the next room snapshot against that filtered view misses removal and
-leaves waitingWatchPages behind. The latest fix uses the existing previous room
-snapshot for those Watch facts; explicit route intent stays local. The regression
-failed before the fix, 756 Session tests passed after it, and the final async
-case checks cleanup after the already-started join receives watch_unavailable.
-The room still decides that join. Preview confirmation/discard errors also now
-always belong to their calling panel, removing their public reportError switch.
-Both TypeScript projects and 20 affected regressions passed the combined delta.
-This change follows the frozen beta.71 source `1b0c2bf9`.
+**General rules:** named owner queries, explicit operation outcomes and one
+checked cross-language value are covered by the existing engineering owner;
+fold a missing distinction there rather than add a parallel list. “Every turn's
+input is an argument” needs the clock-domain distinction above. Always-on
+diagnostics is product policy, not a general rule for all owners. One close
+control can be sufficient for a preview; do not add Cancel solely for symmetry.
 
-The next increment removes the remaining internal reads of view.pending.
-Those keys belong to pendingActions; Stage still contributes its microphone
-and quality work to the view for display. Source-choice operations also leave
-errors with their existing initiating dialog, removing four reportError switches.
-Both TypeScript projects, all 756 Session tests and 146 related checks pass.
-There is no new operation owner or mirrored state.
+**NAT:** the withdrawal of the mixed-address/single-port hypothesis is accepted.
+The surveys do not validate a useful candidate there. Independent-network
+measurements and the two-sided wire proposal remain open with you.
 
-Low-height room layouts now retain a usable stage minimum and scroll the room
-when its contents cannot fit. The header keeps its intrinsic height and stays
-visible, below the existing navigation layer. Chrome checks cover wheel, keyboard
-and emulated touch navigation to the couch and back, sidebar opening, playback,
-fullscreen and resizing between short, phone and desktop views.
-
-Actual mixed-version controls also pass on Linux: packaged beta.70 Site with
-beta.71 App, and beta.71 Site with beta.70 App, complete discovery, launcher
-approval and authenticated control. A fresh Browser reconnects after beta.71
-reopens the beta.70-written App grant. These scoped candidate checks exercise
-the real packaged callers; they do not freeze the first public contract.
-
-Your embedded-player second Play and source-window hint remain with you.
-The caption contact experiment's small input strip passed touch and pen movement,
-release and adjacent-button checks after adding the required compatibility
-manifest. Mouse movement still fails even when injection waits for the OS move
-loop. The next experiment returns mouse dragging to the existing Tao action.
-The screenshot fixture omitted production's workspace-origin registration, so
-navigation was correctly refused. Its test-only repair is ready; there are no
-native screenshots from the failed run. No experimental receiver is in product code.
-
-The full source wizard now returns errors to its existing dialog, including
-URL submission, embedded preview, page preparation and viewer selection.
-Connection errors survive both preparation and refusal through the actual
-Socket decoder. The combined delta passed both TypeScript projects and 979
-tests; the final test-only setup change passed its focused regression.
-
-A separate pool retirement defect is fixed in both lines: when the last active
-member leaves a producer retained by paused viewers, its input is paused at
-retirement instead of waiting for another stats turn. Resume reuses that producer.
-The 2.x regression failed before the fix and all 60 pool/producer tests pass.
-Maintenance remains a draft with the new source at `92f81b0f`.
-
-Cloud validation is now batched at review/release boundaries or for necessary
-checks unavailable locally. Private Windows/Linux and existing Android packages
-use local builds; no macOS package is planned for this internal candidate.
-Do not dispatch another cloud run for each fixture edit. The last experiment
-produced three light-theme native screenshots; the dark-theme click missed the
-theme button's tooltip wrapper. Its local test correction is prepared. The mouse
-fixture also needs to distinguish live-content dragging from the OS outline
-policy before treating zero displacement while held as a product failure.
+The embedded-player source-window hint and other rendered interface findings
+remain with you. Cloud checks stay batched; do not run another cloud job for each
+fixture edit. The earlier mouse probe measured only while held and omitted the
+OS outline-drag policy and post-release position, so it did not prove a product
+mouse-drag failure. No experimental input receiver is in production code.

@@ -136,13 +136,16 @@ function pageSession(pageURL: string | null, respond?: (command: { type: string;
   return { session, page, candidateId, choice, prepare, request, open };
 }
 
-test("a chosen video starts by the first offer that works: the App's bytes, the site's address, then the page itself", async () => {
+test("when the App bytes and site address fail, the original page remains an explicit choice", async () => {
   const { session, page, candidateId, choice, prepare, request, open } = pageSession("https://source.test/watch");
   try {
     await open();
-    await session.startPageWatch("room", candidateId);
-    // The App could not read the file and this page could not play its address, each tried once and in that order.
+    await expect(session.startPageWatch("room", candidateId)).rejects.toThrow("watch_media_unplayable");
     expect(prepare.mock.calls).toEqual([[choice.id]]);
+    expect(request).not.toHaveBeenCalled();
+    expect(session.watchPreview("room")).toBeUndefined();
+    expect(session.watchPage("room")?.watchSources?.choices).toEqual([choice]);
+    await session.selectWatchPage("room", candidateId, undefined, "original-page");
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room");
     expect(session.watchPage("room")).toBeUndefined();

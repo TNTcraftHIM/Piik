@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { AppHeader } from "../components/living/Header";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { BrandLockup } from "../components/living/BrandMark";
@@ -34,6 +34,8 @@ export function LauncherDesignPreview() {
     connect: async () => `${query.get("app-origin") ?? location.origin}/client?site=${encodeURIComponent(location.origin)}`,
     health: async () => ({}), compatibilityIssue: () => null,
   }} /> : null;
+  const sidebarId = useId();
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sites, setSites] = useState<SiteBookmark[]>(query.get("state") === "empty" ? [] : samples);
   const [ready, setReady] = useState(query.get("state") === "ready");
   const configured = query.get("state") === "configured";
@@ -53,8 +55,10 @@ export function LauncherDesignPreview() {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
   return <div className="lr-app lr-launcher-page">
-    <AppHeader homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null} />
-    <main><LauncherWorkspace bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
+    <AppHeader homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null}
+      leadingControl={<Btn icon="sidebar" quiet size="compact" title="client.bookmarks.title"
+        expanded={sidebarOpen} controls={sidebarId} onClick={() => setSidebarOpen(open => !open)} />} />
+    <main><LauncherWorkspace sidebarId={sidebarId} sidebarOpen={sidebarOpen} bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
       onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }} ready={ready}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>

@@ -14,7 +14,9 @@ export function ChannelRoomStart({ icon = "couch", picture, entry, canSend }: {
     : entry ? t("channel.roomStart.createHint")
     : canSend ? t("channel.roomStart.sayHello") : "";
   return <div className={`c3-room-start is-empty${entry ? " is-entry" : ""}`}>
-    <span className="c3-room-start-mark"><ChannelIdentityMark icon={icon} picture={picture} size={38} /></span>
+    {entry
+      ? <span className="c3-room-start-mark"><ChannelIdentityMark icon={icon} picture={picture} size={38} /></span>
+      : <ChannelIdentityMark icon={icon} picture={picture} />}
     <div><h3>{title}</h3>{note && <p>{note}</p>}</div>
   </div>;
 }

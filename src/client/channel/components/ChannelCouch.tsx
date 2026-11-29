@@ -1,4 +1,4 @@
-import { memberName, duplicateMemberNames, memberSeatName } from "../member-name";
+import { memberName, duplicateMemberNames } from "../member-name";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { CouchBench } from "../../components/living/CouchBench";
@@ -27,7 +27,7 @@ export interface ChannelCouchPerson extends Partial<ParticipantActivity> {
 }
 
 // People on the couch sit close together. A name that does not fit its seat is shortened, never the reverse.
-const SEAT_WIDTH = 70;
+const SEAT_WIDTH = 72;
 const MIN_SEAT_WIDTH = 48;
 const SEAT_GUTTER = 24;
 const noSubscription = () => () => {};
@@ -81,6 +81,7 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
   const duplicates = duplicateMemberNames(people);
   function seat(person: ChannelCouchPerson, clipped = false) {
     const name = memberName(person.userId, person.name, duplicates.has(person.name));
+    const guestTagStart = person.name === "" ? name.lastIndexOf(" ") : -1;
     const active = target?.userId === person.userId;
     const action = t(person.userId === selfUserId ? "interaction.express" : "interaction.withPerson", { name });
     const { voice, ...activity } = person;
@@ -94,7 +95,9 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
       <PawnSvg color={participantColor(person.userId)} identity={person.userId} host={person.owner}
         avatar={person.avatar} voice={voice} collaboration={person.collaboration} activity={primary?.status ?? primary?.icon}
         additionalActivity={badges.length > (person.collaboration ? 0 : 1)} />
-      <span className="lr-pawn-name">{memberSeatName(person.userId, person.name)}</span>
+      <span className="lr-pawn-name" data-guest={guestTagStart >= 0 || undefined}>
+        {guestTagStart >= 0 ? <>{name.slice(0, guestTagStart + 1)}<span>{name.slice(guestTagStart + 1)}</span></> : name}
+      </span>
     </>;
     const pawnClass = `lr-pawn${person.userId === selfUserId ? " is-you" : ""}${session ? "" : " is-static"}`;
     const overflow = { text: name, selector: ".lr-pawn-name" };

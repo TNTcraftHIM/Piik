@@ -46,6 +46,7 @@ use wry::{
 const CONTROLS: &str = include_str!("../../../src/client/ui/window-controls.json");
 const CAPTION: &str = include_str!("../../../src/client/ui/native-window-caption.html");
 const MODAL_BACKDROP: &str = include_str!("../../../src/client/ui/modal-backdrop.css");
+const TYPOGRAPHY: &str = include_str!("../../../src/client/ui/typography.css");
 const PALETTE: &str = include_str!("../../../src/client/ui/palette.css");
 const CAPABILITY: &str =
     "Object.defineProperty(window, 'piikNativeWindow', { value: 'integrated' });";

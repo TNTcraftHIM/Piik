@@ -325,9 +325,9 @@ existing room authority carries playback state. The
 [implementation ledger](../todo.md) distinguishes direct-media delivery from
 website-connector work.
 
-The sharer submits a video or webpage address. An exact playable media source
-can proceed directly to room confirmation. Supported embeds and ambiguous media
-offers from an App page open a private preview. The sharer confirms the same
+The sharer submits a video or webpage address. A directly entered playable media
+address can proceed to room confirmation. Supported embeds and media offers
+from an App page open a private preview. The sharer confirms the same
 player and its position to start shared playback. Until room confirmation,
 the preview belongs to the sharer alone. Closing the source chooser cancels
 preparation and releases the preview.
@@ -335,7 +335,9 @@ preparation and releases the preview.
 For a page opened by the App, the sharer selects a video and can select a
 playback method or tracks manually. App forwarding supplies bytes from the
 selected source to Piik's player. Original-page synchronization uses the site
-player itself. A room refusal leaves the selection available for an explicit retry.
+player itself and is selected explicitly. A failed automatic media preparation
+keeps the source choices available. A room refusal leaves the selection available
+for an explicit retry.
 
 For an automatic join, the viewer tries a playable site source first, then
 compatible bytes offered by the sharer. Each eligible route can be tried once

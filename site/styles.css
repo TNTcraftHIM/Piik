@@ -1,3 +1,4 @@
+@import "../src/client/ui/typography.css";
 @import "../src/client/ui/palette.css";
 @import "../src/client/components/living/button.css";
 @import "../src/client/components/living/segmented-control.css";

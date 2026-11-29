@@ -34,6 +34,21 @@ peek or a character leaning into an action. Anticipation, a soft landing and
 staggered responses make movement expressive. Reuse drawing primitives and motion
 ownership; do not reduce distinct situations to one layout with a swapped symbol.
 
+## Typography
+
+Trusted application and native-window surfaces share the system/CJK and monospace stacks in `src/client/ui/typography.css`. Use monospace for technical values that benefit from aligned characters. Pair size and line height for each role. Use regular weight for reading and strong weight for emphasis.
+
+| Role | Default size / line height | Use |
+| --- | --- | --- |
+| badge | 11 / 14 px | Compact identity labels and counts |
+| caption | 12 / 16 px | Metadata and window captions |
+| label | 14 / 20 px | Controls and compact rows |
+| body | 16 / 24 px | Messages and descriptions |
+| heading | 20 / 28 px | Room and panel headings |
+| title | 24 / 32 px | Page titles |
+
+Allow user-adjusted text spacing without losing content or controls. [Fluent typography](https://fluent2.microsoft.design/typography) and [W3C text spacing](https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html)
+
 ## Layout And Input
 
 ### Action Ownership And Grouping
