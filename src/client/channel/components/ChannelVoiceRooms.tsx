@@ -10,7 +10,8 @@ import type { ChannelController } from "../types";
 import { resolveRoomVoiceControls } from "../voice-dock-controls";
 import { voiceShortcutAria, voiceShortcutLabel } from "../voice-shortcut-binding";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
-import { roomVoiceStatus, type VoiceRendering } from "../use-voice-playback";
+import { roomVoiceStatus, waitingVoicePublication, type VoiceRendering } from "../use-voice-playback";
+import { stagePeer } from "../presentation";
 import "./channel-voice-rooms.css";
 
 type VoiceActivity = ChannelSnapshot["voice"][number];
@@ -44,8 +45,16 @@ export function ChannelVoiceRooms({ channel, state, joined, browsingRoomId, onBr
     const current = roomId === browsingRoomId;
     const status = roomVoiceStatus(state, channel.sessionId, roomId, renderingBySpeaker);
     const showRoomInfo = !direct || !current || joined.length > 1 || status === "joining";
+    // While a voice is on its way the line names the step it is at, as a watched picture does.
+    const waiting = status === "joining" ? waitingVoicePublication(state, channel.sessionId, roomId, renderingBySpeaker) : undefined;
+    const stage = waiting && channel.receiveStage(waiting.id);
+    const peer = waiting && stage?.peerId ? stagePeer(state, waiting, stage.peerId) : undefined;
+    const statusLabel = stage?.step === "routing" ? t("channel.voiceDock.voiceRouting")
+      : stage?.step !== "connecting" || !peer ? t(VOICE_STATUS_LABEL[status])
+      : peer === "site" ? t("screen.stage.connectingSite")
+      : t(peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: peer.name });
     return <ChannelVoiceRoomRow key={roomId} channel={channel} activity={activity} name={name}
-      current={current} visible={visible} direct={direct} labelled={direct && density === "bar"} status={status} showRoomInfo={showRoomInfo}
+      current={current} visible={visible} direct={direct} labelled={direct && density === "bar"} status={status} statusLabel={statusLabel} showRoomInfo={showRoomInfo}
       shortcuts={roomId === shortcutRoomId ? shortcuts : undefined} toolsHome={direct ? toolsHome : undefined} others={others}
       onBrowse={() => { dismiss?.(); onBrowse(roomId); }} />;
   };
@@ -84,12 +93,11 @@ function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
   </div>;
 }
 
-function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct, labelled, status, showRoomInfo, shortcuts, toolsHome, others, onBrowse }: {
+function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct, labelled, status, statusLabel, showRoomInfo, shortcuts, toolsHome, others, onBrowse }: {
   channel: ChannelController; activity: VoiceActivity; name: string; current: boolean; visible: boolean;
-  direct: boolean; labelled: boolean; showRoomInfo: boolean; status: keyof typeof VOICE_STATUS_LABEL; shortcuts?: Shortcuts; onBrowse: () => void;
+  direct: boolean; labelled: boolean; showRoomInfo: boolean; status: keyof typeof VOICE_STATUS_LABEL; statusLabel: string; shortcuts?: Shortcuts; onBrowse: () => void;
   toolsHome?: (element: HTMLElement | null) => void; others?: ReactNode;
 }) {
-  const { t } = useCopy();
   const id = useId();
   const { roomId, sessionId, muted, deafened } = activity;
   const read = useCallback(() => channel.voiceActivity(roomId, true), [channel.voiceActivity, roomId]);
@@ -103,7 +111,7 @@ function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct
       <Tooltip className="c3-voice-room c3-voice-room-name" overflow={{ text: name, selector: "button" }}>
         <button id={id} type="button" className="lr-btn" aria-current={current ? "true" : undefined} onClick={onBrowse}>{name}</button>
       </Tooltip>
-      {(direct || status !== "joined") && <small role="status" data-status={status}>{t(VOICE_STATUS_LABEL[status])}</small>}
+      {(direct || status !== "joined") && <small role="status" data-status={status}>{statusLabel}</small>}
     </div>}
     {others}
     <div className="c3-voice-room-actions">

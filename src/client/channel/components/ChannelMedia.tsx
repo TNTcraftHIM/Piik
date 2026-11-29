@@ -25,8 +25,8 @@ import { observeCompositedVideoFrame } from "../../media/video-frame-proof";
 import { elementPlaybackError, playbackFailure, type ScreenPlaybackError } from "../../media/viewer-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import type { VideoFit, VideoRotation, VideoSize } from "../../media/video-geometry";
-import type { ChannelActions, ChannelScreenInput, ScreenStage } from "../types";
-import type { ScreenStagePeer } from "../presentation";
+import type { ChannelActions, ChannelScreenInput, ReceiveStage } from "../types";
+import type { StagePeer } from "../presentation";
 import { watchSeekPosition } from "../watch-media";
 import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
@@ -445,7 +445,7 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-export type ScreenStageStatus = ScreenStage & { peer?: ScreenStagePeer };
+export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer };
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
 export function PictureComic({ kind }: { kind: ComicKind }) {
@@ -458,7 +458,7 @@ export function screenStageComic(stage: ScreenStageStatus): ComicKind | undefine
     case "requesting": return "signal-connecting";
     case "routing": return undefined;
     case "connecting": case "connected": return stage.peer === "site" ? "connecting-sfu" : stage.peer ? "connecting-p2p" : undefined;
-    case "decoded": return undefined;
+    case "ready": return undefined;
   }
 }
 
@@ -479,7 +479,7 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
       else if (stage.peer) label = t(stage.peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: stage.peer.name });
       else label = t("screen.stage.connectingUnknown");
       break;
-    case "decoded": return null;
+    case "ready": return null;
   }
   return <span key={stage.step} className="c3-screen-stage-caption">{label}{slow && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
@@ -701,7 +701,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">
         {comic && <PictureComic kind={comic} />}
         {sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}
-        {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "decoded" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
+        {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "ready" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
       {failure && <PictureFailure error={failure} onDismiss={clearFailure} />}
     </div>}
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"

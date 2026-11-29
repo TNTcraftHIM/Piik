@@ -1,5 +1,10 @@
-import { expect, test } from "vitest";
-import { roomVoiceStatus, voicePlaybackPublications } from "../src/client/channel/use-voice-playback";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
+import { ChannelVoiceRooms } from "../src/client/channel/components/ChannelVoiceRooms";
+import type { ChannelController, ReceiveStage } from "../src/client/channel/types";
+import { setCopy, t } from "../src/client/ui/copy";
+import { roomVoiceStatus, voicePlaybackPublications, waitingVoicePublication } from "../src/client/channel/use-voice-playback";
 import { listeningVoicePublications } from "../src/client/channel/presentation";
 import type { ChannelPublication, ChannelSnapshot } from "../src/client/channel/protocol";
 
@@ -73,13 +78,44 @@ test("voice rendering is independent of room membership and subscription", () =>
   const { state } = fixture();
   const rendering = new Map<string, "playing" | "blocked">();
   const status = (roomId: string) => roomVoiceStatus(state, "listener", roomId, rendering);
+  // The connecting line is about the voice that was asked for and is not heard yet.
+  const waiting = (roomId: string) => waitingVoicePublication(state, "listener", roomId, rendering)?.id;
   expect([status("a"), status("b")]).toEqual(["joining", "joining"]);
+  expect([waiting("a"), waiting("b")]).toEqual(["voice-a", "voice-b"]);
   rendering.set("speaker", "playing");
   expect([status("a"), status("b")]).toEqual(["connected", "connected"]);
+  expect(waiting("a")).toBeUndefined();
   rendering.set("speaker", "blocked");
   expect(status("a")).toBe("joined");
+  expect(waiting("a")).toBeUndefined();
   rendering.clear();
   state.voice.find(voice => voice.sessionId === "listener" && voice.roomId === "a")!.deafened = true;
   state.subscriptions = state.subscriptions.filter(id => id !== "voice-b");
   expect([status("a"), status("b")]).toEqual(["joined", "joined"]);
+  expect([waiting("a"), waiting("b")]).toEqual([undefined, undefined]);
+});
+
+test.each<[ReceiveStage | undefined, string]>([
+  [undefined, t("en", "channel.voiceDock.voiceConnecting")],
+  [{ step: "routing" }, t("en", "channel.voiceDock.voiceRouting")],
+  [{ step: "connecting", peerId: "speaker" }, t("en", "screen.stage.connecting", { name: "Friend" })],
+  [{ step: "connecting", peerId: "relay" }, t("en", "screen.stage.connectingThrough", { name: "Relay" })],
+  [{ step: "connecting", peerId: "nobody" }, t("en", "channel.voiceDock.voiceConnecting")],
+  [{ step: "connected", peerId: "speaker" }, t("en", "channel.voiceDock.voiceConnecting")],
+])("a room's connecting line names the step its awaited voice is at: %j", (stage, line) => {
+  setCopy({ lang: "en" });
+  const { state } = fixture();
+  Object.assign(state, {
+    channel: { rooms: [{ id: "a", name: "Room A", participantSessionIds: [] }], hostingMode: "lightweight", ownerId: "owner" },
+    users: [{ id: "friend", name: "Friend" }, { id: "other", name: "Relay" }],
+    sessions: [{ id: "speaker", userId: "friend" }, { id: "relay", userId: "other" }],
+  });
+  const receiveStage = vi.fn(() => stage);
+  const channel = { sessionId: "listener", receiveStage, voiceActivity: async () => new Map(), voiceMicrophonePending: () => false,
+    canUnmute: () => true } as unknown as ChannelController;
+  const html = renderToStaticMarkup(createElement(ChannelVoiceRooms, { channel, state,
+    joined: state.voice.filter(voice => voice.sessionId === "listener" && voice.roomId === "a"), browsingRoomId: "a", onBrowse() {},
+    renderingBySpeaker: new Map(), shortcuts: { bindings: {} as never, mac: false } }));
+  expect(html).toContain(`<small role="status" data-status="joining">${line}</small>`);
+  expect(receiveStage).toHaveBeenCalledWith("voice-a");
 });

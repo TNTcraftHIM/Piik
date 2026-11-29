@@ -20,18 +20,28 @@ export function voicePlaybackPublications(state: ChannelSnapshot | null, session
 export type RoomVoiceStatus = "joining" | "connected" | "joined";
 export type VoiceRendering = "playing" | "blocked";
 
+/** The voices a listening member of the room should hear: live publications of its other unmuted members. */
+function roomVoiceCandidates(state: ChannelSnapshot, sessionId: string | null, roomId: string): ChannelPublication[] {
+  const members = state.voice.filter(voice => voice.roomId === roomId);
+  const self = members.find(voice => voice.sessionId === sessionId);
+  if (!self || self.deafened) return [];
+  const speakers = new Set(members.filter(voice => voice.sessionId !== sessionId && !voice.muted).map(voice => voice.sessionId));
+  return state.publications.filter(publication => publication.kind === "voice" && publication.roomId === roomId
+    && !publication.paused && speakers.has(publication.sessionId));
+}
+
+/** A voice this listener asked for and does not hear yet: the one a room's connecting line is about. */
+export function waitingVoicePublication(state: ChannelSnapshot, sessionId: string | null, roomId: string,
+  renderingBySpeaker: ReadonlyMap<string, VoiceRendering>): ChannelPublication | undefined {
+  return roomVoiceCandidates(state, sessionId, roomId).find(publication => state.subscriptions.includes(publication.id)
+    && renderingBySpeaker.get(publication.sessionId) === undefined);
+}
+
 /** One microphone can render through its publication in a sibling room. */
 export function roomVoiceStatus(state: ChannelSnapshot, sessionId: string | null, roomId: string,
   renderingBySpeaker: ReadonlyMap<string, VoiceRendering>): RoomVoiceStatus {
-  const members = state.voice.filter(voice => voice.roomId === roomId);
-  const self = members.find(voice => voice.sessionId === sessionId);
-  if (!self || self.deafened) return "joined";
-  const speakers = new Set(members.filter(voice => voice.sessionId !== sessionId && !voice.muted).map(voice => voice.sessionId));
-  const candidates = state.publications.filter(publication => publication.kind === "voice" && publication.roomId === roomId
-    && !publication.paused && speakers.has(publication.sessionId));
-  if (candidates.some(publication => renderingBySpeaker.get(publication.sessionId) === "playing")) return "connected";
-  return candidates.some(publication => state.subscriptions.includes(publication.id)
-    && renderingBySpeaker.get(publication.sessionId) !== "blocked") ? "joining" : "joined";
+  if (roomVoiceCandidates(state, sessionId, roomId).some(publication => renderingBySpeaker.get(publication.sessionId) === "playing")) return "connected";
+  return waitingVoicePublication(state, sessionId, roomId, renderingBySpeaker) ? "joining" : "joined";
 }
 
 /** Retain the current audible publication without choosing or changing any route. */

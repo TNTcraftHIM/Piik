@@ -55,7 +55,7 @@ const nativeMetricStreamsSchema = z.array(z.union([
 ])).transform(streams => streams.filter(stream => stream !== null));
 export const nativeConnectionMetricsSchema = z.object({
   sessionId: z.uuid(), bindingId: z.uuid(), connections: z.array(z.object({
-    pairId: z.uuid(), connectionId: z.uuid(), peerId: z.uuid(),
+    pairId: z.uuid(), connectionId: z.uuid(), peerId: z.uuid(), preparingUdp: z.boolean().optional(),
     sampleTimestampMs: measured.nullable(), ageMs: measured.nullable(),
     rttMs: measured.nullable(), bweBps: measured.nullable(), streams: nativeMetricStreamsSchema,
   })),

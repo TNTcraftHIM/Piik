@@ -18,6 +18,7 @@ import "./channel-room-controls.css";
 
 interface Observations {
   scope: string;
+  preparingUdp: boolean;
   topology: ChannelTopology | null;
   metrics: ChannelConnectionSample[];
   unavailable: Array<"connection.topologyUnavailable" | "connection.browserMetricsUnavailable" | "connection.appMetricsUnavailable">;
@@ -103,7 +104,9 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
         if (topology.status === "rejected") unavailable.push("connection.topologyUnavailable");
         if (metrics.status === "rejected" || metrics.value.unavailable) unavailable.push("connection.browserMetricsUnavailable");
         if (native.status === "rejected" || appExpected && !owner.appConnected) unavailable.push("connection.appMetricsUnavailable");
-        setResult({ scope, topology: graph, metrics: samples, unavailable });
+        const preparingUdp = !denied && current.current.appConnected && native.status === "fulfilled"
+          && !!native.value?.connections.some(connection => connection.preparingUdp);
+        setResult({ scope, preparingUdp, topology: graph, metrics: samples, unavailable });
         timer = setTimeout(read, 1000);
       };
       void read();
@@ -127,6 +130,8 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
       ? <p className="c3-connection-note" role="status"><Glyph name="alert" size={16} />
         <span>{t("connection.unavailable")}</span></p>
       : !observation && <LoadingStatus label="connection.loading" />}
+    {room?.authorized && room.available && room.delivery && observation?.preparingUdp &&
+      <p className="c3-connection-note" role="status">{t("connection.preparingUdp")}</p>}
     {observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
     {room?.authorized && room.available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}

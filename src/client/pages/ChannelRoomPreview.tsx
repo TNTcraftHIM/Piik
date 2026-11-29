@@ -7,7 +7,7 @@ import { participantColor } from "../components/living/participant-color";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
 import { screenVideoSettings } from "../media/quality";
-import type { ChannelController, ScreenStage } from "../channel/types";
+import type { ChannelController, ReceiveStage } from "../channel/types";
 import { LONG_WAIT_MS } from "../ui/long-wait";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../channel/watch-page-media";
 import { roomCreationPolicySchema, type ChannelRoom, type RoomCreationPolicy, type WatchActivity } from "../channel/protocol";
@@ -171,8 +171,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ? [...audience.filter(viewer => viewer.sessionId !== sample.channel.sessionId), { sessionId: sample.channel.sessionId!, state: "failed" as const }] : audience };
     });
   const ownedScreens = new Set(publications.filter(publication => publication.userId === "sample-ada").map(publication => publication.id));
+  // voice-step=routing|connecting puts a friend's voice on its way; voice-peer=friend sends it through another person.
+  const voiceStep = query.get("voice-step"), sampleVoiceId = "sample-voice-bo";
+  const sampleVoice = voiceStep && roomIds.has("friday") ? [{ audience: [], id: sampleVoiceId, kind: "voice" as const, roomId: "friday",
+    sessionId: "sample-bo-session", userId: "sample-bo", paused: false }] : [];
   const requesting = picture === "requesting" && omitSamplePicture && !unwatched.has(samplePictureId);
-  const subscriptions = publications.filter(publication => !unwatched.has(publication.id) && !(requesting && publication.id === samplePictureId)).map(publication => publication.id);
+  const subscriptions = [...publications.filter(publication => !unwatched.has(publication.id) && !(requesting && publication.id === samplePictureId)), ...sampleVoice].map(publication => publication.id);
   const needsSamples = ownedScreens.size > 0 || subscriptions.length > 0 || !!watchActivity || !!pageSample;
   // Keep the same samples while any player needs them.
   useEffect(() => {
@@ -224,7 +228,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const selectedSample = sampleInputs?.find(input => input.selected);
   const sitePeer = rooms.find(room => room.id === "friday")?.delivery?.hostSessionId;
   const samplePeer = siteForwarding ? sitePeer : hasSamplePeer && picturePeer === "friend" ? "sample-dora-session" : `${screenUsers[0].id}-session`;
-  const sampleStage = useMemo((): ScreenStage => {
+  const sampleStage = useMemo((): ReceiveStage => {
     const since = performance.now();
     switch (picture) {
       case "requesting": return { step: "requesting" };
@@ -326,7 +330,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ...publications.filter(publication => publication.roomId === room.id).flatMap(publication => [publication.sessionId, ...publication.audience.map(viewer => viewer.sessionId)]),
         ...(watchActivity?.roomId === room.id ? watchSessions : []),
       ])] })),
-  }, publications: [...sample.channel.state!.publications.filter(publication => roomIds.has(publication.roomId) && (!watchOnly || publication.kind !== "voice")), ...publications],
+  }, publications: [...sample.channel.state!.publications.filter(publication => roomIds.has(publication.roomId) && (!watchOnly || publication.kind !== "voice")), ...publications, ...sampleVoice],
     voice: sample.channel.state!.voice.filter(voice => !watchOnly && roomIds.has(voice.roomId) && !(hostOffline && voice.roomId === "friday")),
     users,
     subscriptions,
@@ -525,10 +529,21 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ownedScreens, localScreens: nativePauseRejected ? new Set<string>() : ownedScreens,
     hostMediaTargets: query.has("host-media") ? previewHostMediaTargets : sample.channel.hostMediaTargets,
     screenInputs: new Map(sampleInputs ? [[samplePictureId, sampleInputs]] : []), inputChannels: new Map(), remoteControls: new Map(), voicePlaybackByUser: new Map(),
-    screenStage: id => id === samplePictureId && omitSamplePicture && !unwatched.has(id) ? sampleStage : undefined,
+    receiveStage: id => id === samplePictureId && omitSamplePicture && !unwatched.has(id) ? sampleStage
+      : id === sampleVoiceId ? { step: voiceStep === "routing" ? "routing" : "connecting",
+        peerId: query.get("voice-peer") === "friend" ? "sample-dora-session" : "sample-bo-session" } : undefined,
     browse: () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
+    appConnectionMetrics: async roomId => {
+      const metrics = await sample.channel.appConnectionMetrics(roomId);
+      return metrics && roomId === "friday" && query.has("udp-preparing") ? {
+        ...metrics, connections: [...metrics.connections, {
+          pairId: "sample-udp-pair", connectionId: "sample-udp", peerId: "sample-bo-session", preparingUdp: true,
+          sampleTimestampMs: null, ageMs: null, rttMs: null, bweBps: null, streams: [],
+        }],
+      } : metrics;
+    },
     roomTopology: async (roomId, publicationId) => sampleRoomTopology(state, roomId, publicationId),
     screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }), screenCodec: () => ({ mode: sample.channel.videoCodecMode }),
     sourceAudio: id => ownedScreens.has(id) ? { level: 1, muted: false, bitrate: sample.channel.quality.maxAudioBitrate ?? 128_000,

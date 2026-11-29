@@ -1310,6 +1310,9 @@ impl Driver {
                 pair_id: id,
                 connection_id: measured.connection_id,
                 peer_id: pair.plan.peer_id,
+                preparing_udp: self.preparings.get(&id).is_some_and(|pending| {
+                    pending.instance == measured.connection_id && !pending.task.is_finished()
+                }).then_some(true),
                 sample_timestamp_ms: measured.sample_timestamp_ms,
                 age_ms: measured.age_ms,
                 rtt_ms: measured.rtt_ms,

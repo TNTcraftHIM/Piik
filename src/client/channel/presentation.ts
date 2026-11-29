@@ -4,9 +4,9 @@ import type { GlyphName } from "../ui/icons";
 import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
 
-export type ScreenStagePeer = "site" | { name: string; sharer: boolean };
+export type StagePeer = "site" | { name: string; sharer: boolean };
 
-export function screenStagePeer(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "sessionId" | "userId">, peerId: string): ScreenStagePeer | undefined {
+export function stagePeer(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "sessionId" | "userId">, peerId: string): StagePeer | undefined {
   const room = state.channel.rooms.find(room => room.id === publication.roomId);
   const source = peerId === publication.sessionId;
   const writer = peerId === room?.delivery?.hostSessionId;

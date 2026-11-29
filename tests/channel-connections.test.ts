@@ -88,16 +88,18 @@ describe("connection sampling lifetime", () => {
       connectionId: "c", pairId: "p", peerId: "peer", rttMs: 20, bweBps: null, streams: [{
         flowId: "f", publicationId: "voice", selected: true, direction: "send", media: "audio", outputId: null,
         mid: "0", rid: null, codec: "audio/opus", bytes, sampleTimestampMs, rttMs: null, lossFraction: 0, jitterMs: 1 }] }] });
-    const app = [async () => stream(1_000, 1_000), async () => { throw new Error("request_pending"); }, async () => stream(4_000, 3_000), async () => stream(8_000, 5_000), async () => stream(9_000, 6_000)];
+    const app = [async () => ({ ...stream(1_000, 1_000), connections: [
+      ...stream(1_000, 1_000).connections, { connectionId: "pending", preparingUdp: true, streams: [] },
+    ] }), async () => { throw new Error("request_pending"); }, async () => stream(4_000, 3_000), async () => stream(8_000, 5_000), async () => stream(9_000, 6_000)];
     const { channel, requests, updates, cleanup, visibility, settle, next } = observation({ appConnectionMetrics: () => app.shift()!() });
     visibility("visible");
     requests[0].finish({ plan: "first" }); await settle();
-    expect(updates[0]).toMatchObject({ topology: { plan: "first" }, unavailable: [] });
+    expect(updates[0]).toMatchObject({ topology: { plan: "first" }, preparingUdp: true, unavailable: [] });
     expect(updates[0].metrics).toHaveLength(1);
 
     // The room is rearranging its routes and the App is busy: neither read answers this second.
     next(); requests[1].fail(new Error("room_unavailable")); await settle();
-    expect(updates[1]).toMatchObject({ topology: { plan: "first" }, unavailable: ["connection.topologyUnavailable", "connection.appMetricsUnavailable"] });
+    expect(updates[1]).toMatchObject({ topology: { plan: "first" }, preparingUdp: false, unavailable: ["connection.topologyUnavailable", "connection.appMetricsUnavailable"] });
     expect(updates[1].metrics).toEqual(updates[0].metrics);
 
     next(); requests[2].finish({ plan: "second" }); await settle();

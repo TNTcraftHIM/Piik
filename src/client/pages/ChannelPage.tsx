@@ -48,7 +48,7 @@ import { ChannelCouch } from "../channel/components/ChannelCouch";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, screenStagePeer, screenTitle, userProfile, watchAudience } from "../channel/presentation";
+import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, screenTitle, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -292,8 +292,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const screens = publications.filter(value => value.kind === "screen");
   const mine = screens.filter(value => channel.ownedScreens.has(value.id));
   const screenStages = new Map(screens.map(publication => {
-    const stage = channel.ownedScreens.has(publication.id) ? undefined : channel.screenStage(publication.id);
-    const peer = stage?.peerId && state ? screenStagePeer(state, publication, stage.peerId) : undefined;
+    const stage = channel.ownedScreens.has(publication.id) ? undefined : channel.receiveStage(publication.id);
+    const peer = stage?.peerId && state ? stagePeer(state, publication, stage.peerId) : undefined;
     return [publication.id, stage && { ...stage, peer }] as const;
   }));
   const watched = screens.filter(value => !channel.ownedScreens.has(value.id)

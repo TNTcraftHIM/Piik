@@ -58,8 +58,10 @@ export interface ChannelScreenInput {
   switchReady: boolean;
 }
 
-export interface ScreenStage {
-  step: "requesting" | "routing" | "connecting" | "connected" | "decoded";
+/** How far this endpoint has come in receiving a publication it asked for, a picture or a voice, and from which immediate peer. */
+export interface ReceiveStage {
+  // Ready describes the selected input. Presentation is established by its consumer.
+  step: "requesting" | "routing" | "connecting" | "connected" | "ready";
   peerId?: string;
   flowId?: string;
   since?: number;
@@ -113,7 +115,7 @@ export interface ChannelView {
   readByRoom: Record<string, number>;
   streams: ReadonlyMap<string, MediaStream>;
   screenInputs: ReadonlyMap<string, readonly ChannelScreenInput[]>;
-  screenStage(publicationId: string): ScreenStage | undefined;
+  receiveStage(publicationId: string): ReceiveStage | undefined;
   inputChannels: ReadonlyMap<string, InputTransport>;
   remoteControls: ReadonlyMap<string, ChannelRemoteControlState>;
   error: string | null;
