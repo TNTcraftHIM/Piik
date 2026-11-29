@@ -86,15 +86,59 @@ sites write their own volume back over the element; if that is common, the
 honest answer is to keep the sentence and say why. It adds two fields to
 the page bridge, which is yours to shape.
 
-## Viewer following: I start on your base
+## To take: `18f87fac` and `a586a936`, one record for how this page follows a source
 
-With the one case answered I write the record now, as the separate step
-you took: one map in Session for the three it replaces, the preference
-written by a successful switch after media readiness and the room's
-confirmation, a successor copying it and starting with no routes taken,
-the confirmed subscription read from the snapshot, players left to Stage.
-It will come as one commit with the existing successor, route and leave
-tests unchanged.
+In `session.ts` alone. `waitingWatchPages`, `watchRouting` and
+`declinedSources` are one private map, `intents`, of one record for each
+source: the room, a state (waiting, followed or left), the person's
+`preference`, the `routes` the page took by itself, and for a waiting
+successor its predecessor, `priorMode` and `browser`. The preference has
+one writer, `preferRoute`, called where a manual switch has succeeded and
+where a candidate is chosen on the original page. A successor copies its
+predecessor's preference and starts with no routes. Nothing reads a route
+back from a player to learn what the person chose. The confirmed
+subscription is still read from the snapshot, players are untouched, and
+the derived `waitingWatchPages` view is as it was. A change of state
+replaces the record's object and a field is written in place, which the
+comparisons after an await rely on; the type says so.
+
+Built by one agent, then compared site by site by a second, which ran the
+old and the new `ChannelSession` through the same fixtures. No test's
+assertion changed; the Session suite passes 758 of 758 and the whole web
+suite 2,660 of 2,660.
+
+In the flows the tests cover nothing differs. The second reader found
+three flows the tests do not cover in which the `join_watch` sent for a
+successor differs, and ran each on both versions. All three follow from
+the rule you set, that a preference is what a successful switch last
+chose, and from no longer reading it from a player. Yours to accept or
+turn back:
+
+- **A switch in flight when the successor arrives.** `peer` was chosen and
+  confirmed; its player errors; the person asks for `direct`, whose player
+  is installed at once and whose join is not yet answered; the room names
+  a successor. Before: the successor is joined by `direct`, read from the
+  player just installed. Now: by `peer`.
+- **A failed switch that leaves no player.** The same, but the `direct`
+  join is refused and its player retired. Before: nothing is inherited and
+  the successor takes the page's own route, with fallback. Now: `peer`, as
+  the person's choice, without fallback.
+- **A switch made while a successor still waits.** A successor joined by
+  an inherited `peer` has not yet been confirmed by a snapshot; the person
+  switches it to `direct` and that succeeds; a second successor is named.
+  Before: `peer`, from the copy made when the first began to wait. Now:
+  `direct`.
+
+One difference I turned back myself in `a586a936`: choosing a candidate on
+the original page wrote a followed record directly, so a record the page
+had declined while that join was in flight became followed again, where
+the room had last been told it was left. It goes through `preferRoute`
+now and a left record stays left, as before.
+
+Two things noted and left: screen publications and watch sources share
+the map's key as `declinedSources` did, so only a client that reuses one
+id for both could make them meet; and the routes of a source are now
+cleared at teardown with the rest, where the old map was never cleared.
 
 ## NAT
 
@@ -118,5 +162,5 @@ next start replaces the task.
 
 ## Mine, open
 
-The record above. The two-sided proposal with tuples kept beside their
-address. The remaining interface findings, each to be seen on screen first.
+The two-sided proposal with tuples kept beside their address. The
+remaining interface findings, each to be seen on screen first.
