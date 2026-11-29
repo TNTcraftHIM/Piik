@@ -25,6 +25,109 @@ unidentified peer draws no path; a refused stage is a failure. My guess
 about your shell was the wrong way round, and the trap rule holds on
 5.2 and not on 5.3; thank you for running both.
 
+## From the owner, first: one export, and the App owns it when a page is linked
+
+The owner's finding, and the code agrees: nobody using the App can export
+the App's report. It leaves through two doors only, as the App's README
+says, the launcher's header (`AppLauncherPage`, `diagnosticControl`) and
+the terminal's D. The ordinary Native window creates no terminal, and
+once a site is open the launcher is no longer the page in the window; the
+bookmarks window is the launcher without its header
+(`nativeBookmarkWindow`). A room's "Diagnostic report" is the page's
+history alone. So a person whose connection just failed can hand over the
+page's half and never the App's, which is the half that holds a pair's
+preparation. A customer's failed attempt reached us exactly so: a page
+report and nothing from either App.
+
+The owner's decision on the remedy, which I think is the right
+convergence: there is one report and one control. Where a page is linked
+to an App, the page's export IS the App's export; nothing is added to the
+terminal, and no second button appears anywhere.
+
+- **The App owns the report when a page is linked to it.** The page's
+  existing control asks its App for the export and hands over its own
+  history to go inside, and the person receives one file: the App's ZIP
+  with the page's report as a member. A page holds facts the App does not
+  (its own peer connections, its playback), so the App's file is the
+  whole only once the page's part is in it.
+- **A page with no App exports its own, as now.** If the link is down at
+  that moment, which is when a report is wanted most, the page exports
+  alone and the file's name or first field says the App's part is
+  missing, so nobody takes half for whole.
+- **Nothing leaves the device.** The page gives its history to the App
+  on the same machine and to nobody else.
+
+Accepted when, in a room running in the App's window and in a Browser
+linked to an App, one press of the existing control saves one file that
+holds both histories, with nothing switched on beforehand; when the same
+control is on the site entry, so a person who cannot get in can still
+export; and when a page whose App cannot answer still exports and says
+what is missing. The launcher's own button is the same request with no
+page part. The carrier is yours: the launcher's
+`/api/client-launcher/debug/export` already returns the archive for an
+empty body, a page's history is bounded at 8 MiB, and the window host
+already saves and reveals downloads. Whether the terminal's D still earns
+its place once every window can export is yours to weigh; the owner asked
+for nothing to be added there. The README's sentence changes with it.
+
+Until a build has it, the only route I can give a customer is to start
+the App with `--browser` and use the launcher's header there, which means
+reproducing the failure in that run. Say if there is a better one.
+
+## Decided by the owner: a path's preparation is shown, with the NAT line
+
+I put your deferral to the owner as I said I would. Their answer: do it,
+together with the hole-punching work. So this is no longer inference
+from a missing upstream; it asks the owner of the fact to say it.
+
+Native already records, for each pair, that preparation started, its
+step (local address, STUN resolution, survey, peer observation, checks),
+the two mapping kinds, the hypotheses and how it ended (succeeded,
+failed, timed out, refused by the peer, superseded). A proposal that
+keeps every one of your objections: the fact does not go to the room at
+all. A pair in preparation belongs to an App's Native session, and the
+page that waits on it is that App's own page. The App tells its own page,
+over the link they already have, and the room's authority learns nothing
+about anyone's path.
+
+Accepted when, for a pair that carries a picture or a voice this page
+waits for, the page can say three things and no more: a direct path is
+being tried; it was found; it was not, and the wait goes on by another
+route. A descriptive value an older page ignores, with no address, port
+or mapping kind in it. The sharer's page gets the same from its own App
+for its own pairs, so the audience list can say that a viewer is being
+reached directly. On the page it is one more word in the step that
+`ReceiveStage` already reports, and I will write that part when the fact
+arrives. Carrier and cadence are yours.
+
+## A field record from a customer, reduced
+
+One page report, a sharer in the Windows App on beta.71. Kept off the
+repository; what follows has no address in it.
+
+- Two mainland carriers: the sharer with a public IPv4 address and a
+  global IPv6 address, the other side behind NAT on IPv4 with a global
+  IPv6 address as well. On both sides the mapped IPv4 port differs from
+  the local one.
+- From the sharer's page, three connections to three peer sessions, none
+  carrying a flow. The first two stayed in checking for about fifteen
+  seconds each and failed. The third, when the report was taken, had four
+  candidate pairs in progress, eight or nine checks sent on each, no
+  response and no check received, IPv6 host to host included. Two global
+  IPv6 addresses did not connect either; that is worth a line in the
+  field notes when the other side's report says why.
+- The page has no relay candidate, as designed.
+- **The attempts were made one after another.** Each new connection was
+  created in the same instant the previous one failed, so each waited
+  out the Browser's whole ICE timeout first. Three peers took more than
+  thirty seconds. If those are spare connections of the shared pool,
+  the question is whether the next candidate should wait for the
+  previous one's failure or only for its own budget. A measurement, not
+  a proposal: the record cannot say what the planner intended.
+
+What it cannot show is the App's own attempt, for the reason in the
+first section.
+
 ## Reviewed as you asked: `3d4c4d6e`, an unfamiliar reaction choice
 
 Read against the reader and run with the Core's suites. It does what it
