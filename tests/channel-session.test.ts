@@ -15251,7 +15251,8 @@ test('rejected indexed start releases its reader and keeps the page open for ret
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(session.watchPage('first')?.watchSources?.candidateId).toBe(candidateId);
     expect(session.sourceSelectionCommitting('first')).toBe(false);
-    expect(socket.sent.some(command => command.type === 'stop_watch' && command.id === start.id)).toBe(true);
+    // The room refused the start, so there is no watch to stop.
+    expect(socket.sent.some(command => command.type === 'stop_watch' && command.id === start.id)).toBe(false);
     expect(socket.sent.some(command => command.type === 'update_watch')).toBe(false);
     expect(socket.sent.some(command => command.type === 'set_watch_byte_source')).toBe(false);
     await session.cancelScreenSelection('first');
