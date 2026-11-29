@@ -83,11 +83,8 @@ pub struct Handled {
 }
 
 pub enum Outcome {
-    /// The request was refused with this code; its answer is among the effects.
-    Rejected {
-        code: &'static str,
-        room_id: Option<String>,
-    },
+    /// The request was refused; its answer is among the effects.
+    Rejected,
     Committed(Commit),
 }
 
@@ -97,8 +94,9 @@ pub struct Commit {
     pub durable: Option<Durable>,
     /// A hosted room change that its storage owner finishes and answers.
     pub hosted: Option<HostedRoomChange>,
-    /// The last event is a signed request to the room's current writer.
-    pub to_writer: bool,
+    /// A member's signed request for its room's writer, on the writer's connection. It is
+    /// not among the effects: its sender may wait for the writer to take it.
+    pub writer: Option<(Uuid, Event)>,
 }
 
 pub enum Durable {
@@ -357,8 +355,12 @@ impl Authority {
 
     /// Apply a validated request only through its current connection binding.
     pub fn handle(&mut self, connection: Uuid, request: Request, now: u64) -> Handled {
-        // Undoing a turn also undoes its expiry; the next turn expires again.
-        let mut before = request.command.undoable().then(|| Box::new(self.clone()));
+        // Undoing a turn also undoes its expiry; the next turn expires again. A join is taken
+        // only from a connection without a session and every other command only from one with,
+        // so a turn that this will refuse keeps no copy.
+        let joined = self.channel.identity.session_for_connection(connection).is_some();
+        let joining = matches!(request.command, Command::Join { .. });
+        let mut before = (joined != joining && request.command.undoable()).then(|| Box::new(self.clone()));
         let mut effects = self.expire(now);
         let outcome = self.turn(connection, request, now, &mut effects, &mut before);
         Handled { effects, outcome }
@@ -379,9 +381,8 @@ impl Authority {
         room_id: Option<&str>,
         code: &'static str,
     ) -> Outcome {
-        let room_id = room_id.map(str::to_owned);
-        effects.events.push((connection, Event::failure(request_id, room_id.clone(), code)));
-        Outcome::Rejected { code, room_id }
+        effects.events.push((connection, Event::failure(request_id, room_id.map(str::to_owned), code)));
+        Outcome::Rejected
     }
 
     fn turn(
@@ -403,15 +404,18 @@ impl Authority {
         if let Command::Conversation { packet } = request.command {
             return match self.channel.relay_conversation(session_id, packet) {
                 Ok(None) => Outcome::committed(),
+                Ok(Some((recipient, event, channel::ConversationDelivery::ToWriter))) => {
+                    Outcome::Committed(Commit {
+                        writer: self.current_connection(recipient).map(|writer| (writer, event)),
+                        ..Commit::default()
+                    })
+                }
                 Ok(Some((recipient, event, delivery))) => {
                     self.deliver(recipient, event, effects);
                     if matches!(delivery, channel::ConversationDelivery::AdvancedHistory) {
                         self.broadcast(None, effects);
                     }
-                    Outcome::Committed(Commit {
-                        to_writer: matches!(delivery, channel::ConversationDelivery::ToWriter),
-                        ..Commit::default()
-                    })
+                    Outcome::committed()
                 }
                 Err(code) => Self::reject(effects, connection, request.request_id, None, code),
             };
@@ -510,9 +514,11 @@ impl Authority {
                         },
                         now,
                     ) {
+                        // Nothing durable changes until the writer confirms the removal; its
+                        // output with the reply is the turn that saves the header.
                         Ok((session, event)) => {
                             self.deliver(session, event, effects);
-                            Outcome::durable(Some(Durable::Header(undo)))
+                            Outcome::committed()
                         }
                         Err(code) => Self::reject(effects, connection, request.request_id, Some(room_id), code),
                     };
@@ -612,6 +618,8 @@ impl Authority {
                     .is_some_and(|room| *room.summary() != output.projection.summary);
                 return match self.channel.accept_host(room_id, session_id, connection, output.clone(), now) {
                     Ok(accepted) => {
+                        // An output the binding had already passed is acknowledged and applies nothing.
+                        let directory_changed = directory_changed && accepted.projection_applied;
                         self.finish_host_turn(room_id, accepted, now, effects);
                         let deletion = output
                             .reply
@@ -778,12 +786,12 @@ impl Authority {
                 },
             ));
             effects.close.push(connection);
-            return Outcome::Rejected { code: "join_required", room_id: None };
+            return Outcome::Rejected;
         };
         if !version.is_compatible() {
             effects.events.push((connection, Event::IncompatibleVersion { version: PRODUCT_VERSION }));
             effects.close.push(connection);
-            return Outcome::Rejected { code: "incompatible_version", room_id: None };
+            return Outcome::Rejected;
         }
         match self.channel.join(
             Admission {
@@ -848,7 +856,7 @@ impl Authority {
                     },
                 ));
                 effects.close.push(connection);
-                Outcome::Rejected { code, room_id: None }
+                Outcome::Rejected
             }
         }
     }

@@ -59,7 +59,15 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
         )
         .unwrap(),
         100,
-    ).effects;
+    );
+    assert!(
+        matches!(
+            pending.outcome,
+            piik_channel_core::Outcome::Committed(piik_channel_core::Commit { durable: None, .. })
+        ),
+        "a removal forwarded to its writer changes nothing durable until the writer answers"
+    );
+    let pending = pending.effects;
     let input = pending
         .events
         .into_iter()

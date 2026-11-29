@@ -412,8 +412,11 @@ impl Command {
     /// record must be listed here: it has nothing to return to otherwise.
     pub(crate) fn undoable(&self) -> bool {
         match self {
-            Self::Join { .. }
-            | Self::SetProfile { .. }
+            // A join by a personal credential is admitted as its stored user or refused: it
+            // writes no user record. An owner key may renew the owner's, and no credential
+            // makes a new user.
+            Self::Join { credential, owner_key, .. } => owner_key.is_some() || credential.is_none(),
+            Self::SetProfile { .. }
             | Self::UpdateDomain { .. }
             | Self::SetRoomCreationPolicy { .. }
             | Self::AdmitRoom { .. }

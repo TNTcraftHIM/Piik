@@ -107,11 +107,8 @@ impl Hub {
             }
             return None;
         }
-        let writer = commit
-            .to_writer
-            .then(|| effects.events.pop().expect("a writer request is the turn's last event"));
         self.apply(effects);
-        Some(Finished { hosted: commit.hosted, writer })
+        Some(Finished { hosted: commit.hosted, writer: commit.writer })
     }
 
     fn send(&self, connection: Uuid, mut event: Event) {

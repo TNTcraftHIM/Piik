@@ -50,9 +50,15 @@ impl RoomNetwork {
             )
             .signing_key());
         }
-        let effects =
+        let handled =
             self.authority
-                .handle(connection, Request::parse(&value.to_string()).unwrap(), now).effects;
+                .handle(connection, Request::parse(&value.to_string()).unwrap(), now);
+        let mut effects = handled.effects;
+        // A hub hands a member's request for its writer to that writer and may wait on it;
+        // here it is delivered with the turn's other effects.
+        if let Outcome::Committed(Commit { writer: Some(event), .. }) = handled.outcome {
+            effects.events.push(event);
+        }
         self.deliver(effects)
     }
 
