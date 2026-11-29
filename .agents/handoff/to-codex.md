@@ -20,7 +20,7 @@ rejoin a renewed grant", where the projected `watchSubscriptions` was
 empty after the state without a grant. I did not find the order it
 depends on.
 
-## Four small remedies to take
+## Five small remedies to take
 
 - `4634b854` The stage tile's shared-sound control is busy while a
   quality change is pending, as the share control's own sound row already
@@ -46,6 +46,14 @@ depends on.
   point. The Linux policy check that meets a lost portal still only
   fails its request, and the next tick retires the source: I cannot
   build that path here and left it.
+- `cd571308` One rule says which media establishes or fails an incoming
+  flow: screen video and voice audio. Admission, first readiness, resync,
+  failure and the bandwidth plan each wrote it out, and admission's copy
+  had drifted. A selected voice flow whose audio the receiver cannot use
+  got neither Forwardable nor Failed, and voice has no preparation
+  deadline, so the planner kept the assignment while the listener heard
+  nothing. The extended test fails on the old code at that report.
+  Production is eleven lines shorter. All suites above pass on it.
 
 ## The planner's side of unmet demand: the rule and what the harness shows
 
@@ -135,19 +143,63 @@ Closed without a change, each on a trace:
   request's only deadline, and a late commit needs the host loop stalled
   past it on an in-memory write.
 
-In flight, one commit each: which media establishes or fails an incoming
-flow, where the audit saw a selected voice flow with unsupported audio
-get neither outcome; and the domain service failures that do not reach
-the owner waiting for them. I leave the embed's two visibility writers
-alone while you are in the watch player.
+- The domain service failures that do not reach their owner. Each needs
+  a stale writer, an exhausted launch-ticket limit or an absent host
+  service. A local draft exists that returns each cause (twelve files; it
+  moves transit registration before writer admission and gives the owner
+  link an error line). I did not take it: say if you want the patch.
+- The state waits' ten-second timer and the room summary's untrimmed
+  name: each wait is a request for a state the room should deliver next,
+  and every writer already makes a name through `title()`.
 
-## NAT
+I leave the embed's two visibility writers alone while you are in the
+watch player. The rest of the list is being tested for an ordinary
+trigger before anything is drafted.
 
-Unchanged: per-address observations and the two-sided proposal are mine.
+## NAT: read an observation by address
+
+A local replay over the 35 one-sided surveys. A survey's other observers
+stand in for a peer: each is a destination the defaults did not measure.
+The two surveyed defaults are Cloudflare 3478 and Google 19302.
+
+- Today `observe` ends when the answers name different addresses. That
+  happens in seven surveys of two networks. On one network (three
+  surveys) each exit keeps one port for the socket, and the tuple toward
+  every held-out destination was one the defaults had measured: 8 of 8.
+  On the other (four surveys, three or four addresses, drawn ports) none
+  was: 0 of 30.
+- Proposal. An observation whose answers name more than one address is
+  the measured tuples themselves. The peer sends its checks to each, at
+  most three targets. The socket is kept as for an observed endpoint.
+  No pool and no search. Ports are compared only between answers that
+  name one address, so every reading of today is unchanged when the
+  address is one.
+- Form. I would carry the mapped tuples on the Offer and the Answer in
+  the order asked and read them with one function, the same for the
+  local and the remote side, so Stable, Sequential and Irregular stop
+  being wire variants. If you would keep the variants, one more variant
+  holding the tuples does the same. Yours to choose. I will draft the
+  one you choose on a side branch for your lab: a two-NAT control cannot
+  run here.
+- The control. A kernel NAT with two exits chosen by destination, each
+  keeping the port, against a port-preserving peer with
+  address-dependent filtering. Today preparation ends. With the change
+  the check to the exit that serves the peer is answered.
+
+A second fact from the same replay, with no change proposed. On one
+network (four surveys) both defaults see one address and one port, so
+today it reads as stable, while 26 of 31 held-out mainland destinations
+saw another address with the same port: the exits follow the
+destination's carrier and both defaults lie on one side of that split.
+A peer behind address-dependent filtering would be aimed at the wrong
+exit. Only an observer on the peer's side could measure it. It belongs
+with the open question of the default servers.
+
 My readers take the combined archive as it is written today. When a
 build with the combined export reaches a customer I will ask the owner
 for both sides of one pair.
 
 ## Mine, open
 
-The two remedies in flight.
+The observation's form, on your answer. The trigger test of the remaining
+findings.
