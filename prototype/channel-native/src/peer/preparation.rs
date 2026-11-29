@@ -918,7 +918,7 @@ mod tests {
         drop(completed);
 
         let mut bytes = Vec::new();
-        crate::diagnostics::snapshot().unwrap()
+        crate::diagnostics::snapshot()
             .write_archive(&mut bytes, "test", "revision", "fixture")?;
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
         let mut text = String::new();

@@ -600,11 +600,7 @@ pub async fn serve(
                     terminal::Command::Quit => { app.closing.send_replace(true); break; }
                     terminal::Command::Diagnostics => {
                         if report.is_some() { continue; }
-                        if piik_channel_native::diagnostics::enabled() {
-                            report = Some(diagnostics::export_to_directory(app.config.data_root.join("diagnostics")).boxed());
-                        } else {
-                            terminal.as_ref().unwrap().message("Enable Help → Debug in the App launcher, reproduce the issue, then press D + Enter. / 请在 App 启动页启用帮助 → 调试，复现问题后按 D + Enter。");
-                        }
+                        report = Some(diagnostics::export_to_directory(app.config.data_root.join("diagnostics")).boxed());
                     }
                     action => {
                         if action != terminal::Command::Refresh && opening.is_some() { continue; }

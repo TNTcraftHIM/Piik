@@ -263,12 +263,7 @@ fn render(state: &Value, notice: Option<&str>, error: Option<&str>, width: usize
         lines.push("S + Enter  Open site / 打开当前站点".into());
     }
     lines.push("R + Enter  Refresh / 刷新状态".into());
-    lines.push(if state["debug"].as_bool() == Some(true) {
-        "D + Enter  Export App report / 导出 App 报告".into()
-    } else {
-        "D + Enter  App report / App 报告\n  Enable Debug in launcher first / 请先在启动页启用调试"
-            .into()
-    });
+    lines.push("D + Enter  Export App report / 导出 App 报告".into());
     lines.push("Q + Enter  Quit normally / 正常退出   ·   Ctrl+C".into());
     lines.join("\n")
 }
@@ -348,9 +343,11 @@ mod tests {
         );
     }
     #[test]
-    fn diagnostics_are_an_explicit_export_without_a_second_enabled_state() {
-        assert!(render(&json!({"debug":true}), None, None, 44).contains("Export App report"));
-        assert!(render(&json!({"debug":false}), None, None, 44)
-            .contains("Enable Debug in launcher first"));
+    fn the_app_report_is_offered_whether_or_not_history_is_recorded() {
+        for debug in [true, false] {
+            let view = render(&json!({"debug":debug}), None, None, 44);
+            assert!(view.contains("Export App report"));
+            assert!(!view.contains("Enable Debug"));
+        }
     }
 }

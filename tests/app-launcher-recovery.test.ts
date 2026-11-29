@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { runInNewContext } from "node:vm";
-import { createElement, useState, type ReactElement } from "react";
+import { createElement, Fragment, useState, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
@@ -362,12 +362,21 @@ describe("App launcher state recovery", () => {
     const page = mount(fetch);
     await settle();
     const control = runInNewContext(diagnosticExecutable, {
-      React: { createElement }, Btn, appDebug: false, debug: false, debugBusy: false,
+      React: { createElement, Fragment }, Btn, appDebug: false, debug: false, debugBusy: false,
       loading: false, starting: true, target: page.state.Target, error: null,
       enableDebug: page.enableDebug, exportDebug: page.exportDebug,
-    }) as ReactElement<{ onClick(): void }>;
+    }) as ReactElement<{ children: [ReactElement<{ onClick(): void }>, ReactElement<{ onClick(): void }>] }>;
+    // The report and the switch that records what happens next: neither waits for the other.
+    const [report, record] = control.props.children;
     expect(renderToStaticMarkup(control)).not.toContain("disabled");
-    control.props.onClick();
+    fetch.mockResolvedValueOnce({ ok: true, blob: async () => new Blob(["zip"]) } as unknown as ReturnType<typeof response>);
+    report.props.onClick();
+    await settle();
+    expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/debug/export", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    expect(page.state.AppDebug).toBe(false);
+    record.props.onClick();
     await settle();
     expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/debug", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",

@@ -388,15 +388,13 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" diagnosticControl={appDebug === undefined ? null : (
-        <Btn icon={appDebug ? "arrowDown" : "cpu"} size="compact" quiet
-          title={appDebug ? "client.launch.debugExportHint" : "client.launch.debugHint"}
-          cap={appDebug ? "client.launch.debugExport" : "debug.start"}
-          pressed={appDebug ? undefined : false} tone={appDebug ? "on" : undefined}
-          hint={appDebug ? "hint-debug-export" : "debug-start"} busy={debugBusy}
-          disabled={debugBusy || (!appDebug && (loading || error?.kind === "load"))}
-          onClick={() => void (appDebug ? exportDebug() : enableDebug())} />
-      )} />}
+      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" diagnosticControl={appDebug === undefined ? null : <>
+        <Btn icon="arrowDown" size="compact" quiet title="client.launch.debugExportHint" cap="client.launch.debugExport"
+          hint="hint-debug-export" busy={debugBusy} disabled={debugBusy} onClick={() => void exportDebug()} />
+        <Btn icon="cpu" size="compact" quiet title={appDebug ? "client.launch.debugRecording" : "client.launch.debugHint"} cap="debug.start"
+          pressed={appDebug} tone={appDebug ? "on" : undefined} hint="debug-start"
+          disabled={appDebug || debugBusy || loading || error?.kind === "load"} onClick={() => void enableDebug()} />
+      </>} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
         {debugError && <Pill icon="alert" tone="bad" comic="warning" alert label={t(appDebug ? "client.launch.debugExportFailed" : "client.launch.debugFailed")} />}
         {loading ? (
