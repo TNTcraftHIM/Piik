@@ -831,6 +831,7 @@ impl HostCommand {
 }
 
 pub struct Hosting {
+    pub preparation: Option<crate::peer::PreparationUpdates>,
     pub directory: PathBuf,
     pub identity: (Uuid, Uuid),
     pub commands: mpsc::Receiver<HostCommand>,
@@ -970,6 +971,7 @@ impl Session {
     fn hosting_unready(&self) {
         if let Some(hosting) = &self.hosting {
             hosting.ready.send_replace(None);
+            if let Some(updates) = &hosting.preparation { updates.send_replace(Vec::new()); }
         }
     }
 
@@ -980,6 +982,9 @@ impl Session {
     }
 
     async fn release(&mut self) -> Result<()> {
+        if let Some(live) = &mut self.live {
+            live.room.disconnected();
+        }
         self.hosting_unready();
         if let Some(snapshot) = &self.snapshot_job {
             snapshot.cancel.store(true, Ordering::Release);
@@ -1016,7 +1021,6 @@ impl Session {
             live.room.rooms.join(&mut self.release_error).await;
         }
         if let Some(live) = self.live.as_mut() {
-            live.room.disconnected();
             if let Err(error) = live.peers.close().await {
                 self.release_error.get_or_insert(error);
             }
@@ -1475,14 +1479,7 @@ impl Session {
                     publication.id == stream.publication_id && publication.room_id == room_id
                 })
             });
-            let preparation_in_scope = pair.udp_preparation.is_some() && match publication_id {
-                Some(id) => pair.incoming.iter().chain(&pair.outgoing).any(|flow| flow.publication_id == id),
-                None => pair.rooms.iter().any(|id| id == room_id),
-            };
-            if !preparation_in_scope {
-                connection.preparing_udp = None;
-            }
-            connection.preparing_udp.is_some() || !connection.streams.is_empty()
+            !connection.streams.is_empty()
                 || (publication_id.is_none() && pair.rooms.iter().any(|id| id == room_id))
         });
         Ok(NativeConnectionMetrics {
@@ -1896,6 +1893,9 @@ impl Session {
                             .and_then(|hosting| hosting.desktop.clone()),
                         self.config.server_udp.clone(),
                     );
+                    if let Some(updates) = self.hosting.as_ref().and_then(|h| h.preparation.clone()) {
+                        peers.observe_preparation(updates).await?;
+                    }
                     self.live = Some(Live {
                         room_open_failures,
                         forwarding_budget: Default::default(),

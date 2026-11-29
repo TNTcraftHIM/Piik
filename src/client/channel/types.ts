@@ -98,6 +98,7 @@ export interface ChannelView {
   voicePlaybackByUser: ReadonlyMap<string, { volume: number; muted: boolean }>;
   listeningVolume: number;
   appConnected: boolean;
+  nativePreparation?: readonly import("./app-link").NativePreparation[];
   appPort?: number;
   backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
   ownedScreens: ReadonlySet<string>;

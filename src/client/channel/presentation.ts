@@ -19,7 +19,7 @@ export function stagePeer(state: ChannelSnapshot, publication: Pick<ChannelPubli
   // endpoint of that account alone doesn't identify a person or the service.
   if (!source && !writer && state.channel.hostingMode === "lightweight" && userId === state.channel.ownerId
     && !room?.participantSessionIds.includes(peerId)) return;
-  return { name: memberName(user.id, user.name), sharer: user.id === publication.userId };
+  return { name: memberName(user.id, user.name), sharer: source };
 }
 
 export function sameCalendarDay(a: Date, b: Date): boolean {
@@ -71,7 +71,25 @@ export function screenTitle(screen: { source: ScreenSource; title: string | null
     : t("channel.screen.shared"));
 }
 
+export function receivingUdpPreparation(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "id">,
+  attempts: readonly import("./app-link").NativePreparation[] = []) {
+  if (!attempts.length) return;
+  for (const pair of state.pairs) {
+    const flow = pair.incoming.find(flow => flow.selected && flow.publicationId === publication.id);
+    if (!flow?.inputFlowId) continue;
+    const attempt = attempts.find(attempt => attempt.direction === "receive" && attempt.roomId === publication.roomId
+      && attempt.publicationId === publication.id && attempt.flowId === flow.inputFlowId);
+    if (attempt) return attempt.state;
+  }
+}
+
+export const udpPreparationCopy = {
+  running: "connection.preparingUdp", prepared: "connection.udpPrepared",
+  selected: "connection.udpSelected", unsuccessful: "connection.udpUnsuccessful",
+} as const;
+
 export interface AudiencePerson {
+  udpPreparation?: import("./app-link").NativePreparation["state"];
   userId: string;
   name: string;
   avatar?: string;
@@ -192,20 +210,23 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
 }
 
 function sourceAudience(state: ChannelSnapshot, source: { roomId: string; userId: string },
-  entries: readonly { sessionId: string; state: string }[], profiles: ReadonlyMap<string, ChannelUser>): AudiencePerson[] {
+  entries: readonly { sessionId: string; state: string; helperSessionId?: string }[], profiles: ReadonlyMap<string, ChannelUser>,
+  preparation?: ReadonlyMap<string, NonNullable<AudiencePerson["udpPreparation"]>>): AudiencePerson[] {
   const endpoints = new Map(state.sessions.map(session => [session.id, session.userId]));
-  const viewers = new Map<string, ParticipantViewing>();
+  const viewers = new Map<string, { receivingSessionId: string; viewing: ParticipantViewing }>();
   for (const entry of entries) {
     const userId = endpoints.get(entry.sessionId);
     if (userId === undefined || userId === source.userId) continue;
     const viewing = screenAudienceViewing(entry.state);
-    if (takesViewingPriority(viewing, viewers.get(userId))) viewers.set(userId, viewing);
+    if (takesViewingPriority(viewing, viewers.get(userId)?.viewing)) viewers.set(userId, { receivingSessionId: entry.helperSessionId ?? entry.sessionId, viewing });
   }
   const people: AudiencePerson[] = [];
   // An established watch can outlive signaling presence.
-  for (const [userId, viewing] of viewers) {
+  for (const [userId, { receivingSessionId, viewing }] of viewers) {
     const user = userProfile(state, profiles, userId);
-    if (user) people.push({ userId, name: user.name, avatar: user.avatar ?? undefined, state: viewing });
+    const udpPreparation = preparation?.get(receivingSessionId);
+    if (user) people.push({ userId, name: user.name, avatar: user.avatar ?? undefined, state: viewing,
+      ...(udpPreparation && { udpPreparation }) });
   }
   for (const { userId, name, avatar } of roomPeople(state, source.roomId, profiles)) {
     if (userId !== source.userId && !viewers.has(userId)) people.push({ userId, name, avatar, state: "notWatching" });
@@ -218,8 +239,12 @@ export function watchAudience(state: ChannelSnapshot, activity: WatchActivity, p
   return sourceAudience(state, activity, activity.viewerSessionIds.map(sessionId => ({ sessionId, state: "joined" })), profiles);
 }
 
-export function screenAudience(state: ChannelSnapshot, publication: ChannelPublication, profiles: ReadonlyMap<string, ChannelUser> = new Map()) {
-  return sourceAudience(state, publication, publication.audience, profiles);
+export function screenAudience(state: ChannelSnapshot, publication: ChannelPublication, profiles: ReadonlyMap<string, ChannelUser> = new Map(),
+  preparation: readonly import("./app-link").NativePreparation[] = []) {
+  const attempts = new Map(preparation.filter(attempt => attempt.roomId === publication.roomId
+    && attempt.publicationId === publication.id && attempt.direction === "send" )
+     .map(attempt => [attempt.peerId, attempt.state]));
+  return sourceAudience(state, publication, publication.audience, profiles, attempts);
 }
 
 /** Remote voice streams played by this endpoint, independently of the browsed room. */

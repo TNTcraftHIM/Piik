@@ -336,7 +336,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     subscriptions,
     pairs: omitSamplePicture && sampleStage.peerId ? [{ id: "sample-pair", peerId: sampleStage.peerId, canReceiveVideoLayers: false, rooms: ["friday"],
       outgoing: [], incoming: [{ id: selectedSample?.flowId ?? "sample-flow", publicationId: samplePictureId, selected: true,
-        inputFlowId: hasSamplePeer && picturePeer !== "sharer" ? "forwarded-input" : null }] }] : sample.channel.state!.pairs,
+        inputFlowId: query.has("udp-preparing") || hasSamplePeer && picturePeer !== "sharer" ? "forwarded-input" : null }] }] : sample.channel.state!.pairs,
     watchActivities: watchActivity ? [{ ...watchActivity, viewerSessionIds: watchViewerSessionIds, ...(forwarding ? { byteSource: { sessionId: "sample-ada-session", resourceId: "sample-resource", format: "file" as const } } : {}) }] : [],
     watchSubscriptions: watchActivity && watchMode !== "available" ? [{ id: watchActivity.id, mode: receiveMode }] : [],
     watchBytes: [],
@@ -535,15 +535,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     browse: () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
-    appConnectionMetrics: async roomId => {
-      const metrics = await sample.channel.appConnectionMetrics(roomId);
-      return metrics && roomId === "friday" && query.has("udp-preparing") ? {
-        ...metrics, connections: [...metrics.connections, {
-          pairId: "sample-udp-pair", connectionId: "sample-udp", peerId: "sample-bo-session", preparingUdp: true,
-          sampleTimestampMs: null, ageMs: null, rttMs: null, bweBps: null, streams: [],
-        }],
-      } : metrics;
-    },
+    appConnectionMetrics: sample.channel.appConnectionMetrics,
+    nativePreparation: query.has("udp-preparing") ? [{
+      roomId: "friday", bindingId: "sample-binding-friday",
+      publicationId: samplePictureId, pairId: "sample-udp-pair",
+      connectionId: "sample-udp", flowId: "forwarded-input", peerId: "sample-bo-session",
+      direction: "receive", state: query.get("udp-preparing") === "prepared" ? "prepared"
+        : query.get("udp-preparing") === "selected" ? "selected"
+        : query.get("udp-preparing") === "unsuccessful" ? "unsuccessful" : "running",
+    }] : [],
     roomTopology: async (roomId, publicationId) => sampleRoomTopology(state, roomId, publicationId),
     screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }), screenCodec: () => ({ mode: sample.channel.videoCodecMode }),
     sourceAudio: id => ownedScreens.has(id) ? { level: 1, muted: false, bitrate: sample.channel.quality.maxAudioBitrate ?? 128_000,

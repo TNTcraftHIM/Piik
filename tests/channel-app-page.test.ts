@@ -984,3 +984,38 @@ test("App 27 receives a surviving popup and its retirement while the opener has 
     expect(app.connected).toBe(true);
   } finally { app.close(); }
 });
+
+test("replaces preparation facts and ignores messages from a retired App socket", async () => {
+  const first = await setup();
+  const snapshot = { type: "native_preparation", attempts: [{
+    roomId: "room", bindingId: crypto.randomUUID(), publicationId: crypto.randomUUID(),
+    pairId: crypto.randomUUID(), flowId: crypto.randomUUID(), connectionId: crypto.randomUUID(), peerId: crypto.randomUUID(), direction: "receive", state: "selected",
+  }] };
+  first.socket.receive(snapshot);
+  expect(first.app.nativePreparation).toEqual(snapshot.attempts);
+  const endpoint = first.app.localEndpoint();
+  const request = first.socket.sent.at(-1)!;
+  expect(request.type).toBe("local_endpoint");
+  const selected = snapshot.attempts[0];
+  const running = { ...selected, connectionId: crypto.randomUUID(), state: "running" };
+  first.socket.receive({ ...snapshot, attempts: [
+    { ...selected, state: "future" }, { ...selected, bindingId: undefined }, { ...selected, flowId: undefined }, running,
+  ] });
+  expect(first.app.connected).toBe(true);
+  expect(first.app.nativePreparation).toEqual([running]);
+  first.socket.receive({ ...snapshot, id: request.id, attempts: [{ ...selected, flowId: "invalid" }] });
+  expect(first.app.connected).toBe(true);
+  expect(first.app.nativePreparation).toEqual([]);
+  const sessionId = crypto.randomUUID();
+  first.socket.receive({ id: request.id, result: { sessionId } });
+  await expect(endpoint).resolves.toBe(sessionId);
+  first.app.close();
+  const next = await setup();
+  try {
+    first.socket.receive(snapshot);
+    expect(first.app.nativePreparation).toEqual([]);
+    expect(next.app.nativePreparation).toEqual([]);
+    next.socket.receive(snapshot);
+    expect(next.app.nativePreparation).toEqual(snapshot.attempts);
+  } finally { next.app.close(); }
+});

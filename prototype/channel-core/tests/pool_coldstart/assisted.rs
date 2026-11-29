@@ -35,6 +35,20 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
         browser,
         json!({"type":"subscribe","publicationId":screen,"enabled":true,"helperSessionId":helper}),
     );
+    let assert_publisher_audience = |net: &RoomNetwork, expected_helper: Option<Uuid>| {
+        let publication = net
+            .state(owner)
+            .publications
+            .iter()
+            .find(|p| p.id == screen)
+            .unwrap();
+        let [entry] = publication.audience.as_slice() else {
+            panic!("publisher must see exactly one viewer");
+        };
+        assert_eq!(entry.session_id, viewer);
+        assert_eq!(entry.helper_session_id, expected_helper);
+    };
+    assert_publisher_audience(&net, Some(helper));
     let mut confirmed = std::collections::BTreeSet::new();
     for _ in 0..2 {
         let trial = net
@@ -74,6 +88,7 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
     assert!(net.state(browser).subscriptions.contains(&screen));
 
     command(&mut net, browser, subscribe(screen, true));
+    assert_publisher_audience(&net, None);
     let direct = pair(&net, browser, source).id;
     link_connected(&mut net, owner, direct);
     link_connected(&mut net, browser, direct);
@@ -90,4 +105,16 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
     );
     assert!(input(pair(&net, browser, source), screen).unwrap().selected);
     assert!(net.failed_screens(browser).is_empty());
+
+    command(
+        &mut net,
+        browser,
+        json!({"type":"subscribe","publicationId":screen,"enabled":true,"helperSessionId":helper}),
+    );
+    assert_publisher_audience(&net, Some(helper));
+    let effects = net.authority.disconnect(native, 200);
+    net.deliver(effects);
+    let effects = net.authority.expire(200 + piik_channel_core::RECOVERY_MS);
+    net.deliver(effects);
+    assert_publisher_audience(&net, None);
 }

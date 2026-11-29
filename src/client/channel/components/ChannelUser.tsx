@@ -74,9 +74,9 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   </Tooltip>;
 }
 
-export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, collaboration, voicePlayback, onPreviewAvatar }: {
+export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, collaboration, description, voicePlayback, onPreviewAvatar }: {
   id: string; name: string; self: boolean; owner: boolean; online: boolean;
-  roomActivity?: PersonActivity; collaboration?: boolean;
+  roomActivity?: PersonActivity; collaboration?: boolean; description?: string;
   avatar?: string; voicePlayback?: VoicePlaybackControls; onPreviewAvatar?: () => void;
 }) {
   const { t } = useCopy();
@@ -93,7 +93,7 @@ export function ChannelUser({ id, name, avatar, self, owner, online, roomActivit
           aria-label={previewLabel} onClick={() => onPreviewAvatar ? onPreviewAvatar() : setPreview(true)}>{pawn}</button></Tooltip> : pawn}
         <div className="c3-person-copy">
           <strong><Tooltip overflow={{ text: name, selector: ".c3-person-name" }}><span className="c3-person-name">{name}</span></Tooltip>{self && <span className="c3-you">{t("channel.user.you")}</span>}</strong>
-          {owner && <small>{t("channel.user.roomOwner")}</small>}
+          {(description || owner) && <small>{description || t("channel.user.roomOwner")}</small>}
         </div>
       </div>
       {(roomActivity || listen) && <div className="c3-person-actions">

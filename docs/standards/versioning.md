@@ -101,7 +101,7 @@ avoid a major justifies mislabeling an incompatible release.
 
 ### 3.0
 
-[ADR-0017](../adr/0017-contracts-fixed-before-release.md), decision 1, records
+[ADR-0017](../adr/0017-contracts-fixed-before-release.md) records
 the reasons and the sources. The rule:
 
 - **Two numbers.** A party states the first two numbers of its product version
@@ -284,6 +284,7 @@ preparation change does not itself authorize a wire bump, migration or release.
 
 ### App Download And Installation
 
+The current App distribution offers update notices and manual downloads.
 An updater-capable Windows App offers an explicit download, then an explicit
 install and restart. A connected site's page opens the App's local management
 page; it cannot authorize replacement or supply an executable URL. Builds without
@@ -300,8 +301,9 @@ Installation uses the existing orderly App shutdown, then a separate helper
 replaces the complete program directory on the same volume. Application data and
 the WebView profile remain outside it. Failed replacement or process creation
 restores the old program where possible. Once the new process has started, its
-exit does not authorize automatic downgrade or database rollback. The current
-beta feed and installed-package acceptance limits remain in [TODO](../todo.md).
+exit does not authorize automatic downgrade or database rollback. Publisher
+verification and distribution of updater-capable packages remain a separate
+decision. [Prototype assessment](../research/cross-platform-client-runtime.md#30-app-update-delivery)
 
 ## Automatic Publication
 

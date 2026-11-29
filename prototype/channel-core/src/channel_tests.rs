@@ -175,6 +175,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                         .filter(|viewer| *viewer != session)
                         .map(|viewer| PublicationAudience {
                             session_id: *viewer,
+                            helper_session_id: None,
                             state: AudienceState::Active,
                         })
                         .collect()

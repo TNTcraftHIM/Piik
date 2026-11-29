@@ -48,7 +48,7 @@ import { ChannelCouch } from "../channel/components/ChannelCouch";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, screenTitle, userProfile, watchAudience } from "../channel/presentation";
+import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, screenTitle, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -296,7 +296,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const screenStages = new Map(screens.map(publication => {
     const stage = channel.ownedScreens.has(publication.id) ? undefined : channel.receiveStage(publication.id);
     const peer = stage?.peerId && state ? stagePeer(state, publication, stage.peerId) : undefined;
-    return [publication.id, stage && { ...stage, peer }] as const;
+    const udpPreparation = state ? receivingUdpPreparation(state, publication, channel.nativePreparation) : undefined;
+    return [publication.id, stage && { ...stage, peer, udpPreparation }] as const;
   }));
   const watched = screens.filter(value => !channel.ownedScreens.has(value.id)
     && (state?.subscriptions.includes(value.id) || screenStages.get(value.id)?.step === "requesting"));
@@ -744,7 +745,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             hidden: !displayedSources.has(publication.id),
             source: publication.source, title: publication.title, onRoom: () => openRoomChat(publication.roomId),
             avatar: userProfile(state, channel.profiles, publication.userId)?.avatar ?? undefined,
-            audience: state ? screenAudience(state, publication, channel.profiles) : [],
+            audience: state ? screenAudience(state, publication, channel.profiles, channel.nativePreparation) : [],
             roomName: nameOfRoom(publication.roomId), owned: channel.ownedScreens.has(publication.id), localSource: channel.localScreens.has(publication.id),
             shareControls: channel.ownedScreens.has(publication.id) ? (publicationActions: ReactNode, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
               roomId={publication.roomId} publicationId={publication.id} onWatch={() => openWatchSource(publication.roomId)} compact

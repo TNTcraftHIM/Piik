@@ -509,6 +509,8 @@ do not infer it from a same-user participant list. The room validates that the
 helper is an admitted endpoint of the same user with room access. The Browser
 remains the real viewer and supplies decoded and presentation proof; the App
 receives and forwards without adding a fictitious watch or reading activity.
+The audience retains the viewer's admitted helper association so the source can
+attribute its own App's connection observations without inferring from shared identity.
 Watching does not wait for App admission; assistance can attach when ready.
 Before subscribing to a source that may be local, the approved App reports its
 exact current or retained Native endpoint, or its absence, independently of

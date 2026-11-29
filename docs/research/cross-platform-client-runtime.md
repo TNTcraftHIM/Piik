@@ -440,11 +440,10 @@ user flow; runtime acceptance remains separate from this design.
 
 ## 3.0 App Update Delivery
 
-Reviewed 2026-11-13. The requested flow adds release notes inside the App, selects
-between the existing download lines, and installs a complete update on an explicit
-restart. The Windows implementation passed local installed-package acceptance; delivered
-internal candidates still use manual downloads. Release identity and published compatibility remain with
-[versioning](../standards/versioning.md).
+The App uses update notices and manual downloads. The installed-package controls below
+cover an earlier Windows prototype. A future in-App installer requires a decision
+on publisher verification. Manifest signing and platform code signing cover distinct
+artifacts. [Versioning](../standards/versioning.md)
 
 Keep one release body for the website, provider pages and App. The existing
 headline is the short notice; full notes can use the installed Markdown renderer

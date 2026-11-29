@@ -240,8 +240,9 @@ describe("Webpage watch presentation", () => {
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
       channel, roomId: "room", initialURL, onClose: vi.fn(),
     }));
-    expect(html.match(/<button[^>]*type="submit"[^>]*aria-label="Start watching together"[^>]*>/)?.[0]).not.toContain("disabled");
-    expect(html).not.toContain('aria-label="Open webpage and select video"');
+    const action = direct ? "Start watching together" : "Open webpage and select video";
+    expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain(`aria-label="${action}"`);
+    expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).not.toContain("disabled");
     expect(html).not.toContain(t("en", "watch.connectApp"));
     expect(direct || appConnected).toBe(true);
   });
@@ -662,10 +663,10 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
       ["connecting&picture-peer=friend", "Connecting through Dora", "正在通过 Dora 连接", "connecting-p2p"],
       ["connecting&picture-peer=site", "Connecting through the site", "正在通过站点连接", "connecting-sfu"],
-      ["connected", "Receiving picture · From Bo", "正在接收画面 · 来自 Bo", "connecting-p2p"],
-      ["connected&picture-peer=friend", "Receiving picture · Forwarded by Dora", "正在接收画面 · 由 Dora 转发", "connecting-p2p"],
-      ["connected&picture-peer=site", "Receiving picture · Site forwarding", "正在接收画面 · 站点转发", "connecting-sfu"],
-      ["slow", "Receiving picture · From Bo", "正在接收画面 · 来自 Bo", "connecting-p2p"],
+      ["connected", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
+      ["connected&picture-peer=friend", "Connected. Waiting for picture · Forwarded by Dora", "已连接，正在等待画面 · 由 Dora 转发", "connecting-p2p"],
+      ["connected&picture-peer=site", "Connected. Waiting for picture · Site forwarding", "已连接，正在等待画面 · 站点转发", "connecting-sfu"],
+      ["slow", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
       ["failed", "Picture delivery failed. Retrying.", "画面传输失败，正在重试。", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
@@ -747,8 +748,6 @@ it("offers picture help and stopping, but no retry, while a watched screen waits
   expect(waiting).not.toContain('aria-label="' + t("en", "screen.retryPicture") + '"');
   expect(waiting).toContain('aria-label="Stop watching Shared screen"');
   const connecting = render("connecting");
-  // The two steps read alike; what tells them apart is that a connection can be retried.
   expect(connecting).toContain(t("en", "screen.connectingPicture"));
   expect(connecting).not.toContain(t("en", "screen.waitingPicture"));
-  expect(connecting).toContain('aria-label="' + t("en", "screen.retryPicture") + '"');
 });

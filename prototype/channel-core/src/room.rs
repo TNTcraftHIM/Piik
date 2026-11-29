@@ -379,9 +379,13 @@ impl RoomRuntime {
                         info.audience = self
                             .activity
                             .iter()
-                            .filter(|(_, activity)| activity.watching.contains_key(&info.id))
-                            .map(|(session, _)| PublicationAudience {
+                            .filter_map(|(session, activity)| {
+                                let helper = activity.watching.get(&info.id)?;
+                                Some((session, *helper))
+                            })
+                            .map(|(session, helper_session_id)| PublicationAudience {
                                 session_id: *session,
+                                helper_session_id,
                                 state: if publication.delivery_failed(*session) {
                                     AudienceState::Failed
                                 } else if publication.flows().any(|flow| {
@@ -2357,6 +2361,37 @@ mod tests {
         endpoints.get_mut(&id(5)).unwrap().connected = true;
         room.command(viewer, id(2), watch(id(5)), &endpoints)
             .unwrap();
+        let source = endpoints[&id(3)].member;
+        let check_audience = |room: &RoomRuntime, helper: Option<Uuid>| {
+            let publication = room
+                .snapshot(source, id(3))
+                .unwrap()
+                .publications
+                .into_iter()
+                .find(|p| p.id == id(10))
+                .unwrap();
+            assert_eq!(publication.audience.len(), 2);
+            let entry = publication
+                .audience
+                .iter()
+                .find(|entry| entry.session_id == id(2))
+                .unwrap();
+            let wire = serde_json::to_value(entry).unwrap();
+            assert_eq!(
+                wire.get("helperSessionId").cloned(),
+                helper.map(|id| serde_json::json!(id))
+            );
+        };
+        check_audience(&room, Some(id(5)));
+        endpoints.insert(id(6), endpoints[&id(5)].clone());
+        room.command(viewer, id(2), watch(id(6)), &endpoints)
+            .unwrap();
+        check_audience(&room, Some(id(6)));
+        room.subscribe(viewer, id(2), id(10), true, None).unwrap();
+        check_audience(&room, None);
+        room.command(viewer, id(2), watch(id(5)), &endpoints)
+            .unwrap();
+        endpoints.remove(&id(6));
         let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5), (4, 5)]);
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         assert!(room
@@ -2372,6 +2407,7 @@ mod tests {
         endpoints.remove(&id(5));
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert_eq!(room.activity[&id(2)].watching[&id(10)], None);
+        check_audience(&room, None);
         assert!(!room
             .flows()
             .any(|flow| flow.sender == id(5) || flow.receiver == id(5)));
@@ -3815,6 +3851,7 @@ mod tests {
         let failures = |room: &RoomRuntime, receiver| {
             let own = PublicationAudience {
                 session_id: receiver,
+                helper_session_id: None,
                 state: AudienceState::Failed,
             };
             let ids: Vec<_> = room
@@ -5112,6 +5149,7 @@ mod tests {
         };
         let preparing = vec![PublicationAudience {
             session_id: id(4),
+            helper_session_id: None,
             state: AudienceState::Preparing,
         }];
         assert_eq!(audience(&room, id(3)), preparing);
@@ -5140,6 +5178,7 @@ mod tests {
         .unwrap();
         let active = vec![PublicationAudience {
             session_id: id(4),
+            helper_session_id: None,
             state: AudienceState::Active,
         }];
         assert_eq!(audience(&room, id(3)), active);
@@ -5159,6 +5198,7 @@ mod tests {
         // The viewer reads its own delivery failure from its own entry, by session.
         assert!(audience(&room, id(4)).contains(&PublicationAudience {
             session_id: id(4),
+            helper_session_id: None,
             state: AudienceState::Failed,
         }));
 
@@ -5167,10 +5207,12 @@ mod tests {
         let expected = vec![
             PublicationAudience {
                 session_id: id(1),
+                helper_session_id: None,
                 state: AudienceState::Active,
             },
             PublicationAudience {
                 session_id: id(4),
+                helper_session_id: None,
                 state: AudienceState::Active,
             },
         ];
@@ -5562,6 +5604,7 @@ mod tests {
                 .audience,
             vec![PublicationAudience {
                 session_id: viewer_session,
+                helper_session_id: None,
                 state: AudienceState::Preparing
             }]
         );

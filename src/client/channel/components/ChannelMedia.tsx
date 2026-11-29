@@ -1,3 +1,4 @@
+import { udpPreparationCopy } from "../presentation";
 import { playbackOutput } from "../../media/playback-output";
 import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { useWatchPageSlot } from "./use-watch-page-slot";
@@ -445,7 +446,7 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer };
+export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer; udpPreparation?: keyof typeof udpPreparationCopy };
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
 export function PictureComic({ kind }: { kind: ComicKind }) {
@@ -455,8 +456,8 @@ export function PictureComic({ kind }: { kind: ComicKind }) {
 /** The drawing of the step a watched screen is waiting at. */
 export function screenStageComic(stage: ScreenStageStatus): ComicKind | undefined {
   switch (stage.step) {
-    // Asking the room and the room allocating a route are both the page and the room talking: the drawing 2.x gave them.
-    case "requesting": case "routing": return "signal-connecting";
+    case "requesting": return "signal-connecting";
+    case "routing": return "signal-connecting";
     case "connecting": case "connected": return stage.peer === "site" ? "connecting-sfu" : stage.peer ? "connecting-p2p" : undefined;
     case "ready": return undefined;
   }
@@ -467,7 +468,6 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   const slow = useLongWait(useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]));
   let label: string;
   switch (stage.step) {
-    // Until someone is known to connect to, every step reads the same to the person waiting.
     case "requesting": case "routing": label = t("screen.connectingPicture"); break;
     case "connected":
       label = t("screen.stage.connected");
@@ -481,7 +481,7 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
       break;
     case "ready": return null;
   }
-  return <span key={stage.step} className="c3-screen-stage-caption">{label}{slow && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
+  return <span key={stage.step} className="c3-screen-stage-caption">{label}{stage.udpPreparation && <><br /><small>{t(udpPreparationCopy[stage.udpPreparation])}</small></>}{slow && !stage.udpPreparation && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
 
 export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
