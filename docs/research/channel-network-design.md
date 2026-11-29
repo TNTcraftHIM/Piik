@@ -462,12 +462,16 @@ smoothness/delay tradeoff and its limits.
 
 ### Idle Room Peers for Delivery Recovery
 
-After a direct connection fails, waiting screen, voice, file or forwarded webpage
+While a direct path is unavailable, waiting screen, voice, file or forwarded webpage
 byte deliveries can use an authorized peer browsing the same room, even when
 that peer is only reading chat. Connection settings explain
 the upload cost. Assistance is on by default and can be switched off. Peers
 present only in the lobby or another room may assist discovery and connection
 setup through the site's existing signaling permissions.
+
+A confirmed relay leg can support preparation of its missing leg while the
+direct attempt continues. This uses spare connection capacity and yields to
+necessary work under the [shared pool's admission policy](./channel-forwarding-plan.md#route-planning-procedure).
 
 Each endpoint's room limit counts outgoing deliveries on behalf of others
 across screen publications, including deliveries being prepared. Zero disables
@@ -554,15 +558,13 @@ the Server's configured UDP entry must also be reachable.
 ### Start On Existing Paths, Then Converge
 
 A confirmed pair can carry either admitted direction. Each activity selects its own sending branches.
-Managers set the room's default fanout from one to twenty, initially two.
-Endpoints may set a positive override, including hosts and sources. Zero declines forwarding
-for others but retains the room default for originating media and required hosting
-branches. A helper's local display edge has its own role. Endpoint forwarding contributions apply across rooms.
-
-Room settings control the default fanout. Sharing settings can override it for
-the current screen's source. Raising the limit makes capacity available to waiting
-viewers while preserving healthy branches. Each webpage or linked App sets
-its contribution to other people's traffic in the channel's forwarding settings.
+Room managers set default fanout from one to twenty, initially two.
+Each Browser or App can set a positive forwarding limit across its rooms,
+including when the endpoint also hosts or publishes. Zero declines transit
+while retaining the room default for originating media and required hosting
+branches. A screen publisher can override its own share's direct limit.
+A helper's display edge has its own role. Increased capacity serves waiting
+viewers while healthy branches keep playing.
 [Publication and contribution limits](./channel-forwarding-plan.md#contribution-budget)
 
 A change to the room default or a screen publisher's direct limit uses one bounded

@@ -332,19 +332,25 @@ at 43 ms; B–A followed the direct failure at 14.657 s, and C presented video
 at 16.692 s. Setting A's forwarding limit to zero removed its screen flows;
 a separate zero-limit run granted none during 55 seconds.
 
-Two private early-completion candidates were not adopted. A direction-specific
-hint did not activate when B–A connected first. Reusing ordinary frontiers covered
-both directions in the model, but its Browser control still allocated A–C only
-after direct failure. With A–C already confirmed, the baseline itself completed
-the route promptly. The captured state places the remaining delay between room
-advice and Channel pair allocation; it does not identify the admission condition.
+A matched comparison fixed UUID order `D < A < B < C`, confirmed B–A/D–A/D–B/D–C,
+pending B–C and absent A–C. Routers blocked B–C UDP in both directions. Each arm
+ran once. The writer offered no forwarding capacity; A offered one slot.
 
-Matched planner comparisons must retain endpoint ordering as well as graph edges
-and pending attempts. In a serialized HostOutput-to-Channel control of the generic
-candidate, changing only UUID order changed whether A–C was proposed as standby
-or admitted by spare completion. Both orders allocated it in the same turn.
-An instrumented Browser replay also completed promptly. These controls do not
-reproduce the slow sample; its first Channel admission decision was not recorded.
+| From C's watch request | beta.68 | Early completion |
+| --- | ---: | ---: |
+| A observes the missing A–C pair | 14.572 s | 9 ms |
+| C presents its first selected frame | 15.794 s | 1.279 s |
+
+The corrected candidate retained B–A, the writer's room binding and the viewer's
+selected video element and track. Its frame count advanced from 3 to 11.
+The earlier instrumented candidate entered spare admission while B–C was pending.
+A separate Core regression verifies that later necessary work can reclaim an
+optional attempt without retiring necessary connections or renewing its deadline.
+
+Endpoint order matters: in the actual graph selector, another UUID ordering
+proposes A–C as ordinary standby. Comparisons retain that ordering as well as
+graph edges and pending attempts. This controlled unreachable pair demonstrates
+earlier relay readiness, not a general NAT success rate or field latency bound.
 
 Four loopback Chromium clients compared on-demand recovery at `3c7059b0`
 with a variant that prepared relays while direct signaling was pending. Each
