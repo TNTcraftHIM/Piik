@@ -1,8 +1,10 @@
-import { expect, test } from "vitest";
-import { createElement } from "react";
+import { expect, test, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChannelConversation as ConversationView } from "../src/client/channel/components/ChannelConversation";
-import type { ChannelMessage } from "../src/client/channel/protocol";
+import type { ChannelMessage, ProfilePage } from "../src/client/channel/protocol";
+import { useProfileDirectory } from "../src/client/channel/use-channel";
 import { setCopy } from "../src/client/ui/copy";
 
 function historyMarkup(times: number[]) {
@@ -51,4 +53,69 @@ test("prepending history keeps one divider per local day", () => {
   expect(historyMarkup([first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(1);
   expect(historyMarkup([first - 30_000, first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(1);
   expect(historyMarkup([earlier, first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(2);
+});
+
+test("profile pages retry the failed cursor and retire a pending read when the query changes", async () => {
+  const view = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });
+  const ownerDocument = Object.assign(new EventTarget(), { nodeType: 9, defaultView: view });
+  vi.stubGlobal("window", Object.assign(view, { document: ownerDocument }));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument }) as unknown as HTMLElement);
+  let reply!: (page: ProfilePage) => void, reject!: (reason: Error) => void;
+  const read = vi.fn<Parameters<typeof useProfileDirectory>[0]>(() => new Promise((resolve, fail) => { reply = resolve; reject = fail; }));
+  let directory!: ReturnType<typeof useProfileDirectory>;
+  function Reader({ query, known }: { query: { query?: string } | null; known?: { id: string }[] }) {
+    directory = useProfileDirectory(read, query, known);
+    return null;
+  }
+  const render = (query: { query?: string } | null, known?: { id: string }[]) => act(() => root.render(createElement(Reader, { query, known })));
+  const load = () => act(() => { void directory.load(); });
+  const page = (nextCursor: string | null, ...ids: string[]): ProfilePage => ({
+    profiles: ids.map(id => ({ id, name: id, avatar: null, version: "a".repeat(64) })), total: ids.length, nextCursor,
+  });
+  try {
+    await render({}, [{ id: "live" }]);
+    await load();
+    await act(() => reject(new Error("request_timeout")));
+    expect(directory).toMatchObject({ failed: true, loading: false, next: undefined, ids: ["live"] });
+    await load();
+    await act(() => reply(page("b", "live", "b")));
+    await load();
+    await act(() => reject(new Error("disconnected")));
+    expect(directory).toMatchObject({ failed: true, loading: false, next: "b", ids: ["live", "b"] });
+    await load();
+    await load();
+    expect(read.mock.calls.map(([query]) => query)).toStrictEqual([{}, {}, { after: "b" }, { after: "b" }]);
+    expect(read.mock.lastCall![1]?.aborted).toBe(false);
+    expect(directory).toMatchObject({ loading: true, failed: false });
+    await act(() => reply(page(null, "b", "c")));
+    expect(directory).toMatchObject({ loading: false, failed: false, next: null, ids: ["live", "b", "c"] });
+
+    await render({ query: "a" });
+    await load();
+    const late = reply, signal = read.mock.lastCall![1]!;
+    await render({ query: "ab" });
+    expect(signal.aborted).toBe(true);
+    await load();
+    const replacement = read.mock.lastCall!;
+    await act(() => late(page("old", "a")));
+    expect(directory).toMatchObject({ ids: [], next: undefined, loading: true, failed: false });
+    await load();
+    expect(read.mock.lastCall).toBe(replacement);
+    expect(replacement[0]).toStrictEqual({ query: "ab" });
+    await act(() => reply(page("ab", "ab")));
+    expect(directory).toMatchObject({ ids: ["ab"], next: "ab", loading: false });
+    await load();
+    const closing = read.mock.lastCall!;
+    expect(closing[0]).toStrictEqual({ query: "ab", after: "ab" });
+    await render(null);
+    expect(closing[1]?.aborted).toBe(true);
+    await act(() => reject(new Error("aborted")));
+    await load();
+    expect(read.mock.lastCall).toBe(closing);
+    expect(directory).toMatchObject({ ids: [], next: undefined, loading: false, failed: false });
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });
