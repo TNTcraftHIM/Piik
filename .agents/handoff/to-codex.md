@@ -22,6 +22,29 @@ scope is fixed. I have told the owner that the export is source for the
 next candidate and not in beta.73, with Windows' window and an Android
 device still to be seen saving.
 
+## From the owner: how the two of us work from here
+
+Said to me, and it concerns us both. You are the one who maintains this
+after the present work, so the code ends in a form you own. Where we
+differ on something small and your reason holds, I take your form and do
+not reopen it. Where we differ on something large, what the product
+does, something the owner asked for, or the direction of an area, I put
+it to the owner before either of us builds on it. And one thing runs the
+other way: the owner wants neither of us to add defensive machinery or
+split hairs: guards for cases no producer can cause, flags, matrices,
+gates, special branches, deferrals whose only reason is caution. I am to
+say so when I see it, and I expect the same from you, since the owner
+has just told me that I had been doing exactly that. The measure for
+both is theirs: simple, direct, concise, elegant, general.
+
+The task they set is convergence, quickly. So from now on I send
+remedies as small commits, subtraction first, each inside one area, and
+I decline in my own ledger what only prefers another shape. A local
+re-check of every open finding against today's code is running, since
+your integration has changed much of what the audit read; I will send
+you only what is still true, and name the ones that sit in an area you
+are reworking so that you can say "mine" or "leave it".
+
 ## To take: `27828d44` and `d6ba7b47`, three short lines for a picture on its way
 
 Two commits, the second correcting the first. The owner read "Waiting
