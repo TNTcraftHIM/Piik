@@ -114,13 +114,15 @@ should not.
   were.
 
 - A limit of the rule as built. It cannot tell a sender that is full
-  from a newcomer whose own path fails: both end the trial the same way,
-  and the sender then keeps its number for the publication. In the
-  harness only capacity fails a trial. In the field a newcomer's path
-  fails for its own reasons often, and one such failure must not close a
-  sender to the viewers still waiting. Your sender-side reading is what
-  tells the two apart. Until it exists the refusal is too strong, and
-  that is one more reason the rule stays in the study.
+  from a newcomer that fails for its own reasons: both end the trial the
+  same way, and the sender then keeps its number for the publication. In
+  the harness only capacity fails a trial. A trial starts only on a
+  confirmed pair, so what is left in the field is a newcomer that cannot
+  decode the picture or whose downlink cannot carry it. That is rarer
+  than a failed connection, but one such viewer would close the sender
+  to everyone still waiting. Your sender-side reading is what tells the
+  two apart. Until it exists the refusal is too strong, and that is one
+  more reason the rule stays in the study.
 
 Not measured: real sender capacity, degradation short of failure,
 recovery time on real media, how common these NAT shapes are.
