@@ -15354,6 +15354,7 @@ test.each(["read failure", "cancel read", "cancel pause", "presentation"] as con
         const { id, method: scopedMethod } = JSON.parse(raw);
         const method = scopedMethod.split("::")[1];
         if (method === "pause") playing = false;
+        if (method === "play") playing = true;
         // After pause, readiness and alignment sample the player before the commit snapshot.
         if (method === "getCurrentTime" && !playing && ++readsAfterPause === 3) {
           requestSnapshot();
@@ -15387,8 +15388,12 @@ test.each(["read failure", "cancel read", "cancel pause", "presentation"] as con
         expect(socket.sent.findLast(command => command.type === "start_watch")?.source).toEqual({ kind: "website", url: peerTubeOrigin + "/videos/embed/" + uuid });
         expect(player.media).toBe(media);
         expect(player.presentation).toBe(surface);
+        // Confirming paused the preview, and nothing starts it before the stage shows it.
+        expect(playing).toBe(false);
         surface.mounted();
         await confirm;
+        // The person pressed start once: the embed plays without a second press.
+        await vi.waitFor(() => expect(playing).toBe(true));
         expect(session.watchPreview("first")).toBeUndefined();
         expect(player.signal.aborted).toBe(false);
         expect(close).not.toHaveBeenCalled();

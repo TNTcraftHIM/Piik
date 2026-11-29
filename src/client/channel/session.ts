@@ -3119,7 +3119,11 @@ export class ChannelSession {
       if (media.presentation?.kind === "video") await player.play();
       else await player.publish(true);
       this.browseRooms();
-      try { await media.waitForPresentation?.(selection.controller.signal); }
+      try {
+        await media.waitForPresentation?.(selection.controller.signal);
+        // Confirming a preview paused it. A file was started above; an embed is started here, once shown.
+        if (media.presentation?.kind === "embed" && this.watchPlayer(id) === player) player.start();
+      }
       catch {
         if (this.watchPlayer(id) === player) {
           player.error = "watch_media_failed";
