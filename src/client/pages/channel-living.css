@@ -229,7 +229,8 @@
   grid-area: top;
   position: sticky;
   inset-block-start: 0;
-  z-index: 2;
+  /* Polyfilled popovers stay in the bar's stacking context. */
+  z-index: 4;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr);
   align-items: stretch;

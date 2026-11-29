@@ -1,5 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useLayerHistory } from "../../ui/layer-history";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { AudioVolumeControl } from "./AudioVolumeControl";
 import { HOVER_ENTER_MS, HOVER_EXIT_GRACE_MS } from "./Tooltip";
 import { useTouchHold } from "./use-touch-hold";
@@ -18,12 +17,10 @@ export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, ch
   const { t } = useCopy();
   const ownerDocument = useSurfaceDocument(), view = ownerDocument?.defaultView;
   const anchor = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
-  const [explicitlyOpen, setExplicitlyOpen] = useState(false);
-  useLayerHistory(panel, explicitlyOpen);
   const enter = useRef<number | null>(null), leave = useRef<number | null>(null);
   const hold = useTouchHold(view, TOUCH_HOLD_TOLERANCE_PX);
   const held = useRef(false);
-  useAnchoredPopover(anchor, panel, { side: "above", align: "center" });
+  const panelRef = useAnchoredPopover(anchor, panel, { side: "above", align: "center" });
   const clear = () => {
     hold.cancel();
     if (enter.current !== null) view?.clearTimeout(enter.current);
@@ -36,10 +33,6 @@ export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, ch
     if (!disabled && panel.current && !panel.current.matches(":popover-open")) {
       panel.current.showPopover({ source: anchor.current?.querySelector("button") ?? anchor.current! });
     }
-  };
-  const openExplicitly = () => {
-    open();
-    setExplicitlyOpen(panel.current?.matches(":popover-open") === true);
   };
   useLayoutEffect(() => {
     const menu = panel.current;
@@ -69,7 +62,7 @@ export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, ch
       if (disabled || event.pointerType !== "touch" || panel.current?.contains(event.target as Node)) return;
       hold.start(event, () => {
         held.current = true;
-        openExplicitly();
+        open();
       });
     }}
     onPointerMoveCapture={hold.move}
@@ -91,16 +84,15 @@ export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, ch
         held.current = false; event.preventDefault(); event.stopPropagation();
         // Native auto-popover dismissal finishes at pointer-up. The held
         // gesture's click restores the slider without activating mute.
-        openExplicitly();
+        open();
       }
     }}
     onKeyDownCapture={() => { held.current = false; }}
     onContextMenu={event => {
-      if (!disabled && !panel.current?.contains(event.target as Node)) { event.preventDefault(); openExplicitly(); }
+      if (!disabled && !panel.current?.contains(event.target as Node)) { event.preventDefault(); open(); }
     }}>
     {children}
-    <div ref={panel} popover="auto" role="dialog" aria-label={heading ?? t(label)}
-      onToggle={event => { if (event.target === event.currentTarget && event.newState === "closed") setExplicitlyOpen(false); }}
+    <div ref={panelRef} popover="auto" role="dialog" aria-label={heading ?? t(label)}
       className="lr-floating-surface lr-audio-settings lr-audio-volume-popover">
       {heading && <b>{heading}</b>}
       <AudioVolumeControl volume={volume} onVolume={onVolume} label={label} max={max} />

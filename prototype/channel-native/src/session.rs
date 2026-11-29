@@ -765,10 +765,10 @@ pub fn request<T>(
 }
 
 impl HostCommand {
-    fn unavailable(self, local_endpoint: Option<Uuid>) {
+    async fn unavailable(self, live: Option<&Live>) {
         match self {
             Self::LocalEndpoint(result) => {
-                let _ = result.send(local_endpoint);
+                let _ = result.send(live.map(|live| live.session));
             }
             Self::RelayCapacity { result, .. } => {
                 let _ = result.send(Err("hosting_unavailable".into()));
@@ -776,7 +776,11 @@ impl HostCommand {
             Self::RegisterWatchReader { result, .. } => {
                 let _ = result.send(Err("hosting_unavailable".into()));
             }
-            Self::RevokeWatchReader { .. } => {}
+            Self::RevokeWatchReader { resource_id } => {
+                if let Some(live) = live {
+                    let _ = live.peers.revoke_watch_reader(resource_id).await;
+                }
+            }
             Self::ClearMedia(result) => {
                 let _ = result.send(Err("hosting_unavailable".into()));
             }
@@ -1072,7 +1076,7 @@ impl Session {
                     _ = recovery_deadline(self.recovery) => { self.release().await?; },
                     command = next_host_command(&mut self.hosting) => {
                         command.ok_or_else(|| anyhow!("hosting_control_closed"))?
-                            .unavailable(self.live.as_ref().map(|live| live.session));
+                            .unavailable(self.live.as_ref()).await;
                     },
                     result = &mut connecting => break result,
                 }
@@ -1137,7 +1141,7 @@ impl Session {
                     _ = recovery_deadline(self.recovery) => self.release().await?,
                     command = next_host_command(&mut self.hosting) => {
                         command.ok_or_else(|| anyhow!("hosting_control_closed"))?
-                            .unavailable(self.live.as_ref().map(|live| live.session));
+                            .unavailable(self.live.as_ref()).await;
                     },
                     _ = &mut delay => break,
                 }
@@ -1251,7 +1255,7 @@ impl Session {
                         (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)} => {
                             self.admit(Some(Arc::new(permit)));
                             let request = request.ok_or_else(|| anyhow!("hosting_control_closed"))?;
-                            if !admitted { request.unavailable(self.live.as_ref().map(|live| live.session)); }
+                            if !admitted { request.unavailable(self.live.as_ref()).await; }
                             else { match request {
                                 HostCommand::LocalEndpoint(result) => {
                                     let _ = result.send(self.live.as_ref().map(|live| live.session));
@@ -1259,13 +1263,13 @@ impl Session {
                                 HostCommand::RelayCapacity { request, result } => self.relay_capacity(request, result, socket).await?,
                                 HostCommand::RegisterWatchReader { resource_id, reader, result } => {
                                     let registered = if let Some(live) = &mut self.live {
-                                        live.await_peer(&self.pending_captures, socket, |peers| peers.register_watch_reader(resource_id, reader)).await.map(|retired| WatchReaderRegistration { session_id: live.session, retired })
+                                        live.peers.register_watch_reader(resource_id, reader).await.map(|retired| WatchReaderRegistration { session_id: live.session, retired })
                                     } else { Err(anyhow!("hosting_unavailable")) };
                                     reply_to_request(result, registered)?;
                                 },
                                 HostCommand::RevokeWatchReader { resource_id } => {
                                     if let Some(live) = &mut self.live {
-                                        live.await_peer(&self.pending_captures, socket, |peers| peers.revoke_watch_reader(resource_id)).await?;
+                                        live.peers.revoke_watch_reader(resource_id).await?;
                                     }
                                 },
                                 HostCommand::ClearMedia(result) => self.clear_media(result),

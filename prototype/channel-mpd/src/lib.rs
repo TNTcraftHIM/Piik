@@ -83,7 +83,6 @@ pub struct MpdSnapshot {
     base: Url,
     choices: Vec<Choice>,
     limits: Limits,
-    cancelled: Cancelled,
 }
 impl MpdSnapshot {
     pub fn inspect(
@@ -120,7 +119,6 @@ impl MpdSnapshot {
             base,
             choices,
             limits,
-            cancelled,
         })
     }
     pub fn choices(&self) -> &[Choice] {
@@ -130,6 +128,7 @@ impl MpdSnapshot {
         &self,
         ids: &[Uuid],
         bindings: &std::collections::BTreeMap<String, Uuid>,
+        cancelled: Cancelled,
     ) -> Result<String> {
         let indices: Vec<usize> = ids
             .iter()
@@ -151,7 +150,7 @@ impl MpdSnapshot {
             Some(&serde_json::to_string(&indices)?),
             Some(&serde_json::to_string(bindings)?),
             self.limits,
-            self.cancelled.clone(),
+            cancelled.clone(),
         )?;
         ensure!(
             output.len() <= self.limits.manifest_bytes,
@@ -159,8 +158,8 @@ impl MpdSnapshot {
         );
         Ok(output)
     }
-    pub fn resolve_selected(&self, ids: &[Uuid]) -> Result<Vec<ResolvedTrack>> {
-        ensure!(!(self.cancelled)(), "watch_source_retired");
+    pub fn resolve_selected(&self, ids: &[Uuid], cancelled: Cancelled) -> Result<Vec<ResolvedTrack>> {
+        ensure!(!cancelled(), "watch_source_retired");
         ensure!(
             !ids.is_empty() && ids.len() <= self.choices.len(),
             "watch_source_changed"
@@ -186,7 +185,7 @@ impl MpdSnapshot {
             Some(&selected),
             None,
             self.limits,
-            self.cancelled.clone(),
+            cancelled.clone(),
         )?;
         let tracks: Vec<ResolvedTrack> =
             serde_json::from_str(&result).map_err(|_| anyhow!("watch_mpd_invalid"))?;
@@ -225,7 +224,7 @@ impl MpdSnapshot {
                 ensure!(urls.len() <= self.limits.resources, "watch_resource_limit");
             }
         }
-        ensure!(!(self.cancelled)(), "watch_source_retired");
+        ensure!(!cancelled(), "watch_source_retired");
         Ok(tracks)
     }
 }

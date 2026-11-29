@@ -455,7 +455,8 @@ describe("publisher recovery", () => {
       expect(updated).toBe(reviewed.replace(oldDigest, newDigest));
       expect(updated.match(/piik-build-checksums:start/g)).toHaveLength(1);
       const published = await publish([{ ...release(false), body: reviewed }], "annotated");
-      expect(published).toEqual({ failure: undefined, mutations: [] });
+      expect(published.failure).toContain("publish a new version");
+      expect(published.mutations).toEqual([]);
     } finally {
       names.forEach((name, index) => writeFileSync(join(directory, name), original[index]!));
     }

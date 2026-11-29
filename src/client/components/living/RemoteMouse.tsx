@@ -7,6 +7,8 @@ import { onDocumentInactive } from "../../ui/document-active";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
+import { useLayer } from "../../ui/layer-history";
+import { isDismissKey } from "../../ui/shortcut-key";
 import { PLAYER_CONTROLS_IDLE_MS } from "../../ui/control-timing";
 
 export function placeRemotePointer(layer: HTMLDivElement, x: number, y: number): void {
@@ -151,6 +153,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
     }
     release(); pointer.setMode(touchMode); focusTarget.current = "mini"; setMode("mini");
   };
+  useLayer(expanded, minimize);
   const finish = (id: number, cancelled = false) => {
     const current = contacts.current.get(id);
     if (current) {
@@ -219,8 +222,8 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
     onAuxClick={event => { event.preventDefault(); event.stopPropagation(); }}
     onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
     onKeyDown={event => {
-      event.stopPropagation();
-      if (event.key === "Escape" && expanded) {
+      if (event.key !== "Escape" || expanded) event.stopPropagation();
+      if (expanded && isDismissKey(event.nativeEvent)) {
         event.preventDefault(); minimize();
       }
     }} onKeyUp={event => event.stopPropagation()}

@@ -4,6 +4,7 @@ import { useAnchoredPopover } from "../src/client/components/living/use-anchored
 const hooks = vi.hoisted(() => ({ effects: [] as (() => void)[] }));
 vi.mock("react", async importOriginal => ({
   ...await importOriginal<typeof import("react")>(),
+  useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),
   useLayoutEffect: (effect: () => (() => void) | undefined) => {
     const cleanup = effect();
@@ -21,6 +22,7 @@ function surface({ native = false, anchorTop = 600 } = {}) {
   const frame = new Map<number, FrameRequestCallback>();
   let sequence = 0, visible = true, open = true;
   const field = {};
+  const opener = { checkVisibility: () => true, focus: vi.fn() };
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, offsetLeft: 0, offsetTop: 0 });
   const view = Object.assign(new EventTarget(), {
     visualViewport: viewport, innerWidth: 390, innerHeight: 844,
@@ -29,7 +31,7 @@ function surface({ native = false, anchorTop = 600 } = {}) {
     requestAnimationFrame: (callback: FrameRequestCallback) => { frame.set(++sequence, callback); return sequence; },
     cancelAnimationFrame: (id: number) => { frame.delete(id); },
   });
-  const owner = { defaultView: view, documentElement: { dataset: { piikNativeWindow: native ? "integrated" : undefined } }, activeElement: null as unknown };
+  const owner = { defaultView: view, body: {}, documentElement: { dataset: { piikNativeWindow: native ? "integrated" : undefined } }, activeElement: null as unknown };
   const anchor = {
     getBoundingClientRect: () => ({ left: 40, right: 350, top: anchorTop, bottom: anchorTop + 50, width: 310, height: 50 }),
     getClientRects: () => visible ? [{}] : [],
@@ -43,16 +45,35 @@ function surface({ native = false, anchorTop = 600 } = {}) {
     matches: () => open, hidePopover,
   });
   Object.defineProperty(menu, "offsetHeight", { get: () => Math.min(700, parseFloat(style.maxHeight) || 700) });
-  useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement });
+  useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, {
+    returnFocus: () => opener as unknown as HTMLElement,
+  });
+  const close = (destination: unknown) => {
+    menu.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: "closed" }));
+    hidePopover();
+    owner.activeElement = destination;
+    menu.dispatchEvent(new Event("toggle"));
+  };
   const resize = (height: number) => {
     viewport.height = height;
     viewport.dispatchEvent(new Event("resize"));
     for (const [id, callback] of [...frame]) { frame.delete(id); callback(0); }
   };
-  return { owner, field, menu, style, hidePopover, resize, removeAnchor: () => { visible = false; } };
+  return { owner, field, menu, style, hidePopover, resize, close, opener, removeAnchor: () => { visible = false; } };
 }
 
 describe("Anchored popover input ownership", () => {
+  it("returns a nested menu to its actual opener when native close leaves focus on the body", () => {
+    const current = surface();
+    current.owner.activeElement = current.field;
+    current.close(current.owner.body);
+    expect(current.opener.focus).toHaveBeenCalledOnce();
+    const other = surface();
+    other.owner.activeElement = other.field;
+    other.close({});
+    expect(other.opener.focus).not.toHaveBeenCalled();
+  });
+
   it("keeps a native caption anchor visible while placing its menu below the caption", () => {
     const current = surface({ native: true, anchorTop: 5 });
     expect(current.hidePopover).not.toHaveBeenCalled();

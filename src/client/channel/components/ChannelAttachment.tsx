@@ -9,7 +9,7 @@ import { ChannelAction } from "./ChannelAction";
 import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { ChannelImageDialog } from "./ChannelImageDialog";
-import { channelErrorPresentation } from "../../components/error-presentation";
+import { channelErrorPresentation } from "../../ui/error-presentation";
 import { useSurfaceDocument } from "../../ui/panel-window";
 
 const visibilityObservers = new WeakMap<Document, {

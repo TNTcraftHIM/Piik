@@ -1,9 +1,9 @@
 import { DRAG_ACTIVATION_DISTANCE_PX } from "../../ui/control-timing";
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { useLayerHistory } from "../../ui/layer-history";
+import { observePopover } from "../../ui/layer-history";
 import { surfaceViewport } from "../../ui/window-appearance";
 import { usePanelWindow, panelWindowAPI, SurfaceDocument, PANEL_SIZE } from "../../ui/panel-window";
 import { Btn } from "./primitives";
@@ -123,34 +123,20 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     return () => owner.removeEventListener("fullscreenchange", hideOutsideFullscreen);
   }, [surfaceDocument]);
 
-  useLayerHistory(panelRef, open && !detached);
+  const dismiss = useEffectEvent(() => {
+    const panel = panelRef.current!;
+    const owner = panel.ownerDocument;
+    if (owner !== document) { owner.defaultView?.close(); return; }
+    const restoreFocus = panel.contains(owner.activeElement);
+    panel.hidePopover();
+    if (restoreFocus) focusTrigger();
+  });
+  useLayoutEffect(() => observePopover(panelRef.current, () => dismiss, !detached), [surfaceDocument, detached]);
 
   useLayoutEffect(() => {
     if (!surfaceDocument) return;
     if (surfaceDocument !== document) surfaceDocument.title = `${title} · Piik`;
   }, [surfaceDocument, title]);
-
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (!open || !panel) return;
-    const owner = panel.ownerDocument;
-    const hideOnEscape = (event: KeyboardEvent) => {
-      // Inner guidance/disclosures consume Escape before the containing window.
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
-        owner.querySelector('[popover="auto"]:popover-open, dialog:modal')) return;
-      const panels = [...owner.querySelectorAll<HTMLElement>(".lr-floating-panel:popover-open")];
-      if (!panels.length) return;
-      const topmost = panels.reduce((top, next) => Number(next.dataset.openedAt) >= Number(top.dataset.openedAt) ? next : top);
-      if (topmost !== panel) return;
-      event.preventDefault();
-      if (owner !== document) { owner.defaultView?.close(); return; }
-      const restoreFocus = panel.contains(owner.activeElement);
-      panel.hidePopover();
-      if (restoreFocus) focusTrigger();
-    };
-    owner.addEventListener("keydown", hideOnEscape);
-    return () => owner.removeEventListener("keydown", hideOnEscape);
-  }, [open, surfaceDocument]);
 
   function startGesture(event: PointerEvent<HTMLElement>, kind: PanelGesture) {
     if (!event.isPrimary || event.button !== 0 || !panelRef.current) return;
@@ -276,7 +262,6 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
         setOpen(open);
         onOpenChange?.(open, owner);
         if (open) {
-          event.currentTarget.dataset.openedAt = String(performance.now());
           // Opening to read must not summon a phone's keyboard. The queued
           // toggle must also preserve focus already placed inside the panel.
           if (!event.currentTarget.contains(owner.activeElement)) event.currentTarget.focus({ preventScroll: true });

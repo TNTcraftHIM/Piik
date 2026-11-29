@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../../components/living/RoomChatOverlay";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { SurfaceDocument } from "../../ui/panel-window";
+import { observePopover } from "../../ui/layer-history";
 import { VoiceOverlay } from "./voice-overlay";
 import { useVoiceLevels } from "../../room-voice/use-voice-levels";
 import { resolveVoiceDockControls } from "../voice-dock-controls";
@@ -132,7 +133,7 @@ function VoiceOverlayChatSettings({ session }: { session: RoomInteractionSession
   return <>
     <Btn id={id + "-trigger"} icon="danmaku" size="compact" quiet textTooltip title="playback.overlay"
       hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
-    <div id={id} className="lr-anchored-card c3-speaking-overlay-settings" popover="auto"
+    <div ref={observePopover} id={id} className="lr-anchored-card c3-speaking-overlay-settings" popover="auto"
       role="dialog" aria-labelledby={id + "-title"}
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       <div className="c3-speaking-overlay-settings-header">

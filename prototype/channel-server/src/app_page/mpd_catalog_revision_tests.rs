@@ -177,7 +177,8 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
     connection
         .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), host.clone())?
         .await?;
-    let ids_a = admitted_ids(&connection, page, source_a).await?;
+    let root_a = connection.media_source(page).unwrap().resource_id;
+    let ids_a = admitted_ids(&connection, page, root_a).await?;
     facts.version.store(1, Ordering::SeqCst);
     let b = connection
         .inspect_mpd(candidate_page, None, choice, Uuid::new_v4())?
@@ -190,7 +191,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
     // Old active grant reads its captured revision even after same-URL inspection returned a new body.
     for resource in &ids_a {
         let result = connection
-            .read_resource(page, source_a, *resource, Uuid::new_v4(), 32, 32)?
+            .read_resource(page, root_a, *resource, Uuid::new_v4(), 32, 32)?
             .await?;
         assert_eq!(
             Base64::decode_vec(result["bytesBase64"].as_str().unwrap()).unwrap(),
@@ -206,17 +207,18 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
             host.clone(),
         )?
         .await?;
-    let ids_b = admitted_ids(&connection, candidate_page, source_b).await?;
+    let root_b = connection.media_source(candidate_page).unwrap().resource_id;
+    let ids_b = admitted_ids(&connection, candidate_page, root_b).await?;
     assert!(ids_a.iter().all(|id| !ids_b.contains(id)));
     let before = facts.requests.lock().unwrap().len();
     assert!(connection
-        .read_resource(candidate_page, source_b, ids_a[0], Uuid::new_v4(), 32, 32)?
+        .read_resource(candidate_page, root_b, ids_a[0], Uuid::new_v4(), 32, 32)?
         .await
         .is_err());
     assert_eq!(facts.requests.lock().unwrap().len(), before);
     for resource in &ids_b {
         let result = connection
-            .read_resource(candidate_page, source_b, *resource, Uuid::new_v4(), 32, 32)?
+            .read_resource(candidate_page, root_b, *resource, Uuid::new_v4(), 32, 32)?
             .await?;
         assert_eq!(
             Base64::decode_vec(result["bytesBase64"].as_str().unwrap()).unwrap(),
@@ -224,18 +226,18 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
         );
     }
     // Native preparation does not retire another Page. Session commit explicitly retires the predecessor.
-    assert_eq!(connection.media_source(page).unwrap().resource_id, source_a);
+    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
     assert_eq!(
         connection.media_source(candidate_page).unwrap().resource_id,
-        source_b
+        root_b
     );
-    assert_eq!(admitted_ids(&connection, page, source_a).await?, ids_a);
+    assert_eq!(admitted_ids(&connection, page, root_a).await?, ids_a);
     connection.stop_media(page);
     assert!(
-        matches!(connection.read_resource(page, source_a, ids_a[0], Uuid::new_v4(), 32, 32), Err(e) if e.to_string() == "watch_source_retired")
+        matches!(connection.read_resource(page, root_a, ids_a[0], Uuid::new_v4(), 32, 32), Err(e) if e.to_string() == "watch_source_retired")
     );
     assert_eq!(
-        admitted_ids(&connection, candidate_page, source_b).await?,
+        admitted_ids(&connection, candidate_page, root_b).await?,
         ids_b
     );
     let requests = facts.requests.lock().unwrap().clone();

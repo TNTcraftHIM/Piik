@@ -2926,6 +2926,11 @@ async fn open(commands: &mpsc::Sender<HostCommand>, room: NewRoom, creator_id: U
     }
 }
 
+#[cfg(any(test, not(feature = "capture")))]
+fn empty_capture_catalog() -> Value {
+    json!({"sources": [], "codecs": [], "softwareEncodingCodecs": [], "processAudio": false, "processAudioExclusion": false, "systemAudio": false, "captureBorderControl": false, "videoAdaptation": false})
+}
+
 async fn capture_targets() -> Result<Value> {
     #[cfg(feature = "capture")]
     {
@@ -2954,7 +2959,7 @@ async fn capture_targets() -> Result<Value> {
     #[cfg(not(feature = "capture"))]
     {
         Ok(
-            json!({"sources": [], "codecs": [], "softwareEncodingCodecs": [], "processAudio": false, "processAudioExclusion": false, "systemAudio": false, "captureBorderControl": false, "videoAdaptation": false}),
+            empty_capture_catalog(),
         )
     }
 }
@@ -3150,7 +3155,7 @@ mod lifecycle_tests {
                     let target_gate = target_gate.clone();
                     async move {
                         target_gate.acquire().await.unwrap().forget();
-                        Ok(json!({"sources":[]}))
+                        Ok(empty_capture_catalog())
                     }.boxed()
                 })),
                 ..Default::default()
@@ -3431,13 +3436,13 @@ mod lifecycle_tests {
                 release_targets.add_permits(1);
                 let refreshed = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
                 assert_eq!(serde_json::from_str::<Value>(refreshed.to_text().unwrap()).unwrap(),
-                    json!({"id":"refresh-targets","result":{"sources":[]}}));
+                    json!({"id":"refresh-targets","result":empty_capture_catalog()}));
                 socket.send(WsMessage::Text(json!({"id":"new-targets","type":"targets"}).to_string().into())).await.unwrap();
                 timeout(IO_TIMEOUT, target_reads.recv()).await.unwrap().unwrap();
                 release_targets.add_permits(1);
                 let refreshed = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
                 assert_eq!(serde_json::from_str::<Value>(refreshed.to_text().unwrap()).unwrap(),
-                    json!({"id":"new-targets","result":{"sources":[]}}));
+                    json!({"id":"new-targets","result":empty_capture_catalog()}));
             }
             socket
                 .send(WsMessage::Text(

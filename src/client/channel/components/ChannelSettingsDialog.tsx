@@ -9,7 +9,7 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { ChannelAction } from "./ChannelAction";
-import { channelErrorPresentation } from "../../components/error-presentation";
+import { channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
 import { useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { reloadFromRoomLayer } from "../use-room-pane";
@@ -17,7 +17,7 @@ import "./channel-settings-dialog.css";
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
 export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, onClose, children }: {
-  title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: string | null; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
+  title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -112,9 +112,10 @@ export function ChannelSettingsTabs<T extends string>({ id, label, tasks, select
 }
 
 /** The action owner supplies its failure; error copy stays shared with the page. */
-export function ChannelSettingsError({ error }: { error: string | null }) {
+export function ChannelSettingsError({ error }: { error: ChannelErrorInput }) {
   const { t } = useCopy();
-  if (error === "deferred_module_load_failed") {
+  const code = typeof error === "string" ? error : error?.code;
+  if (code === "deferred_module_load_failed") {
     return <div className="c3-settings-error">
       <p role="alert">{t("channel.error.deferredModuleLoad")}</p>
       <ChannelAction icon="refresh" quiet label={t("common.refresh")} onClick={() => reloadFromRoomLayer(window.location.href)} />

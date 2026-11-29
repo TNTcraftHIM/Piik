@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import WebSocket from "ws";
-import { ChannelEventDecoder, eventSchema } from "../../src/client/channel/protocol.ts";
+import { ChannelEventDecoder, checkDomainVersion, DomainVersionMismatch, eventSchema } from "../../src/client/channel/protocol.ts";
 import { productVersion } from "../../scripts/release-version.mjs";
 
 const endpoint = process.env.CHANNEL_WS_URL ?? "ws://127.0.0.1:8791/prototype/channel";
@@ -25,10 +25,17 @@ async function connect(t, join = {}) {
   socket.on("close", code => { closeCode = code; });
   socket.on("message", bytes => {
     const raw = JSON.parse(bytes.toString());
+    let event;
+    try {
+      checkDomainVersion(raw, { ...version, ...join });
+      event = decoder.decode(raw, bytes.byteLength);
+    } catch (error) {
+      if (!(error instanceof DomainVersionMismatch) || raw.type !== "incompatible_version") throw error;
+      event = raw;
+    }
+    if (!event) return;
     if (["welcome", "state"].includes(raw.type))
       assert(raw.state.users.every(user => !Object.hasOwn(user, "avatar")), "live summaries keep avatars in the profile path");
-    const event = decoder.decode(raw, bytes.byteLength);
-    if (!event) return;
     recent.push({ type: event.type,
       ...(event.type === "error" ? { code: event.code } : {}),
       ...(event.type === "reply" ? { result: event.result.type, code: event.result.code } : {}),

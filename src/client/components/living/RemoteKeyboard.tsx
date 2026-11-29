@@ -7,6 +7,8 @@ import { readRoomPreferences, saveRoomPreferences, REMOTE_KEYBOARD_PAGES, type R
 import { onDocumentInactive } from "../../ui/document-active";
 import { isCopyKey, useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
+import { useLayer } from "../../ui/layer-history";
+import { isDismissKey } from "../../ui/shortcut-key";
 import { panelWindowAPI, SurfaceDocument, usePanelWindow } from "../../ui/panel-window";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { Btn, Chip, FieldCap, SegmentedChoice, SwitchItem } from "./primitives";
@@ -72,6 +74,8 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
   const panel = useRef<HTMLElement>(null);
   const panelWindow = usePanelWindow(true, onSurfaceChange);
   const owner = panelWindow.surfaceDocument ?? document;
+  const dismiss = () => { if (panelWindow.detached) owner.defaultView?.close(); else close(); };
+  useLayer(true, dismiss, false, owner);
   const presses = useMemo(() => new RemoteKeyboardPresses(input), [input]);
   const reset = useCallback(() => { presses.reset(); setModifiers([]); }, [presses]);
   useEffect(() => {
@@ -143,9 +147,8 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
     onContextMenu={event => { if ((event.target as Element).closest("button")) event.preventDefault(); }}
     onKeyDown={event => {
       event.stopPropagation();
-      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
-        event.preventDefault();
-        if (panelWindow.detached) owner.defaultView?.close(); else close();
+      if (isDismissKey(event.nativeEvent)) {
+        event.preventDefault(); dismiss();
       }
     }} onKeyUp={event => event.stopPropagation()}>
     <div className="lr-remote-panel-header">

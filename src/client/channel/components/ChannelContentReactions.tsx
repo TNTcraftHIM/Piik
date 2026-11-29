@@ -4,7 +4,6 @@ import { ReactionBurst, ReactionIcon } from "../../components/living/RoomReactio
 import { RoomReactionGrid } from "../../components/living/RoomReactionPicker";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
-import { useLayerHistory } from "../../ui/layer-history";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import type { ContentReactionTarget, RoomInteractionSession } from "../../lib/room-interactions";
@@ -32,8 +31,7 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
   useLayoutEffect(() => {
     if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
   }, [session, targetId]);
-  useAnchoredPopover(trigger, menu, { side: "above", align: "center", enabled: open, closeWhenAnchorClipped: "messageSeq" in target });
-  useLayerHistory(menu, open);
+  const menuRef = useAnchoredPopover(trigger, menu, { side: "above", align: "center", enabled: open, closeWhenAnchorClipped: "messageSeq" in target });
   const canSend = !!state?.canSend && !disabled;
   const send = (reaction: typeof REACTION_IDS[number]) => { if (canSend) session?.send({ kind: "reaction", reaction }, target); };
   const counts = REACTION_IDS.filter(reaction => (reactions?.counts[reaction] ?? 0) > 0).map(reaction => {
@@ -54,7 +52,7 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
         <Glyph name="smile" size={16} /><Glyph name="plus" size={10} />
       </button>
     </Tooltip>{actions}</span>
-    <div ref={menu} id={id} popover="auto" role="dialog" className="lr-floating-surface c3-message-reaction-menu"
+    <div ref={menuRef} id={id} popover="auto" role="dialog" className="lr-floating-surface c3-message-reaction-menu"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }} aria-label={label}>
       {open && <RoomReactionGrid reactionIds={state?.reactionIds ?? REACTION_IDS} canSend={canSend} onSend={reaction => {
         send(reaction);

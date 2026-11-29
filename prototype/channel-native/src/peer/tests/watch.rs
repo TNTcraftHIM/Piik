@@ -121,7 +121,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     let calls = Arc::new(AtomicUsize::new(0));
     let entered = Arc::new(Notify::new());
     let dropped = Arc::new(Notify::new());
-    watches
+    watches.receiver()
         .register(
             resource,
             Arc::new(Source {
@@ -247,7 +247,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     };
     let other_entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    watches
+    watches.receiver()
         .register(
             other_key.resource_id,
             Arc::new(Source {
@@ -344,7 +344,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
             }
         }
     }).await.context("B survives A retirement")??;
-    watches.revoke(other_key.resource_id).await;
+    watches.receiver().revoke(other_key.resource_id).await.unwrap();
     watches
         .update(
             vec![plan.clone()],
@@ -369,7 +369,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
             .await
             .context("reader started")?;
         if retirement == "provider" {
-            watches.revoke(resource).await;
+            watches.receiver().revoke(resource).await.unwrap();
         } else if retirement == "route" {
             watches
                 .update(vec![], vec![(peer, vec![key.room_id.clone()])])

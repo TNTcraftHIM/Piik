@@ -144,7 +144,7 @@ async function senderAllocationFailure() {
     const warn = console.warn;
     console.warn = (...args) => { if (args[0] === 'Channel media sender attach failed') errors.push(args[2]?.name); warn(...args); };
     let left, right;
-    const options = (polite, send) => ({ polite, iceServers: [], send, connected() {}, base() {},
+    const options = (polite, send) => ({ polite, iceServers: [], send, connected() {}, roomData() {},
       failed() { failures.push('pair'); }, outgoingFailed(id) { failures.push(id); },
       receive(id, stream) {
         inputs.set(id, stream);
@@ -716,40 +716,29 @@ async function roomOwner(initial, serverRoom) {
     && initialHostedWS[1].sent.history > 0 && initialHostedWS[1].received.history > 0,
     "Browser owner and participant exchange signed conversation through the domain WebSocket");
 
-  await evaluate(1, `(() => {
-    const conversation = ${hook}.session.conversation, receive = conversation.receive;
-    conversation.receive = async function(...args) {
-      try { return await receive.apply(this, args); }
-      catch (error) { window.__channelProbe.conversationRejected = String(error); throw error; }
-    };
-    window.__channelProbe.restoreConversation = () => { conversation.receive = receive; };
-    return true;
-  })()`);
   const forgedText = "Ordinary-user fake live reply must be rejected";
-  let rejectedReply;
-  try {
-    await evaluate(2, `(async () => {
-      const session = ${hook}.session, value = ${hook}.snapshot();
-      const entry = value.state.channel.rooms.find(room => room.id === ${JSON.stringify(room)});
-      const { signer } = await session.conversation.identity;
-      if (value.sessionId === entry.delivery.hostSessionId) throw new Error('Expected ordinary participant');
-      const requestId = crypto.randomUUID();
-      const packet = JSON.parse(signer.sign(value.sessionId, JSON.stringify({
-        roomId: entry.id, bindingId: entry.delivery.bindingId, sender: value.sessionId,
-        recipient: entry.delivery.hostSessionId, requestId,
-        record: { type: 'live_message', message: { id: crypto.randomUUID(), seq: 2,
-          userId: entry.creatorId, text: ${JSON.stringify(forgedText)}, time: Date.now(), attachments: [] } }
-      })));
-      session.write({ type: 'conversation', packet, requestId });
-      return true;
-    })()`);
-    rejectedReply = await until("room owner rejects a participant-signed fake reply", () => evaluate(1,
-      "window.__channelProbe.conversationRejected"), value => value?.includes("invalid_conversation_sender"));
-    assert.equal(await evaluate(1, `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}].some(message => message.text === ${JSON.stringify(forgedText)})`), false);
-    await action(2, `sendMessage(${JSON.stringify(room)}, 'Chat after rejected fake reply')`);
-    await until("normal chat continues after rejecting the fake reply", () => evaluate(1,
-      `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}]`), value => value?.some(message => message.text === "Chat after rejected fake reply"));
-  } finally { await evaluate(1, "window.__channelProbe.restoreConversation()"); }
+  const request = await evaluate(2, `(async () => {
+    const session = ${hook}.session, value = ${hook}.snapshot();
+    const entry = value.state.channel.rooms.find(room => room.id === ${JSON.stringify(room)});
+    const { signer } = await session.conversation.identity;
+    if (value.sessionId === entry.delivery.hostSessionId) throw new Error('Expected ordinary participant');
+    const requestId = crypto.randomUUID();
+    const packet = JSON.parse(signer.sign(value.sessionId, JSON.stringify({
+      roomId: entry.id, bindingId: entry.delivery.bindingId, sender: value.sessionId,
+      recipient: entry.delivery.hostSessionId, requestId,
+      record: { type: 'live_message', message: { id: crypto.randomUUID(), seq: 2,
+        userId: entry.creatorId, text: ${JSON.stringify(forgedText)}, time: Date.now(), attachments: [] } }
+    })));
+    session.write({ type: 'conversation', packet, requestId });
+    return requestId;
+  })()`);
+  const rejectedReply = await until("Domain refuses the signed reply to its sender", async () =>
+    (await sample(2)).protocol.find(event => event.direction === "received" && event.type === "reply"
+      && event.request === request && event.code === "invalid_conversation_sender"), Boolean);
+  assert.equal(await evaluate(1, `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}].some(message => message.text === ${JSON.stringify(forgedText)})`), false);
+  await action(2, `sendMessage(${JSON.stringify(room)}, 'Chat after rejected fake reply')`);
+  await until("normal chat continues after rejecting the fake reply", () => evaluate(1,
+    `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}]`), value => value?.some(message => message.text === "Chat after rejected fake reply"));
 
   const stored = await evaluate(1, `(async () => {
     const databases = await indexedDB.databases();
@@ -1309,7 +1298,7 @@ async function roomsAndFiles() {
     values.every(value => value.state.channel.rooms.some(entry => entry.id === room.id && entry.reading === false)));
   await evaluate(0, `(async () => {
     const { prepare_confirmation, message_retry_key } = await import('/prototype/channel-browser/pkg/piik_channel_browser.js');
-    const host = ${hook}.session.hostedRooms.get(${JSON.stringify(room.id)}).host;
+    const host = ${hook}.session.hosting.host(${JSON.stringify(room.id)});
     const tx = host.db.transaction('messages', 'readwrite');
     const messages = tx.objectStore('messages');
     const first = messages.get([${JSON.stringify(room.id)}, 1]);

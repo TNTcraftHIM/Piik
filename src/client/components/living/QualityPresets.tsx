@@ -134,10 +134,11 @@ export function ResolutionControl({ value, limits, disabled, onChange }: {
       if (!event.currentTarget.contains(event.relatedTarget)) apply(event.currentTarget);
     }}
     onKeyDown={event => {
-      if (event.defaultPrevented || event.nativeEvent.isComposing ||
+      if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
           !(event.target instanceof HTMLInputElement) || (event.key !== "Enter" && event.key !== "Escape")) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.key === "Escape" && event.repeat) return;
       if (event.key === "Escape") reset(event.currentTarget);
       event.target.blur();
     }}>

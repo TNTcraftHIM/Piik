@@ -36,7 +36,7 @@ export function GlyphMotionPreview() {
   const surfaceTrigger = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const surfaceId = useId();
-  useAnchoredPopover(surfaceTrigger, surface, { align: "start" });
+  const surfaceRef = useAnchoredPopover(surfaceTrigger, surface, { align: "start" });
   const [position, setPosition] = useState(100);
   const [disabled, setDisabled] = useState(false);
   const [selected, setSelected] = useState(false);
@@ -73,7 +73,7 @@ export function GlyphMotionPreview() {
         <ChannelAction icon="key" quiet label={zh ? "普通动作：图标不重画" : "Ordinary: icon stays visible"} />
         <div ref={surfaceTrigger}><Btn icon="sliders" popoverTarget={surfaceId}
           title={{ text: zh ? "打开共享浮层" : "Open shared surface" }} cap={{ text: zh ? "打开浮层" : "Open surface" }} />
-          <div ref={surface} id={surfaceId} popover="auto" className="lr-anchored-card gm-surface">
+          <div ref={surfaceRef} id={surfaceId} popover="auto" className="lr-anchored-card gm-surface">
             <h3>{zh ? "共享浮层节奏" : "Shared surface timing"}</h3>
             <p>{zh ? "使用实际浮层样式。取消、Escape 或点击外部返回，主动作的选择保持不变。" : "Uses the actual surface style. Cancel, Escape or click outside to return; the primary selection stays unchanged."}</p>
             <ChannelAction icon="arrowLeft" label={zh ? "取消并返回" : "Cancel and return"} onClick={() => surface.current?.hidePopover()} />

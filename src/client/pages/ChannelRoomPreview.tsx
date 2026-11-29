@@ -111,7 +111,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [browserSourcePending, setBrowserSourcePending] = useState<string | null>(null);
   const optionsId = useId(), optionsTrigger = useRef<HTMLSpanElement>(null), optionsPanel = useRef<HTMLDivElement>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  useAnchoredPopover(optionsTrigger, optionsPanel);
+  const optionsPanelRef = useAnchoredPopover(optionsTrigger, optionsPanel);
   const users = sample.channel.state!.users.map((user, index) => ({ ...user, name: longNames && index < 2 && !(unnamedGuest && index === 0)
     ? ["一起看电影的阿达和她的小伙伴们", "Benjamin watching with friends tonight"][index] : user.name }));
   const screenUsers = [users[1], users[2], users[0], ...users.slice(3)];
@@ -554,7 +554,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const previewOptions = <>
     <span ref={optionsTrigger}><Btn icon="sliders" title={optionsLabel} cap={optionsLabel}
       quiet size="compact" hint="hint-advanced" expanded={optionsOpen} controls={optionsId} popoverTarget={optionsId} /></span>
-    <div ref={optionsPanel} id={optionsId} popover="auto" role="dialog" aria-label={zh ? "预览选项" : "Preview options"}
+    <div ref={optionsPanelRef} id={optionsId} popover="auto" role="dialog" aria-label={zh ? "预览选项" : "Preview options"}
           className="lr-anchored-card c3-room-preview-options" onToggle={event => {
             if (event.target === event.currentTarget) setOptionsOpen(event.newState === "open");
           }}>

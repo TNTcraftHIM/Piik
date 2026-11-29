@@ -185,8 +185,8 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       await action(index, `browse(${JSON.stringify(browserRoom)})`);
       // This helper scenario needs two root branches before adding its filler.
       // Admit those listeners as leaves, then restore normal forwarding.
-      if (index !== 3) await action(index, `setRelayOverride(${JSON.stringify(browserRoom)}, 0)`);
-      else for (const child of [0, 2]) await action(child, `setRelayOverride(${JSON.stringify(browserRoom)}, null)`);
+      if (index !== 3) await action(index, `setForwardingLimit(0)`);
+      else for (const child of [0, 2]) await action(child, `setForwardingLimit(-1)`);
       // Conversation alone has no peer demand. Listening creates the ordinary
       // base this media-routing scenario needs without another microphone.
       await action(index, `joinVoice(${JSON.stringify(browserRoom)}, true)`);
@@ -195,7 +195,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       await until("ordinary room base opens before the next admission", () => sample(index), value =>
         value.channels.some(channel => channel.label === "piik-room" && channel.state === "open"));
     }
-    await action(3, `setRelayOverride(${JSON.stringify(browserRoom)}, 0)`);
+    await action(3, `setForwardingLimit(0)`);
     const fillerBase = (await view(3)).state.pairs.filter(pair => pair.rooms.includes(browserRoom));
     assert.equal(fillerBase.length, 1, "fourth Browser has one ordinary base parent");
     const sourceIndex = [0, 2].find(index => initial[index].sessionId === fillerBase[0].peerId);

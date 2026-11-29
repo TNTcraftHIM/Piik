@@ -9,7 +9,6 @@ import { LanguageControl } from "./LanguageControl";
 import { applyTheme, currentTheme, subscribeTheme } from "../../ui/theme";
 import { Glyph } from "../../ui/icons";
 import { AppConnectionButton } from "./AppConnectionButton";
-import { useLayerHistory } from "../../ui/layer-history";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { Btn } from "./primitives";
@@ -106,8 +105,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
   const id = useId();
   const [open, setOpen] = useState(false);
   // Keep a scrollable menu below its trigger even when the contents grow.
-  useAnchoredPopover(trigger, options, { minVisibleHeight: 0 });
-  useLayerHistory(options, open);
+  const optionsRef = useAnchoredPopover(trigger, options, { minVisibleHeight: 0 });
   const theme = useSyncExternalStore(subscribeTheme, currentTheme);
   const dark = theme === "dark";
   return (
@@ -116,7 +114,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
       <span ref={trigger} className="lr-header-more">
         <Btn icon="more" title="header.more" textTooltip size="compact" quiet popoverTarget={id} controls={id} expanded={open} />
       </span>
-      <div ref={options} id={id} popover="auto" role="dialog" aria-label={t("header.more")}
+      <div ref={optionsRef} id={id} popover="auto" role="dialog" aria-label={t("header.more")}
         className="lr-header-options lr-anchored-card" onToggle={event => {
           if (event.target === event.currentTarget) setOpen(event.newState === "open");
         }}>

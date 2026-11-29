@@ -27,7 +27,6 @@ import type { VideoFit, VideoRotation, VideoSize } from "../../media/video-geome
 import type { ChannelActions, ChannelScreenInput } from "../types";
 import { watchSeekPosition } from "../watch-media";
 import { useCopy } from "../../ui/copy";
-import { useLayerHistory } from "../../ui/layer-history";
 import { Glyph } from "../../ui/icons";
 import { RemoteControl } from "../../components/living/RemoteControl";
 import type { InputTransport } from "../../remote-control/input-route";
@@ -35,8 +34,7 @@ import { ChannelAction } from "./ChannelAction";
 import "./channel-media.css";
 import type { WatchPlayer } from "../watch-playback";
 import type { WatchPlayback } from "../protocol";
-import { channelErrorPresentation } from "../../components/error-presentation";
-import { diagnoseChannelFact } from "../../ui/diagnosis";
+import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import type { VoiceRendering } from "../use-voice-playback";
@@ -73,10 +71,9 @@ function WatchPlaybackSettings({ receiving, originalPage, playback, children, au
   const directSelected = receiving?.mode === "direct" && !originalPage;
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  useLayerHistory(panel, open);
-  useAnchoredPopover(timelineControls ?? trigger, panel, { side: "above", align: "end" });
+  const panelRef = useAnchoredPopover(timelineControls ?? trigger, panel, { side: "above", align: "end" });
   return <span ref={trigger} className="c3-watch-settings"><Btn icon="sliders" quiet title="playback.more" popoverTarget={id} controls={id} expanded={open} />
-    <div ref={panel} id={id} popover="auto" role="dialog" className="lr-floating-surface lr-playback-menu c3-watch-receiving" aria-label={t("playback.more")}
+    <div ref={panelRef} id={id} popover="auto" role="dialog" className="lr-floating-surface lr-playback-menu c3-watch-receiving" aria-label={t("playback.more")}
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       <PlaybackSettingsHeading onClose={() => panel.current?.hidePopover()} />
       {audio && <div className="c3-watch-volume lr-audio-settings"><AudioVolumeControl {...audio} /></div>}
@@ -159,10 +156,9 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const settingsOriginal = !player.error && surface.kind !== "external" && openOriginal;
   const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || owned && !embedded;
   const hasControls = nativeWaiting || localControls || !embedded && !thumbnail && !!mediaState;
-  const failure = channelErrorPresentation(player.error, t,
-    receiving?.mode === "peer" ? "watch.forward.failed" : website && player.video ? "watch.browserFailed" : "watch.failed").message;
-  const diagnosis = player.error ? diagnoseChannelFact({ area: "error", code: player.error }) : null;
-  const showDiagnosis = presentation === "full" && !retryPending && !receiving?.pending ? diagnosis : null;
+  const failure = channelErrorCopy(player.error,
+    receiving?.mode === "peer" ? "watch.forward.failed" : website && player.video ? "watch.browserFailed" : "watch.failed");
+  const showDiagnosis = presentation === "full" && !retryPending && !receiving?.pending ? failure?.diagnosis : null;
   const returnToSource = showDiagnosis && player.error === "watch_media_access_denied" && (owned && !!player.media.page || !!openOriginal);
   const picture = usePictureInPicture(videoRef);
   const toggleFullscreen = useCallback(() => {
@@ -267,7 +263,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
         <Btn icon="window" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
       </div></div>}
     {player.error ? <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
-      <span role="alert">{!thumbnail && diagnosis ? t(diagnosis.message) : failure}</span>
+      <span role="alert">{channelErrorPresentation(failure, t).message}</span>
       {!thumbnail && <>
         {returnToSource && <Btn icon="window" title={owned ? "watch.openedPage" : "watch.openPage"}
           cap={owned ? "watch.openedPage" : "watch.openPage"} tone="primary" disabled={disabled || receiving?.pending}
@@ -471,7 +467,6 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const pictureId = useId();
   const pictureTrigger = useRef<HTMLSpanElement>(null), picturePanel = useRef<HTMLDivElement>(null);
   const [pictureOpen, setPictureOpen] = useState(false);
-  useLayerHistory(picturePanel, pictureOpen);
   const [pictureFit, setPictureFit] = useState(() => readRoomPreferences("pictureFit"));
   const [pictureRotation, setPictureRotation] = useState<VideoRotation>(0);
   const [previewAutoPause, setPreviewAutoPause] = useState(() => readRoomPreferences("previewAutoPause"));
@@ -494,7 +489,12 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const playbackRef = useMemo(() => ({ current: activeVideo }), [activeVideo]);
   const picture = usePictureInPicture(playbackRef);
   const previewPlayback = useHostPreviewPlayback(playbackRef, owned ? displayed?.stream ?? null : null, previewAutoPause, localSource);
-  useAnchoredPopover(pictureTrigger, picturePanel, { align: "center", maxHeight: 360, minVisibleHeight: 240 });
+  const picturePanelRef = useAnchoredPopover(pictureTrigger, picturePanel, { align: "center", maxHeight: 360, minVisibleHeight: 240 });
+  const attachPicturePanel = useCallback((panel: HTMLDivElement | null) => {
+    // Native popover focus runs before the settings content mounts.
+    panel?.setAttribute("autofocus", "");
+    return picturePanelRef(panel);
+  }, [picturePanelRef]);
   useLayoutEffect(() => { if (presentation === "background") picturePanel.current?.hidePopover(); }, [presentation]);
   const visibility = usePlaybackControlsVisibility(playbackRef, controls, blocked || !ready);
   const register = useCallback((input: ChannelScreenInput, element: HTMLVideoElement | null) => {
@@ -681,11 +681,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       </PlaybackControlsAttention.Provider>}
       <span ref={pictureTrigger} className="lr-playback-more"><Btn icon="sliders" quiet title="playback.more" hint="hint-advanced"
         popoverTarget={pictureId} controls={pictureId} expanded={pictureOpen} /></span>
-      <div ref={panel => {
-        picturePanel.current = panel;
-        // Native popover focus runs before the settings content mounts.
-        panel?.setAttribute("autofocus", "");
-      }} id={pictureId} popover="auto" role="dialog" tabIndex={-1} aria-label={t("playback.more")}
+      <div ref={attachPicturePanel} id={pictureId} popover="auto" role="dialog" tabIndex={-1} aria-label={t("playback.more")}
         className="lr-floating-surface lr-playback-menu lr-playback-settings" onToggle={event => {
           if (event.target === event.currentTarget) setPictureOpen(event.newState === "open");
         }}>

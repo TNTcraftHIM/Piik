@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { downloadBlob } from "../../lib/download";
 import { useCopy } from "../../ui/copy";
-import { channelErrorPresentation } from "../../components/error-presentation";
+import { channelErrorPresentation } from "../../ui/error-presentation";
 import { roomRestoreRecovery, type RoomRestoreRecovery } from "../hosting-api";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";

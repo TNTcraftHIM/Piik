@@ -1106,6 +1106,10 @@ it("keeps source enumeration failures distinct from access denial and App recove
     }));
   expect(render({ kind: "failed", error: "portal_failed" })).toContain(t("en", "host.sourcePicker.failed"));
   expect(render({ kind: "failed", error: "permission_denied" })).toContain(t("en", "channel.error.deviceAccessDenied"));
+  expect(render({ kind: "failed", error: "permission_denied" })).toContain("#app-windows-or-screens-are-missing");
+  const outdated = render({ kind: "failed", error: "app-update" });
+  expect(outdated).toContain(t("en", "client.connect.appUpdateRequired"));
+  expect(outdated).toContain("#app-and-page-versions-are-incompatible");
   const timedOut = render({ kind: "failed", error: "capture_targets_timeout" });
   expect(timedOut).toContain(t("en", "host.sourcePicker.failed"));
   expect(timedOut).toContain("#app-windows-or-screens-are-missing");

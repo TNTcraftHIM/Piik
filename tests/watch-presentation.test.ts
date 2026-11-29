@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
@@ -7,14 +7,15 @@ import { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
-import { channelErrorPresentation } from "../src/client/components/error-presentation";
+import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
 import { WatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
 import type { ChannelController } from "../src/client/channel/types";
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
-  return { ...actual, ChannelSettingsDialog: ({ children }: { children: ReactNode }) => createElement("div", null, children) };
+  return { ...actual, ChannelSettingsDialog: ({ children, error }: Parameters<typeof actual.ChannelSettingsDialog>[0]) =>
+    createElement("div", null, children, createElement(actual.ChannelSettingsError, { error: error ?? null })) };
 });
 
 const watchButtonClicks = vi.hoisted(() => new Map<string, () => void>());
@@ -329,6 +330,33 @@ describe("Webpage watch presentation", () => {
     expect(html).toContain("Could not read this video source");
     expect(html).not.toMatch(/sign-in|original webpage|Connect Piik App/);
     expect(html).not.toContain("identity");
+  });
+
+  it.each([
+    ["watch_media_access_denied", "watch.mediaAccessDenied", true],
+    ["unknown_code", "channel.error.actionFailed", false],
+    ["deferred_module_load_failed", "channel.error.deferredModuleLoad", false],
+  ] as const)("shows the source dialog message and available guide for %s", (error, key, guide) => {
+    setCopy({ lang: "en" });
+    const page = { url: "https://video.test/", candidates: [], watchSources: { choices: [], indexed: [], mpd: [], error } };
+    const channel = { pending: new Set(), watchPreview: () => undefined, watchPage: () => page,
+      sourceSelectionCommitting: () => false } as unknown as ChannelController;
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
+    expect(html).toContain(`role="alert">${t("en", key)}</p>`);
+    expect(html.includes("#watch-a-webpage-video-together")).toBe(guide);
+  });
+
+  it.each([
+    ["full", false, true], ["thumbnail", false, false], ["full", true, false],
+  ] as const)("keeps the source refusal visible for %s with retry pending=%s", (presentation, retryPending, guide) => {
+    setCopy({ lang: "en" });
+    const html = renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player: { video: null, presentation: { kind: "external" }, media: {}, error: "watch_media_access_denied" } as unknown as WatchPlayer,
+      owned: false, paused: true, label: "Video", presentation, retryPending, disabled: false, website: true, originalPageAvailable: true,
+      theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
+    }));
+    expect(html).toContain(`role="alert">${t("en", "watch.mediaAccessDenied")}</span>`);
+    expect(html.includes("#watch-a-webpage-video-together")).toBe(guide);
   });
 
   it("explains a peer decoder failure without suggesting a room connection fault", () => {

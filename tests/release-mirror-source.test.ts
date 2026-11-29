@@ -77,3 +77,9 @@ describe("mirror source authority", () => {
     expect(() => resolveMirrorSource("12345", true)).toThrow("GitHub unavailable");
   });
 });
+
+it("checks out the development version used by mirror source resolution", async () => {
+  const { readFileSync } = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const workflow = readFileSync(".github/workflows/atomgit-mirror.yml", "utf8");
+  expect(workflow).toMatch(/sparse-checkout: \|\r?\n(?: {12}\S[^\r\n]*\r?\n)* {12}\/prototype\/channel-core\/development-version\.json\r?\n/);
+});

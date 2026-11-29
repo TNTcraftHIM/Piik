@@ -112,6 +112,17 @@ pub(crate) struct Receiver {
     input: mpsc::Sender<Input>,
 }
 impl Receiver {
+    pub async fn register(&self, resource: Uuid, reader: Arc<dyn Reader>) -> anyhow::Result<()> {
+        let (done, completed) = oneshot::channel();
+        self.input
+            .send(Input::Register(resource, reader, done))
+            .await?;
+        completed.await?
+    }
+    pub async fn revoke(&self, resource: Uuid) -> anyhow::Result<()> {
+        self.input.send(Input::Revoke(resource)).await?;
+        Ok(())
+    }
     pub async fn control(&self, peer: Uuid, token: Uuid, control: WatchControl) {
         let _ = self.input.send(Input::Control(peer, token, control)).await;
     }
@@ -347,16 +358,6 @@ impl Watches {
             input: self.input.clone(),
         }
     }
-    pub async fn register(&self, resource: Uuid, reader: Arc<dyn Reader>) -> anyhow::Result<()> {
-        let (done, completed) = oneshot::channel();
-        self.input
-            .send(Input::Register(resource, reader, done))
-            .await?;
-        completed.await?
-    }
-    pub async fn revoke(&self, resource: Uuid) {
-        let _ = self.input.send(Input::Revoke(resource)).await;
-    }
     pub async fn update(&self, plans: Vec<WatchBytePlan>, room_peers: Vec<(Uuid, Vec<String>)>) {
         let (done, completed) = oneshot::channel();
         if self
@@ -418,7 +419,7 @@ mod tests {
         let watches = Watches::new(session);
         let reader = Arc::new(Unused);
         let lifetime = Arc::downgrade(&reader);
-        watches.register(resource, reader.clone()).await.unwrap();
+        watches.receiver().register(resource, reader.clone()).await.unwrap();
         drop(reader);
         let plan = WatchBytePlan {
             room_id: "owned".into(),
@@ -437,7 +438,7 @@ mod tests {
         assert!(lifetime.upgrade().is_some());
         watches.update(vec![plan], vec![]).await;
         assert!(lifetime.upgrade().is_some());
-        watches.revoke(resource).await;
+        watches.receiver().revoke(resource).await.unwrap();
         watches.update(vec![], vec![]).await;
         assert!(lifetime.upgrade().is_none());
         watches.close().await;

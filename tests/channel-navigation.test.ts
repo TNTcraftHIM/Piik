@@ -1,7 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { useState } from "react";
 import { rememberRoom, selectedRoom } from "../src/client/channel/navigation";
 import { useChannel } from "../src/client/channel/use-channel";
-import { reloadFromRoomLayer } from "../src/client/channel/use-room-pane";
+import { reloadFromRoomLayer, useRoomPane } from "../src/client/channel/use-room-pane";
+import { useLayer, useLayerHistory } from "../src/client/ui/layer-history";
 
 const { session, cleanups } = vi.hoisted(() => ({
   session: { start: vi.fn(), close: vi.fn(), acceptInvitation: vi.fn(), getSnapshot: () => ({}), subscribe: vi.fn(), refreshReadMarkers: vi.fn() },
@@ -9,9 +11,18 @@ const { session, cleanups } = vi.hoisted(() => ({
 }));
 
 // Run the hook's real event handlers without introducing a DOM renderer dependency.
-vi.mock("react", () => ({
-  useState: () => [session],
+vi.mock("react", async original => ({
+  ...await original<typeof import("react")>(),
+  useState: vi.fn(() => [session]),
+  useRef: (current: unknown) => ({ current }),
+  useContext: () => null,
+  useCallback: (callback: unknown) => callback,
+  useEffectEvent: (callback: unknown) => callback,
   useSyncExternalStore: () => session.getSnapshot(),
+  useLayoutEffect: (effect: () => (() => void) | undefined) => {
+    const cleanup = effect();
+    if (cleanup) cleanups.push(cleanup);
+  },
   useEffect: (effect: () => (() => void) | undefined) => {
     const cleanup = effect();
     if (cleanup) cleanups.push(cleanup);
@@ -31,6 +42,60 @@ test("a diagnostic reload clears the overlay marker and keeps the selected room 
   reloadFromRoomLayer("/?debug=1");
   expect(replaceState).toHaveBeenCalledWith(page, "", "/?debug=1");
   expect(replaceState).toHaveBeenCalledBefore(reload);
+});
+
+test("Back closes the language menu, Header More and theater in turn above the same pane", async () => {
+  const page = { piikRoomPane: "people", piikChannelRoom: "garden" };
+  const state = { state: { ...page } };
+  const pushState = vi.fn(next => { state.state = next; });
+  vi.stubGlobal("history", Object.assign(state, { pushState, back: vi.fn() }));
+  const doc = new EventTarget(), view = Object.assign(new EventTarget(), { document: doc });
+  vi.stubGlobal("window", view);
+  vi.stubGlobal("document", Object.assign(doc, { defaultView: view }));
+  const display = vi.fn();
+  vi.mocked(useState).mockReturnValueOnce(["people", display]);
+  useRoomPane();
+  const theater = vi.fn(() => leaveTheater());
+  useLayer(true, theater, true);
+  const leaveTheater = cleanups.pop()!;
+  function menu() {
+    let open = true;
+    const hidePopover = vi.fn(() => { open = false; });
+    useLayerHistory({ current: { localName: "div", ownerDocument: doc, isConnected: true, matches: () => open, hidePopover } as unknown as HTMLElement }, true);
+    return hidePopover;
+  }
+  const header = menu(), language = menu(), hint = vi.fn();
+  useLayer(true, hint);
+  await Promise.resolve();
+  expect(pushState.mock.calls).toEqual([[{ ...page, piikRoomLayer: true }, ""]]);
+  function back() {
+    state.state = page;
+    view.dispatchEvent(new Event("popstate"));
+    expect(display).toHaveBeenLastCalledWith("people");
+  }
+  const dialog = Object.assign(new EventTarget(), {
+    localName: "dialog", ownerDocument: doc, isConnected: true, matches: () => true, close: vi.fn(),
+  });
+  dialog.addEventListener("cancel", event => event.preventDefault(), { once: true });
+  useLayerHistory({ current: dialog as unknown as HTMLElement }, true);
+  const removeDialog = cleanups.pop()!;
+  back();
+  expect(dialog.close).not.toHaveBeenCalled();
+  expect(language).not.toHaveBeenCalled();
+  expect(history.state).toEqual({ ...page, piikRoomLayer: true });
+  removeDialog();
+  back();
+  expect(language).toHaveBeenCalledOnce();
+  expect(header).not.toHaveBeenCalled();
+  expect(theater).not.toHaveBeenCalled();
+  back();
+  expect(header).toHaveBeenCalledOnce();
+  expect(theater).not.toHaveBeenCalled();
+  back();
+  expect(theater).toHaveBeenCalledOnce();
+  expect(history.state).toEqual(page);
+  expect(history.back).not.toHaveBeenCalled();
+  expect(hint).not.toHaveBeenCalled();
 });
 
 test("a persisted page return restarts the retired session and cleanup removes that listener", () => {

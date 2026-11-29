@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Btn } from "../../components/living/primitives";
+import { useLayer } from "../../ui/layer-history";
+import { isDismissKey } from "../../ui/shortcut-key";
 
 export function ChannelInlineConfirm({ label, accessibleLabel = label, question, size = "compact",
   danger = true, disabled, busy, onConfirm }: {
@@ -14,6 +16,7 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
     returnFocus.current = true;
     setOpen(false);
   };
+  useLayer(open, cancel);
   useLayoutEffect(() => {
     if (open) {
       container.current?.scrollIntoView({ block: "nearest" });
@@ -24,7 +27,7 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
     }
   }, [open]);
   return <div ref={container} tabIndex={-1} className="c3-inline-confirm" onKeyDown={event => {
-    if (open && event.key === "Escape") {
+    if (open && isDismissKey(event.nativeEvent)) {
       event.preventDefault();
       event.stopPropagation();
       cancel();
