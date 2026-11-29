@@ -48,9 +48,9 @@ over a reused comic's default; localized tooltips retain that context.
   banner or an interactive tooltip. Preserve the observed operation and failure
   boundary (timeout, disconnect, rejection); an unspecified App rejection does
   not establish a driver or network cause. Copy only bounded diagnostic context,
-  never raw exceptions, source names or invitation URLs. Recording remains an
-  explicit opt-in through the shared diagnostic control. Troubleshooting follows
-  the known failure boundary: unknown/session/settings failures must not default
+  never raw exceptions, source names or invitation URLs. Recent technical events
+  stay in bounded local memory. The report control samples current state on export.
+  Troubleshooting follows the known failure boundary: unknown/session/settings failures must not default
   to capture advice, and retiring a share must retain a known App control or
   media-connection failure instead of replacing it with a generic stop notice.
 - Room participation follows the workspace's presence and activity projections.
@@ -144,10 +144,10 @@ All `*Delta` metrics describe one observation window and never inherit an older
 non-null value. Non-window fields retain the existing details-display cache.
 Participant status reads the current evidence directly; it adds no stored
 status, timer, threshold or score. Detailed sender/receiver metrics
-remain available in connection details and Debug with their original scope.
+remain available in connection details and diagnostic reports with their original scope.
 Selected-candidate addresses may be shown only on the Browser that owns that
 connection; they are never uploaded, persisted or used for identity or route
-selection. An explicit debug report follows the
+selection. Report export follows the
 [diagnostics owner](../../prototype/channel-server/README.md#app-diagnostics).
 
 Playback facts are typed and belong to their current media binding: a retired

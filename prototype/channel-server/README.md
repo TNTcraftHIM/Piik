@@ -427,7 +427,7 @@ The Browser entry and WebView fallback offer an interactive terminal when stdin
 and stderr are terminals. Use O + Enter to open the launcher, S + Enter to open a
 ready site, R + Enter to refresh, or Q + Enter / Ctrl+C for normal App shutdown.
 Use D + Enter to save an App report under the App data directory's `diagnostics/`
-folder after enabling Debug in the launcher; D does not enable collection itself.
+folder.
 The terminal displays the build, actual startup state, local/public addresses
 and any WebView fallback cause. It reads the existing launcher projection once
 per second and appends only changed status; existing diagnostic lines stay in
@@ -528,46 +528,38 @@ share ends the activity; closing a viewer's window only ends that viewer's watch
 
 ## App diagnostics
 
-On the App's local launcher page, enable **More options → Debug** before reproducing the
-problem. Return to **More options → App report** on that page to download the ZIP.
-This works on desktop and Android, including while the local domain is running.
+The App service keeps a bounded technical history in process memory on desktop
+and Android. Restarting the service in the same process preserves it. Choose
+**More options → App report** on the local launcher to download a ZIP with build
+metadata, recent events and the latest stages of up to 256 connection pairs.
+Only the local launcher and terminal can export the process-wide report.
 
-Diagnostics are off in each new App process. Enabling them retains bounded
-technical failures and capture configuration in memory until that process exits; restarting its local
-service does not clear them. Only an explicit export produces a report, containing
-build metadata and these records. Approved sites cannot read this process-wide
-report. Browser reports are separate downloads from the page's **More options** menu.
 UDP send failures are summarized against the most recent ICE path observation,
 separating other candidates and unresolved paths without retaining endpoint addresses.
 Windows shared-sound configuration records distinguish default-output, process-tree
 inclusion and process-tree exclusion, with the selected and Native process IDs.
 They contain no window titles, program paths, device identifiers or audio samples.
 
-Windows App reports also summarize window-loop queue delay once per observation
-window. The measured maximum is a sampled delay, not exact stall duration:
-timer granularity can lengthen the requested 16 ms sampling interval. One
-in-flight probe bounds backlog; threshold counts count late samples rather than
-time spent stalled. Renderer long frames remain in the separate Web report.
+Developers can set `PIIK_DIAGNOSTIC_PROBES=1` before starting the App to sample
+Windows window-loop queue delay. The maximum reports sampled delay. Timer
+granularity affects the interval, and one in-flight probe bounds the backlog.
 
-A Browser page collects its own report only after **More options → Debug** or `?debug=1`;
-this does not enable App or Server collection. The page keeps up to 8,192 events
-and 8 MiB of compact event data in memory, so reloading or closing it loses that
-history. **More options → Web report** downloads the report, which DevTools can also
-produce with `await window.__PIIK_DEBUG__.export()`. While enabled, the page also
-records long animation frames and visible animation-callback gaps, including
-numerical script, style and layout timings where the browser provides them.
-Tokens, passwords, cookies,
-authorization headers, invitation grants, ICE credentials, SDP and private keys
-are filtered before export, but technical identifiers, IP addresses and device
-details may remain. A report is not anonymous: review it before sharing.
+Each Browser page keeps up to 512 events per kind and 8 MiB of event data in
+memory until reload or close. **More options → Diagnostic report** downloads the recent
+history and samples the page's current media and connections. The same report
+is available from `await window.__PIIK_DEBUG__.export()`. The default history
+includes numerical long-frame events and configured ICE service failures.
+Developer mode (`?debug=1`) adds animation-frame gap sampling, raw statistics
+from existing samplers and cleaned error details. Requested statistics can
+include addresses and technical identifiers. Review reports before sharing.
 
 On Windows, `capture-frames.json` lists active window and screen captures by
 an anonymous number. Compare two reports from the same App process to see how
 many capture callbacks arrived, how many frames the capture rate limit skipped,
 and how many raw frames entered the encoder pipeline. The encoded access-unit
-count covers all encoder outputs attached to that source. Counting starts
-when both capture and diagnostics are active. When the source ends, its final
-counters appear under the same number in `events.ndjson`.
+count covers all encoder outputs attached to that source. Counting starts with
+the capture. When the source ends, its final counters appear under the same
+number in `events.ndjson`.
 
 Pair preparation records its existing stages and terminal outcome. A single
 check summary also records opened and primed pool sockets, sent checks and

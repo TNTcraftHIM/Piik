@@ -880,8 +880,34 @@ async fn real_session_resumes_bindings_and_restarts_from_committed_room_files() 
 async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart() {
     use piik_channel_prototype::app;
 
-    // The App binary installs the recorder at its start; this test stands in for it.
-    piik_channel_native::diagnostics::install().unwrap();
+    // The recorder is process-wide and other tests start the App service.
+    const ISOLATED: &str = "PIIK_TEST_ISOLATED_DIAGNOSTICS";
+    if std::env::var_os(ISOLATED).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app_diagnostics_are_local_always_recorded_and_survive_service_restart",
+            ])
+            .env(ISOLATED, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let mut before = std::io::Cursor::new(Vec::new());
+    piik_channel_native::diagnostics::snapshot()
+        .write_archive(&mut before, "test", "test", "test")
+        .unwrap();
+    let mut archive = zip::ZipArchive::new(before).unwrap();
+    let metadata: serde_json::Value =
+        serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
+    assert_eq!(metadata["startedAtMs"], serde_json::Value::Null);
 
     let folder = tempfile::tempdir().unwrap();
     let assets = folder.path().join("web");
@@ -969,6 +995,10 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
             response.bytes().await.unwrap()
         };
         assert!(bytes.starts_with(b"PK"));
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let metadata: serde_json::Value =
+            serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
+        assert!(metadata["startedAtMs"].as_u64().is_some());
         let contains = |value: &[u8]| bytes.windows(value.len()).any(|part| part == value);
         for value in [
             b"metadata.json".as_slice(),

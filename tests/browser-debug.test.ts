@@ -128,6 +128,30 @@ describe("Browser diagnostics", () => {
     expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(report.events.length);
   });
 
+  it("keeps script coordinates for the entry and its JS chunks without saving media URLs or stack text", async () => {
+    const page = browser("");
+    const entry = new URL("/assets/index-sample.js", page.location.href).href;
+    const chunk = new URL("/assets/ChannelPage-sample.js?token=private#private", page.location.href).href;
+    const media = new URL("/media/private-file.mp4", page.location.href).href;
+    vi.stubGlobal("document", { visibilityState: "visible", querySelector: () => ({ src: entry }) });
+    const debug = await import("../src/client/lib/debug");
+    const stop = debug.installBrowserDebug();
+    try {
+      const error = new TypeError(`failed to open ${media}:1:2`);
+      error.stack = `${error}\n    at run (${entry}:3:4)`;
+      for (const filename of [entry, chunk, media, new URL("/assets/private-file.mp4", entry).href])
+        page.dispatchEvent(Object.assign(new Event("error"), { error, filename, lineno: 3, colno: 4 }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: error }));
+      const records = page.__PIIK_DEBUG__!.events().filter(record => record.scope === "window");
+      expect(records.map(record => record.details)).toEqual([
+        { error: { name: "TypeError" }, asset: "index-sample.js", line: 3, column: 4 },
+        { error: { name: "TypeError" }, asset: "ChannelPage-sample.js", line: 3, column: 4 },
+        { error: { name: "TypeError" } },
+        { error: { name: "TypeError" } }, { error: { name: "TypeError" } },
+      ]);
+    } finally { stop(); }
+  });
+
   it.each([false, true])("keeps safe window and ICE error facts in history (developer probes: %s)", async probes => {
     const page = browser(probes ? "?debug=1" : "");
     const debug = await import("../src/client/lib/debug");
@@ -146,38 +170,44 @@ describe("Browser diagnostics", () => {
       page.dispatchEvent(Object.assign(new Event("error"), { error }));
       page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: { media } }));
       page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new DOMException(media, "AbortError") }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new DOMException(media, "NotAllowedError") }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new Error("watch_media_unsupported") }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: { code: "file_storage_unavailable", detail: media } }));
+      debug.debugError("playback", "failed", new Error("watch_media_unsupported"));
+      debug.debugOperation("storage", "save")("failed", {}, new Error("file_storage_full"));
       connection.dispatchEvent(Object.assign(new Event("icecandidateerror"), {
         errorCode: 701, errorText: "SYNTH-ICE-ERROR", address: "192.0.2.45", port: 39451,
         url: "stun:fixture-service.invalid:3478",
       }));
+      const { addRemoteIceCandidate } = await import("../src/client/webrtc/remote-ice-candidate");
+      const rejected = Object.assign(connection, {
+        addIceCandidate: async () => { throw new DOMException("SYNTH-REJECTED-CANDIDATE", "OperationError"); },
+      });
+      await addRemoteIceCandidate(rejected as unknown as RTCPeerConnection, null);
       const records = page.__PIIK_DEBUG__!.events();
       const history = JSON.stringify(records);
       for (const marker of ["fixture-media.invalid", "SYNTH-MEDIA.mp4", "SYNTH-CUSTOM-NAME", "Synthetic stack",
-        "SYNTH-ICE-ERROR", "192.0.2.45", "39451"]) {
+        "SYNTH-ICE-ERROR", "192.0.2.45", "39451", "SYNTH-REJECTED-CANDIDATE"]) {
         if (probes) expect(history).toContain(marker);
         else expect(history).not.toContain(marker);
       }
       for (const marker of ["SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT"]) expect(history).not.toContain(marker);
-      expect(records.at(-1)).toMatchObject({ event: "ice-candidate-error",
+      expect(records.find(record => record.event === "ice-candidate-error")).toMatchObject({ event: "ice-candidate-error",
         details: { role: "receive", errorCode: 701, url: "stun:fixture-service.invalid:3478" } });
-      // A name of code's own is not kept; a name the platform defines is.
-      if (!probes) expect(records.slice(-4, -1).map(({ details }) => details)).toEqual([
+      if (!probes) expect(records.filter(record => record.scope === "window").map(({ details }) => details)).toEqual([
         { error: { name: "Error" } },
         { error: { name: "object" } },
         { error: { name: "AbortError", code: 20 } },
+        { error: { name: "NotAllowedError", code: 0 } },
+        { error: { name: "Error" } },
+        { error: { name: "object", code: "file_storage_unavailable" } },
       ]);
-      if (!probes) {
-        // What failed and where in the page's own scripts, without the message or another origin's frames.
-        const failure = new TypeError(`cannot read ${media}`);
-        failure.stack = [`TypeError: cannot read ${media}`,
-          "    at play (https://private.example/assets/index-abc.js:12:3456)",
-          "    at other (https://fixture-media.invalid/player.js:1:2)",
-          "    at https://private.example/assets/index-abc.js:9:10"].join("\n");
-        page.dispatchEvent(Object.assign(new Event("error"), { error: failure }));
-        expect(page.__PIIK_DEBUG__!.events().at(-1)!.details).toEqual({ error: { name: "TypeError",
-          frames: ["/assets/index-abc.js:12:3456", "/assets/index-abc.js:9:10"] } });
-        expect(JSON.stringify(page.__PIIK_DEBUG__!.events())).not.toContain("fixture-media.invalid");
-      }
+      if (!probes) expect(records.find(record => record.scope === "storage" && record.event === "save-completed")?.details)
+        .toMatchObject({ error: { name: "Error", code: "file_storage_full" } });
+      if (!probes) expect(records.find(record => record.scope === "playback")?.details)
+        .toEqual({ error: { name: "Error", code: "watch_media_unsupported" } });
+      if (!probes) expect(records.find(record => record.event === "remote-candidate-rejected")?.details)
+        .toMatchObject({ error: { name: "OperationError", code: 0 } });
     } finally {
       release();
       stop();

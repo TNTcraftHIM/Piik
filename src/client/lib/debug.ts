@@ -140,42 +140,20 @@ function errorDetails(error: unknown, depth = 0): object {
   } catch { return { message: "Error details unavailable" }; }
 }
 
-// The names the language and the platform define for an error. A name outside them is code's own
-// text and is not kept. ECMAScript native errors, and the DOMException names table of Web IDL.
-const ERROR_NAMES = new Set(["EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError",
-  "AbortError", "ConstraintError", "DataCloneError", "DataError", "EncodingError", "HierarchyRequestError", "InUseAttributeError",
-  "InvalidAccessError", "InvalidCharacterError", "InvalidModificationError", "InvalidNodeTypeError", "InvalidStateError",
-  "NamespaceError", "NetworkError", "NoModificationAllowedError", "NotAllowedError", "NotFoundError", "NotReadableError",
-  "NotSupportedError", "OperationError", "OptOutError", "QuotaExceededError", "ReadOnlyError", "SecurityError",
-  "TimeoutError", "TransactionInactiveError", "UnknownError", "VersionError", "WrongDocumentError", "OverconstrainedError"]);
-const MAX_ERROR_FRAMES = 6;
+const nativeErrors = [TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError];
 
-/** Where in this page's own scripts an error was raised: path, line and column. Other origins and all other text are left out. */
-function ownFrames(stack: unknown): string[] {
-  if (typeof stack !== "string") return [];
-  const frames: string[] = [];
-  for (const match of stack.matchAll(/(https?:\/\/[^\s()]+?):(\d+):(\d+)/g)) {
-    try {
-      const url = new URL(match[1]);
-      if (url.origin === window.location.origin) frames.push(`${url.pathname}:${match[2]}:${match[3]}`);
-    } catch { /* Not an address. */ }
-    if (frames.length === MAX_ERROR_FRAMES) break;
-  }
-  return frames;
-}
-
-/**
- * What failed, without what it said. A message is free text and can name a media address, so the
- * history keeps the error's defined name and where in the page's own code it was raised.
- */
-function windowErrorCategory(error: unknown): object {
+function errorCategory(error: unknown, operation: boolean): object {
   try {
-    const dom = typeof DOMException !== "undefined" && error instanceof DOMException;
-    if (dom || error instanceof Error) {
-      const frames = ownFrames(error.stack);
-      return { name: ERROR_NAMES.has(error.name) ? error.name : dom ? "DOMException" : "Error",
-        ...(dom && Number.isInteger(error.code) ? { code: error.code } : {}),
-        ...(frames.length ? { frames } : {}) };
+    if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+      const { name, code } = error;
+      return { name: /^[A-Z][a-zA-Z]{0,58}Error$/.test(name) ? name : "DOMException", ...(Number.isInteger(code) ? { code } : {}) };
+    }
+    if (typeof error === "object" && error !== null) {
+      // Piik operations reject with Error(protocolCode). A window rejection can carry arbitrary content.
+      const code = "code" in error ? error.code : operation && error instanceof Error ? error.message : undefined;
+      const name = error instanceof Error ? nativeErrors.find(type => error instanceof type)?.name ?? "Error" : "object";
+      if (typeof code === "string" && code.length <= 64 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(code)) return { name, code };
+      return { name };
     }
   } catch { /* A rejection can carry any JavaScript value. */ }
   return { name: error === null ? "null" : typeof error };
@@ -217,7 +195,7 @@ export function debugSample(scope: string, event: string, details: () => DebugDe
 }
 
 export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): void {
-  debugEvent(scope, event, { ...details, error: errorDetails(error) });
+  debugEvent(scope, event, { ...details, error: browserDebugProbes ? errorDetails(error) : errorCategory(error, scope !== "window") });
 }
 
 export function debugOperation(scope: string, event: string, details: DebugDetails = {}):
@@ -357,6 +335,21 @@ function observeFrameGaps(): () => void {
   };
 }
 
+// Browser ErrorEvent supplies the script location. Stack text can contain URLs from a media failure.
+function scriptLocation(event: ErrorEvent): object {
+  if (!event.filename || !(event.lineno > 0)) return {};
+  const entry = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
+  if (!entry) return {};
+  try {
+    const script = new URL(event.filename);
+    const directory = new URL(".", entry.src);
+    if (script.origin !== window.location.origin || new URL(".", script).href !== directory.href) return {};
+    const asset = script.pathname.slice(directory.pathname.length);
+    if (!/^[\w.-]{1,128}\.js$/.test(asset) && script.href !== entry.src) return {};
+    return { asset, line: event.lineno, column: event.colno };
+  } catch { return {}; }
+}
+
 /**
  * Starts the page's passive recording, and the active probes only under the developer's flag.
  * The returned function stops both.
@@ -371,13 +364,9 @@ export function installBrowserDebug(): () => void {
     },
     export: exportBrowserDebug,
   };
-  const reportWindowError = (event: "error" | "unhandled-rejection", error: unknown) => {
-    if (browserDebugProbes) debugError("window", event, error);
-    else debugEvent("window", event, { error: windowErrorCategory(error) });
-  };
-  const reportError = (event: ErrorEvent) =>
-    reportWindowError("error", event.error ?? (browserDebugProbes ? event.message : null));
-  const reportRejection = (event: PromiseRejectionEvent) => reportWindowError("unhandled-rejection", event.reason);
+  const reportError = (event: ErrorEvent) => debugError("window", "error",
+    event.error ?? (browserDebugProbes ? event.message : null), scriptLocation(event));
+  const reportRejection = (event: PromiseRejectionEvent) => debugError("window", "unhandled-rejection", event.reason);
   window.addEventListener("error", reportError);
   window.addEventListener("unhandledrejection", reportRejection);
   const hasLongFrames = globalThis.PerformanceObserver?.supportedEntryTypes?.includes("long-animation-frame") ?? false;

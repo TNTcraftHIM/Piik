@@ -44,6 +44,9 @@ mod terminal_tests {
         diagnostics::install()?;
         let directory = tempfile::tempdir()?;
         let destination = directory.path().join("diagnostics");
+        std::fs::write(&destination, b"blocked")?;
+        assert!(export_to_directory(destination.clone()).await.is_err());
+        std::fs::remove_file(&destination)?;
         let first = export_to_directory(destination.clone()).await?;
         let second = export_to_directory(destination.clone()).await?;
         assert_ne!(first, second);
