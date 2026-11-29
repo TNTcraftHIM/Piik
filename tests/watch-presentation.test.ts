@@ -39,7 +39,7 @@ function watchTimeReadout(html: string): string | undefined {
 }
 
 describe("Webpage watch presentation", () => {
-  it.each(["embed", "external"] as const)("offers a viewer the shared position after %s media recovers from buffering", async kind => {
+  it.each(["embed", "external"] as const)("moves a viewer to the shared position when %s media plays again, and offers the action when that move did not land", async kind => {
     vi.useFakeTimers();
     setCopy({ lang: "en" });
     let readyState = 3, position = 0;
@@ -65,21 +65,28 @@ describe("Webpage watch presentation", () => {
       expect(render()).not.toContain('aria-label="Sync playback"');
       readyState = 3;
       await vi.advanceTimersByTimeAsync(1000);
+      // The room did not wait. The player that plays again rejoins the shared position by itself.
+      expect(patch.mock.calls.filter(([value]) => "position" in value)).toEqual([[{ position: 11 }]]);
       expect(player.blockedReason).toBeNull();
+      expect(render()).not.toContain('aria-label="Sync playback"');
+      // This player did not move, so the explicit action is offered at the next look.
+      await vi.advanceTimersByTimeAsync(1000);
       expect(render()).toContain('aria-label="Sync playback"');
       readyState = 0;
       await vi.advanceTimersByTimeAsync(1000);
       expect(render()).not.toContain('aria-label="Sync playback"');
       readyState = 3;
       await vi.advanceTimersByTimeAsync(1000);
+      // The wait that followed the move is the move's own cost and is not rejoined from again.
+      expect(patch.mock.calls.filter(([value]) => "position" in value)).toHaveLength(1);
       expect(render()).toContain('aria-label="Sync playback"');
       patch.mockClear();
       await watchButtonClicks.get("watch.resync")!();
-      expect(patch.mock.calls.filter(([value]) => "position" in value)).toEqual([[{ position: 13 }]]);
+      expect(patch.mock.calls.filter(([value]) => "position" in value)).toEqual([[{ position: 14 }]]);
       // Dispatch alone cannot establish that the iframe moved.
       await vi.advanceTimersByTimeAsync(1000);
       expect(render()).toContain('aria-label="Sync playback"');
-      position = 15;
+      position = 16;
       await vi.advanceTimersByTimeAsync(1000);
       expect(render()).not.toContain('aria-label="Sync playback"');
     } finally { player.close(); vi.useRealTimers(); }
