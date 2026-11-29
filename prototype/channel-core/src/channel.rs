@@ -1155,7 +1155,7 @@ impl Channel {
         let authorized = room.online_read_access(member, participant).ok_or("room_access_required")?;
         let denial = if !authorized {
             Some("room_access_required")
-        } else if binding.applied_revision < binding.read_floor {
+        } else if !binding.read_policy_current() {
             Some("room_busy")
         } else {
             None
@@ -1459,7 +1459,7 @@ impl Channel {
             Some(ReplyOwner::RouteWake) => None,
             _ => return Ok(HostAcceptance::default()),
         };
-        let needs_read_policy = revision == binding.read_floor && binding.applied_revision < revision;
+        let needs_read_policy = revision == binding.read_floor && !binding.read_policy_current();
         let mut accepted = self.finish_host_output(id, revision, reply, false);
         if needs_read_policy {
             accepted.repair_input = Some(self.host_input(id, HostAction::Sync)?);
@@ -2030,9 +2030,8 @@ impl Channel {
                     || f.terminal.iter().any(|&(i,j)| i as usize >= f.after.len() || j as usize >= f.after.len() || !ordinary(&f.after[i as usize]))
             }) { return Err("invalid_room_projection"); }
         }
-        let current_projection = binding.applied_revision >= binding.projection_floor
-            && binding.applied_revision >= binding.scope_floor
-            && binding.applied_revision >= binding.read_floor;
+        let current_projection =
+            binding.routes_current() && binding.scope_current() && binding.read_policy_current();
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);
         let binding = room.binding.as_mut().unwrap();
@@ -2196,7 +2195,7 @@ impl Channel {
             return Err("room_unavailable");
         }
         let binding = room.binding.as_ref().ok_or("room_unavailable")?;
-        if binding.applied_revision < binding.projection_floor.max(binding.read_floor) {
+        if !(binding.routes_current() && binding.read_policy_current()) {
             return Err("room_unavailable");
         }
         let view = room
@@ -2359,9 +2358,7 @@ impl Channel {
                         room.projected_binding().filter(|_| snapshot.room.authorized)
                     {
                         snapshot.room.delivery = Some(binding.delivery());
-                        if snapshot.room.available
-                            && binding.applied_revision >= binding.projection_floor
-                        {
+                        if snapshot.room.available && binding.routes_current() {
                             snapshot.room.service_relay = projection
                                 .views
                                 .get(&session_id)

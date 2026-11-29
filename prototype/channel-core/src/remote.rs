@@ -37,8 +37,26 @@ impl Binding {
         self.scope_floor = self.revision;
     }
 
+    // What the applied output is current for. A reader asks by the name of what it needs, so the
+    // floors are compared here and nowhere else.
+
+    /// The applied output knows the present participants.
+    pub(crate) fn scope_current(&self) -> bool {
+        self.applied_revision >= self.scope_floor
+    }
+
+    /// Its routes stand: no failed link and no change of participants has retired them.
+    pub(crate) fn routes_current(&self) -> bool {
+        self.applied_revision >= self.projection_floor
+    }
+
+    /// It covers the read policy that a registration or a possible revocation asked for.
+    pub(crate) fn read_policy_current(&self) -> bool {
+        self.applied_revision >= self.read_floor
+    }
+
     pub(crate) fn awaiting_pair_failure(&self) -> bool {
-        self.scope_floor <= self.applied_revision && self.applied_revision < self.projection_floor
+        self.scope_current() && !self.routes_current()
     }
 }
 
@@ -275,7 +293,7 @@ impl RemoteRoom {
         else {
             return BTreeSet::new();
         };
-        if binding.applied_revision < binding.projection_floor {
+        if !binding.routes_current() {
             return BTreeSet::new();
         }
         Self::projected_sessions(binding, projection, service, actor)
@@ -331,7 +349,7 @@ impl RemoteRoom {
             _ => None,
         };
         let sessions = match self.binding.as_ref().zip(self.projection.as_ref()) {
-            Some((binding, projection)) if binding.applied_revision >= binding.scope_floor => {
+            Some((binding, projection)) if binding.scope_current() => {
                 let service = service_endpoint.map(|service| service.endpoint);
                 Self::projected_sessions(binding, projection, service, actor)
             }
