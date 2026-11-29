@@ -15,7 +15,7 @@ import { FeedbackAudio } from "../src/client/channel/feedback-audio";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import * as hosting from "../src/client/channel/hosting";
 import type { BackupHistoryRow } from "../prototype/channel-browser/src/hosting-contract";
-import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed, screenStagePeer } from "../src/client/channel/presentation";
+import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed, stagePeer } from "../src/client/channel/presentation";
 import { resolveRoomVoiceControls } from "../src/client/channel/voice-dock-controls";
 import * as backupArchive from "../src/client/channel/backup-archive";
 import * as appLink from "../src/client/channel/app-link";
@@ -8322,12 +8322,12 @@ test("screen peer names distinguish a person's other endpoint, the hosted writer
     const state = structuredClone(session.getSnapshot().state!);
     const publication = { roomId: "first", sessionId: "sharer", userId: "self" };
     state.sessions.push({ ...state.sessions[0], id: "host" }, { ...state.sessions[0], id: "owner-endpoint" });
-    expect(screenStagePeer(state, publication, "endpoint")).toEqual({ name: state.users[0].name, sharer: true });
-    expect(screenStagePeer(state, publication, "host")).toEqual({ name: state.users[0].name, sharer: true });
-    expect(screenStagePeer(state, publication, "owner-endpoint")).toBeUndefined();
-    expect(screenStagePeer(state, publication, "unknown")).toBeUndefined();
+    expect(stagePeer(state, publication, "endpoint")).toEqual({ name: state.users[0].name, sharer: true });
+    expect(stagePeer(state, publication, "host")).toEqual({ name: state.users[0].name, sharer: true });
+    expect(stagePeer(state, publication, "owner-endpoint")).toBeUndefined();
+    expect(stagePeer(state, publication, "unknown")).toBeUndefined();
     state.channel.hostingMode = "hosted";
-    expect(screenStagePeer(state, publication, "host")).toBe("site");
+    expect(stagePeer(state, publication, "host")).toBe("site");
   } finally { session.close(); }
 });
 
@@ -8338,7 +8338,7 @@ test.each(["decoded", "shown"])("a watched screen follows the subscription, sele
   state.publications = [{ id: "picture", roomId: "first", sessionId: "z", userId: "friend", kind: "screen",
     audience: [], paused: false, source: { kind: "screen", name: null }, title: null }];
   const update = () => socket.receive({ type: "state", state });
-  const stage = () => session.getSnapshot().screenStage("picture");
+  const stage = () => session.getSnapshot().receiveStage("picture");
   const notified = vi.fn(() => stage()?.step);
   const unsubscribe = session.subscribe(notified);
   try {
@@ -8401,6 +8401,32 @@ test.each(["decoded", "shown"])("a watched screen follows the subscription, sele
     socket.receive({ type: "reply", requestId: stopRequest.requestId, result: { type: "done" } });
     await stop;
   } finally { unsubscribe(); session.close(); }
+});
+
+test("a subscribed voice reports its route and its transport as a watched screen does", async () => {
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  const { session, socket } = await setup(1000, false);
+  const state = structuredClone(session.getSnapshot().state!);
+  state.publications = [{ id: "voice", roomId: "first", sessionId: "z", userId: "friend", kind: "voice", audience: [], paused: false }];
+  const update = () => socket.receive({ type: "state", state });
+  const stage = () => session.getSnapshot().receiveStage("voice");
+  try {
+    update();
+    expect(stage()).toBeUndefined();
+    state.subscriptions = ["voice"];
+    update();
+    expect(stage()?.step).toBe("routing");
+    state.pairs = [{ id: "pair", peerId: "z", canReceiveVideoLayers: false, rooms: [],
+      incoming: [{ id: "voice-flow", publicationId: "voice", selected: true, inputFlowId: null }], outgoing: [] }];
+    update();
+    const pc = RoomPeerConnection.instances.at(-1)!;
+    expect(stage()).toMatchObject({ step: "connecting", peerId: "z" });
+    pc.connected();
+    expect(stage()).toMatchObject({ step: "connected", peerId: "z" });
+    state.subscriptions = [];
+    update();
+    expect(stage()).toBeUndefined();
+  } finally { session.close(); }
 });
 
 test("selected screen input changes notify only when the media projection changes", async () => {

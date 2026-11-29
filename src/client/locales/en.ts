@@ -510,6 +510,7 @@ export const en: Record<CopyKey, string> = {
   "channel.voiceDock.adjustOverlay": "Adjust voice overlay",
   "channel.voiceDock.pinOverlay": "Pin voice overlay",
   "channel.voiceDock.voiceJoined": "Voice joined",
+  "channel.voiceDock.voiceRouting": "Waiting for a voice route…",
   "channel.voiceDock.voiceConnecting": "Connecting voice…",
   "channel.voiceDock.voiceConnected": "Voice connected",
   "channel.invitationLink.copied": "Copied",

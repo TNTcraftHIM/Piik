@@ -25,8 +25,8 @@ import { observeCompositedVideoFrame } from "../../media/video-frame-proof";
 import { elementPlaybackError, playbackFailure, type ScreenPlaybackError } from "../../media/viewer-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import type { VideoFit, VideoRotation, VideoSize } from "../../media/video-geometry";
-import type { ChannelActions, ChannelScreenInput, ScreenStage } from "../types";
-import type { ScreenStagePeer } from "../presentation";
+import type { ChannelActions, ChannelScreenInput, ReceiveStage } from "../types";
+import type { StagePeer } from "../presentation";
 import { watchSeekPosition } from "../watch-media";
 import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
@@ -439,7 +439,7 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-export type ScreenStageStatus = ScreenStage & { peer?: ScreenStagePeer };
+export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer };
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
 export function PictureComic({ kind }: { kind: ComicKind }) {

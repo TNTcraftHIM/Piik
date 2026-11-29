@@ -508,6 +508,7 @@ export const zh = {
   "channel.voiceDock.adjustOverlay": "调整语音浮层",
   "channel.voiceDock.pinOverlay": "固定语音浮层",
   "channel.voiceDock.voiceJoined": "语音已加入",
+  "channel.voiceDock.voiceRouting": "正在等待语音线路…",
   "channel.voiceDock.voiceConnecting": "正在接通语音…",
   "channel.voiceDock.voiceConnected": "语音已接通",
   "channel.invitationLink.copied": "已复制",

@@ -224,7 +224,7 @@ export class ChannelSession {
     localScreens: new Set(),
     state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
-    screenStage: id => this.media.screenStage(id, this.watching.has(id)
+    receiveStage: id => this.media.receiveStage(id, this.watching.has(id)
       || this.view.pending.has(`watch:${id}`) && this.intents.get(id)?.state !== "left"),
   };
   private listeners = new Set<() => void>();

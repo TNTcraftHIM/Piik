@@ -3,7 +3,7 @@ import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAcc
 import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
 import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
-import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus, ScreenStage } from "./types";
+import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus, ReceiveStage } from "./types";
 import { ChannelTransport, type OutgoingMedia } from "./transport";
 import { applyCaptureProfile, screenAudioBitrate, screenContentHint, type QualityProfile } from "../media/quality";
 import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
@@ -52,7 +52,7 @@ export class ChannelMedia {
   private local = new Map<string, { stream: MediaStream; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; paused?: boolean }>();
   private streams = new Map<string, MediaStream>();
   private screenInputs = new Map<string, ChannelScreenInput[]>();
-  private screenStages = new Map<string, ScreenStage | null>();
+  private receiveStages = new Map<string, ReceiveStage | null>();
   private relayMedia = new Map<string, { tracks: MediaStreamTrack[]; player: HTMLMediaElement }>();
   private videoPool = new BrowserEncodingPool();
 
@@ -460,13 +460,13 @@ export class ChannelMedia {
     return null;
   }
 
-  screenStage(publicationId: string, requested: boolean): ScreenStage | undefined {
-    const subscribed = this.screenStages.get(publicationId);
+  receiveStage(publicationId: string, requested: boolean): ReceiveStage | undefined {
+    const subscribed = this.receiveStages.get(publicationId);
     if (requested && subscribed === undefined) return { step: "requesting" };
     return subscribed ?? undefined;
   }
 
-  private subscribedScreenStage(publicationId: string): ScreenStage | undefined {
+  private subscribedStage(publicationId: string): ReceiveStage | undefined {
     for (const plan of this.plans) {
       const flow = plan.incoming.find(flow => flow.publicationId === publicationId && flow.selected);
       if (!flow) continue;
@@ -484,18 +484,18 @@ export class ChannelMedia {
   }
 
   private publishScreenChanges(mediaChanged = false): void {
-    const stages = new Map<string, ScreenStage | null>();
+    const stages = new Map<string, ReceiveStage | null>();
     for (const publication of this.publications) {
-      if (publication.kind !== "screen" || !this.subscriptions.includes(publication.id)) continue;
-      const stage = this.subscribedScreenStage(publication.id);
+      if (!this.subscriptions.includes(publication.id)) continue;
+      const stage = this.subscribedStage(publication.id);
       if (!stage) { stages.set(publication.id, null); continue; }
-      const previous = this.screenStages.get(publication.id);
+      const previous = this.receiveStages.get(publication.id);
       // Mounting the video for an arriving track keeps the age of the same step and flow.
       stages.set(publication.id, previous?.step === stage.step && previous.flowId === stage.flowId && previous.peerId === stage.peerId
         ? previous : { ...stage, since: performance.now() });
     }
-    if (!mediaChanged && stages.size === this.screenStages.size && [...stages].every(([id, stage]) => this.screenStages.get(id) === stage)) return;
-    this.screenStages = stages;
+    if (!mediaChanged && stages.size === this.receiveStages.size && [...stages].every(([id, stage]) => this.receiveStages.get(id) === stage)) return;
+    this.receiveStages = stages;
     this.changed(this.streams, this.screenInputs);
   }
 
