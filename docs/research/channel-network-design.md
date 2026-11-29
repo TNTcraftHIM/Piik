@@ -388,6 +388,13 @@ address of that video's containing Native webpage.
 Stopping the share or closing its selected or last webpage window ends the
 activity. Other windows in the group close independently.
 
+For a blob-backed player, the selected element and its resource revision identify
+the playback target. Observed HTTP resources belong to the frame. In a Chrome
+control, two same-frame MSE players exchanged their displayed media while
+producing the same URL observations and video metadata. Keep the selected
+original-page player when source ownership is ambiguous. Use private preview
+for an explicit choice before switching to a source found on that page.
+
 The original webpage address and offered media bytes are independent. A webpage
 without a navigable address can still forward its prepared video. The original-page
 action is available only when that candidate has an address a viewer can open.

@@ -280,6 +280,20 @@ its own transit and a larger buffer at every hop. A second measurement in
 Chrome 156 gave 43 to 55 ms a hop. Neither measures a Native forwarder, which
 forwards packets without decoding.
 
+A warmed Windows loopback run at `32027766` timed Native voice forwarding in
+a debug build with default features disabled. A single monotonic clock measured
+from the incoming RTP event to submission to the outgoing RTP writer. Wire
+transit and receiver playout fall outside this interval. In ten seconds, 500
+nonempty Opus packets matched by RTP timestamp and payload length, with one
+unmatched record. Forwarding took 0.173 ms median, 0.282 ms at p95 and
+0.392 ms at p99. Timing records stayed in memory until shutdown.
+
+Both paths carried the same encoded Opus sequence. After 27 seconds of warmup,
+Chrome 156 decoded all ten tone markers on each path at identical samples on
+a shared 48 kHz AudioWorklet clock. The largest interval error was 0.083 ms.
+Two earlier loopback runs with independent encoders also recovered all ten
+markers per path, with a maximum interval error of 0.32 ms.
+
 What a speaker pays for direct copies was measured the same way: n loopback
 outputs of one noise-like track for ten seconds. Processor time covers every
 process of the browser and the n receiving connections in the same page, so it
@@ -396,9 +410,7 @@ room grants remain separate responsibilities.
    glitch at the cut.
 4. The cost of one re-encoding hop: delay, resolution, frame rate.
 5. Whether a node's proved capacity repeats from day to day.
-6. A hop chain for voice, with a Native forwarder. The Browser hop is
-   measured above.
-7. Idle audio connections on a phone, at 3, 7 and 19. On a desktop Browser,
+6. Idle audio connections on a phone, at 3, 7 and 19. On a desktop Browser,
    twenty idle pairs cost about 2.4 KiB/s per endpoint
    ([network lab](./network-lab.md#idle-physical-connection-cost)).
-8. How long a viewer waits after a parent dies silently.
+7. How long a viewer waits after a parent dies silently.

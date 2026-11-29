@@ -1088,10 +1088,9 @@ async fn reset_website_permissions(
             Json(json!({"detail":"Window unavailable"})),
         ));
     }
-    timeout(IO_TIMEOUT, completed)
+    completed
         .await
-        .map_err(|_| operation_failure(anyhow!("Website permission reset timed out")))?
-        .map_err(|_| operation_failure(anyhow!("Window unavailable")))?
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"Window unavailable"}))))?
         .map_err(|error| operation_failure(anyhow!(error)))?;
     let registry = app.registry.lock().await;
     launcher_state(&registry, app.port)
@@ -3827,6 +3826,42 @@ mod lifecycle_tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpStream,
     };
+
+    #[tokio::test]
+    async fn website_permission_reset_waits_for_window_completion() {
+        let directory = tempfile::tempdir().unwrap();
+        let (requests, mut pending) = tokio::sync::mpsc::unbounded_channel();
+        let config = Config {
+            data_root: directory.path().into(), assets: directory.path().into(),
+            open_browser: false, terminal_notice: None, page_player: None,
+            website_permission_reset: Some(Arc::new(move |_, reply| requests.send(reply).is_ok())),
+            window_navigation: None, cloudflared: PathBuf::new(), ice_servers: vec![],
+            update: Default::default(),
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (ready, entry) = oneshot::channel();
+        let (stop, stopped) = oneshot::channel();
+        let service = tokio::spawn(serve(listener, config, async { let _ = stopped.await; }, Some(ready)));
+        timeout(IO_TIMEOUT, entry).await.unwrap().unwrap();
+        let request = || tokio::spawn(reqwest::Client::new()
+            .post(format!("{origin}/api/client-launcher/website-permissions"))
+            .header("Origin", &origin).header("Content-Type", "application/json")
+            .body(json!({"site":origin}).to_string()).send());
+        let first = request();
+        let reply = timeout(IO_TIMEOUT, pending.recv()).await.unwrap().unwrap();
+        tokio::time::sleep(IO_TIMEOUT + Duration::from_millis(100)).await;
+        reply.send(Ok(())).unwrap();
+        assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::OK);
+        let second = request();
+        drop(timeout(IO_TIMEOUT, pending.recv()).await.unwrap().unwrap());
+        let response = second.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["detail"], "Window unavailable");
+        stop.send(()).unwrap();
+        service.await.unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn app_static_ranges_preserve_control_and_launcher_routes() {

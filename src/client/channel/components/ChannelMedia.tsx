@@ -100,6 +100,8 @@ function WatchPlaybackSettings({ receiving, originalPage, playback, children, au
   </span>;
 }
 
+const videoFullscreenEvents = ["loadedmetadata", "webkitbeginfullscreen", "webkitendfullscreen", "webkitpresentationmodechanged"] as const;
+
 /** The session owns loading and playback; presentation only mounts its existing element. */
 export function ChannelWatchVideo({ player, owned, paused, label, presentation, theaterMode, onToggleTheater, onPlayback, onResume, disabled, website, originalPageAvailable, originalPageUnavailable, onAppWatch, onFocusWindow, receiving, retryPending, automaticPlayback = true, nativeStage = false, actionFeedback }: {
   player: WatchPlayer; owned: boolean; paused: boolean; label: string; presentation: "full" | "thumbnail" | "background";
@@ -246,7 +248,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
         volume: video.volume, muted: localAudio.muted, rate: video.playbackRate });
       setFullscreen(videoFullscreenState(video));
     };
-    const events = ["timeupdate", "durationchange", "volumechange", "ratechange", "loadedmetadata", "loadeddata", "waiting", "webkitbeginfullscreen", "webkitendfullscreen"];
+    const events = ["timeupdate", "durationchange", "volumechange", "ratechange", "loadeddata", "waiting", ...videoFullscreenEvents];
     for (const name of events) video.addEventListener(name, sync);
     document.addEventListener("fullscreenchange", sync); sync();
     return () => { for (const name of events) video.removeEventListener(name, sync); document.removeEventListener("fullscreenchange", sync); };
@@ -281,7 +283,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
         {!owned && receiving?.mode === "direct" && receiving.browserSource && surface.kind !== "external" &&
           <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={disabled || receiving.disabled || receiving.pending}
             busy={receiving.pending} onClick={receiving.onDirect} />}
-        {owned && player.media.retainedByteSource && <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact"
+        {owned && (player.error === "watch_update_failed" || player.media.retainedByteSource) && <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact"
           disabled={disabled || retryPending} busy={retryPending} onClick={onResume} />}
         {owned && player.media.page && !returnToSource && <Btn icon="window" title={player.media.retainedByteSource ? "watch.openedPage" : "watch.focusWindow"}
           cap={player.media.retainedByteSource ? "watch.openedPage" : "watch.focusWindow"} onClick={onFocusWindow} />}
@@ -661,13 +663,12 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       setFullscreenFailed(false);
       if (state.nativeActive) output.current?.useNativeControls();
     };
-    const events = ["loadedmetadata", "webkitbeginfullscreen", "webkitendfullscreen", "webkitpresentationmodechanged"];
     sync();
     document.addEventListener("fullscreenchange", sync);
-    for (const event of events) element.addEventListener(event, sync);
+    for (const event of videoFullscreenEvents) element.addEventListener(event, sync);
     return () => {
       document.removeEventListener("fullscreenchange", sync);
-      for (const event of events) element.removeEventListener(event, sync);
+      for (const event of videoFullscreenEvents) element.removeEventListener(event, sync);
     };
   }, [activeVideo]);
   useLayoutEffect(() => {

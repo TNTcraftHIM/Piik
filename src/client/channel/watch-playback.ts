@@ -30,8 +30,9 @@ export class WatchPlayer {
       (this.localState?.readyState ?? 0) >= HAVE_FUTURE_DATA && this.media.playbackAvailable?.() !== false;
   }
   private failure: string | typeof unsupportedRate | typeof retiredSource | null = null;
+  private updateFailed = false;
   get error(): string | null { return this.failure === unsupportedRate ? "watch_media_unsupported"
-    : this.failure === retiredSource ? "watch_source_unavailable" : this.failure; }
+    : this.failure === retiredSource ? "watch_source_unavailable" : this.failure ?? (this.updateFailed ? "watch_update_failed" : null); }
   set error(value: string | null) { this.failure = value; }
   private localState: WatchMediaState | null = null;
   get mediaState(): Readonly<WatchMediaState> | null { return this.localState; }
@@ -114,7 +115,7 @@ export class WatchPlayer {
         this.ownerWaiting = true;
       } else if (event === "playing" || event === "pause" || event === "ended") this.ownerWaiting = false;
       if (["waiting", "play", "playing", "pause", "seeked", "ratechange", "ended"].includes(event))
-        void this.publish(event === "playing").catch(() => this.failMedia(new Error("watch_update_failed")));
+        void this.publish(event === "playing").catch(() => {});
     });
     // A slow read must finish before periodic work can queue another alignment.
     this.timer = setInterval(() => { if (!this.alignment) void this.align(); }, 1000);
@@ -129,7 +130,7 @@ export class WatchPlayer {
     if (this.signal.aborted) return;
     await this.media.read().then(() => this.failMedia(), error => this.failMedia(error));
   }
-  private failMedia(error?: unknown): void {
+  failMedia(error?: unknown): void {
     if (this.signal.aborted || this.failure === retiredSource) return;
     const failure = mediaFailure(error);
     if (this.failure === failure) return;
@@ -210,7 +211,11 @@ export class WatchPlayer {
   async sample(): Promise<WatchPlayback> {
     if (this.offset === null) throw new Error("watch_clock_unavailable");
     const start = performance.now(), observed = this.failure === retiredSource && this.localState
-      ? this.localState : await this.media.read(), end = performance.now();
+      ? this.localState : await this.media.read().catch(error => {
+        this.failMedia(error);
+        throw error;
+      });
+    const end = performance.now();
     const state = this.failure === retiredSource && this.localState ? this.localState : observed;
     if (this.signal.aborted) throw new Error("watch_retired");
     this.observe(state);
@@ -243,12 +248,20 @@ export class WatchPlayer {
   activate(publish: (playback: WatchPlayback) => Promise<void>): void { this.publishPlayback = publish; }
   publish(force = false): Promise<void> {
     return this.serialize(async () => {
-      if (!this.publishPlayback) return;
-      const playback = await this.sample(), previous = this.lastPublished;
+      const send = this.publishPlayback;
+      if (!send) return;
+      const playback = await this.sample();
+      if (this.signal.aborted) return;
+      const previous = this.lastPublished;
       if (!force && previous && previous.position === playback.position && previous.paused === playback.paused && previous.rate === playback.rate) return;
-      await this.publishPlayback?.(playback);
+      try {
+        await send(playback);
+      } catch (error) {
+        if (!this.signal.aborted && !this.updateFailed) { this.updateFailed = true; this.changed(); }
+        throw error;
+      }
       this.lastPublished = playback;
-      if (!this.signal.aborted && this.error === "watch_update_failed") { this.error = null; this.changed(); }
+      if (!this.signal.aborted && this.updateFailed) { this.updateFailed = false; this.changed(); }
     });
   }
   private align(force = false, explicit = false): Promise<boolean> {
@@ -287,7 +300,7 @@ export class WatchPlayer {
       : ready && Math.abs(state.position - watchPosition({ ...previous, anchorTime: this.observedAt }, now)) > driftTolerance);
     this.observe(state, now);
     if (this.owner) {
-      if (movedLocally) void this.publish(true).catch(error => this.failMedia(error));
+      if (movedLocally) void this.publish(true).catch(() => {});
       return true;
     }
 

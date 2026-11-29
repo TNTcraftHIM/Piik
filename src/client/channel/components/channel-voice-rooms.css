@@ -24,10 +24,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   padding-block: 4px;
 }
 .c3-voice-room-info { min-width: 0; }
+.c3-voice-room-row:not([data-direct]) .c3-voice-room-actions { grid-column: 2; grid-row: 1; }
 .c3-voice-room-name { display: block; min-width: 0; max-width: 100%; }
 .c3-voice-room-name > .lr-btn {
   --control-hover: transparent;
@@ -53,9 +54,10 @@
 }
 .c3-voice-room-name > button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .c3-voice-room-row .c3-voice-room-name > button[aria-current] { font-weight: var(--type-weight-strong); }
-/* The status keeps the row's measure, as the room's name does: two lines at most, however long the peer's name. */
-.c3-voice-room-row small {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+.c3-voice-room-status { grid-column: 1 / -1; min-width: 0; }
+.c3-voice-room-status small {
+  display: block;
+  overflow-wrap: break-word;
   color: var(--live-ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line);
 }
 .c3-voice-room-row small[data-status="joining"] { color: var(--busy); }
@@ -103,7 +105,6 @@
   gap: 4px;
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] {
-  width: var(--control-compact-size);
   gap: 4px;
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] :is(.c3-voice-room-info, .c3-voice-room-actions) {
@@ -115,6 +116,8 @@
   text-align: center;
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] .c3-voice-room-name > button { text-align: center; }
+.c3-voice-room-row[data-direct] .c3-voice-room-status { padding-inline: 4px; }
+.c3-voice-room-layout[data-density="rail"] .c3-voice-room-status { inline-size: var(--room-rail, 100%); justify-self: center; padding-inline: 0; text-align: center; }
 /* In the rail the voice tools stand in the column where they stand in the bar: after what they adjust. */
 .c3-voice-room-layout[data-density="rail"] .c3-voice-shared-tools { flex-direction: column; }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-disclosure > span .lr-btn { width: var(--control-compact-size); padding: 0; }

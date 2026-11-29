@@ -294,6 +294,46 @@ test.each([false, true])("a paused creator retries a rejected update (forced ret
   } finally { player.close(); }
 });
 
+test("a rejected creator update and its retry preserve an intervening media failure", async () => {
+  const video = new Video(); video.readyState = 2;
+  vi.stubGlobal("document", { createElement: () => video });
+  const player = new WatchPlayer("room", true, new HTMLVideoMedia("https://media.test/video.mp4", "file"), vi.fn());
+  let rejectUpdate!: (error: Error) => void;
+  const update = new Promise<void>((_resolve, reject) => { rejectUpdate = reject; });
+  const send = vi.fn(async () => {}).mockReturnValueOnce(update);
+  try {
+    player.calibrate(5000, 0, 0);
+    player.activate(send);
+    video.dispatchEvent(new Event("pause"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    video.dispatchEvent(new Event("error"));
+    await vi.waitFor(() => expect(player.error).toBe("watch_media_failed"));
+    rejectUpdate(new Error("offline"));
+    await player.serialize(async () => {});
+    expect(player.error).toBe("watch_media_failed");
+    await player.publish(true);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(player.error).toBe("watch_media_failed");
+  } finally { player.close(); }
+});
+
+test("automatic clock publication keeps sampling failures on the media path", async () => {
+  const video = new Video(); video.readyState = 2;
+  vi.stubGlobal("document", { createElement: () => video });
+  const media = new HTMLVideoMedia("https://media.test/video.mp4", "file");
+  const player = new WatchPlayer("room", true, media, vi.fn());
+  const send = vi.fn(async () => {});
+  try {
+    player.calibrate(5000, 0, 0);
+    player.activate(send);
+    vi.spyOn(media, "read").mockRejectedValueOnce(new Error("watch_media_access_denied"));
+    video.dispatchEvent(new Event("pause"));
+    await player.serialize(async () => {});
+    expect(send).not.toHaveBeenCalled();
+    expect(player.error).toBe("watch_media_access_denied");
+  } finally { player.close(); }
+});
+
 test("creator acknowledgements never seek; retiring suppresses queued sends", async () => {
   vi.useFakeTimers();
   const video = new Video(); video.readyState = 2; video.currentTime = 25;
