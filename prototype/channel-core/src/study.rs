@@ -25,6 +25,10 @@ thread_local! {
     /// id) the last channel reconcile asked for as second trials.
     pub static SECOND_TRIALS_ASKED: RefCell<BTreeSet<(Uuid, Uuid)>> =
         const { RefCell::new(BTreeSet::new()) };
+    /// D1: try one extra picture output on unmet demand.
+    pub static D1: Cell<bool> = const { Cell::new(false) };
+    /// Measurement only: D1 generations started, proved and failed on this thread.
+    pub static D1_TRIALS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
 }
 
 pub(crate) fn race_direct_after() -> Option<u64> {

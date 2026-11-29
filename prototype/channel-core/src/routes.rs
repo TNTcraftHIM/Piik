@@ -25,6 +25,15 @@ impl Default for RelayLimits {
     }
 }
 impl RelayLimits {
+    #[cfg(feature = "study")]
+    pub(crate) fn automatic(&self, sender: Uuid, source: Uuid) -> bool {
+        if sender == source {
+            self.source_direct_limit.is_none()
+        } else {
+            !self.overrides.contains_key(&sender)
+        }
+    }
+
     pub fn get(&self, endpoint: Uuid, source: Uuid) -> usize {
         if endpoint == source {
             return self.source_direct_limit.unwrap_or(self.default);
@@ -783,6 +792,35 @@ impl Plan {
                         && !shared.is_some_and(|peers| peers.contains(child))
                 })
                 .count()
+    }
+
+    #[cfg(feature = "study")]
+    pub(crate) fn at_limit(
+        &self, sender: Uuid, helpers: &BTreeMap<Uuid, Uuid>, limits: &RelayLimits,
+    ) -> bool {
+        self.output_count(sender, None, helpers, limits) == limits.get(sender, self.source)
+    }
+
+    #[cfg(feature = "study")]
+    pub(crate) fn children(&self, sender: Uuid) -> impl Iterator<Item = Uuid> + '_ {
+        self.parents.iter().filter_map(move |(&child, &parent)| (parent == sender).then_some(child))
+    }
+
+    #[cfg(feature = "study")]
+    pub(crate) fn extra_child(
+        &self, sender: Uuid, screen: &ScreenDemand<'_>, helpers: &BTreeMap<Uuid, Uuid>,
+        raised: &RelayLimits,
+    ) -> Option<(Uuid, BTreeMap<Uuid, Uuid>)> {
+        let peers = screen.neighbors.get(&sender)?;
+        for &viewer in screen.order.iter().filter(|v| peers.contains(v)) {
+            let mut next = self.clone();
+            if next.append_path(viewer, screen, helpers, raised)
+                && next.parents.get(&viewer) == Some(&sender)
+            {
+                return Some((viewer, next.parents));
+            }
+        }
+        None
     }
     /// Move this receiver and its downstream branches behind a relay. Only
     /// the helper map gives a presentation edge its local fanout exemption.

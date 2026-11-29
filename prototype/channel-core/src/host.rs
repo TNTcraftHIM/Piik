@@ -516,6 +516,14 @@ impl RoomProjection {
             .filter(|f| f.selected)
             .map(|f| (f.publication_id, f.receiver))
             .collect();
+        #[cfg(feature = "study")]
+        let selected = {
+            let mut selected = selected;
+            for flow in self.flows.iter().filter(|f| f.demand_trial) {
+                selected.remove(&(flow.publication_id, flow.receiver));
+            }
+            selected
+        };
         let mut pairs = BTreeMap::new();
         let mut request = |source: Uuid, receiver: Uuid, waiting: bool| {
             if source != receiver {

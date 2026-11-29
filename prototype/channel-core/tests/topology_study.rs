@@ -196,18 +196,23 @@ fn runs_are_deterministic() {
     println!("twelve scripted sessions replayed identically");
 }
 
-#[test]
-#[ignore = "study: unmet demand when only the source is reachable"]
-fn source_only() {
-    use piik_channel_core::wire::FlowState;
-
-    let viewers = 19;
+fn source_only_script(viewers: usize) -> Script {
     let mut script = Script::draw(0, viewers, &BASE);
     for (a, row) in script.connectable.iter_mut().enumerate() {
         for (b, connected) in row.iter_mut().enumerate() {
             *connected = a != b && (a == script.source || b == script.source);
         }
     }
+    script
+}
+
+#[test]
+#[ignore = "study: unmet demand when only the source is reachable"]
+fn source_only() {
+    use piik_channel_core::wire::FlowState;
+
+    let viewers = 19;
+    let script = source_only_script(viewers);
     for limit in [None, Some(4)] {
         let mut driver = driver::Driver::new(&script, limit, None, false);
         for viewer in (0..script.people).filter(|&p| p != script.source) {
@@ -242,6 +247,246 @@ fn source_only() {
             driver.limit
         );
     }
+}
+
+#[cfg(feature = "study")]
+fn d1_driver(
+    script: &Script, capacity: usize, source_capacity: usize, d1: bool, harmful: bool,
+    timing: Option<driver::Timing>,
+) -> driver::Driver {
+    piik_channel_core::study::D1.set(d1);
+    piik_channel_core::study::D1_TRIALS.set((0, 0, 0));
+    let mut driver = driver::Driver::new(script, None, timing, false);
+    driver.capacity = vec![capacity; script.people];
+    driver.capacity[script.source] = source_capacity;
+    driver.harmful = harmful;
+    driver
+}
+
+#[cfg(feature = "study")]
+#[test]
+#[ignore = "study: D1 source-only demand, both overload models"]
+fn d1_source_only() {
+    let viewers = 19;
+    let script = source_only_script(viewers);
+    let timing = driver::Timing { success_ms: 500, failure_ms: 5_000, proof_ms: 500 };
+    header("D1 source only, 19 simultaneous subscribers, 60 s observation", &[
+        "source capacity", "policy", "served at end", "started", "proved", "failed",
+        "picture losses", "last first picture (ms)", "all 19 active (ms)", "same end viewers as off",
+    ]);
+    for cap in [2, 4, 8, 19] {
+        let mut baseline = None;
+        for (arm, on, harmful) in [("off", false, false), ("quiet", true, false), ("harmful", true, true)] {
+            let mut driver = d1_driver(&script, 2, cap, on, harmful, Some(timing));
+            let start = driver.now;
+            for viewer in (0..script.people).filter(|&p| p != script.source) {
+                driver.arrive(viewer);
+            }
+            let mut ever = std::collections::BTreeSet::new();
+            let mut last_first = 0;
+            let mut all = None;
+            driver.run_until(start + 60_000, |d| {
+                let active = d.active_viewers();
+                if !active.is_subset(&ever) {
+                    last_first = d.now - start;
+                    ever.extend(&active);
+                }
+                if active.len() == viewers {
+                    all.get_or_insert(d.now - start);
+                }
+            });
+            let tree = driver.observe();
+            let served = tree.parent.len();
+            let (started, proved, failed) = piik_channel_core::study::D1_TRIALS.get();
+            let same = &tree.parent == baseline.get_or_insert_with(|| tree.parent.clone());
+            let all = all.map_or_else(|| "open".into(), |t| t.to_string());
+            println!("| {cap} | {arm} | {served} | {started} | {proved} | {failed} | {} | {last_first} | {all} | {same} |",
+                driver.lost_pictures);
+            assert_eq!((driver.errors, driver.unsettled, tree.doubled), (0, 0, 0));
+            assert!(served <= cap);
+            assert_eq!(proved, if on { cap - 2 } else { 0 });
+            assert_eq!(served, if on { cap } else { 2 });
+            assert_eq!(failed, usize::from(on && cap < viewers));
+            assert_eq!(started, proved + failed);
+            assert_eq!(driver.lost_pictures, if harmful { failed } else { 0 });
+        }
+    }
+    piik_channel_core::study::D1.set(false);
+}
+
+#[cfg(feature = "study")]
+#[test]
+#[ignore = "study: D1 proof, generation and retry boundaries"]
+fn d1_rollback() {
+    use piik_channel_core::study::D1_TRIALS;
+    use serde_json::json;
+
+    let script = source_only_script(6);
+    let mut d = d1_driver(&script, 2, 2, true, false, None);
+    let viewers: Vec<_> = (0..script.people).filter(|&v| v != d.source).collect();
+    let limit = |d: &mut driver::Driver, n: Option<u8>| {
+        d.send(d.source, json!({"type":"set_screen_direct_limit","publicationId":d.screen,"limit":n}));
+        d.settle();
+    };
+    let pending = |d: &driver::Driver| {
+        let active = d.active_viewers();
+        let grants: Vec<_> = viewers.iter().filter(|&&v| !active.contains(&d.people[v].session))
+            .flat_map(|&v| d.net.state(d.people[v].connection).pairs.iter().flat_map(move |p| {
+                p.incoming.iter().filter(|f| f.selected && f.publication_id == d.screen)
+                    .map(move |f| (v, p.id, f.id))
+            })).collect();
+        assert_eq!(grants.len(), 1, "only one waiter holds the extra slot");
+        grants[0]
+    };
+    limit(&mut d, Some(2));
+    for &viewer in &viewers { d.arrive(viewer); }
+    assert_eq!(d.active_viewers().len(), 2);
+    assert_eq!(D1_TRIALS.get(), (0, 0, 0));
+    limit(&mut d, None);
+    let (viewer, pair, stale) = pending(&d);
+    d.send(viewer, json!({"type":"flow_state","pairId":pair,"flowId":stale,"state":"forwardable"}));
+    assert_eq!(D1_TRIALS.get(), (1, 0, 0));
+    limit(&mut d, Some(2));
+    limit(&mut d, None);
+    let (child, current_pair, current) = pending(&d);
+    assert_eq!(child, viewer);
+    assert_ne!(stale, current);
+    for state in ["decoded", "failed"] {
+        // The channel may reject a retired grant before the room sees it.
+        d.net.command_at(d.people[viewer].connection,
+            json!({"type":"flow_state","pairId":pair,"flowId":stale,"state":state}), d.now);
+        assert_eq!(pending(&d).2, current);
+    }
+    d.send(child, json!({"type":"flow_state","pairId":current_pair,"flowId":current,"state":"failed"}));
+    let incumbent = d.active_viewers();
+    d.advance(d.now + 60_000);
+    assert_eq!(D1_TRIALS.get(), (2, 0, 1));
+    assert_eq!(d.active_viewers(), incumbent);
+    d.capacity[d.source] = 3;
+    let leaving = *viewers.iter().find(|&&v| incumbent.contains(&d.people[v].session)).unwrap();
+    d.subscribe(leaving, false);
+    d.advance(d.now + 60_000);
+    assert_eq!(d.active_viewers().len(), 2, "ordinary repair fills the vacated slot");
+    assert_eq!(D1_TRIALS.get(), (2, 0, 1), "a sender that refused keeps its number for this publication");
+    assert_eq!((d.errors, d.unsettled), (0, 0));
+    piik_channel_core::study::D1.set(false);
+}
+
+#[cfg(feature = "study")]
+#[test]
+#[ignore = "study: D1 honors relay overrides independently of the source limit"]
+fn d1_relay_limits() {
+    use serde_json::json;
+    let mut script = source_only_script(5);
+    let viewers: Vec<_> = (0..script.people).filter(|&v| v != script.source).collect();
+    let relay = viewers[0];
+    for &child in &viewers[1..] {
+        script.connectable[relay][child] = true;
+        script.connectable[child][relay] = true;
+    }
+    let mut d = d1_driver(&script, 4, 19, true, false, None);
+    d.send(d.source, json!({"type":"set_screen_direct_limit","publicationId":d.screen,"limit":1}));
+    let set_relay = |d: &mut driver::Driver, n: Option<u8>| {
+        d.send(relay, json!({"type":"relay_capacity","roomId":d.room,"capacity":n}));
+        d.settle();
+    };
+    set_relay(&mut d, Some(0));
+    for &viewer in &viewers { d.arrive(viewer); }
+    assert_eq!(d.active_viewers().len(), 1);
+    // A separate voice from each leaf to the relay keeps all four pairs
+    // confirmed even while the relay's explicit picture budget is full.
+    for &viewer in &viewers {
+        d.send(viewer, json!({"type":"voice","roomId":d.room,"joined":true,
+            "muted":false,"deafened":viewer != relay}));
+        if viewer != relay {
+            d.send(viewer, json!({"type":"publish","publication":{"id":uuid::Uuid::new_v4(),
+                "roomId":d.room,"kind":"voice"}}));
+        }
+    }
+    d.settle();
+    let voices = |d: &driver::Driver| d.net.state(d.people[relay].connection).pairs.iter()
+        .flat_map(|p| &p.incoming).filter(|f| f.selected && f.publication_id != d.screen)
+        .map(|f| f.id).collect::<std::collections::BTreeSet<_>>();
+    let pinned = voices(&d);
+    assert_eq!(pinned.len(), viewers.len() - 1);
+    set_relay(&mut d, Some(2));
+    d.advance(d.now + 11_000);
+    assert_eq!(d.active_viewers().len(), 3);
+    assert_eq!(piik_channel_core::study::D1_TRIALS.get(), (0, 0, 0));
+    set_relay(&mut d, None);
+    d.advance(d.now + 11_000);
+    assert_eq!(d.active_viewers().len(), 5, "confirmed pairs {:?}", d.observe().confirmed);
+    assert_eq!(piik_channel_core::study::D1_TRIALS.get(), (2, 2, 0));
+    assert_eq!(voices(&d), pinned);
+    assert_eq!((d.errors, d.unsettled), (0, 0));
+    piik_channel_core::study::D1.set(false);
+}
+
+#[cfg(feature = "study")]
+#[test]
+#[ignore = "study: D1 base NAT comparisons"]
+fn d1_base() {
+    header("D1 base NAT, pooled viewer-instants and trials over paired scripts", &[
+        "N", "true capacity", "policy", "seeds", "proved / requested", "mean depth planner / attainable / leaf moves",
+        "mean max depth planner / attainable / leaf moves", "excess hops / before first departure",
+        "started", "proved", "failed", "cancelled / open at last observation", "picture losses", "identical placement traces / seeds",
+    ]);
+    for viewers in [8, 16] {
+        for cap in [2, 3, 4] {
+            let options = Options {
+                // The solver gets the physical capacity. The room starts at its own default.
+                limit: cap as u8, budget: budget(viewers), all_pairs: false, execute_stage1: false,
+                verbose: false, timing: None, race_ms: None, depth_first: false,
+                second_trial: SecondTrial::Off, cold: false,
+            };
+            let mut baseline = Vec::new();
+            for (arm, on, harmful) in [("off", false, false), ("quiet", true, false), ("harmful", true, true)] {
+                let mut row = Row { sessions: Vec::new() };
+                let (mut started, mut proved, mut failed, mut losses, mut same) = (0, 0, 0, 0, 0);
+                let mut open = 0;
+                for index in 0..seeds(viewers) {
+                    let script = Script::draw(seed_of(&BASE, viewers, index), viewers, &BASE);
+                    let mut driver = d1_driver(&script, cap, cap, on, harmful, None);
+                    let session = study::run_session(&script, options, &mut driver);
+                    if !on {
+                        baseline.push(session.trace.clone());
+                    }
+                    same += usize::from(session.trace == baseline[index]);
+                    let (s, p, f) = piik_channel_core::study::D1_TRIALS.get();
+                    started += s;
+                    proved += p;
+                    failed += f;
+                    losses += driver.lost_pictures;
+                    let pending = driver.observe().edges.iter()
+                        .filter(|(_, _, selected, proof)| *selected && proof.is_none()).count();
+                    assert!(pending <= 1, "multiple unproved inputs after instant endpoint answers");
+                    open += pending;
+                    assert_eq!((session.errors, session.unsettled, session.doubled, session.infeasible), (0, 0, 0, 0),
+                        "seed {} {arm} cap {cap}, trials {s}/{p}/{f}, last answers {:?}", script.seed,
+                        &session.log[session.log.len().saturating_sub(8)..]);
+                    if cap == 2 {
+                        assert_eq!(p, 0, "no capacity above default");
+                        if !harmful {
+                            assert_eq!(session.trace, baseline[index], "quiet default-capacity seed {}", script.seed);
+                        }
+                    }
+                    row.sessions.push(session);
+                }
+                let n = row.sessions.len();
+                let placed = row.sum(|s| s.placed);
+                let requested = row.sum(|s| s.viewer_instants);
+                let instants = row.sum(|s| s.instants);
+                let cancelled = started - proved - failed - open;
+                println!("| {viewers} | {cap} | {arm} | {n} | {placed}/{requested} | {:.2} / {:.2} / {:.2} | {:.2} / {:.2} / {:.2} | {:.2} / {:.2} | {started} | {proved} | {failed} | {cancelled}/{open} | {losses} | {same}/{n} |",
+                    ratio(row.sum(|s| s.total), placed), ratio(row.sum(|s| s.opt_total), row.sum(|s| s.opt_cover)),
+                    ratio(row.sum(|s| s.s1_total), placed), ratio(row.sum(|s| s.max_sum), instants),
+                    ratio(row.sum(|s| s.opt_max_sum), instants), ratio(row.sum(|s| s.s1_max_sum), instants),
+                    ratio(row.sum(|s| s.depth_gap), row.sum(|s| s.equal_cover_placed)),
+                    ratio(row.sum(|s| s.early_gap), row.sum(|s| s.early_placed)));
+            }
+        }
+    }
+    piik_channel_core::study::D1.set(false);
 }
 
 /// The values one table row reports for one seed.

@@ -24,12 +24,25 @@ pub(crate) struct Publication {
     transit_helpers: BTreeSet<Uuid>,
     // A route retry does not erase the watching page's last delivery result.
     failed_receivers: BTreeSet<Uuid>,
+    #[cfg(feature = "study")]
+    proved_limits: BTreeMap<Uuid, usize>,
+    #[cfg(feature = "study")]
+    refused: BTreeSet<Uuid>,
 }
 
 #[derive(Clone)]
 struct RouteOperation {
     deadline: u64,
     kind: OperationKind,
+}
+
+#[cfg(feature = "study")]
+impl RouteOperation {
+    fn demand_trial(&self) -> Option<(&Flow, usize)> {
+        let OperationKind::Switch { root, legs, .. } = &self.kind else { return None };
+        let leg = &legs[root];
+        Some((&leg.flow, leg.trial_limit?))
+    }
 }
 
 #[derive(Clone)]
@@ -51,6 +64,8 @@ enum OperationKind {
 #[derive(Clone)]
 struct Shadow {
     flow: Flow,
+    #[cfg(feature = "study")]
+    trial_limit: Option<usize>,
     replaces: Option<Uuid>,
     viewing: bool,
     proof: Option<Readiness>,
@@ -99,16 +114,30 @@ impl Publication {
             direct_attempted: BTreeSet::new(),
             transit_helpers: BTreeSet::new(),
             failed_receivers: BTreeSet::new(),
+            #[cfg(feature = "study")]
+            proved_limits: BTreeMap::new(),
+            #[cfg(feature = "study")]
+            refused: BTreeSet::new(),
         }
     }
 
     pub fn retain_sessions(&mut self, authorized: &BTreeSet<Uuid>) {
+        #[cfg(feature = "study")]
+        {
+            self.proved_limits.retain(|id, _| authorized.contains(id));
+            self.refused.retain(|id| authorized.contains(id));
+        }
         self.transit_helpers.retain(|id| authorized.contains(id));
         self.direct_attempted
             .retain(|child| authorized.contains(child));
     }
 
     pub fn reset_routes(&mut self) {
+        #[cfg(feature = "study")]
+        {
+            self.proved_limits.clear();
+            self.refused.clear();
+        }
         self.plan = Plan::new(self.info.session_id);
         self.operation = None;
         self.leases.clear();
@@ -184,6 +213,8 @@ impl Publication {
         if self.info.kind != Kind::Screen || self.operation.is_none() {
             return;
         }
+        #[cfg(feature = "study")]
+        let limits = &self.demand_limits(limits, self.demand_trial().map(|(f, _)| f.sender));
         let mut outputs = BTreeMap::<Uuid, (BTreeSet<Uuid>, bool)>::new();
         for flow in self.relay_flows(helpers) {
             let (peers, preparing) = outputs.entry(flow.sender).or_default();
@@ -222,6 +253,8 @@ impl Publication {
             .iter()
             .map(|id| helpers.get(id).copied().unwrap_or(*id))
             .collect();
+        #[cfg(feature = "study")]
+        let limits = &self.demand_limits(limits, None);
         self.plan
             .delivery_frontiers(&upstreams, neighbors, relays, helpers, limits, frontiers);
     }
@@ -239,6 +272,10 @@ impl Publication {
     ) {
         self.watch_order.retain(|viewer| requested.contains(viewer));
         self.expire(now);
+        #[cfg(feature = "study")]
+        let room_limits = limits;
+        #[cfg(feature = "study")]
+        let limits = &self.demand_limits(room_limits, None);
         self.plan.retain_refusals(neighbors);
         self.failed_receivers
             .retain(|receiver| requested.contains(receiver));
@@ -283,6 +320,10 @@ impl Publication {
             self.plan.detach(child);
         }
         let mut recovery_placement = None;
+        // Let ordinary placement serve even the trial viewer when a normal
+        // slot opens. Only the extra generation waits outside the proved tree.
+        #[cfg(feature = "study")]
+        let trial = self.operation.take_if(|op| op.demand_trial().is_some());
         if let Some(RouteOperation {
             kind: OperationKind::Switch { root, legs, .. },
             ..
@@ -516,6 +557,10 @@ impl Publication {
                                 || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
                     })
             });
+        #[cfg(feature = "study")]
+        if root.is_none() && crate::study::D1.get() {
+            self.try_demand_child(trial, requested, relays, helpers, room_limits, limits, neighbors, now);
+        }
         let Some(root) = root else { return };
         let mut parents = self.plan.parents.clone();
         parents.insert(root, self.plan.source);
@@ -529,6 +574,117 @@ impl Publication {
                 legs,
             },
         });
+    }
+
+    #[cfg(feature = "study")]
+    fn demand_trial(&self) -> Option<(&Flow, usize)> {
+        self.operation.as_ref()?.demand_trial()
+    }
+
+    /// The ordinary allocator sees the proved budget and, only while it places
+    /// or reserves the trial, one provisional slot at that sender.
+    #[cfg(feature = "study")]
+    fn demand_limits(&self, room: &RelayLimits, trial: Option<Uuid>) -> RelayLimits {
+        let mut limits = room.clone();
+        for sender in self.proved_limits.keys().copied().chain(trial) {
+            if room.automatic(sender, self.plan.source) {
+                let proved = self.proved_limits.get(&sender).copied().unwrap_or(0);
+                let limit = proved.max(room.default) + usize::from(trial == Some(sender));
+                if sender == self.plan.source {
+                    limits.source_direct_limit = Some(limit);
+                } else {
+                    limits.overrides.insert(sender, limit);
+                }
+            }
+        }
+        limits
+    }
+
+    #[cfg(feature = "study")]
+    fn sender_proved(&self, sender: Uuid, viewers: &BTreeSet<Uuid>) -> bool {
+        (sender == self.plan.source
+            || viewers.contains(&sender) && self.plan.readiness(sender) == Some(Readiness::Decoded))
+            && self.plan.children(sender).all(|child| match self.plan.readiness(child) {
+                Some(Readiness::Decoded) => true,
+                Some(Readiness::Forwardable) => !viewers.contains(&child),
+                None => false,
+            })
+    }
+
+    #[cfg(feature = "study")]
+    fn try_demand_child(
+        &mut self,
+        trial: Option<RouteOperation>,
+        requested: &BTreeSet<Uuid>,
+        relays: &BTreeSet<Uuid>,
+        helpers: &BTreeMap<Uuid, Uuid>,
+        room: &RelayLimits,
+        limits: &RelayLimits,
+        neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+        now: u64,
+    ) {
+        let waiting: Vec<_> = self.watch_order.iter().copied()
+            .filter(|viewer| !self.plan.parents.contains_key(viewer)).collect();
+        if waiting.is_empty() {
+            return;
+        }
+        let screen = crate::routes::ScreenDemand { order: &waiting, neighbors, relays };
+        let eligible = |sender| {
+            room.automatic(sender, self.plan.source)
+                && (sender == self.plan.source || relays.contains(&sender))
+                && !self.refused.contains(&sender)
+                && self.plan.at_limit(sender, helpers, limits)
+                && self.sender_proved(sender, requested)
+        };
+        if let Some(op) = trial {
+            let (flow, limit) = op.demand_trial().unwrap();
+            if waiting.contains(&flow.receiver) && eligible(flow.sender)
+                && neighbors.get(&flow.sender).is_some_and(|peers| peers.contains(&flow.receiver))
+                && self.leases.get(&flow.sender).map(|f| f.id) == flow.input_flow_id
+                && self.demand_limits(room, Some(flow.sender)).get(flow.sender, self.plan.source) == limit
+            {
+                self.operation = Some(op);
+                return;
+            }
+        }
+        // Same breadth-first prefix and participant-before-service order as placement.
+        let mut senders = self.plan.subtree(self.plan.source);
+        senders.sort_by_key(|sender| Some(*sender) == limits.fallback);
+        for sender in senders {
+            if !eligible(sender) {
+                continue;
+            }
+            let raised = self.demand_limits(room, Some(sender));
+            let Some((root, parents)) = self.plan.extra_child(sender, &screen, helpers, &raised) else {
+                continue;
+            };
+            let mut legs = self.branch(&parents, requested);
+            let leg = legs.get_mut(&root).unwrap();
+            leg.trial_limit = Some(raised.get(sender, self.plan.source));
+            leg.flow.selected = true;
+            // The selected leaf becomes transit only after this generation decodes.
+            self.operation = Some(RouteOperation {
+                deadline: now.saturating_add(SCREEN_PREPARE_MS),
+                kind: OperationKind::Switch { root, helper: Some(sender), legs },
+            });
+            crate::study::D1_TRIALS.with(|c| c.update(|(s, p, f)| (s + 1, p, f)));
+            return;
+        }
+    }
+
+    #[cfg(feature = "study")]
+    fn fail_demand_trial(&mut self, id: Uuid, child_failed: bool) {
+        let Some((flow, _)) = self.demand_trial().filter(|(flow, _)| flow.id == id) else {
+            return;
+        };
+        let (sender, receiver) = (flow.sender, flow.receiver);
+        self.operation = None;
+        self.refused.insert(sender);
+        if child_failed {
+            self.fail_delivery(receiver);
+            self.plan.reject_parent(receiver, sender);
+        }
+        crate::study::D1_TRIALS.with(|c| c.update(|(s, p, f)| (s, p, f + 1)));
     }
 
     fn branch(
@@ -548,6 +704,8 @@ impl Publication {
                     receiver,
                     Shadow {
                         flow,
+                        #[cfg(feature = "study")]
+                        trial_limit: None,
                         replaces,
                         viewing: self.info.kind == Kind::Screen && requested.contains(&receiver),
                         proof: None,
@@ -700,6 +858,8 @@ impl Publication {
                     .filter(|flow| flow.sender == sender && flow.input_flow_id == input_flow_id)
                     .cloned()
                     .unwrap_or_else(|| Flow {
+                        #[cfg(feature = "study")]
+                        demand_trial: false,
                         id: Uuid::new_v4(),
                         publication_id: self.info.id,
                         input_flow_id,
@@ -762,6 +922,11 @@ impl Publication {
         if self.deadline().is_none_or(|deadline| deadline > now) {
             return false;
         }
+        #[cfg(feature = "study")]
+        if let Some((flow, _)) = self.demand_trial() {
+            self.fail_demand_trial(flow.id, true);
+            return true;
+        }
         match self.operation.take().unwrap().kind {
             OperationKind::Reduce { root, .. } => {
                 self.fail_delivery(root);
@@ -813,6 +978,8 @@ impl Publication {
                 .flatten()
                 .map(|leg| {
                     let mut flow = leg.flow.clone();
+                    #[cfg(feature = "study")]
+                    { flow.demand_trial = leg.trial_limit.is_some(); }
                     flow.proof = leg.proof.map(|proof| match proof {
                         Readiness::Forwardable => FlowState::Forwardable,
                         Readiness::Decoded => FlowState::Decoded,
@@ -824,6 +991,15 @@ impl Publication {
     }
 
     pub fn failed_pair(&mut self, first: Uuid, second: Uuid) {
+        #[cfg(feature = "study")]
+        if let Some((flow, _)) = self.demand_trial() {
+            let child = if flow.sender == first { second } else { first };
+            if (flow.sender == first || flow.sender == second)
+                && (flow.receiver == child || self.plan.parents.get(&child) == Some(&flow.sender))
+            {
+                self.fail_demand_trial(flow.id, flow.receiver == child);
+            }
+        }
         if self.operation.as_ref().is_some_and(|op| match &op.kind {
             OperationKind::Switch { legs, .. } | OperationKind::Reduce { legs, .. } => {
                 legs.values().any(|leg| {
@@ -889,6 +1065,11 @@ impl Publication {
             leg.ready(self.plan.readiness(*receiver), unavailable, now)
         }) {
             return false;
+        }
+        #[cfg(feature = "study")]
+        if let Some((flow, limit)) = self.demand_trial() {
+            self.proved_limits.insert(flow.sender, limit);
+            crate::study::D1_TRIALS.with(|c| c.update(|(s, p, f)| (s, p + 1, f)));
         }
         let OperationKind::Switch { legs, .. } = self.operation.take().unwrap().kind else {
             unreachable!()
@@ -960,6 +1141,16 @@ impl Publication {
         }) = &mut self.operation
         {
             if let Some(leg) = legs.get_mut(&receiver).filter(|leg| leg.flow.id == id) {
+                #[cfg(feature = "study")]
+                if leg.trial_limit.is_some() {
+                    if state == FlowState::Failed {
+                        self.fail_demand_trial(id, true);
+                        return true;
+                    }
+                    if state == FlowState::SwitchReady {
+                        return false;
+                    }
+                }
                 if state == FlowState::Failed {
                     if let Some(helper) = helper {
                         self.plan.reject_path(*root, *helper, (sender, receiver));
@@ -988,6 +1179,12 @@ impl Publication {
                 changed || recovered
             }
             FlowState::Failed => {
+                #[cfg(feature = "study")]
+                if let Some((trial, _)) = self.demand_trial() {
+                    if trial.sender == sender && self.plan.parents.get(&receiver) == Some(&sender) {
+                        self.fail_demand_trial(trial.id, false);
+                    }
+                }
                 self.fail_delivery(receiver);
                 self.plan.failed(sender, receiver);
                 true

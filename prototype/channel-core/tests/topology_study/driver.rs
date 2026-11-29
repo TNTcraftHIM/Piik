@@ -93,6 +93,15 @@ pub struct Driver {
     pub timing: Option<Timing>,
     /// The room's output limit per forwarder (`relayCapacity`).
     pub limit: u8,
+    /// D1's physical model, indexed by sender; an empty vector gives every flow proof.
+    #[cfg(feature = "study")]
+    pub capacity: Vec<usize>,
+    #[cfg(feature = "study")]
+    pub harmful: bool,
+    #[cfg(feature = "study")]
+    withheld: BTreeSet<Uuid>,
+    #[cfg(feature = "study")]
+    pub lost_pictures: usize,
     /// When each endpoint first saw each pair or flow id in its own state.
     pub seen: BTreeMap<(usize, Uuid), u64>,
     /// Distinct pair ids that ever appeared in some endpoint's state.
@@ -200,6 +209,14 @@ impl Driver {
             ever_confirmed: BTreeSet::new(),
             timing,
             limit: room_limit,
+            #[cfg(feature = "study")]
+            capacity: Vec::new(),
+            #[cfg(feature = "study")]
+            harmful: false,
+            #[cfg(feature = "study")]
+            withheld: BTreeSet::new(),
+            #[cfg(feature = "study")]
+            lost_pictures: 0,
             seen: BTreeMap::new(),
             pairs_started: BTreeSet::new(),
             touched: now,
@@ -233,7 +250,7 @@ impl Driver {
         driver
     }
 
-    fn send(&mut self, person: usize, command: Value) {
+    pub(super) fn send(&mut self, person: usize, command: Value) {
         self.touched = self.now;
         let effects = self
             .net
@@ -483,6 +500,17 @@ impl Driver {
                             continue;
                         }
                     }
+                    #[cfg(feature = "study")]
+                    if self.withheld.contains(&flow.id) {
+                        continue;
+                    }
+                    #[cfg(feature = "study")]
+                    if flow.selected && !self.capacity.is_empty()
+                        && !self.proved.contains_key(&(person, flow.id))
+                        && self.overloaded(peer, flow.id)
+                    {
+                        return true;
+                    }
                     let done = self.proved.entry((person, flow.id)).or_insert(0);
                     if usize::from(*done) >= steps.len() {
                         continue;
@@ -502,6 +530,43 @@ impl Driver {
             }
         }
         acted
+    }
+
+    #[cfg(feature = "study")]
+    pub(super) fn active_viewers(&self) -> BTreeSet<Uuid> {
+        self.net.state(self.people[self.source].connection).publications.iter()
+            .find(|p| p.id == self.screen).unwrap().audience.iter()
+            .filter(|a| a.state == piik_channel_core::wire::AudienceState::Active)
+            .map(|a| a.session_id).collect()
+    }
+
+    #[cfg(feature = "study")]
+    fn overloaded(&mut self, sender: usize, new_flow: Uuid) -> bool {
+        let pairs = &self.net.state(self.people[sender].connection).pairs;
+        let mut outputs: Vec<_> = pairs.iter().flat_map(|pair| {
+            pair.outgoing.iter().filter(|f| f.publication_id == self.screen && f.selected)
+                .map(|f| (self.rank[&pair.peer_id], pair.id, f.id))
+        }).collect();
+        if outputs.len() <= self.capacity[sender] {
+            return false;
+        }
+        self.withheld.insert(new_flow);
+        if self.harmful {
+            let before = self.active_viewers();
+            outputs.sort_by_key(|&(child, _, _)| child);
+            let (child, pair, id) = outputs.into_iter()
+                .find(|&(c, _, id)| id != new_flow && before.contains(&self.people[c].session))
+                .expect("overloaded sender has a proved incumbent");
+            let failed = piik_channel_core::study::D1_TRIALS.get().2;
+            self.send(child, json!({"type":"flow_state","pairId":pair,"flowId":id,"state":"failed"}));
+            assert_eq!(piik_channel_core::study::D1_TRIALS.get().2, failed + 1);
+            let after = self.active_viewers();
+            assert!(!after.contains(&self.people[child].session));
+            self.lost_pictures += before.difference(&after).count();
+            assert!(self.net.state(self.people[sender].connection).pairs.iter()
+                .flat_map(|p| &p.outgoing).all(|f| f.id != new_flow), "trial generation survived sibling failure");
+        }
+        true
     }
 
     /// Pairs in `person`'s state that both sides have not yet answered as
@@ -601,6 +666,12 @@ impl Driver {
                     observation.doubled += 1;
                 }
             }
+        }
+        // A selected D1 generation still waiting for proof has no picture.
+        #[cfg(feature = "study")]
+        if !self.capacity.is_empty() {
+            let active = self.active_viewers();
+            observation.parent.retain(|&child, _| active.contains(&self.people[child].session));
         }
         observation
     }

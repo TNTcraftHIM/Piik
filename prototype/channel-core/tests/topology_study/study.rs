@@ -246,6 +246,10 @@ fn instant(driver: &Driver, observation: &Observation, limit: u8) -> Instant {
 pub fn run(script: &Script, options: Options) -> Session {
     let _policy = Policy::set(options.race_ms, options.depth_first, options.second_trial);
     let mut driver = Driver::new(script, Some(options.limit), options.timing, options.cold);
+    run_session(script, options, &mut driver)
+}
+
+pub(super) fn run_session(script: &Script, options: Options, driver: &mut Driver) -> Session {
     let mut waits = Waits::default();
     let timed = options.timing.is_some();
     let mut session = Session::default();
@@ -296,7 +300,7 @@ pub fn run(script: &Script, options: Options) -> Session {
         }
         any_departure |= departed.is_some();
         if timed {
-            waits.step(&mut driver);
+            waits.step(driver);
             // Observe at the server's expiry tick after the quiet period, a
             // moment the authority has input anyway (see `Driver::observe`).
             let tick = super::driver::EXPIRE_EVERY_MS;

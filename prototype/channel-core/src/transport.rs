@@ -42,6 +42,10 @@ pub struct Flow {
     pub sender: Uuid,
     pub receiver: Uuid,
     pub selected: bool,
+    /// A selected D1 leaf still needs ordinary discovery until it proves playback.
+    #[cfg(feature = "study")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub demand_trial: bool,
     // Refreshed from the room plan when projecting leases, never inferred by transport.
     pub proof: Option<FlowState>,
     pub presented: Option<bool>,
@@ -701,6 +705,8 @@ impl TransportBook {
                 sender,
                 receiver,
                 selected: binding.selected,
+                #[cfg(feature = "study")]
+                demand_trial: false,
                 proof: None,
                 presented: None,
                 presentation: binding.presentation,
@@ -1017,6 +1023,8 @@ mod tests {
         let next = edge(1, 3);
         let waiting = edge(1, 4);
         let make_flow = |pair: &DiscoveryEdge, n: u128, selected| Flow {
+            #[cfg(feature = "study")]
+            demand_trial: false,
             id: Uuid::from_u128(n),
             publication_id: Uuid::from_u128(n),
             input_flow_id: None,
