@@ -479,6 +479,7 @@ export const zhHant = {
   "watch.rate": "所有人的播放速度",
   "watch.failed": "無法播放此影片。請檢查直連網址是否可用，或重新加入。",
   "watch.waiting": "正在準備影片",
+  "watch.buffering": "正在緩衝影片",
   "watch.resume": "開始本機播放",
   "watch.play": "為所有人播放",
   "watch.pause": "為所有人暫停",

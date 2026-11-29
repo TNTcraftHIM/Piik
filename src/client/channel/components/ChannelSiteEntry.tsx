@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
+import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
 import { BrandLoader } from "../../components/living/BrandMark";
 import type { ChannelController } from "../types";
@@ -8,6 +9,7 @@ import { diagnosisGuide } from "../../ui/diagnosis";
 import { currentSiteResponds } from "../site-health";
 import { ChannelAction } from "./ChannelAction";
 import "./channel-room-controls.css";
+import "../../components/channel-diagnosis-help.css";
 
 function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
   const { lang, t } = useCopy();
@@ -41,18 +43,20 @@ export function ChannelSiteEntry({ channel, failure }: {
   // A first join retries before it has a session ID, returning briefly to "connecting".
   const [retried, setRetried] = useState(false);
   if (!retried && channel.connection === "reconnecting") setRetried(true);
+  // Neither the socket nor the join has a deadline of its own: a wait that outlasts attention says so and offers the check.
+  const slow = useLongWait(useMemo(() => connecting ? performance.now() : undefined, [connecting]));
   const identityRejected = channel.error === "invalid_credential";
   const unknownFailure = !channel.error || channel.error === "disconnected" || channel.error === "session_expired";
-  const checkSite = unknownFailure && (retried || channel.connection === "closed");
+  const checkSite = unknownFailure && (retried || slow || channel.connection === "closed");
   const showConnectionHelp = checkSite || (!connecting && failure.connectionHelp);
   const showFailure = !connecting || channel.error === "session_expired";
-  const title = connecting ? t("channel.siteEntry.connecting") : t("channel.siteEntry.connectionFailed");
+  const title = t(!connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
   return <main className="c3-locked-room c3-site-entry" aria-labelledby="c3-site-entry-title">
     {connecting ? <BrandLoader /> : <Glyph name="signal" size={46} />}
     <h1 id="c3-site-entry-title">{title}</h1>
     <p className="c3-site-entry-address">{location.host}</p>
     {showFailure && failure.message && <p role="alert">{failure.message}</p>}
-    {connecting ? <span role="status" className="visually-hidden">{title}</span>
+    {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
         : <>
           {channel.error === "page_update_required"
             ? <ChannelAction icon="refresh" label={t("common.refresh")} primary onClick={() => window.location.reload()} />

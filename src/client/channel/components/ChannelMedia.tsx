@@ -29,6 +29,7 @@ import type { ChannelActions, ChannelScreenInput, ScreenStage } from "../types";
 import type { ScreenStagePeer } from "../presentation";
 import { watchSeekPosition } from "../watch-media";
 import { useCopy } from "../../ui/copy";
+import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
 import { RemoteControl } from "../../components/living/RemoteControl";
 import type { InputTransport } from "../../remote-control/input-route";
@@ -142,6 +143,12 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const seekAvailable = seekEnd > seekStart && (!live || live.seekable.length > 0);
   const livePosition = live?.active ? live.syncPosition : null;
   const thumbnail = presentation === "thumbnail";
+  const waitingLabel = receiving?.connecting && !thumbnail ? "watch.forward.connecting"
+    : surface.kind === "video" && player.hasPresentedFrame ? "watch.buffering" : "watch.waiting";
+  const waitSince = useMemo(() => waiting && !showOutputRecovery ? performance.now() : undefined,
+    [player, waiting, showOutputRecovery]);
+  const longWait = useLongWait(waitSince);
+  const waitCaption = <>{t(waitingLabel)}{longWait && <> <small>{t("common.waitingLong")}</small></>}</>;
   const showTimeline = !embedded && !thumbnail && seekAvailable;
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
   const draggingSeek = useRef(false);
@@ -251,17 +258,17 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
       {showOutputRecovery ? <div className="c3-frame-wait c3-watch-result c3-watch-output">
         {thumbnail ? <span role="status">{t("voice.output.failed")}</span> : <PlaybackDeviceSelect />}
       </div> : <span className="c3-frame-wait" role="status"><BrandMark size={thumbnail ? 24 : 32} motion="loop" />
-        {t(receiving?.connecting && !thumbnail ? "watch.forward.connecting" : "watch.waiting")}</span>}
+        {waitCaption}</span>}
     </div>}
     {pageId && <div ref={native.slot} className="c3-watch-native-slot" />}
     {surface.kind === "external" && thumbnail && !player.error && !player.blocked && !resync && <div className="c3-watch-page-thumbnail">
-      {waiting ? <><BrandMark size={24} motion="loop" /><span role="status">{t("watch.waiting")}</span></>
+      {waiting ? <><BrandMark size={24} motion="loop" /><span role="status">{waitCaption}</span></>
         : <><Glyph name="globe" size={24} /><span>{t("watch.originalPage")}</span></>}
     </div>}
     {surface.kind === "external" && !thumbnail && !player.error && !player.blocked && !resync && !native.mounted &&
       <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
         {waiting && <BrandMark size={32} motion="loop" />}
-        <span role={waiting ? "status" : undefined}>{t(waiting ? "watch.waiting" : owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
+        <span role={waiting ? "status" : undefined}>{waiting ? waitCaption : t(owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
         <Btn icon="window" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
       </div></div>}
     {player.error ? <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
@@ -310,7 +317,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
             title={ownerPaused ? "watch.play" : "watch.pause"} disabled={disabled} onClick={() => onPlayback({ paused: !ownerPaused })} />}
           {!thumbnail && <div className="c3-watch-position" data-seeking={seekPreview !== null || undefined}>
             {nativeWaiting && <span className="c3-watch-status" role="status">
-              <BrandMark size={16} motion="loop" />{t("watch.waiting")}
+              <BrandMark size={16} motion="loop" />{waitCaption}
             </span>}
             {ended && <span className="c3-watch-status" role="status">{t("watch.ended")}</span>}
             {live?.active && !seekAvailable && <span className="c3-watch-status">{t("watch.live")}</span>}
@@ -438,9 +445,6 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-// Nielsen Norman Group's response-time limits put the limit of attention at ten seconds.
-export const SCREEN_STAGE_SLOW_MS = 10_000;
-
 export type ScreenStageStatus = ScreenStage & { peer?: ScreenStagePeer };
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
@@ -460,13 +464,7 @@ export function screenStageComic(stage: ScreenStageStatus): ComicKind | undefine
 
 export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   const { t } = useCopy();
-  const since = useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]);
-  const [elapsed, setElapsed] = useState<number>();
-  useEffect(() => {
-    const timer = setTimeout(() => setElapsed(since), Math.max(0, Math.ceil(since + SCREEN_STAGE_SLOW_MS - performance.now())));
-    return () => clearTimeout(timer);
-  }, [since]);
-  const slow = elapsed === since || performance.now() - since >= SCREEN_STAGE_SLOW_MS;
+  const slow = useLongWait(useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]));
   let label: string;
   switch (stage.step) {
     case "requesting": label = t("screen.stage.requesting"); break;

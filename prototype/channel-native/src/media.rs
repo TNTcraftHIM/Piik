@@ -227,9 +227,9 @@ impl std::fmt::Display for UnsupportedH264Format {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let [profile, constraints, level] = self.0;
         let reason = match profile {
-            110 => "High 10 profile requires an unsupported high-bit-depth decoder",
-            122 => "High 4:2:2 profile requires an unsupported chroma format",
-            244 => "High 4:4:4 profile requires an unsupported chroma format",
+            110 => "High 10 profile is unsupported",
+            122 => "High 4:2:2 profile is unsupported",
+            244 => "High 4:4:4 profile is unsupported",
             _ if level > 52 => "level exceeds the supported 5.2 input limit",
             _ => "format is outside the supported 8-bit 4:2:0 profiles and levels",
         };

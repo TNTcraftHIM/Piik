@@ -479,6 +479,7 @@ export const ja = {
   "watch.rate": "全員の再生速度",
   "watch.failed": "動画を再生できませんでした。直接 URL を確認するか、退出して再参加してください。",
   "watch.waiting": "動画を準備中",
+  "watch.buffering": "動画をバッファリング中",
   "watch.resume": "このデバイスで再生を開始",
   "watch.play": "全員の再生を開始",
   "watch.pause": "全員の再生を一時停止",
