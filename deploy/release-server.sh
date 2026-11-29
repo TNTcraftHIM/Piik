@@ -61,9 +61,11 @@ artifact="${upload_root}/${artifact_name}"
 manifest="${upload_root}/${manifest_name}"
 release="${release_root}/${release_id}"
 
+# Recovery calls these from a trap, where a bare return gives the status of the
+# command that failed before the trap. Every early exit states its own.
 cleanup_stage() {
   if [ -z "$stage" ] || [ ! -e "$stage" ]; then
-    return
+    return 0
   fi
   local resolved parent base
   resolved="$(realpath -m -- "$stage")"
@@ -71,17 +73,17 @@ cleanup_stage() {
   base="$(basename -- "$resolved")"
   if [ "$parent" != "$release_root" ] || [[ "$base" != ".${release_id}."* ]]; then
     printf 'refusing to remove unexpected stage: %s\n' "$resolved" >&2
-    return
+    return 0
   fi
   rm -rf --one-file-system -- "$resolved"
 }
 
 cleanup_release() {
   if [ "$release_owned" -ne 1 ] || { [ ! -e "$release" ] && [ ! -L "$release" ]; }; then
-    return
+    return 0
   fi
   if [ -n "$stage" ] && [ -e "$stage" ]; then
-    return
+    return 0
   fi
   local resolved parent base active
   resolved="$(realpath -m -- "$release")"

@@ -95,7 +95,7 @@ readlink() {
   local path="${!#}"
   if [ "$path" = "$current" ] && [ -f "$current" ]; then
     cat "$current"
-    return
+    return "$?"
   fi
   command readlink "$@"
 }
@@ -103,7 +103,7 @@ readlink() {
 ln() {
   if [ "${1:-}" = '-s' ]; then
     printf '%s\n' "$2" > "$3"
-    return
+    return "$?"
   fi
   command ln "$@"
 }
@@ -111,7 +111,7 @@ ln() {
 mv() {
   if [ "${1:-}" = '-Tf' ]; then
     command mv -f -- "$2" "$3"
-    return
+    return "$?"
   fi
   command mv "$@"
 }
