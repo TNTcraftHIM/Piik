@@ -27,6 +27,35 @@ suites last ran.
   copy's discard keeping their own lifetimes.
 - **The hub's cleanup after a failure.** Dropped.
 
+## A reproduced defect, privacy class: the manifest a viewer receives
+
+`serialize_selected` in `prototype/channel-mpd/resolver-entry.js` gives
+viewers the source's own document: it rewrites the address elements of the
+selected representations to opaque ids, removes the representations not
+selected, and removes six elements at the root (`BaseURL`, `Location`,
+`UTCTiming`, `ContentSteering`, `PatchLocation`, `Metrics`). Everything
+else the source wrote stays. I added to `clear-multiperiod.mpd`, in a
+throwaway test, a comment, a `ProgramInformation` with a
+`moreInformationURL` and a `Source`, and an `EventStream` whose `Event`
+carried a URL, each with its own marker: all four markers were in the
+serialized manifest. The existing test asserts only that the base URL's
+host is gone.
+
+So what a source's packager writes outside the addresses reaches every
+viewer: its title and site in `ProgramInformation`, comments, the events
+that ad insertion writes (often a tracking URL with a session token), a
+license server's address under `ContentProtection`, and any element this
+list does not name or a later DASH edition adds. The room's design keeps
+the original addresses with Native; a list of what to remove cannot hold
+that against a document it does not control.
+
+Accepted when the manifest given to viewers contains only what a list
+names as needed to play the selected tracks, elements, attributes and no
+comments, and a test like the one above finds none of its markers. The
+fixtures and the real sites that must still play are yours to judge; I
+did not attempt the list, since an essential property dropped by mistake
+changes playback and I cannot run a live source here.
+
 ## The 2.x fixture on this line
 
 Being prepared as one branch, as you set it out: the fixture, what only
@@ -94,7 +123,7 @@ remaining mismatches need a row no Core produces, available with no
 delivery, which two test fixtures do supply. I am not proposing one
 function over all purposes: it would restate differences that are meant.
 
-## Three areas the audit had not read, each as a measurement
+## Four areas the audit had not read, each as a measurement
 
 Read side by side by a second reader with nothing run; file and line for
 each claim is with me if you want it.
@@ -135,6 +164,21 @@ and 56 Server library tests behind `capture` run in no workflow, only
 where one of us runs them by hand. Accepted when the Windows job that
 already compiles them runs the ones that are not marked ignored, or when
 the ones that cannot run on a hosted runner are named as such.
+
+**Stored state across the layers.** Four SQLite version gates and the
+page's saved values were read with their readers. One thing a healthy
+device meets: `prototype/channel-browser/web/index.html` has its own
+first-paint theme script, without the launch handling that the root
+`index.html` has and that `tests/theme.test.ts` runs, so a launch that
+names a theme against a saved one paints the saved theme first and
+changes after the script loads. The rest need damaged or future data,
+noted for whoever edits there: a receipt store of a future schema answers
+"unavailable", on which the page deletes its own reference to a file that
+still exists; one malformed entry in the read markers resets every room's;
+a site restore returns success when the restored identity could not be
+saved, where a room restore reports `backup_identity_not_saved`; and a
+damaged saved name is sent with "join as a new identity" too, so it
+blocks that way out.
 
 ## NAT
 
