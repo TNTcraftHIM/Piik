@@ -616,13 +616,13 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   };
   return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={channel.state?.channel.rooms.find(room => room.id === roomId && room.authorized)?.name} error={failure} onClose={close} closeDisabled={committing}>
     {preview?.presentation?.kind === "embed" ? <WatchEmbedPreview media={preview} busy={busy}
-      confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview, false), onClose); }} onCancel={close}
+      confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }} onCancel={close}
       onOriginalPage={appPageAvailable ? () => { void run(async () => {
-        await channel.discardWatchPreview(roomId, preview, false);
+        await channel.discardWatchPreview(roomId, preview);
         await channel.cancelScreenSelection(roomId); await channel.prepareWatchPage(roomId, url.trim(), undefined, false);
       }); } : undefined} /> : preview ? <PrivateWatchPreview media={preview} busy={busy} confirmLabel={confirmLabel}
-      onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview, false), onClose); }}
-      onDiscard={() => { void run(() => channel.discardWatchPreview(roomId, preview, false)); }} />
+      onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }}
+      onDiscard={() => { void run(() => channel.discardWatchPreview(roomId, preview)); }} />
       : page ? <div className="c3-settings-panels c3-external-input">
       <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{page.url}</span></p>
       {pageSources ? <>

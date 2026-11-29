@@ -719,7 +719,6 @@ export class ChannelSession {
         if (local.audio) setMediaPaused(local.audio.sourceStream, paused);
       }
     }
-    const previousState = this.view.state;
     const canFollow = (roomId: string) => state.channel.rooms.some(room => room.id === roomId && room.authorized && room.available);
     // A room names a predecessor only in the snapshot of a viewer that watched it, until that viewer joins or
     // declines the successor, so a named successor is followed unless this page holds, opens or declined it.
@@ -739,7 +738,7 @@ export class ChannelSession {
       // The receiving method is this page's choice: carry it from the source it watched, through any successor still pending.
       const prior = [...this.waitingWatchPages].find(([id, waiting]) => id === predecessor.id || waiting.predecessor.id === predecessor.id)?.[1];
       const explicitMode = prior ? prior.explicitMode : this.watchRouting.has(predecessor.id) ? undefined : this.watchPlayer(predecessor.id)?.mode ?? undefined;
-      const priorMode = prior?.priorMode ?? previousState?.watchSubscriptions.find(sub => sub.id === predecessor.id)?.mode ?? "direct";
+      const priorMode = prior?.priorMode ?? previous?.watchSubscriptions.find(sub => sub.id === predecessor.id)?.mode ?? "direct";
       this.waitingWatchPages.set(next.id, { roomId: next.roomId, priorMode, explicitMode, predecessor, browser: canWatchInBrowser(next.source) });
     }
     if (restoring) {
@@ -805,7 +804,7 @@ export class ChannelSession {
       const next = state.watchActivities.find(activity => activity.id === id);
       const joined = state.watchSubscriptions.some(sub => sub.id === id);
       const player = this.watchPlayer(id);
-      if (!next || !canFollow(waiting.roomId) || (!joined && previousState?.watchSubscriptions.some(sub => sub.id === id))
+      if (!next || !canFollow(waiting.roomId) || (!joined && previous?.watchSubscriptions.some(sub => sub.id === id))
         || waiting.browser && joined && player) {
         this.waitingWatchPages.delete(id);
         this.patch({});
@@ -825,8 +824,8 @@ export class ChannelSession {
         });
       }
       if (waiting.browser || !joined || !next.byteSource || player || this.pendingWatchPlayer(id)) continue;
-      const before = previousState?.watchActivities.find(activity => activity.id === id);
-      if (before?.byteSource && previousState?.watchSubscriptions.some(sub => sub.id === id)) continue;
+      const before = previous?.watchActivities.find(activity => activity.id === id);
+      if (before?.byteSource && previous?.watchSubscriptions.some(sub => sub.id === id)) continue;
       if (waiting.priorMode === "peer" || !(this.view.pagePlayer && originalWatchURL(next.source)) || next.playback.timeline === "program") {
         if (waiting.explicitMode === "peer") void this.joinWatch(id, "peer").catch(() => {});
         else {
@@ -2912,20 +2911,20 @@ export class ChannelSession {
     if (prepared.media.retainedByteSource) await selection.page?.stopMedia(selection.pendingCandidateId);
   }
 
-  discardWatchPreview = (roomId: string, preview: WatchMedia, reportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  discardWatchPreview = (roomId: string, preview: WatchMedia): Promise<void> => this.action(`screen:${roomId}`, async () => {
     const selection = this.stages.get(roomId)?.sourceSelection;
     if (!selection || selection.prepared?.media !== preview) throw new Error("watch_source_unavailable");
     await this.releasePreparedWatch(selection);
-  }, reportError);
+  }, false);
 
-  confirmWatchPreview = (roomId: string, preview: WatchMedia, reportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  confirmWatchPreview = (roomId: string, preview: WatchMedia): Promise<void> => this.action(`screen:${roomId}`, async () => {
     const selection = this.stages.get(roomId)?.sourceSelection, prepared = selection?.prepared;
     if (!selection || !prepared || prepared.media !== preview) throw new Error("watch_source_unavailable");
     await preview.ready(selection.controller.signal);
     await preview.patch({ paused: true });
     selection.controller.signal.throwIfAborted();
     await this.publishPreparedWatch(roomId, selection, prepared.source, preview);
-  }, reportError);
+  }, false);
 
   private async publishPreparedWatch(roomId: string, selection: SourceSelection, source: WatchSource, media: WatchMedia): Promise<void> {
     const candidateId = selection.pendingCandidateId, page = selection.page!, byteSource = media.retainedByteSource;

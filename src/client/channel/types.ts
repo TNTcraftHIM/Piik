@@ -145,8 +145,8 @@ export interface ChannelActions {
   startWatch(roomId: string, url: string, reportError?: boolean): Promise<void>;
   /** Starts from one address; "choosing" means its page or embedded player now asks its sharer which video. */
   watchTogether(roomId: string, url: string, reportError?: boolean): Promise<"started" | "choosing">;
-  confirmWatchPreview(roomId: string, preview: WatchMedia, reportError?: boolean): Promise<void>;
-  discardWatchPreview(roomId: string, preview: WatchMedia, reportError?: boolean): Promise<void>;
+  confirmWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;
+  discardWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;
   /** Prepares the first playable offer; an unassociated resource requires preview confirmation. */
   startPageWatch(roomId: string, candidateId: string, reportError?: boolean): Promise<void>;
   prepareWatchEmbed(roomId: string, url: string, reportError?: boolean): Promise<void>;

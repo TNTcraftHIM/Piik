@@ -13622,7 +13622,7 @@ test.each(["only grant", "left", "revoked", "App page", "direct failure"] as con
     }
   } finally { session.close(); }
 });
-test.each(["explicit", "automatic", "unsupported"] as const)("browser successor follows the %s peer route decision", async choice => {
+test.each(["explicit", "automatic", "unsupported", "removed"] as const)("browser successor follows the %s peer route decision", async choice => {
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   const base = session.getSnapshot().state!;
@@ -13647,6 +13647,22 @@ test.each(["explicit", "automatic", "unsupported"] as const)("browser successor 
     socket.receive({ type: "state", state: { ...base, watchActivities: [initial], watchSubscriptions: [{ id: old.id, mode: "peer" }] } });
     const successor = { ...first, source: { kind: "media", url: "https://media.test/next.mp4" }, byteSource: choice === "unsupported" ? undefined : grant() };
     socket.receive({ type: "state", state: { ...base, watchActivities: [successor] } });
+    if (choice === "removed") {
+      // The route check yields before the Browser creates its successor player.
+      const opening = { ...base, watchActivities: [successor] };
+      socket.receive({ type: "state", state: { ...opening, watchSubscriptions: [{ id: successor.id, mode: "peer" }] } });
+      expect(session.getSnapshot().waitingWatchPages?.has(successor.id)).toBe(true);
+      expect(session.getSnapshot().state?.watchSubscriptions).toEqual([]);
+      socket.receive({ type: "state", state: opening });
+      expect(session.getSnapshot().waitingWatchPages?.has(successor.id)).toBe(false);
+      await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: successor.id, mode: "peer" }));
+      const join = socket.sent.findLast(c => c.type === "join_watch")!;
+      socket.receive({ type: "reply", roomId: "first", requestId: join.requestId, result: { type: "error", code: "watch_unavailable" } });
+      await vi.waitFor(() => expect(session.getSnapshot().pending.has(`watch-video:${successor.id}`)).toBe(false));
+      expect(session.getSnapshot().watchPlayers.has(successor.id)).toBe(false);
+      expect(session.getSnapshot().waitingWatchPages?.has(successor.id)).toBe(false);
+      return;
+    }
     if (choice === "unsupported") {
       await vi.waitFor(() => expect(session.getSnapshot().error).toBe("watch_source_unavailable"));
       expect(socket.sent.filter(c => c.type === "join_watch" && c.id === first.id && c.mode)).toHaveLength(0);
@@ -15359,7 +15375,7 @@ test.each(["read failure", "cancel read", "cancel pause", "presentation"] as con
         });
       }
       expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(1);
-      const confirm = session.confirmWatchPreview("first", media, false);
+      const confirm = session.confirmWatchPreview("first", media);
       if (outcome === "presentation") {
         const id = await confirmStart(2);
         expect(session.sourceSelectionCommitting("first")).toBe(true);
@@ -18585,7 +18601,7 @@ test.each(['indexed', 'mpd'] as const)('opaque webpage forwarding does not requi
       : session.selectWatchMpdSource('first', mpd.selected, false));
     const preview = session.watchPreview('first')!;
     expect(preview).toBeDefined();
-    const publishing = session.confirmWatchPreview('first', preview, false).catch(error => { failure = error; });
+    const publishing = session.confirmWatchPreview('first', preview).catch(error => { failure = error; });
     await vi.waitFor(() => expect(failure !== undefined || socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     expect(failure).toBeUndefined();
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
@@ -18835,7 +18851,7 @@ test('a frame-only resource stays private until its prepared player is confirmed
     const preview = session.watchPreview("first")!;
     expect(preview.retainedByteSource).toEqual(bytesB);
     expect(socket.sent.some(c => c.type === 'start_watch')).toBe(false);
-    const started = session.confirmWatchPreview('first', preview, false);
+    const started = session.confirmWatchPreview('first', preview);
     await vi.waitFor(() => expect(socket.sent.some(c => c.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(c => c.type === 'start_watch')!;
     expect(prepare).toHaveBeenCalledTimes(1);
