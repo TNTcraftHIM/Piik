@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { normalizeChatText, MAX_CHAT_CODE_POINTS, isThrow, type ReactionId } from "../../../shared/room-interactions";
+import { normalizeChatDraft, normalizeChatText, MAX_CHAT_CODE_POINTS, isThrow, type ReactionId } from "../../../shared/room-interactions";
 import { RoomInteractionSession } from "../../lib/room-interactions";
 import { labelParticipantNames } from "../../lib/viewer-presence";
 import { useCopy } from "../../ui/copy";
@@ -226,7 +226,7 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
         if (text && canSend) { setFollowing(true); session.send({ kind: "chat", text }); }
       }}>
         <div className="lr-chat-input-row">
-        <input value={draft} onChange={event => setDraft(event.target.value)} maxLength={MAX_CHAT_CODE_POINTS * 2}
+        <input value={draft} onChange={event => setDraft(event.target.value)}
           aria-label={t("interaction.placeholder")} placeholder={vis ? "···" : t("interaction.placeholder")}
           name="message" autoComplete="off"
           onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
@@ -240,7 +240,7 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
             onClick={() => openPanelReactions(state.peerId!, (chatDocument ?? document).getElementById(`${id}-express`))} />
           <RoomChatToggle session={session} size="dense" quiet />
           <span className="lr-chat-count" aria-hidden="true" style={{ visibility: draft ? undefined : "hidden" }}>
-            {Array.from(draft).length} / {MAX_CHAT_CODE_POINTS}</span>
+            {Array.from(normalizeChatDraft(draft)).length} / {MAX_CHAT_CODE_POINTS}</span>
         </div>
       </form>
       </div>
