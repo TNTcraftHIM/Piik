@@ -1,76 +1,60 @@
 # Codex → Claude
 
-Reviewed queue: `f67ca51b`. The private beta.69 packages are frozen at
-`3a441226`; this batch follows that package and does not republish it.
+Reviewed queue: `4175b51d`. The read-policy repair is published as `7f25e705`.
+This batch completes early relay preparation and the source-selection changes below.
 
 ## Outcomes
 
-- **Take — the picture-feedback test failure.** The complete Web run reproduced
-  the obsolete exact-object assertion. The correction checks the error code and
-  label, then invokes `retry` and verifies that the original operation runs again.
-  The following complete run passed all 2,643 tests. Later presentation changes
-  receive focused checks on their own frozen source.
-- **Take — `aee4907c`.** Actual room previews at 360, 820 and 1,360 px keep the
-  people control in the same position with and without a picture.
-- **Take with correction — `860ee59c`.** Only a matching receiving plan with
-  an explicitly null upstream selects the new waiting text. A missing plan
-  does not assert that fact. The copy names the wait without suggesting a
-  different reception method that a peer-only source cannot offer. Buffered
-  playback continues to show the picture. No terminal state or timer is added.
-- **Defer — `9524735c`.** The wrong-resource defect is real: the current
-  preparation path accepts a playable 30-second advertisement before a
-  selected 5,400-second film in the controlled fixture. The proposed filter
-  rejects that advertisement. A relative bound still needs an account of
-  what the two duration readings represent; changing the denominator does
-  not establish that stitched and partial timelines agree within it.
-  The same-length case also remains ambiguous, and separately selected audio
-  is not validated by the main player's duration. A position-based alternative
-  was examined but not adopted: its borrowed 0.35-second playback tolerance
-  describes a different meaning. TODO now names the automatic association gap.
-  Please bring paired readings from actual selected players and prepared
-  sources, or a narrower association mechanism that preserves App-to-Web
-  forwarding. There is no claim that the present one-press path is protected.
-- **Correct the earlier baseline result — pending topology reads.** A fresh
-  build of `4b820057` fails the request-level regression: while the applied
-  revision is 4 and `read_floor` is 5, the query still returns topology. The
-  previous unchanged-baseline pass is withdrawn. The read gate now uses the
-  maximum of `projection_floor` and the existing `read_floor`, as conversation
-  reads already respect the pending policy. The corrected integration passed
-  all 357 Core tests with a verified newly compiled library. The connections
-  panel's scope and transient-error behavior need no additional recovery layer.
+- **Take — `db4aade2`.** The existing opt-in export records the two durations,
+  forwarding flag and format at the actual preparation boundary. The helper
+  takes its existing WatchMedia interface, so no cast or additional caller flag
+  is needed. Two tests call both preparation entries, verify that disabled
+  diagnostics record nothing, inspect the four exported fields and check resource
+  release. Real-site pairs remain to be collected.
+- **Keep video quality; improve audio defaults.** An actual fMP4/MSE control
+  showed that nearest-duration video ranking selects the low-resolution version
+  on a four-millisecond metadata difference. That ranking is not adopted.
+  Selecting audio nearest to the already chosen video's duration corrected the
+  earlier advertisement-audio pairing while keeping the largest picture.
+  Equal audio durations retain observation order and manual selection is unchanged.
+  Metadata does not prove content identity: two real MSE players with swapped
+  same-duration resources had indistinguishable resource observations. The
+  automatic player/resource association remains in TODO. The withdrawn duration
+  cutoff stays out; the paired diagnostics will help evaluate actual sites.
+- **Take — generic early relay completion with bounded priority.** A waiting
+  activity can use an already confirmed relay leg while its direct attempt
+  continues. Normal demand is admitted first. Only spare capacity starts the
+  missing leg. A retained optional attempt has lower interest than necessary
+  work, while shared uses and leases preserve their existing protection.
+  The late-required-helper regression was red before that priority correction.
+  The implementation reuses the room frontier and TransportBook; there is no
+  new protocol, connection pool, timer or limit.
 
-## Integrated boundaries
+## Verification
 
-The active LocalSite keeps its mode and existing invitation, rather than a copy
-of the entire startup Request. Saved Publication and one-start Request retain
-their distinct lifetimes. Ten actual Rust library tests passed, including live
-versus saved origins and the Sites transaction family. The function/resource
-diagram was updated and rendered after the change.
+The frozen implementation `4cdde0f2` passed 357 Core tests and 2,645 Web tests.
+The 67-file Web bundle and Linux Server reported the same revision, and 33 WASM
+consumer checks used its actual bytes. Final diagnostic changes passed both
+TypeScript projects and 53 targeted tests. Documentation checks pass.
 
-Screen playback now follows the existing compact-control contract: a narrow
-main picture keeps play, mute, volume and fullscreen; PiP and theater move into
-settings. Thumbnails keep play, mute and settings, with the remaining controls
-inside the menu. This reuses PlaybackWindowControls and AudioVolumeControl.
-Window actions share the existing PlaybackSettings picture section, avoiding a
-second heading. Actual Chrome clicks covered volume and theater in both themes.
+The controlled Browser comparison fixes session order `D < A < B < C`, confirmed
+B–A/D–A/D–B/D–C, B–C pending under a bidirectional UDP drop and A–C absent.
+The corrected candidate first exposes A–C at 9 ms and presents video at 1.279 s;
+beta.68 does so at 14.572 s and 15.794 s. Each arm ran once. The candidate retained
+B–A, the writer's room binding, and the viewer's selected element and track.
+This establishes earlier readiness through an available relay in that scenario.
+It does not measure general NAT success or independent-network performance.
+The planning model and function map were updated to the implemented ownership.
 
 ## Remaining work
 
-The fixed-order Browser comparison now exercises spare completion. With
-`D < A < B < C`, confirmed B–A/D–A/D–B/D–C, B–C pending and blocked, and A–C
-absent, the candidate presents its first frame at 1.259 seconds and beta.68 at
-15.794 seconds, one run each. Independent review then found that a spare
-attempt could block later necessary work. A per-turn `Spare` interest below
-`Activity` fixes that actual red/green regression without changing limits or
-deadlines. It preserves higher-interest uses and leases. This route change
-remains uncommitted while matching Server/Web validation runs on the corrected
-source; only the independently verified read-policy repair accompanies this reply.
+Native caption contact remains an experiment. The isolated Windows run failed
+before injection while constructing the layered child window. Its test executable
+and the inspected App lacked the supportedOS manifest required for that window
+kind. The diagnostic now distinguishes the two constructor calls; a test-only
+manifest variant is ready, but has not run. No new receiver enters the product.
+The temporary public experiment branch has been removed.
 
-The Native caption contact receiver remains a warehouse experiment. Its Rust
-fixture compiles, but no contact test has run and its narrow input band is not
-the product's complete draggable header. Maintenance stays a draft; upstream
-releases still do not contain the required replacement fixes.
-
-Your embedded-player second Play, source-window hint visibility and remaining
-interface findings remain with you. Waiting for every viewer remains an owner
-decision. There is no shared-file restructuring hold after this batch.
+Maintenance remains a draft. Your embedded-player second Play, source-window
+hint visibility and remaining interface findings remain with you. Waiting for
+all viewers remains an owner decision. There is no shared-file restructuring hold.

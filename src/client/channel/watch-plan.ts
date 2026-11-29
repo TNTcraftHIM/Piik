@@ -48,13 +48,16 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
 
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);
 
-/** The largest picture the page loaded, and the sound it loaded with it. */
+/** The largest picture, with the audio track closest to its duration. */
 export function defaultIndexedTracks(indexed: WatchMediaSources["indexed"]): { videoId: string; audioId?: string } | undefined {
   const read = indexed.flatMap(choice => choice.inspection ? [choice.inspection] : []);
   const video = read.filter(track => track.metadata.kind === "video")
     .reduce<typeof read[number] | undefined>((best, track) => !best || picture(track.metadata) > picture(best.metadata) ? track : best, undefined);
   if (!video) return;
-  const audio = read.find(track => track.metadata.kind === "audio");
+  const audio = read.filter(track => track.metadata.kind === "audio")
+    .reduce<typeof read[number] | undefined>((best, track) => !best
+      || Math.abs(track.metadata.duration - video.metadata.duration) < Math.abs(best.metadata.duration - video.metadata.duration)
+      ? track : best, undefined);
   return { videoId: video.candidate.id, ...(audio ? { audioId: audio.candidate.id } : {}) };
 }
 

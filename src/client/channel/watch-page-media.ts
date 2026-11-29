@@ -2,8 +2,9 @@ import type { AppPage } from "./app-link";
 import type { NativePageMediaChoice, NativePageIndexedCandidate, NativePageMpdCandidate, NativePageMpdCatalog } from "../native/wire";
 import { inspectIndexedTrack, type IndexedTrackInspection } from "./watch-indexed-source";
 import { limitWatchReads } from "./watch-resource";
-import { HTMLVideoMedia } from "./watch-media";
+import { HTMLVideoMedia, type WatchMedia } from "./watch-media";
 import { watchSourceSchema, type WatchByteSource, type WatchFormat, type WatchTimeline } from "./protocol";
+import { debugEvent } from "../lib/debug";
 
 export interface WatchIndexedChoice { candidate: NativePageIndexedCandidate; inspection?: IndexedTrackInspection; error?: string }
 export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: NativePageMpdCatalog; error?: string }
@@ -94,11 +95,14 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
 }
 
 /** Prepare the main player without transferring the selected page's lifetime. */
-async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal: AbortSignal, candidateId?: string): Promise<void> {
+async function prepareMainPlayback(page: AppPage, media: WatchMedia, signal: AbortSignal, candidateId?: string): Promise<void> {
   await media.ready(signal);
   const main = await media.read();
   const state = main.live ? undefined : await page.read(candidateId);
   signal.throwIfAborted();
+  const forwarded = media.retainedByteSource;
+  debugEvent("channel", "watch-offer-lengths", { player: state?.duration ?? null, prepared: main.duration,
+    format: forwarded?.format ?? null, forwarded: !!forwarded });
   await media.patch({ ...(state && { position: state.position, rate: state.rate }), paused: true });
   signal.throwIfAborted();
   // The main player starts after room confirmation; avoid overlapping original-page sound.

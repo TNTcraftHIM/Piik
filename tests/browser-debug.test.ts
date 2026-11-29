@@ -20,6 +20,69 @@ afterEach(() => {
 });
 
 describe("opt-in Browser diagnostics", () => {
+  it.each([false, true])("exports paired watch lengths only when diagnostics are enabled (%s)", async enabled => {
+    browser(enabled ? "?debug=1" : "");
+    const { exportBrowserDebug } = await import("../src/client/lib/debug");
+    const { AppPage } = await import("../src/client/channel/app-link");
+    const { preparePortableWatchMedia, preparePageSuppliedWatchMedia } = await import("../src/client/channel/watch-page-media");
+    const resource = await import("../src/client/channel/watch-resource");
+    class Video extends EventTarget {
+      currentTime = 0;
+      duration: number;
+      paused = true;
+      playbackRate = 1;
+      readyState = 4;
+      ended = false;
+      error = null;
+      src = "";
+      buffered = { length: 0 };
+      removeAttribute() { this.src = ""; }
+      pause() { this.paused = true; }
+      load() {}
+      remove = vi.fn();
+      constructor(duration: number) { super(); this.duration = duration; }
+    }
+    const portableVideo = new Video(29), forwardedVideo = new Video(28);
+    vi.stubGlobal("document", { visibilityState: "visible",
+      createElement: vi.fn().mockReturnValueOnce(portableVideo).mockReturnValueOnce(forwardedVideo) });
+    const releaseResource = vi.fn(), disposePage = vi.fn();
+    const openResource = vi.spyOn(resource, "openWatchResource")
+      .mockResolvedValue({ url: "https://private-reader.example/file.mp4", close: releaseResource });
+    const page = new AppPage(crypto.randomUUID(), "https://private-player.example/", vi.fn(), disposePage, vi.fn());
+    const read = vi.spyOn(page, "read")
+      .mockResolvedValueOnce({ position: 1, paused: false, rate: 1, duration: 31, readyState: 4, ended: false, buffered: [] })
+      .mockResolvedValueOnce({ position: 1, paused: false, rate: 1, duration: 32, readyState: 4, ended: false, buffered: [] });
+    const signal = new AbortController().signal;
+    const candidate = crypto.randomUUID();
+    const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
+    const portable = await preparePortableWatchMedia(page, "https://private-portable.example/file.mp4", signal, "file", candidate);
+    try {
+      const forwarded = await preparePageSuppliedWatchMedia(page, source, signal, candidate);
+      try {
+        expect(read.mock.calls).toEqual([[candidate], [candidate]]);
+        expect(openResource).toHaveBeenCalledExactlyOnceWith(source.resourceId, expect.any(Function), expect.any(AbortSignal));
+        page.close();
+        expect(disposePage).not.toHaveBeenCalled();
+        expect(releaseResource).not.toHaveBeenCalled();
+        const report = JSON.parse(await exportBrowserDebug());
+        const entries = report.events.filter((entry: { event: string }) => entry.event === "watch-offer-lengths");
+        expect(entries.map((entry: { scope: string; details: object }) => [entry.scope, entry.details])).toEqual(enabled ? [
+          ["channel", { player: 31, prepared: 29, format: null, forwarded: false }],
+          ["channel", { player: 32, prepared: 28, format: "file", forwarded: true }],
+        ] : []);
+      } finally {
+        forwarded.close();
+      }
+      expect(releaseResource).toHaveBeenCalledOnce();
+      expect(disposePage).toHaveBeenCalledOnce();
+      expect(forwardedVideo.remove).toHaveBeenCalledOnce();
+    } finally {
+      portable.close();
+      page.close();
+    }
+    expect(portableVideo.remove).toHaveBeenCalledOnce();
+  });
+
   it("exports numeric long-frame attribution and only measures callback gaps within one visible interval", async () => {
     const page = browser();
     const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
