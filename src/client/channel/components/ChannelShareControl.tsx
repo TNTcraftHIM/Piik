@@ -30,7 +30,7 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelExternalInput } from "./ChannelExternalInput";
 import { ChannelAction } from "./ChannelAction";
 import { watchSourceSchema, type ChannelPublication } from "../protocol";
-import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_WATCH_URL_LENGTH } from "../../../shared/core-limits";
+import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
 import "./channel-interface-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
@@ -710,7 +710,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
       <p>{t("watch.urlHelp")}</p>
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
-        <input type="url" required maxLength={MAX_WATCH_URL_LENGTH} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
+        <input type="url" required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
           onChange={event => setURL(event.target.value)} autoComplete="off" />
       </span></label>
       {!channel.pagePlayer && !portableEmbed && !directFile && <p>{t(channel.appConnected ? "watch.pageUnsupported" : "watch.connectApp")}</p>}

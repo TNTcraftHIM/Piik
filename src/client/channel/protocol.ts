@@ -6,8 +6,8 @@ import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
   CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT, DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE,
   IDENTITY_IMAGE_URL_BYTES, MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_AUDIO_SEND_BITRATE, MAX_ID_BYTES, MAX_MESSAGE_CODE_POINTS,
-  MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_LENGTH,
-  MAX_SIGNAL_SDP_LENGTH, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_LENGTH, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
+  MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_BYTES,
+  MAX_SIGNAL_SDP_BYTES, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_BYTES, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
 } from "../../shared/core-limits";
 
 // This is the experimental channel wire boundary; production room contracts stay separate.
@@ -96,10 +96,10 @@ export const messageSchema = z.object({
 export const watchPlaybackSchema = z.object({ timeline: z.enum(["media", "program"]), position: z.number().nonnegative().finite(), paused: z.boolean(), rate: z.number().positive().max(MAX_WATCH_RATE), anchorTime: z.number().int().nonnegative().safe() });
 export type WatchPlayback = z.infer<typeof watchPlaybackSchema>;
 export type WatchTimeline = WatchPlayback["timeline"];
-const watchURLSchema = z.string().url().max(MAX_WATCH_URL_LENGTH).refine(value => {
+const watchURLSchema = z.string().url().max(MAX_WATCH_URL_BYTES).refine(value => {
   try {
     const url = new URL(value);
-    return value.trim() === value && utf8.encode(value).byteLength <= MAX_WATCH_URL_LENGTH
+    return value.trim() === value && utf8.encode(value).byteLength <= MAX_WATCH_URL_BYTES
       && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
   } catch { return false; }
 });
@@ -138,8 +138,8 @@ export const signalSchema = z.object({
   udp: z.never().optional(),
   resync: z.boolean().optional(),
   exchangeId: z.string().uuid().optional(),
-  description: z.object({ type: z.enum(["offer", "answer"]), sdp: z.string().refine(maxUtf8Bytes(MAX_SIGNAL_SDP_LENGTH), "SDP exceeds the byte limit").optional() }).optional(),
-  candidate: z.object({ candidate: z.string().refine(maxUtf8Bytes(MAX_SIGNAL_CANDIDATE_LENGTH), "ICE candidate exceeds the byte limit").optional(), sdpMid: z.string().nullable().optional(), sdpMLineIndex: z.number().nullable().optional(), usernameFragment: z.string().nullable().optional(), origin: shortWireKey.optional() })
+  description: z.object({ type: z.enum(["offer", "answer"]), sdp: z.string().refine(maxUtf8Bytes(MAX_SIGNAL_SDP_BYTES), "SDP exceeds the byte limit").optional() }).optional(),
+  candidate: z.object({ candidate: z.string().refine(maxUtf8Bytes(MAX_SIGNAL_CANDIDATE_BYTES), "ICE candidate exceeds the byte limit").optional(), sdpMid: z.string().nullable().optional(), sdpMLineIndex: z.number().nullable().optional(), usernameFragment: z.string().nullable().optional(), origin: shortWireKey.optional() })
     .refine(value => value.origin === undefined || !!value.candidate?.trim() && !!value.usernameFragment?.trim())
     .transform(({ origin, ...candidate }) => {
       if (origin === undefined || origin === "linear")

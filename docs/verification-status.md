@@ -1,6 +1,6 @@
 # Verification Status
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 Internal 3.0 evidence spans several revisions. Each package receipt identifies the
 build and workload it covers. Delivery readiness and published 2.x verification
@@ -86,6 +86,12 @@ static package checks; device behavior was not inferred from that build.
   No-PDT and opaque native-only live sources were rejected. Cross-network clock
   accuracy, first-picture latency and commercial live/DRM coverage remain open.
   [Playback and authority](./research/channel-network-design.md#synchronized-video-sources)
+
+The packaged beta.72 Linux Server and Chromium verified the actual YouTube and
+PeerTube players through private preview and room confirmation. The same iframe
+moved into the room and continued playback without a second Play action.
+This control covers the sharing Browser; Native webpage windows and the newly
+reported unidentified source remain separate checks.
 
 Website checks used the following samples. Catalogue coverage and the reports
 from users' networks remain open. [Website and field checks](./todo.md)

@@ -213,11 +213,11 @@ fn topology(
     host: Uuid,
     room: &str,
 ) -> piik_channel_core::topology::RoomTopology {
-    net.command(host, json!({"type":"room_topology","roomId":room,"requestId":"topology"}))
+    net.command(host, json!({"type":"room_topology","roomId":room}))
         .events
         .into_iter()
         .find_map(|(_, event)| match event {
-            Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } => Some(topology),
+            Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } | Event::Deferred { result: ReplyResult::Topology { topology }, .. } => Some(topology),
             _ => None,
         })
         .unwrap()
@@ -670,7 +670,7 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
         host,
         piik_channel_core::wire::Request::parse(&allow.to_string()).unwrap(),
         100,
-    ).effects;
+    );
     let input = held
         .events
         .into_iter()
@@ -755,7 +755,7 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
     let request =
         piik_channel_core::wire::Request::parse(&preference(&net, &second_room, true).to_string())
             .unwrap();
-    let held = net.authority.handle(host, request, 100).effects;
+    let held = net.authority.handle(host, request, 100);
     let input = held
         .events
         .into_iter()
@@ -864,7 +864,7 @@ fn channel_rejects_service_work_of_a_kind_its_operator_turned_off() {
             let output = net.host_turn(&room_id, input);
             let request = json!({"type":"host_output","roomId":room_id,"output":output});
             let request = piik_channel_core::wire::Request::parse(&request.to_string()).unwrap();
-            let reply = net.authority.handle(connection, request, 100).effects;
+            let reply = net.authority.handle(connection, request, 100);
             rejected |= reply.events.iter().any(|(_, event)| {
                 matches!(event, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "invalid_room_projection")
             });
@@ -1312,7 +1312,7 @@ fn hosted_transit_pair_survives_room_manager_session_expiry_until_revoked() {
             .to_string(),
     )
     .unwrap();
-    let effects = net.authority.handle(source, request, now).effects;
+    let effects = net.authority.handle(source, request, now);
     let edge = (sender.min(service), sender.max(service));
     assert!(effects.events.iter().any(|(_, event)| matches!(event,
         Event::HostInput { input, .. } if !input.endpoints.contains_key(&creator) && input.confirmed_pairs.contains(&edge)

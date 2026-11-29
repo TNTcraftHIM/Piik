@@ -343,18 +343,16 @@ pub struct OpenRoom {
     pub result: oneshot::Sender<Result<RoomSummary, OpenRoomError>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum OpenRoomError {
     RejectedSettings(&'static str),
     Operation(String),
-    /// The room may exist after this failure, so its directory reservation stays.
-    MayExist(&'static str),
 }
 
 impl OpenRoomError {
     pub fn reason(&self) -> &str {
         match self {
-            Self::RejectedSettings(reason) | Self::MayExist(reason) => reason,
+            Self::RejectedSettings(reason) => reason,
             Self::Operation(reason) => reason,
         }
     }
@@ -437,31 +435,28 @@ impl OpeningReply {
             _local: local,
             result: LocalAnswer::new(
                 result,
-                Err(committed_error.map_or_else(|| "room_unavailable".into(), OpenRoomError::MayExist)),
+                Err(committed_error.unwrap_or("room_unavailable").into()),
             ),
             committed_error,
         }
     }
-    fn finish(self, result: Result<RoomSummary, OpenRoomError>) {
-        let result = result.map_err(|error| self.committed_error.map_or(error, OpenRoomError::MayExist));
-        let _ = self.result.take().send(result);
+    fn finish(self, result: Result<RoomSummary, String>) {
+        let result = result.map_err(|code| self.committed_error.map(str::to_owned).unwrap_or(code));
+        let _ = self.result.take().send(result.map_err(OpenRoomError::Operation));
     }
 }
 impl OpeningRoom {
     fn fail(self, code: &str) {
-        self.fail_with(code.into());
-    }
-    fn fail_with(self, error: OpenRoomError) {
         match self.work {
             OpeningWork::Register { replies, .. } => {
                 for reply in replies {
-                    reply.finish(Err(error.clone()));
+                    reply.finish(Err(code.into()));
                 }
             }
             OpeningWork::AdmitRestore(request, _) => {
-                let _ = request.result.send(Err(error));
+                let _ = request.result.send(Err(code.into()));
             }
-            OpeningWork::Create(_) => eprintln!("Native room creation failed: {error}"),
+            OpeningWork::Create(_) => eprintln!("Native room creation failed: {code}"),
         }
     }
 }
@@ -1680,14 +1675,12 @@ impl Session {
                 self.install_room_backup(request, local, socket).await?
             }
             (unexpected, opening) => {
-                let error = match (&opening.work, unexpected) {
-                    (OpeningWork::Register { .. } | OpeningWork::Create(_), _) => {
-                        OpenRoomError::MayExist("room_creation_unconfirmed")
-                    }
-                    (_, ReplyResult::Unknown) => "unknown_outcome".into(),
-                    _ => "invalid_response".into(),
+                let code = match (&opening.work, unexpected) {
+                    (OpeningWork::Register { .. } | OpeningWork::Create(_), _) => "room_creation_unconfirmed",
+                    (_, ReplyResult::Unknown) => "unknown_outcome",
+                    _ => "invalid_response",
                 };
-                opening.fail_with(error);
+                opening.fail(code);
             }
         }
         Ok(())

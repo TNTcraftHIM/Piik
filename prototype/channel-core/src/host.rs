@@ -753,7 +753,12 @@ impl RoomRuntime {
             history: None,
             policy_changed: false,
         };
-        if command.needs_peer() && !endpoints.get(&session).is_some_and(Endpoint::online_peer) {
+        let needs_peer = matches!(&command,
+            Command::Publish { .. } | Command::Subscribe { enabled: true, .. }
+            | Command::Voice { joined: true, .. } | Command::FileOffer { available: true, .. }
+            | Command::FileReceive { enabled: true, .. }
+            | Command::JoinWatch { mode: Some(crate::wire::WatchMode::Peer), .. });
+        if needs_peer && !endpoints.get(&session).is_some_and(Endpoint::online_peer) {
             return Err("peer_transport_unavailable");
         }
         match command {
@@ -945,9 +950,7 @@ struct Pending {
 }
 
 struct RoomAuthority {
-    /// The channel's clock at the authority's last input. Route deadlines are set in that
-    /// clock, so work on the projection between inputs judges them by it and never by the
-    /// writer's own clock, which may differ.
+    // Peer turns reconcile routing on the channel's clock alongside this endpoint snapshot.
     channel_now: u64,
     confirmed_pairs: BTreeSet<(Uuid, Uuid)>,
     channel_owner_id: Uuid,
@@ -2131,10 +2134,7 @@ impl RoomHost {
         Ok(work)
     }
 
-    pub fn finish(
-        &mut self,
-        history: Option<HistoryResult>,
-    ) -> Result<HostOutput, &'static str> {
+    pub fn finish(&mut self, history: Option<HistoryResult>) -> Result<HostOutput, &'static str> {
         let pending = self.pending.as_ref().ok_or("no_room_operation")?;
         if pending.history != history.is_some() {
             return Err("history_result_required");
@@ -2182,7 +2182,7 @@ impl RoomHost {
             let authority = self.authority.as_ref().expect("dispatched room input");
             self.room.reconcile_with_pairs(
                 &authority.endpoints,
-                authority.channel_now,
+                context.now,
                 &authority.confirmed_pairs,
             );
         }

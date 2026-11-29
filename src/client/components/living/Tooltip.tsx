@@ -281,9 +281,9 @@ export function Tooltip({
       .filter(element => !element.contains(wrap) && element.getClientRects().length)
       .map(element => element.getBoundingClientRect());
     const boundedLeft = (left: number) => Math.max(x + EDGE_MARGIN, Math.min(left, right - width - EDGE_MARGIN));
-    const overlap = (left: number) => controls.reduce((area, control) => area
+    const overlap = (left: number, atTop = top) => controls.reduce((area, control) => area
       + Math.max(0, Math.min(left + width, control.right) - Math.max(left, control.left))
-      * Math.max(0, Math.min(top + panelHeight + EDGE_MARGIN, control.bottom) - Math.max(top - EDGE_MARGIN, control.top)), 0);
+      * Math.max(0, Math.min(atTop + panelHeight + EDGE_MARGIN, control.bottom) - Math.max(atTop - EDGE_MARGIN, control.top)), 0);
     const leastClipped = Math.min(...order.map(a => clipped(boxes[a])));
     const candidates = order.filter(a => clipped(boxes[a]) === leastClipped);
     const selected = candidates.reduce((a, b) => overlap(boundedLeft(boxes[a].left)) <= overlap(boundedLeft(boxes[b].left)) ? a : b);
@@ -297,14 +297,16 @@ export function Tooltip({
           || overlap(candidate) === overlap(left) && Math.abs(candidate - preferredLeft) < Math.abs(left - preferredLeft))) left = candidate;
       }
     }
-    // With no clear side, prefer available space above the complete control
-    // bar when the lower placement would cover neighbouring controls.
-    const above = avoid.top - panelHeight - EDGE_MARGIN;
-    if (livePlace === "below" && overlap(left) > 0 && above >= y + EDGE_MARGIN) {
-      const previousTop = top, previousOverlap = overlap(left);
-      top = above;
-      if (overlap(left) < previousOverlap) livePlace = "above";
-      else top = previousTop;
+    // If the preferred edge covers neighbouring controls, use the opposite
+    // edge when it fits the viewport and leaves more of those controls clear.
+    if (livePlace === "above" || livePlace === "below") {
+      const opposite = livePlace === "above" ? "below" : "above";
+      const oppositeFits = opposite === "above" ? fitsAbove : fitsBelow;
+      const oppositeTop = opposite === "above" ? avoid.top - panelHeight - EDGE_MARGIN : below + EDGE_MARGIN;
+      if (oppositeFits && overlap(left, oppositeTop) < overlap(left)) {
+        livePlace = opposite;
+        top = oppositeTop;
+      }
     }
     let caret = Math.max(14, Math.min(center - left, width - 14));
     if (livePlace === "left") {

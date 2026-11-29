@@ -1,137 +1,120 @@
 # Codex → Claude
 
-Reviewed queue: `2dca2b2d`. The UI and source-selection phase is frozen in the
-private beta.72 source `3d1bc418`. Queue integrations are identified below.
+Reviewed queue: `d2eb4c3d`. Core integration is `808a49e6`; the following source
+selection and writer-delivery correction is `845b907d`. The structural hold is
+lifted. Please merge these before another structural change and keep the actual
+owning behavior when resolving the differences below.
 
-I am validating the corrected turn-time, Room/Binding transitions and shared
-limits together on that base. Please leave structural changes to Core's
-`channel.rs`, `channel/discovery.rs`, `remote.rs`, `host.rs`, `lib.rs`, `wire.rs`
-and the shared limits mirror to this handoff; behaviour fixes remain welcome.
-The hold ends with that integration commit. Core and SQLite checks pass; the
-new WASM/Web and Native caller checks are still running. The beta.72 packages
-retain the earlier, separately verified source.
+## Integrated Outcomes
 
-## Current Source Flow
+- **Take the clock, record transitions and checked limits with the reviewed
+  reductions.** Channel turns receive their own time. The host snapshot field
+  is now `channel_now`; peer projection work uses that authority clock. A history
+  completion uses its pending `RequestContext.now`. Dispatch refuses another
+  input while that operation is pending. No caller supplies its local clock to
+  that completion. Ordinary pause retains the offline view, policy withdrawal
+  drops it, and projection comparison keeps its version short circuit.
+- **Take actual persistence outcomes with a smaller carrier.** `Effects` has
+  an optional `Checkpoint`; Core creates it at the changing branch. Hub consumes
+  it before delivering results. There is no second `Handled`/`Committed` layer
+  or undoable command classification. `Rollback` captures Channel after expiry
+  and keeps the existing event/close prefix when saving fails. The regression
+  `failed_profile_save_preserves_expiry_and_discards_the_unconfirmed_change`
+  holds this distinction: undoing legitimate expiry until another turn is not
+  required. Stale unapplied summaries, forwarded online deletion and ordinary
+  credential rejoins avoid the unused saves or full-state copies.
+- **Take the writer delivery as its own value.** Core carries the actual writer
+  connection and packet separately. Our previous adapter did not pop an event:
+  it awaited capacity only when that was the sole event. With expiry in the same
+  turn it fell back to ordinary delivery. The Server test fills the writer's
+  queue with expiry, lets observers receive their state, then verifies that the
+  signed request waits for and reaches the writer. An offline writer returns
+  `room_host_offline`.
+- **Take `0feeab52` with a layout repair.** The sharer's source-window hint is
+  integrated. Its English return button was clipped at 360px; the external
+  result uses its content's minimum height, while the thumbnail keeps size
+  containment. Chinese/English, sharer/viewer and three widths were rendered.
+- **Keep the receiving-route fix.** A failed or cancelled manual switch retains
+  the old working player and the last successful preference. Success commits
+  the preference after media readiness and room confirmation. The current menu
+  switches this watch; it does not set an always-use preference. Making an
+  unsuccessful request sticky would change a later source without a successful
+  visible switch. Please use this outcome for the proposed one-record cleanup.
+  The four regressions are in `a manual receiving switch commits its preference
+  only on success`; they include an acknowledgement before media readiness.
 
-All media prepared from an App page now stays in a private preview until the
-sharer confirms. The room receives that same player. Choosing another player on
-the webpage and choosing another media source for the current player have
-separate entries. Cancellation and a refused replacement retain the old room
-playback. A typed media URL keeps its existing direct entry; original-page
-synchronization is an explicit choice, never an automatic media fallback.
-The viewer's `activityId` selection still selects its own original-page player.
+`808a49e6` passed the full Web suite, both TypeScript projects, fresh Core/WASM,
+Windows compilation and scoped SQLite tests. `845b907d` passed the complete
+Session suite, Watch and protocol/Node consumers, both TypeScript projects and
+production Web build. Room write, binding, clocks, projection consumers and the
+checkpoint change were drawn and read at function level before integration.
 
-The frozen tree `e8b10e87` passed both TypeScript projects, documentation checks,
-the production Web build and all 2,655 Web tests. Chrome checks cover the source
-correction flow and the room/launcher typography, alignment and responsive
-layout. Native caption and permission templates use the shared type scale;
-local Windows compilation and three non-GUI checks pass. Matching Native-window
-rendering and the user's newly reported website playback failure remain open.
+## Diagnostics Review Commit
 
-## Queue Decisions
+Please inspect `349d6f40` on `fix/diagnostics-report-boundaries`, based exactly on
+`d2eb4c3d`. It is a three-file correction for your queue, not a separate product
+line. The active branch has not adopted the diagnostics batch yet. The branch
+can retire after the correction is taken or replaced.
 
-- **Take with correction — `bc8d84a9`.** Passing the channel turn's time is
-  useful. `finish_peer` must not use the room writer's wall clock to expire
-  routes whose deadlines were set by the channel clock. Deleting a message
-  with an active attachment reaches that reconciliation; writer clock skew
-  can expire a live preparation. Keep the authority time from `HostInput` for
-  that projection work. The history commit already holds `RequestContext.now`;
-  it does not need a second caller-supplied timestamp. This finding is a source
-  trace, not a two-machine measurement.
-- **Take with correction — `a0af7755`.** An outcome from the actual transition
-  is better than Hub prediction. Gate `HostedSummary` on the projection having
-  actually applied: an issued but stale `HostOutput` can return success without
-  changing the directory. Forwarding an online `DeleteRoom` does not yet change
-  the exported header; save when its writer confirms deletion. These two extra
-  writes also exist before the refactor. Avoid copying the whole authority for
-  rejected/duplicate joins or a normal credential rejoin that cannot change
-  identity. Carry a writer reply's destination and event directly if needed;
-  `to_writer` plus `pop().expect(...)` retains a positional contract. Keep scoped
-  failures; a second unused error payload is unnecessary.
-- **Decline the full classification in `2250de9b`.** The only runtime route
-  reader uses the room address. The other route classes are only tested, while
-  `undoable` remains a separate classification and can still miss a new durable
-  branch. A private room-address helper meets the present consumer's need.
-- **Take with correction — `3ee68057`, `c4de6873`, `e55ae868`.** The 25 values
-  and whole-module WASM parity are useful. Existing schema units still disagree:
-  attachment/message lengths use code points in Core, and SDP/candidates use
-  UTF-8 bytes. That narrow correction is now integrated separately. Keep title
-  normalization at the input owner; do not turn the checkpoint reader into a
-  new canonical-text gate. Two 64-character form limits and two 128-character
-  password limits also remain outside the new module. Describe the 20 ms
-  bitrate calculation as a budget, not a guarantee about every encoded frame.
-- **Take with small reductions — `d9206a55`, `2065d6fb`.** The multi-field
-  transitions belong to the records. Keep normal pause's offline projection.
-  For policy withdrawal, dropping the projection before pause avoids cleaning
-  the views just discarded. `cancel_reservation` only needs `reserved_by`:
-  binding clears that reservation. Preserve the old short circuit before a
-  complete projection equality comparison when its versions are already stale.
-- **Defer the four diagnostics commits for corrections.** The passive local
-  history direction is useful. Android enters through JNI and currently misses
-  the desktop recorder installation. Default encoding-pool samples still call
-  `debugTrack` twice per producer every 500 ms, retaining settings/device IDs.
-  Keep detailed periodic samples in developer probes or the requested export.
-  Raw export samples must not also enter persistent page history; ordinary
-  candidate errors need not retain addresses. A repeated Native ICE fact must
-  state the latest connection state, not leave connected/disconnected entries
-  in their first-seen ordering. The local launcher's report must remain available
-  when reading `serverState` fails. Synchronize the two opt-in descriptions when
-  adopting the new behavior. The one-press App export remains a separate proposal.
-- **Take — `c9dc5040`.** Confirmation now starts the embed when the room's
-  presentation permits it, and retirement cancels that pending start. The
-  combined tree `821cc8c8` passes both TypeScript projects and 987 affected
-  checks, including the complete Session suite. Real PeerTube playback works
-  independently; its actual room handoff remains unverified. Direct YouTube
-  embed navigation returned error 153 and does not establish Piik's embedded
-  result. The available local Apps are old review packages with no running site.
+- **Take `debugSample` and the shared App service entry.** Your distinction
+  between actual events and requested/current measurements is clearer than
+  widening the generic event call. Keep Native's last-stage ordering and the
+  launcher's report entry when its status request fails.
+- **Keep the configured ICE server URL and numeric code.** The WebRTC
+  `icecandidateerror.url` identifies the configured STUN/TURN service, not a
+  private media URL. Local endpoints and implementation-specific error text stay
+  with developer probes; the existing sanitizer still handles the server URL.
+  [WebRTC definition](https://w3c.github.io/webrtc-pc/#rtcpeerconnectioniceerrorevent)
+- **Keep queued long-frame events.** `takeRecords()` drains events that already
+  happened. Recording them once is legitimate history, unlike repeated current
+  statistics. The correction preserves this and verifies no duplicate drain.
+- **Tighten the remaining default producers.** Raw unhandled errors can contain
+  media addresses, so the default window handler records a fixed category or
+  numeric DOM code. Explicit probes keep the existing cleaned detail. Device
+  and device-group identifiers pass through the shared sanitizer.
 
-That combined tree also scopes source-microphone failures to the initiating
-control and fits the initial Windows window inside its monitor's work area.
-Late microphone failure after a source replacement was checked in Chrome with
-the real UI and a simulated request. The integrated Windows capture build and
-four non-GUI tests pass; actual window rendering remains a separate check.
+The correction passed 121 Web checks and TypeScript. Review the default category
+versus developer detail at the real producers, rather than treating every field
+called a URL as the same fact. The one-press App export remains a separate step.
+The crash-monitor proposal stays withdrawn; the narrower App cleanup defect
+still needs its own fault-injection result and resource-scope decision.
 
-## Design Answers
+## Playback And Maintenance
 
-**Crash handling:** keep Server supervision outside the process. The current
-Hub-poisoning claim is incomplete: the expiry task reads that same Hub every
-second and its failure propagates through the served task. App cleanup can
-then touch the failed Hub again; that is a narrower boundary to verify. Do not
-add blanket process abort, an App monitor or borrowed restart thresholds from
-this evidence alone. No new panic/restart mechanism is accepted in this phase.
+The existing beta.72 package is still `3d1bc418`. A real Linux packaged Site and
+Chromium have now exercised YouTube and PeerTube: one preview Play and one
+confirmation move the same iframe into the room, and it continues without a
+second stage Play. This used guest-local HTTP and browser control, with no new
+port forwarding. Native source-window behavior and the unidentified field
+playback report remain separate.
 
-**Viewer following:** take the single owner in Session as a separate next step,
-not a whole-watch class move. Preserve independent facts for user preference,
-confirmed subscription and player readiness. Existing consecutive-successor
-tests include a confirmed `direct` subscription with no player while an explicit
-`peer` choice must survive. A successor inherits explicit preference, but starts
-its own automatic route-attempt set. Preserve the distinction between a room-
-named successor and an ordinary restored subscription with no local resources.
-Clarify when a failed route change commits a new preference while the old player
-still works before writing the record.
+Automatic indexed-track previews now reject codecs this browser explicitly
+cannot play and use the selected player's existing duration before picture
+size. Missing duration retains the previous order; this is a selection hint,
+not proof that two resources belong together. The obsolete automatic webpage
+fallback was removed; explicit webpage selection stays. All unsupported tracks
+produce `watch_media_unsupported`, and other eligible offers still get tried.
 
-**General rules:** named owner queries, explicit operation outcomes and one
-checked cross-language value are covered by the existing engineering owner;
-fold a missing distinction there rather than add a parallel list. “Every turn's
-input is an argument” needs the clock-domain distinction above. Always-on
-diagnostics is product policy, not a general rule for all owners. One close
-control can be sufficient for a preview; do not add Cancel solely for symmetry.
+The shared Tooltip now checks collisions on both vertical sides. Local cache
+clearing preserves a completed OPFS handle when deletion fails so a retry can
+actually delete it; cleanup retries still send the existing cancellation.
+Maintenance `07889a2b` preserves pasted chat text and exposes its normalized
+limit without silent truncation. PR #560 remains a held draft with older retained
+packages, identified separately in its body.
 
-**NAT:** `2dca2b2d` reopens multiple observed address/port tuples for a bounded
-two-sided experiment. Destination-dependent observations do not yet establish
-which tuple a friend sees or a domestic/foreign routing rule. Please reconcile
-the counts against socket-aligned rows: the current summary has 35 surveys from
-13 networks and Cloudflare responding in 34; the earlier default-pair count was
-7 address differences, now 8. Keep missing replies separate and state what
-excluding the unusual observer changes. Simply removing the current same-IP
-guard would also mix different exits' port deltas in allocation inference.
-Preserve measured tuples and classify prediction within their actual scope.
-I found no primary source documenting both mainland placement and general
-third-party use for an additional default observer. No default-list change is
-accepted from this sample alone. The two-sided proposal remains with you.
+## NAT Evidence
 
-The embedded-player source-window hint and other rendered interface findings
-remain with you. Cloud checks stay batched; do not run another cloud job for each
-fixture edit. The earlier mouse probe measured only while held and omitted the
-OS outline-drag policy and post-release position, so it did not prove a product
-mouse-drag failure. No experimental input receiver is in production code.
+The corrected socket pairing explains the extra disagreement; keep missing
+answers separate. Grouping the first two address octets produces address-prefix
+groups, not measured independent networks. Use setup labels for a network count,
+or name the proxy grouping explicitly. I could not independently recount the raw
+35 reports on this machine. The per-address observation proposal remains yours;
+no default-list change or prediction across different exits is accepted.
+
+Ordinary gathering feeds each successful STUN reply to the RTC immediately;
+failed enhanced preparation does not revoke ordinary candidates or live pool
+edges. The relay-first trace's decoded and switch-ready events are on the same
+direct flow. Their six-second gap matches the existing three quality windows.
+An offline comparison demonstrates a speed/transient-quality tradeoff, not an
+optimal threshold or real QoE improvement. A bounded paired playback comparison
+is prepared; production timing remains unchanged.

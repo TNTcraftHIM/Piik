@@ -132,8 +132,6 @@ pub struct Admitted {
     pub credential: String,
     pub replaced_connection: Option<Uuid>,
     pub peer_transport_withdrawn: bool,
-    /// A new user or a renewed owner credential that the domain checkpoint must record.
-    pub user_changed: bool,
 }
 
 /// The authenticated user of an endpoint; room rights follow room ownership.
@@ -263,6 +261,17 @@ impl Identity {
             .collect()
     }
 
+    pub fn admission_changes_user(&self, credential: Option<&str>, owner_key: Option<&str>) -> bool {
+        if let Some(key) = owner_key {
+            return key == self.owner_key
+                && self.users.get(&self.owner_id).is_none_or(|user| {
+                    user.credential != digest(&self.owner_credential())
+                });
+        }
+        // A supplied personal credential must already belong to a stored user.
+        credential.is_none()
+    }
+
     pub fn admit(
         &mut self,
         input: Admission<'_>,
@@ -315,10 +324,6 @@ impl Identity {
         } else {
             Uuid::new_v4().to_string()
         };
-        let user_changed = self
-            .users
-            .get(&user_id)
-            .is_none_or(|user| owner && user.credential != digest(&credential));
         let user = self.users.entry(user_id).or_insert_with(|| User {
             id: user_id,
             name: name.to_owned(),
@@ -353,7 +358,6 @@ impl Identity {
             credential,
             replaced_connection,
             peer_transport_withdrawn,
-            user_changed,
         })
     }
 
@@ -483,16 +487,17 @@ mod tests {
     #[test]
     fn owner_admission_only_saves_a_new_or_changed_personal_credential() {
         let mut identity = Identity::new("owner".into());
+        assert!(identity.admission_changes_user(None, Some("owner")));
         let owner = identity.admit(input(Some("owner"), None, None), Uuid::new_v4(), 0).unwrap();
-        assert!(owner.user_changed);
-        assert!(!identity.admit(input(Some("owner"), None, None), Uuid::new_v4(), 0).unwrap().user_changed);
+        assert!(!identity.admission_changes_user(None, Some("owner")));
 
         let mut restored = identity.export_users();
         restored[0].credential = digest("former credential");
         identity.restore_users(identity.owner_id, restored).unwrap();
-        assert!(identity.admit(input(Some("owner"), None, None), Uuid::new_v4(), 1).unwrap().user_changed);
+        assert!(identity.admission_changes_user(None, Some("owner")));
+        identity.admit(input(Some("owner"), None, None), Uuid::new_v4(), 1).unwrap();
         assert_eq!(identity.user_for_credential(&owner.credential), Some(identity.owner_id));
-        assert!(!identity.admit(input(Some("owner"), None, None), Uuid::new_v4(), 1).unwrap().user_changed);
+        assert!(!identity.admission_changes_user(None, Some("owner")));
     }
 
     #[test]

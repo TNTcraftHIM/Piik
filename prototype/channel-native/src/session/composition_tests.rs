@@ -410,7 +410,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         .map_err(|e| anyhow!("parse unsupported {e:?}"))?;
     ensure!(matches!(&unsupported.command, Command::HostUnsupported { room_id: target, binding_id, revision: rev }
         if target == &room_id && *binding_id == binding && *rev == revision));
-    let refused = core.authority.handle(core.connection, unsupported, core.now).effects;
+    let refused = core.authority.handle(core.connection, unsupported, core.now);
     ensure!(refused.events.iter().any(|(_, event)| matches!(event, Event::Reply {
         request_id, result: ReplyResult::Error { code }, ..
     } if request_id == "owned-update-0" && code == "unsupported")));
@@ -424,7 +424,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
     ensure!(matches!(request.command, Command::HostOutput { .. }));
     let confirmed = core
         .authority
-        .handle(core.connection, request, core.now + 1).effects;
+        .handle(core.connection, request, core.now + 1);
     ensure!(confirmed.events.iter().any(|(_,e)|matches!(e,Event::Reply{request_id:id,result:ReplyResult::Done,..}if id=="owned-update-0")),"actual HostOutput did not confirm stored update");
     let inputs = vec![
         addressed_input(&mut core, 1, "Committed but carrier blocked")?,

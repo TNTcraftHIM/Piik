@@ -1,7 +1,7 @@
 use piik_channel_core::wire::ReplyResult;
 use piik_channel_core::{
     wire::{AudienceState, Event, PublicationAudience, Request, RoomAccess, Snapshot},
-    Authority, Commit, Effects, HostedRoomChange, Outcome, RoomState, StoredRoomHost,
+    Authority, Effects, RoomState, StoredRoomHost,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -50,15 +50,9 @@ impl RoomNetwork {
             )
             .signing_key());
         }
-        let handled =
+        let effects =
             self.authority
                 .handle(connection, Request::parse(&value.to_string()).unwrap(), now);
-        let mut effects = handled.effects;
-        // A hub hands a member's request for its writer to that writer and may wait on it;
-        // here it is delivered with the turn's other effects.
-        if let Outcome::Committed(Commit { writer: Some(event), .. }) = handled.outcome {
-            effects.events.push(event);
-        }
         self.deliver(effects)
     }
 
@@ -67,7 +61,7 @@ impl RoomNetwork {
         let mut delivered = Effects::default();
         while let Some(effects) = pending.pop_front() {
             delivered.close.extend(effects.close);
-            for (connection, event) in effects.events {
+            for (connection, event) in effects.events.into_iter().chain(effects.conversation_to_writer) {
                 match event {
                     Event::HostInput { room_id, input } => {
                         let now = input.now;
@@ -85,7 +79,7 @@ impl RoomNetwork {
                             connection,
                             Request::parse(&command).unwrap(),
                             now,
-                        ).effects);
+                        ));
                     }
                     event => {
                         match &event {
@@ -146,21 +140,17 @@ impl RoomNetwork {
         )
         .unwrap();
         let summary = piik_channel_core::host::RoomSummary::from_policy(&policy);
-        let request = json!({"type":"create_room", "room":summary, "requestId":"new-room"});
-        let created = self
-            .authority
-            .handle(connection, Request::parse(&request.to_string()).unwrap(), 100);
-        // A hosted domain leaves the reserved room for its hosting owner, this network, to open.
-        let hosted = match created.outcome {
-            Outcome::Committed(Commit { hosted: Some(HostedRoomChange::Created(room)), .. }) => Some(room.id),
-            _ => None,
-        };
-        let created = self.deliver(created.effects);
-        policy.id = hosted
-            .or_else(|| created.events.into_iter().find_map(|(_, event)| match event {
-                Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id),
+        let created = self.command(
+            connection,
+            json!({"type":"create_room", "room":summary, "requestId":"new-room"}),
+        );
+        policy.id = created
+            .events
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                Event::Reply { result: ReplyResult::RoomCreated { room }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id),
                 _ => None,
-            }))
+            })
             .expect("domain assigned room identity");
         self.restore_room(connection, policy)
     }

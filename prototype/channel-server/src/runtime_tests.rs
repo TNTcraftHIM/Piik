@@ -332,7 +332,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     let join=Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
         "name":"Visitor","signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap();
     assert!(restored
-        .handle(Uuid::new_v4(), join, 1).effects
+        .handle(Uuid::new_v4(), join, 1)
         .events
         .iter()
         .any(|(_, event)| matches!(event, Event::Welcome { .. })));
@@ -699,6 +699,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         let mut host = Endpoint::join(&mut hub, "owner");
         let mut reader = Endpoint::join(&mut hub, "invite");
         let mut observer = Endpoint::join(&mut hub, "invite");
+        let leaving = Endpoint::join(&mut hub, "invite");
         let policy = RoomState::new(
             "living".into(),
             "Living".into(),
@@ -760,15 +761,17 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         let packet = SessionSigner::from_seed([1; 32])
             .sign(host.session, &confirmation)
             .unwrap();
+        // This session's grace period expires on the signed history request.
+        let disconnected = hub.authority.disconnect(leaving.id, 0);
+        hub.apply(disconnected);
         reader.drain();
         observer.drain();
         let client = hub.clients.get_mut(&reader.id).unwrap();
         let closing = client.close.subscribe();
         (client.events, reader.events) = mpsc::channel(1);
-        client.events.try_send(Event::Reply { request_id: "queued".into(), room_id: None, result: ReplyResult::Done }).unwrap();
         let writer = hub.clients.get_mut(&host.id).unwrap();
-        (writer.events, host.events) = mpsc::channel(1);
-        writer.events.try_send(Event::Reply { request_id: "queued".into(), room_id: None, result: ReplyResult::Done }).unwrap();
+        // Expiry fills these slots with a host sync and the new snapshot.
+        (writer.events, host.events) = mpsc::channel(2);
         (host, reader, observer, packet, page, history, closing)
     };
 
@@ -778,7 +781,10 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     let forwarding = dispatch_request(&domain, reader.id, request(history));
     tokio::pin!(forwarding);
     assert!(forwarding.as_mut().now_or_never().is_none());
-    host.drain();
+    let expiry = host.drain();
+    assert!(expiry.iter().any(|event| event["type"] == "host_input"));
+    assert!(expiry.iter().any(|event| event["type"] == "state"));
+    assert!(observer.drain().iter().any(|event| event["type"] == "state"));
     forwarding.await;
     assert!(matches!(host.events.try_recv(), Ok(Event::Conversation { .. })));
     // The next writer turn can proceed while this recipient still has a full queue.
@@ -1731,20 +1737,6 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
         == native));
     let query = json!({"type":"room_topology", "roomId":"living", "requestId":"topology"});
     let checkpoint = serde_json::to_value(hub.lock().unwrap().authority.export_backup()).unwrap();
-    {
-        // A query commits without a durable change, so the hub saves nothing for it.
-        let mut authority = hub.lock().unwrap().authority.clone();
-        let connection = authority.current_connection(admin_session).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
-        let query = Request::parse(&query.to_string()).unwrap();
-        assert!(matches!(
-            authority.handle(connection, query, now).outcome,
-            piik_channel_core::Outcome::Committed(piik_channel_core::Commit { durable: None, .. })
-        ));
-    }
     admin
         .send(Message::Text(query.to_string().into()))
         .await
@@ -3702,7 +3694,7 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
         for room in &rooms {
             let effects = hub.authority.handle(connection, Request::parse(&json!({
                 "type":"admit_room", "room":room,
-            }).to_string()).unwrap(), now()).effects;
+            }).to_string()).unwrap(), now());
             assert!(effects.close.is_empty());
             assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
         }

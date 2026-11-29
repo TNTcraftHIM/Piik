@@ -17,7 +17,7 @@ use piik_channel_core::{
     backup::DomainMetadata,
     storage,
     wire::{Command, Event, HostingMode, ReplyResult, Request, RoomCreationPolicy},
-    Authority, Durable, Effects, Handled, HostedRoomChange, Outcome,
+    Authority, Effects,
 };
 #[cfg(test)]
 use piik_channel_core::PRODUCT_VERSION;
@@ -37,13 +37,6 @@ pub(crate) const HEALTH_MARKER: &str = "piik-channel-prototype";
 struct Client {
     events: mpsc::Sender<Event>,
     close: watch::Sender<bool>,
-}
-
-/// What a committed and saved turn leaves for its caller to finish.
-struct Finished {
-    hosted: Option<HostedRoomChange>,
-    /// A member's request for its room writer, which the member may wait to deliver.
-    writer: Option<(Uuid, Event)>,
 }
 
 struct Hub {
@@ -67,11 +60,15 @@ impl Hub {
     }
 
     fn request(&mut self, connection: Uuid, request: Request) {
-        self.handle_request(connection, request);
+        self.handle_request(connection, request, false);
     }
 
-    /// Save what the turn reports as durable before delivering it, or undo the turn.
-    fn handle_request(&mut self, connection: Uuid, request: Request) -> Option<Finished> {
+    fn handle_request(
+        &mut self,
+        connection: Uuid,
+        request: Request,
+        defer_room_result: bool,
+    ) -> Option<ReplyResult> {
         if !self
             .clients
             .get(&connection)
@@ -79,39 +76,54 @@ impl Hub {
         {
             return None;
         }
-        let Handled { effects, outcome } = self.authority.handle(connection, request, now());
-        let Outcome::Committed(commit) = outcome else {
-            self.apply(effects);
-            return None;
-        };
-        let saved = match &commit.durable {
-            None => Ok(()),
-            Some(Durable::User(_)) => self.storage.save_user(&self.authority, connection),
-            Some(Durable::Header(_) | Durable::HostedSummary) => self.storage.save_header(&self.authority),
-        };
-        if saved.is_err() {
-            match commit.durable.expect("only a durable change is saved") {
-                Durable::HostedSummary => {
-                    self.apply(effects);
-                    self.send(connection, Event::failure(None, None, "directory_storage_failed"));
-                }
-                Durable::User(undo) | Durable::Header(undo) => {
-                    self.authority = *undo.before;
-                    if let Some((room, context)) = undo.deleted {
-                        let effects = self.authority.failed_room_delete(&room, &context, now());
-                        self.apply(effects);
+        use piik_channel_core::Checkpoint;
+        let mut effects = self.authority.handle(connection, request, now());
+        if let Some(checkpoint) = effects.checkpoint.take() {
+            let saved = match &checkpoint {
+                Checkpoint::User(_) => self.storage.save_user(&self.authority, connection),
+                Checkpoint::Header(_) | Checkpoint::HostedSummary => self.storage.save_header(&self.authority),
+            };
+            if saved.is_err() {
+                match checkpoint {
+                    Checkpoint::User(rollback) | Checkpoint::Header(rollback) => {
+                        rollback.restore(&mut self.authority, &mut effects, now());
                     }
-                    let reply = undo.reply;
-                    self.send(reply.connection, Event::failure(reply.request_id, reply.room_id, "storage_failed"));
+                    Checkpoint::HostedSummary => effects.events.push((connection, Event::Error {
+                        code: "directory_storage_failed".into(), room_id: None,
+                    })),
                 }
+                self.apply(effects);
+                return None;
             }
-            return None;
         }
+        let deferred = if defer_room_result {
+            effects
+                .events
+                .iter()
+                .position(|(target, event)| {
+                    *target == connection
+                        && matches!(
+                            event,
+                            Event::Reply { result, .. } | Event::Deferred { result, .. }
+                                if matches!(result, ReplyResult::RoomCreated { .. } | ReplyResult::Deleted { .. })
+                        )
+                })
+                .map(|index| match effects.events.remove(index).1 {
+                    Event::Reply { result, .. } | Event::Deferred { result, .. } => result,
+                    _ => unreachable!(),
+                })
+        } else {
+            None
+        };
         self.apply(effects);
-        Some(Finished { hosted: commit.hosted, writer: commit.writer })
+        deferred
     }
 
     fn send(&self, connection: Uuid, mut event: Event) {
+        // Hosted storage has consumed any deferred work by this point.
+        if matches!(event, Event::Deferred { .. }) {
+            return;
+        }
         if let Some(origin) = &self.invitation_origin {
             if let Event::Welcome { invitation_origin, .. }
             | Event::ConversationWelcome { invitation_origin, .. } = &mut event
@@ -221,7 +233,7 @@ async fn send_frame(
 }
 
 async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
-    use piik_channel_native::session::{HostCommand, OpenRoom, OpenRoomError};
+    use piik_channel_native::session::{HostCommand, OpenRoom};
 
     let request_id = request.request_id.clone();
     let (room, session, commands, password, picture, allow_service_relay) = {
@@ -243,8 +255,8 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
         let password = password.take();
         let picture = picture.take();
         let allow_service_relay = *allow_service_relay;
-        let Some(Finished { hosted: Some(HostedRoomChange::Created(room)), .. }) =
-            hub.handle_request(connection, request)
+        let Some(ReplyResult::RoomCreated { room }) =
+            hub.handle_request(connection, request, true)
         else {
             return;
         };
@@ -259,31 +271,29 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
     };
     let id = room.id.clone();
     let result = async {
-        let commands = commands.ok_or(OpenRoomError::from("hosting_unavailable"))?;
+        let commands = commands.ok_or_else(|| "hosting_unavailable".to_owned())?;
         let creator_id = room.creator_id;
         let room = piik_channel_core::host::NewRoom::from_summary(&room, password, picture, allow_service_relay);
         let (result, response) = tokio::sync::oneshot::channel();
         commands
             .try_send(HostCommand::Open(OpenRoom { room, creator_id, result }))
-            .map_err(|_| OpenRoomError::from("hosting_unavailable"))?;
-        response.await.map_err(|_| OpenRoomError::MayExist("room_creation_unconfirmed"))?
+            .map_err(|_| "hosting_unavailable")?;
+        response.await.map_err(|_| "room_creation_unconfirmed")?.map_err(|error| error.to_string())
     }
     .await;
     let mut hub = state.hub.lock().unwrap();
     let result = match result {
         Ok(room) => ReplyResult::RoomCreated { room },
-        Err(error) => {
-            if !matches!(error, OpenRoomError::MayExist(_)) {
+        Err(code) => {
+            if !matches!(code.as_str(), "room_creation_unconfirmed" | "room_created_connection_failed") {
                 let mut effects = Effects::default();
                 hub.authority.cancel_reservation(session, &id, &mut effects);
                 hub.apply(effects);
             }
-            ReplyResult::Error { code: error.reason().into() }
+            ReplyResult::Error { code }
         }
     };
-    if let Some(event) = Event::completion(request_id, None, result) {
-        hub.send(connection, event);
-    }
+    hub.send(connection, Event::completion(request_id, None, result));
 }
 
 async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: String) {
@@ -296,9 +306,7 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
             return;
         };
         // Only the durable, authorized directory removal may retire this room's data.
-        let Some(Finished { hosted: Some(HostedRoomChange::Deleted(_)), .. }) =
-            hub.handle_request(connection, request)
-        else {
+        let Some(ReplyResult::Deleted { .. }) = hub.handle_request(connection, request, true) else {
             return;
         };
         (creator, hub.room_commands.clone())
@@ -324,16 +332,18 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
         let saved = hub.storage.save_header(&hub.authority).is_ok();
         if saved {
             hub.apply(effects);
-            if let Some(event) =
-                Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })
-            {
-                hub.send(connection, event);
-            }
+            hub.send(
+                connection,
+                Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true }),
+            );
             return;
         }
         hub.authority = before;
     }
-    hub.send(connection, Event::failure(request_id, Some(id), "storage_failed"));
+    hub.send(
+        connection,
+        Event::completion(request_id, Some(id), ReplyResult::Error { code: "storage_failed".into() }),
+    );
 }
 
 async fn dispatch_request(state: &Domain, connection: Uuid, request: Request) {
@@ -349,9 +359,26 @@ async fn dispatch_request(state: &Domain, connection: Uuid, request: Request) {
     }
     let (client, event) = {
         let mut hub = state.hub.lock().unwrap();
-        // Authority snapshots are queued in the turn that produced them. Otherwise a
+        if !matches!(
+            request.command,
+            Command::Conversation { .. }
+        ) {
+            hub.request(connection, request);
+            return;
+        }
+        if !hub
+            .clients
+            .get(&connection)
+            .is_some_and(|client| !*client.close.borrow())
+        {
+            return;
+        }
+        let mut effects = hub.authority.handle(connection, request, now());
+        // Queue authority snapshots in the turn that produced them. Otherwise a
         // later turn can reach healthy readers while this one waits for a peer.
-        let Some(Finished { writer: Some((target, event)), .. }) = hub.handle_request(connection, request) else {
+        let writer = effects.conversation_to_writer.take();
+        hub.apply(effects);
+        let Some((target, event)) = writer else {
             return;
         };
         let Some(client) = hub.clients.get(&target).cloned() else {
@@ -445,11 +472,10 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
                 match incoming {
                     Some(Ok(Message::Text(text))) => match Request::parse(&text) {
                         Ok(value) => dispatch_request(&state, connection, value).await,
-                        Err((request_id, code)) => state
-                            .hub
-                            .lock()
-                            .unwrap()
-                            .send(connection, Event::failure(request_id, None, code)),
+                        Err((request_id, code)) => state.hub.lock().unwrap().send(
+                            connection,
+                            Event::completion(request_id, None, ReplyResult::Error { code: code.into() }),
+                        ),
                     },
                     // Axum replies to Ping automatically.
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
@@ -829,7 +855,7 @@ mod tests {
             let mut hub = domain.hub.lock().unwrap();
             let join = Request::parse(&json!({"type":"join","name":"Operator","ownerKey":owner_key,
                 "major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"signingKey":vec![0;32]}).to_string()).unwrap();
-            let effects = hub.authority.handle(Uuid::new_v4(), join, 0).effects;
+            let effects = hub.authority.handle(Uuid::new_v4(), join, 0);
             let credential = effects.events.into_iter().find_map(|(_, event)| match event {
                 Event::Welcome { credential, .. } => Some(credential), _ => None,
             }).unwrap();

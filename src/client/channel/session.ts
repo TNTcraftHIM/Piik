@@ -8,7 +8,7 @@ import { canMoveWatchEmbed, canWatchInBrowser, originalWatchURL, sharedWatchEmbe
 import { PageSuppliedMedia, preparePageSuppliedWatchMedia, preparePortableWatchMedia, observeWatchSources, directForwardMediaURL, type WatchMediaSources } from "./watch-page-media";
 import { youtubeStartSeconds } from "./watch-youtube-source";
 import { indexedMediaSelection } from "./watch-indexed-source";
-import { defaultMpdTracks, watchOffers, watchRoutes, type WatchOffer } from "./watch-plan";
+import { defaultMpdTracks, supportsWatchTrack, watchOffers, watchRoutes, type WatchOffer } from "./watch-plan";
 import { sameWatchByteSource, WatchBytes } from "./watch-bytes";
 import { directWatchFormat } from "../../shared/watch-format";
 import { z } from "zod";
@@ -2794,7 +2794,11 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection, sources = selection?.watchSources;
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
     let failure: unknown = new Error("watch_source_unavailable");
-    for (const offer of watchOffers(sources)) {
+    const duration = selection.page.candidates.find(candidate => candidate.id === candidateId)?.duration;
+    const offers = watchOffers(sources, duration);
+    if (!offers.length && sources.indexed.some(choice => choice.inspection?.metadata.kind === "video"))
+      throw new Error("watch_media_unsupported");
+    for (const offer of offers) {
       try { return await this.commitWatchOffer(roomId, offer); }
       catch (error) {
         // A room refusal leaves the picker available for an explicit retry.
@@ -2832,7 +2836,7 @@ export class ChannelSession {
         const catalog = await page.inspectMpd(offer.choiceId, signal, candidateId);
         signal.throwIfAborted();
         // The sharer's own picture plays first, so a track this browser cannot play is never the default.
-        const tracks = defaultMpdTracks(catalog, (mimeType, codec) => typeof MediaSource === "undefined" || MediaSource.isTypeSupported(`${mimeType}; codecs="${codec}"`));
+        const tracks = defaultMpdTracks(catalog, supportsWatchTrack);
         if (!tracks) throw new Error("watch_media_unsupported");
         return this.preparePageSuppliedWatch(page, selection, await page.prepareMedia(tracks, signal, candidateId));
       }
@@ -3170,12 +3174,13 @@ export class ChannelSession {
   }
   joinWatch = (id: string, mode?: WatchMode, reportError: ReportError = true): Promise<void> => this.action(`watch-video:${id}`, async () => {
     if (mode) {
-      this.watchRouting.delete(id);
       if (mode === "peer" && this.waitingWatchPages.get(id)?.browser) {
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
         if (!activity || !(await this.watchRoutesOf(activity)).includes(mode)) throw new Error("watch_source_unavailable");
       }
-      return this.joinWatchRoute(id, mode);
+      await this.joinWatchRoute(id, mode);
+      this.watchRouting.delete(id);
+      return;
     }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
@@ -3218,33 +3223,33 @@ export class ChannelSession {
     const previous = this.watchPlayer(id);
     const player = this.makeWatchPlayer(id, activity.roomId, false, media);
     player.inheritListening(previous);
-    if (previous?.presentation.kind === "external" && previous.mode === mode) {
+    if (previous && (previous.presentation.kind === "external" && previous.mode === mode
+      || previous.mode !== mode && !previous.error && !previous.signal.aborted)) {
       const embedded = player.presentation.kind === "embed";
-      if (embedded) {
-        this.stage(player.roomId).prepareWatch(id, player);
-        this.patch({});
-      }
+      const stage = this.stage(player.roomId);
+      stage.prepareWatch(id, player);
+      this.patch({});
       try {
+        // Peer bytes require a subscription. Prepare a site player before releasing the old peer route.
+        if (previous.mode !== mode && mode === "peer") await this.joinWatchAndSyncClock(id, player, mode);
         await player.ready(AbortSignal.any([previous.signal, player.signal]));
+        if (previous.mode !== mode && mode === "direct") await this.joinWatchAndSyncClock(id, player, mode);
         previous.signal.throwIfAborted();
         player.signal.throwIfAborted();
         const current = this.view.state?.watchActivities.find(value => value.id === id);
         if (!current) throw new Error("watch_unavailable");
         player.mode = mode;
-        player.inheritClock(previous);
-        this.stage(player.roomId).useWatch(id, player);
+        if (previous.mode === mode) player.inheritClock(previous);
+        stage.useWatch(id, player);
         player.update(current.playback);
         this.patch({});
-        if (embedded) {
-          await media.waitForPresentation?.(player.signal).catch(() => {});
-          if (this.pendingWatchPlayer(id) === player) {
-            this.stage(player.roomId).finishWatchPreparation(id, player);
-            this.patch({});
-          }
+        if (embedded) await media.waitForPresentation?.(player.signal).catch(() => {});
+        if (stage.candidate(id) === player) {
+          stage.finishWatchPreparation(id, player);
+          this.patch({});
         }
       } catch (error) {
-        if (embedded && this.pendingWatchPlayer(id) === player) this.retirePendingWatchPlayer(id);
-        else player.close();
+        if (stage.candidate(id) === player) this.cancelWatchPage(id);
         throw error;
       }
       return;
@@ -3926,7 +3931,11 @@ export class ChannelSession {
     return {
       watchActivities: state.watchActivities.filter(activity => activity.sessionId !== sessionId || this.watchPlayer(activity.id))
         .map(activity => ({ ...activity, viewerSessionIds: activity.viewerSessionIds.filter(id => id !== sessionId || this.watchPlayer(activity.id)) })),
-      watchSubscriptions: state.watchSubscriptions.filter(value => this.watchPlayer(value.id)?.mode === value.mode || value.mode === "direct" && this.waitingWatchPages.has(value.id)),
+      watchSubscriptions: state.watchSubscriptions.filter(value => {
+        const current = this.watchPlayer(value.id);
+        return current && (current.mode === value.mode || this.pendingWatchPlayer(value.id)?.mode === value.mode)
+          || value.mode === "direct" && this.waitingWatchPages.has(value.id);
+      }),
     };
   }
 

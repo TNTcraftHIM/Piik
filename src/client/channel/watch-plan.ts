@@ -20,16 +20,15 @@ export type WatchOffer =
   | { kind: "indexed"; videoId: string; audioId?: string }
   /** A manifest; its tracks are chosen once it has been read. */
   | { kind: "mpd"; choiceId: string }
-  /** The page itself: each person plays it in their own App. A person chooses this; a start never falls back to it. */
+  /** Nothing could be taken out of the page: each person plays it in their own App. */
   | { kind: "website" };
 
 /**
- * The media a start tries, in order. Use Native's player URL first when it is readable. For a blob
- * player the remaining frame resources carry observation order only. Try each resource's playback
- * methods together. The original page is not among them: playing the page in each person's own App
- * is another way of watching, with the site's own player and sound, and is entered by its own choice.
+ * Use Native's player URL first when it is readable. For a blob player the remaining frame resources
+ * carry observation order only. Try each resource's playback methods together.
  */
-export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexed" | "mpd">): WatchOffer[] {
+export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexed" | "mpd">,
+  playerDuration?: number | null): WatchOffer[] {
   const ranked: { order: number; offer: WatchOffer }[] = [];
   for (const choice of sources.choices) {
     ranked.push({ order: choice.order, offer: { kind: "forward", id: choice.id } },
@@ -38,7 +37,7 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
   for (const { candidate } of sources.mpd) {
     ranked.push({ order: candidate.order, offer: { kind: "mpd", choiceId: candidate.id } });
   }
-  const tracks = defaultIndexedTracks(sources.indexed);
+  const tracks = defaultIndexedTracks(sources.indexed, playerDuration);
   if (tracks) {
     const video = sources.indexed.find(choice => choice.candidate.id === tracks.videoId)!;
     ranked.push({ order: video.candidate.order, offer: { kind: "indexed", ...tracks } });
@@ -48,11 +47,24 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
 
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);
 
-/** The largest picture, with the audio track closest to its duration. */
-export function defaultIndexedTracks(indexed: WatchMediaSources["indexed"]): { videoId: string; audioId?: string } | undefined {
-  const read = indexed.flatMap(choice => choice.inspection ? [choice.inspection] : []);
+export function supportsWatchTrack(mimeType: string, codec: string): boolean {
+  return typeof MediaSource === "undefined" || typeof MediaSource.isTypeSupported !== "function"
+    || MediaSource.isTypeSupported(`${mimeType}; codecs="${codec}"`);
+}
+
+/** Prefer picture tracks near the player's duration, then picture size. Match sound to the chosen picture. */
+export function defaultIndexedTracks(indexed: WatchMediaSources["indexed"], playerDuration?: number | null): { videoId: string; audioId?: string } | undefined {
+  const read = indexed.flatMap(choice => choice.inspection && supportsWatchTrack(`${choice.inspection.metadata.kind}/mp4`, choice.inspection.metadata.codec) ? [choice.inspection] : []);
   const video = read.filter(track => track.metadata.kind === "video")
-    .reduce<typeof read[number] | undefined>((best, track) => !best || picture(track.metadata) > picture(best.metadata) ? track : best, undefined);
+    .reduce<typeof read[number] | undefined>((best, track) => {
+      if (!best) return track;
+      if (playerDuration != null && playerDuration > 0 && Number.isFinite(playerDuration)) {
+        const gap = Math.abs(track.metadata.duration - playerDuration);
+        const bestGap = Math.abs(best.metadata.duration - playerDuration);
+        if (gap !== bestGap) return gap < bestGap ? track : best;
+      }
+      return picture(track.metadata) > picture(best.metadata) ? track : best;
+    }, undefined);
   if (!video) return;
   const audio = read.filter(track => track.metadata.kind === "audio")
     .reduce<typeof read[number] | undefined>((best, track) => !best

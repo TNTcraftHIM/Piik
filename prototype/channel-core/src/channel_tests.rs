@@ -440,47 +440,54 @@ fn text_limits_match_browser_utf16_and_room_history() {
             0,
         )
         .unwrap();
+    let context = crate::host::RequestContext {
+        connection: channel.identity.sessions[&owner.session_id].connection.unwrap(),
+        session_id: owner.session_id,
+        request_id: None,
+        now: 0,
+    };
+    let prior = crate::Effects::default();
     assert!(channel
         .handle(
-            owner.session_id,
+            &context,
             Command::SetProfile {
                 avatar: Some(None),
                 name: Some("\u{1f600}".repeat(21))
             },
-            0
+            &prior
         )
         .is_err());
     assert!(channel
         .handle(
-            owner.session_id,
+            &context,
             Command::UpdateDomain {
                 ask_unnamed_member_name: None,
                 name: Some("\u{1f600}".repeat(33)),
                 icon: Default::default(),
             },
-            0
+            &prior
         )
         .is_err());
     assert!(channel
         .handle(
-            owner.session_id,
+            &context,
             Command::UpdateDomain {
                 ask_unnamed_member_name: None,
                 name: Some("   ".into()),
                 icon: Default::default(),
             },
-            0
+            &prior
         )
         .is_err());
     channel
         .handle(
-            owner.session_id,
+            &context,
             Command::UpdateDomain {
                 ask_unnamed_member_name: None,
                 name: Some(format!(" {} ", "\u{1f600}".repeat(32))),
                 icon: Default::default(),
             },
-            0,
+            &prior,
         )
         .unwrap();
     assert_eq!(
@@ -543,7 +550,14 @@ fn consecutive_profile_and_domain_patches_merge_before_projection() {
     let image = "data:image/png;base64,iVBORw0KGgo=";
     let session = owner.session_id;
     let user_id = channel.identity.owner_id;
-    let mut apply = |value| channel.handle(session, serde_json::from_value(value).unwrap(), 0);
+    let context = crate::host::RequestContext {
+        connection: channel.identity.sessions[&session].connection.unwrap(),
+        session_id: session,
+        request_id: None,
+        now: 0,
+    };
+    let prior = crate::Effects::default();
+    let mut apply = |value| channel.handle(&context, serde_json::from_value(value).unwrap(), &prior);
     apply(serde_json::json!({"type":"set_profile","avatar":image})).unwrap();
     apply(serde_json::json!({"type":"set_profile","name":"Renamed"})).unwrap();
     apply(serde_json::json!({"type":"update_domain","icon":"star"})).unwrap();
@@ -556,7 +570,7 @@ fn consecutive_profile_and_domain_patches_merge_before_projection() {
     assert_eq!(serde_json::to_value(domain.icon).unwrap(), "star");
     let clear =
         serde_json::from_value(serde_json::json!({"type":"set_profile","avatar":null})).unwrap();
-    channel.handle(session, clear, 0).unwrap();
+    channel.handle(&context, clear, &prior).unwrap();
     assert_eq!(channel.identity.users[&user_id].avatar, None);
     assert_eq!(channel.identity.users[&user_id].name, "Renamed");
     assert!(serde_json::from_value::<Command>(
@@ -589,5 +603,7 @@ fn domain_terminals_and_notifications_have_distinct_wire_roles() {
     assert!(matches!(notice, Event::Unknown));
     assert!(matches!(Request::parse(r#"{"type":"later_command","requestId":"a","detail":3}"#),
         Err((Some(id), "unsupported")) if id == "a"));
-    assert!(Event::completion(None, Some("r".into()), ReplyResult::Deleted { data_removed: true }).is_none());
+    let deferred = Event::completion(None, Some("r".into()), ReplyResult::Deleted { data_removed: true });
+    assert!(matches!(deferred, Event::Deferred { .. }));
+    assert!(serde_json::to_value(deferred).is_err());
 }

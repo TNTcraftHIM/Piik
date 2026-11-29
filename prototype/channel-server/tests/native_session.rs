@@ -51,7 +51,7 @@ impl Domain {
     }
     async fn apply(&mut self, effects: Effects) {
         for (connection, event) in effects.events {
-            if connection == self.connection {
+            if connection == self.connection && !matches!(event, Event::Deferred { .. }) {
                 self.socket
                     .send(Message::Text(serde_json::to_string(&event).unwrap().into()))
                     .await
@@ -68,12 +68,12 @@ impl Domain {
             connection,
             Request::parse(&command.to_string()).unwrap(),
             self.now,
-        ).effects;
+        );
         self.apply(effects).await;
     }
     async fn handle_native(&mut self, request: Request) {
         let command = request.command.clone();
-        let effects = self.authority.handle(self.connection, request, self.now).effects;
+        let effects = self.authority.handle(self.connection, request, self.now);
         if let Command::HostOutput { room_id, output } = &command {
             if let Some(code) = effects.events.iter().find_map(|(to, event)| match event {
                 Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. }
@@ -223,7 +223,7 @@ async fn committed_domain_restore_reports_native_restart_failure_without_rolling
         )
         .unwrap(),
         0,
-    ).effects;
+    );
     let identity = replacement.identity();
     let metadata = replacement.export_backup();
     let mut archive = Vec::new();
@@ -353,7 +353,7 @@ async fn interrupted_unconfirmed_native_creation_reports_failure_without_replayi
     assert!(matches!(request.command, Command::CreateRoom { .. }));
     let effects = domain
         .authority
-        .handle(domain.connection, request, domain.now).effects;
+        .handle(domain.connection, request, domain.now);
     assert!(effects
         .events
         .iter()
@@ -563,7 +563,7 @@ async fn native_registration_refusal_keeps_its_other_room_online() {
             let packet = domain.socket.next().await.unwrap().unwrap();
             let request = Request::parse(packet.to_text().unwrap()).unwrap();
             if matches!(&request.command, Command::HostRegister { room, .. } if room.id == "one") {
-                let refused = Event::failure(request.request_id, None, code);
+                let refused = Event::completion(request.request_id, None, ReplyResult::Error { code: code.into() });
                 domain
                     .socket
                     .send(Message::Text(
@@ -1005,7 +1005,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
     let mut authority = Authority::new("owner".into(), vec![]).unwrap();
     let (channel, user) = authority.identity();
     let browser = Uuid::new_v4();
-    let admitted = authority.handle(browser, Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"ownerKey":"owner","name":"Owner", "signingKey":SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap(), 100).effects;
+    let admitted = authority.handle(browser, Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"ownerKey":"owner","name":"Owner", "signingKey":SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap(), 100);
     let (credential, browser_session) = admitted
         .events
         .into_iter()
@@ -1018,7 +1018,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
             _ => None,
         })
         .unwrap();
-    let guest = authority.handle(Uuid::new_v4(), Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"name":"Guest", "signingKey":SessionSigner::from_seed([2;32]).signing_key()}).to_string()).unwrap(), 100).effects;
+    let guest = authority.handle(Uuid::new_v4(), Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"name":"Guest", "signingKey":SessionSigner::from_seed([2;32]).signing_key()}).to_string()).unwrap(), 100);
     let guest_credential = guest
         .events
         .into_iter()
@@ -2522,7 +2522,7 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
     let mut authority = Authority::new("owner".into(), vec![]).unwrap();
     let (channel, user) = authority.identity();
     let browser = Uuid::new_v4();
-    let admitted=authority.handle(browser,Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"ownerKey":"owner","name":"Owner","signingKey":SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap(),100).effects;
+    let admitted=authority.handle(browser,Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"ownerKey":"owner","name":"Owner","signingKey":SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap(),100);
     let (credential, browser_session) = admitted
         .events
         .into_iter()

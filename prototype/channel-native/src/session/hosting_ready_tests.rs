@@ -63,7 +63,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
             connection,
             Request::parse(join.to_text()?).map_err(|error| anyhow!("join: {error:?}"))?,
             0,
-        ).effects;
+        );
         ensure!(local_endpoint(&commands).await?.is_none());
         let mut first_id = None;
         for (recipient, event) in effects.events {
@@ -198,7 +198,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
                     },
                 },
                 1,
-            ).effects;
+            );
             ensure!(
                 !admitted
                     .events
@@ -224,7 +224,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
             next_connection,
             Request::parse(join.to_text()?).map_err(|error| anyhow!("join: {error:?}"))?,
             RECOVERY_MS + 3,
-        ).effects;
+        );
         ensure!(
             status.borrow().is_none(),
             "prior success survived before current Welcome"

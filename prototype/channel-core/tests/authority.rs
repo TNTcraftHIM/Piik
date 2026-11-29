@@ -19,7 +19,7 @@ fn apply(core: &mut Authority, connection: Uuid, mut command: Value, now: u64) -
         connection,
         Request::parse(&command.to_string()).unwrap(),
         now,
-    ).effects
+    )
 }
 
 fn welcome(effects: Effects, connection: Uuid) -> (Uuid, String, Snapshot) {
@@ -354,7 +354,7 @@ fn join_version_is_checked_before_admission_and_tracks_the_resumed_signer() {
     let resume = json!({"type":"join","major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
         "snapshotForm":"conversation","name":"Friend","sessionId":session_id,"credential":credential,
         "signingKey":vec![2; 32]});
-    let resumed = core.handle(Uuid::new_v4(), Request::parse_first(&resume.to_string()).ok().unwrap(), 1).effects;
+    let resumed = core.handle(Uuid::new_v4(), Request::parse_first(&resume.to_string()).ok().unwrap(), 1);
     assert_eq!(resumed.close, [connection]);
     let Event::ConversationWelcome { version, state, .. } = &resumed.events[0].1 else { panic!("expected resumed welcome") };
     assert_eq!(*version, PRODUCT_VERSION);
@@ -705,6 +705,7 @@ fn admission_expires_old_endpoint_without_requiring_a_transport_timer() {
         json!({"type":"join", "credential":credential, "sessionId":old_session, "name":"Friend"}),
         20_100,
     );
+    assert!(renewed.checkpoint.is_none(), "a personal credential rejoin needs no rollback copy");
     let (new_session, _, state) = welcome(renewed, current);
     assert_ne!(old_session, new_session);
     assert_eq!(state.sessions.len(), piik_channel_core::MAX_SESSIONS);
@@ -712,6 +713,31 @@ fn admission_expires_old_endpoint_without_requiring_a_transport_timer() {
         .sessions
         .iter()
         .any(|session| session.id == old_session));
+}
+
+#[test]
+fn failed_profile_save_preserves_expiry_and_discards_the_unconfirmed_change() {
+    let mut core = Authority::new("owner".into(), vec![]).unwrap();
+    let owner = Uuid::new_v4();
+    join(&mut core, owner, true, 0);
+    let guest = Uuid::new_v4();
+    let (expired, _, _) = join(&mut core, guest, false, 0);
+    core.disconnect(guest, 0);
+
+    let mut effects = apply(&mut core, owner,
+        json!({"type":"set_profile","name":"Unconfirmed","requestId":"edit"}), 20_000);
+    let Some(piik_channel_core::Checkpoint::User(rollback)) = effects.checkpoint.take() else {
+        panic!("a profile change must be saved")
+    };
+    rollback.restore(&mut core, &mut effects, 20_000);
+    assert_eq!(core.owner_name(), Some("Friend"));
+    assert!(effects.events.iter().any(|(to, event)| *to == owner &&
+        matches!(event, Event::State { state } if !state.sessions.iter().any(|s| s.id == expired))));
+    let replies: Vec<_> = effects.events.iter().filter_map(|(to, event)| match event {
+        Event::Reply { request_id, result, .. } if *to == owner && request_id == "edit" => Some(result),
+        _ => None,
+    }).collect();
+    assert!(matches!(replies.as_slice(), [ReplyResult::Error { code }] if code == "storage_failed"));
 }
 
 #[test]

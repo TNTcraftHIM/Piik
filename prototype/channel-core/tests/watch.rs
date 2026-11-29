@@ -24,7 +24,7 @@ fn start(room: &str, id: Uuid) -> Value {
     json!({"type":"start_watch","roomId":room,"id":id,"source":{"kind":"media","url":"https://example.com/movie.mp4"},"playback":playback(),"requestId":"start"})
 }
 fn ready(effects: piik_channel_core::Effects, time: u64) {
-    assert!(effects.events.iter().any(|(_,e)|matches!(e,Event::Reply { room_id: Some(_), result: ReplyResult::WatchReady{server_time}, .. } if *server_time==time)));
+    assert!(effects.events.iter().any(|(_,e)|matches!(e,Event::Reply { room_id: Some(_), result: ReplyResult::WatchReady{server_time}, .. } | Event::Deferred { result: ReplyResult::WatchReady{server_time}, .. } if *server_time==time)));
 }
 fn error(effects: piik_channel_core::Effects, code: &str) {
     assert!(effects.events.iter().any(|(_,e)|matches!(e,Event::Reply { room_id: Some(_), result: ReplyResult::Error{code:c}, .. }|Event::Error { code:c, .. } | Event::Reply { result: ReplyResult::Error { code:c }, .. } if c==code)));
@@ -235,7 +235,7 @@ fn opaque_website_bytes_do_not_require_an_original_page_locator() {
     command["byteSource"] = source.clone();
     ready(net.command_at(owner, command, 2000), 2000);
     assert_baseline_watch(&net.state(viewer).watch_activities[0]);
-    ready(net.command_at(viewer, json!({"type":"join_watch","roomId":room,"id":id,"mode":"peer","requestId":"join"}), 3000), 3000);
+    ready(net.command_at(viewer, json!({"type":"join_watch","roomId":room,"id":id,"mode":"peer"}), 3000), 3000);
     assert_eq!(serde_json::to_value(&net.state(viewer).watch_activities[0].source).unwrap(), json!({"kind":"website"}));
     assert_eq!(serde_json::to_value(&net.state(viewer).watch_activities[0].byte_source).unwrap(), source);
     assert_eq!(net.state(viewer).watch_subscriptions[0].mode, piik_channel_core::wire::WatchMode::Peer);
@@ -695,7 +695,7 @@ fn offline_provider_keeps_only_its_previously_admitted_source() {
         owner,
         piik_channel_core::wire::Request::parse(&command.to_string()).unwrap(),
         500,
-    ).effects;
+    );
     let input = effects
         .events
         .into_iter()
@@ -727,7 +727,7 @@ fn offline_provider_keeps_only_its_previously_admitted_source() {
     );
     assert!(accepted.events.iter().any(|(_, event)| matches!(
         event,
-        Event::Reply { room_id: Some(_), result: ReplyResult::Done, .. }
+        Event::Reply { room_id: Some(_), result: ReplyResult::Done, .. } | Event::Deferred { result: ReplyResult::Done, .. }
     )));
     assert_eq!(
         serde_json::to_value(&net.state(viewer).watch_activities[0].byte_source).unwrap(),
@@ -752,7 +752,7 @@ fn offline_provider_keeps_only_its_previously_admitted_source() {
         owner,
         piik_channel_core::wire::Request::parse(&command.to_string()).unwrap(),
         600,
-    ).effects;
+    );
     let input = effects
         .events
         .into_iter()
@@ -967,7 +967,7 @@ fn queued_joins_and_batched_retirements_preserve_both_windows() {
     }
     let mut outputs = Vec::new();
     let mut delay = |net: &mut RoomNetwork, sender, command: Value| {
-        let effects = net.authority.handle(sender, Request::parse(&command.to_string()).unwrap(), 120).effects;
+        let effects = net.authority.handle(sender, Request::parse(&command.to_string()).unwrap(), 120);
         for (host, event) in effects.events {
             if let Event::HostInput { room_id, input } = event {
                 let output = net.host_turn(&room_id, input);
@@ -1079,7 +1079,7 @@ fn retiring_host_after_watch_commit_reports_unknown_to_requester() {
     use piik_channel_core::{host::RoomResult, wire::{Command, Request}};
     let (mut net, owner, viewer, room) = setup();
     let request = Request::parse(&start(&room, Uuid::new_v4()).to_string()).unwrap();
-    let dispatched = net.authority.handle(viewer, request, 2000).effects;
+    let dispatched = net.authority.handle(viewer, request, 2000);
     let input = dispatched.events.into_iter().find_map(|(_, event)| match event {
         Event::HostInput { input, .. } => Some(input),
         _ => None,
@@ -1087,19 +1087,19 @@ fn retiring_host_after_watch_commit_reports_unknown_to_requester() {
     let output = net.host_turn(&room, input);
     assert!(matches!(output.reply.as_ref().unwrap().result, RoomResult::WatchReady { .. }));
     let update = Request::parse(&json!({"type":"update_room","roomId":room,"name":"Renamed","requestId":"manage"}).to_string()).unwrap();
-    let management = net.authority.handle(owner, update, 2000).effects;
+    let management = net.authority.handle(owner, update, 2000);
     assert!(management.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
     let stopped = net.authority.handle(owner, Request {
         request_id: None,
         command: Command::HostStop { room_id: room.clone(), binding_id: output.binding_id },
-    }, 2001).effects;
+    }, 2001);
     assert!(stopped.events.iter().any(|(target, event)| *target == viewer && matches!(event,
         Event::Reply { request_id, result: ReplyResult::Unknown, .. } if request_id == "start")));
     assert!(stopped.events.iter().any(|(target, event)| *target == owner && matches!(event,
         Event::Reply { request_id, result: ReplyResult::Unknown, .. } if request_id == "manage")));
     let late = net.authority.handle(owner, Request {
         request_id: None, command: Command::HostOutput { room_id: room.clone(), output },
-    }, 2002).effects;
+    }, 2002);
     assert!(!late.events.iter().any(|(target, event)| *target == viewer && matches!(event, Event::Reply { .. })));
     let retry = net.command_at(viewer, start(&room, Uuid::new_v4()), 2003);
     assert!(retry.events.iter().any(|(target, event)| *target == viewer && matches!(event,

@@ -85,7 +85,7 @@ extern "system" {
     fn MessageBoxW(owner: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Language {
     En,
@@ -107,7 +107,7 @@ impl Language {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Theme {
     Light,
@@ -968,17 +968,20 @@ pub fn run(mut config: Config, port: Option<u16>) -> Result<()> {
                 language: next,
                 material,
             })) => {
+                let preferences_changed = language != next || theme != next_theme;
                 language = next;
                 theme = next_theme;
                 if let Some(main) = &window {
                     main.caption.appearance(&theme, language, material);
                 }
-                pages.appearance(&theme, language);
-                for child in popups.borrow().iter() {
-                    child.follow_main_appearance(launcher_url.as_ref(), &theme, language);
-                }
-                if let Some(prompt) = &prompt {
-                    prompt.update_appearance(&theme, language);
+                if preferences_changed {
+                    pages.appearance(&theme, language);
+                    for child in popups.borrow().iter() {
+                        child.follow_main_appearance(launcher_url.as_ref(), &theme, language);
+                    }
+                    if let Some(prompt) = &prompt {
+                        prompt.update_appearance(&theme, language);
+                    }
                 }
             }
             Event::UserEvent(ServiceEvent::Mount(request, source, generation)) => {

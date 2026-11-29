@@ -708,7 +708,7 @@ fn background_file_trial_survives_another_room_link_failure_until_host_ack() {
         other,
         piik_channel_core::wire::Request::parse(&failure.to_string()).unwrap(),
         100,
-    ).effects;
+    );
     assert!(effects
         .events
         .iter()
@@ -759,7 +759,7 @@ fn new_room_flow_consumes_an_existing_physical_failure() {
         receiver,
         piik_channel_core::wire::Request::parse(&request.to_string()).unwrap(),
         100,
-    ).effects;
+    );
     let input = effects
         .events
         .into_iter()
@@ -787,7 +787,7 @@ fn new_room_flow_consumes_an_existing_physical_failure() {
         source,
         piik_channel_core::wire::Request::parse(&update.to_string()).unwrap(),
         100,
-    ).effects;
+    );
     let edge = (source_id.min(receiver_id), source_id.max(receiver_id));
     assert!(repair.events.iter().any(|(_, event)| matches!(event,
         Event::HostInput { room_id, input } if room_id == &other && input.failed_pairs.iter()

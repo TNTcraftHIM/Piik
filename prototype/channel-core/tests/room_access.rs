@@ -60,14 +60,7 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
         .unwrap(),
         100,
     );
-    assert!(
-        matches!(
-            pending.outcome,
-            piik_channel_core::Outcome::Committed(piik_channel_core::Commit { durable: None, .. })
-        ),
-        "a removal forwarded to its writer changes nothing durable until the writer answers"
-    );
-    let pending = pending.effects;
+    assert!(pending.checkpoint.is_none(), "forwarding deletion only queues a live host request");
     let input = pending
         .events
         .into_iter()
@@ -122,9 +115,9 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
     let created = command(
         &mut reopened,
         returning,
-        json!({"type":"create_room","room":summary,"requestId":"create"}),
+        json!({"type":"create_room","room":summary}),
     );
-    assert!(created.events.iter().any(|(_, event)| matches!(event, Event::Reply { result: ReplyResult::RoomCreated { room }, .. } if room.id != deleted && room.creator_id == policy.creator_id)));
+    assert!(created.events.iter().any(|(_, event)| matches!(event, Event::Reply { result: ReplyResult::RoomCreated { room }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { room }, .. } if room.id != deleted && room.creator_id == policy.creator_id)));
     let administrator = Uuid::new_v4();
     admit(
         &mut reopened,
@@ -183,11 +176,11 @@ fn channel_owner_removal_retires_an_offline_rooms_invite_and_creator_restore() {
     let removal = command(
         &mut network,
         owner,
-        json!({"type":"delete_room","roomId":id,"deleteData":true,"requestId":"remove"}),
+        json!({"type":"delete_room","roomId":id,"deleteData":true}),
     );
     assert!(removal.events.iter().any(|(_, event)| matches!(
         event,
-        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. }
+        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. } | Event::Deferred { result: ReplyResult::Deleted { data_removed: false }, .. }
     )));
     assert!(network
         .state(reader)
@@ -256,7 +249,7 @@ fn offline_removal_and_correlated_online_deletion_keep_room_scopes_separate() {
     let first = room(&mut network, owner, "public", false);
     let second = room(&mut network, owner, "public", false);
     let directory_only = room(&mut network, owner, "public", false);
-    let removal = network.authority.handle(owner, Request::parse(&json!({"type":"delete_room","deleteData":false,"roomId":directory_only,"requestId":"no-data-consent"}).to_string()).unwrap(), 100).effects;
+    let removal = network.authority.handle(owner, Request::parse(&json!({"type":"delete_room","deleteData":false,"roomId":directory_only,"requestId":"no-data-consent"}).to_string()).unwrap(), 100);
     assert!(
         !removal
             .events
@@ -267,7 +260,7 @@ fn offline_removal_and_correlated_online_deletion_keep_room_scopes_separate() {
     let removal = network.deliver(removal);
     assert!(removal.events.iter().any(|(_, event)| matches!(
         event,
-        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. }
+        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. } | Event::Deferred { result: ReplyResult::Deleted { data_removed: false }, .. }
     )));
     let binding = network
         .state(owner)
@@ -288,7 +281,7 @@ fn offline_removal_and_correlated_online_deletion_keep_room_scopes_separate() {
         )
         .unwrap(),
         100,
-    ).effects;
+    );
     let input = effects
         .events
         .into_iter()
@@ -314,7 +307,7 @@ fn offline_removal_and_correlated_online_deletion_keep_room_scopes_separate() {
     );
     assert!(valid.events.iter().any(|(_, event)| matches!(
         event,
-        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: true }, .. }
+        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: true }, .. } | Event::Deferred { result: ReplyResult::Deleted { data_removed: true }, .. }
     )));
     command(
         &mut network,
@@ -328,7 +321,7 @@ fn offline_removal_and_correlated_online_deletion_keep_room_scopes_separate() {
     );
     assert!(removed.events.iter().any(|(_, event)| matches!(
         event,
-        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. }
+        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. } | Event::Deferred { result: ReplyResult::Deleted { data_removed: false }, .. }
     )));
     assert!(network.state(owner).channel.rooms.is_empty());
 }
@@ -488,7 +481,7 @@ fn abandoned_reservations_and_stopped_guest_rooms_release_active_slots() {
         assert!(command(&mut network, creator, reserve.clone())
             .events
             .iter()
-            .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. })));
+            .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
     }
     assert_eq!(network.state(visitor).channel.rooms.len(), 1);
     assert_eq!(
@@ -521,13 +514,13 @@ fn abandoned_reservations_and_stopped_guest_rooms_release_active_slots() {
     assert!(command(&mut network, visitor, reserve.clone())
         .events
         .iter()
-        .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. })));
+        .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
     command(&mut network, creator, json!({"type":"leave"}));
     for _ in 1..32 {
         assert!(command(&mut network, visitor, reserve.clone())
             .events
             .iter()
-            .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. })));
+            .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
     }
 }
 
@@ -670,7 +663,7 @@ fn room_invitation_reads_are_manager_only_and_never_rotate_the_current_link() {
     assert!(!denied
         .events
         .iter()
-        .any(|(_, event)| matches!(event, Event::Reply { room_id: Some(_), result: ReplyResult::InviteState { .. }, .. })));
+        .any(|(_, event)| matches!(event, Event::Reply { room_id: Some(_), result: ReplyResult::InviteState { .. }, .. } | Event::Deferred { result: ReplyResult::InviteState { .. }, .. })));
     rejected(denied);
     for connection in [owner, creator, reader] {
         let snapshot = serde_json::to_string(network.state(connection)).unwrap();
@@ -802,7 +795,7 @@ fn topology_waits_for_pending_read_policy_and_resumes_after_the_writer_reply() {
     // A pending name edit leaves the previously applied read policy valid.
     let pending = network.authority.handle(owner, Request::parse(&json!({
         "type":"update_room","roomId":id,"name":"Renamed","requestId":"rename"
-    }).to_string()).unwrap(), 100).effects;
+    }).to_string()).unwrap(), 100);
     assert!(pending.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
     assert!(has_topology(&command(&mut network, reader, query())));
     network.deliver(pending);
@@ -810,7 +803,7 @@ fn topology_waits_for_pending_read_policy_and_resumes_after_the_writer_reply() {
     // The room writer refuses removing its owner, so reads resume unchanged.
     let refused = network.authority.handle(owner, Request::parse(&json!({
         "type":"revoke_room_access","roomId":id,"userId":owner_user,"requestId":"refused-revoke"
-    }).to_string()).unwrap(), 100).effects;
+    }).to_string()).unwrap(), 100);
     assert!(refused.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
     assert!(has_error(&command(&mut network, reader, query()), "room_unavailable"));
     let reply = network.deliver(refused);
@@ -820,7 +813,7 @@ fn topology_waits_for_pending_read_policy_and_resumes_after_the_writer_reply() {
 
     let revoked = network.authority.handle(owner, Request::parse(&json!({
         "type":"revoke_room_access","roomId":id,"userId":reader_user,"requestId":"revoke"
-    }).to_string()).unwrap(), 100).effects;
+    }).to_string()).unwrap(), 100);
     assert!(revoked.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
     assert!(has_error(&command(&mut network, reader, query()), "room_unavailable"));
     network.deliver(revoked);
@@ -867,7 +860,7 @@ fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
     let old_binding = match &effects.events[0] {
         (
             connection,
-            Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. },
+            Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } | Event::Deferred { result: ReplyResult::Topology { topology }, .. },
         ) if *connection == reader => topology.binding_id,
         _ => panic!("admitted reader receives its scoped reply"),
     };
@@ -911,7 +904,7 @@ fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
     );
     let effects = command(&mut core, owner, query(&private, None));
     assert!(effects.events.iter().any(|(_, event)| matches!(event,
-        Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } if topology.binding_id != old_binding)));
+        Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } | Event::Deferred { result: ReplyResult::Topology { topology }, .. } if topology.binding_id != old_binding)));
     rejected(command(&mut core, reader, query(&private, None)));
 }
 
@@ -1526,7 +1519,7 @@ fn late_room_results_ignore_unrelated_profile_changes_and_departures() {
         )
         .unwrap(),
         100,
-    ).effects;
+    );
     let input = effects
         .events
         .into_iter()
@@ -1575,7 +1568,7 @@ fn late_room_results_ignore_unrelated_profile_changes_and_departures() {
             )
             .unwrap(),
             100,
-        ).effects;
+        );
         let input = effects
             .events
             .into_iter()
@@ -1647,7 +1640,7 @@ fn resumed_host_can_retire_its_current_binding_before_registering_again() {
     .unwrap();
     let input = network
         .authority
-        .handle(old, query, 100).effects
+        .handle(old, query, 100)
         .events
         .into_iter()
         .find_map(|(_, event)| match event {

@@ -283,114 +283,6 @@ pub enum Command {
     Unknown,
 }
 
-/// How a room command names its room.
-#[derive(Clone, Copy)]
-pub(crate) enum RoomAddress<'a> {
-    Id(&'a str),
-    /// The room that holds this publication.
-    Publication(Uuid),
-    /// The room whose publication this flow carries.
-    Flow { pair_id: Uuid, flow_id: Uuid },
-}
-
-/// A session's report about a transport pair, current only while the reporter still holds it.
-#[derive(Clone, Copy)]
-pub(crate) enum PairReport<'a> {
-    Link(Uuid),
-    RoomData { pair_id: Uuid, room_id: &'a str },
-    Flow { pair_id: Uuid, flow_id: Uuid, state: FlowState },
-}
-
-impl Command {
-    /// The room a command addresses, for the commands that the room's writer applies.
-    pub(crate) fn room_address(&self) -> Option<RoomAddress<'_>> {
-        use RoomAddress::{Flow, Id, Publication};
-        Some(match self {
-            Self::Browse { room_id, .. }
-            | Self::FileOffer { room_id, .. }
-            | Self::ByteBranchRefused { room_id, .. }
-            | Self::ForwardingAvailable { room_id, .. }
-            | Self::FileReceive { room_id, .. }
-            | Self::ObserveFiles { room_id, .. }
-            | Self::UpdateRoom { room_id, .. }
-            | Self::EnterRoom { room_id, .. }
-            | Self::RelayCapacity { room_id, .. }
-            | Self::RoomInvite { room_id }
-            | Self::GetRoomInvite { room_id }
-            | Self::RevokeRoomAccess { room_id, .. }
-            | Self::StartWatch { room_id, .. }
-            | Self::UpdateWatch { room_id, .. }
-            | Self::SetWatchByteSource { room_id, .. }
-            | Self::JoinWatch { room_id, .. }
-            | Self::StopWatch { room_id, .. }
-            | Self::Voice { room_id, .. }
-            | Self::RoomDataState { room_id, .. } => Id(room_id),
-            Self::Publish { publication } => Id(&publication.room_id),
-            Self::Unpublish { publication_id, .. }
-            | Self::SetScreenDirectLimit { publication_id, .. }
-            | Self::SetTitle { publication_id, .. }
-            | Self::SetPaused { publication_id, .. }
-            | Self::TransferSource { publication_id, .. }
-            | Self::Subscribe { publication_id, .. } => Publication(*publication_id),
-            Self::FlowState { flow_id, pair_id, .. } => Flow {
-                pair_id: *pair_id,
-                flow_id: *flow_id,
-            },
-            _ => return None,
-        })
-    }
-
-    pub(crate) fn pair_report(&self) -> Option<PairReport<'_>> {
-        match self {
-            Self::Signal { pair_id, .. } | Self::LinkState { pair_id, .. } => {
-                Some(PairReport::Link(*pair_id))
-            }
-            Self::RoomDataState { room_id, pair_id, .. } => Some(PairReport::RoomData {
-                pair_id: *pair_id,
-                room_id,
-            }),
-            Self::FlowState { flow_id, pair_id, state } => Some(PairReport::Flow {
-                pair_id: *pair_id,
-                flow_id: *flow_id,
-                state: *state,
-            }),
-            _ => None,
-        }
-    }
-
-    /// A room command that sends or receives over its session's peer transport.
-    pub(crate) fn needs_peer(&self) -> bool {
-        matches!(self,
-            Self::Publish { .. } | Self::Subscribe { enabled: true, .. }
-            | Self::Voice { joined: true, .. } | Self::FileOffer { available: true, .. }
-            | Self::FileReceive { enabled: true, .. }
-            | Self::JoinWatch { mode: Some(WatchMode::Peer), .. })
-    }
-
-    /// Commands whose durable change is undone when it cannot be saved. The
-    /// authority keeps its state from before the turn only for these, so a
-    /// branch of `Authority::turn` that reports a changed user or header
-    /// record must be listed here: it has nothing to return to otherwise.
-    pub(crate) fn undoable(&self) -> bool {
-        match self {
-            // A join by a personal credential is admitted as its stored user or refused: it
-            // writes no user record. An owner key may renew the owner's, and no credential
-            // makes a new user.
-            Self::Join { credential, owner_key, .. } => owner_key.is_some() || credential.is_none(),
-            Self::SetProfile { .. }
-            | Self::UpdateDomain { .. }
-            | Self::SetRoomCreationPolicy { .. }
-            | Self::AdmitRoom { .. }
-            | Self::DeleteRoom { .. }
-            | Self::HostRegister { .. } => true,
-            Self::HostOutput { output, .. } => output.reply.as_ref().is_some_and(|reply| {
-                matches!(reply.result, crate::host::RoomResult::Deleted { .. })
-            }),
-            _ => false,
-        }
-    }
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -409,7 +301,7 @@ impl Request {
     /// Check the Join header before decoding fields owned by its major version.
     pub fn parse_first(text: &str) -> Result<Self, Box<Event>> {
         fn error((id, code): (Option<String>, &'static str)) -> Box<Event> {
-            Box::new(Event::failure(id, None, code))
+            Box::new(Event::completion(id, None, ReplyResult::Error { code: code.into() }))
         }
         let input: Value = serde_json::from_str(text).map_err(|_| error((None, "invalid_request")))?;
         if input["type"] == "join"
@@ -1341,6 +1233,12 @@ pub enum Event {
         room_id: Option<String>,
         result: ReplyResult,
     },
+    /// An ID-less successful operation may still require a hosted storage commit.
+    #[serde(skip)]
+    Deferred {
+        room_id: Option<String>,
+        result: ReplyResult,
+    },
     HostBound {
         room_id: String,
         binding_id: Uuid,
@@ -1414,20 +1312,11 @@ fn reply_room<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, 
 }
 
 impl Event {
-    /// A request's completion. Without a request ID only a failure has a recipient.
-    pub fn completion(request_id: Option<String>, room_id: Option<String>, result: ReplyResult) -> Option<Self> {
+    pub fn completion(request_id: Option<String>, room_id: Option<String>, result: ReplyResult) -> Self {
         match (request_id, result) {
-            (request_id, ReplyResult::Error { code }) => Some(Self::failure(request_id, room_id, code)),
-            (Some(request_id), result) => Some(Self::Reply { request_id, room_id, result }),
-            (None, _) => None,
-        }
-    }
-
-    pub fn failure(request_id: Option<String>, room_id: Option<String>, code: impl Into<String>) -> Self {
-        let code = code.into();
-        match request_id {
-            Some(request_id) => Self::Reply { request_id, room_id, result: ReplyResult::Error { code } },
-            None => Self::Error { code, room_id },
+            (Some(request_id), result) => Self::Reply { request_id, room_id, result },
+            (None, ReplyResult::Error { code }) => Self::Error { code, room_id },
+            (None, result) => Self::Deferred { room_id, result },
         }
     }
 }

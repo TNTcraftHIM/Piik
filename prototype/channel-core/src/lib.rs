@@ -62,83 +62,79 @@ use wire::{Command, Event, ProfileId, ReplyResult, Request, SnapshotForm};
 pub struct Effects {
     pub events: Vec<(Uuid, Event)>,
     pub close: Vec<Uuid>,
+    /// A member submitted a signed conversation request to its current room writer.
+    pub conversation_to_writer: Option<(Uuid, Event)>,
+    /// Save this change before delivering the command's effects.
+    pub checkpoint: Option<Checkpoint>,
+}
+
+pub enum Checkpoint {
+    User(Rollback),
+    Header(Rollback),
+    /// The host already committed its policy. Its directory projection follows it.
+    HostedSummary,
+}
+
+pub struct Rollback {
+    before: Box<Channel>,
+    prior_events: usize,
+    prior_closes: usize,
+    connection: Uuid,
+    request_id: Option<String>,
+    room: Option<String>,
+    deleted: Option<RequestContext>,
+}
+
+impl Rollback {
+    fn new(
+        channel: &Channel,
+        prior: &Effects,
+        connection: Uuid,
+        request_id: Option<String>,
+        room: Option<&str>,
+    ) -> Self {
+        Self {
+            before: Box::new(channel.clone()),
+            prior_events: prior.events.len(),
+            prior_closes: prior.close.len(),
+            connection,
+            request_id,
+            room: room.map(str::to_owned),
+            deleted: None,
+        }
+    }
+
+    /// Expiry preceded the command and its effects still belong to the restored state.
+    pub fn restore(self, authority: &mut Authority, effects: &mut Effects, now: u64) {
+        authority.channel = *self.before;
+        effects.events.truncate(self.prior_events);
+        effects.close.truncate(self.prior_closes);
+        if let (Some(room), Some(request)) = (&self.room, &self.deleted) {
+            let retired = authority.failed_room_delete(room, request, now);
+            effects.events.extend(retired.events);
+            effects.close.extend(retired.close);
+        }
+        effects.events.push((self.connection, Event::completion(
+            self.request_id, self.room, ReplyResult::Error { code: "storage_failed".into() },
+        )));
+    }
 }
 
 impl Effects {
     fn done(&mut self, connection: Uuid, request_id: Option<String>) {
-        self.complete(connection, request_id, None, ReplyResult::Done);
-    }
-
-    fn complete(&mut self, connection: Uuid, request_id: Option<String>, room_id: Option<String>, result: ReplyResult) {
-        if let Some(event) = Event::completion(request_id, room_id, result) {
-            self.events.push((connection, event));
+        if let Some(request_id) = request_id {
+            self.events.push((connection, Event::Reply {
+                request_id,
+                room_id: None,
+                result: ReplyResult::Done,
+            }));
         }
     }
-}
 
-/// One authority turn: the effects to deliver and what the turn did.
-pub struct Handled {
-    pub effects: Effects,
-    pub outcome: Outcome,
-}
-
-pub enum Outcome {
-    /// The request was refused; its answer is among the effects.
-    Rejected,
-    Committed(Commit),
-}
-
-#[derive(Default)]
-pub struct Commit {
-    /// The durable record this turn changed. Save it before delivering the effects.
-    pub durable: Option<Durable>,
-    /// A hosted room change that its storage owner finishes and answers.
-    pub hosted: Option<HostedRoomChange>,
-    /// A member's signed request for its room's writer, on the writer's connection. It is
-    /// not among the effects: its sender may wait for the writer to take it.
-    pub writer: Option<(Uuid, Event)>,
-}
-
-pub enum Durable {
-    /// The acting user's record.
-    User(Undo),
-    /// The domain header.
-    Header(Undo),
-    /// A host committed this room summary. The header follows it and is never undone.
-    HostedSummary,
-}
-
-/// What restores the domain when a turn's durable change cannot be saved.
-pub struct Undo {
-    /// The authority as it was before this turn and its expiry.
-    pub before: Box<Authority>,
-    /// The request this turn completed, to be answered with `storage_failed`.
-    pub reply: ReplyTo,
-    /// A host removed this room's data for this request. Once restored, the room
-    /// stays listed as unavailable so that its removal can be retried.
-    pub deleted: Option<(String, RequestContext)>,
-}
-
-pub struct ReplyTo {
-    pub connection: Uuid,
-    pub request_id: Option<String>,
-    pub room_id: Option<String>,
-}
-
-pub enum HostedRoomChange {
-    /// The reserved room that the hosting owner opens before answering.
-    Created(host::RoomSummary),
-    /// The room whose retired data the storage owner removes before answering.
-    Deleted(String),
-}
-
-impl Outcome {
-    fn committed() -> Self {
-        Self::Committed(Commit::default())
-    }
-
-    fn durable(durable: Option<Durable>) -> Self {
-        Self::Committed(Commit { durable, ..Commit::default() })
+    fn room_error(&mut self, connection: Uuid, id: Option<String>, room: &str, code: &str) {
+        self.events.push((connection, Event::completion(
+            id, Some(room.into()), ReplyResult::Error { code: code.into() },
+        )));
     }
 }
 
@@ -354,77 +350,33 @@ impl Authority {
     }
 
     /// Apply a validated request only through its current connection binding.
-    pub fn handle(&mut self, connection: Uuid, request: Request, now: u64) -> Handled {
-        // Undoing a turn also undoes its expiry; the next turn expires again. A join is taken
-        // only from a connection without a session and every other command only from one with,
-        // so a turn that this will refuse keeps no copy.
-        let joined = self.channel.identity.session_for_connection(connection).is_some();
-        let joining = matches!(request.command, Command::Join { .. });
-        let mut before = (joined != joining && request.command.undoable()).then(|| Box::new(self.clone()));
+    pub fn handle(&mut self, connection: Uuid, request: Request, now: u64) -> Effects {
         let mut effects = self.expire(now);
-        let outcome = self.turn(connection, request, now, &mut effects, &mut before);
-        Handled { effects, outcome }
-    }
-
-    fn undo(before: &mut Option<Box<Self>>, reply: ReplyTo) -> Undo {
-        Undo {
-            before: before.take().expect("an undoable command keeps its checkpoint"),
-            reply,
-            deleted: None,
-        }
-    }
-
-    fn reject(
-        effects: &mut Effects,
-        connection: Uuid,
-        request_id: Option<String>,
-        room_id: Option<&str>,
-        code: &'static str,
-    ) -> Outcome {
-        effects.events.push((connection, Event::failure(request_id, room_id.map(str::to_owned), code)));
-        Outcome::Rejected
-    }
-
-    fn turn(
-        &mut self,
-        connection: Uuid,
-        request: Request,
-        now: u64,
-        effects: &mut Effects,
-        before: &mut Option<Box<Self>>,
-    ) -> Outcome {
         let Some(session_id) = self.channel.identity.session_for_connection(connection) else {
-            return self.join(connection, request, now, effects, before);
+            self.join(connection, request, now, &mut effects);
+            return effects;
         };
         // Transport completion can arrive after its last lease has retired.
         if !self.channel.current_report(session_id, &request.command) {
             effects.done(connection, request.request_id);
-            return Outcome::committed();
+            return effects;
         }
         if let Command::Conversation { packet } = request.command {
-            return match self.channel.relay_conversation(session_id, packet) {
-                Ok(None) => Outcome::committed(),
-                Ok(Some((recipient, event, channel::ConversationDelivery::ToWriter))) => {
-                    Outcome::Committed(Commit {
-                        writer: self.current_connection(recipient).map(|writer| (writer, event)),
-                        ..Commit::default()
-                    })
+            match self.channel.relay_conversation(session_id, packet) {
+                Ok(None) => {}
+                Ok(Some((target, event, channel::ConversationDelivery::ToWriter))) => {
+                    effects.conversation_to_writer = Some((target, event));
                 }
-                Ok(Some((recipient, event, delivery))) => {
-                    self.deliver(recipient, event, effects);
+                Ok(Some((target, event, delivery))) => {
+                    effects.events.push((target, event));
                     if matches!(delivery, channel::ConversationDelivery::AdvancedHistory) {
-                        self.broadcast(None, effects);
+                        self.broadcast(None, &mut effects);
                     }
-                    Outcome::committed()
                 }
-                Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-            };
+                Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+            }
+            return effects;
         }
-        let reply = |room_id: Option<&str>| ReplyTo {
-            connection,
-            request_id: request.request_id.clone(),
-            room_id: room_id.map(str::to_owned),
-        };
         let context = RequestContext {
             connection,
             session_id,
@@ -433,7 +385,7 @@ impl Authority {
         };
         match &request.command {
             Command::Profiles { ids, after, query } => {
-                return match request
+                match request
                     .request_id
                     .clone()
                     .ok_or("invalid_request_id")
@@ -447,45 +399,42 @@ impl Authority {
                                 result: ReplyResult::Profiles { profiles, total, next_cursor },
                             })
                     }) {
-                    Ok(event) => {
-                        effects.events.push((connection, event));
-                        Outcome::committed()
-                    }
-                    Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-                };
+                    Ok(event) => effects.events.push((connection, event)),
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
             }
             Command::CancelRoomCreation { room_id } => {
-                self.cancel_reservation(session_id, room_id, effects);
+                self.cancel_reservation(session_id, room_id, &mut effects);
                 effects.done(connection, request.request_id);
-                return Outcome::committed();
+                return effects;
             }
             Command::CreateRoom { room, .. } => {
-                return match self.channel.create_room(session_id, room.clone()) {
+                match self.channel.create_room(session_id, room.clone()) {
                     Ok(room) => {
-                        self.broadcast(None, effects);
-                        if self.hosting_mode() == wire::HostingMode::Hosted {
-                            // The hosting owner opens the reserved room before answering.
-                            return Outcome::Committed(Commit {
-                                hosted: Some(HostedRoomChange::Created(room)),
-                                ..Commit::default()
-                            });
-                        }
-                        effects.complete(connection, request.request_id, None, ReplyResult::RoomCreated { room });
-                        Outcome::committed()
+                        self.broadcast(None, &mut effects);
+                        effects.events.push((
+                            connection,
+                            Event::completion(request.request_id, None, ReplyResult::RoomCreated { room }),
+                        ));
                     }
-                    Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-                };
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
             }
             Command::AdmitRoom { room } => {
-                return match self.channel.admit_room(session_id, room.clone()) {
+                let before = (!self.channel.remote.contains_key(&room.id)).then(||
+                    Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None)
+                );
+                match self.channel.admit_room(session_id, room.clone()) {
                     Ok(()) => {
-                        self.broadcast(None, effects);
-                        let undo = Self::undo(before, reply(None));
+                        effects.checkpoint = before.map(Checkpoint::Header);
+                        self.broadcast(None, &mut effects);
                         effects.done(connection, request.request_id);
-                        Outcome::durable(Some(Durable::Header(undo)))
                     }
-                    Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-                };
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
             }
             Command::DeleteRoom {
                 room_id,
@@ -496,87 +445,74 @@ impl Authority {
                 let hosted_data = self.hosting_mode() == wire::HostingMode::Hosted
                     && room.is_some_and(|room| !room.is_reserved());
                 if let Err(code) = self.channel.can_remove_room(session_id, room_id) {
-                    return Self::reject(effects, connection, request.request_id, Some(room_id), code);
-                }
-                // An authorized removal checkpoints the directory, forwarded or not.
-                let undo = Self::undo(before, reply(Some(room_id)));
-                if self.channel.room_online(room_id)
+                    effects.room_error(connection, request.request_id, room_id, code);
+                } else if self.channel.room_online(room_id)
                     && (hosted_data
                         || (*delete_data
                             && room.is_some_and(|room| room.summary().creator_id == actor)))
                 {
-                    return match self.channel.forward_room(
+                    match self.channel.forward_room(
                         room_id,
                         context,
                         Command::DeleteRoom {
                             room_id: room_id.clone(),
                             delete_data: true,
                         },
-                        now,
                     ) {
-                        // Nothing durable changes until the writer confirms the removal; its
-                        // output with the reply is the turn that saves the header.
-                        Ok((session, event)) => {
-                            self.deliver(session, event, effects);
-                            Outcome::committed()
+                        Ok((session, event)) => self.deliver(session, event, &mut effects),
+                        Err(code) => {
+                            effects.room_error(connection, request.request_id, room_id, code)
                         }
-                        Err(code) => Self::reject(effects, connection, request.request_id, Some(room_id), code),
-                    };
+                    }
+                } else {
+                    if self.channel.has_saved_room(room_id) {
+                        effects.checkpoint = Some(Checkpoint::Header(Rollback::new(
+                            &self.channel, &effects, connection, request.request_id.clone(), Some(room_id),
+                        )));
+                    }
+                    if hosted_data {
+                        self.channel
+                            .pending_room_deletions
+                            .insert(room_id.clone(), room.unwrap().summary().creator_id);
+                    }
+                    for (room, reply) in self.channel.remove_room(room_id, actor, now) {
+                        self.room_reply(&room, reply, &mut effects);
+                    }
+                    self.broadcast(None, &mut effects);
+                    effects.events.push((
+                        connection,
+                        Event::completion(
+                            request.request_id,
+                            Some(room_id.clone()),
+                            ReplyResult::Deleted { data_removed: false },
+                        ),
+                    ));
                 }
-                if hosted_data {
-                    self.channel
-                        .pending_room_deletions
-                        .insert(room_id.clone(), room.unwrap().summary().creator_id);
-                }
-                for (room, reply) in self.channel.remove_room(room_id, actor, now) {
-                    self.room_reply(&room, reply, effects);
-                }
-                self.broadcast(None, effects);
-                if self.channel.pending_room_deletions.contains_key(room_id) {
-                    // The storage owner answers once the room's retired data is gone.
-                    return Outcome::Committed(Commit {
-                        durable: Some(Durable::Header(undo)),
-                        hosted: Some(HostedRoomChange::Deleted(room_id.clone())),
-                        ..Commit::default()
-                    });
-                }
-                effects.complete(
-                    connection,
-                    request.request_id,
-                    Some(room_id.clone()),
-                    ReplyResult::Deleted { data_removed: false },
-                );
-                return Outcome::durable(Some(Durable::Header(undo)));
+                return effects;
             }
             Command::RoomTopology {
                 room_id,
                 publication_id,
             } => {
-                return match self
+                match self
                     .channel
                     .room_topology(room_id, session_id, *publication_id)
                 {
-                    Ok(topology) => {
-                        effects.complete(
-                            connection,
-                            request.request_id,
-                            Some(room_id.clone()),
-                            ReplyResult::Topology { topology },
-                        );
-                        Outcome::committed()
-                    }
-                    Err(code) => Self::reject(effects, connection, request.request_id, Some(room_id), code),
-                };
+                    Ok(topology) => effects.events.push((
+                        connection,
+                        Event::completion(request.request_id, Some(room_id.clone()), ReplyResult::Topology { topology }),
+                    )),
+                    Err(code) => effects.room_error(connection, request.request_id, room_id, code),
+                }
+                return effects;
             }
             Command::HostRegister {
                 room,
                 resume_binding,
             } => {
-                let directory_changed = self
-                    .channel
-                    .remote
-                    .get(&room.id)
-                    .is_none_or(|current| current.is_reserved() || current.summary() != room);
+                let before = self.channel.remote.get(&room.id)
+                    .filter(|current| current.is_reserved() || current.summary() != room)
+                    .map(|_| Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None));
                 let result = self.channel.register_host(
                     session_id,
                     connection,
@@ -584,114 +520,95 @@ impl Authority {
                     *resume_binding,
                     now,
                 );
-                return match result {
+                match result {
                     Ok((events, replies)) => {
+                        effects.checkpoint = before.map(Checkpoint::Header);
                         for (room, reply) in replies {
-                            self.room_reply(&room, reply, effects);
+                            self.room_reply(&room, reply, &mut effects);
                         }
                         for (session, event) in events {
-                            self.deliver(session, event, effects);
+                            self.deliver(session, event, &mut effects);
                         }
-                        self.broadcast(None, effects);
-                        let durable = directory_changed
-                            .then(|| Durable::Header(Self::undo(before, reply(None))));
+                        self.broadcast(None, &mut effects);
                         effects.done(connection, request.request_id);
-                        Outcome::durable(durable)
                     }
-                    Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-                };
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
             }
             Command::HostUnsupported { room_id, binding_id, revision } => {
-                return match self.channel.unsupported_host_input(room_id, session_id, connection, *binding_id, *revision, now) {
-                    Ok(accepted) => {
-                        self.finish_host_turn(room_id, accepted, now, effects);
-                        Outcome::committed()
-                    }
-                    Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-                };
+                match self.channel.unsupported_host_input(room_id, session_id, connection, *binding_id, *revision, now) {
+                    Ok(accepted) => self.finish_host_turn(room_id, accepted, now, &mut effects),
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
             }
             Command::HostOutput { room_id, output } => {
-                let directory_changed = self
-                    .channel
-                    .remote
-                    .get(room_id)
-                    .is_some_and(|room| *room.summary() != output.projection.summary);
-                return match self.channel.accept_host(room_id, session_id, connection, output.clone(), now) {
+                let before = output.reply.as_ref()
+                    .filter(|reply| matches!(reply.result, RoomResult::Deleted { data_removed: true }))
+                    .map(|reply| {
+                        let mut rollback = Rollback::new(&self.channel, &effects, reply.context.connection,
+                            reply.context.request_id.clone(), Some(room_id));
+                        rollback.deleted = Some(reply.context.clone());
+                        rollback
+                    });
+                match self.channel.accept_host(room_id, session_id, connection, output.clone(), now) {
                     Ok(accepted) => {
-                        // An output the binding had already passed is acknowledged and applies nothing.
-                        let directory_changed = directory_changed && accepted.projection_applied;
-                        self.finish_host_turn(room_id, accepted, now, effects);
-                        let deletion = output
-                            .reply
-                            .as_ref()
-                            .filter(|reply| matches!(reply.result, RoomResult::Deleted { .. }));
-                        let durable = match deletion {
-                            // A deletion is the domain's decision, undone if it cannot be saved.
-                            Some(reply) => {
-                                let data_removed = matches!(reply.result, RoomResult::Deleted { data_removed: true });
-                                (data_removed || directory_changed).then(|| {
-                                    let mut undo = Self::undo(before, ReplyTo {
-                                        connection: reply.context.connection,
-                                        request_id: reply.context.request_id.clone(),
-                                        room_id: Some(room_id.clone()),
-                                    });
-                                    undo.deleted = data_removed.then(|| (room_id.clone(), reply.context.clone()));
-                                    Durable::Header(undo)
-                                })
-                            }
-                            None => directory_changed.then_some(Durable::HostedSummary),
+                        effects.checkpoint = if accepted.deleted_by.is_some() {
+                            before.map(Checkpoint::Header)
+                        } else {
+                            accepted.summary_changed.then_some(Checkpoint::HostedSummary)
                         };
-                        Outcome::durable(durable)
+                        self.finish_host_turn(room_id, accepted, now, &mut effects);
                     }
-                    Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-                };
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
             }
             Command::HostStop {
                 room_id,
                 binding_id,
             } => {
-                return match self
+                match self
                     .channel
                     .stop_host(room_id, session_id, *binding_id, now)
                 {
                     Ok(replies) => {
                         for (room, reply) in replies {
-                            self.room_reply(&room, reply, effects);
+                            self.room_reply(&room, reply, &mut effects);
                         }
-                        self.broadcast(None, effects);
+                        self.broadcast(None, &mut effects);
                         effects.done(connection, request.request_id);
-                        Outcome::committed()
                     }
-                    Err(code) => Self::reject(effects, connection, request.request_id, None, code),
-                };
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
             }
             _ => {}
         }
         if let Some(room) = self.channel.command_room(session_id, &request.command) {
-            return match self.channel.forward_room(&room, context, request.command, now) {
-                Ok((session, event)) => {
-                    self.deliver(session, event, effects);
-                    Outcome::committed()
-                }
-                Err(code) => Self::reject(effects, connection, request.request_id, Some(&room), code),
-            };
+            match self.channel.forward_room(&room, context, request.command) {
+                Ok((session, event)) => self.deliver(session, event, &mut effects),
+                Err(code) => effects.room_error(connection, request.request_id, &room, code),
+            }
+            return effects;
         }
-        let reply = reply(None);
         let sync_hosts = matches!(request.command, Command::Leave);
         let snapshot_form = self.channel.identity.sessions[&session_id].snapshot_form;
-        match self.channel.handle(session_id, request.command, now) {
+        match self.channel.handle(&context, request.command, &effects) {
             Ok(outcome) => {
+                effects.checkpoint = outcome.checkpoint;
                 for (room, reply) in outcome.replies {
-                    self.room_reply(&room, reply, effects);
+                    self.room_reply(&room, reply, &mut effects);
                 }
                 for (recipient, event) in outcome.events {
-                    self.deliver(recipient, event, effects);
+                    self.deliver(recipient, event, &mut effects);
                 }
                 if sync_hosts {
-                    self.sync_hosts(effects, true, now);
+                    self.sync_hosts(&mut effects, true, now);
                 }
                 if outcome.broadcast {
-                    self.broadcast(None, effects);
+                    self.broadcast(None, &mut effects);
                 }
                 if outcome.leave {
                     effects.events.push((connection, self.state_event(session_id, snapshot_form)));
@@ -700,13 +617,13 @@ impl Authority {
                 if outcome.leave {
                     effects.close.push(connection);
                 }
-                Outcome::durable(outcome.record.map(|record| match record {
-                    channel::Record::User => Durable::User(Self::undo(before, reply)),
-                    channel::Record::Header => Durable::Header(Self::undo(before, reply)),
-                }))
             }
-            Err(code) => Self::reject(effects, connection, request.request_id, None, code),
+            Err(code) => effects.events.push((
+                connection,
+                Event::completion(request.request_id, None, ReplyResult::Error { code: code.into() }),
+            )),
         }
+        effects
     }
 
     pub fn disconnect(&mut self, connection: Uuid, now: u64) -> Effects {
@@ -757,14 +674,7 @@ impl Authority {
         effects
     }
 
-    fn join(
-        &mut self,
-        connection: Uuid,
-        request: Request,
-        now: u64,
-        effects: &mut Effects,
-        before: &mut Option<Box<Self>>,
-    ) -> Outcome {
+    fn join(&mut self, connection: Uuid, request: Request, now: u64, effects: &mut Effects) {
         let Command::Join {
             version,
             snapshot_form,
@@ -786,13 +696,15 @@ impl Authority {
                 },
             ));
             effects.close.push(connection);
-            return Outcome::Rejected;
+            return;
         };
         if !version.is_compatible() {
             effects.events.push((connection, Event::IncompatibleVersion { version: PRODUCT_VERSION }));
             effects.close.push(connection);
-            return Outcome::Rejected;
+            return;
         }
+        let before = self.channel.identity.admission_changes_user(credential.as_deref(), owner_key.as_deref())
+            .then(|| Rollback::new(&self.channel, effects, connection, None, None));
         match self.channel.join(
             Admission {
                 version,
@@ -812,6 +724,7 @@ impl Authority {
             now,
         ) {
             Ok(admitted) => {
+                effects.checkpoint = before.map(Checkpoint::User);
                 if let Some(old) = admitted
                     .replaced_connection
                     .filter(|old| *old != connection)
@@ -843,9 +756,6 @@ impl Authority {
                 effects.events.push((connection, welcome));
                 self.sync_hosts(effects, admitted.peer_transport_withdrawn, now);
                 self.broadcast(Some(admitted.session_id), effects);
-                // An admission is answered without a request ID, whether refused or not.
-                let reply = ReplyTo { connection, request_id: None, room_id: None };
-                Outcome::durable(admitted.user_changed.then(|| Durable::User(Self::undo(before, reply))))
             }
             Err(code) => {
                 effects.events.push((
@@ -856,7 +766,6 @@ impl Authority {
                     },
                 ));
                 effects.close.push(connection);
-                Outcome::Rejected
             }
         }
     }
@@ -871,6 +780,13 @@ impl Authority {
         {
             effects.events.push((connection, event));
         }
+    }
+
+    fn error(connection: Uuid, request_id: Option<String>, code: &str, effects: &mut Effects) {
+        effects.events.push((
+            connection,
+            Event::completion(request_id, None, ReplyResult::Error { code: code.into() }),
+        ));
     }
 
     fn sync_hosts(&mut self, effects: &mut Effects, invalidate_projection: bool, now: u64) {
@@ -920,7 +836,10 @@ impl Authority {
             RoomResult::Topology { .. } => RoomResult::Done,
             result => result,
         };
-        effects.complete(context.connection, context.request_id, Some(room_id.into()), completion.into());
+        effects.events.push((
+            context.connection,
+            Event::completion(context.request_id, Some(room_id.into()), completion.into()),
+        ));
     }
 
     fn publish_input_states(&mut self, effects: &mut Effects) {

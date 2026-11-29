@@ -50,6 +50,7 @@ pub(crate) enum ConversationDelivery {
 
 #[derive(Default)]
 pub(crate) struct HostAcceptance {
+    pub summary_changed: bool,
     pub projection_applied: bool,
     pub state_changed: bool,
     pub repair_input: Option<(Uuid, Event)>,
@@ -58,18 +59,11 @@ pub(crate) struct HostAcceptance {
 }
 
 pub struct Outcome {
+    pub checkpoint: Option<crate::Checkpoint>,
     pub events: Vec<(Uuid, Event)>,
     pub replies: Vec<RetiredRoomReply>,
     pub broadcast: bool,
     pub leave: bool,
-    pub record: Option<Record>,
-}
-
-/// The durable record a committed command changed.
-#[derive(Clone, Copy)]
-pub(crate) enum Record {
-    User,
-    Header,
 }
 
 fn screen_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap<Uuid, crate::Endpoint>) -> bool {
@@ -233,10 +227,15 @@ impl Channel {
 
     pub fn handle(
         &mut self,
-        session_id: Uuid,
+        context: &RequestContext,
         command: Command,
-        now: u64,
+        prior: &crate::Effects,
     ) -> Result<Outcome, &'static str> {
+        let session_id = context.session_id;
+        let now = context.now;
+        let rollback = |channel: &Channel| crate::Rollback::new(
+            channel, prior, context.connection, context.request_id.clone(), None,
+        );
         let user_id = self
             .identity
             .sessions
@@ -245,27 +244,36 @@ impl Channel {
             .user_id;
         let mut events = Vec::new();
         let mut broadcast = false;
+        let mut checkpoint = None;
         let mut confirmed_peer = None;
         let mut observed_peer = None;
         let mut leave = false;
         let mut replies = Vec::new();
-        let mut record = None;
         match command {
             Command::Join { .. } => return Err("already_joined"),
             Command::SetProfile { name, avatar } => {
+                if self.identity.users[&user_id].changes_profile(name.as_deref(), avatar.as_ref()) {
+                    checkpoint = Some(crate::Checkpoint::User(rollback(self)));
+                }
                 broadcast = self.identity
                     .users
                     .get_mut(&user_id)
                     .unwrap()
                     .set_profile(name, avatar)?;
-                record = broadcast.then_some(Record::User);
             }
             Command::UpdateDomain { name, icon, ask_unnamed_member_name } => {
                 if user_id != self.identity.owner_id {
                     return Err("forbidden");
                 }
+                let name = name.map(|name| title(&name).ok_or("invalid_domain_name")).transpose()?;
+                if name.as_ref().is_some_and(|name| name != &self.name)
+                    || icon.as_ref().is_some_and(|icon| icon != &self.icon)
+                    || ask_unnamed_member_name.is_some_and(|ask| ask != self.ask_unnamed_member_name)
+                {
+                    checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
+                }
                 if let Some(name) = name {
-                    self.name = title(&name).ok_or("invalid_domain_name")?;
+                    self.name = name;
                 }
                 if let Some(icon) = icon {
                     self.icon = icon;
@@ -274,15 +282,16 @@ impl Channel {
                     self.ask_unnamed_member_name = ask;
                 }
                 broadcast = true;
-                record = Some(Record::Header);
             }
             Command::SetRoomCreationPolicy { policy } => {
                 if user_id != self.identity.owner_id {
                     return Err("forbidden");
                 }
+                if self.room_creation_policy != policy {
+                    checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
+                }
                 replies = self.set_room_creation_policy(policy);
                 broadcast = true;
-                record = Some(Record::Header);
             }
             Command::HostRegister { .. }
             | Command::Conversation { .. }
@@ -448,11 +457,11 @@ impl Channel {
             }
         }
         Ok(Outcome {
+            checkpoint,
             events,
             replies,
             broadcast,
             leave,
-            record,
         })
     }
 
@@ -778,14 +787,30 @@ impl Channel {
     }
 
     pub(crate) fn command_room(&self, session: Uuid, command: &Command) -> Option<String> {
-        match command.room_address()? {
-            RoomAddress::Id(room_id) => Some(room_id.to_owned()),
-            RoomAddress::Publication(publication_id) => {
-                self.publication_room_id(publication_id).or_else(|| {
-                    let Command::Subscribe { enabled: false, .. } = command else {
-                        return None;
-                    };
-                    let old = crate::wire::ViewSource::Screen(publication_id);
+        match command {
+            Command::StartWatch { room_id, .. }
+            | Command::SetWatchByteSource { room_id, .. }
+            | Command::UpdateWatch { room_id, .. }
+            | Command::JoinWatch { room_id, .. }
+            | Command::StopWatch { room_id, .. }
+            | Command::Browse { room_id, .. }
+            | Command::RoomDataState { room_id, .. }
+            | Command::FileOffer { room_id, .. }
+            | Command::ByteBranchRefused { room_id, .. }
+            | Command::ForwardingAvailable { room_id, .. }
+            | Command::FileReceive { room_id, .. }
+            | Command::ObserveFiles { room_id, .. }
+            | Command::UpdateRoom { room_id, .. }
+            | Command::EnterRoom { room_id, .. }
+            | Command::RoomInvite { room_id }
+            | Command::GetRoomInvite { room_id }
+            | Command::RevokeRoomAccess { room_id, .. }
+            | Command::Voice { room_id, .. } => Some(room_id.clone()),
+            Command::RelayCapacity { room_id, .. } => Some(room_id.clone()),
+            Command::Publish { publication } => Some(publication.room_id.clone()),
+            Command::Subscribe { publication_id, enabled: false, .. } => {
+                self.publication_room_id(*publication_id).or_else(|| {
+                    let old = crate::wire::ViewSource::Screen(*publication_id);
                     self.remote.iter().find_map(|(id, room)| {
                         let view = room.projection()?.views.get(&session)?;
                         (view.authorized && view.handoffs.iter().any(|p| p.predecessor == old))
@@ -793,10 +818,21 @@ impl Channel {
                     })
                 })
             }
-            RoomAddress::Flow { pair_id, flow_id } => self
+            Command::Unpublish { publication_id, .. }
+            | Command::SetScreenDirectLimit { publication_id, .. }
+            | Command::SetTitle { publication_id, .. }
+            | Command::SetPaused { publication_id, .. }
+            | Command::TransferSource { publication_id, .. }
+            | Command::Subscribe { publication_id, .. } => {
+                self.publication_room_id(*publication_id)
+            }
+            Command::FlowState {
+                flow_id, pair_id, ..
+            } => self
                 .transports
-                .flow(pair_id, flow_id)
+                .flow(*pair_id, *flow_id)
                 .and_then(|flow| self.publication_room_id(flow.publication_id)),
+            _ => None,
         }
     }
 
@@ -1019,6 +1055,11 @@ impl Channel {
         }
     }
 
+    pub(crate) fn has_saved_room(&self, id: &str) -> bool {
+        self.remote.get(id).is_some_and(|room| !room.is_reserved())
+            || self.restorable_rooms.contains_key(id)
+    }
+
     pub(crate) fn can_remove_room(&self, session: Uuid, id: &str) -> Result<(), &'static str> {
         let member = self
             .identity
@@ -1082,9 +1123,7 @@ impl Channel {
             .sessions
             .get(&address.recipient)
             .ok_or("session_expired")?;
-        if recipient.connection.is_none() {
-            return Err("disconnected");
-        }
+        let connection = recipient.connection.ok_or("disconnected")?;
         let endpoint = self
             .identity
             .sessions
@@ -1109,7 +1148,7 @@ impl Channel {
                     result: crate::wire::ReplyResult::Error { code: code.into() },
                 };
                 return Ok(Some((
-                    address.recipient,
+                    connection,
                     error,
                     ConversationDelivery::ToReader,
                 )));
@@ -1146,7 +1185,7 @@ impl Channel {
             ConversationDelivery::ToReader
         };
         Ok(Some((
-            address.recipient,
+            connection,
             Event::Conversation { packet },
             delivery,
         )))
@@ -1206,8 +1245,8 @@ impl Channel {
         id: &str,
         context: RequestContext,
         command: Command,
-        now: u64,
     ) -> Result<(Uuid, Event), &'static str> {
+        let now = context.now;
         if let Command::UpdateRoom {
             access,
             hidden,
@@ -1289,18 +1328,24 @@ impl Channel {
     }
 
     pub(crate) fn current_report(&self, session: Uuid, command: &Command) -> bool {
-        match command.pair_report() {
-            None => true,
-            Some(PairReport::Link(pair_id)) => self.peer(session, pair_id).is_some(),
-            Some(PairReport::RoomData { pair_id, room_id }) => {
-                self.peer(session, pair_id).is_some()
-                    && self.transports.serves_room(pair_id, room_id)
+        match command {
+            Command::RoomDataState {
+                room_id, pair_id, ..
+            } => {
+                self.peer(session, *pair_id).is_some()
+                    && self.transports.serves_room(*pair_id, room_id)
             }
-            Some(PairReport::Flow {
-                pair_id,
+            Command::FlowState {
                 flow_id,
+                pair_id,
                 state,
-            }) => self.flow_direction(session, pair_id, flow_id, state).is_some(),
+            } => self
+                .flow_direction(session, *pair_id, *flow_id, *state)
+                .is_some(),
+            Command::Signal { pair_id, .. } | Command::LinkState { pair_id, .. } => {
+                self.peer(session, *pair_id).is_some()
+            }
+            _ => true,
         }
     }
 
@@ -1447,6 +1492,7 @@ impl Channel {
                 unreachable!()
             };
             return Ok(HostAcceptance {
+                summary_changed: false,
                 deleted_by: Some(member.user_id),
                 projection_applied: false,
                 state_changed: false,
@@ -1958,12 +2004,10 @@ impl Channel {
                     || f.terminal.iter().any(|&(i,j)| i as usize >= f.after.len() || j as usize >= f.after.len() || !ordinary(&f.after[i as usize]))
             }) { return Err("invalid_room_projection"); }
         }
-        let current_projection =
-            binding.routes_current() && binding.scope_current() && binding.read_policy_current();
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);
-        let unchanged_projection =
-            room.apply_output(output.revision, output.projection, current_projection);
+        let summary_changed = room.summary() != &output.projection.summary;
+        let unchanged_projection = room.apply_output(output.revision, output.projection);
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
         for (first, second) in retired {
@@ -1977,6 +2021,7 @@ impl Channel {
         ));
         self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
+        accepted.summary_changed = summary_changed;
         accepted.state_changed = unchanged.as_ref().is_none_or(|(transports, projections)| {
             transports != &self.transports
                 || self.remote.values().map(|room| room.projection()).ne(projections.iter().map(Option::as_ref))
@@ -2009,6 +2054,7 @@ impl Channel {
                 && identity.member(member.user_id).ok().as_ref() == Some(member)
         });
         HostAcceptance {
+            summary_changed: false,
             deleted_by: None,
             projection_applied,
             state_changed: projection_applied,

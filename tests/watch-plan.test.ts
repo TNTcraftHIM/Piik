@@ -16,14 +16,13 @@ function track(value: number, kind: "video" | "audio", extra: Partial<{ codec: s
     language: "und", role: extra.role ?? "", width: height && Math.round(height * 16 / 9), height, bandwidth: extra.bandwidth ?? null, frameRate: null };
 }
 
-test("a start tries the page's own source first, with the site's address behind the App's bytes, and never the page itself", () => {
+test("a start tries the page's own source first, with the site's address behind the App's bytes", () => {
   const choices = [{ id: id(1), order: 1, displayURL: "https://media.test/master.m3u8", name: "master.m3u8", format: "hls" as const },
     { id: id(2), order: 2, displayURL: "https://media.test/film.mp4", name: "film.mp4", format: "file" as const }];
   const mpd = [{ candidate: { id: id(3), order: 3, name: "manifest.mpd", hostname: "media.test" } }];
   expect(watchOffers({ choices, indexed: [indexed(4, "video", [1280, 720]), indexed(5, "audio")], mpd })).toEqual([
     { kind: "forward", id: id(1) }, { kind: "direct", id: id(1) }, { kind: "forward", id: id(2) }, { kind: "direct", id: id(2) },
     { kind: "mpd", choiceId: id(3) }, { kind: "indexed", videoId: id(4), audioId: id(5) }]);
-  // A page nothing can be taken out of offers nothing: its start fails, and the page is the person's to choose.
   expect(watchOffers({ choices: [], indexed: [], mpd: [] })).toEqual([]);
 });
 
@@ -41,6 +40,25 @@ test("an earlier advertisement audio track does not replace the selected picture
     indexed(5, "audio", undefined, 4.02322)];
   expect(watchOffers({ choices: [], indexed: tracks, mpd: [] }))
     .toEqual([{ kind: "indexed", videoId: id(1), audioId: id(4) }]);
+});
+
+test("the selected player's duration guides the private preview of separately loaded tracks", () => {
+  const ad = indexed(1, "video", [1920, 1080], 30);
+  const film = indexed(2, "video", [1280, 720], 5400);
+  const audio = [indexed(3, "audio", undefined, 30), indexed(4, "audio", undefined, 5400)];
+  const offer = (videos: WatchIndexedChoice[], duration?: number | null) =>
+    watchOffers({ choices: [], indexed: [...videos, ...audio], mpd: [] }, duration)[0];
+  const adOffer = { kind: "indexed", videoId: id(1), audioId: id(3) };
+  const filmOffer = { kind: "indexed", videoId: id(2), audioId: id(4) };
+  for (const videos of [[ad, film], [film, ad]]) {
+    expect(offer(videos, 5399.5)).toEqual(filmOffer);
+    expect(offer(videos, 30)).toEqual(adOffer);
+    for (const unavailable of [undefined, null, 0, Infinity]) expect(offer(videos, unavailable)).toEqual(adOffer);
+  }
+  const sameDuration = indexed(2, "video", [1280, 720], 30);
+  expect(offer([sameDuration, ad], 30)).toEqual(adOffer);
+  const samePicture = indexed(2, "video", [1920, 1080], 30);
+  expect(offer([samePicture, ad], 30)).toEqual({ kind: "indexed", videoId: id(2), audioId: id(3) });
 });
 
 test("a manifest defaults to the largest picture up to 1080 lines, the widest decoded codec among equals, and the main sound", () => {

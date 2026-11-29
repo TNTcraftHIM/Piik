@@ -543,23 +543,23 @@ impl RemoteRoom {
     /// Pauses and, unlike `pause`, also drops the projection, so the directory shows the
     /// room by its summary alone. The creation policy uses it for a room it no longer permits.
     pub(crate) fn pause_and_drop_projection(&mut self) -> Vec<RetiredRoomReply> {
-        // Dropped first: pausing would only empty what is discarded here.
         self.projection = None;
         self.pause()
     }
 
-    /// Apply a validated host output at this revision. Returns whether the projection is
-    /// unchanged. A projection that was not `current` is replaced whatever it holds, so the
-    /// two are compared only when it was.
-    pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection, current: bool) -> bool {
+    /// Apply a validated host output at this revision. Returns whether the previous
+    /// projection was current and remained unchanged.
+    pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
         let binding = self.binding.as_mut().unwrap();
+        let was_current =
+            binding.routes_current() && binding.scope_current() && binding.read_policy_current();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
             next.last_message_seq = next.last_message_seq.max(previous.last_message_seq);
         }
-        let unchanged = current && self.projection.as_ref() == Some(&next);
+        let unchanged = was_current && self.projection.as_ref() == Some(&next);
         // Public access alone applies to every visitor. Only a personal room
         // interaction, or the host's private grant, qualifies for offline status.
         self.known_sessions
