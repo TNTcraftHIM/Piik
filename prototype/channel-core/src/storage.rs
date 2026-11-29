@@ -108,12 +108,12 @@ impl Storage {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(read_error)?;
         let existing: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('checkpoint','message','attachment'))", [], |row| row.get(0)).map_err(read_error)?;
-        if version != 11
+        if version != 12
             && (version != 0 || existing || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE))
         {
             return Err(StorageDataError("unsupported_storage_version".into()).into());
         }
-        if version == 11 {
+        if version == 12 {
             let tables: u32 = connection.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('checkpoint','message','deleted_message')", [], |row| row.get(0)).map_err(read_error)?;
             if tables != 3 {
                 return Err(StorageDataError("invalid_storage_schema".into()).into());
@@ -128,17 +128,24 @@ impl Storage {
                room_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL UNIQUE,
                user_id TEXT NOT NULL, nonce TEXT NOT NULL, text TEXT NOT NULL,
                time INTEGER NOT NULL, attachments TEXT NOT NULL, reactions TEXT NOT NULL,
-               archived_author_name TEXT, inline_images TEXT NOT NULL, mentions TEXT NOT NULL, reply TEXT,
+               archived_author_name TEXT, inline_images TEXT NOT NULL, mentions TEXT NOT NULL, reply TEXT, edited_at INTEGER,
                PRIMARY KEY(room_id,seq), UNIQUE(room_id,user_id,nonce)
              );
              CREATE TABLE deleted_message (
                room_id TEXT NOT NULL, seq INTEGER NOT NULL, retry_key TEXT NOT NULL,
                PRIMARY KEY(room_id,seq), UNIQUE(room_id,retry_key)
              );
-             PRAGMA user_version=11;
+             PRAGMA user_version=12;
              COMMIT;",
         )?;
         }
+        connection.execute_batch(
+            "CREATE TEMP VIEW message_read AS
+             SELECT m.*, target.user_id AS target_author, target.text AS target_text,
+                    target.archived_author_name AS target_name, target.edited_at AS target_edited_at
+             FROM message m LEFT JOIN message target
+               ON target.room_id=m.room_id AND target.seq=json_extract(m.reply,'$.seq');"
+        )?;
         Ok(Self { connection })
     }
 
@@ -300,19 +307,19 @@ impl Storage {
         mut visit: impl FnMut(HistoryRow) -> StoreResult<()>,
     ) -> StoreResult<()> {
         let mut statement = self.connection.prepare(
-            "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,nonce FROM message
-             WHERE room_id=?1 UNION ALL SELECT seq,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,retry_key FROM deleted_message WHERE room_id=?1 ORDER BY seq",
+            "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,nonce FROM message
+             WHERE room_id=?1 UNION ALL SELECT seq,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,retry_key FROM deleted_message WHERE room_id=?1 ORDER BY seq",
         )?;
         let rows = statement.query_map([room_id], |row| {
             if row.get::<_, Option<String>>(1)?.is_none() {
                 return Ok(HistoryRow::Deleted(DeletedHistoryRow {
                     seq: row.get(0)?,
-                    retry_key: row.get(11)?,
+                    retry_key: row.get(12)?,
                 }));
             }
             Ok(HistoryRow::Message(LiveHistoryRow {
-                message: read_message(row)?,
-                nonce: row.get(11)?,
+                message: read_stored_message(row)?,
+                nonce: row.get(12)?,
             }))
         })?;
         for row in rows {
@@ -345,34 +352,10 @@ impl Storage {
                     continue;
                 }
             };
-            let mut message = row.message.message;
-            if let Some(reply) = &message.reply {
-                message.reply = transaction
-                    .query_row(
-                        "SELECT user_id,text,archived_author_name FROM message WHERE room_id=?1 AND seq=?2",
-                        params![policy.id, reply.seq],
-                        |row| {
-                            let author: String = row.get(0)?;
-                            let text: String = row.get(1)?;
-                            let name = row.get(2)?;
-                            Ok((author, text, name))
-                        },
-                    )
-                    .optional()?
-                    .map(|(author, text, name)| {
-                        Ok::<_, uuid::Error>(crate::history::MessageReply::from_original(
-                            reply.seq,
-                            Uuid::parse_str(&author)?,
-                            &text,
-                            name,
-                            reply.notify,
-                        ))
-                    })
-                    .transpose()?;
-            }
+            let message = row.message.message;
             transaction.execute(
-                "INSERT INTO message(room_id,seq,id,user_id,nonce,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                "INSERT INTO message(room_id,seq,id,user_id,nonce,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
                 params![
                     policy.id,
                     message.seq,
@@ -384,7 +367,7 @@ impl Storage {
                     serde_json::to_string(&message.attachments)?,
                     serde_json::to_string(&row.message.reactions)?,
                     message.archived_author_name,
-                    serde_json::to_string(&message.inline_images)?, serde_json::to_string(&message.mentions)?, message.reply.as_ref().map(serde_json::to_string).transpose()?,
+                    serde_json::to_string(&message.inline_images)?, serde_json::to_string(&message.mentions)?, message.reply.as_ref().map(serde_json::to_string).transpose()?, message.edited_at,
                 ],
             )?;
         }
@@ -403,6 +386,7 @@ impl Storage {
             HistoryRequest::Send { .. }
             | HistoryRequest::ClearMedia { .. }
             | HistoryRequest::React { .. }
+            | HistoryRequest::EditMessage { .. }
             | HistoryRequest::DeleteMessage { .. }
             | HistoryRequest::ClearHistory { .. } => TransactionBehavior::Immediate,
         };
@@ -433,6 +417,14 @@ impl Storage {
                 HistoryResult::MediaCleared {
                     through_seq: *through_seq,
                 }
+            }
+            HistoryRequest::EditMessage { room_id, author_id, now, message_seq, message_id, text, mentions } => {
+                let mut message = transaction.query_row(
+                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2 AND id=?3",
+                    params![room_id,message_seq,message_id.to_string()],read_message).optional().map_err(|_| "storage_failed")?.ok_or("message_unavailable")?;
+                let edited_at = message.edit_text(*author_id, text.clone(), mentions.clone(), *now)?;
+                transaction.execute("UPDATE message SET text=?3, mentions=?4, edited_at=?5 WHERE room_id=?1 AND seq=?2",params![room_id,message_seq,text,serde_json::to_string(mentions).map_err(|_| "storage_failed")?,edited_at]).map_err(|_| "storage_failed")?;
+                HistoryResult::MessageEdited(crate::history::MessageEdit { message_seq:*message_seq, message_id:*message_id, text:text.clone(), mentions:mentions.clone(), edited_at })
             }
             HistoryRequest::DeleteMessage {
                 room_id,
@@ -474,7 +466,7 @@ impl Storage {
                 ..
             } => {
                 let message = transaction.query_row(
-                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply FROM message WHERE room_id=?1 AND seq=?2",
+                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2",
                     params![room_id, message_seq], read_message).optional().map_err(|_| "storage_failed")?;
                 let confirmation = request.reaction_result(message)?;
                 if confirmation.event.is_some() {
@@ -495,7 +487,7 @@ impl Storage {
                 ..
             } => {
                 let message = transaction.query_row(
-                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply FROM message WHERE room_id=?1 AND seq=?2",
+                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2",
                     params![room_id, message_seq], read_message).optional().map_err(|_| "storage_failed")?
                     ;
                 request.attachment_result(message)?
@@ -533,7 +525,7 @@ impl Storage {
                 {
                     let mut query = transaction
                         .prepare(&format!(
-                            "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,{images_column},mentions,reply FROM message
+                            "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,{images_column},mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read
                          WHERE room_id=?1 AND seq<=?2
                          ORDER BY seq DESC LIMIT ?3",
                         ))
@@ -559,7 +551,7 @@ impl Storage {
             HistoryRequest::Send { room_id, draft } => {
                 let previous = transaction
                     .query_row(
-                        "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply FROM message
+                        "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read
                          WHERE room_id=?1 AND user_id=?2 AND nonce=?3",
                         params![room_id, draft.user_id.to_string(), draft.nonce],
                         read_message,
@@ -583,7 +575,7 @@ impl Storage {
                     ConfirmationInput::New {
                         last_seq,
                         reply: if let Some(target) = &draft.reply {
-                            transaction.query_row("SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply FROM message WHERE room_id=?1 AND seq=?2", params![room_id,target.seq],read_message).optional().map_err(|_| "storage_failed")?.map(|row|row.message)
+                            transaction.query_row("SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2", params![room_id,target.seq],read_message).optional().map_err(|_| "storage_failed")?.map(|row|row.message)
                         } else {
                             None
                         },
@@ -601,7 +593,7 @@ impl Storage {
                          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
                         params![room_id, message.seq, message.id.to_string(),
                             message.user_id.to_string(), draft.nonce, message.text,
-                            message.time, attachments, reactions, serde_json::to_string(&message.inline_images).map_err(|_| "storage_failed")?, serde_json::to_string(&message.mentions).map_err(|_| "storage_failed")?, message.reply.as_ref().map(serde_json::to_string).transpose().map_err(|_| "storage_failed")?],
+                            message.time, attachments, reactions, serde_json::to_string(&message.inline_images).map_err(|_| "storage_failed")?, serde_json::to_string(&message.mentions).map_err(|_| "storage_failed")?, draft.reply.as_ref().map(|target| serde_json::to_string(&crate::history::MessageReply::reference(target.seq, target.notify))).transpose().map_err(|_| "storage_failed")?],
                     ).map_err(|_| "storage_failed")?;
                 }
                 HistoryResult::Sent(confirmation)
@@ -639,7 +631,6 @@ fn delete_messages(db: &Connection, room: &str, from: u64, through: u64) -> Stor
         "DELETE FROM message WHERE room_id=?1 AND seq BETWEEN ?2 AND ?3",
         params![room, from, through],
     )?;
-    db.execute("UPDATE message SET reply=NULL WHERE room_id=?1 AND seq>?3 AND json_extract(reply, '$.seq') BETWEEN ?2 AND ?3", params![room, from, through])?;
     Ok(())
 }
 
@@ -653,11 +644,32 @@ fn stored_json<T: serde::de::DeserializeOwned>(text: &str, column: usize) -> rus
 }
 
 fn read_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let mut stored = read_stored_message(row)?;
+    if let Some(reference) = &mut stored.message.reply {
+        if row.get_ref(12)? != rusqlite::types::ValueRef::Null {
+            *reference = crate::history::MessageReply::from_original(
+                reference.seq, read_uuid(row, 12)?, &row.get::<_, String>(13)?,
+                row.get(14)?, reference.notify,
+            );
+            reference.edited_at = row.get(15)?;
+        } else {
+            reference.notify = false;
+        }
+    }
+    Ok(stored)
+}
+
+fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let reference: Option<crate::history::MessageReply> = row.get::<_, Option<String>>(10)?.as_deref()
+        .map(|text| stored_json(text, 10)).transpose()?;
+    if reference.as_ref().is_some_and(|reply| !reply.is_reference()) {
+        return Err(rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, "invalid stored reply".into()));
+    }
     Ok(StoredMessage {
         message: ChatMessage {
+            edited_at: row.get(11)?,
             mentions: stored_json(&row.get::<_, String>(9)?, 9)?,
-            reply: row.get::<_, Option<String>>(10)?.as_deref()
-                .map(|text| stored_json(text, 10)).transpose()?,
+            reply: reference,
             inline_images: stored_json(&row.get::<_, String>(8)?, 8)?,
             seq: row.get(0)?,
             id: read_uuid(row, 1)?,

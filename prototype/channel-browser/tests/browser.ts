@@ -137,7 +137,7 @@ window.runBrowserRoomCheck = async () => {
       }
       const mentions = [{ userId: owner.userId, start: 3, end: 9 }];
       const replied = (await chat(current, { text: "Hi @Owner", nonce: "reply", mentions, reply: { seq: 1, messageId: first.message.id, notify: true } }))[0].record;
-      check(replied.type === "confirmed" && replied.message.reply?.seq === 1 && replied.message.reply.userId === peerMember.userId
+      check(replied.type === "confirmed" && replied.message.reply?.seq === 1 && "userId" in replied.message.reply && replied.message.reply.userId === peerMember.userId
         && replied.message.reply.text === "Original author text" && replied.message.reply.notify
         && JSON.stringify(replied.message.mentions) === JSON.stringify(mentions), "Core confirms mention ranges and derives reply author/excerpt from the stored original");
       const retried = (await chat(current, { text: "Changed", nonce: "reply", reply: { seq: 999, messageId: crypto.randomUUID(), notify: false } }))[0].record;
@@ -178,7 +178,7 @@ window.runBrowserRoomCheck = async () => {
       const late = await run({ type: "delete_message", messageSeq: 1, messageId: first.message.id }, true);
       check(late[0].record.type === "error" && late[0].record.code === "message_unavailable", "late owner confirmation cannot delete a tombstone");
       const redacted = await run({ type: "history", before: null });
-      check(redacted.length === 1 && redacted[0].record.type === "history_page" && redacted[0].record.messages.length === 1 && !redacted[0].record.messages[0].reply
+      check(redacted.length === 1 && redacted[0].record.type === "history_page" && redacted[0].record.messages.length === 1 && redacted[0].record.messages[0].reply?.seq === 1 && !redacted[0].record.messages[0].reply.notify
         && redacted[0].record.messages[0].seq === 2, "deletion removes the body, reactions and embedded quote");
       const cleared = await run({ type: "clear_history", throughSeq: 2 }, true);
       check(cleared[0]?.record.type === "history_cleared", "room owner clears remaining history");
@@ -236,7 +236,7 @@ window.runBrowserRoomCheck = async () => {
       const available = (await run({ type: "history", before: null }))
         .flatMap(reply => "record" in reply && reply.record.type === "history_page" ? reply.record.messages : []);
       check(available.length === 2 && available.some(message => message.id === backlog.message.id)
-        && available.some(message => message.id === lateWrite.message.id && !message.reply && message.attachments[0]?.id === attachment.id),
+        && available.some(message => message.id === lateWrite.message.id && message.reply?.seq === owned.message.seq && !message.reply.notify && message.attachments[0]?.id === attachment.id),
       "post-boundary rows and attachment metadata survive restart and restore with the purged quote removed");
 
       const fixtureDb = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -804,10 +804,11 @@ window.runBrowserRoomCheck = async () => {
       await quoteStage.append({ ...rows[3], reply: { ...forged, seq: rows[1].seq } });
       const staged: BackupHistoryRow[] = [];
       for await (const row of quoteStage.rows) staged.push(row);
-      const rebuilt = "id" in staged[2] && staged[2].reply;
-      check(rebuilt && rebuilt.userId === original.userId && rebuilt.archivedAuthorName === original.archivedAuthorName
-        && rebuilt.text === "x".repeat(159) && rebuilt.notify, "staging rebuilds the quote from its live original");
-      check("id" in staged[3] && !staged[3].reply, "staging removes a deleted original's quote and notification");
+      for (const [offset, seq] of [[2, original.seq], [3, rows[1].seq]]) {
+        const row = staged[offset];
+        check("id" in row && row.reply?.seq === seq && row.reply.notify && !("text" in row.reply)
+          && !("userId" in row.reply), "staging retains only the target reference and notification preference");
+      }
     } finally { await quoteStage.close(); }
 
     const duplicates = await BrowserRoomHost.stage(database, savedPolicy);
@@ -939,7 +940,7 @@ window.runBrowserRoomCheck = async () => {
     const legacyId = legacyHost.roomId;
     await legacyHost.close();
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(database, 9);
+      const request = indexedDB.open(database);
       request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
     });
     try {

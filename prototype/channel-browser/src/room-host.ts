@@ -1,4 +1,4 @@
-import init, { attachment_result, backup_message_reply, create_room_policy, HistoryPage, history_page_size, message_retry_key, prepare_confirmation, reaction_result, RoomHost, SessionSigner } from "../pkg/piik_channel_browser.js";
+import init, { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, message_retry_key, prepare_confirmation, reaction_result, RoomHost, SessionSigner } from "../pkg/piik_channel_browser.js";
 export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, DomainArchiveCheck, FileDelivery, ForwardingBudget, WatchDelivery, file_availability_limit, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, message_mention_limit, decode_control, encode_control, verify_conversation, route_input, input_binding_current } from "../pkg/piik_channel_browser.js";
 let initialization: Promise<void> | undefined;
 export function initializeRuntime(): Promise<void> {
@@ -9,7 +9,7 @@ export function initializeRuntime(): Promise<void> {
 }
 export async function createSessionSigner(seed: Uint8Array): Promise<SessionSigner> { await initializeRuntime(); return new SessionSigner(seed); }
 import type { ChannelCommand, ChannelMessage, ChatOptions, ConversationAddress, ConversationNotice, ConversationReply, RoomSettings, RoomSummary, SignedConversationPacket, ReactionEvent, MessageReactions } from "../../../src/client/channel/protocol";
-import { validBackupSequence, type BackupHistoryRow, type BrowserRoomSnapshot, type BrowserRoomStage, type HostDispatchOptions, type HostedRoom, type PeerDelivery } from "./hosting-contract";
+import { validBackupSequence, type BackupHistoryRow, type RetainedMessage, type BrowserRoomSnapshot, type BrowserRoomStage, type HostDispatchOptions, type HostedRoom, type PeerDelivery } from "./hosting-contract";
 
 export interface NewRoomPolicy extends RoomSettings {
   id: string; creatorId: string;
@@ -21,7 +21,7 @@ function savedRoom(record: RoomRecord, id: string): RoomHost {
   room.free();
   throw new Error("invalid_room_policy");
 }
-interface RetainedMessage extends ChannelMessage { reactions: MessageReactions }
+interface ProjectedMessage extends ChannelMessage { reactions: MessageReactions }
 type StoredRow = BackupHistoryRow & { roomId: string; retryKey: string };
 function indexed(row: BackupHistoryRow) { return "id" in row ? { ...row, retryKey: message_retry_key(row.userId, row.nonce) } : row; }
 function portable(row: BackupHistoryRow & { retryKey: string }): BackupHistoryRow {
@@ -36,13 +36,14 @@ function storedMessage(row: StoredRow | undefined): RetainedMessage | null {
   const { roomId: _roomId, nonce: _nonce, retryKey: _retryKey, ...fields } = message;
   return fields;
 }
-export interface SentResult { type: "sent"; message: RetainedMessage; inserted: boolean }
+export interface SentResult { type: "sent"; message: ProjectedMessage; inserted: boolean }
 export interface PageResult {
-  type: "page"; inlineImages: boolean; messages: RetainedMessage[]; hasMore: boolean; oldestSeq: number | null; before: number | null;
+  type: "page"; inlineImages: boolean; messages: ProjectedMessage[]; hasMore: boolean; oldestSeq: number | null; before: number | null;
 }
 interface AttachmentResult { type: "attachment"; messageSeq: number; attachment: ChannelMessage["attachments"][number] }
 interface ReactionResult { type: "reacted"; nonce: number; snapshot: MessageReactions & { messageId: string; messageSeq: number }; event: ReactionEvent | null }
-type HistoryResult = SentResult | PageResult | AttachmentResult | ReactionResult | { type: "message_deleted"; messageSeq: number } | { type: "history_cleared"; throughSeq: number }
+interface EditedResult { type: "message_edited"; messageId: string; messageSeq: number; text: string; mentions: NonNullable<ChatOptions["mentions"]>; editedAt: number }
+type HistoryResult = EditedResult | SentResult | PageResult | AttachmentResult | ReactionResult | { type: "message_deleted"; messageSeq: number } | { type: "history_cleared"; throughSeq: number }
   | { type: "media_cleared"; throughSeq: number }
   | { type: "seek"; after: number; seq: number | null };
 interface SendRequest { type: "send"; roomId: string; draft: ChatOptions & { userId: string; nonce: string; text: string; time: number; attachments: ChannelMessage["attachments"]; inlineImages?: ChannelMessage["inlineImages"] } }
@@ -50,6 +51,7 @@ interface ReadRequest { type: "read"; roomId: string; before: number | null; inl
 interface AttachmentRequest { type: "attachment"; roomId: string; messageSeq: number; attachmentId: string }
 interface ReactionRequest { type: "react"; roomId: string; messageSeq: number; nonce: number; event: ReactionEvent | null }
 type HistoryRequest = SendRequest | ReadRequest | AttachmentRequest | ReactionRequest
+  | { type: "edit_message"; roomId: string; messageSeq: number; messageId: string; authorId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]>; now: number }
   | { type: "clear_media"; roomId: string; historyLineage: string; throughSeq: number }
   | { type: "seek"; roomId: string; after: number; excludeAuthor: string }
   | { type: "delete_message"; roomId: string; messageSeq: number; messageId: string; authorId?: string | null }
@@ -69,7 +71,7 @@ function read<T>(request: IDBRequest<T>, receive: (value: T) => void, abort: (er
 }
 function openDatabase(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 9);
+    const request = indexedDB.open(name, 10);
     let unsupported = false;
     request.onupgradeneeded = event => {
       if (event.oldVersion !== 0) { unsupported = true; request.transaction!.abort(); return; }
@@ -136,16 +138,9 @@ class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
 
   append(row: BackupHistoryRow): Promise<void> {
     if (!validBackupSequence(row.seq)) return Promise.reject(new Error("invalid_backup_history"));
-    return this.turn(["backup"], "readwrite", (tx, abort) => {
-      const store = tx.objectStore("backup");
-      if (!("id" in row) || !row.reply) { store.add(indexed(row)); return; }
-      const { reply, ...message } = row;
-      read(store.get(reply.seq), target => {
-        const original = live(target);
-        if (!original) { store.add(indexed(message)); return; }
-        const quote = backup_message_reply(BigInt(original.seq), original.userId, original.text, original.archivedAuthorName, reply.notify);
-        store.add(indexed({ ...message, reply: JSON.parse(quote) }));
-      }, abort);
+    return this.turn(["backup"], "readwrite", tx => {
+      const durable = "id" in row && row.reply ? { ...row, reply: { seq: row.reply.seq, notify: row.reply.notify } } : row;
+      tx.objectStore("backup").add(indexed(durable));
     }, () => {});
   }
 
@@ -448,17 +443,29 @@ export class BrowserRoomHost implements HostedRoom {
   private executeHistory(request: HistoryRequest, policy: object | null, signal?: AbortSignal): Promise<HistoryResult> {
     let page = request.type === "read" ? new HistoryPage(request.inlineImages) : undefined;
     let oldest: number | undefined, result: HistoryResult;
-    return this.roomTransaction(["rooms", "messages"], request.type === "send" || request.type === "delete_message" || request.type === "clear_history" || request.type === "clear_media" || request.type === "react" && request.event !== null || policy ? "readwrite" : "readonly", (tx, abort, record) => {
+    return this.roomTransaction(["rooms", "messages"], request.type === "send" || request.type === "edit_message" || request.type === "delete_message" || request.type === "clear_history" || request.type === "clear_media" || request.type === "react" && request.event !== null || policy ? "readwrite" : "readonly", (tx, abort, record) => {
       const clearedThrough = record.clearedThrough ?? 0;
       this.savePolicy(tx, record, policy, request.type === "clear_history"
         ? Math.max(clearedThrough, request.throughSeq) : record.clearedThrough);
       const messages = tx.objectStore("messages");
+      function withTarget(message: RetainedMessage, receive: (target?: string) => void) {
+        if (!message.reply) { receive(); return; }
+        read<StoredRow | undefined>(messages.get([request.roomId, message.reply.seq]), row => {
+          const target = storedMessage(row);
+          receive(target ? JSON.stringify(target) : undefined);
+        }, abort);
+      }
       if (request.type === "send") {
         const retryKey = message_retry_key(request.draft.userId, request.draft.nonce);
         const prepare = (input: object) => {
           const confirmation: SentResult = JSON.parse(prepare_confirmation(JSON.stringify(request.draft), JSON.stringify(input)));
-          if (confirmation.inserted) messages.add({ ...confirmation.message, roomId: request.roomId, nonce: request.draft.nonce, retryKey });
-          result = confirmation;
+          const { reply, ...body } = confirmation.message;
+          const message: RetainedMessage = reply ? { ...body, reply: { seq: reply.seq, notify: reply.notify } } : body;
+          if (confirmation.inserted) messages.add({ ...message, roomId: request.roomId, nonce: request.draft.nonce, retryKey });
+          withTarget(message, target => {
+            if (message.reply) confirmation.message = JSON.parse(project_message(JSON.stringify(message), target));
+            result = confirmation;
+          });
         };
         read<StoredRow | undefined>(messages.index("send").get([request.roomId, retryKey]), previous => {
           if (previous && !live(previous)) throw new Error("message_unavailable");
@@ -490,7 +497,7 @@ export class BrowserRoomHost implements HostedRoom {
         const through = single ? request.messageSeq : request.throughSeq;
         result = single ? { type: "message_deleted", messageSeq: through } : { type: "history_cleared", throughSeq: through };
         if (!single && through <= clearedThrough) return;
-        const range = IDBKeyRange.bound([request.roomId, single ? through : clearedThrough], [request.roomId, Infinity], !single);
+        const range = IDBKeyRange.bound([request.roomId, single ? through : clearedThrough], [request.roomId, through], !single);
         let found = false;
         read(messages.openCursor(range), cursor => {
           if (!cursor) {
@@ -506,15 +513,15 @@ export class BrowserRoomHost implements HostedRoom {
               if (single && request.authorId && request.authorId !== message.userId) throw new Error("forbidden");
               cursor.update({ roomId: row.roomId, seq: row.seq, retryKey: row.retryKey });
             }
-          } else {
-            if (single && !found) throw new Error("message_unavailable");
-            const message = live(row);
-            if (message?.reply && (single ? message.reply.seq === through : message.reply.seq <= through)) {
-              delete message.reply;
-              cursor.update(message);
-            }
+
           }
           cursor.continue();
+        }, abort);
+      } else if (request.type === "edit_message") {
+        read<StoredRow | undefined>(messages.get([request.roomId, request.messageSeq]), previous => {
+          const edited: EditedResult = JSON.parse(edit_result(JSON.stringify(request), JSON.stringify(storedMessage(previous))));
+          messages.put({ ...previous, text: edited.text, mentions: edited.mentions, editedAt: edited.editedAt });
+          result = edited;
         }, abort);
       } else if (request.type === "react") {
         read<StoredRow | undefined>(messages.get([request.roomId, request.messageSeq]), previous => {
@@ -544,7 +551,9 @@ export class BrowserRoomHost implements HostedRoom {
             const message = storedMessage(value.value);
             if (!message) return value.continue();
             if (!request.inlineImages) delete message.inlineImages;
-            if (page!.push(JSON.stringify(message))) value.continue();
+            withTarget(message, target => {
+              if (page!.push(JSON.stringify(message), target)) value.continue();
+            });
           }, abort);
         }
         read(messages.openCursor(IDBKeyRange.bound(lower, [request.roomId, Infinity], true)), value => {

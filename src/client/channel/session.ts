@@ -146,6 +146,7 @@ function signedConversationRequest(command: ChannelCommand) {
     case "history": return { command, result: "history_page" } as const;
     case "history_seek": return { command, result: "history_seek_result" } as const;
     case "react": return { command, result: "reaction" } as const;
+    case "edit_message": return { command, result: "message_edited" } as const;
     case "delete_message": return { command, result: "message_deleted" } as const;
     case "clear_history": return { command, result: "history_cleared" } as const;
   }
@@ -414,6 +415,18 @@ export class ChannelSession {
     this.patch({ videoCodecMode });
   };
 
+  private scopedNativePreparation(state: ChannelView["state"] | undefined) {
+    return this.app?.nativePreparation?.filter(attempt => state?.channel.rooms.some(room =>
+      room.id === attempt.roomId && room.authorized && room.available && room.delivery?.bindingId === attempt.bindingId)
+      && state?.publications.some(publication => publication.roomId === attempt.roomId && publication.id === attempt.publicationId));
+  }
+
+  private publishNativePreparation(): void {
+    const nativePreparation = this.scopedNativePreparation(this.view.state);
+    if (!nativePreparation?.length && !this.view.nativePreparation?.length) return;
+    this.patch({ nativePreparation });
+  }
+
   private patch(patch: Partial<ChannelView>): void {
     const ownedScreens = new Set(this.app?.screens);
     const pending = new Set(this.pendingActions);
@@ -436,9 +449,7 @@ export class ChannelSession {
     const errorRoomId = "error" in patch ? patch.errorRoomId : this.view.errorRoomId;
     const state = "state" in patch ? patch.state : this.view.state;
     this.view = { ...this.view, ...patch,
-        nativePreparation: this.app?.nativePreparation?.filter(attempt => state?.channel.rooms.some(room =>
-          room.id === attempt.roomId && room.authorized && room.available && room.delivery?.bindingId === attempt.bindingId)
-          && state?.publications.some(publication => publication.roomId === attempt.roomId && publication.id === attempt.publicationId)),
+      nativePreparation: "nativePreparation" in patch ? patch.nativePreparation : this.scopedNativePreparation(state),
       hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
@@ -1038,6 +1049,12 @@ export class ChannelSession {
         this.patch(this.historyView([reply.roomId]));
       } else this.applyHistoryRemoval(reply.roomId, record);
     }
+    if (record.type === "message_edited") {
+      if (!this.view.state?.channel.rooms.some(room => room.id === reply.roomId && room.authorized && room.delivery?.bindingId === reply.bindingId)) return;
+      const history = this.roomHistory(reply.roomId);
+      for (const id of history.applyEdit(reply.bindingId, record)) this.rejectRequest(id, "incomplete_history");
+      this.patch(this.historyView([reply.roomId]));
+    }
     if (record.type === "reaction" && record.snapshot?.type === "message") {
       this.applyReactionSnapshot(reply.roomId, reply.bindingId, record.snapshot);
     }
@@ -1207,7 +1224,7 @@ export class ChannelSession {
           if (event.state === "closed") this.forgetInactiveScreen(event.publicationId);
           this.patch({});
         }, () => this.app === app && this.view.connection === "connected" && this.voice.joined(), () => {
-          if (this.app === app) this.patch({});
+          if (this.app === app) this.publishNativePreparation();
         });
         this.app = app;
       }
@@ -1526,6 +1543,8 @@ export class ChannelSession {
       else follow();
     }
   });
+  editMessage = (roomId: string, messageSeq: number, messageId: string, text: string, mentions: NonNullable<ChatOptions["mentions"]>): Promise<void> =>
+    this.action(`edit-message:${roomId}:${messageId}`, () => this.request({ type: "edit_message", roomId, messageSeq, messageId, text, mentions }), false);
   deleteMessage = (roomId: string, messageSeq: number, messageId: string): Promise<void> =>
     this.action(`delete-message:${roomId}:${messageId}`, () => this.request({ type: "delete_message", roomId, messageSeq, messageId }), false);
   purgeRoomHistory = (roomId: string): Promise<void> => this.action(`clear-history:${roomId}`, () => {
@@ -1815,12 +1834,9 @@ export class ChannelSession {
     for await (const row of inventoryRows) {
       check();
       if (!("attachments" in row)) continue;
-      if (metadata.kind === "room_copy") {
-        for (const source of [row, row.reply]) {
-          if (!source || source.archivedAuthorName !== undefined) continue;
-          authors.add(source.userId);
-          if (authors.size >= PROFILE_PAGE_SIZE) await readAuthors();
-        }
+      if (metadata.kind === "room_copy" && row.archivedAuthorName === undefined) {
+        authors.add(row.userId);
+        if (authors.size >= PROFILE_PAGE_SIZE) await readAuthors();
       }
       for (const attachment of row.attachments) {
         const entry = byKey.get(JSON.stringify([row.seq, attachment.id]));

@@ -31,7 +31,7 @@ const emptyDraft: Draft = { text: "", mentions: [], files: [] };
 type FailedSend = { bindingId?: string; draft: Draft; reason: "failed" | "cancelled" | "replyUnavailable" };
 
 /** Browsing owns the conversation; drafts and reading position belong to this pane. */
-export function ChannelConversation({ domainId, roomId, bindingId, roomName, roomIcon, roomPicture, entry, messages, users, profiles, queryProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, canModerate, pending, historyChanges }: {
+export function ChannelConversation({ domainId, roomId, bindingId, roomName, roomIcon, roomPicture, entry, messages, users, profiles, queryProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
   domainId: string | undefined; roomId: string; bindingId?: string; roomName: string; roomIcon?: string; roomPicture?: string; messages: ChannelMessage[]; users: ChannelUserSummary[];
   profiles: ReadonlyMap<string, ChannelUser>; queryProfiles: ChannelController["queryProfiles"];
   entry?: ChannelEntry;
@@ -45,6 +45,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   onDiscardSend?: ChannelController["discardMessageRetry"];
   onMessage?: (roomId: string, seq: number) => Promise<void>;
   findUnreadMessage?: (roomId: string, after: number, signal: AbortSignal) => Promise<ChannelMessage | null>;
+  onEditMessage?: (roomId: string, message: ChannelMessage, text: string, mentions: Draft["mentions"]) => Promise<void>;
   onDeleteMessage?: (roomId: string, seq: number, messageId: string) => Promise<void>;
   canModerate?: boolean;
   pending?: ReadonlySet<string>;
@@ -86,6 +87,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   useLayoutEffect(() => { setDeleteTarget(null); }, [conversationScope, bindingId, hidden, !!onDeleteMessage]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const input = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<HTMLFormElement>(null);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const mentionId = useId();
@@ -168,7 +170,14 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       }
     }
   }, [messages, conversationScope, hidden, loadingHistory, history?.atLatest]);
+  const [edit, setEdit] = useState<{ message: ChannelMessage; trigger: HTMLButtonElement; draft: Draft; saving?: boolean; failed?: boolean } | null>(null);
+  useLayoutEffect(() => { setEdit(null); }, [conversationScope, bindingId, hidden, !!onEditMessage]);
+  useEffect(() => {
+    setEdit(current => current && messageRemoved(historyChanges, current.message.seq) ? null : current);
+  }, [historyChanges]);
   const draft = drafts[conversationScope] ?? emptyDraft;
+  const editingMessage = edit !== null;
+  const composerDraft = edit?.draft ?? draft;
   const editingDrafts = useRef(drafts);
   const editingScope = useRef(conversationScope);
   useLayoutEffect(() => { editingDrafts.current = drafts; editingScope.current = conversationScope; }, [drafts, conversationScope]);
@@ -176,7 +185,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const projectedTarget = quote && messages.find(message => message.seq === quote.seq);
   const quoteUnavailable = !!quote && (authorized === false || messageRemoved(historyChanges, quote.seq)
     || !!projectedTarget && projectedTarget.id !== quote.messageId);
-  const draftReply = authorized && !quoteUnavailable ? quote : undefined;
+  const draftReply = authorized && !quoteUnavailable && quote
+    ? { ...quote, text: projectedTarget?.text ?? quote.text } : undefined;
   const clearReply = useCallback((messageId: string) => {
     setDrafts(previous => {
       const value = previous[conversationScope];
@@ -187,11 +197,11 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   useEffect(() => {
     if (quoteUnavailable && quote) clearReply(quote.messageId);
   }, [quoteUnavailable, quote, clearReply]);
-  const text = draft.text;
+  const text = composerDraft.text;
   const hasText = text.trim().length > 0;
-  const query = selection && !composing.current && mentionLimit !== null && draft.mentions.length < mentionLimit
-    && !draft.mentions.some(mention => selection.start > mention.start && selection.start <= mention.end)
-    ? mentionQuery(draft.text, selection.start, selection.end) : null;
+  const query = selection && !edit?.saving && !composing.current && mentionLimit !== null && composerDraft.mentions.length < mentionLimit
+    && !composerDraft.mentions.some(mention => selection.start > mention.start && selection.start <= mention.end)
+    ? mentionQuery(composerDraft.text, selection.start, selection.end) : null;
   const queryText = query && !hidden ? query.query : null;
   const search = useMemo(() => ({ query: queryText ?? "" }), [queryText, queryProfiles, available, conversationScope]);
   const mentionPage = useProfileDirectory(queryProfiles, queryText !== null && available ? search : null);
@@ -232,6 +242,10 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const updateDraft = useCallback((update: (previous: Draft) => Draft) => {
     setDrafts(previous => ({ ...previous, [conversationScope]: update(previous[conversationScope] ?? emptyDraft) }));
   }, [conversationScope]);
+  const updateComposer = useCallback((update: (previous: Draft) => Draft) => {
+    if (!editingMessage) updateDraft(update);
+    else setEdit(current => current && !current.saving ? { ...current, draft: update(current.draft) } : current);
+  }, [editingMessage, updateDraft]);
   const selectMention = useCallback((user: Pick<ChannelUser, "id" | "name">, replacement?: { start: number; end: number }) => {
     const field = input.current;
     if (!field) return;
@@ -239,13 +253,13 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     const prefix = range.start > 0 && !/\s/.test(field.value[range.start - 1]) ? " " : "";
     const inserted = `${prefix}@${memberName(user.id, user.name)} `;
     const next = field.value.slice(0, range.start) + inserted + field.value.slice(range.end);
-    updateDraft(previous => ({ ...previous, text: next,
+    updateComposer(previous => ({ ...previous, text: next,
       mentions: [...editMentions(previous.text, next, previous.mentions, range), { userId: user.id, start: range.start + prefix.length, end: range.start + inserted.length - 1 }].sort((a, b) => a.start - b.start) }));
     const caret = range.start + inserted.length;
     setSelection(null);
     field.focus();
     surfaceDocument?.defaultView?.requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret));
-  }, [surfaceDocument, updateDraft]);
+  }, [surfaceDocument, updateComposer]);
   function readVisible() {
     const node = log.current, doc = node?.ownerDocument;
     if (!hidden && !unreadLookup.current && !unreadLookupBusy && !jump?.id && roomId && available && !loadingHistory && history?.atLatest && node?.getClientRects().length
@@ -413,14 +427,43 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     const selected = incoming.map(file => ({ id: crypto.randomUUID(), file }));
     updateDraft(value => ({ ...value, files: [...value.files, ...selected] }));
   }
+  function beginEdit(message: ChannelMessage, trigger: HTMLButtonElement) {
+    if (edit?.saving || composing.current) return;
+    setEdit({ message, trigger, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
+    setSelection(null);
+    input.current?.focus({ preventScroll: true });
+  }
+  function cancelEdit() {
+    if (!edit || edit.saving) return;
+    setEdit(null);
+    setSelection(null);
+    const { trigger } = edit;
+    if (trigger.isConnected) {
+      trigger.closest<HTMLElement>("article")?.focus({ preventScroll: true });
+      trigger.focus({ preventScroll: true });
+    } else input.current?.focus({ preventScroll: true });
+  }
+  async function saveEdit() {
+    if (!edit || edit.saving || !onEditMessage || !available || textTooLong || (!hasText && !edit.message.attachments.length) || composing.current) return;
+    const saving = { ...edit, saving: true, failed: false };
+    setEdit(saving);
+    setSelection(null);
+    try {
+      await onEditMessage(roomId, edit.message, edit.draft.text, edit.draft.mentions);
+      setEdit(current => current === saving ? null : current);
+    } catch {
+      setEdit(current => current === saving ? { ...saving, saving: false, failed: true } : current);
+    }
+  }
   function send(event: FormEvent) {
     event.preventDefault();
+    if (edit) { void saveEdit(); return; }
     if ((!hasText && !files.length) || textTooLong || !canSend || sendBlocked || composing.current) return;
     input.current?.focus({ preventScroll: true });
     updateDraft(() => emptyDraft);
     setSelection(null);
     setFileError("");
-    void submitDraft(draftReply === quote ? draft : { ...draft, reply: undefined });
+    void submitDraft(draftReply ? draft : { ...draft, reply: undefined });
   }
   async function submitDraft(submitted: Draft) {
     cancelUnreadLookup();
@@ -465,7 +508,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     setFileError("");
     updateDraft(value => ({ ...value, files: value.files.filter(file => file.id !== entry.id) }));
   }
-  const canMention = available && mentionLimit !== null && draft.mentions.length < mentionLimit;
+  const canMention = available && mentionLimit !== null && composerDraft.mentions.length < mentionLimit;
   const replyToMessage = useCallback((reply: NonNullable<Draft["reply"]>) => {
     cancelUnreadLookup();
     updateDraft(value => ({ ...value, reply }));
@@ -485,7 +528,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
     onDrop={event => {
       if (!event.dataTransfer.types.includes("Files")) return;
-      event.preventDefault(); addFiles([...event.dataTransfer.files]);
+      event.preventDefault();
+      if (!edit) addFiles([...event.dataTransfer.files]);
     }}>
     <div className="c3-chat-history-layout">
     <div className="c3-chat-heading">{onBack ? <BackButton onClick={onBack} /> : <><Glyph name="chat" size={18} /><strong>{t("conversation.chat")}</strong></>}
@@ -522,8 +566,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         <MessageHistory roomId={roomId} messages={messages} users={users} profiles={profiles} selfUserId={selfUserId}
           today={today} timeZone={timeZone} unreadMessage={unreadMessage} attachments={attachments} available={available}
           interaction={interaction} effectsEnabled={!hidden && !loadingHistory} canMention={canMention}
-          canModerate={canModerate} pending={pending} onReply={replyToMessage} onMention={selectMention}
-          onMessage={loadingHistory ? undefined : showMessage} onDelete={onDeleteMessage ? setDeleteTarget : undefined} />
+          canModerate={canModerate} pending={pending} onReply={edit ? undefined : replyToMessage} onMention={selectMention}
+          onMessage={loadingHistory ? undefined : showMessage} onEdit={onEditMessage && !edit ? beginEdit : undefined} onDelete={onDeleteMessage ? setDeleteTarget : undefined} />
       </div>
     </div>
     {!hidden && deleteTarget && onDeleteMessage && <ChannelConfirmDialog key={conversationScope}
@@ -548,7 +592,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       }} /></div>}
     </div>
     <div className="c3-chat-compose-layout">
-    {files.length > 0 && <div className="c3-draft-files">{files.map(entry => <div key={entry.id}>
+    {!edit && files.length > 0 && <div className="c3-draft-files">{files.map(entry => <div key={entry.id}>
       <Glyph name="save" size={15} /><span>{entry.file.name}</span><small>{fileSize(entry.file.size)}</small>
       <ChannelAction icon="x" iconOnly quiet label={t("conversation.removeFile")} hint="hint-close"
         onClick={() => { void removeFile(entry); }} />
@@ -579,8 +623,13 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     {textTooLong && <p id={textErrorId} className="c3-file-error" role="status">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
     {limitsFailed && <div className="c3-file-retry"><span>{t("conversation.filesUnavailable")}</span>
       <ChannelAction icon="refresh" quiet label={t("conversation.retry")} onClick={() => setLimitsRetry(value => value + 1)} /></div>}
-    {roomId && <form className="c3-composer" onSubmit={event => { void send(event); }}>
-      {draftReply && <div className="c3-compose-reply"><span><strong>{t("conversation.replyingTo", { name: draftReply.name })}</strong><small>{draftReply.text}</small></span>
+    {roomId && <form ref={composer} className="c3-composer" onSubmit={event => { void send(event); }}>
+      {edit && <div className="c3-compose-reply">
+        <span><strong>{t("conversation.editingMessage")}</strong></span>
+        <ChannelAction icon="x" quiet iconOnly textTooltip label={t("common.cancel")} disabled={edit.saving} onClick={cancelEdit} />
+      </div>}
+      {edit?.failed && <p className="c3-file-error" role="status">{t("conversation.editFailed")}</p>}
+      {!edit && draftReply && <div className="c3-compose-reply"><span><strong>{t("conversation.replyingTo", { name: draftReply.name })}</strong><small>{draftReply.text}</small></span>
         <Tooltip text={draftReply.notify ? t("conversation.replyNotifyOn")
           : t("conversation.replyNotifyOff")}>
           <button type="button" className={`lr-btn is-compact is-quiet c3-reply-notify${draftReply.notify ? " is-on" : ""}`} aria-pressed={draftReply.notify}
@@ -590,22 +639,22 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
           updateDraft(value => ({ ...value, reply: undefined })); input.current?.focus({ preventScroll: true });
         }} />
       </div>}
-      {query && <ChannelMentionSuggestions id={mentionId} anchor={input} users={candidates} activeIndex={activeMention} onActiveIndex={setMentionIndex} onSelect={user => selectMention(user, query)}
+      {query && <ChannelMentionSuggestions id={mentionId} anchor={composer} users={candidates} activeIndex={activeMention} onActiveIndex={setMentionIndex} onSelect={user => selectMention(user, query)}
         loading={mentionPage.loading} error={mentionPage.failed} hasMore={!!mentionPage.next} onMore={() => {
           if (mentionPage.failed && mentionPage.next === undefined) setMentionIndex(0);
           void mentionPage.load();
         }} />}
       <div className="c3-compose-input">
-      {attachmentsAvailable && <><input key={conversationScope} ref={chooser} type="file" multiple hidden onChange={event => { addFiles([...event.currentTarget.files ?? []]); event.currentTarget.value = ""; }} />
+      {!edit && attachmentsAvailable && <><input key={conversationScope} ref={chooser} type="file" multiple hidden onChange={event => { addFiles([...event.currentTarget.files ?? []]); event.currentTarget.value = ""; }} />
         <ChannelAction icon="plus" label={t("conversation.addFiles")} iconOnly quiet hint="hint-file-add"
           disabled={!canSend || !limits} onClick={() => chooser.current?.click()} /></>}
-      <textarea ref={input} rows={1} enterKeyHint="enter" aria-label={t("conversation.message")} value={draft.text}
+      <textarea ref={input} rows={1} enterKeyHint="enter" aria-label={t(edit ? "conversation.editingMessage" : "conversation.message")} value={composerDraft.text} readOnly={edit?.saving}
         aria-autocomplete="list" aria-controls={query ? mentionId : undefined}
         aria-activedescendant={query && candidates[activeMention] ? `${mentionId}-${candidates[activeMention].id}` : undefined}
         aria-invalid={textTooLong || undefined} aria-describedby={textTooLong ? textErrorId : undefined}
         placeholder={t("conversation.placeholder")} disabled={!roomId}
-        onPaste={event => { if (attachmentsAvailable && event.clipboardData.files.length) { event.preventDefault(); addFiles([...event.clipboardData.files]); } }}
-        onChange={event => { const next = event.target.value; updateDraft(previous => ({ ...previous, text: next, mentions: editMentions(previous.text, next, previous.mentions) })); setMentionIndex(0); setSelection({ start: event.target.selectionStart, end: event.target.selectionEnd }); }}
+        onPaste={event => { if (!edit && attachmentsAvailable && event.clipboardData.files.length) { event.preventDefault(); addFiles([...event.clipboardData.files]); } }}
+        onChange={event => { const next = event.target.value; updateComposer(previous => ({ ...previous, text: next, mentions: editMentions(previous.text, next, previous.mentions) })); setMentionIndex(0); setSelection({ start: event.target.selectionStart, end: event.target.selectionEnd }); }}
         onSelect={event => { if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) setSelection({ start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd }); }}
         onBlur={() => {
           composing.current = false;
@@ -621,6 +670,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         onKeyDown={event => {
           if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (query && event.key === "Escape") { event.preventDefault(); if (!event.repeat) setSelection(null); return; }
+          if (edit && event.key === "Escape") { event.preventDefault(); if (!event.repeat) cancelEdit(); return; }
           if (query && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             if (event.key === "ArrowDown" && activeMention === candidates.length - 1 && (mentionPage.next || mentionPage.failed) && !mentionPage.loading) {
@@ -635,8 +685,10 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
             event.preventDefault(); event.currentTarget.form?.requestSubmit();
           }
         }} />
-      <ChannelAction icon="send" label={t("conversation.send")} type="submit" primary iconOnly
-        disabled={sendBlocked || !canSend || textTooLong || (!hasText && !files.length)} busy={working} hint="hint-chat-send" />
+      {edit ? <ChannelAction icon="check" label={t("conversation.saveEdit")} type="submit" primary iconOnly textTooltip
+        disabled={!available || textTooLong || (!hasText && !edit.message.attachments.length)} busy={edit.saving} />
+      : <ChannelAction icon="send" label={t("conversation.send")} type="submit" primary iconOnly
+        disabled={sendBlocked || !canSend || textTooLong || (!hasText && !files.length)} busy={working} hint="hint-chat-send" />}
       </div>
     </form>}
     </div>
@@ -645,14 +697,15 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
 
 const MessageHistory = memo(function MessageHistory({ roomId, messages, users, profiles, selfUserId,
   today, timeZone, unreadMessage, attachments, available, interaction, effectsEnabled, canMention,
-  canModerate, pending, onReply, onMention, onMessage, onDelete }: {
+  canModerate, pending, onReply, onMention, onMessage, onEdit, onDelete }: {
   roomId: string; messages: ChannelMessage[]; users: ChannelUserSummary[]; profiles: ReadonlyMap<string, ChannelUser>;
   selfUserId?: string | null; today: Date; timeZone: string; unreadMessage?: string;
   attachments: ChannelAttachments; available: boolean; interaction: RoomInteractionSession | null;
   effectsEnabled: boolean; canMention: boolean; canModerate?: boolean; pending?: ReadonlySet<string>;
-  onReply(reply: NonNullable<Draft["reply"]>): void;
+  onReply?(reply: NonNullable<Draft["reply"]>): void;
   onMention(user: Pick<ChannelUser, "id" | "name">): void;
   onMessage?(seq: number): void;
+  onEdit?(message: ChannelMessage, trigger: HTMLButtonElement): void;
   onDelete?(target: { message: ChannelMessage; trigger: HTMLButtonElement }): void;
 }) {
   const { lang } = useCopy();
@@ -675,12 +728,13 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, users, p
     const name = messageAuthorName(message, displayUsers);
     const mentionName = canMention && live ? (summary ?? author)?.name : undefined;
     const reply = message.reply;
-    const replyName = reply && messageAuthorName(reply, displayUsers);
+    const replyName = reply && "userId" in reply ? messageAuthorName(reply, displayUsers) : undefined;
     // Only rendered mention marks need the live user directory.
     return <MessageRow key={message.id} roomId={roomId} message={message} grouped={grouped} name={name} authorMessageId={authorMessageId}
       avatar={(summary ? profileAvatar(summary, author) : author?.avatar) ?? undefined}
       mentionUsers={live && message.mentions?.length ? displayUsers : undefined} replyName={replyName} selfUserId={selfUserId} unread={newMessages} onMessage={onMessage}
       onReply={onReply}
+      onEdit={message.userId === selfUserId ? onEdit : undefined}
       onDelete={canModerate || message.userId === selfUserId ? onDelete : undefined}
       deleting={pending?.has(`delete-message:${roomId}:${message.id}`)}
       mentionName={mentionName} onMention={onMention}
@@ -691,21 +745,22 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, users, p
 
 const noMentionUsers: readonly ChannelUserSummary[] = [];
 
-const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, avatar, newDay, formats, today, attachments, available, interaction, authorMessageId, effectsEnabled, mentionUsers = noMentionUsers, replyName, selfUserId, unread, onReply, onMessage, mentionName, onMention, onDelete, deleting }: {
+const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, avatar, newDay, formats, today, attachments, available, interaction, authorMessageId, effectsEnabled, mentionUsers = noMentionUsers, replyName, selfUserId, unread, onReply, onMessage, mentionName, onMention, onEdit, onDelete, deleting }: {
   roomId: string; message: ChannelMessage; grouped: boolean; name: string; avatar?: string;
   newDay: boolean; formats: ReturnType<typeof messageDateFormats>; today: Date;
   attachments: ChannelAttachments; available: boolean; interaction: RoomInteractionSession | null;
   authorMessageId: string; effectsEnabled: boolean;
-  mentionUsers?: readonly ChannelUserSummary[]; replyName?: string; unread: boolean; onReply(reply: NonNullable<Draft["reply"]>): void; onMessage?(seq: number): void;
+  mentionUsers?: readonly ChannelUserSummary[]; replyName?: string; unread: boolean; onReply?(reply: NonNullable<Draft["reply"]>): void; onMessage?(seq: number): void;
   selfUserId?: string | null;
   mentionName?: string;
   onMention(user: Pick<ChannelUser, "id" | "name">): void;
+  onEdit?(message: ChannelMessage, trigger: HTMLButtonElement): void;
   onDelete?(target: { message: ChannelMessage; trigger: HTMLButtonElement }): void;
   deleting?: boolean;
 }) {
   const { t } = useCopy();
   const mentioned = message.mentions?.some(mention => mention.userId === selfUserId)
-    || (message.reply?.notify && message.reply.userId === selfUserId);
+    || (message.reply?.notify && "userId" in message.reply && message.reply.userId === selfUserId);
   const row = useRef<HTMLElement>(null);
   const effectAnchor = useCallback(() => row.current?.closest(".c3-message-content")
     ?.querySelector(`[data-message-id="${CSS.escape(authorMessageId)}"] > .lr-person`) ?? null, [authorMessageId]);
@@ -719,21 +774,27 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
     <div className="c3-message-body" title={grouped ? tooltip : undefined}><div className={grouped ? "visually-hidden" : "c3-message-meta"}><strong>{name}</strong>
       <time dateTime={iso} title={grouped ? undefined : tooltip} aria-label={tooltip}>{formats.clock(date, today)}</time>
     </div><div className="c3-message-content-body">
-    {message.reply && <button type="button" className="c3-message-reference" disabled={!onMessage} onClick={() => onMessage?.(message.reply!.seq)}>
-      <Glyph name="reply" size={14} /><strong>{replyName ?? t("conversation.user")}</strong>
-      <span>{message.reply.text || t("conversation.attachment")}</span></button>}
+    {message.reply && ("userId" in message.reply
+      ? <button type="button" className="c3-message-reference" disabled={!onMessage} onClick={() => onMessage?.(message.reply!.seq)}>
+        <Glyph name="reply" size={14} /><strong>{replyName ?? t("conversation.user")}</strong>
+        <span>{message.reply.text || t("conversation.attachment")}</span></button>
+      : <div className="c3-message-reference is-deleted"><Glyph name="reply" size={14} />{t("conversation.replyDeleted")}</div>)}
     {message.text && <ChannelMessageContent message={message} users={mentionUsers} selfUserId={selfUserId} />}
     {message.attachments.map(file => <ChannelAttachment key={file.id} roomId={roomId} messageSeq={message.seq} file={file} client={attachments}
       inlineImage={message.inlineImages?.[file.id]} />)}
+    {message.editedAt !== undefined && <time className="c3-message-edited" dateTime={new Date(message.editedAt).toISOString()}
+      title={formats.tooltip(new Date(message.editedAt))}>{t("conversation.edited")}</time>}
     <ChannelContentReactions reactions={message.reactions} session={interaction} target={{ messageSeq: message.seq, messageId: message.id }} disabled={!available}
       effectAnchor={effectAnchor} effectsEnabled={effectsEnabled} actions={<>
       <Tooltip text={t("conversation.mention", { name })}><button type="button" className="lr-btn is-compact is-quiet c3-mention-author" aria-label={t("conversation.mention", { name })}
         disabled={mentionName === undefined} onClick={() => { if (mentionName !== undefined) onMention({ id: message.userId, name: mentionName }); }}>@</button></Tooltip>
       <ChannelAction icon="reply" iconOnly quiet textTooltip
       label={!available ? t("conversation.replyUnavailable") : t("conversation.reply")}
-      disabled={!available} onClick={() => onReply({
+      disabled={!available || !onReply} onClick={() => onReply?.({
         seq: message.seq, messageId: message.id, notify: true, name, text: message.text || t("conversation.attachment"),
       })} />
+      {onEdit && <ChannelAction icon="pencil" iconOnly quiet textTooltip label={t("conversation.editMessage")}
+        disabled={!available} onClick={event => { if (event) onEdit(message, event.currentTarget); }} />}
       {onDelete && <ChannelAction icon="x" iconOnly quiet danger textTooltip label={t("conversation.deleteMessage")}
         disabled={!available} busy={deleting} hasPopup="dialog" onClick={event => {
           if (!event) return;

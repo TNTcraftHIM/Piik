@@ -1,8 +1,9 @@
 // Platform-neutral room hosting and backup transactions over the shared wire.
-import type { ChannelMessage, ConversationNotice, ConversationReply, MessageReactions, RoomSummary, SignedConversationPacket } from "../../../src/client/channel/protocol";
+import type { ChannelMessage, ChatOptions, ConversationNotice, ConversationReply, MessageReactions, RoomSummary, SignedConversationPacket } from "../../../src/client/channel/protocol";
 
 export type DeletedHistoryRow = { seq: number; retryKey: string };
-export type BackupHistoryRow = DeletedHistoryRow | ChannelMessage & { nonce: string; reactions: MessageReactions };
+export type RetainedMessage = Omit<ChannelMessage, "reply"> & { reply?: Pick<NonNullable<ChatOptions["reply"]>, "seq" | "notify">; reactions: MessageReactions };
+export type BackupHistoryRow = DeletedHistoryRow | RetainedMessage & { nonce: string };
 
 // Zero is the staging marker. All history consumers in JavaScript need exact sequence keys.
 export function validBackupSequence(seq: number): boolean {

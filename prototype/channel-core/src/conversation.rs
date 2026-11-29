@@ -444,6 +444,7 @@ pub const HISTORY_INLINE_IMAGES: &str = "inlineImages";
     rename_all_fields = "camelCase"
 )]
 pub enum ConversationCommand {
+    EditMessage { message_seq: u64, message_id: Uuid, text: String, #[serde(default)] mentions: Vec<crate::history::Mention> },
     DeleteMessage {
         message_seq: u64,
         message_id: Uuid,
@@ -532,6 +533,7 @@ pub enum ConversationRecord {
     RoomMediaCleared {
         through_seq: u64,
     },
+    MessageEdited(crate::history::MessageEdit),
     MessageDeleted {
         message_seq: u64,
     },
@@ -657,7 +659,7 @@ pub enum ConversationResult {
 pub struct ConversationOutcome {
     /// Captured at commit while the retiring file registrations are still known.
     #[serde(skip)]
-    pub(crate) removal_recipients: Vec<Uuid>,
+    pub(crate) notice_recipients: Vec<Uuid>,
     #[serde(rename = "projectionUpdate", skip_serializing_if = "Option::is_none")]
     pub projection_update: Option<crate::host::HostOutput>,
     pub address: ConversationAddress,
@@ -679,10 +681,10 @@ impl ConversationOutcome {
 
     pub fn replies(self) -> Result<Vec<ConversationReply>, &'static str> {
         let mut replies = self.address.replies(self.result)?;
-        if !self.removal_recipients.is_empty() {
+        if !self.notice_recipients.is_empty() {
             let confirmation = replies[0].clone();
             replies.extend(
-                other_readers(confirmation.address.recipient, self.removal_recipients).map(
+                other_readers(confirmation.address.recipient, self.notice_recipients).map(
                     |recipient| ConversationReply {
                         address: ConversationAddress {
                             recipient,
@@ -711,6 +713,7 @@ impl ConversationAddress {
         let records = match result {
             Err(code) => vec![ConversationRecord::Error { code: code.into() }],
             Ok(ConversationResult::Immediate(record)) => vec![record],
+            Ok(ConversationResult::History(HistoryResult::MessageEdited(edit))) => vec![ConversationRecord::MessageEdited(edit)],
             Ok(ConversationResult::History(HistoryResult::MessageDeleted { message_seq })) => {
                 vec![ConversationRecord::MessageDeleted { message_seq }]
             }
@@ -882,6 +885,7 @@ mod tests {
             .prepare_confirmation(crate::history::ConfirmationInput::New {
                 last_seq: 1,
                 reply: Some(ChatMessage {
+                    edited_at: None,
                     seq: 1,
                     id: original_id,
                     user_id: Uuid::new_v4(),

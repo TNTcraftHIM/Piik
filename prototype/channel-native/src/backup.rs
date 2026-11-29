@@ -337,6 +337,7 @@ mod tests {
                 nonce: format!("retry-{seq}"),
                 message: StoredMessage {
                     message: ChatMessage {
+                        edited_at: None,
                         mentions: vec![],
                         reply: None,
                         inline_images: if seq == 2 {

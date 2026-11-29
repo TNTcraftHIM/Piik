@@ -11,8 +11,7 @@ message is sent, changed, removed and found affects both the stored record and t
 The present model already carries most of it. A message is one row at the
 room's writer, which sets its sequence, identity, author and time. Readers
 fetch pages from the writer and keep no message bodies between sessions.
-Sending and deleting exist. Editing and searching do not. Nothing stored is
-signed, so a change to a row breaks no signature.
+The row carries the current text, mentions and edit time.
 
 ## Decision
 
@@ -32,9 +31,8 @@ signed, so a change to a row breaks no signature.
    leaves nothing of the text behind in other rows.
 5. **Announcing a change.** A changed message is announced to the readers
    present, and a reader who was away sees the current row when it fetches
-   that page. Nothing else synchronises. The rule that merges a change of text
-   with a change of reactions is set when editing is built; a later change of
-   reactions must never hide an earlier change of text.
+   that page. Readers order text and mentions by the writer’s `editedAt` and
+   order reactions independently by `reactions.revision`.
 6. **Search is deferred.** Use browser find for messages already loaded.
    Nothing in a release depends on it. A page of
    history carries each message's pictures with its text, so a reader cannot
@@ -47,8 +45,7 @@ signed, so a change to a row breaks no signature.
 7. **Edit is a request of its own,** under the compatibility rule of
    [ADR-0017](./0017-contracts-fixed-before-release.md): an older writer
    refuses it as unsupported and a client offers it where the writer's
-   numbers include it, so it can ship after the first release. Its fields and
-   events are set with the feature.
+   numbers include it.
 
 Settled before the stored format is first published: a supported backup must
 not drop a row's data without notice. Room backups and room copies reject
@@ -64,11 +61,6 @@ history rows with unrecognized fields before installing the archive.
 - Search across rooms at the channel, which keeps only basic metadata.
 - Deletion as a request that a holder may ignore. With one writer a deletion
   is a commit.
-
-## Consequences
-
-- The interface gains an edit action on one's own messages and an edited
-  mark.
 
 ## References
 

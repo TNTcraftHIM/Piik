@@ -286,6 +286,15 @@ fn private_room_moderation_removes_quotes_and_blocks_stale_retries_after_restart
         .message
         .message
         .id;
+    let edit = |id, text: &str| ConversationCommand::EditMessage {
+        message_seq: 1, message_id: id, text: text.into(), mentions: vec![],
+    };
+    assert_eq!(peer(&mut host, owner, owner, edit(original_id, "foreign")).err(), Some("forbidden"));
+    assert_eq!(peer(&mut host, owner, author, edit(Uuid::new_v4(), "wrong id")).err(), Some("message_unavailable"));
+    let HistoryResult::MessageEdited(first) = peer(&mut host, owner, author, edit(original_id, "first edit")).unwrap() else { panic!("expected edit"); };
+    let HistoryResult::MessageEdited(second) = peer(&mut host, owner, author, edit(original_id, "deleted quotation")).unwrap() else { panic!("expected edit"); };
+    assert!(second.edited_at > first.edited_at);
+    assert_eq!(serde_json::to_value(HistoryResult::MessageEdited(second)).unwrap()["type"], "message_edited");
     let reply = |nonce: &str, message_id| {
         chat(
             nonce,
@@ -362,7 +371,7 @@ fn private_room_moderation_removes_quotes_and_blocks_stale_retries_after_restart
     };
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].message.text, "kept reply");
-    assert!(messages[0].message.reply.is_none());
+    assert!(messages[0].message.reply.as_ref().is_some_and(|reply| reply.is_reference() && !reply.notify));
     assert_eq!(
         peer(&mut host, owner, author, target()).err(),
         Some("message_unavailable")
@@ -623,10 +632,7 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
         .last_message_seq
             == 55
     );
-    assert_eq!(
-        rows[1].message.message.reply.as_ref().unwrap().text,
-        "@Owner Message 1"
-    );
+    assert_eq!(serde_json::to_value(&rows[1].message.message.reply).unwrap(), json!({"seq":1,"notify":true}));
     assert_eq!(rows[0].nonce, "send-1");
     assert_eq!(rows[0].message.message.attachments, vec![attachment]);
     assert_eq!(rows[0].message.reactions.revision, 1);
@@ -711,22 +717,7 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
         importer.finish().unwrap();
         let archived = copied[0].message.message.user_id;
         assert_ne!(archived, owner);
-        assert_eq!(
-            copied[1].message.message.reply.as_ref().unwrap().user_id,
-            archived
-        );
-        assert_eq!(copied[0].message.message.mentions[0].user_id, archived);
-        assert_eq!(
-            copied[1]
-                .message
-                .message
-                .reply
-                .as_ref()
-                .unwrap()
-                .archived_author_name
-                .as_deref(),
-            Some("")
-        );
+        assert_eq!(copied[1].message.message.reply, rows[1].message.message.reply);
         for (original, copy) in rows.iter().zip(&copied) {
             assert_eq!(copy.message.message.user_id, archived);
             assert_eq!(
@@ -920,11 +911,11 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
     assert_eq!(messages.last().unwrap().message.seq, 55);
 
     // Imported reply snapshots are rebuilt from the target in this archive.
-    let mut stale = rows[2].clone();
-    let stale_reply = stale.message.message.reply.as_mut().unwrap();
-    stale_reply.text = "Stale preview".into();
-    stale_reply.user_id = Uuid::new_v4();
-    stale_reply.archived_author_name = Some("Stale identity".into());
+    let mut edited = serde_json::to_value(&rows[0]).unwrap();
+    edited["text"] = json!("@Owner revised original");
+    edited["editedAt"] = json!(42);
+    let edited: HistoryRow = serde_json::from_value(edited).unwrap();
+    let reply = rows[2].clone();
     let mut deleted = rows[4].clone();
     deleted.message.message.reply.as_mut().unwrap().seq = 4;
     let mut missing = rows[6].clone();
@@ -933,9 +924,9 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
         &folder.join("reply-import.sqlite"),
         backup.metadata().clone(),
         [
-            HistoryRow::Message(rows[0].clone()),
+            edited,
             HistoryRow::Message(rows[1].clone()),
-            HistoryRow::Message(stale),
+            HistoryRow::Message(reply),
             HistoryRow::Deleted(piik_channel_core::backup::DeletedHistoryRow {
                 seq: 4,
                 retry_key: "a".repeat(64),
@@ -958,13 +949,13 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
         .unwrap();
     assert!(replies[0].is_none());
     let authentic = replies[1].as_ref().unwrap();
-    assert_eq!(authentic.text, rows[0].message.message.text);
+    assert!(authentic.is_reference());
     assert_eq!(
         serde_json::to_value(&replies[2]).unwrap(),
         serde_json::to_value(authentic).unwrap()
     );
-    assert!(replies[3].is_none());
-    assert!(replies[4].is_none());
+    assert_eq!(replies[3].as_ref().unwrap().seq, 4);
+    assert_eq!(replies[4].as_ref().unwrap().seq, 6);
     host.replace(&reply_archive).unwrap();
     let HistoryResult::Page { messages, .. } = peer(
         &mut host,
@@ -975,16 +966,19 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
     .unwrap() else {
         panic!("history expected");
     };
-    assert_eq!(
-        serde_json::to_value(
-            messages
-                .into_iter()
-                .map(|row| row.message.reply)
-                .collect::<Vec<_>>()
-        )
-        .unwrap(),
-        serde_json::to_value(replies).unwrap()
-    );
+    let restored = serde_json::to_value(&messages[0]).unwrap();
+    assert_eq!(restored["text"], "@Owner revised original");
+    assert_eq!(restored["editedAt"], 42);
+    assert_eq!(restored["reactions"], json!({"revision": 1, "counts": {"wave": 1}}));
+    for row in &messages[1..3] {
+        let reply = row.message.reply.as_ref().unwrap();
+        assert_eq!(reply.text, "@Owner revised original");
+        assert_eq!(reply.edited_at, Some(42));
+    }
+    for row in &messages[3..] {
+        let reply = row.message.reply.as_ref().unwrap();
+        assert!(reply.is_reference() && !reply.notify);
+    }
     drop(reply_archive);
 
     // A malformed stream rolls back its staging transaction, never the live room.

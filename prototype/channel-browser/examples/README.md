@@ -31,6 +31,8 @@ The example supports these operations:
 The interactive `!ping` command sends plain-text `pong`; it does not create a
 quoted reply. Typing `@name` is ordinary text here; the client methods below send
 structured replies, mentions and message reactions through Core's commands.
+Use `editOwnMessage(message, text, { mentions })` to edit your own confirmed
+message. The writer returns the updated text, mentions and edit time.
 
 Use only a site and room you own or have explicit permission to test. The room
 parameter selects what this process does; the room's access rules determine

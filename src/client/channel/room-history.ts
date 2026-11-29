@@ -1,6 +1,6 @@
-import { HISTORY_INLINE_IMAGES, type ChannelMessage, type ConversationReply, type MessageReactionSnapshot } from "./protocol";
+import { HISTORY_INLINE_IMAGES, type ChannelMessage, type ConversationReply, type MessageReactionSnapshot, type MessageEdit } from "./protocol";
 import { messageRemoved, type ChannelView, type RoomHistoryChanges } from "./types";
-import { mergeMessage, mergeMessages, readingWindow, redactReply } from "./message-history";
+import { applyMessageEdit, mergeMessage, mergeMessages, readingWindow, redactReply } from "./message-history";
 
 /** A reread of the cached window, shared by the requests that page through it. */
 export interface HistoryRefresh {
@@ -21,6 +21,7 @@ interface PendingPage {
   refresh?: HistoryRefresh;
   latestThrough?: number;
   reactions: Map<number, MessageReactionSnapshot>;
+  edits: Map<number, MessageEdit>;
   // Rows adjoining the requested page, bounded in its direction of travel.
   window: ChannelMessage[];
   clipped?: boolean;
@@ -30,10 +31,17 @@ interface PendingPage {
 export interface CompletedPage { readonly missing: number[]; readonly page: PendingPage; readonly rows: ChannelMessage[]; readonly current: ChannelMessage[]; readonly end: HistoryPage }
 
 // Bounds live reactions retained while one history page is loading.
-const pageReactionLimit = 100;
+const pageChangeLimit = 100;
 
 function withReactionSnapshot(message: ChannelMessage, snapshot: MessageReactionSnapshot): ChannelMessage {
   return { ...message, reactions: { revision: snapshot.revision, counts: snapshot.counts } };
+}
+
+function withPageEdits(row: ChannelMessage, page: PendingPage): ChannelMessage {
+  const edit = page.edits.get(row.seq);
+  const quoteEdit = row.reply && page.edits.get(row.reply.seq);
+  const updated = edit ? applyMessageEdit(row, edit) : row;
+  return quoteEdit ? applyMessageEdit(updated, quoteEdit) : updated;
 }
 
 /** One room's history under its current binding: the confirmed window, paging facts, removal markers and pending
@@ -51,7 +59,7 @@ export class RoomHistory {
 
   /** Tracks the requested page while live changes continue to arrive. */
   openPage(requestId: string, { bindingId, before, replace, refresh, latestThrough }: Pick<PendingPage, "bindingId" | "before" | "replace" | "refresh" | "latestThrough">): void {
-    this.pages.set(requestId, { bindingId, before, replace, refresh, reactions: new Map(), ...(before === undefined && { latestThrough }),
+    this.pages.set(requestId, { bindingId, before, replace, refresh, reactions: new Map(), edits: new Map(), ...(before === undefined && { latestThrough }),
       window: refresh?.window ?? (before !== undefined && !replace ? this.window ?? [] : []) });
   }
   hasPage(requestId: string): boolean { return this.pages.has(requestId); }
@@ -115,7 +123,7 @@ export class RoomHistory {
       page.window = project(page.window);
       if (page.before !== undefined && snapshot.messageSeq >= page.before) continue;
       const reactions = page.reactions, previous = reactions.get(snapshot.messageSeq);
-      if (!previous && reactions.size >= pageReactionLimit) {
+      if (!previous && reactions.size + page.edits.size >= pageChangeLimit) {
         incomplete.push(requestId);
         continue;
       }
@@ -125,14 +133,31 @@ export class RoomHistory {
     return incomplete;
   }
 
-  /** Combines one complete writer page with newer reactions received while it was loading. */
+  applyEdit(bindingId: string, edit: MessageEdit): string[] {
+    if (messageRemoved(this.markers, edit.messageSeq)) return [];
+    const project = (rows: ChannelMessage[]) => rows.map(message => applyMessageEdit(message, edit));
+    const incomplete: string[] = [];
+    for (const [requestId, page] of this.pages) {
+      if (page.bindingId !== bindingId) continue;
+      page.window = project(page.window);
+      if (page.refresh) page.refresh.window = project(page.refresh.window);
+      const previous = page.edits.get(edit.messageSeq);
+      if (!previous && page.edits.size + page.reactions.size >= pageChangeLimit) incomplete.push(requestId);
+      else if (!previous || previous.editedAt < edit.editedAt) page.edits.set(edit.messageSeq, edit);
+    }
+    if (this.window) this.window = project(this.window);
+    return incomplete;
+  }
+
+  /** Combines one complete writer page with newer changes received while it was loading. */
   completePage(requestId: string, end: HistoryPage): CompletedPage | undefined {
     const page = this.pages.get(requestId);
     if (!page || end.before !== (page.before ?? null) || !end.parts?.includes(HISTORY_INLINE_IMAGES)
       || (end.hasMore && !end.messages.length)) return undefined;
-    const rows = end.messages.map(message => {
+    const rows = end.messages.map(row => {
+      const message = withPageEdits(row, page);
       const snapshot = page.reactions.get(message.seq);
-      return snapshot?.messageId === message.id && snapshot.revision > message.reactions.revision
+      return snapshot?.messageId === message.id && snapshot.revision > (message.reactions?.revision ?? -1)
         ? withReactionSnapshot(message, snapshot) : message;
     }).sort((a, b) => a.seq - b.seq);
     const current = this.window ?? [];
@@ -194,10 +219,11 @@ export class RoomHistory {
     // A replayed confirmation can finish a send for a message preceding this reading window.
     if (!live && history?.hasMore && messages.length && message.seq < messages[0].seq) return false;
     let projected = message.reactions ? message : { ...message, reactions: { revision: 0, counts: {} } };
+    for (const page of this.pages.values()) projected = withPageEdits(projected, page);
     for (const page of this.pages.values()) {
       const snapshot = page.reactions.get(message.seq);
       if (snapshot?.messageId === message.id) projected = mergeMessage(projected,
-        withReactionSnapshot(message, snapshot));
+        withReactionSnapshot(projected, snapshot));
       if (page.replace || (page.before !== undefined && history?.atLatest === false)) continue;
       const merged = mergeMessages([...page.window, projected]);
       page.window = readingWindow(merged, historyWindow, page.before === undefined);

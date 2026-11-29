@@ -282,9 +282,6 @@ views follow during the feedback period; they do not delay that delivery.
   playback. Measure forwarding cost, silent relay loss and control recovery.
   Calibrate benefit and budgets on independent networks.
   [ADR-0018](./adr/0018-quiet-topology-improvement.md)
-- [ ] **The life of a message.** Implement author editing and quote behavior with
-  the accepted text and reaction merge rule. Verify that supported archive round
-  trips preserve message data. [ADR-0019](./adr/0019-the-life-of-a-message.md)
 - [ ] **Remote-writer route continuity.** Measure writer round-trip time and
   cold repair on independent networks. The
   [local writer control](./research/topology-improvement-design.md#room-writer-turn-cost)

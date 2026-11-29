@@ -68,18 +68,19 @@ impl DomainArchiveCheck {
     }
 }
 
+fn hydrate_reply(row: &mut piik_channel_core::history::StoredMessage, target: Option<&str>) -> Result<(), JsValue> {
+    if let Some(reply) = &mut row.message.reply {
+        let original = target.map(parse::<PersistedMessage>).transpose()?;
+        reply.hydrate(original.as_ref().map(|target| &target.0.message));
+    }
+    Ok(())
+}
+
 #[wasm_bindgen]
-pub fn backup_message_reply(
-    seq: u64,
-    user_id: &str,
-    text: &str,
-    archived_author_name: Option<String>,
-    notify: bool,
-) -> Result<String, JsValue> {
-    let user = Uuid::parse_str(user_id).map_err(|_| error("invalid_backup_history"))?;
-    encode(&piik_channel_core::history::MessageReply::from_original(
-        seq, user, text, archived_author_name, notify,
-    ))
+pub fn project_message(row: &str, target: Option<String>) -> Result<String, JsValue> {
+    let mut row = parse::<PersistedMessage>(row)?.0;
+    hydrate_reply(&mut row, target.as_deref())?;
+    encode(&row)
 }
 
 #[wasm_bindgen]
@@ -192,8 +193,10 @@ impl HistoryPage {
         Self(piik_channel_core::history::HistoryPage::new(inline_images))
     }
 
-    pub fn push(&mut self, row: &str) -> Result<bool, JsValue> {
-        self.0.push(parse::<PersistedMessage>(row)?.0).map_err(error)
+    pub fn push(&mut self, row: &str, target: Option<String>) -> Result<bool, JsValue> {
+        let mut row = parse::<PersistedMessage>(row)?.0;
+        hydrate_reply(&mut row, target.as_deref())?;
+        self.0.push(row).map_err(error)
     }
 
     pub fn finish(self, oldest_seq: Option<u64>, before: Option<u64>) -> Result<String, JsValue> {
@@ -207,6 +210,20 @@ pub fn attachment_result(request: &str, message: &str) -> Result<String, JsValue
         .attachment_result(parse::<Option<PersistedMessage>>(message)?.map(|row| row.0))
         .map_err(error)?;
     encode(&result)
+}
+
+#[wasm_bindgen]
+pub fn edit_result(request: &str, message: &str) -> Result<String, JsValue> {
+    let HistoryRequest::EditMessage { message_id, message_seq, author_id, text, mentions, now, .. } =
+        parse(request)? else { return Err(error("invalid_request")) };
+    let mut row = parse::<Option<PersistedMessage>>(message)?
+        .map(|row| row.0)
+        .filter(|row| row.message.id == message_id && row.message.seq == message_seq)
+        .ok_or_else(|| error("message_unavailable"))?;
+    let edited_at = row.edit_text(author_id, text, mentions, now).map_err(error)?;
+    encode(&HistoryResult::MessageEdited(piik_channel_core::history::MessageEdit {
+        message_id, message_seq, text: row.message.text, mentions: row.message.mentions, edited_at,
+    }))
 }
 
 #[wasm_bindgen]

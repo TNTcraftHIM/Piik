@@ -40,14 +40,35 @@ pub struct ReplyTarget {
 #[serde(rename_all = "camelCase")]
 pub struct MessageReply {
     pub seq: u64,
+    #[serde(default, skip_serializing_if = "Uuid::is_nil")]
     pub user_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_author_name: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<u64>,
     pub notify: bool,
 }
 
 impl MessageReply {
+    pub fn reference(seq: u64, notify: bool) -> Self {
+        Self { seq, notify, user_id: Uuid::nil(), archived_author_name: None, text: String::new(), edited_at: None }
+    }
+
+    pub fn hydrate(&mut self, target: Option<&ChatMessage>) {
+        if let Some(target) = target.filter(|target| target.seq == self.seq) {
+            *self = Self::from_original(self.seq, target.user_id, &target.text, target.archived_author_name.clone(), self.notify);
+            self.edited_at = target.edited_at;
+        } else {
+            *self = Self::reference(self.seq, false);
+        }
+    }
+
+    pub fn is_reference(&self) -> bool {
+        self.user_id.is_nil() && self.text.is_empty() && self.archived_author_name.is_none() && self.edited_at.is_none()
+    }
+
     pub fn from_original(
         seq: u64,
         user_id: Uuid,
@@ -68,6 +89,7 @@ impl MessageReply {
             user_id,
             archived_author_name,
             text: excerpt,
+            edited_at: None,
             notify,
         }
     }
@@ -125,7 +147,35 @@ pub struct StoredMessage {
     pub reactions: MessageReactions,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageEdit {
+    pub message_seq: u64,
+    pub message_id: Uuid,
+    pub text: String,
+    pub mentions: Vec<Mention>,
+    pub edited_at: u64,
+}
+
 impl StoredMessage {
+    pub fn edit_text(&mut self, author: Uuid, text: String, mentions: Vec<Mention>, now: u64) -> Result<u64, &'static str> {
+        if author != self.message.user_id {
+            return Err("forbidden");
+        }
+        if (text.trim().is_empty() && self.message.attachments.is_empty())
+            || text.chars().count() > MESSAGE_TEXT_CHARS
+        {
+            return Err("invalid_message");
+        }
+        validate_mentions(&text, &mentions)?;
+        let previous = self.message.edited_at.unwrap_or(self.message.time);
+        let edited_at = now.max(previous.checked_add(1).ok_or("edit_time_full")?);
+        self.message.text = text;
+        self.message.mentions = mentions;
+        self.message.edited_at = Some(edited_at);
+        Ok(edited_at)
+    }
+
     pub fn reaction_snapshot(&self) -> MessageReactionSnapshot {
         MessageReactionSnapshot {
             message_id: self.message.id,
@@ -288,18 +338,21 @@ impl MessageDraft {
                                     && message.seq <= last_seq
                             })
                             .ok_or("message_unavailable")?;
-                        Ok::<_, &'static str>(MessageReply::from_original(
+                        let mut reply = MessageReply::from_original(
                             original.seq,
                             original.user_id,
                             &original.text,
                             original.archived_author_name,
                             target.notify,
-                        ))
+                        );
+                        reply.edited_at = original.edited_at;
+                        Ok::<_, &'static str>(reply)
                     })
                     .transpose()?;
                 Ok(MessageConfirmation {
                     message: StoredMessage {
                         message: ChatMessage {
+                            edited_at: None,
                             mentions: self.mentions.clone(),
                             reply,
                             seq: last_seq + 1,
@@ -361,6 +414,7 @@ pub enum HistoryRequest {
         history_lineage: Uuid,
         through_seq: u64,
     },
+    EditMessage { room_id: String, author_id: Uuid, now: u64, message_seq: u64, message_id: Uuid, text: String, #[serde(default)] mentions: Vec<crate::history::Mention> },
     DeleteMessage {
         room_id: String,
         message_seq: u64,
@@ -478,6 +532,7 @@ pub enum HistoryResult {
     MediaCleared {
         through_seq: u64,
     },
+    MessageEdited(MessageEdit),
     MessageDeleted {
         message_seq: u64,
     },
