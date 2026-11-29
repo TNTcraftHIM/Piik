@@ -557,9 +557,6 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 }
 
 [data-layout="living"]:not([data-sidebars="phone"]) .c3-site-home { height: var(--control-dense-size); }
-/* In the rail my figure opens my profile, a target of the size of the controls above it. */
-.c3-identity .c3-profile-pawn.lr-btn { --button-size: var(--control-compact-size); }
-.c3-identity .c3-profile-pawn.lr-btn > .lr-person { width: 26px; height: 34px; }
 
 /* The row ends with what is always there, in every form: this room's standing tools, then the App and More,
      which are the site's and this device's. A rule parts them from the tools that follow the room's state, and
