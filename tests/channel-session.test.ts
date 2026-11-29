@@ -4725,6 +4725,13 @@ test("Browser source output gain and bitrate survive replacement and close with 
     expect(session.screenQuality(publication.id)?.applied).toEqual(liveProfile);
     session.setQuality(QUALITY_PROFILES["720p30"]);
     expect(session.screenQuality(publication.id)?.applied).toEqual(liveProfile);
+    const page = new appLink.AppPage(crypto.randomUUID(), "https://video.test/", async () => null, () => {}, () => {});
+    vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, "connectApp")
+      .mockResolvedValue({ preparePage: async () => page } as unknown as appLink.ChannelApp);
+    await session.prepareWatchPage("first", page.url);
+    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+    expect(session.sourceAudio(publication.id)).toMatchObject({ busy: true, canMute: true });
+    await session.cancelScreenSelection("first");
     await session.setSourceAudio(publication.id, { muted: true });
     expect(contexts[0].gain).toHaveBeenLastCalledWith(0, 0, 0.01);
     expect(first.getVideoTracks()[0].stop).not.toHaveBeenCalled();

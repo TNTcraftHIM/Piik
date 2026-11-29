@@ -90,6 +90,7 @@ export class Stage {
   candidate(id: string): WatchPlayer | undefined { return this.preparations.get(id); }
 
   get qualityPending(): boolean { return this.qualityEdit?.current() ?? false; }
+  get sourceEditPending(): boolean { return !!this.selection || this.qualityPending; }
   get screenQuality() {
     const share = this.share;
     if (!share) return undefined;
