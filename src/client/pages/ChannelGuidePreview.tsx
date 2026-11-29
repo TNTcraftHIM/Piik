@@ -121,7 +121,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   };
   const [messageReactions, setMessageReactions] = useState<Record<string, import("../channel/protocol").MessageReactions>>({});
   const [publicationReactions, setPublicationReactions] = useState(new Map<string, import("../channel/protocol").PublicationReactionSnapshot>());
-  const { session: interaction } = usePreviewInteractions(false, { self: { peerId: "sample-ada", displayName: "Ada" }, friend: { peerId: "sample-bo", displayName: "Bo" } }, (reaction, target) => {
+  const interaction = usePreviewInteractions({ peerId: "sample-ada", displayName: "Ada" }, (reaction, target) => {
     if ("messageSeq" in target) setMessageReactions(previous => ({ ...previous, [target.messageId]: {
       revision: (previous[target.messageId]?.revision ?? 0) + 1,
       counts: { ...previous[target.messageId]?.counts, [reaction]: (previous[target.messageId]?.counts[reaction] ?? 0) + 1 },

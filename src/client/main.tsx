@@ -11,7 +11,6 @@ async function loadPage() {
     switch (location.pathname) {
       case "/__tooltip-preview": return (await import("./pages/TooltipPreviewPage")).TooltipPreviewPage;
       case "/__status-preview": return (await import("./pages/StatusPreviewPage")).StatusPreviewPage;
-      case "/__playback-preview": return (await import("./pages/PlaybackPreviewPage")).PlaybackPreviewPage;
     }
   }
   if (location.pathname === "/client" || location.pathname === "/client/") {

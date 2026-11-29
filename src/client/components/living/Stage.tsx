@@ -1,4 +1,4 @@
-// The TV stage: frame, screen, status slot. Pages render their own <video>
+// The TV stage: frame and screen. Pages render their own <video>
 // (stream binding stays with the page); shared overlays are provided here.
 import type { ReactNode } from "react";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -11,13 +11,11 @@ export function StageTv({
   live,
   children,
   label,
-  indicator,
 }: {
   hasEntry?: boolean;
   live?: boolean;
   children: ReactNode;
   label: string;
-  indicator?: ReactNode;
 }) {
   return (
     <div className="lr-tv">
@@ -29,13 +27,9 @@ export function StageTv({
       >
         {children}
       </div>
-      <div className="lr-tv-chin">{indicator}</div>
+      <div className="lr-tv-chin" />
     </div>
   );
-}
-
-export function StaticNoise() {
-  return <div className="lr-tv-static" aria-hidden="true" />;
 }
 
 export function StageOverlay({

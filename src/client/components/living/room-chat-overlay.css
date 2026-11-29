@@ -1,6 +1,5 @@
 .lr-tv-screen:has(> .lr-chat-overlay) { container-type: inline-size; }
 .lr-chat-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; container-type: size; }
-.lr-tv-screen:has(> .lr-playback) > .lr-chat-overlay { grid-area: 1 / 1 / 2 / 2; }
 .lr-chat-flight {
   position: absolute; left: 100%; top: calc(12px + var(--chat-lane) * 34px);
   max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

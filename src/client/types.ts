@@ -1,8 +1,5 @@
 import type { NatTraversalPath } from "../shared/nat-candidate";
 
-export type SignalConnectionState =
-  "connecting" | "connected" | "reconnecting" | "offline";
-
 export type MediaPath = "direct" | "unknown";
 export type NativeEdgeQualityState = "unknown" | "healthy" | "degraded";
 

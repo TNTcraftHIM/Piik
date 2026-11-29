@@ -1,11 +1,10 @@
 import { useId, type ReactNode } from "react";
-import type { ViewerRoutePreference } from "../../../shared/protocol";
 import type { VideoFit, VideoRotation } from "../../media/video-geometry";
 import { SCREEN_BUFFER_TARGET_MAX_MS } from "../../media/viewer-playback";
 import type { RoomPreferences } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { Btn, Cap, Chip, FieldCap, Pill, RowGroup, SegmentedChoice, SwitchItem } from "./primitives";
+import { Btn, Cap, FieldCap, Pill, RowGroup, SegmentedChoice, SwitchItem } from "./primitives";
 import { NumberControl } from "./NumberControl";
 import { Tooltip } from "./Tooltip";
 import "./playback-controls.css";
@@ -31,41 +30,20 @@ export interface PlaybackSettingsProps {
     mode: RoomPreferences["remoteTouchMode"];
     onChange: (mode: RoomPreferences["remoteTouchMode"]) => void;
   };
-  route?: {
-    preference: ViewerRoutePreference;
-    sfuAvailable: boolean;
-    sfuOnly: boolean;
-    peerOnly: boolean;
-    disabled: boolean;
-    rejected: boolean;
-    onChange: (preference: ViewerRoutePreference) => void;
-  };
-  relayVolunteer?: {
-    enabled: boolean;
-    pending: boolean;
-    disabled: boolean;
-    capacity: number;
-    minimum: number;
-    maximum: number;
-    available: boolean;
-    onChange: (enabled: boolean) => void;
-    onCapacityChange: (capacity: number) => void;
-  };
 }
 
-export function PlaybackPictureControls({ settings, captions = false }: {
+function PlaybackPictureControls({ settings }: {
   settings: Pick<PlaybackSettingsProps, "pictureFit" | "setPictureFit" | "pictureRotation" | "setPictureRotation">;
-  captions?: boolean;
 }) {
   const { t } = useCopy();
   const nextFit = settings.pictureFit === "contain" ? "cover" : settings.pictureFit === "cover" ? "fill" : "contain";
   return <>
     <Btn icon={settings.pictureFit === "contain" ? "fitContain" : settings.pictureFit === "cover" ? "fitCover" : "fitStretch"}
-      title="playback.changeFit" cap={captions ? `playback.fit.${settings.pictureFit}` : undefined}
+      title="playback.changeFit" cap={`playback.fit.${settings.pictureFit}`}
       hint={`hint-fit-${settings.pictureFit}`} hintText="playback.fitCycle"
       hintVars={{ current: t(`playback.fit.${settings.pictureFit}`), next: t(`playback.fit.${nextFit}`) }}
       onClick={() => settings.setPictureFit(nextFit)} />
-    <Btn icon="rotatePicture" title="playback.rotation" cap={captions ? "playback.rotation" : undefined}
+    <Btn icon="rotatePicture" title="playback.rotation" cap="playback.rotation"
       hint="hint-picture-rotation" hintText="playback.rotationHint"
       onClick={() => settings.setPictureRotation((settings.pictureRotation + 90) % 360 as VideoRotation)} />
   </>;
@@ -97,22 +75,19 @@ export function PlaybackSettingsHeading({ onClose }: { onClose(): void }) {
 }
 
 // Local display and connection intent; media and routing keep their owners.
-export function PlaybackSettings({ picture, windowControls, preview, remoteTouch, route, relayVolunteer, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
+export function PlaybackSettings({ picture, windowControls, preview, remoteTouch, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
   picture?: PlaybackSettingsProps;
   windowControls?: ReactNode; overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t } = useCopy();
-  const routeHint = route?.rejected ? "playback.routeRejected" : route?.sfuOnly ? "playback.routeSfuOnly"
-    : route?.peerOnly ? "playback.routePeerOnly" : !route?.sfuAvailable ? "playback.routeNoSfu"
-    : `playback.routeHint.${route.preference}` as const;
-  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, route || relayVolunteer || reconnect].filter(Boolean).length;
+  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, reconnect].filter(Boolean).length;
   return <div className={`lr-viewer-settings${detailedSections <= 1 ? " is-single" : ""}`}>
     {picture && <section className="lr-playback-compact-picture" aria-label={t("playback.viewControls")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("playback.viewControls")}</span></h3>
       </div>
       {windowControls}
-      <div className="lr-playback-picture-options"><PlaybackPictureControls settings={picture} captions /></div>
+      <div className="lr-playback-picture-options"><PlaybackPictureControls settings={picture} /></div>
     </section>}
     {preview && <section aria-label={t("host.preview")}>
       <div className="lr-viewer-settings-heading">
@@ -144,44 +119,11 @@ export function PlaybackSettings({ picture, windowControls, preview, remoteTouch
       </div>
       {overlaySettings}
     </section>}
-    {(route || relayVolunteer || reconnect) && <section aria-label={t("playback.connection")}>
+    {reconnect && <section aria-label={t("playback.connection")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="branch" size={17} /><span>{t("playback.connection")}</span></h3>
         {reconnect}
       </div>
-      {route && <>
-        <RowGroup>{(["auto", "p2p", "sfu"] as const).map(preference => {
-          const locked = preference === "p2p" && route.sfuOnly ? "playback.routeSfuOnly"
-            : preference === "sfu" && !route.sfuAvailable ? route.peerOnly ? "playback.routePeerOnly" : "playback.routeNoSfu" : undefined;
-          return <Chip key={preference}
-            selected={route.preference === preference} title={t(`playback.route.${preference}`)}
-            disabled={route.disabled || Boolean(locked)}
-            hint={locked ? preference === "p2p" ? "hint-route-sfu-required" : "hint-route-p2p-required"
-              : preference === "auto" ? "hint-route-auto" : preference === "p2p" ? "hint-route-p2p" : "hint-route-sfu"}
-            hintText={t(locked ?? `playback.routeHint.${preference}`)}
-            onClick={() => { if (route.preference !== preference) route.onChange(preference); }}>
-            <Cap k={`playback.route.${preference}`} />
-          </Chip>;
-        })}</RowGroup>
-        <p className={route.rejected ? "is-error" : undefined} role={route.rejected ? "status" : undefined}>{t(routeHint)}</p>
-      </>}
-      {relayVolunteer && <div className="lr-viewer-relay-setting" aria-busy={relayVolunteer.pending}>
-        <div className="lr-door-group">
-        <RowGroup>
-          <SwitchItem checked={relayVolunteer.enabled} disabled={relayVolunteer.disabled}
-            onChange={relayVolunteer.onChange} label={t("playback.relayVolunteer")}
-            note={t(relayVolunteer.available ? "playback.relayVolunteerHint" : "playback.relayUnavailable")} hint="hint-relay-volunteer" />
-        </RowGroup>
-        {relayVolunteer.enabled && <NumberControl value={relayVolunteer.capacity} min={relayVolunteer.minimum} max={relayVolunteer.maximum}
-          step={1} unit={t(relayVolunteer.capacity === 1 ? "playback.relayPerson" : "playback.relayPeople")} name="relay-capacity" label={t("playback.relayLimit")}
-          disabled={relayVolunteer.disabled || !relayVolunteer.available} onChange={relayVolunteer.onCapacityChange}
-          className="lr-door-group">{input => <div className="lr-quality-heading">
-            <FieldCap k="playback.relayLimit" />
-            <Tooltip kind="hint-relay-volunteer" text={`${t("playback.relayLimit")}\n${t("playback.relayVolunteerHint")}`}>{input}</Tooltip>
-          </div>}</NumberControl>}
-        </div>
-        <p>{t(relayVolunteer.available ? "playback.relayVolunteerHint" : "playback.relayUnavailable")}</p>
-      </div>}
     </section>}
   </div>;
 }

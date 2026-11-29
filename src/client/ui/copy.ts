@@ -7,11 +7,9 @@ import {
   extraLanguages,
   type CopyKey,
   type Lang,
-  type TitleFrameKey,
-  type TitleContent,
 } from "../locales";
 
-export type { CopyKey, Lang, TitleFrameKey } from "../locales";
+export type { CopyKey, Lang } from "../locales";
 
 export const LANG_STORAGE_KEY = "piik:ui-lang";
 
@@ -120,13 +118,6 @@ export function t(lang: Lang, key: CopyKey, vars?: Record<string, string>): stri
   return value;
 }
 
-export function getTitleFrames(
-  lang: Lang,
-  key: TitleFrameKey,
-): TitleContent {
-  return locales[lang].titleFrames[key] ?? locales.en.titleFrames[key];
-}
-
 // Non-hook accessor for transient notices composed outside React render
 // (pages keep resolved strings in state; a language switch leaves an already
 // shown notice in its original language until replaced).
@@ -146,7 +137,6 @@ export interface Copy {
   lang: Lang;
   pinnedLanguage: Lang | null;
   t: (key: CopyKey, vars?: Record<string, string>) => string;
-  titleFrames: (key: TitleFrameKey) => TitleContent;
   setLang: (lang: Lang) => void;
 }
 
@@ -164,7 +154,6 @@ export function useCopy(): Copy {
     lang,
     pinnedLanguage,
     t: (key, vars) => t(lang, key, vars),
-    titleFrames: (key) => getTitleFrames(lang, key),
     setLang: (next) => commit({ lang: next }),
   };
 }

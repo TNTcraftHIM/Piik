@@ -177,10 +177,7 @@ uses VitePress's standard navigation and search with Piik's colours and mascot.
 It compiles existing Markdown; [website operations](../operations/website.md#documentation-build)
 owns its publication list and build boundary. The selected public film A uses
 authored artwork; its pictured interfaces require deliberate updates when the
-product changes. The separate `/film/ui/` README fixture bundles existing React
-product components and styles with staged inputs. It cannot run capture or
-contact the room service. Rebuilding that fixture picks up component/style/copy
-changes; workflow changes still require reviewing its sequence and framing.
+product changes.
 Use real components for current product screenshots; distinguish authored film
 artwork and frozen review snapshots from automatically rebuilt product UI.
 The existing App/Web

@@ -221,8 +221,7 @@ export function Tooltip({
     const avoid = controlBar?.getBoundingClientRect() ?? rect;
     const screen = playback ? insideSurface(wrap.closest<HTMLElement>("[data-tooltip-player]")) : null;
     const player = screen?.getBoundingClientRect();
-    const mediaBoundary = insideSurface(screen?.closest<HTMLElement>(".lr-tv") ?? null) ?? screen;
-    const below = mediaBoundary?.getBoundingClientRect().bottom ?? avoid.bottom;
+    const below = player?.bottom ?? avoid.bottom;
     const measured = panelMounted ? (tipRef.current?.offsetWidth ?? 0) : 0;
     const width = Math.max(0, Math.min(measured || 320, vw - EDGE_MARGIN * 2));
     // Same idea vertically: a control scrolled near the top has no room above,
@@ -231,9 +230,8 @@ export function Tooltip({
       (panelMounted ? tipRef.current?.offsetHeight : 0) || FALLBACK_PANEL_HEIGHT;
     const fitsAbove = avoid.top - panelHeight - EDGE_MARGIN >= y + EDGE_MARGIN;
     const fitsBelow = !vh || below + panelHeight + EDGE_MARGIN <= bottom - EDGE_MARGIN;
-    const preferredPlace = insideSurface(wrap.closest<HTMLElement>(".lr-tv-chin")) || controlBar?.classList.contains("lr-host-share-controls") ? "below" : place;
     let livePlace: Placement =
-      preferredPlace === "above"
+      place === "above"
         ? fitsAbove || !fitsBelow
           ? "above"
           : "below"

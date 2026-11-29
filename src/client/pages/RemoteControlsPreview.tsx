@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { HostRemoteControl } from "../components/living/HostRemoteControl";
 import { RemoteControl } from "../components/living/RemoteControl";
-import { PlaybackControls } from "../components/living/PlaybackControls";
 import { RemoteTouchSettings } from "../components/living/PlaybackSettings";
 import { StageTv } from "../components/living/Stage";
-import { StatusIndicator } from "../components/living/StatusIndicator";
-import { useTheaterMode } from "../components/living/use-theater-mode";
 import { RemoteKeyboard } from "../components/living/RemoteKeyboard";
 import { RemoteMouse, placeRemotePointer, remotePointerRoom } from "../components/living/RemoteMouse";
-import { Couch } from "../components/living/Couch";
-import { STATUS_CATALOG } from "../ui/media-status";
 import { Btn } from "../components/living/primitives";
 import type { RemoteControlRequest } from "../native/wire";
 import type { RemoteInputEvent } from "../remote-control/input-session";
@@ -19,14 +14,45 @@ import { RemoteViewport } from "../remote-control/viewport";
 import type { RoomPreferences } from "../lib/room-preferences";
 import type { RemoteControlMode, RemoteInputPlatform } from "../remote-control/protocol";
 import { useCopy } from "../ui/copy";
-import { testMedia } from "./PlaybackPreviewPage";
 import { PreviewInput } from "./preview-input";
 
-const participants = [
-  { peerId: "preview-player-one", name: "Player 1" },
-  { peerId: "preview-player-two", name: "Player 2" },
-  { peerId: "preview-gamepad", name: "Player 3" },
-];
+function testMedia() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 480;
+  const paint = canvas.getContext("2d")!;
+  const started = performance.now();
+  let animation = 0;
+  function draw(now: number) {
+    const seconds = (now - started) / 1000;
+    paint.fillStyle = "#172c3b";
+    paint.fillRect(0, 0, 640, 480);
+    paint.fillStyle = "#29475b";
+    paint.fillRect(0, 340, 640, 140);
+    paint.fillStyle = "#9de8bf";
+    paint.beginPath();
+    paint.arc(320 + Math.sin(seconds) * 190, 240, 26, 0, Math.PI * 2);
+    paint.fill();
+    paint.fillStyle = "#dfe8f2";
+    paint.font = "24px monospace";
+    paint.fillText(`${seconds.toFixed(1)} s`, 28, 44);
+    paint.font = "18px monospace";
+    paint.fillText("TOP LEFT", 28, 76);
+    paint.fillText("TOP RIGHT", 510, 44);
+    paint.fillText("BOTTOM LEFT", 28, 452);
+    paint.fillText("BOTTOM RIGHT", 480, 452);
+    animation = requestAnimationFrame(draw);
+  }
+  draw(started);
+  const stream = canvas.captureStream(30);
+  return {
+    stream,
+    stop() {
+      cancelAnimationFrame(animation);
+      stream.getTracks().forEach((track) => track.stop());
+    },
+  };
+}
 
 export function RemoteControlsPreview() {
   const { lang, t } = useCopy();
@@ -90,7 +116,7 @@ export function RemoteControlsPreview() {
       placePointer(position);
     }, view);
     setPointer(current);
-    const sample = testMedia(false, false);
+    const sample = testMedia();
     element.srcObject = sample.stream;
     void element.play().catch(() => {});
     const wheel = (event: WheelEvent) => {
@@ -186,7 +212,7 @@ export function RemoteControlsPreview() {
       }} /> {en ? "System-managed stop shortcut" : "系统管理的停止快捷键"}</label>
       <button type="button" className="lr-btn" onClick={() => {
         setMode("ask");
-        setRequests([{ id: "preview-request", ...participants[0]!, state: "pending" }]);
+        setRequests([{ id: "preview-request", peerId: "preview-player-one", name: "Player 1", state: "pending" }]);
       }}>{en ? "Receive a sample request" : "模拟收到控制请求"}</button>
       <button type="button" className="lr-btn" onClick={() => {
         setMode("ask");
@@ -198,12 +224,6 @@ export function RemoteControlsPreview() {
         ]);
       }}>{en ? "Simulate multiple controllers" : "模拟多人控制"}</button>
     </div>
-    <Couch view="host" host={{ key: "preview-host", name: "Piik", you: true }}
-      entries={participants.map(person => {
-        const grant = requests.find(request => request.peerId === person.peerId && request.state !== "pending");
-        return { key: person.peerId, name: person.name, status: STATUS_CATALOG.connected, selectable: false,
-          collaboration: Boolean(grant) };
-      })} />
   </section></>;
 }
 
@@ -214,9 +234,8 @@ function PermissionRequestPreview() {
   const state = useSyncExternalStore(channel.subscribe, channel.getSnapshot);
   const video = useRef<HTMLVideoElement>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [theater, setTheater] = useTheaterMode();
   useEffect(() => {
-    const sample = testMedia(false, false);
+    const sample = testMedia();
     const element = video.current!;
     element.srcObject = sample.stream;
     setStream(sample.stream);
@@ -227,20 +246,16 @@ function PermissionRequestPreview() {
   return <section id="remote-permission-preview" className="cp-section">
     <header className="cp-section-head"><div>
       <h2>{en ? "Request remote control" : "权限申请"}</h2>
-      <p>{en ? "Use the mouse button in the playback bar, then handle the request in the Host's remote-control window. The local sample picture does not control your computer."
-        : "点击播控上的鼠标按钮，再到房主的远控浮窗处理请求。这里是本地示例画面，不会操作电脑。"}</p>
+      <p>{en ? "Use the mouse button below the picture, then handle the request in the Host's remote-control window. The local sample picture does not control your computer."
+        : "点击画面下方的鼠标按钮，再到房主的远控浮窗处理请求。这里是本地示例画面，不会操作电脑。"}</p>
     </div></header>
     <div className="cp-permission-flow">
-      <div className={theater ? "lr-room is-theater" : "cp-permission-viewer"}>
+      <div className="cp-permission-viewer">
         <div className="lr-scene">
-          <StageTv live={Boolean(stream)} label={en ? "Viewer picture" : "观众画面"}
-            indicator={<StatusIndicator status={stream ? STATUS_CATALOG.connected : STATUS_CATALOG.joining} />}>
+          <StageTv live={Boolean(stream)} label={en ? "Viewer picture" : "观众画面"}>
             <video ref={video} muted playsInline aria-label={en ? "Local sample picture" : "本地示例画面"} />
-            <PlaybackControls videoRef={video} stream={stream} canPlay={Boolean(stream)} theaterMode={theater}
-              onPlay={() => { void video.current?.play().catch(() => {}); }} onToggleTheater={() => setTheater(value => !value)}
-              onReconnect={() => channel.reset()} reconnectAvailable={false}
-              remoteActions={<RemoteControl channel={channel} videoRef={video} available />} />
           </StageTv>
+          <RemoteControl channel={channel} videoRef={video} available />
         </div>
       </div>
       <aside className="cp-permission-host" aria-label={en ? "Host" : "房主侧"}>
@@ -255,7 +270,6 @@ function PermissionRequestPreview() {
       {en ? "Reset example" : "重置示例"}</button>
       <button type="button" className="lr-btn is-compact" disabled={state.state !== "active"} onClick={() => channel.failInput()}>
         {en ? "Simulate an input failure" : "模拟单次操作失败"}</button>
-      <span className="cp-permission-caption">{en ? "Hover the picture to reveal its normal playback controls." : "鼠标移入画面，即可呼出正式播控。"}</span>
     </div>
   </section>;
 }

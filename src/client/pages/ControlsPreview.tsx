@@ -1,17 +1,13 @@
-import { useRef, useState } from "react";
-import type { VideoFit, VideoRotation } from "../media/video-geometry";
+import { useState } from "react";
 import { BackButton, Btn, Chip, NameTag, Pill, SwitchItem } from "../components/living/primitives";
-import { RoomChip, RoomCodePlaceholder, RoomAdmissionBadge } from "../components/living/RoomChip";
 import { CaptureSourcePicker, type NativeSourceList } from "../components/living/CaptureSourcePicker";
 import { LedStrip } from "../components/living/Header";
-import { StageOverlay, StageTv } from "../components/living/Stage";
+import { StageTv } from "../components/living/Stage";
 import { LiveAudioExclusion } from "../components/living/AudioExclusionSelect";
 import type { NativeCaptureTarget } from "../native/wire";
-import { PlaybackControls } from "../components/living/PlaybackControls";
 import { BrandMark } from "../components/living/BrandMark";
 import { SharingSettings } from "../components/living/SharingSettings";
 import { ShareMicrophoneSettings } from "../components/living/ShareMicrophoneSettings";
-import { HostShareControls } from "../components/living/HostShareControls";
 import { HostRemoteControl } from "../components/living/HostRemoteControl";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { SiteStartControls } from "../components/living/LauncherForm";
@@ -21,14 +17,10 @@ import type { AppMode } from "../lib/app-launch";
 import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import type { AppUpdateView } from "../lib/use-app-update";
 import previewRelease from "./preview-release.json";
-import { useTheaterMode } from "../components/living/use-theater-mode";
-
 import { AudioBitrateControl, PicturePreferenceControl, PictureSettingsSummary, QualityPresets, ResolutionControl, VideoRateControls, VideoCodecControl } from "../components/living/QualityPresets";
 import { VIDEO_CAPTURE_LIMITS, QUALITY_PROFILES, captureFramerateCeiling, matchingQualityProfileId, type QualityProfile } from "../media/quality";
 import { POSTER, SOURCES, previewCameras, previewSource } from "./preview-sources";
 import { Tooltip } from "../components/living/Tooltip";
-import { StatusIndicator } from "../components/living/StatusIndicator";
-import { deriveParticipantStatus, STATUS_CATALOG } from "../ui/media-status";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
 import { PeoplePreview } from "./PeoplePreview";
@@ -80,15 +72,7 @@ export function ControlsPreview() {
   const [sourceState, setSourceState] = useState<NativeSourceList["kind"] | "refreshing" | "empty">("ready");
   const [captureBorderAvailable, setCaptureBorderAvailable] = useState(true);
   const [showCaptureBorder, setShowCaptureBorder] = useState(false);
-  const [roomCode, setRoomCode] = useState("6020");
   const [feedback, setFeedback] = useState("");
-  const [theater, setTheater] = useTheaterMode();
-  const [pictureFit, setPictureFit] = useState<VideoFit>("contain");
-  const [pictureRotation, setPictureRotation] = useState<VideoRotation>(0);
-  const [viewerRoute, setViewerRoute] = useState<"auto" | "p2p" | "sfu">("auto");
-  const [bufferTarget, setBufferTarget] = useState<number | null>(null);
-  const [bufferStatus, setBufferStatus] = useState<"supported" | "unsupported" | "failed">("supported");
-  const video = useRef<HTMLVideoElement>(null);
   const notify = () => setFeedback(en ? "Got it. This is a preview." : "收到，只在预览里演示。" );
   return <>
     <div className="cp-grid" id="control-preview">
@@ -140,19 +124,13 @@ export function ControlsPreview() {
       </section>
       <section id="sharing-preview" className="cp-card cp-sharing-preview">
         <header><h2>{t("host.advanced")}</h2></header>
-        <HostShareControls actions={<>
-          <Btn icon="switchSource" title="host.switchSource" cap="host.switchSource" hint="hint-switch-source" onClick={notify} />
-          </>}
-          settings={<Btn icon="sliders" cap="host.settings.button" title={sharingSettings ? "host.advanced.hide" : "host.advanced"}
-
+        <div className="cp-tools">
+          <Btn icon="sliders" cap="host.settings.button" title={sharingSettings ? "host.advanced.hide" : "host.advanced"}
             hint={sharingSettings ? "hint-collapse" : "hint-advanced"} tone={sharingSettings ? "on" : undefined}
-            expanded={sharingSettings} controls="preview-sharing-settings" onClick={() => setSharingSettings(value => !value)} />}
-          remote={<HostRemoteControl mode={remoteMode} platform="windows" requests={[]}
-            disabled={paused} onPolicy={async mode => setRemoteMode(mode)} onDecide={async () => undefined} />}
-          pause={<Btn icon={paused ? "play" : "pause"} title={paused ? "host.resume" : "host.pause"} cap={paused ? "host.resume" : "host.pause"}
-            hint={paused ? "hint-resume" : "hint-pause"} onClick={() => setPaused(!paused)} />}
-          ending={<Btn id="host-stop-share" icon="stop" tone="danger" title="host.stop" cap="host.stop" hint="hint-share-stop" onClick={notify} />}
-        />
+            expanded={sharingSettings} controls="preview-sharing-settings" onClick={() => setSharingSettings(value => !value)} />
+          <HostRemoteControl mode={remoteMode} platform="windows" requests={[]}
+            disabled={paused} onPolicy={async mode => setRemoteMode(mode)} onDecide={async () => undefined} />
+        </div>
         <SharingSettings id="preview-sharing-settings" open={sharingSettings}
           presets={<QualityPresets selected={matchingQualityProfileId(quality)}
             onSelect={id => setQuality(current => ({ ...QUALITY_PROFILES[id], maxAudioBitrate: current.maxAudioBitrate }))} />}
@@ -211,11 +189,6 @@ export function ControlsPreview() {
           </span>
           <SwitchItem checked={roomPassword} onChange={setRoomPassword} label={t("host.password.set")} />
         </div>
-        <div className="cp-tools">
-          <RoomAdmissionBadge policy="open" passwordEnabled={false} />
-          <RoomAdmissionBadge policy="private" passwordEnabled />
-          <RoomAdmissionBadge policy="private" passwordEnabled={false} />
-        </div>
         <div className="lr-invite-field">
           <Tooltip kind="hint-invite-link" text={roomLink} className="lr-invite-hint">
             <input className="lr-invite-url" readOnly dir="ltr" value={roomLink}
@@ -237,7 +210,7 @@ export function ControlsPreview() {
         </fieldset>
       </section>
       <section id="input-preview" className="cp-card">
-        <header><span className="cp-number">03</span><h2>{en ? "Names, codes and small details" : "名字、房间号，还有小细节。"}</h2></header>
+        <header><span className="cp-number">03</span><h2>{en ? "Names and passwords" : "名字与密码"}</h2></header>
         <div className="cp-tools"><NameTag name={name || "Piik friend"} identity="preview-name" />
           <label className="lr-input"><Glyph name="pencil" size={17} /><input value={name} aria-label={t("host.name")}
             autoComplete="off" onChange={event => setName(event.target.value)} /></label>
@@ -251,9 +224,6 @@ export function ControlsPreview() {
           <SwitchItem checked={invalid} onChange={setInvalid} label={en ? "Show error" : "看看错误态"} />
         </div>
         {invalid ? <p id="preview-input-error" className="cp-input-error" role="alert">{en ? "That password did not match. Try again." : "密码没对上，再试一次。"}</p> : null}
-        <div className="cp-tools"><RoomCodePlaceholder /><RoomCodePlaceholder onCreate={notify} />
-          <RoomCodePlaceholder onCreate={notify} disabled busy />
-          <RoomChip roomId={roomCode} onReplace={() => setRoomCode(code => code === "6020" ? "2048" : "6020")} /></div>
       </section>
       <section id="feedback-preview" className="cp-card">
         <header><span className="cp-number">04</span><h2>{en ? "Clear feedback" : "每种反馈，都说清楚。"}</h2></header>
@@ -269,9 +239,6 @@ export function ControlsPreview() {
         <div className="cp-tools">{operationNotice
           ? <Pill icon="check" tone="live" label={t("host.notice.qualityApplied")} comic="hint-quality" onDismiss={() => setOperationNotice(false)} />
           : <button type="button" className="lr-btn is-compact" onClick={() => setOperationNotice(true)}>{en ? "Show operation result" : "显示操作结果"}</button>}</div>
-        <div className="cp-tools"><StatusIndicator status={deriveParticipantStatus({ upstream: { kind: "peer", peerId: "preview" }, mediaReady: true }, true)} />
-          <StatusIndicator status={deriveParticipantStatus({ upstream: { kind: "none" } }, true)} />
-        </div>
         <p className="cp-feedback" aria-live="polite">{feedback || (en ? "Button feedback appears here." : "点一下上面的按钮，回应会出现在这里。")}</p>
       </section>
     </div>
@@ -323,25 +290,6 @@ export function ControlsPreview() {
             <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={() => setNativePermissionPreview(false)} />
           </div> : <div className="cp-stage-action"><Btn icon="cast" tone="primary" title="host.start" cap="host.start" hint="hint-share-start" onClick={() => setSourceOpen(true)} /></div>}
       </StageTv></div>
-    </section>
-    <section id="playback-preview" className="cp-section">
-      <header className="cp-section-head"><span className="cp-number">07</span><div><h2>{en ? "The playback bar" : "播放时，顺手就能找到。"}</h2>
-        <p>{en ? "This bar shows its waiting state. The playback test page includes a moving picture, volume and picture in picture." : "这里展示等待画面时的播放栏；动态画面、音量和小窗可进入完整播放预览试用。"}</p></div></header>
-      <div className="cp-tools" role="group" aria-label={t("playback.buffering")}>
-        {(["supported", "unsupported", "failed"] as const).map((status, index) => <Chip key={status} selected={bufferStatus === status}
-          title={t(status === "supported" ? "playback.buffering" : status === "unsupported" ? "playback.bufferUnsupported" : "playback.bufferFailed")}
-          onClick={() => setBufferStatus(status)}>{en ? ["Buffer available", "Buffer unsupported", "Buffer failed"][index] : ["可设置缓冲", "不支持缓冲设置", "缓冲设置失败"][index]}</Chip>)}
-      </div>
-      <div className={theater ? "lr-room is-theater" : "cp-stage"}><div className="lr-scene"><StageTv label={t("playback.controls")} indicator={<StatusIndicator status={STATUS_CATALOG.joining} />}>
-        <video ref={video} poster={POSTER} playsInline inert style={{ objectFit: pictureFit }} />
-        <StageOverlay dim waiting icon={STATUS_CATALOG.joining.icon} message={t(STATUS_CATALOG.joining.labelKey)} comic={STATUS_CATALOG.joining.comic} />
-        <PlaybackControls videoRef={video} stream={null} canPlay={false} theaterMode={theater} onPlay={notify}
-          settings={{ pictureFit, setPictureFit, pictureRotation, setPictureRotation,
-            buffering: { target: bufferTarget, status: bufferStatus, onChange: setBufferTarget }, route: { preference: viewerRoute, onChange: setViewerRoute,
-            sfuAvailable: true, sfuOnly: false, peerOnly: false, disabled: false, rejected: false } }}
-          onToggleTheater={() => setTheater(!theater)} onReconnect={notify} reconnectAvailable />
-      </StageTv></div></div>
-      <p><a href="/__playback-preview">{en ? "Open the full playback preview" : "进入完整播放预览"} →</a></p>
     </section>
     <section id="launcher-preview" className="cp-section">
       <header className="cp-section-head"><span className="cp-number">08</span><h2>{t("client.launch.title")}</h2></header>

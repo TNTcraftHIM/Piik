@@ -914,9 +914,7 @@ Text-only surfaces retain the same meanings:
 
 | Surface | Standard and owner |
 | --- | --- |
-| Activity in document titles | [Registered title catalogs](../../src/client/locales/index.ts) supply localized labels for sharing/viewing, ready, idle, waiting/starting, paused, waiting for playback, ended and unavailable. Secondary decorations cannot replace the literal activity or imply new progress. |
-| A problem beside an activity | [Media status](../../src/client/ui/media-status.ts) supplies ⚠️ from actual facts; [document-title](../../src/client/ui/document-title.ts) only composes and rotates titles. |
-| Default names | The [published 2.x display-name helper](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/src/client/lib/display-name.ts) owns 📺 for the sharing source and 👤 for a Viewer in visual mode. Preserve user-entered emoji names as data; never infer role from their characters. [viewer-presence](../../src/client/lib/viewer-presence.ts) owns duplicate-name suffixes. |
+| Default names | The [published 2.x display-name helper](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/src/client/lib/display-name.ts) owns 📺 for the sharing source and 👤 for a Viewer in visual mode. Preserve user-entered emoji names as data; never infer role from their characters. |
 | Input placeholders | Four slots represent the four-digit room code. Password dots mask a field; their illustrated count imposes no password length. Numeric samples reuse the actual field's `--mono` typeface and weight. Real inputs retain localized labels. |
 | Unknown values | `—` means unavailable/unknown, never zero or a healthy result. Keep exact values and units whenever known. |
 | Capability values | `✓` / `✗` answer the adjacent boolean capability, not whether an entire route or share succeeded. |

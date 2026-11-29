@@ -138,8 +138,7 @@ npm run preview:website
 
 Open `http://127.0.0.1:18890`. Rebuild after editing source. The homepage loads
 film A when opened and unloads it when closed. Update its authored artwork when
-product changes affect the scenes. The separate real-component fixture at
-`/film/ui/index.html` supplies README screenshots.
+product changes affect the scenes.
 Preview the built output, not `site/index.html`: the source is a template whose
 shared theme controls and welcome text are filled in by the website build.
 Publish the static `build/site/` output. Vite preview supports HTTP byte ranges
@@ -151,7 +150,7 @@ The [public-film source](../../site/film/README.md) owns the selected artwork an
 its runtime. The ordinary build includes only A's required runtime, fonts, audio
 and notices. Other candidates and the former 1.0 remain in Git history.
 
-The homepage, film and demonstration frames use content-hashed script/style
+The homepage and film use content-hashed script/style
 bundles; A's relative runtime tree also has one content-hashed directory.
 Their HTML references come from the same build, including imported
 dependencies; fixed filenames must not mix a new page with cached old controls
@@ -235,7 +234,7 @@ The 3.0 capture script has one current UI source. The room illustration and
 quickstart SVG remain authored explanations, not screenshots.
 
 After changing pictured UI, refresh the affected PNGs with the capture command,
-inspect them, then rebuild. `build:website` bundles components and guides and
+inspect them, then rebuild. `build:website` bundles the guides and
 checks generated hero artwork; `check-docs.mjs` validates image targets and
 document links. Screenshot refresh and visual review are manual steps.
 

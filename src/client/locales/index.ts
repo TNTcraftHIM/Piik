@@ -1,18 +1,18 @@
-import { en, enPlayful, enTitleFrames } from "./en";
-import { zh, zhPlayful, zhTitleFrames } from "./zh";
-import { zhHant, zhHantPlayful, zhHantTitleFrames } from "./zh-Hant";
-import { ja, jaPlayful, jaTitleFrames } from "./ja";
-import { ko, koPlayful, koTitleFrames } from "./ko";
+import { en, enPlayful } from "./en";
+import { zh, zhPlayful } from "./zh";
+import { zhHant, zhHantPlayful } from "./zh-Hant";
+import { ja, jaPlayful } from "./ja";
+import { ko, koPlayful } from "./ko";
 
-export type { CopyKey, TitleContent, TitleFrameKey, WelcomeEntry } from "./zh";
+export type { CopyKey, WelcomeEntry } from "./zh";
 
 // One registration supplies the menu, browser-language matching and copy.
 export const locales = {
-  zh: { name: "简体中文", short: "中", tag: "zh-CN", copy: zh, titleFrames: zhTitleFrames, playful: zhPlayful },
-  en: { name: "English", short: "EN", tag: "en", copy: en, titleFrames: enTitleFrames, playful: enPlayful },
-  "zh-Hant": { name: "繁體中文", short: "繁", tag: "zh-Hant", copy: zhHant, titleFrames: zhHantTitleFrames, playful: zhHantPlayful },
-  ja: { name: "日本語", short: "日", tag: "ja", copy: ja, titleFrames: jaTitleFrames, playful: jaPlayful },
-  ko: { name: "한국어", short: "한", tag: "ko", copy: ko, titleFrames: koTitleFrames, playful: koPlayful },
+  zh: { name: "简体中文", short: "中", tag: "zh-CN", copy: zh, playful: zhPlayful },
+  en: { name: "English", short: "EN", tag: "en", copy: en, playful: enPlayful },
+  "zh-Hant": { name: "繁體中文", short: "繁", tag: "zh-Hant", copy: zhHant, playful: zhHantPlayful },
+  ja: { name: "日本語", short: "日", tag: "ja", copy: ja, playful: jaPlayful },
+  ko: { name: "한국어", short: "한", tag: "ko", copy: ko, playful: koPlayful },
 };
 export type Lang = keyof typeof locales;
 export const primaryLanguages = ["zh", "en"] as const;

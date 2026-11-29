@@ -91,12 +91,12 @@ function TooltipCatalogue() {
           <a href="/__tooltip-preview?glyph-motion">{en ? "Icon stroke order" : "图标笔顺"}</a>
           <a href="#button-preview">{en ? "Buttons" : "按钮"}</a><a href="#option-preview">{en ? "Options" : "选择与开关"}</a>
           <a href="#sharing-preview">{t("host.advanced")}</a>
-          <a href="#input-preview">{en ? "Inputs" : "输入与房间号"}</a><a href="#feedback-preview">{en ? "Feedback" : "反馈"}</a>
-          <a href="#people-preview">{en ? "People & connections" : "人物、沙发与连接图"}</a>
+          <a href="#input-preview">{en ? "Inputs" : "输入"}</a><a href="#feedback-preview">{en ? "Feedback" : "反馈"}</a>
+          <a href="#people-preview">{en ? "People" : "人物"}</a>
           <a href="#channel-connections-preview">{t("host.details")}</a>
           <a href="#source-preview">{en ? "Source picker" : "画面选择"}</a>
           <a href="#pawn-appearance-preview">{en ? "Participant states" : "人物状态"}</a>
-          <a href="#playback-preview">{en ? "Playback" : "播放栏"}</a><a href="#comic-preview">{en ? "Tooltips & comics" : "提示与漫画"}</a>
+          <a href="#comic-preview">{en ? "Tooltips & comics" : "提示与漫画"}</a>
           <a href="#launcher-preview">{en ? "App launcher" : "模式选择"}</a>
           <a href="/__tooltip-preview?channel-room">{en ? "Chat & reactions" : "聊天与互动"}</a>
           <a href="#remote-control-preview">{t("remote.inputTools")}</a>
@@ -106,7 +106,7 @@ function TooltipCatalogue() {
           <a href="#admission-preview">{en ? "Room entry" : "房间准入"}</a>
           <a href="#metrics-preview">{en ? "Metrics" : "连接数据"}</a>
           <a href="#welcome-preview">{en ? "Opening lines" : "开场白"}</a>
-          <a href="/__status-preview">{en ? "Status gallery" : "完整状态预览"}</a>
+          <a href="/__status-preview">{en ? "Loading and waiting" : "加载与等待"}</a>
           <a href="/__status-preview?channel-entry">{en ? "Site connection" : "站点连接"}</a>
           <a href="/__tooltip-preview#channel-guide-preview">{en ? "3.0 rooms" : "3.0 房间"}</a>
           <a href="/__tooltip-preview?share=split#channel-guide-preview">{en ? "Split share control" : "分享组合按钮"}</a>
@@ -120,7 +120,6 @@ function TooltipCatalogue() {
             <li><a href="#button-preview">{en ? "Buttons" : "按钮"}</a> · <code>Btn / button.css</code></li>
             <li><a href="#option-preview">{en ? "Choices and toggles" : "选择与开关"}</a> · <code>Chip / SwitchItem / segmented-control.css</code></li>
             <li><a href="#sharing-preview">{en ? "Numeric settings and inline tabs" : "数值设置与页内选项卡"}</a> · <code>QualityPresets / SharingSettings</code></li>
-            <li><a href="#playback-preview">{en ? "Brief attached settings" : "短时附着设置"}</a> · <code>useAnchoredPopover</code></li>
             <li><a href="/__tooltip-preview?channel-room">{en ? "Persistent and detachable tools" : "常驻与可独立的工具窗"}</a> · <code>FloatingPanel / usePanelWindow</code></li>
           </ul>
           <p>{en ? "Source selection stays inside the television. Browser capture permissions, native select menus and operating-system window frames are platform UI, verified in their actual environment. Website and documentation navigation retain their page-specific layouts."

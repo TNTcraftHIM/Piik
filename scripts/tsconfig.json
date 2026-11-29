@@ -21,7 +21,6 @@
   "include": [
     "../vite.config.ts",
     "../vitest.config.ts",
-    "../site/film/ui/main.tsx",
     "update-guide-diagrams.tsx",
     "../src/client/ui/icons.tsx",
     "browser-local-pool-probe.ts",
