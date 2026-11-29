@@ -204,9 +204,9 @@ impl Authority {
         }
         let room = self.channel.remote.get(id)?;
         (self.hosting_mode() == wire::HostingMode::Hosted
-            && room.reservation.is_none()
+            && !room.is_reserved()
             && !self.channel.room_online(id))
-        .then_some(room.summary.creator_id)
+        .then_some(room.summary().creator_id)
     }
 
     pub fn session_for_connection(&self, connection: Uuid) -> Option<Uuid> {
@@ -218,7 +218,7 @@ impl Authority {
             .channel
             .remote
             .get(room_id)
-            .is_some_and(|room| room.reservation == Some(session) && room.binding.is_none())
+            .is_some_and(|room| room.reserved_by(session) && !room.is_bound())
         {
             self.channel.remote.remove(room_id);
             self.broadcast(None, effects);
@@ -257,7 +257,7 @@ impl Authority {
         self.channel
             .remote
             .get(room_id)
-            .is_some_and(|room| room.summary.creator_id == user_id)
+            .is_some_and(|room| room.summary().creator_id == user_id)
     }
 
     /// Verify a supplied personal credential without creating or changing a session.
@@ -490,7 +490,7 @@ impl Authority {
                 let actor = self.channel.identity.sessions[&session_id].user_id;
                 let room = self.channel.remote.get(room_id);
                 let hosted_data = self.hosting_mode() == wire::HostingMode::Hosted
-                    && room.is_some_and(|room| room.reservation.is_none());
+                    && room.is_some_and(|room| !room.is_reserved());
                 if let Err(code) = self.channel.can_remove_room(session_id, room_id) {
                     return Self::reject(effects, connection, request.request_id, Some(room_id), code);
                 }
@@ -499,7 +499,7 @@ impl Authority {
                 if self.channel.room_online(room_id)
                     && (hosted_data
                         || (*delete_data
-                            && room.is_some_and(|room| room.summary.creator_id == actor)))
+                            && room.is_some_and(|room| room.summary().creator_id == actor)))
                 {
                     return match self.channel.forward_room(
                         room_id,
@@ -520,7 +520,7 @@ impl Authority {
                 if hosted_data {
                     self.channel
                         .pending_room_deletions
-                        .insert(room_id.clone(), room.unwrap().summary.creator_id);
+                        .insert(room_id.clone(), room.unwrap().summary().creator_id);
                 }
                 for (room, reply) in self.channel.remove_room(room_id, actor, now) {
                     self.room_reply(&room, reply, effects);
@@ -570,7 +570,7 @@ impl Authority {
                     .channel
                     .remote
                     .get(&room.id)
-                    .is_none_or(|current| current.reservation.is_some() || current.summary != *room);
+                    .is_none_or(|current| current.is_reserved() || current.summary() != room);
                 let result = self.channel.register_host(
                     session_id,
                     connection,
@@ -609,7 +609,7 @@ impl Authority {
                     .channel
                     .remote
                     .get(room_id)
-                    .is_some_and(|room| room.summary != output.projection.summary);
+                    .is_some_and(|room| *room.summary() != output.projection.summary);
                 return match self.channel.accept_host(room_id, session_id, connection, output.clone(), now) {
                     Ok(accepted) => {
                         self.finish_host_turn(room_id, accepted, now, effects);

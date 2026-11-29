@@ -689,7 +689,7 @@ impl Channel {
             .values()
             .filter(|room| Self::host_online(&self.identity, room))
         {
-            let Some(projection) = &room.projection else {
+            let Some(projection) = room.projection() else {
                 continue;
             };
             let requested = projection.requested_pairs();
@@ -699,8 +699,7 @@ impl Channel {
             // While the host acknowledges a failed pair, only carry existing uses
             // from that projection. Other invalidations wait for fresh room grants.
             if let Some(binding) = room
-                .binding
-                .as_ref()
+                .binding()
                 .filter(|binding| scope.is_empty() && binding.awaiting_pair_failure())
             {
                 for &pair in discovery.confirmed.intersection(&demand) {
@@ -749,19 +748,18 @@ impl Channel {
         for binding in self
             .remote
             .values_mut()
-            .filter_map(|room| room.binding.as_mut())
+            .filter_map(|room| room.binding_mut())
         {
-            binding.failed_pairs.retain(|&pair, revision| {
-                *revision > binding.applied_revision
-                    || DiscoveryEdge::current(pair, &self.identity)
-                        .is_some_and(|edge| self.transports.rejected(&edge))
+            binding.forget_acknowledged_failures(|pair| {
+                DiscoveryEdge::current(pair, &self.identity)
+                    .is_some_and(|edge| self.transports.rejected(&edge))
             });
         }
         let bound_projections = self
             .remote
             .values()
-            .filter(|room| room.binding.is_some())
-            .filter_map(|room| room.projection.as_ref());
+            .filter(|room| room.is_bound())
+            .filter_map(|room| room.projection());
         let service = self.service_endpoint;
         let limit = |id| {
             if service.is_some_and(|e| e.session_id == id) {
@@ -792,7 +790,7 @@ impl Channel {
                     |id| {
                         let room = self.remote.get(id)?;
                         Some((
-                            room.projection.as_ref()?,
+                            room.projection()?,
                             room.planning_sessions(service, None).intersection(&online).copied().collect(),
                         ))
                     },
@@ -905,17 +903,15 @@ mod tests {
             let publication = publish(&mut room, source);
             room.subscribe(ep[&viewer].member, viewer, publication, true, None).unwrap();
             let projection = room.projection(&ep);
-            ch.remote.insert("r".into(), RemoteRoom {
-                summary: projection.summary.clone(), projection: Some(projection),
-                binding: Some(crate::remote::Binding {
-                    id: Uuid::new_v4(), session: writer, connection: ch.identity.sessions[&writer].connection.unwrap(),
-                    revision: 1, projection_floor: 1, scope_floor: 1, read_floor: 1, applied_revision: 1,
-                    replies: Default::default(), failed_pairs: Default::default(),
-                }), reservation: None, known_sessions: Default::default(),
-            });
+            ch.remote.insert("r".into(), RemoteRoom::hosted_for_test(
+                crate::remote::Binding::for_test(
+                    Uuid::new_v4(), writer, ch.identity.sessions[&writer].connection.unwrap(), 1, 1,
+                ),
+                projection,
+            ));
             let turn = |ch: &mut Channel, room: &mut RoomRuntime, now| {
                 room.reconcile_with_pairs(&ep, now, &ch.transports.confirmed_pairs(&ch.identity).collect());
-                ch.remote.get_mut("r").unwrap().projection = Some(room.projection(&ep));
+                ch.remote.get_mut("r").unwrap().replace_projection(room.projection(&ep));
                 ch.reconcile_transports(&ep, now);
             };
             turn(&mut ch, &mut room, 1);
@@ -1425,27 +1421,16 @@ mod tests {
         channel.identity = identity.clone();
         channel.transports = book;
         for next in [projection, stable] {
-            let binding = crate::remote::Binding {
-                id: Uuid::new_v4(),
-                session: src,
-                connection: identity.sessions[&src].connection.unwrap(),
-                revision: 1,
-                projection_floor: 1,
-                scope_floor: 1,
-                read_floor: 1,
-                applied_revision: 1,
-                replies: Default::default(),
-                failed_pairs: Default::default(),
-            };
+            let binding = crate::remote::Binding::for_test(
+                Uuid::new_v4(),
+                src,
+                identity.sessions[&src].connection.unwrap(),
+                1,
+                1,
+            );
             channel.remote.insert(
                 next.summary.id.clone(),
-                RemoteRoom {
-                    summary: next.summary.clone(),
-                    binding: Some(binding),
-                    projection: Some(next),
-                    reservation: None,
-                    known_sessions: Default::default(),
-                },
+                RemoteRoom::hosted_for_test(binding, next),
             );
         }
         let failed = edge(pair(first, dst));
@@ -1501,7 +1486,7 @@ mod tests {
         );
         let delivered = room.projection(&endpoints);
         assert_eq!(delivered.views[&dst].files[0].upstream, Some(alternate));
-        channel.remote.get_mut("room").unwrap().projection = Some(delivered);
+        channel.remote.get_mut("room").unwrap().replace_projection(delivered);
         channel.reconcile_transports(&endpoints, 5);
         assert!(!channel.repairs.contains_key(&("room".into(), edge(direct))));
     }
