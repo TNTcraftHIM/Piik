@@ -794,17 +794,19 @@ mod tests {
     }
     #[test]
     fn worst_legal_message_reactions_and_history_fit_actual_signed_control_frames() {
+        use crate::history::{MESSAGE_MENTION_LIMIT, MESSAGE_TEXT_CHARS, REPLY_TEXT_UTF16_LIMIT};
+        use crate::wire::ID_BYTES;
         let signer = SessionSigner::from_seed([9; 32]);
         let mut request = request();
-        request.address.room_id = "\0".repeat(128);
-        request.address.request_id = "\0".repeat(128);
+        request.address.room_id = "\0".repeat(ID_BYTES);
+        request.address.request_id = "\0".repeat(ID_BYTES);
         use base64ct::{Base64, Encoding};
         let mut image = vec![0; crate::ATTACHMENT_LIMITS.max_inline_image_bytes / 8];
         image[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
         let attachments: Vec<_> = (0..8)
             .map(|_| AttachmentDescriptor {
                 id: Uuid::new_v4(),
-                name: "\u{10ffff}".repeat(240),
+                name: "\u{10ffff}".repeat(crate::attachment::ATTACHMENT_NAME_CHARS),
                 size: image.len() as u64,
                 media_type: "image/png".into(),
                 sha256: "a".repeat(64),
@@ -828,11 +830,12 @@ mod tests {
         let original_id = Uuid::new_v4();
         let draft = crate::history::MessageDraft::new(
             Uuid::new_v4(),
-            "\0".repeat(128),
-            "@x".repeat(64) + &"\0".repeat(1872),
+            "\0".repeat(ID_BYTES),
+            "@x".repeat(MESSAGE_MENTION_LIMIT)
+                + &"\0".repeat(MESSAGE_TEXT_CHARS - 2 * MESSAGE_MENTION_LIMIT),
             attachments,
             inline_images,
-            (0..64)
+            (0..MESSAGE_MENTION_LIMIT)
                 .map(|i| crate::history::Mention {
                     user_id: Uuid::new_v4(),
                     start: i * 2,
@@ -865,8 +868,8 @@ mod tests {
                     seq: 1,
                     id: original_id,
                     user_id: Uuid::new_v4(),
-                    archived_author_name: Some("x".repeat(40)),
-                    text: "\0".repeat(160),
+                    archived_author_name: Some("x".repeat(crate::MEMBER_NAME_UTF16_LIMIT)),
+                    text: "\0".repeat(REPLY_TEXT_UTF16_LIMIT),
                     time: 0,
                     attachments: vec![],
                     inline_images: Default::default(),

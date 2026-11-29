@@ -8,7 +8,7 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 import { downloadBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import type { ChannelMessage, ChannelUser, ChannelRoom, RoomCreationPolicy } from "../protocol";
-import { MAX_RELAY_CAPACITY } from "../protocol";
+import { MAX_RELAY_CAPACITY } from "../../../shared/core-limits";
 import { RoomCreationInterrupted, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch, type RoomDraft } from "../room-creation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
 import type { ChannelController } from "../types";

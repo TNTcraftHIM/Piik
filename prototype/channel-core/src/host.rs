@@ -103,7 +103,7 @@ impl RoomSummary {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if !crate::wire::valid_id(&self.id)
             || self.name.trim().is_empty()
-            || self.name.encode_utf16().count() > 64
+            || self.name.encode_utf16().count() > crate::wire::NAME_UTF16_LIMIT
         {
             return Err("invalid_room_name");
         }
@@ -1546,11 +1546,11 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(room.policy().voice_bitrate, 64_000);
+        assert_eq!(room.policy().voice_bitrate, crate::DEFAULT_VOICE_BITRATE);
         for (member, bitrate, expected) in [
             (other, 96_000, "forbidden"),
-            (owner, 5_999, "invalid_audio_bitrate"),
-            (owner, 320_001, "invalid_audio_bitrate"),
+            (owner, crate::MIN_AUDIO_SEND_BITRATE - 1, "invalid_audio_bitrate"),
+            (owner, crate::MAX_AUDIO_SEND_BITRATE + 1, "invalid_audio_bitrate"),
         ] {
             assert_eq!(
                 room.update(
@@ -1565,9 +1565,9 @@ mod tests {
                 Err(expected)
             );
             assert_eq!(room.policy().name, "Voice");
-            assert_eq!(room.policy().voice_bitrate, 64_000);
+            assert_eq!(room.policy().voice_bitrate, crate::DEFAULT_VOICE_BITRATE);
         }
-        for bitrate in [6_000, 320_000] {
+        for bitrate in [crate::MIN_AUDIO_SEND_BITRATE, crate::MAX_AUDIO_SEND_BITRATE] {
             room.update(
                 owner,
                 "Voice".into(),

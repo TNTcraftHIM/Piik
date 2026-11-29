@@ -32,6 +32,7 @@ pub struct AttachmentLimits {
     pub max_retained_bytes: u64,
     pub max_retained_files: usize,
 }
+pub const ATTACHMENT_NAME_CHARS: usize = 240;
 pub const ATTACHMENT_LIMITS: AttachmentLimits = AttachmentLimits {
     max_inline_image_bytes: 512 * 1024,
     max_inline_image_edge: 1280,
@@ -56,7 +57,7 @@ impl AttachmentDescriptor {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.id.is_nil()
             || self.name.trim().is_empty()
-            || self.name.chars().count() > 240
+            || self.name.chars().count() > ATTACHMENT_NAME_CHARS
             || self.name.chars().any(char::is_control)
             || self.size > ATTACHMENT_LIMITS.max_file_bytes
             || !valid_media_type(&self.media_type)

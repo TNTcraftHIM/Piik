@@ -2,25 +2,27 @@ import { z } from "zod";
 import { productVersionSchema, type ProductVersion } from "./product-version";
 import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
-import { MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE, videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
-import { DEFAULT_RELAY_CAPACITY, MAX_RELAY_CAPACITY } from "../../shared/relay-capacity";
-export { DEFAULT_RELAY_CAPACITY, MAX_RELAY_CAPACITY } from "../../shared/relay-capacity";
+import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
+import {
+  CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT, DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE,
+  IDENTITY_IMAGE_URL_BYTES, MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_AUDIO_SEND_BITRATE, MAX_ID_BYTES, MAX_MESSAGE_CODE_POINTS,
+  MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_LENGTH,
+  MAX_SIGNAL_SDP_LENGTH, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_LENGTH, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
+} from "../../shared/core-limits";
+// Other callers import limits from shared/core-limits; session.ts and ChannelShareControl.tsx still read these here.
+export { CHANNEL_EVENT_BYTES, DEFAULT_RELAY_CAPACITY, MAX_RELAY_CAPACITY, MAX_WATCH_URL_LENGTH, PROFILE_PAGE_SIZE };
 
 // This is the experimental channel wire boundary; production room contracts stay separate.
 const utf8 = new TextEncoder();
-const MAX_ID_BYTES = 128;
 export const id = z.string().min(1).refine(value => value.length <= MAX_ID_BYTES
   && !/\p{Surrogate}/u.test(value) && utf8.encode(value).byteLength <= MAX_ID_BYTES, "Invalid wire ID");
-const identityNameSchema = z.string().refine(name => name.length <= 64, "Name exceeds 64 UTF-16 units");
-export const IDENTITY_IMAGE_URL_BYTES = 24 * 1024;
+const identityNameSchema = z.string().refine(name => name.length <= MAX_NAME_UNITS, `Name exceeds ${MAX_NAME_UNITS} UTF-16 units`);
 export const identityImageSchema = z.string().max(IDENTITY_IMAGE_URL_BYTES)
   .regex(/^data:image\/(?:png|webp);base64,(?=[A-Za-z0-9+/])(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
-const shortWireKey = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const shortWireKey = z.string().regex(new RegExp(`^[A-Za-z0-9_-]{1,${MAX_SHORT_KEY_BYTES}}$`));
 export const roomIconSchema = shortWireKey;
 export const identityIconSchema = z.union([roomIconSchema, identityImageSchema]);
 const signingKey = z.array(z.number().int().min(0).max(255)).length(32);
-export const CHANNEL_SESSION_LIMIT = 128;
-export const CHANNEL_ROOM_LIMIT = 64;
 export const roomCreationPolicySchema = z.enum(["ordinary", "invite_only", "owner_only"]);
 export type RoomCreationPolicy = z.infer<typeof roomCreationPolicySchema>;
 const signedConversationPacketSchema = z.object({ sender: id, payload: z.string(), signature: z.array(z.number().int().min(0).max(255)).length(64) });
@@ -28,13 +30,10 @@ export const roomInvitationSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("missing") }),
   z.object({ state: z.literal("available"), key: id }),
 ]);
-export const MAX_USER_NAME_UNITS = 40;
 export const userSummarySchema = z.object({ id, name: z.string().max(MAX_USER_NAME_UNITS), version: z.string().regex(/^[a-f0-9]{64}$/) });
 export const userSchema = userSummarySchema.extend({ avatar: identityImageSchema.nullable() });
-export const PROFILE_PAGE_SIZE = 32;
 export const profilePageSchema = z.object({ profiles: z.array(userSchema).max(PROFILE_PAGE_SIZE), total: z.number().int().nonnegative(), nextCursor: id.nullable() });
 export type ProfilePage = z.infer<typeof profilePageSchema>;
-export const DEFAULT_ROOM_VOICE_BITRATE = 64_000;
 export const roomSchema = z.object({
   id, name: identityNameSchema, icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
   hidden: z.boolean(), hasPassword: z.boolean(), authorized: z.boolean(), canManage: z.boolean(),
@@ -74,7 +73,7 @@ export function canPreviewImage(mediaType: string): boolean {
   return rasterMediaTypeSchema.options.some(type => type === mediaType.toLowerCase());
 }
 export const attachmentSchema = z.object({
-  id, name: z.string().min(1).max(240), size: z.number().int().nonnegative().safe(),
+  id, name: z.string().min(1).max(MAX_ATTACHMENT_NAME_CODE_POINTS), size: z.number().int().nonnegative().safe(),
   mediaType: attachmentMediaTypeSchema,
   sha256: z.string().regex(/^[a-fA-F0-9]{64}$/),
 });
@@ -83,7 +82,6 @@ export const filePlanSchema = z.object({
   roomId: id, messageSeq: z.number().int().positive(), attachment: attachmentSchema, authorId: z.uuid(),
   sourceId: id.nullable(), upstream: id.nullable(), downstream: z.array(id), receiving: z.boolean(),
 });
-export const MAX_MESSAGE_CODE_POINTS = 2000;
 const mentionSchema = z.object({ userId: id, start: z.number().int().nonnegative(), end: z.number().int().positive() });
 export const inlineImageSchema = z.object({ data: z.string(), mediaType: rasterMediaTypeSchema,
   original: z.boolean(), width: z.number().int().positive(), height: z.number().int().positive() });
@@ -92,11 +90,10 @@ export const messageSchema = z.object({
   id, userId: id, text: z.string().max(MAX_MESSAGE_CODE_POINTS * 2), time: z.number(), seq: z.number().int().positive(), attachments: z.array(attachmentSchema),
   archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(),
   mentions: z.array(mentionSchema).optional(),
-  reply: z.object({ seq: z.number().int().positive(), userId: id, archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(), text: z.string().max(160), notify: z.boolean() }).optional(),
+  reply: z.object({ seq: z.number().int().positive(), userId: id, archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(), text: z.string().max(MAX_REPLY_TEXT_UNITS), notify: z.boolean() }).optional(),
   inlineImages: z.record(id, inlineImageSchema).optional(),
 });
-export const MAX_WATCH_URL_LENGTH = 4096;
-export const watchPlaybackSchema = z.object({ timeline: z.enum(["media", "program"]), position: z.number().nonnegative().finite(), paused: z.boolean(), rate: z.number().positive().max(16), anchorTime: z.number().int().nonnegative().safe() });
+export const watchPlaybackSchema = z.object({ timeline: z.enum(["media", "program"]), position: z.number().nonnegative().finite(), paused: z.boolean(), rate: z.number().positive().max(MAX_WATCH_RATE), anchorTime: z.number().int().nonnegative().safe() });
 export type WatchPlayback = z.infer<typeof watchPlaybackSchema>;
 export type WatchTimeline = WatchPlayback["timeline"];
 const watchURLSchema = z.string().url().max(MAX_WATCH_URL_LENGTH).refine(value => {
@@ -141,8 +138,8 @@ export const signalSchema = z.object({
   udp: z.never().optional(),
   resync: z.boolean().optional(),
   exchangeId: z.string().uuid().optional(),
-  description: z.object({ type: z.enum(["offer", "answer"]), sdp: z.string().max(150000).optional() }).optional(),
-  candidate: z.object({ candidate: z.string().max(4096).optional(), sdpMid: z.string().nullable().optional(), sdpMLineIndex: z.number().nullable().optional(), usernameFragment: z.string().nullable().optional(), origin: shortWireKey.optional() })
+  description: z.object({ type: z.enum(["offer", "answer"]), sdp: z.string().max(MAX_SIGNAL_SDP_LENGTH).optional() }).optional(),
+  candidate: z.object({ candidate: z.string().max(MAX_SIGNAL_CANDIDATE_LENGTH).optional(), sdpMid: z.string().nullable().optional(), sdpMLineIndex: z.number().nullable().optional(), usernameFragment: z.string().nullable().optional(), origin: shortWireKey.optional() })
     .refine(value => value.origin === undefined || !!value.candidate?.trim() && !!value.usernameFragment?.trim())
     .transform(({ origin, ...candidate }) => {
       if (origin === undefined || origin === "linear")
@@ -256,7 +253,6 @@ export type ChannelPair = ChannelSnapshot["pairs"][number];
 export type ChannelSignal = z.infer<typeof signalSchema>;
 export type ChannelEvent = z.infer<typeof eventSchema>;
 
-export const CHANNEL_EVENT_BYTES = 4 * 1024 * 1024;
 const eventTypes = new Set<string>(eventSchema.options.map(option => option.shape.type.value));
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 

@@ -226,7 +226,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
     for query in [
         json!({"type":"profiles","requestId":"bad","ids":vec![owner_id;33]}),
         json!({"type":"profiles","requestId":"bad","ids":[owner_id],"query":"Friend"}),
-        json!({"type":"profiles","requestId":"bad","query":"x".repeat(41)}),
+        json!({"type":"profiles","requestId":"bad","query":"x".repeat(piik_channel_core::MEMBER_NAME_UTF16_LIMIT + 1)}),
     ] {
         assert!(apply(&mut core, owner, query, 0).events.iter().any(
             |(_, e)| matches!(e, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "invalid_profile_query")
@@ -304,7 +304,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
             );
         }
     }
-    let name = "\u{e9}".repeat(40);
+    let name = "\u{e9}".repeat(piik_channel_core::MEMBER_NAME_UTF16_LIMIT);
     apply(
         &mut restored,
         connection,
@@ -314,7 +314,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
     let found = apply(
         &mut restored,
         connection,
-        json!({"type":"profiles","requestId":"normalized-limit","query":"e\u{301}".repeat(40)}),
+        json!({"type":"profiles","requestId":"normalized-limit","query":"e\u{301}".repeat(piik_channel_core::MEMBER_NAME_UTF16_LIMIT)}),
         5,
     );
     assert!(found.events.iter().any(

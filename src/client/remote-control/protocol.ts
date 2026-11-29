@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { isComposingOrAltGraph } from "../ui/shortcut-key";
-
-export const INPUT_FRAME_BYTES = 8192;
-export const REMOTE_INPUT_COMMAND_BYTES = 4096;
-export const REMOTE_TEXT_BYTES = 2048;
+import { INPUT_FRAME_BYTES, REMOTE_INPUT_COMMAND_BYTES, REMOTE_TEXT_BYTES } from "../../shared/core-limits";
 
 const encoder = new TextEncoder();
 export function inputFrameFits(frame: string): boolean {

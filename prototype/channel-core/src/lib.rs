@@ -35,12 +35,16 @@ pub mod wire;
 pub mod wire_images;
 
 pub use access::{
-    supports_audio_send_bitrate, RoomAppearance, RoomPermission, RoomState, MAX_RELAY_CAPACITY,
+    supports_audio_send_bitrate, RoomAppearance, RoomPermission, RoomState,
+    DEFAULT_RELAY_CAPACITY, DEFAULT_VOICE_BITRATE, MAX_AUDIO_SEND_BITRATE, MAX_RELAY_CAPACITY,
+    MIN_AUDIO_SEND_BITRATE,
 };
 pub use attachment::{AttachmentDescriptor, AttachmentLimits, ATTACHMENT_LIMITS};
 pub use channel::{DomainStateHeader, DurableState, MAX_ROOMS};
 pub use product_version::{ProductVersion, PRODUCT_VERSION};
-pub use identity::{Endpoint, Member, User, MAX_SESSIONS, PROFILE_PAGE_SIZE, RECOVERY_MS};
+pub use identity::{
+    Endpoint, Member, User, MAX_SESSIONS, MEMBER_NAME_UTF16_LIMIT, PROFILE_PAGE_SIZE, RECOVERY_MS,
+};
 pub use room::{RoomRecipient, RoomRuntime, RoomSnapshot};
 #[cfg(feature = "sqlite")]
 pub use stored_room::{RoomBackup, StoredRoomHost};

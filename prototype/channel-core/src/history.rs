@@ -17,7 +17,8 @@ pub const HISTORY_WINDOW: usize = 1000;
 pub const HISTORY_PAGE: usize = 50;
 pub const HISTORY_PAGE_BYTES: usize = 256 * 1024;
 pub const MESSAGE_MENTION_LIMIT: usize = 64;
-pub(crate) const REPLY_TEXT_UTF16_LIMIT: usize = 160;
+pub const REPLY_TEXT_UTF16_LIMIT: usize = 160;
+pub const MESSAGE_TEXT_CHARS: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,7 +257,7 @@ impl MessageDraft {
             }
         }
         if (self.text.trim().is_empty() && self.attachments.is_empty())
-            || self.text.chars().count() > 2000
+            || self.text.chars().count() > MESSAGE_TEXT_CHARS
             || !valid_id(&self.nonce)
         {
             return Err("invalid_message");
@@ -831,7 +832,7 @@ mod reference_tests {
             .unwrap();
         let reference = confirmed.message.message.reply.unwrap();
         assert_eq!(reference.user_id, user);
-        assert_eq!(reference.text.encode_utf16().count(), 160);
+        assert_eq!(reference.text.encode_utf16().count(), REPLY_TEXT_UTF16_LIMIT);
         assert!(!reference.notify);
         assert_eq!(
             reference.archived_author_name,

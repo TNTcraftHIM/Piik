@@ -1,2 +1,2 @@
-export const DEFAULT_RELAY_CAPACITY = 2;
-export const MAX_RELAY_CAPACITY = 20;
+// session.ts still reads this limit here; other callers import shared/core-limits.
+export { MAX_RELAY_CAPACITY } from "./core-limits.js";

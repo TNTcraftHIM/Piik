@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { MAX_RELAY_CAPACITY } from "../protocol";
+import { MAX_RELAY_CAPACITY } from "../../../shared/core-limits";
 import type { NativeRelayCapacity } from "../app-link";
 import type { ChannelController } from "../types";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";

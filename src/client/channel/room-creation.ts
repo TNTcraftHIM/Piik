@@ -1,4 +1,5 @@
-import { DEFAULT_RELAY_CAPACITY, type ChannelRoom, type ChannelSnapshot, type RoomCreationPolicy, type RoomSettings } from "./protocol";
+import type { ChannelRoom, ChannelSnapshot, RoomCreationPolicy, RoomSettings } from "./protocol";
+import { DEFAULT_RELAY_CAPACITY } from "../../shared/core-limits";
 
 export class RoomCreationInterrupted extends Error {
   constructor(readonly roomId: string | undefined, readonly committed: boolean) {

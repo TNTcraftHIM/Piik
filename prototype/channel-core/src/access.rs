@@ -61,19 +61,24 @@ pub struct RoomState {
     pub grants: BTreeSet<Uuid>,
 }
 
-pub(crate) fn default_voice_bitrate() -> u32 {
-    64_000
-}
-
+pub const DEFAULT_VOICE_BITRATE: u32 = 64_000;
+/// Current Opus send range for room voice and screen source audio.
+pub const MIN_AUDIO_SEND_BITRATE: u32 = 6_000;
+pub const MAX_AUDIO_SEND_BITRATE: u32 = 320_000;
 pub const MAX_RELAY_CAPACITY: u8 = 20;
+pub const DEFAULT_RELAY_CAPACITY: u8 = 2;
+pub(crate) const PASSWORD_UTF16_LIMIT: usize = 128;
+
+pub(crate) fn default_voice_bitrate() -> u32 {
+    DEFAULT_VOICE_BITRATE
+}
 
 pub(crate) fn default_relay_capacity() -> u8 {
-    2
+    DEFAULT_RELAY_CAPACITY
 }
 
-/// Current Opus send range for room voice and screen source audio.
 pub fn supports_audio_send_bitrate(bitrate: u32) -> bool {
-    (6_000..=320_000).contains(&bitrate)
+    (MIN_AUDIO_SEND_BITRATE..=MAX_AUDIO_SEND_BITRATE).contains(&bitrate)
 }
 
 pub fn digest(secret: &str) -> [u8; 32] {
@@ -89,7 +94,7 @@ pub(crate) fn hash_password(value: &str) -> Result<String, &'static str> {
 }
 
 pub(crate) fn accepts_password(hash: &str, value: &str) -> bool {
-    value.encode_utf16().count() <= 128
+    value.encode_utf16().count() <= PASSWORD_UTF16_LIMIT
         && PasswordHash::new(hash).ok().is_some_and(|hash| {
             Argon2::default()
                 .verify_password(value.as_bytes(), &hash)
@@ -196,7 +201,7 @@ impl RoomState {
             Some(Some(value)) => {
                 if access != RoomAccess::Private
                     || value.is_empty()
-                    || value.encode_utf16().count() > 128
+                    || value.encode_utf16().count() > PASSWORD_UTF16_LIMIT
                 {
                     return Err("invalid_room_password");
                 }
