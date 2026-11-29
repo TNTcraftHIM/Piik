@@ -225,10 +225,8 @@ impl RoomTurns {
 async fn collect_peer_event(
     event: NativeEvent,
     pairs: &BTreeSet<Uuid>,
-    room: &mut RoomTurns,
-    ended: &mut BTreeSet<Uuid>,
     socket: &mut Writer<'_>,
-) -> Result<()> {
+) -> Result<Option<Uuid>> {
     match event {
         NativeEvent::Command(command) if current(pairs, &command) => {
             write(socket, &command, None).await?
@@ -237,54 +235,75 @@ async fn collect_peer_event(
             if let Some(error) = error {
                 eprintln!("Native capture ended: {error}");
             }
-            if room.snapshot.borrow().as_ref().is_some_and(|state| {
-                state.publications.iter().any(|p| p.id == publication_id && p.session_id == room.local)
-            }) {
-                ended.insert(publication_id);
-            }
+            return Ok(Some(publication_id));
         }
         _ => {}
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn process_peer(
     event: NativeEvent,
     commands: &mut mpsc::Receiver<NativeEvent>,
     pairs: &BTreeSet<Uuid>,
-    room: &mut RoomTurns,
+    room: &RoomTurns,
     peers: &NativePeers,
+    pending: &BTreeMap<String, PendingCapture>,
     socket: &mut Writer<'_>,
 ) -> Result<()> {
-    let mut ended = BTreeSet::new();
-    collect_peer_event(event, pairs, room, &mut ended, socket).await?;
-    while !ended.is_empty() {
-        let batch = std::mem::take(&mut ended);
-        // Check ends received during this query in the next batch. The actor
-        // may have answered before emitting those notifications.
-        let query = peers.capture_publications();
-        tokio::pin!(query);
-        let captures = loop {
-            tokio::select! {
-                result = &mut query => break result?,
-                event = commands.recv() => {
-                    let event = event.ok_or_else(|| anyhow!("native_peer_stopped"))?;
-                    collect_peer_event(event, pairs, room, &mut ended, socket).await?;
-                }
-            }
-        };
-        for publication_id in batch {
-            if !captures.contains(&publication_id) {
-                write(
-                    socket,
-                    &Command::Unpublish { publication_id, successor_watch_id: None },
-                    None,
-                )
-                .await?;
-            }
-        }
+    if let Some(id) = collect_peer_event(event, pairs, socket).await? {
+        room.retire_orphan_publications(Some(id), commands, pairs, peers, pending, socket).await?;
     }
     Ok(())
+}
+
+impl RoomTurns {
+    async fn retire_orphan_publications(
+        &self,
+        ended: Option<Uuid>,
+        commands: &mut mpsc::Receiver<NativeEvent>,
+        pairs: &BTreeSet<Uuid>,
+        peers: &NativePeers,
+        pending: &BTreeMap<String, PendingCapture>,
+        socket: &mut Writer<'_>,
+    ) -> Result<()> {
+        // A room can recover a committed Publish after its caller has retired.
+        // Only a real producer or its current request owns that screen.
+        let screens: Vec<_> = self.snapshot.borrow().iter()
+            .flat_map(|state| &state.publications)
+            .filter(|p| p.session_id == self.local && p.kind == Kind::Screen
+                && !pending.values().any(|request| request.publication_id() == p.id))
+            .map(|p| p.id)
+            .collect();
+        let mut batch: Vec<_> = screens.iter().copied()
+            .filter(|id| ended.is_none_or(|ended| ended == *id))
+            .collect();
+        while !batch.is_empty() {
+            // The actor may answer before emitting another end. Query that batch again.
+            let mut next = BTreeSet::new();
+            let mut query = std::pin::pin!(peers.capture_publications());
+            let captures = loop {
+                tokio::select! {
+                    result = &mut query => break result?,
+                    event = commands.recv() => {
+                        let event = event.ok_or_else(|| anyhow!("native_peer_stopped"))?;
+                        if let Some(id) = collect_peer_event(event, pairs, socket).await?
+                            .filter(|id| screens.contains(id)) {
+                            next.insert(id);
+                        }
+                    }
+                }
+            };
+            for publication_id in batch {
+                if !captures.contains(&publication_id) {
+                    let command = Command::Unpublish { publication_id, successor_watch_id: None };
+                    write(socket, &command, None).await?;
+                }
+            }
+            batch = next.into_iter().collect();
+        }
+        Ok(())
+    }
 }
 
 pub struct Config {
@@ -1240,16 +1259,13 @@ impl Session {
                                 HostCommand::RelayCapacity { request, result } => self.relay_capacity(request, result, socket).await?,
                                 HostCommand::RegisterWatchReader { resource_id, reader, result } => {
                                     let registered = if let Some(live) = &mut self.live {
-                                        await_peer(live.peers.register_watch_reader(resource_id, reader), &mut live.commands, &live.pairs, &mut live.room, &live.peers, socket).await.map(|retired| WatchReaderRegistration { session_id: live.session, retired })
+                                        live.await_peer(&self.pending_captures, socket, |peers| peers.register_watch_reader(resource_id, reader)).await.map(|retired| WatchReaderRegistration { session_id: live.session, retired })
                                     } else { Err(anyhow!("hosting_unavailable")) };
                                     reply_to_request(result, registered)?;
                                 },
                                 HostCommand::RevokeWatchReader { resource_id } => {
                                     if let Some(live) = &mut self.live {
-                                        await_peer(
-                                            live.peers.revoke_watch_reader(resource_id),
-                                            &mut live.commands, &live.pairs, &mut live.room, &live.peers, socket,
-                                        ).await?;
+                                        live.await_peer(&self.pending_captures, socket, |peers| peers.revoke_watch_reader(resource_id)).await?;
                                     }
                                 },
                                 HostCommand::ClearMedia(result) => self.clear_media(result),
@@ -1284,7 +1300,7 @@ impl Session {
                         command = async {match peer_events { Some(rx)=>rx.recv().await,None=>std::future::pending().await }}, if admitted => {
                             let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
                             if let Some(live) = &mut self.live {
-                                process_peer(command, &mut live.commands, &live.pairs, &mut live.room, &live.peers, socket).await?;
+                                process_peer(command, &mut live.commands, &live.pairs, &live.room, &live.peers, &self.pending_captures, socket).await?;
                             }
                         },
                         message = incoming.recv() => {
@@ -1423,16 +1439,9 @@ impl Session {
                 .as_ref()
                 .ok_or_else(|| anyhow!("hosting_unavailable"))?,
         )?;
-        let mut connections = await_peer(
-            live.peers
-                .connection_metrics(room_id.into(), publication_id),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await?;
+        let mut connections = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.connection_metrics(room_id.into(), publication_id)
+        }).await?;
         let snapshot = live.room.snapshot.borrow();
         let state = snapshot
             .as_ref()
@@ -1925,15 +1934,7 @@ impl Session {
                 }
                 if resumed {
                     let live = self.live.as_mut().unwrap();
-                    await_peer(
-                        live.peers.resync(),
-                        &mut live.commands,
-                        &live.pairs,
-                        &mut live.room,
-                        &live.peers,
-                        socket,
-                    )
-                    .await?;
+                    live.await_peer(&self.pending_captures, socket, NativePeers::resync).await?;
                 }
                 let rooms = &mut self.live.as_mut().unwrap().room.rooms;
                 for id in rooms.keys().cloned().collect::<Vec<_>>() {
@@ -1999,15 +2000,9 @@ impl Session {
             Event::State { state } => self.state(state, socket, BTreeSet::new()).await?,
             Event::InputState { registrations } => {
                 if let Some(live) = &mut self.live {
-                    await_peer(
-                        live.peers.input_registrations(registrations),
-                        &mut live.commands,
-                        &live.pairs,
-                        &mut live.room,
-                        &live.peers,
-                        socket,
-                    )
-                    .await?;
+                    live.await_peer(&self.pending_captures, socket, |peers| {
+                        peers.input_registrations(registrations)
+                    }).await?;
                 }
             }
             Event::HostBound {
@@ -2152,15 +2147,9 @@ impl Session {
             } => {
                 if let Some(live) = &mut self.live {
                     if live.pairs.contains(&pair_id) {
-                        await_peer(
-                            live.peers.signal(pair_id, payload),
-                            &mut live.commands,
-                            &live.pairs,
-                            &mut live.room,
-                            &live.peers,
-                            socket,
-                        )
-                        .await?;
+                        live.await_peer(&self.pending_captures, socket, |peers| {
+                            peers.signal(pair_id, payload)
+                        }).await?;
                     }
                 }
             }
@@ -2278,8 +2267,8 @@ impl Session {
             return Ok(());
         };
         let live = self.live.as_mut().unwrap();
-        let result = await_peer(
-            live.peers.prepare_external(
+        let result = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.prepare_external(
                 CaptureScope {
                     publication_id: request.publication_id,
                     room_id: request.room_id,
@@ -2287,14 +2276,8 @@ impl Session {
                 },
                 request.replaces,
                 request.offer,
-            ),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await;
+            )
+        }).await;
         reply_to_request(request.result, result)
     }
 
@@ -2318,8 +2301,8 @@ impl Session {
             return Ok(());
         };
         let live = self.live.as_mut().unwrap();
-        let result = await_peer(
-            live.peers.prepare_capture(
+        let result = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.prepare_capture(
                 CaptureScope {
                     publication_id: request.publication_id,
                     room_id: request.room_id,
@@ -2327,14 +2310,8 @@ impl Session {
                 },
                 request.replaces,
                 request.options,
-            ),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await;
+            )
+        }).await;
         reply_to_request(request.result, result)
     }
 
@@ -2361,15 +2338,9 @@ impl Session {
             let _ = request.result.send(Err("room_unavailable".into()));
             return Ok(());
         }
-        let current = await_peer(
-            live.peers.capture_current(request.capture_id, false),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await?;
+        let current = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.capture_current(request.capture_id, false)
+        }).await?;
         if !current {
             let _ = request.result.send(Err("capture_unavailable".into()));
             return Ok(());
@@ -2413,15 +2384,9 @@ impl Session {
             let _ = request.result.send(Err("hosting_unavailable".into()));
             return Ok(());
         };
-        let current = await_peer(
-            live.peers.capture_current(request.capture_id, true),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await?;
+        let current = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.capture_current(request.capture_id, true)
+        }).await?;
         if !current {
             let _ = request.result.send(Err("capture_unavailable".into()));
             return Ok(());
@@ -2442,15 +2407,9 @@ impl Session {
             let _ = request.result.send(Err("hosting_unavailable".into()));
             return Ok(());
         };
-        let current = await_peer(
-            live.peers.capture_current(request.capture_id, true),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await?;
+        let current = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.capture_current(request.capture_id, true)
+        }).await?;
         if !current
             || live
                 .room
@@ -2518,15 +2477,9 @@ impl Session {
             let _ = request.result.send(Err("publication_unavailable".into()));
             return Ok(());
         };
-        let current = await_peer(
-            live.peers.capture_current(request.capture_id, true),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await?;
+        let current = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.capture_current(request.capture_id, true)
+        }).await?;
         if !current {
             let _ = request.result.send(Err("capture_unavailable".into()));
             return Ok(());
@@ -2604,15 +2557,9 @@ impl Session {
                 .insert(id.clone(), PendingCapture::Commit(request));
             return write(socket, &command, Some(&id)).await;
         }
-        let result = await_peer(
-            live.peers.commit_capture(request.capture_id),
-            &mut live.commands,
-            &live.pairs,
-            &mut live.room,
-            &live.peers,
-            socket,
-        )
-        .await;
+        let result = live.await_peer(&self.pending_captures, socket, |peers| {
+            peers.commit_capture(request.capture_id)
+        }).await;
         let source = result.as_ref().ok().and_then(|input| input.source.clone());
         reply_to_request(request.result, result)?;
         // The producer is committed. Metadata follows the normal room projection;
@@ -3407,47 +3354,12 @@ impl Session {
                 .forwarding_budget
                 .apply(self.forwarding_limit, user_id, &mut state);
             live.pairs = state.pairs.iter().map(|pair| pair.id).collect();
-            let captures = await_peer(
-                live.peers.capture_publications(),
-                &mut live.commands,
-                &live.pairs,
-                &mut live.room,
-                &live.peers,
-                socket,
-            )
-            .await?;
-            // A room can recover a committed Publish after its caller has retired.
-            // Only a real producer or its current startup request owns that activity.
-            for publication in &state.publications {
-                if publication.session_id == live.session
-                    && matches!(publication.kind, Kind::Screen)
-                    && !captures.contains(&publication.id)
-                    && !self
-                        .pending_captures
-                        .values()
-                        .any(|pending| pending.publication_id() == publication.id)
-                {
-                    write(
-                        socket,
-                        &Command::Unpublish {
-                            successor_watch_id: None,
-                            publication_id: publication.id,
-                        },
-                        None,
-                    )
-                    .await?;
-                }
-            }
-            await_peer(
-                live.peers
-                    .update(state.pairs, state.publications, state.files, state.watch_bytes),
-                &mut live.commands,
-                &live.pairs,
-                &mut live.room,
-                &live.peers,
-                socket,
-            )
-            .await?;
+            live.room.retire_orphan_publications(
+                None, &mut live.commands, &live.pairs, &live.peers, &self.pending_captures, socket,
+            ).await?;
+            live.await_peer(&self.pending_captures, socket, |peers| {
+                peers.update(state.pairs, state.publications, state.files, state.watch_bytes)
+            }).await?;
             for update in updates {
                 write(socket, &update.command, update.request_id.as_deref()).await?;
             }
@@ -3724,24 +3636,24 @@ fn current(pairs: &BTreeSet<Uuid>, command: &Command) -> bool {
     pairs.contains(pair)
 }
 
-// A peer turn may emit signaling before completing. Drain the same bounded output
-// while awaiting it so neither owner waits for the other's full queue.
-async fn await_peer<T>(
-    turn: impl Future<Output = Result<T>>,
-    commands: &mut mpsc::Receiver<NativeEvent>,
-    pairs: &BTreeSet<Uuid>,
-    room: &mut RoomTurns,
-    peers: &NativePeers,
-    socket: &mut Writer<'_>,
-) -> Result<T> {
-    let mut turn = std::pin::pin!(turn);
-    loop {
-        tokio::select! {
-            result = &mut turn => return result,
-            command = commands.recv() => {
-                let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
-                process_peer(command, commands, pairs, room, peers, socket).await?;
-            },
+impl Live {
+    // A peer turn may emit signaling before completing. Drain the same bounded output
+    // while awaiting it so neither owner waits for the other's full queue.
+    async fn await_peer<'a, T, F: Future<Output = Result<T>>>(
+        &'a mut self,
+        pending: &BTreeMap<String, PendingCapture>,
+        socket: &mut Writer<'_>,
+        turn: impl FnOnce(&'a NativePeers) -> F,
+    ) -> Result<T> {
+        let mut turn = std::pin::pin!(turn(&self.peers));
+        loop {
+            tokio::select! {
+                result = &mut turn => return result,
+                command = self.commands.recv() => {
+                    let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
+                    process_peer(command, &mut self.commands, &self.pairs, &self.room, &self.peers, pending, socket).await?;
+                },
+            }
         }
     }
 }
