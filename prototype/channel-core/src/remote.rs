@@ -105,10 +105,19 @@ impl Binding {
         self.failed_pairs.contains_key(&pair)
     }
 
-    /// A registration retires the previous participant set and asks for a covering read policy.
-    pub(crate) fn registered(&mut self) {
+    /// What a registration asks for: the previous participant set is retired, as in
+    /// `invalidate_scope`, and signed conversation waits for a covering read policy.
+    pub(crate) fn invalidate_scope_and_read_policy(&mut self) {
         self.invalidate_scope();
         self.read_floor = self.revision;
+    }
+
+    /// A failed link retires the routes: the next input asks for a covering projection.
+    /// Returns the revision that asks for it.
+    pub(crate) fn retire_routes(&mut self) -> u64 {
+        self.revision += 1;
+        self.projection_floor = self.revision;
+        self.revision
     }
 
     pub(crate) fn take_reply(&mut self, revision: u64) -> Option<ReplyOwner> {
@@ -195,13 +204,6 @@ impl Binding {
             replies: Default::default(),
             failed_pairs: Default::default(),
         }
-    }
-
-    /// The route retirement of `RemoteRoom::failed_pair`, without the pair it records.
-    #[cfg(test)]
-    pub(crate) fn retire_routes(&mut self) {
-        self.revision += 1;
-        self.projection_floor = self.revision;
     }
 }
 
@@ -369,11 +371,10 @@ impl RemoteRoom {
         }
         // Keep the invalidation until this binding acknowledges a covering input,
         // including when its signaling socket cannot currently receive that input.
-        binding.revision += 1;
-        binding.projection_floor = binding.revision;
+        let revision = binding.retire_routes();
         binding
             .failed_pairs
-            .insert((first.min(second), first.max(second)), binding.revision);
+            .insert((first.min(second), first.max(second)), revision);
         true
     }
 
@@ -469,7 +470,7 @@ impl RemoteRoom {
         self.binding.is_some()
     }
 
-    pub(crate) fn hosted_by(&self, session: Uuid) -> bool {
+    fn hosted_by(&self, session: Uuid) -> bool {
         self.binding
             .as_ref()
             .is_some_and(|binding| binding.session == session)
@@ -539,17 +540,17 @@ impl RemoteRoom {
         }
     }
 
-    /// A room the creation policy no longer permits pauses and, unlike `pause`,
-    /// also drops its projection.
-    pub(crate) fn pause_forbidden(&mut self) -> Vec<RetiredRoomReply> {
+    /// Pauses and, unlike `pause`, also drops the projection, so the directory shows the
+    /// room by its summary alone. The creation policy uses it for a room it no longer permits.
+    pub(crate) fn pause_and_drop_projection(&mut self) -> Vec<RetiredRoomReply> {
         let replies = self.pause();
         self.projection = None;
         replies
     }
 
-    /// Apply a validated host output at this revision. Returns whether the
-    /// projection is unchanged, given whether the previous one was `current`.
-    pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection, current: bool) -> bool {
+    /// Apply a validated host output at this revision. Returns whether it left the
+    /// projection as it was.
+    pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
         let binding = self.binding.as_mut().unwrap();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
@@ -557,7 +558,7 @@ impl RemoteRoom {
         if let Some(previous) = &self.projection {
             next.last_message_seq = next.last_message_seq.max(previous.last_message_seq);
         }
-        let unchanged_projection = current && self.projection.as_ref() == Some(&next);
+        let same_projection = self.projection.as_ref() == Some(&next);
         // Public access alone applies to every visitor. Only a personal room
         // interaction, or the host's private grant, qualifies for offline status.
         self.known_sessions
@@ -577,7 +578,7 @@ impl RemoteRoom {
                 .then_some(*id)
             }));
         self.projection = Some(next);
-        unchanged_projection
+        same_projection
     }
 
     pub(crate) fn planning_sessions(

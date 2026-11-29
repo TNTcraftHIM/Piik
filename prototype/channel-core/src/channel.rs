@@ -878,7 +878,7 @@ impl Channel {
             .unwrap()
             .binding_mut()
             .unwrap()
-            .registered();
+            .invalidate_scope_and_read_policy();
         self.reconcile(now);
         Ok((events, replies))
     }
@@ -1005,7 +1005,7 @@ impl Channel {
         });
         for room in self.remote.values_mut() {
             if !policy.permits(Some(self.identity.owner_id), room.summary()) {
-                replies.extend(room.pause_forbidden());
+                replies.extend(room.pause_and_drop_projection());
             }
         }
         replies
@@ -1965,8 +1965,8 @@ impl Channel {
             binding.routes_current() && binding.scope_current() && binding.read_policy_current();
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);
-        let unchanged_projection =
-            room.apply_output(output.revision, output.projection, current_projection);
+        let same_projection = room.apply_output(output.revision, output.projection);
+        let unchanged_projection = current_projection && same_projection;
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
         for (first, second) in retired {
