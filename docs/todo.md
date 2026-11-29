@@ -5,10 +5,11 @@ Last reviewed: 2026-11-28
 This ledger contains unfinished work and explicit owner holds. Product modules
 own behavior; research and Git/PRs own evidence and completed history.
 
-The first 3.0 internal test targets Windows and Android. Prioritize confirmed
-blocking defects in startup, room access, conversation, media, recovery and
-shutdown. UI polish, terminal presentation and alternative views follow during
-the feedback period; they do not delay that delivery.
+Current 3.0 internal packages cover the Windows App, Linux Server and existing
+Android APK. Build these locally; macOS packaging is outside this candidate.
+Prioritize confirmed blocking defects in startup, room access, conversation,
+media, recovery and shutdown. UI polish, terminal presentation and alternative
+views follow during the feedback period; they do not delay that delivery.
 
 ## Now
 

@@ -106,5 +106,23 @@ The screenshot fixture omitted production's workspace-origin registration, so
 navigation was correctly refused. Its test-only repair is ready; there are no
 native screenshots from the failed run. No experimental receiver is in product code.
 
-Maintenance remains a draft. Current upstream checks found no new required 2.x
-backport or compatible replacement for its pending dependency fixes.
+The full source wizard now returns errors to its existing dialog, including
+URL submission, embedded preview, page preparation and viewer selection.
+Connection errors survive both preparation and refusal through the actual
+Socket decoder. The combined delta passed both TypeScript projects and 979
+tests; the final test-only setup change passed its focused regression.
+
+A separate pool retirement defect is fixed in both lines: when the last active
+member leaves a producer retained by paused viewers, its input is paused at
+retirement instead of waiting for another stats turn. Resume reuses that producer.
+The 2.x regression failed before the fix and all 60 pool/producer tests pass.
+Maintenance remains a draft with the new source at `92f81b0f`.
+
+Cloud validation is now batched at review/release boundaries or for necessary
+checks unavailable locally. Private Windows/Linux and existing Android packages
+use local builds; no macOS package is planned for this internal candidate.
+Do not dispatch another cloud run for each fixture edit. The last experiment
+produced three light-theme native screenshots; the dark-theme click missed the
+theme button's tooltip wrapper. Its local test correction is prepared. The mouse
+fixture also needs to distinguish live-content dragging from the OS outline
+policy before treating zero displacement while held as a product failure.
