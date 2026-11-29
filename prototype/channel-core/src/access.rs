@@ -64,12 +64,14 @@ pub struct RoomState {
 pub const DEFAULT_VOICE_BITRATE: u32 = 64_000;
 /// Lower end of the Opus send range for room voice and screen source audio.
 pub const MIN_AUDIO_SEND_BITRATE: u32 = 6_000;
-/// Upper end of that range: a 20 ms frame with its RTP and SRTP overhead stays
-/// within a 1200-byte packet.
+/// Upper end of that range, chosen as a budget: at this rate a 20 ms frame of average
+/// size, with its RTP and SRTP overhead, fits a 1200-byte packet. One encoded frame may
+/// still be larger.
 pub const MAX_AUDIO_SEND_BITRATE: u32 = 320_000;
 pub const MAX_RELAY_CAPACITY: u8 = 20;
 pub const DEFAULT_RELAY_CAPACITY: u8 = 2;
-pub(crate) const PASSWORD_UTF16_LIMIT: usize = 128;
+/// A room password, in UTF-16 units.
+pub const PASSWORD_UTF16_LIMIT: usize = 128;
 
 pub(crate) fn default_voice_bitrate() -> u32 {
     DEFAULT_VOICE_BITRATE

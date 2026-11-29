@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import type { ChannelRoom } from "../protocol";
@@ -23,7 +24,7 @@ function RoomPasswordForm({ channel, roomId, available, hidden = false }: {
     if (!canEnter) return;
     const restore = restoreField(event.currentTarget);
     void run(() => channel.enterRoom(roomId, password), () => setPassword("")).then(restore);
-  }}><input className="c3-input" type="password" maxLength={128} value={password} autoComplete="current-password"
+  }}><input className="c3-input" type="password" maxLength={MAX_ROOM_PASSWORD_UNITS} value={password} autoComplete="current-password"
     aria-label={t("room.entry.password")} disabled={!available || pending} onChange={event => setPassword(event.target.value)} />
     <ChannelAction icon="door" type="submit" primary label={t("room.entry.enter")}
       busy={pending} disabled={!canEnter} />

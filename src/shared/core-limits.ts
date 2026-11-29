@@ -11,6 +11,7 @@ export const MAX_NAME_UNITS = 64;
 export const MAX_SHORT_KEY_BYTES = 64;
 export const IDENTITY_IMAGE_URL_BYTES = 24 * 1024;
 export const MAX_USER_NAME_UNITS = 40;
+export const MAX_ROOM_PASSWORD_UNITS = 128;
 export const DEFAULT_ROOM_VOICE_BITRATE = 64_000;
 export const MIN_AUDIO_BITRATE = 6_000;
 // Current 20 ms output leaves room for RTP/SRTP overhead within a 1200-byte packet.

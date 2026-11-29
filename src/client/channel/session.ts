@@ -36,7 +36,7 @@ import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, ty
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
-import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
+import { CHANNEL_EVENT_BYTES, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
 import { debugEvent, debugOperation, registerDebugCollector } from "../lib/debug";
@@ -109,7 +109,7 @@ function captureSource(track: MediaStreamTrack | undefined, camera = false): Scr
     || /^(?:current-)?web-contents-media-stream:\/\/[A-F0-9]{32}$/.test(label))) return { kind: "screen", name: null };
   let name = "";
   for (const character of label) {
-    if (name.length + character.length > 64) break;
+    if (name.length + character.length > MAX_NAME_UNITS) break;
     name += character;
   }
   return { kind: camera ? "camera" : "screen", name: name || null };

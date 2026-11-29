@@ -8,7 +8,7 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 import { downloadBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import type { ChannelMessage, ChannelUser, ChannelRoom, RoomCreationPolicy } from "../protocol";
-import { MAX_RELAY_CAPACITY } from "../../../shared/core-limits";
+import { MAX_RELAY_CAPACITY, MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { RoomCreationInterrupted, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch, type RoomDraft } from "../room-creation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
 import type { ChannelController } from "../types";
@@ -137,7 +137,7 @@ function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disa
       <p>{t(roomAccessNoteKey(access))}</p>
       {access === "private" && <div className="c3-private-options">
         <label><span>{t("room.settings.optionalPassword")}</span><input className="c3-input" type="password"
-          maxLength={128} autoComplete="new-password" value={password} disabled={disabled || removePassword}
+          maxLength={MAX_ROOM_PASSWORD_UNITS} autoComplete="new-password" value={password} disabled={disabled || removePassword}
           placeholder={room?.hasPassword ? t("room.settings.keepPassword") : undefined}
           onChange={event => change({ password: event.target.value })} /></label>
         {room?.hasPassword && <label className="c3-check"><input type="checkbox" checked={removePassword} disabled={disabled}

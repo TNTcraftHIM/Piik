@@ -37,7 +37,7 @@ pub mod wire_images;
 pub use access::{
     supports_audio_send_bitrate, RoomAppearance, RoomPermission, RoomState,
     DEFAULT_RELAY_CAPACITY, DEFAULT_VOICE_BITRATE, MAX_AUDIO_SEND_BITRATE, MAX_RELAY_CAPACITY,
-    MIN_AUDIO_SEND_BITRATE,
+    MIN_AUDIO_SEND_BITRATE, PASSWORD_UTF16_LIMIT,
 };
 pub use attachment::{AttachmentDescriptor, AttachmentLimits, ATTACHMENT_LIMITS};
 pub use channel::{DomainStateHeader, DurableState, MAX_ROOMS};

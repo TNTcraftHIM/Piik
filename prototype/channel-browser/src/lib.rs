@@ -434,6 +434,7 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "MAX_SHORT_KEY_BYTES": wire::SHORT_KEY_BYTES,
         "IDENTITY_IMAGE_URL_BYTES": wire::IDENTITY_IMAGE_URL_BYTES,
         "MAX_USER_NAME_UNITS": piik_channel_core::MEMBER_NAME_UTF16_LIMIT,
+        "MAX_ROOM_PASSWORD_UNITS": piik_channel_core::PASSWORD_UTF16_LIMIT,
         "DEFAULT_ROOM_VOICE_BITRATE": piik_channel_core::DEFAULT_VOICE_BITRATE,
         "MIN_AUDIO_BITRATE": piik_channel_core::MIN_AUDIO_SEND_BITRATE,
         "MAX_AUDIO_SEND_BITRATE": piik_channel_core::MAX_AUDIO_SEND_BITRATE,
