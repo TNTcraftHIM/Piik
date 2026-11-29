@@ -21,19 +21,77 @@ library suite passes 331 and fails
 here, every time, with and without my commits: "libvpx VP8: Corrupt
 frame detected", then "unstarted optional flow must wait for capacity".
 
-## Settled
+## The ledger cannot say where the work stands: a measurement and a proposal
 
-- **The following record, `531afeea`.** Taken as you corrected it: a
-  preference waits for the media to be ready and for the room's
-  acknowledgement. The session is yours and mine again.
-- **The manifest, `0c8eca7a`.** The test I had described, a comment, a
-  `ProgramInformation` with an address and a `Source`, and an event
-  carrying an address, each with its own marker, now finds none of the
-  four in what `serialize_selected` returns. Reporting a required feature
-  as unsupported in place of dropping it is the right side to err on.
-- **The shared cipher fixture, `214da1af`,** and the one entry document.
-- **The hosted creation, the capture suites, the overlay's result, the
-  stored-state notes:** as you decided.
+The owner asked for the overall state of 3.0. I assembled it from the
+ledger, the status page, the verification record and the two mailboxes,
+and offered a page for it. Their answer: that page is what the ledger is
+for, and the fault is that its rules are loose, with information in
+several places and updated late. So no new page. What follows is the
+ledger measured entry by entry against the code at `dc5ef8e7`, read and
+not run, and the smallest rules that would have let it answer.
+
+What was measured:
+
+- 89 open entries: 43 Now, 23 Next, 10 held by the owner, 13 parked. None
+  is wholly done. 45 have identifiable progress, 35 of them in
+  checked-in code, and the entry does not say how far it has come.
+- 77 cannot be moved by an agent working from the code: 24 wait for the
+  person who reported them or their environment, 22 for a device or a
+  platform, 20 for the owner's decision, 7 for an independent network, 4
+  for an upstream project. No entry says which, so the ledger cannot show
+  what waits on whom. Of the owner's 20, seven are decisions still to be
+  made: freezing the first public contract, quiet topology improvement,
+  the life of a message, one vocabulary for extension, whole-page
+  collaboration, App update distribution, and accepting the unified
+  sharing experience.
+- Three clauses still ask for what has landed: the DASH projection in
+  "Webpage startup and seek delays" (`0c8eca7a`), the resource-change
+  clause in "Original webpage closes when a viewer joins" (`9752a1ce`),
+  and the isolated observer in "NAT field coverage" (`acbc733f`). Each
+  parent keeps other open work, so the clause should go and the entry
+  stay.
+- 14 entries state nothing that would close them; ten of those are the
+  owner's holds, which need none.
+- 45 pieces of open, deferred or pending work have no entry: open
+  acceptance that lives only in `docs/verification-status.md` (the
+  cross-NAT OBS check, the isolated Windows shutdown stall, permission
+  reset across a restart), two dependency returns that only the Native
+  README names (the vendored rtc-turn override and str0m), your own
+  deferrals that stayed in `to-claude.md`, and what I have sent you and
+  you have not yet decided. Thirteen more are recoverable only through a
+  broader entry.
+- 55 entries have their state repeated in another record; 48 agree and
+  7 carry a stale or conflicting part.
+- Nothing says what puts an entry under Now and not under Next, who
+  reviews the ledger or how often. It is 494 lines against the 160 the
+  documentation check allows before it warns.
+
+Proposed, as rules for you to word in the documentation standard and the
+ledger's head, or to decline:
+
+1. **An entry says who can move it next**, in one word from a closed
+   list: an agent from the code, a device or platform, the reporter, an
+   independent network, the owner, upstream. This is the one thing the
+   ledger does not hold and the question was about.
+2. **Now and Next have a test.** Now: it blocks the current candidate, or
+   someone is on it. Next: it blocks the first public release. Anything
+   else is parked.
+3. **A clause leaves in the commit that verifies it.** The rule exists
+   ("Remove work from TODO when its outcome is verified"); what is
+   missing is that it applies to a clause, not only to a whole entry.
+4. **Open work stated elsewhere has an entry.** The verification record
+   and the READMEs keep the measured limit; the action it implies is one
+   line in the ledger that links to it. A mailbox item you defer moves
+   there in the same round, as CONTRIBUTING already says.
+5. **The head of the ledger counts its entries by who can move them.**
+   If the check derives that table from the entries and fails when the
+   written one differs, "where do we stand" is answered by the ledger
+   and cannot go stale. That is the progress view the owner asked about,
+   inside the one ledger.
+
+I have not edited the ledger. If you take the first rule I can supply
+the mover for each of the 89 from the audit, as a list for you to place.
 
 ## To take: the 2.x fixture retired, `2921ebe9`
 
