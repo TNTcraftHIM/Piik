@@ -224,6 +224,8 @@ export class ChannelSession {
     localScreens: new Set(),
     state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
+    screenStage: id => this.media.screenStage(id, this.watching.has(id)
+      || this.view.pending.has(`watch:${id}`) && this.intents.get(id)?.state !== "left"),
   };
   private listeners = new Set<() => void>();
   private profileLoads = new Map<string, Promise<void>>();
@@ -1183,7 +1185,9 @@ export class ChannelSession {
         const app: ChannelApp = new ChannelApp(health, state.channel.id, self.id, this.credential, self.name, () => {
           if (this.app !== app) return;
           this.app = undefined;
-          for (const [, share] of this.screenShares()) this.forgetInactiveScreen(share.id);
+          for (const stage of this.stages.values()) {
+            if (stage.screen) stage.forgetInactiveScreen(stage.screen.id);
+          }
           this.patch({ remoteControls: new Map() });
           void this.syncAppWatching();
         }, (id, error) => {
@@ -2467,9 +2471,6 @@ export class ChannelSession {
   private *pendingWatchPlayers(): IterableIterator<[string, WatchPlayer]> {
     for (const stage of this.stages.values()) yield* stage.candidates();
   }
-  private *screenShares(): IterableIterator<[string, ScreenShare]> {
-    for (const [roomId, stage] of this.stages) if (stage.screen) yield [roomId, stage.screen];
-  }
   private selectSource(roomId: string): SourceSelection { return this.stage(roomId).selectSource(); }
   private ownedReplacementWatchId(selection?: SourceSelection): string | undefined {
     const id = selection?.replaceWatchId;
@@ -3530,14 +3531,13 @@ export class ChannelSession {
     } finally { this.finishSourceSelection(roomId, selection); }
   }, reportError);
   private async commitExternalScreen(app: ChannelApp, event: Extract<NativeExternalInputState, { state: "prepared" | "live" }>): Promise<void> {
-    const entry = [...this.screenShares()].find(([, share]) => share.id === event.publicationId);
-    if (!entry) return;
-    const [roomId, share] = entry;
+    const stage = this.screenStage(event.publicationId);
+    if (!stage?.screen) return;
+    const { roomId, screen: share } = stage;
     const input = app.externalInput(share.id);
     const prepared = () => this.app === app && this.stages.get(roomId)?.screen === share
       && app.externalInput(share.id) === input && input?.state === "prepared" && input.captureId === event.captureId
       && this.view.state?.channel.rooms.some(room => room.id === roomId && room.authorized && room.available);
-    const stage = this.stages.get(roomId)!;
     const busy = () => stage.sourceSelection || this.pendingActions.has(`screen:${roomId}`)
       || (this.local.has(share.id) && stage.qualityPending);
     while (prepared() && busy()) {
@@ -3604,12 +3604,12 @@ export class ChannelSession {
     ? browserCaptureDevices("audioinput") : this.app?.hasSourceAudioControl(publicationId) ? this.app.sourceMicrophones(signal) : Promise.resolve([]);
 
   setSourceMicrophone = (publicationId: string, settings: SourceMicrophoneSettings): Promise<void> => {
-    const owner = [...this.screenShares()].find(([, share]) => share.id === publicationId);
-    const share = owner?.[1];
+    const stage = this.screenStage(publicationId);
+    const share = stage?.screen;
     const actual = this.sourceMicrophone(publicationId);
     const local = this.local.get(publicationId), app = this.app;
     const stopping = settings.enabled === false && actual?.canDisable;
-    if (!share || this.stages.get(owner![0])?.sourceSelection && !stopping || !actual?.available) return Promise.reject(new Error("microphone_unavailable"));
+    if (!share || stage.sourceSelection && !stopping || !actual?.available) return Promise.reject(new Error("microphone_unavailable"));
     const running = share.microphoneChange?.current() ? share.microphoneChange : undefined;
     if (running && !running.requested && !stopping) return running.promise;
     const next = { ...actual.requested, ...settings };
@@ -3617,7 +3617,7 @@ export class ChannelSession {
     type Edit = NonNullable<ScreenShare["microphoneChange"]>;
     const request: NonNullable<Edit["requested"]> = { settings: next };
     const applyNative = ({ enabled, deviceId, volume }: SourceMicrophoneConfiguration) =>
-      app!.setSourceMicrophone(publicationId, owner![0], { enabled, deviceId, volume });
+      app!.setSourceMicrophone(publicationId, stage.roomId, { enabled, deviceId, volume });
     if (running) {
       running.requested = request;
       if (stopping && local?.audio) void local.audio.setMicrophone(false, share.microphone);
@@ -3631,7 +3631,7 @@ export class ChannelSession {
     }
     const captureId = app?.captureId(publicationId);
     if (!local && !captureId) return Promise.reject(new Error("microphone_unavailable"));
-    const current = (): boolean => share.microphoneChange === edit && this.stages.get(owner![0])?.screen === share
+    const current = (): boolean => share.microphoneChange === edit && this.stages.get(stage.roomId)?.screen === share
       && (local ? this.local.get(publicationId) === local : this.app === app && app?.captureId(publicationId) === captureId);
     let settle!: (work: Promise<void>) => void;
     const promise = new Promise<void>(resolve => { settle = resolve; });

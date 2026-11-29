@@ -179,7 +179,10 @@ describe("channel connection presentation", () => {
     state.users = state.users.filter(value => value.id !== "friend-user");
     expect(screenAudience(state, publication).map(value => value.userId)).toEqual(["self-user", "third-user"]);
     publication.audience = [];
-    expect(screenAudience(state, publication)).toEqual([]); // Topology alone never creates viewers.
+    const present = { userId: "self-user", name: "Nori", state: "notWatching" };
+    expect(screenAudience(state, publication)).toEqual([present]); // Topology alone never creates viewers.
+    publication.audience.push({ sessionId: "third", state: "future-readiness" });
+    expect(screenAudience(state, publication)).toEqual([{ userId: "third-user", name: "Third", state: "joined" }, present]);
   });
 
   it("shows only projected, undirected room links and keeps an isolated endpoint visible", () => {

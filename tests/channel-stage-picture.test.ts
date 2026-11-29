@@ -1,10 +1,43 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { DOMImplementation } from "@xmldom/xmldom";
+import { SCREEN_STAGE_SLOW_MS, ScreenStageCaption, type ScreenStageStatus } from "../src/client/channel/components/ChannelMedia";
+import { setCopy, t } from "../src/client/ui/copy";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChannelStageSource } from "../src/client/channel/components/ChannelStage";
 import { useStagePicture } from "../src/client/channel/components/use-stage-picture";
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("the slow line follows the current step across a player mount and clears on progress", async () => {
+  setCopy({ lang: "en" });
+  const page = new DOMImplementation().createDocument("http://www.w3.org/1999/xhtml", "div");
+  const view = { document: page, HTMLIFrameElement: class {} };
+  Object.assign(page, { defaultView: view, addEventListener: vi.fn() });
+  const container = Object.assign(page.documentElement!, { addEventListener: vi.fn() });
+  vi.stubGlobal("window", view);
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const root = createRoot(container as unknown as HTMLElement);
+  const render = (stage: ScreenStageStatus, key: string) => act(() => root.render(createElement(ScreenStageCaption, { key, stage })));
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const connecting = { step: "connecting", since: performance.now() } as const;
+  try {
+    await render(connecting, "tile");
+    await advance(9_999);
+    await render(connecting, "player");
+    expect(container.textContent).toBe(t("en", "screen.stage.connectingUnknown"));
+    await advance(1);
+    expect(container.textContent).toBe(t("en", "screen.stage.connectingUnknown") + t("en", "screen.stage.slow"));
+    await render({ step: "connected", since: performance.now() }, "player");
+    expect(container.textContent).toBe(t("en", "screen.stage.connected"));
+    await advance(SCREEN_STAGE_SLOW_MS - 1);
+    expect(container.textContent).toBe(t("en", "screen.stage.connected"));
+    await advance(1);
+    expect(container.textContent).toBe(t("en", "screen.stage.connected") + t("en", "screen.stage.slow"));
+  } finally { await act(() => root.unmount()); vi.useRealTimers(); }
+});
 
 test.each(["handoff", "collapsed handoff", "user close", "revocation"])("retained screen PiP after a watch ends: %s", async outcome => {
   const view = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });

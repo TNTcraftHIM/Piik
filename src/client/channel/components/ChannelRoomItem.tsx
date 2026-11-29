@@ -4,8 +4,9 @@ import { Btn } from "../../components/living/primitives";
 import { joinItems, useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import type { ChannelRoom } from "../protocol";
-import { participantViewingLabel, viewingAppearance, type ParticipantViewing } from "../presentation";
+import { participantViewingLabel, type ParticipantViewing } from "../presentation";
 import { ChannelIdentityMark } from "./ChannelIdentity";
+import { ViewingGlyph } from "./ChannelUser";
 import "./channel-room-item.css";
 
 /** Room navigation and room management are separate actions on the same item.
@@ -47,7 +48,7 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
           {room.access === "private" && <Glyph name="lock" size={14} />}
           {!room.available && <span>{offlineLabel}</span>}
           {voice && <Glyph name="headphones" size={14} />}
-          {sharing ? <Glyph name="cast" size={14} /> : viewing ? <Glyph name={viewingAppearance[viewing].icon} size={14} />
+          {sharing ? <Glyph name="cast" size={14} /> : viewing ? <ViewingGlyph state={viewing} size={14} />
             : sourceCount > 0 ? <span>{sourceCount}<Glyph name="tv" size={14} /></span> : null}
           {peopleFaces}
         </span>}

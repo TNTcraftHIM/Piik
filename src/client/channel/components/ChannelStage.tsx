@@ -5,7 +5,7 @@ import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type Copy } from "../../ui/copy";
-import { ChannelVideo, ChannelWatchVideo, PictureFailure, WatchPeerAction, type WatchReceiving } from "./ChannelMedia";
+import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
 import { ChannelAction } from "./ChannelAction";
 import type { ChannelActions, ChannelScreenInput } from "../types";
 import type { ScreenPlaybackError } from "../../media/viewer-playback";
@@ -22,8 +22,8 @@ import { VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
 import { Btn, Cap } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
-import { ChannelUser } from "./ChannelUser";
-import { participantViewingLabel, screenTitle, viewingAppearance, type ScreenAudiencePerson, type AudiencePerson } from "../presentation";
+import { ChannelUser, ViewingGlyph } from "./ChannelUser";
+import { screenTitle, viewingAppearance, type AudiencePerson } from "../presentation";
 import type { MessageReactions, ScreenSource } from "../protocol";
 import { ChannelContentReactions } from "./ChannelContentReactions";
 import { BrandLoader } from "../../components/living/BrandMark";
@@ -32,7 +32,7 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
-import { Comic } from "../../components/living/Comic";
+import { Comic, type ComicKind } from "../../components/living/Comic";
 
 function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, onRetry }: {
   diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean; onRetry?: () => void;
@@ -109,7 +109,7 @@ export interface ScreenStageSource extends StagePictureSource {
   /** A different room is being browsed; the same player retains its watch. */
   hidden?: boolean;
   paused: boolean;
-  audience: readonly ScreenAudiencePerson[];
+  audience: readonly AudiencePerson[];
   reactions?: MessageReactions;
   deliveryFailed?: boolean;
   playbackError?: ScreenPlaybackError;
@@ -118,7 +118,7 @@ export interface ScreenStageSource extends StagePictureSource {
   clearPictureFailure?(): void;
   roomAdmitted?: boolean;
   deliveryScope?: string;
-  waitingForInput?: boolean;
+  stage?: ScreenStageStatus;
   stream?: MediaStream;
   sourceAudio?: SourceAudioControl;
   shareControls?: (actions: ReactNode, compact: boolean) => ReactNode;
@@ -156,7 +156,7 @@ export interface WaitingStageSource {
 }
 export type ChannelStageSource = ScreenStageSource | WatchStageSource | WaitingStageSource;
 /** A picture's surface lives while it has any live input, so a moment without a selection keeps its candidate. */
-const hasPicture = (source: ScreenStageSource) => !!source.stream || !!source.inputs?.length;
+const hasPicture = (source: ScreenStageSource) => source.stage?.step !== "requesting" && (!!source.stream || !!source.inputs?.length);
 const stageTitle = (source: ChannelStageSource, t: Copy["t"]) => source.kind === "screen" ? screenTitle(source, t) : source.title;
 
 function stagePictureRatio(tile: Element) {
@@ -184,25 +184,51 @@ function SourceOfferAction({ source, disabled, onWatch }: {
     disabled={disabled} busy={source.pending} onClick={join} />;
 }
 
-export function SourceAudience({ people, joined = false }: { people: readonly ScreenAudiencePerson[]; joined?: false } | { people: readonly AudiencePerson[]; joined: true }) {
+const audienceHeadings = [
+  ["active", "screen.pictureReceived"],
+  ["preparing", "screen.audienceConnecting"],
+  ["failed", "screen.audienceUnavailable"],
+  ["joined", "watch.joined"],
+  ["notWatching", "screen.audienceNotWatching"],
+] as const;
+
+export function SourceAudience({ people, joined = false }: { people: readonly AudiencePerson[]; joined?: boolean }) {
   const { t } = useCopy();
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "end", maxHeight: 360 });
   const duplicates = duplicateMemberNames(people);
-  const count = joined ? people.length : people.filter(person => "state" in person && person.state === "active").length;
+  const groups: Record<AudiencePerson["state"], AudiencePerson[]> = { active: [], preparing: [], failed: [], joined: [], notWatching: [] };
+  for (const person of people) groups[person.state].push(person);
+  const count = groups[joined ? "joined" : "active"].length;
+  const title = !joined && (groups.preparing.length || groups.failed.length)
+    ? t("screen.audienceSummary", { received: String(count), connecting: String(groups.preparing.length), failed: String(groups.failed.length) })
+    : t(joined ? "watch.viewersCount" : "screen.pictureReceivedCount", { count: String(count) });
+  const label = t(joined ? "watch.joined" : "screen.viewers");
   return <span ref={trigger} className="c3-screen-audience">
-    <Btn icon={joined ? viewingAppearance.joined.icon : "eye"} iconOverlay={<span aria-hidden="true">{count}</span>} quiet size="dense" expanded={open} controls={id} popoverTarget={id}
-      title={{ text: t(joined ? "watch.viewersCount" : "screen.pictureReceivedCount", { count: String(count) }) }} />
-    <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={t(joined ? "watch.joined" : "screen.viewers")}
+    <Btn icon={joined ? viewingAppearance.joined.icon : "eye"} quiet size="dense" expanded={open} controls={id} popoverTarget={id}
+      title={{ text: title }} textTooltip={!joined} iconOverlay={<>
+        <span aria-hidden="true">{count}</span>
+        {(["preparing", "failed"] as const).map(state => groups[state].length > 0 &&
+          <span key={state} className="c3-audience-count" data-viewing={state} aria-hidden="true">
+            <ViewingGlyph state={state} size={14} />{groups[state].length}
+          </span>)}
+      </>} />
+    <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
       className="lr-anchored-card c3-screen-audience-panel" onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>
-      <h3>{t(joined ? "watch.joined" : "screen.viewers")}</h3>
-      {people.length ? people.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
-        self={false} owner={false} online activity={joined ? t("watch.joined") : "state" in person
-          ? participantViewingLabel(person.state, t) : undefined} />)
-        : <p>{t(joined ? "watch.noViewers" : "screen.noViewers")}</p>}
+      {people.length ? audienceHeadings.map(([state, heading]) => {
+        const members = groups[state];
+        if (!members.length) return null;
+        const headingId = `${id}-${state}`;
+        // The heading says the state once, with its glyph; a row is the person.
+        return <section key={state} aria-labelledby={headingId}>
+          <h3 id={headingId} className="c3-section-label"><span data-viewing={state}><ViewingGlyph state={state} size={14} />{t(heading)}</span> <span>{members.length}</span></h3>
+          {members.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))}
+            avatar={person.avatar} self={false} owner={false} online />)}
+        </section>;
+      }) : <><h3>{label}</h3><p>{t(joined ? "watch.noViewers" : "screen.noViewers")}</p></>}
     </div>
   </span>;
 }
@@ -244,9 +270,9 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
 export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], buffering, sources, focusedId, canSubscribe, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
   const { lang, t } = useCopy();
-  const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed);
+  const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
   const active = retained.filter(source => !source.hidden);
-  const available = sources.filter((source): source is ScreenStageSource | WatchStageSource => source.kind !== "waiting" && !source.hidden && !source.owned && !source.subscribed);
+  const available = sources.filter((source): source is ScreenStageSource | WatchStageSource => source.kind !== "waiting" && !source.hidden && !retained.includes(source));
   const focused = active.find(source => source.id === focusedId);
   const automaticEmbed = (focused?.kind === "watch" && focused.player?.presentation.kind === "embed" ? focused
     : active.find(source => source.kind === "watch" && source.player?.presentation.kind === "embed"))?.id;
@@ -404,9 +430,13 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const sourceLabel = `${title} / ${source.name} / ${source.roomName}${!waiting && source.localSource ? ` / ${t("screen.localPreview")}` : ""}`;
           const playbackFailed = !waiting && source.playbackError !== undefined;
           const failed = !waiting && !source.paused && (playbackFailed || source.deliveryFailed);
+          const waitingForInput = !waiting && !source.localSource && canSubscribe && source.stage?.step === "routing";
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
-            deliveryFailed: source.deliveryFailed, waitingForInput: source.waitingForInput, playbackError: source.playbackError });
-          const retryable = failed || !waiting && !source.waitingForInput;
+            deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
+          const retryable = failed || !waiting && !waitingForInput;
+          const comic: ComicKind | undefined = thumbnail || source.hidden ? undefined : waiting ? "share-ended"
+            : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
+            : source.deliveryFailed ? "recovering" : !failed && source.stage ? screenStageComic(source.stage) : undefined;
           const help = diagnosis && canSubscribe && !waiting && !source.pending && !source.hidden;
           const publishingActions = !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} />}
@@ -425,7 +455,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait"><Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -435,9 +465,10 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               }}
               label={sourceLabel} />
               : <div className="c3-monitor-wait" data-failed={failed || undefined}>
-                {source.paused || failed || source.waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
-                <span role="status">{t(source.paused ? "host.pauseNotice" : playbackFailed && diagnosis ? diagnosis.message
-                  : source.deliveryFailed ? "screen.deliveryRetry" : source.waitingForInput ? "screen.waitingPicture" : "screen.connectingPicture")}</span>
+                {comic && <PictureComic kind={comic} />}
+                {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
+                <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
+                  : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
                 {!source.paused && !source.owned && !source.localSource && (retryable || help) &&
                   <div className="c3-monitor-wait-actions">
                     {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet

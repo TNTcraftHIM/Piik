@@ -611,7 +611,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
         const index = videos.indexOf(video);
         return <CaptureSourceCard key={video.id} title={videoName(video, index)}
           action={t("watch.selectVideoNamed", { name: video.title || String(index + 1) })}
-          icon="play" disabled={busy} onSelect={() => { void prepareVideo(video.id); }} />;
+          icon="play" disabled={busy} onSelect={() => chooseVideo(video.id)} />;
       })}
     </div>
   </details>;

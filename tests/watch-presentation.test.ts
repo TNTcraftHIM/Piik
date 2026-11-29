@@ -1,8 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo, PictureComic, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
+import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
+import type { AudiencePerson } from "../src/client/channel/presentation";
+import { Glyph } from "../src/client/ui/icons";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
@@ -11,6 +14,13 @@ import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
 import { WatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
 import type { ChannelController } from "../src/client/channel/types";
+import { ChannelRoomPreview } from "../src/client/pages/ChannelRoomPreview";
+
+vi.mock("../src/client/channel/bootstrap", () => ({}));
+vi.mock("../src/client/channel/components/ChannelRoomTool", () => ({ ChannelRoomTool: () => null }));
+vi.mock("../src/client/components/living/Header", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/client/components/living/Header")>(), HeaderControls: () => null,
+}));
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
@@ -556,15 +566,70 @@ describe("Webpage watch presentation", () => {
   });
 });
 
+function renderAudience(people: AudiencePerson[], joined = false) {
+  return renderToStaticMarkup(createElement(SourceAudience, { people, joined }));
+}
+
+function audienceGroups(html: string) {
+  return Array.from(html.matchAll(/<section\b[^>]*><h3\b[^>]*><span data-viewing="[^"]+"><svg\b.*?<\/svg>([^<]+)<\/span> <span>(\d+)<\/span><\/h3>(.*?)<\/section>/gs),
+    ([, heading, count, rows]) => [heading, Number(count), ...Array.from(rows.matchAll(/data-user-id="([^"]+)"/g), ([, id]) => id)]);
+}
+
 it("counts watch joins without claiming screen delivery readiness", () => {
   setCopy({ lang: "en" });
-  const person = { userId: "friend", name: "Bo" };
-  const joined = renderToStaticMarkup(createElement(SourceAudience, { people: [person], joined: true }));
+  const joined = renderAudience([{ userId: "idle", name: "Ada", state: "notWatching" }, { userId: "friend", name: "Bo", state: "joined" }], true);
   expect(joined).toContain('aria-label="Joined this watch: 1"');
   expect(joined).toContain("Joined this watch");
   expect(joined).not.toContain("Connecting");
-  const preparing = renderToStaticMarkup(createElement(SourceAudience, { people: [{ ...person, state: "preparing" }] }));
-  expect(preparing).toContain(`aria-label="${t("en", "screen.pictureReceivedCount", { count: "0" })}"`);
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard" })) + '<span aria-hidden="true">1</span>');
+  expect(audienceGroups(joined)).toEqual([["Joined this watch", 1, "friend"], ["In the room, not watching this", 1, "idle"]]);
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard", size: 14 })) + "Joined this watch");
+  expect(joined).not.toContain("lr-spin");
+});
+
+it("groups a screen's people in delivery order and says each state once, in its heading, with its glyph", () => {
+  setCopy({ lang: "en" });
+  const html = renderAudience([
+    { userId: "idle", name: "Ada", state: "notWatching" }, { userId: "failed", name: "Bo", state: "failed" },
+    { userId: "first", name: "Coco", state: "active" }, { userId: "pending", name: "Dora", state: "preparing" },
+    { userId: "second", name: "Eli", state: "active" },
+  ]);
+  const buttons = html.match(/<button\b.*?<\/button>/gs) ?? [];
+  expect(buttons).toHaveLength(1);
+  const [trigger] = buttons;
+  expect(trigger).toContain('aria-label="Picture received: 2. Connecting: 1. Unavailable: 1."');
+  expect(trigger).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye" })) + '<span aria-hidden="true">2</span>');
+  expect(trigger?.replace(/<[^>]+>/g, "")).toBe("211");
+  expect(html.split('role="dialog"')[0]).toContain('role="tooltip"');
+  expect(audienceGroups(html)).toEqual([
+    ["Picture received", 2, "first", "second"], ["Connecting", 1, "pending"],
+    ["Picture unavailable", 1, "failed"], ["In the room, not watching this", 1, "idle"],
+  ]);
+  for (const [name, label] of [["eye", "Picture received"], ["loader", "Connecting"],
+    ["alert", "Picture unavailable"], ["eyeOff", "In the room, not watching this"]] as const) {
+    const glyph = renderToStaticMarkup(createElement(Glyph, { name, size: 14, className: name === "loader" ? "lr-spin" : undefined }));
+    expect(html).toContain(glyph + label);
+    if (name === "loader" || name === "alert") expect(trigger).toContain(glyph + "1");
+  }
+});
+
+it.each([
+  ["en", "Picture received: 0. Connecting: 1. Unavailable: 0.", "Picture received: 0. Connecting: 0. Unavailable: 1."],
+  ["zh", "已收到画面：0 人；正在连接：1 人；画面不可用：0 人", "已收到画面：0 人；正在连接：0 人；画面不可用：1 人"],
+] as const)("names all delivery counts in %s and only shows nonzero extra counts", (lang, preparing, failed) => {
+  setCopy({ lang });
+  for (const [state, title] of [["preparing", preparing], ["failed", failed], ["active", t(lang, "screen.pictureReceivedCount", { count: "1" })]] as const) {
+    const html = renderAudience([{ userId: "friend", name: "Bo", state }, { userId: "idle", name: "Ada", state: "notWatching" }]);
+    const trigger = html.match(/<button\b.*?<\/button>/s)?.[0] ?? "";
+    expect(trigger).toContain(`aria-label="${title}"`);
+    expect(trigger.replace(/<[^>]+>/g, "")).toBe(state === "active" ? "1" : "01");
+    expect(Array.from(trigger.matchAll(/data-viewing="([^"]+)"/g), ([, status]) => status)).toEqual(state === "active" ? [] : [state]);
+    expect(audienceGroups(html)).toHaveLength(2);
+  }
+  const empty = renderAudience([]);
+  expect(empty).toContain(`aria-label="${t(lang, "screen.pictureReceivedCount", { count: "0" })}"`);
+  expect(empty).toContain(t(lang, "screen.noViewers"));
+  expect(audienceGroups(empty)).toEqual([]);
 });
 
 
@@ -585,25 +650,71 @@ it("keeps return-to-source reachable for a healthy main player only while it ret
 });
 
 
+const comicOf = (kind: ComicKind) => renderToStaticMarkup(createElement(PictureComic, { kind }));
+const comicsIn = (html: string) => html.split('class="c3-picture-comic"').length - 1;
+
+it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile's status region in %s", lang => {
+  setCopy({ lang });
+  try {
+    for (const [sample, english, chinese, comic] of [
+      ["requesting", "Asking the room for the picture", "正在向房间请求画面", "signal-connecting"],
+      ["no-route", "Waiting for a route to the picture", "正在等待画面线路", undefined],
+      ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
+      ["connecting&picture-peer=friend", "Connecting through Dora", "正在经 Dora 连接", "connecting-p2p"],
+      ["connecting&picture-peer=site", "Connecting through the site", "正在经站点转发连接", "connecting-sfu"],
+      ["connected", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo", "connecting-p2p"],
+      ["connected&picture-peer=friend", "Connected, waiting for the first frame · Through Dora", "已连通，等待第一帧画面 · 经 Dora 转发", "connecting-p2p"],
+      ["connected&picture-peer=site", "Connected, waiting for the first frame · Site forwarding", "已连通，等待第一帧画面 · 站点转发", "connecting-sfu"],
+      ["slow", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo", "connecting-p2p"],
+      ["failed", "Picture delivery failed. Retrying.", "画面传输失败，正在重试。", "recovering"],
+    ] as const) {
+      vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
+      const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
+      const tile = html.match(/<article\b[^>]*data-publication-id="sample-screen-0"[^>]*>([\s\S]*?)<footer>/)?.[1];
+      const status = tile?.match(/<span role="status">([\s\S]*?)<\/span>/)?.[1];
+      expect(status, sample).toContain(lang === "zh" ? chinese : english);
+      expect(status!.includes(t(lang, "screen.stage.slow"))).toBe(sample === "slow");
+      expect(status).not.toContain("-session");
+      // One drawing, of this state, before the glyph it stands in for.
+      expect(comicsIn(tile!), sample).toBe(comic ? 1 : 0);
+      if (comic) expect(tile, sample).toContain(comicOf(comic) + "<s");
+    }
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it.each([
-  { waitingForInput: true, deliveryFailed: false, paused: false, label: "screen.waitingPicture" },
-  { waitingForInput: false, deliveryFailed: false, paused: false, label: "screen.connectingPicture" },
-  { waitingForInput: true, deliveryFailed: true, paused: false, label: "screen.deliveryRetry" },
-  { waitingForInput: true, deliveryFailed: true, paused: true, label: "host.pauseNotice" },
-] as const)("shows $label for a subscribed screen without a playable stream", ({ waitingForInput, deliveryFailed, paused, label }) => {
+  { step: "routing", deliveryFailed: false, paused: false, label: "screen.stage.routing", comic: undefined },
+  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.stage.connectingUnknown", comic: undefined },
+  { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering" },
+  { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused" },
+] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic }) => {
   setCopy({ lang: "en" });
   const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
       source: { kind: "screen", name: "Owned picture" }, title: null, owned: false, localSource: false,
-      subscribed: true, paused, audience: [], waitingForInput, deliveryFailed }],
+      subscribed: true, paused, audience: [], stage: { step }, deliveryFailed }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
     onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   expect(html).toContain('data-publication-id="picture"');
   expect(html.includes('data-failed="true"')).toBe(deliveryFailed && !paused);
   expect(html).toContain(t("en", label));
-  expect(html.includes('aria-label="' + t("en", "screen.retryPicture") + '"')).toBe(!paused && (deliveryFailed || !waitingForInput));
+  expect(comicsIn(html)).toBe(comic ? 1 : 0);
+  if (comic) expect(html).toContain(comicOf(comic));
+  expect(html.includes('aria-label="' + t("en", "screen.retryPicture") + '"')).toBe(!paused && (deliveryFailed || step !== "routing"));
   expect(html).not.toContain(t("en", "channel.previewPage.reconnecting"));
+});
+
+it("draws an ended share in the place its picture had", () => {
+  setCopy({ lang: "en" });
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+    sources: [{ kind: "waiting", id: "picture", userId: "friend", name: "Friend", title: "Owned picture", roomName: "Room", onClose() {} }],
+    focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, async onPause() {}, onStop() {},
+    onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+  }));
+  expect(html).toContain("share has ended");
+  expect(comicsIn(html)).toBe(1);
+  expect(html).toContain(comicOf("share-ended"));
 });
 
 it.each([true, false])("a picture retry is offered only while its room can be reached (available=%s)", available => {
@@ -611,7 +722,7 @@ it.each([true, false])("a picture retry is offered only while its room can be re
   const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
       source: { kind: "screen", name: "Owned picture" }, title: null, owned: false, localSource: false,
-      subscribed: true, paused: false, audience: [], waitingForInput: false, deliveryFailed: true, available }],
+      subscribed: true, paused: false, audience: [], deliveryFailed: true, available }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
     onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
@@ -622,20 +733,21 @@ it.each([true, false])("a picture retry is offered only while its room can be re
 
 it("offers picture help and stopping, but no retry, while a watched screen waits for an input", () => {
   setCopy({ lang: "en" });
-  const render = (waitingForInput: boolean) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+  const render = (step: "routing" | "connecting") => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
       source: { kind: "screen", name: null }, title: null, owned: false, localSource: false,
-      subscribed: true, paused: false, audience: [], waitingForInput, deliveryFailed: false }],
+      subscribed: true, paused: false, audience: [], stage: { step }, deliveryFailed: false }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
     onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
-  const waiting = render(true);
-  expect(waiting).toContain(t("en", "screen.waitingPicture"));
+  const waiting = render("routing");
+  expect(waiting).toContain(t("en", "screen.stage.routing"));
   expect(waiting).not.toContain('data-failed="true"');
   expect(waiting).toContain('aria-label="' + t("en", "screen.pictureHelp") + '"');
   expect(waiting).not.toContain('aria-label="' + t("en", "screen.retryPicture") + '"');
   expect(waiting).toContain('aria-label="Stop watching Shared screen"');
-  const connecting = render(false);
-  expect(connecting).toContain(t("en", "screen.connectingPicture"));
+  const connecting = render("connecting");
+  expect(connecting).toContain(t("en", "screen.stage.connectingUnknown"));
   expect(connecting).not.toContain(t("en", "screen.waitingPicture"));
+  expect(connecting).not.toContain(t("en", "screen.stage.routing"));
 });

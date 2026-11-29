@@ -8,6 +8,7 @@
 .lr-person-status[data-emblem] .lr-person-emblem { opacity: 1; }
 .lr-person-emblem { transform: translateY(2px) scale(.94); transform-origin: 24px 40px; }
 .lr-person-status[data-emblem] .lr-person-emblem { transform: none; }
+.lr-person-emblem .lr-spin { transform-box: fill-box; transform-origin: center; }
 .lr-person-neckband { opacity: 0; transform: translateY(-14px); }
 .lr-person-status[data-deafened] .lr-person-neckband { opacity: 1; transform: none; }
 .lr-person-headband { opacity: 1; }

@@ -58,7 +58,14 @@ export interface ChannelScreenInput {
   switchReady: boolean;
 }
 
-export type ScreenPresentation = "prepared" | "waiting" | "failed";
+export interface ScreenStage {
+  step: "requesting" | "routing" | "connecting" | "connected" | "decoded";
+  peerId?: string;
+  flowId?: string;
+  since?: number;
+}
+
+export type ScreenPresentation = "prepared" | "waiting" | "failed" | "shown";
 
 export type ScreenBufferStatus = "supported" | "unsupported" | "failed" | null;
 
@@ -106,6 +113,7 @@ export interface ChannelView {
   readByRoom: Record<string, number>;
   streams: ReadonlyMap<string, MediaStream>;
   screenInputs: ReadonlyMap<string, readonly ChannelScreenInput[]>;
+  screenStage(publicationId: string): ScreenStage | undefined;
   inputChannels: ReadonlyMap<string, InputTransport>;
   remoteControls: ReadonlyMap<string, ChannelRemoteControlState>;
   error: string | null;

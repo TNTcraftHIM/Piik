@@ -74,6 +74,7 @@ interface TransportOptions {
   retire?(flowId: string): void;
   outgoingFailed?(flowId: string): void;
   connected(): void;
+  connectionStateChanged?(): void;
   disconnected?(): void;
   roomData(ready: boolean): void;
   failed(resourcesReleased: boolean): void;
@@ -172,6 +173,7 @@ export class ChannelTransport {
         options.input?.(null);
         options.disconnected?.();
       } else if (this.pc.connectionState === "closed") options.input?.(null);
+      options.connectionStateChanged?.();
     };
     this.pc.ondatachannel = ({ channel }) => {
       if (this.closed || ["failed", "closed"].includes(this.pc.connectionState)) { channel.close(); return; }

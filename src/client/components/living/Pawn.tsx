@@ -60,7 +60,7 @@ function PawnAdornment({ voice, collaboration, activity, additionalActivity, hos
       {avatar && <circle cx="10" cy="48" r="7" fill="var(--paper)" stroke="none" />}
       <g transform={avatar ? `translate(4.5 42.5)${pointer ? " rotate(-45 5.5 5.5)" : ""}`
         : pointer ? `translate(${additionalActivity ? 13.5 : 16.5} 32.5) rotate(-45 7.5 7.5)` : `translate(${additionalActivity ? 14 : 17} 33)`}>
-        {drawn && <Glyph name={drawn} size={avatar ? 11 : pointer ? 15 : 14} />}
+        {drawn && <Glyph name={drawn} size={avatar ? 11 : pointer ? 15 : 14} className={emblem === "loader" ? "lr-spin" : undefined} />}
       </g>
       {additionalActivity && <g transform={avatar ? "translate(14 43)" : "translate(27 35)"}>
         {avatar && <circle cx="5" cy="5" r="4.5" fill="var(--paper)" stroke="none" />}

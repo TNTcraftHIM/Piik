@@ -40,7 +40,11 @@ it("projects joined watch people independently of transport and deduplicates the
     sessions: sessions.map(([id, userId]) => ({ id, userId, online: true, signingKey: Array(32).fill(0), ...PRODUCT_VERSION })),
     publications: [], voice: [], subscriptions: [], watchActivities: [activity], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
   });
-  expect(watchAudience(state, activity)).toEqual([{ userId: "viewer", name: "viewer", avatar: undefined }, { userId: "direct", name: "direct", avatar: undefined }]);
+  expect(watchAudience(state, activity)).toEqual([
+    { userId: "viewer", name: "viewer", avatar: undefined, state: "joined" },
+    { userId: "direct", name: "direct", avatar: undefined, state: "joined" },
+    { userId: "relay", name: "relay", avatar: undefined, state: "notWatching" },
+  ]);
   expect(roomActivityPeople(state, "room").map(({ id, sharing, viewing }) => ({ id, sharing, viewing }))).toEqual([
     { id: "owner", sharing: true, viewing: "joined" }, { id: "viewer", sharing: false, viewing: "joined" },
     { id: "direct", sharing: false, viewing: "joined" },
@@ -48,7 +52,8 @@ it("projects joined watch people independently of transport and deduplicates the
   expect(roomPeople(state, "room")).toHaveLength(4);
   const { viewerSessionIds: _viewers, ...oldActivity } = activity;
   expect(watchActivitySchema.safeParse(oldActivity).success).toBe(false);
-  expect(watchAudience(state, { ...activity, viewerSessionIds: [] })).toEqual([]);
+  expect(watchAudience(state, { ...activity, viewerSessionIds: [] })).toEqual(
+    ["viewer", "direct", "relay"].map(userId => ({ userId, name: userId, avatar: undefined, state: "notWatching" })));
   const observedVideo = { readyState: 4, videoWidth: 640 };
   const video = observedVideo as HTMLVideoElement;
   const media: WatchMedia = { presentation: { kind: "video", element: video }, read: async () => ({ position: 0, paused: true, rate: 1, duration: 10, readyState: 4, ended: false, buffered: [[0, 10]] }),
@@ -112,10 +117,11 @@ it("projects joined watch people independently of transport and deduplicates the
 });
 
 it("labels a person's picture by its current delivery stage", () => {
-  for (const [viewing, label] of [["preparing", "screen.connectingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"]] as const) {
+  for (const [viewing, label] of [["preparing", "screen.connectingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"], ["joined", "watch.joined"]] as const) {
     const html = renderToStaticMarkup(createElement(ChannelActivityIndicators, { viewing }));
     expect(html).toContain(`<button type="button" class="c3-participant-status" aria-label="${say(label)}"`);
     expect(html).toContain(`data-viewing="${viewing}"`);
+    expect(html.includes("lr-spin")).toBe(viewing === "preparing");
   }
 });
 
@@ -221,6 +227,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   for (const [status, label] of [["preparing", "screen.connectingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"]] as const) {
     picture.audience[0].state = status;
     expect(navigationDescriptions()).toEqual([say("room.item.unread"), `${voiceJoined}、${say(label)}`]);
+    expect(render().includes("lr-spin")).toBe(status === "preparing");
   }
   room.lastMessageSeq = 0;
   picture.audience.pop();

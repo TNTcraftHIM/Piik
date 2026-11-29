@@ -392,7 +392,6 @@ impl Connection {
         let removed = {
             let mut sources = self.media.lock().unwrap();
             let Some((&key, slot)) = sources.iter_mut().find(|((p, _), slot)| *p == page && slot.active.as_ref().is_some_and(|a| a.source.resource_id == root)) else { return };
-            if !slot.active.as_ref().is_some_and(|active| active.source.resource_id == root) { return; }
             let removed = slot.active.take();
             if slot.pending.is_none() && slot.mpd.is_none() && slot.inspection.is_none() {
                 sources.remove(&key);

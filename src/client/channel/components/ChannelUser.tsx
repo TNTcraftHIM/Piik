@@ -7,7 +7,7 @@ import { joinSentences, useCopy, type Copy } from "../../ui/copy";
 import { ChannelImageDialog } from "./ChannelImageDialog";
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph, type GlyphName } from "../../ui/icons";
-import { participantViewingLabel, viewingAppearance, type ParticipantActivity, type ParticipantViewing } from "../presentation";
+import { participantViewingLabel, viewingAppearance, type AudiencePerson, type ParticipantActivity, type ParticipantViewing } from "../presentation";
 import type { ChannelController } from "../types";
 import "./channel-activity-indicators.css";
 
@@ -52,6 +52,11 @@ export function personActivityBadges({ voice, sharing, viewing, sendingFiles, re
   return badges;
 }
 
+export function ViewingGlyph({ state, size }: { state: AudiencePerson["state"]; size: number }) {
+  return <Glyph name={state === "notWatching" ? "eyeOff" : viewingAppearance[state].icon} size={size}
+    className={state === "preparing" ? "lr-spin" : undefined} />;
+}
+
 export function ChannelActivityIndicators(activity: PersonActivity) {
   const copy = useCopy();
   const badges = personActivityBadges(activity, copy);
@@ -62,16 +67,16 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
       <span className="c3-participant-activity" aria-hidden="true">
         {badges.map(({ icon, viewing, status }) => <span key={icon} data-viewing={viewing}>
           <Glyph name={icon} size={14} />
-          {status && <Glyph name={status} size={10} />}
+          {status && viewing && <ViewingGlyph state={viewing} size={10} />}
         </span>)}
       </span>
     </button>
   </Tooltip>;
 }
 
-export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, collaboration, activity, voicePlayback, onPreviewAvatar }: {
+export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, collaboration, voicePlayback, onPreviewAvatar }: {
   id: string; name: string; self: boolean; owner: boolean; online: boolean;
-  roomActivity?: PersonActivity; activity?: string; collaboration?: boolean;
+  roomActivity?: PersonActivity; collaboration?: boolean;
   avatar?: string; voicePlayback?: VoicePlaybackControls; onPreviewAvatar?: () => void;
 }) {
   const { t } = useCopy();
@@ -88,7 +93,7 @@ export function ChannelUser({ id, name, avatar, self, owner, online, roomActivit
           aria-label={previewLabel} onClick={() => onPreviewAvatar ? onPreviewAvatar() : setPreview(true)}>{pawn}</button></Tooltip> : pawn}
         <div className="c3-person-copy">
           <strong><Tooltip overflow={{ text: name, selector: ".c3-person-name" }}><span className="c3-person-name">{name}</span></Tooltip>{self && <span className="c3-you">{t("channel.user.you")}</span>}</strong>
-          {(activity || owner) && <small>{activity || t("channel.user.roomOwner")}</small>}
+          {owner && <small>{t("channel.user.roomOwner")}</small>}
         </div>
       </div>
       {(roomActivity || listen) && <div className="c3-person-actions">

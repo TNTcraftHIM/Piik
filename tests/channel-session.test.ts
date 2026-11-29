@@ -15,7 +15,7 @@ import { FeedbackAudio } from "../src/client/channel/feedback-audio";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import * as hosting from "../src/client/channel/hosting";
 import type { BackupHistoryRow } from "../prototype/channel-browser/src/hosting-contract";
-import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed } from "../src/client/channel/presentation";
+import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed, screenStagePeer } from "../src/client/channel/presentation";
 import { resolveRoomVoiceControls } from "../src/client/channel/voice-dock-controls";
 import * as backupArchive from "../src/client/channel/backup-archive";
 import * as appLink from "../src/client/channel/app-link";
@@ -8316,6 +8316,93 @@ async function receiveScreen(fixture: Awaited<ReturnType<typeof screenFixture>>,
   fixture.pc.ontrack?.({ streams: [stream] });
 }
 
+test("screen peer names distinguish a person's other endpoint, the hosted writer and an unknown endpoint", async () => {
+  const { session } = await setup(1000, false);
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const publication = { roomId: "first", sessionId: "sharer", userId: "self" };
+    state.sessions.push({ ...state.sessions[0], id: "host" }, { ...state.sessions[0], id: "owner-endpoint" });
+    expect(screenStagePeer(state, publication, "endpoint")).toEqual({ name: state.users[0].name, sharer: true });
+    expect(screenStagePeer(state, publication, "host")).toEqual({ name: state.users[0].name, sharer: true });
+    expect(screenStagePeer(state, publication, "owner-endpoint")).toBeUndefined();
+    expect(screenStagePeer(state, publication, "unknown")).toBeUndefined();
+    state.channel.hostingMode = "hosted";
+    expect(screenStagePeer(state, publication, "host")).toBe("site");
+  } finally { session.close(); }
+});
+
+test.each(["decoded", "shown"])("a watched screen follows the subscription, selected transport and first %s frame", async proof => {
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  const { session, socket } = await setup(1000, false);
+  const state = structuredClone(session.getSnapshot().state!);
+  state.publications = [{ id: "picture", roomId: "first", sessionId: "z", userId: "friend", kind: "screen",
+    audience: [], paused: false, source: { kind: "screen", name: null }, title: null }];
+  const update = () => socket.receive({ type: "state", state });
+  const stage = () => session.getSnapshot().screenStage("picture");
+  const notified = vi.fn(() => stage()?.step);
+  const unsubscribe = session.subscribe(notified);
+  try {
+    update();
+    expect(stage()).toBeUndefined();
+    const watch = session.watch("picture");
+    expect(session.getSnapshot().pending.has("watch:picture")).toBe(true);
+    expect(notified).toHaveLastReturnedWith("requesting");
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    await watch;
+    expect(session.getSnapshot().pending.has("watch:picture")).toBe(false);
+    expect(stage()?.step).toBe("requesting");
+
+    state.subscriptions = ["picture"];
+    update();
+    expect(stage()?.step).toBe("routing");
+    const flow = { id: "flow", publicationId: "picture", selected: false, inputFlowId: null };
+    state.pairs = [{ id: "pair", peerId: "z", canReceiveVideoLayers: false, rooms: [], incoming: [flow], outgoing: [] }];
+    update();
+    expect(stage()?.step).toBe("routing");
+    flow.selected = true;
+    update();
+    const pc = RoomPeerConnection.instances.at(-1)!;
+    expect(pc.connectionState).toBe("new");
+    expect(stage()).toMatchObject({ step: "connecting", peerId: "z" });
+    pc.connectionState = "connecting"; pc.onconnectionstatechange?.();
+    expect(stage()?.step).toBe("connecting");
+    notified.mockClear();
+    pc.connected();
+    expect(notified).toHaveLastReturnedWith("connected");
+    const connected = stage();
+    expect(connected).toMatchObject({ step: "connected", peerId: "z" });
+    expect(session.getSnapshot().screenInputs.has("picture")).toBe(false);
+
+    const video = remoteTrack("video"), stream = remoteStream("screen-stream", [video]);
+    let frames = 0;
+    pc.receivers = [{ track: video, getStats: async () => decodedReport(frames) } as RTCRtpReceiver];
+    socket.receive({ type: "signal", pairId: "pair", fromSessionId: "z", payload: { exchangeId: crypto.randomUUID(),
+      description: { type: "offer", sdp: stream.id }, tracks: [{ flowId: flow.id, streamId: stream.id }] } });
+    await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe(stream.id));
+    pc.ontrack?.({ streams: [stream] });
+    expect(session.getSnapshot().screenInputs.get("picture")?.[0].stream).toBe(stream);
+    expect(stage()).toBe(connected);
+    notified.mockClear();
+    if (proof === "decoded") frames = 1;
+    else {
+      const sent = socket.sent.length;
+      session.screenPresentation(flow.id, stream, "shown");
+      expect(socket.sent).toHaveLength(sent);
+    }
+    await vi.waitFor(() => expect(notified).toHaveLastReturnedWith("decoded"));
+    pc.connectionState = "disconnected"; pc.onconnectionstatechange?.();
+    expect(stage()?.step).toBe("decoded");
+
+    const stop = session.unwatch("picture");
+    const stopRequest = socket.sent.at(-1)!;
+    state.subscriptions = [];
+    update();
+    expect(stage()).toBeUndefined();
+    socket.receive({ type: "reply", requestId: stopRequest.requestId, result: { type: "done" } });
+    await stop;
+  } finally { unsubscribe(); session.close(); }
+});
+
 test("selected screen input changes notify only when the media projection changes", async () => {
   const fixture = await screenFixture();
   const { media, state, changed, session } = fixture;
@@ -14134,7 +14221,7 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
     expect(stopped.watchSubscriptions).toEqual([]); expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(stopped.watchActivities[0].viewerSessionIds).toEqual(["other-endpoint"]);
     expect(roomActivityPeople(stopped, "first").find(person => person.id === "self")?.viewing).toBeUndefined();
-    expect(watchAudience(stopped, stopped.watchActivities[0]).map(person => person.userId)).toEqual(["other-viewer"]);
+    expect(watchAudience(stopped, stopped.watchActivities[0]).map(person => [person.userId, person.state])).toEqual([["other-viewer", "joined"], ["self", "notWatching"]]);
     expect(activity.viewerSessionIds).toEqual(["endpoint", "other-endpoint"]);
     let resumed = socket;
     if (recovery === "writer") {

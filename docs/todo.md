@@ -19,6 +19,10 @@ views follow during the feedback period; they do not delay that delivery.
   and early relay preparation on independent networks and during concurrent
   activity demand before changing budgets or deadlines. Identify proxies
   and tunnels in regional reachability measurements.
+  Repeat the same-egress Android run and capture whether peer datagrams
+  arrive after the STUN replies.
+- [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
+  with matching newly built executables and record their outcomes.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Verify the opt-in timing report during a real delayed
@@ -45,8 +49,8 @@ views follow during the feedback period; they do not delay that delivery.
   actual resource owner.
   Agree the next file handoff first; retain request correlation and local playback
   choices at their existing owners.
-- [ ] **Native optional-flow acceptance.** Complete presented playback and
-  physical sound checks alongside the verified capture-enabled encoder worker. Reuse the
+- [ ] **Native optional-flow acceptance.** Record whether the receiver presents
+  playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity);
   keep cross-flow allocation separate from SDK congestion control and frame admission.
 - [ ] **Apple UDP source selection.** Include the merged
@@ -240,6 +244,11 @@ views follow during the feedback period; they do not delay that delivery.
   the merged parser repair in
   [Native dependency provenance](../prototype/channel-native/README.md#rtc-dependency).
   Once a release includes it, verify the consumers and remove the Cargo patch entries.
+- [ ] **Retire the vendored rtc-turn override.** Check an official release against
+  Refresh nonce rotation and Piik relay operation before removing the override.
+- [ ] **Return str0m to a published release.** Verify consent, ICE restart and
+  Native/Browser interoperability against the candidate version using the
+  [Native dependency checks](../prototype/channel-native/README.md#rtc-dependency).
 - [ ] **Return portmapper to an upstream release.** Follow
   [upstream PR #268](https://github.com/n0-computer/net-tools/pull/268), then
   verify an official release containing the repair.
