@@ -66,6 +66,18 @@ Please send the proposed state and lifetime boundary before a class relocation;
 method counts alone do not establish a reduction in coupling. This phase removes
 the separate embed-preparation state without adding another feature coordinator.
 
+The continued ownership review found a concrete projection-input defect: while
+a successor player is opening, projectWatches can hide its peer subscription.
+Comparing the next room snapshot against that filtered view misses removal and
+leaves waitingWatchPages behind. The latest fix uses the existing previous room
+snapshot for those Watch facts; explicit route intent stays local. The regression
+failed before the fix, 756 Session tests passed after it, and the final async
+case checks cleanup after the already-started join receives watch_unavailable.
+The room still decides that join. Preview confirmation/discard errors also now
+always belong to their calling panel, removing their public reportError switch.
+Both TypeScript projects and 20 affected regressions passed the combined delta.
+This change follows the frozen beta.71 source `1b0c2bf9`.
+
 Your embedded-player second Play and source-window hint remain with you.
 The caption contact experiment's small input strip passed touch and pen movement,
 release and adjacent-button checks after adding the required compatibility
