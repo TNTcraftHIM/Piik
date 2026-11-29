@@ -304,6 +304,58 @@ impl Discovery<'_> {
     fn proposal(&self, endpoints: Pair) -> DiscoveryEdge {
         DiscoveryEdge::current(endpoints, self.identity).unwrap()
     }
+    /// Study P3 and P4 only: for the waiting receiver of `direct`, the best
+    /// unconfirmed crossing other than `first` and the direct pair, with the
+    /// confirmed path it would complete. With `behind_full` (P3) only when
+    /// the receiver has a confirmed pair into the frontier's tree prefix
+    /// (each such member is full, or it would not be waiting).
+    #[cfg(feature = "study")]
+    fn second_trial(
+        &self,
+        projection: &RoomProjection,
+        scope: &BTreeSet<Uuid>,
+        direct: Pair,
+        first: &DiscoveryEdge,
+        behind_full: bool,
+    ) -> Option<(DiscoveryEdge, BTreeSet<Pair>)> {
+        let (a, b) = direct;
+        projection
+            .delivery_frontiers
+            .iter()
+            .filter_map(|f| {
+                let target = if f.source == a {
+                    b
+                } else if f.source == b {
+                    a
+                } else {
+                    return None;
+                };
+                let eligible = f.waiting.contains(&target)
+                    && (!behind_full
+                        || f.before
+                            .keys()
+                            .any(|&m| self.confirmed.contains(&pair(m, target))));
+                if !eligible {
+                    return None;
+                }
+                let tail = self.suffix(f, target, scope, projection);
+                self.crossings(f, scope, false)
+                    .filter(|(_, edge, _, to, terminal)| {
+                        edge.endpoints != direct
+                            && edge.endpoints != first.endpoints
+                            && !self.confirmed.contains(&edge.endpoints)
+                            && !self.transports.rejected(edge)
+                            && tail.contains_key(to)
+                            && (!*terminal || *to == target)
+                    })
+                    .min_by_key(|entry| entry.0)
+                    .map(|(rank, edge, prefix, to, _)| {
+                        (rank, edge, path_segments(&prefix, to, &tail))
+                    })
+            })
+            .min_by_key(|entry| entry.0)
+            .map(|(_, edge, path)| (edge, path))
+    }
     fn current(&self, edge: &DiscoveryEdge) -> bool {
         DiscoveryEdge::current(edge.endpoints, self.identity).as_ref() == Some(edge)
     }
@@ -517,6 +569,17 @@ impl Discovery<'_> {
                     (f.source == source && f.waiting.contains(&viewer))
                         || (f.source == viewer && f.waiting.contains(&source))
                 });
+            #[cfg(feature = "study")]
+            let raced = waiting && !self.confirmed.contains(&pair) && self.transports.raced(&direct);
+            #[cfg(feature = "study")]
+            let confirmed_gap = {
+                // P1 keeps the direct request alive while repair tries an alternative.
+                if raced {
+                    plan.completions.push((direct.clone(), BTreeSet::new()));
+                    plan.keep(direct.clone(), Interest::Activity);
+                }
+                confirmed_gap || raced
+            };
             if !self.transports.rejected(&direct) && !confirmed_gap {
                 // Let admission skip a capacity-blocked request when another
                 // waiting delivery in this room can start on different peers.
@@ -574,6 +637,10 @@ impl Discovery<'_> {
                         links,
                         &[pair].into(),
                         |a, b| {
+                            #[cfg(feature = "study")]
+                            if raced && (a, b) == pair {
+                                return false;
+                            }
                             let e = self.proposal((a, b));
                             !links.contains(&(a, b))
                                 && !self.transports.rejected(&e)
@@ -604,6 +671,22 @@ impl Discovery<'_> {
                 }
                 plan.keep(trial.clone(), Interest::Activity);
                 repair.trial = Some(trial);
+            }
+            // Study P3 and P4 only: request a second trial beside the first.
+            #[cfg(feature = "study")]
+            if crate::study::second_trial() || crate::study::second_trial_any() {
+                let behind_full = !crate::study::second_trial_any();
+                if let Some((second, path)) = repair.trial.as_ref().and_then(|first| {
+                    self.second_trial(projection, scope, pair, first, behind_full)
+                }) {
+                    crate::study::SECOND_TRIALS_ASKED
+                        .with(|asked| asked.borrow_mut().insert(second.endpoints));
+                    for &leg in &path {
+                        plan.keep(self.proposal(leg), Interest::Activity);
+                    }
+                    plan.keep(second.clone(), Interest::Activity);
+                    plan.completions.push((second, path));
+                }
             }
             if let Some((trial, prefix)) = suggestion
                 .as_ref()
@@ -673,6 +756,11 @@ impl Discovery<'_> {
 }
 impl Channel {
     pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) {
+        #[cfg(feature = "study")]
+        {
+            self.transports.study_now = now;
+            crate::study::SECOND_TRIALS_ASKED.with(|asked| asked.borrow_mut().clear());
+        }
         let discovery = Discovery {
             identity: &self.identity,
             transports: &self.transports,
