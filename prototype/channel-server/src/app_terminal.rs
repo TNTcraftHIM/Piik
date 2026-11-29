@@ -175,8 +175,7 @@ impl Terminal {
                 serde_json::json!({
                     "version": super::BUILD_VERSION,
                     "revision": super::BUILD_REVISION,
-                    "controlPort": self.port,
-                    "debug": piik_channel_native::diagnostics::enabled()
+                    "controlPort": self.port
                 }),
                 Some(format!("{error:#}")),
             ),
@@ -343,11 +342,9 @@ mod tests {
         );
     }
     #[test]
-    fn the_app_report_is_offered_whether_or_not_history_is_recorded() {
-        for debug in [true, false] {
-            let view = render(&json!({"debug":debug}), None, None, 44);
-            assert!(view.contains("Export App report"));
-            assert!(!view.contains("Enable Debug"));
-        }
+    fn the_app_report_is_offered_with_nothing_switched_on() {
+        let view = render(&json!({}), None, None, 44);
+        assert!(view.contains("Export App report"));
+        assert!(!view.contains("Enable Debug"));
     }
 }

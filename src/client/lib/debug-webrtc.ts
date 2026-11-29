@@ -1,6 +1,6 @@
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
 import type { NatTraversalPath } from "../../shared/nat-candidate";
-import { browserDebugActive, debugError, debugEvent, registerDebugCollector } from "./debug";
+import { debugError, debugEvent, registerDebugCollector } from "./debug";
 import { isPredictedCandidateFoundation } from "../../shared/nat-candidate";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
@@ -31,8 +31,7 @@ const statsTypes = new Set([
 ]);
 
 // Observe existing connection owners and their existing statistics samples.
-// These listeners add no polling or transport actions. Every connection is known here whether or
-// not the page records, so that a report can always say which path each one took.
+// These listeners add no polling or transport actions.
 export function observeDebugConnection(connection: RTCPeerConnection, identity: object): () => void {
   connections.set(connection, identity);
   const live = () => connection.connectionState !== "closed";
@@ -113,7 +112,6 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
 }
 
 export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
-  if (!browserDebugActive()) return;
   const identity = connections.get(connection);
   if (!identity) return;
   const stats: object[] = [];
@@ -145,12 +143,11 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
 }
 
 export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): void {
-  if (browserDebugActive()) debugError("webrtc", "collector-failed", error,
+  debugError("webrtc", "collector-failed", error,
     { ...connections.get(connection), collector: "getStats" });
 }
 
 export function debugTrack(track: MediaStreamTrack, details: object = {}): void {
-  if (!browserDebugActive()) return;
   try {
     const stats = track.kind === "video" ? (track as MediaStreamTrack & {
       stats?: { deliveredFrames: number; discardedFrames: number; totalFrames: number } | null;

@@ -51,7 +51,7 @@ export interface ClientLaunchPresentation {
   explicit?: readonly ("copy" | "theme")[];
 }
 
-export function clientLaunchURL(target: string, presentation: ClientLaunchPresentation, debug?: boolean, controlPort?: number): string {
+export function clientLaunchURL(target: string, presentation: ClientLaunchPresentation, controlPort?: number): string {
   const url = new URL(target);
   const params = new URLSearchParams(url.hash.slice(1));
   if (controlPort !== undefined) url.searchParams.set("piik-client-port", String(controlPort));
@@ -63,7 +63,7 @@ export function clientLaunchURL(target: string, presentation: ClientLaunchPresen
     url.searchParams.set("piik-preferences", presentation.explicit.join(","));
   }
   url.hash = params.toString();
-  return withBrowserDebug(url.toString(), debug);
+  return withBrowserDebug(url.toString());
 }
 
 export function takeClientLaunchBootstrap(): Partial<ClientLaunchPresentation> | null {

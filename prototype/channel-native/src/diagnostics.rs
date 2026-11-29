@@ -1,7 +1,8 @@
-//! App diagnostics, retained only in this process. A report can always be made: it holds what
-//! each pair last said of itself, which is the state of the connections and is kept whether or
-//! not history is recorded. The history of events is recorded only after a person chose it.
-//! Both carry reviewed technical facts, never addresses, input content or SDK dumps.
+//! App diagnostics, retained only in this process and bounded. A report can always be made: it
+//! holds what each pair last said of itself, which is the state of the connections, and the
+//! recent history, which the App records from its start once it calls [`install`]. Both carry
+//! reviewed technical facts, never addresses, input content or SDK dumps. Active probes that cost
+//! work of their own run only when a developer asks for them ([`probes`]).
 use anyhow::{anyhow, Result};
 use log::{LevelFilter, Log, Metadata, Record};
 use serde::Serialize;
@@ -29,8 +30,12 @@ const MAX_PAIRS: usize = 256;
 static RECORDER: Recorder = Recorder::new();
 static INSTALLED: OnceLock<std::result::Result<(), log::SetLoggerError>> = OnceLock::new();
 
-pub fn enabled() -> bool {
-    RECORDER.0.lock().unwrap().buffer.is_some()
+/// Whether a developer asked for the active probes, by setting `PIIK_DIAGNOSTIC_PROBES=1`.
+pub fn probes() -> bool {
+    static PROBES: OnceLock<bool> = OnceLock::new();
+    *PROBES.get_or_init(|| {
+        std::env::var_os("PIIK_DIAGNOSTIC_PROBES").is_some_and(|value| value == "1")
+    })
 }
 
 // Canonical UUID text permits offline correlation with Browser pairId; the
@@ -215,8 +220,9 @@ pub(crate) fn system_audio_source(process: Option<(u32, bool)>) {
     RECORDER.system_audio_source(process);
 }
 
-/// Logger installation and opt-in survive Android runtime restarts in one PID.
-pub fn enable() -> Result<()> {
+/// Starts this process's history and installs its logger. The App calls it before anything can
+/// log; a later call changes nothing, so it survives Android runtime restarts in one PID.
+pub fn install() -> Result<()> {
     INSTALLED
         .get_or_init(|| {
             log::set_logger(&RECORDER)?;
@@ -227,22 +233,17 @@ pub fn enable() -> Result<()> {
         .map_err(|error| anyhow!("App diagnostics could not start: {error}"))?;
     let mut state = RECORDER.0.lock().unwrap();
     state.buffer.get_or_insert_with(Buffer::new);
-    #[cfg(all(feature = "capture", windows))]
-    capture_frames::ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 
-/// A report of this process as it stands. It needs nothing switched on beforehand: the pairs'
-/// state is always there, and the history is there when a person chose to record it.
+/// A report of this process as it stands: the pairs' state and the history recorded since
+/// [`install`].
 pub fn snapshot() -> Snapshot {
     let state = RECORDER.0.lock().unwrap();
     let buffer = state.buffer.as_ref();
     Snapshot {
         #[cfg(all(feature = "capture", windows))]
-        capture_sources: buffer
-            .map(|buffer| state.captures.samples(buffer.started))
-            .unwrap_or_default(),
-        recording: buffer.is_some(),
+        capture_sources: state.captures.samples(),
         started_at_ms: buffer.map(|buffer| buffer.started_at_ms),
         evicted: buffer.map_or(0, |buffer| buffer.evicted),
         truncated: buffer.map_or(0, |buffer| buffer.truncated),
@@ -502,7 +503,6 @@ fn technical_text(text: &str) -> String {
 pub struct Snapshot {
     #[cfg(all(feature = "capture", windows))]
     capture_sources: Vec<capture_frames::Sample>,
-    recording: bool,
     started_at_ms: Option<u64>,
     evicted: u64,
     truncated: u64,
@@ -527,7 +527,7 @@ impl Snapshot {
             &serde_json::json!({
                 "version":version,"revision":revision,"packageTarget":package_target,
                 "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
-                "recording":self.recording,"pairs":self.pairs.len(),
+                "probes":probes(),"pairs":self.pairs.len(),
                 "startedAtMs":self.started_at_ms,"exportedAtMs":now_ms(),
                 "maxRecords":MAX_RECORDS,"maxBytes":MAX_BYTES,"maxRecordBytes":MAX_RECORD_BYTES,
                 "retainedRecords":self.events.len(),"retainedBytes":self.retained_bytes,
@@ -540,7 +540,7 @@ impl Snapshot {
             serde_json::to_writer(&mut zip, &self.capture_sources)?;
         }
         // The state of the connections: for each pair, by the alias both sides' reports share,
-        // the last fact of each stage. Present whether or not history was recorded.
+        // the last fact of each stage.
         zip.start_file("connections.json", options)?;
         serde_json::to_writer(
             &mut zip,
@@ -614,8 +614,8 @@ mod tests {
     #[test]
     fn a_report_holds_the_pairs_state_with_nothing_switched_on() {
         let pair = Uuid::new_v4();
-        // No call to enable() here: another test in this process may have made that choice, and
-        // the state must be in the report either way.
+        // No call to install() here: another test in this process may have made it, and the
+        // state must be in the report either way.
         rtc_pair(
             pair,
             RtcPairEvent::Mappings {
@@ -631,7 +631,8 @@ mod tests {
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let metadata: serde_json::Value =
             serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
-        assert!(metadata["recording"].is_boolean());
+        assert!(metadata["probes"].is_boolean());
+        assert!(metadata.get("recording").is_none());
         assert!(metadata["pairs"].as_u64().unwrap() >= 1);
         let connections: serde_json::Value =
             serde_json::from_reader(archive.by_name("connections.json").unwrap()).unwrap();
@@ -702,15 +703,12 @@ mod tests {
         let source = CaptureFrames::start().unwrap();
         source.callback();
         source.received();
-        // Counting starts with the person's choice to record; a report before it has no history.
-        assert!(!snapshot().recording);
-        assert!(snapshot().capture_sources.is_empty());
-        enable().unwrap();
-        source.callback();
+        // Counting needs nothing switched on.
+        assert_eq!(snapshot().capture_sources[0].wgc_callbacks, 1);
+        install().unwrap();
         source.published();
         source.callback();
         source.cadence_skipped();
-        source.received();
         source.received();
         let second_source = CaptureFrames::start().unwrap();
         second_source.callback();
@@ -724,7 +722,8 @@ mod tests {
         assert_eq!(active[1].wgc_callbacks, 1);
         assert_eq!(active[1].encoded_aus_read_all_outputs, 0);
         assert_ne!(active[0].source, active[1].source);
-        enable().unwrap();
+        // A second installation changes nothing.
+        install().unwrap();
         assert_eq!(snapshot().capture_sources[0].raw_published, 1);
 
         drop(source);
@@ -743,13 +742,11 @@ mod tests {
     }
 
     #[test]
-    fn pair_stages_export_only_after_opt_in_without_conflating_preparation_and_ice() {
+    fn pair_stages_export_without_conflating_preparation_and_ice() {
         let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         let first = Uuid::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
         let second = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
-        recorder.rtc_pair(first, RtcPairEvent::TransportConnected);
-        assert!(recorder.0.lock().unwrap().buffer.is_none());
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         recorder.rtc_pair(
             first,
             RtcPairEvent::Mappings {
@@ -807,7 +804,6 @@ mod tests {
         let snapshot = Snapshot {
             #[cfg(all(feature = "capture", windows))]
             capture_sources: Vec::new(),
-            recording: true,
             pairs: Vec::new(),
             started_at_ms: Some(buffer.started_at_ms),
             evicted: buffer.evicted,
@@ -887,10 +883,8 @@ mod tests {
     }
 
     #[test]
-    fn audio_scope_is_opt_in_and_distinguishes_process_exclusion() {
+    fn audio_scope_distinguishes_process_exclusion() {
         let recorder = Recorder::new();
-        recorder.system_audio_source(Some((42, false)));
-        assert!(recorder.0.lock().unwrap().buffer.is_none());
         recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         recorder.system_audio_source(None);
         recorder.system_audio_source(Some((41, true)));
@@ -914,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn opt_in_bounds_targets_and_export() {
+    fn history_bounds_targets_and_export() {
         let recorder = Recorder::new();
         let emit = |target: &str, args: fmt::Arguments<'_>| {
             recorder.log(
@@ -925,9 +919,6 @@ mod tests {
                     .build(),
             );
         };
-        emit("piik.capture", format_args!("off"));
-        emit("piik.rtc", format_args!("off transport"));
-        assert!(recorder.0.lock().unwrap().buffer.is_none());
         recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         emit("piik.capture.extra", format_args!("not an accepted target"));
         emit("str0m", format_args!("SDK body"));
@@ -972,7 +963,6 @@ mod tests {
         let snapshot = Snapshot {
             #[cfg(all(feature = "capture", windows))]
             capture_sources: Vec::new(),
-            recording: true,
             pairs: Vec::new(),
             started_at_ms: Some(buffer.started_at_ms),
             evicted: buffer.evicted,

@@ -13,34 +13,16 @@ interface BrowserDebugEvent {
 }
 
 /**
- * Whether the page records what happens, for a later report. Recording is the person's choice:
- * `?debug=1` makes it at load and the shared diagnostic control makes it while the page runs.
- * A report needs no recording: it always holds the state at the moment it is made.
+ * The developer's flag, `?debug=1` at load. The page always records what happens into a bounded
+ * history for a later report; this flag only adds the active probes that cost work of their own:
+ * the per-frame gap loop and the console echo of every event.
  */
-export let browserDebugEnabled = typeof window !== "undefined" &&
+export const browserDebugProbes = typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("debug") === "1";
-const recordingListeners = new Set<() => void>();
-let releaseRecording: (() => void) | undefined;
 
-/** Starts or stops recording while the page runs. Nothing reloads and what was recorded stays. */
-export function setBrowserDebugRecording(recording: boolean): void {
-  if (recording === browserDebugEnabled) return;
-  browserDebugEnabled = recording;
-  if (recording) releaseRecording = installRecording();
-  else { releaseRecording?.(); releaseRecording = undefined; }
-  for (const listener of recordingListeners) listener();
-}
-export function subscribeBrowserDebug(listener: () => void): () => void {
-  recordingListeners.add(listener);
-  return () => { recordingListeners.delete(listener); };
-}
-export const browserDebugRecording = (): boolean => browserDebugEnabled;
-/** Recording, or a report being made: the two times an observation has somewhere to go. */
-export const browserDebugActive = (): boolean => browserDebugEnabled || collecting !== null;
-
-// Keep the explicit opt-in through App launch and room entry without carrying
+// Keep the developer's flag through App launch and room entry without carrying
 // any other source-page parameters or credentials into the destination.
-export function withBrowserDebug(target: string, enabled = browserDebugEnabled): string {
+export function withBrowserDebug(target: string, enabled = browserDebugProbes): string {
   if (!enabled) return target;
   const url = new URL(target, window.location.href);
   url.searchParams.set("debug", "1");
@@ -132,7 +114,7 @@ function errorDetails(error: unknown, depth = 0): object {
 }
 
 export function debugEvent(scope: string, event: string, details: DebugDetails = {}): void {
-  if (!browserDebugActive() || !/^[a-z][a-z-]{0,47}$/.test(scope) || !/^[a-z][a-z-]{0,47}$/.test(event)) return;
+  if (!/^[a-z][a-z-]{0,47}$/.test(scope) || !/^[a-z][a-z-]{0,47}$/.test(event)) return;
   try {
     const safe = sanitize(details);
     const record: BrowserDebugEvent = {
@@ -141,7 +123,6 @@ export function debugEvent(scope: string, event: string, details: DebugDetails =
       ...(safe.truncated ? { truncated: true } : {}),
     };
     collecting?.push(record);
-    if (!browserDebugEnabled) return;
     const bytes = new TextEncoder().encode(JSON.stringify(record)).byteLength;
     events.push({ record, bytes });
     retainedBytes += bytes;
@@ -150,17 +131,16 @@ export function debugEvent(scope: string, event: string, details: DebugDetails =
       retainedBytes -= events.shift()!.bytes;
       evictedEvents++;
     }
-    console.info("[piik]", record);
+    if (browserDebugProbes) console.info("[piik]", record);
   } catch { /* Diagnostics must not interrupt the operation being observed. */ }
 }
 
 export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): void {
-  if (browserDebugActive()) debugEvent(scope, event, { ...details, error: errorDetails(error) });
+  debugEvent(scope, event, { ...details, error: errorDetails(error) });
 }
 
 export function debugOperation(scope: string, event: string, details: DebugDetails = {}):
   (outcome: string, result?: DebugDetails, error?: unknown) => void {
-  if (!browserDebugEnabled) return () => undefined;
   const operationId = sequence + 1;
   const began = performance.now();
   debugEvent(scope, `${event}-started`, { ...details, operationId });
@@ -177,8 +157,7 @@ function snapshot(): BrowserDebugEvent[] {
 
 const exportCollectors = new Set<{ name: string; collect: () => void | Promise<void> }>();
 
-// Live resource owners supply a current snapshot only when a report is requested. They are
-// registered whether or not the page records, so that a report can always say how things stand.
+// Live resource owners supply a current snapshot only when a report is requested.
 export function registerDebugCollector(name: string, collect: () => void | Promise<void>): () => void {
   const entry = { name, collect };
   exportCollectors.add(entry);
@@ -243,8 +222,8 @@ async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
       firstAt: history[0]?.at ?? null, lastAt: history.at(-1)?.at ?? null },
     partial: evictedEvents > 0 || truncatedEvents > 0 || collectorErrors.length > 0,
     collectorErrors: sanitize(collectorErrors).value,
-    // What the live owners said of themselves while this report was made. It needs no recording.
-    recording: browserDebugEnabled,
+    probes: browserDebugProbes,
+    // What the live owners said of themselves while this report was made.
     state: structuredClone(state),
     events: history,
   }, null, 2);
@@ -296,18 +275,16 @@ function observeFrameGaps(): () => void {
   };
 }
 
-/** A report can be asked for from the page's start; recording begins here only if it was chosen at load. */
+/**
+ * Starts the page's passive recording, and the active probes only under the developer's flag.
+ * The returned function stops both.
+ */
 export function installBrowserDebug(): () => void {
   window.__PIIK_DEBUG__ = {
     events: snapshot,
     clear: () => { evictedEvents += events.length; events.length = 0; retainedBytes = 0; },
     export: exportBrowserDebug,
   };
-  if (browserDebugEnabled) releaseRecording = installRecording();
-  return () => { releaseRecording?.(); releaseRecording = undefined; };
-}
-
-function installRecording(): () => void {
   const reportError = (event: ErrorEvent) => debugError("window", "error", event.error ?? event.message);
   const reportRejection = (event: PromiseRejectionEvent) => debugError("window", "unhandled-rejection", event.reason);
   window.addEventListener("error", reportError);
@@ -316,7 +293,7 @@ function installRecording(): () => void {
   const observer = hasLongFrames ? new PerformanceObserver(list => recordLongFrames(list.getEntries())) : undefined;
   observer?.observe({ type: "long-animation-frame" });
   const unregister = observer && registerDebugCollector("long-animation-frame", () => recordLongFrames(observer.takeRecords()));
-  const releaseFrameGaps = typeof window.requestAnimationFrame === "function" ? observeFrameGaps() : undefined;
+  const releaseFrameGaps = browserDebugProbes && typeof window.requestAnimationFrame === "function" ? observeFrameGaps() : undefined;
   debugEvent("app", "loaded", { longAnimationFrames: hasLongFrames, animationFrameGaps: !!releaseFrameGaps });
   return () => {
     observer?.disconnect();

@@ -1,6 +1,6 @@
 // App header: brand mark, LED connection state, language selection and theme.
 import { useId, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import { browserDebugRecording, debugError, downloadBrowserDebug, setBrowserDebugRecording, subscribeBrowserDebug, withBrowserDebug } from "../../lib/debug";
+import { debugError, downloadBrowserDebug, withBrowserDebug } from "../../lib/debug";
 import { BrandMark } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
@@ -47,17 +47,14 @@ export function LedStrip({
 }
 
 /**
- * The shared diagnostic control. A report of the present state can be downloaded at any moment and
- * needs nothing switched on beforehand. Recording what happens next is the person's choice; it
- * starts and stops at once and the page does not reload.
+ * The shared diagnostic control: it downloads a report of the present state and the recent history,
+ * which the page always keeps. Nothing needs switching on beforehand.
  */
 export function BrowserDiagnosticsButton({ quiet, size }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> = {}) {
   const { t } = useCopy();
-  const recording = useSyncExternalStore(subscribeBrowserDebug, browserDebugRecording, () => false);
   const [debugExport, setDebugExport] = useState<"idle" | "busy" | "failed">("idle");
   const exportTitle = debugExport === "failed" ? "debug.exportFailed" : "debug.exportHint";
-  const recordTitle = recording ? "debug.recordingHint" : "debug.startHint";
-  return <>
+  return (
     <Tooltip kind={debugExport === "failed" ? "debug-export-failed" : "hint-debug-export"}
       tone={debugExport === "failed" ? "bad" : debugExport === "busy" ? "busy" : "off"}
       motion={debugExport === "failed" ? "still" : debugExport === "busy" ? "progress" : "demo"}
@@ -72,11 +69,7 @@ export function BrowserDiagnosticsButton({ quiet, size }: Pick<ComponentProps<ty
           });
         }} />
     </Tooltip>
-    <Tooltip kind="debug-start" tone="off" motion="demo" text={t(recordTitle)} place="below" align="end">
-      <Btn size={size} quiet={quiet} tone={recording ? "on" : undefined} pressed={recording} title={recordTitle}
-        icon="cpu" cap="debug.start" onClick={() => setBrowserDebugRecording(!recording)} />
-    </Tooltip>
-  </>;
+  );
 }
 
 const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";

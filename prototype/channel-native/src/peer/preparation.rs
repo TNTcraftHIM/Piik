@@ -877,7 +877,7 @@ mod tests {
             return Ok(());
         }
 
-        crate::diagnostics::enable()?;
+        crate::diagnostics::install()?;
         let pair = Uuid::new_v4();
         let ip = Ipv4Addr::LOCALHOST;
         let socket = UdpSocket::bind((ip, 0)).await?;

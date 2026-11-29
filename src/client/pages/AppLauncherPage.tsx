@@ -49,7 +49,6 @@ const launcherStateSchema = z.object({
   siteAddress: z.string().url(),
   windowNavigation: z.boolean().default(false),
   websitePermissionReset: z.boolean().default(false),
-  debug: z.boolean().optional(),
   lan: z.object({
     addresses: z.array(z.object({ address: z.string(), name: z.string() })),
     selected: z.string(),
@@ -67,7 +66,7 @@ export function AppLauncherPage() {
   const [mode, setMode] = useState<AppMode>("link");
   const [serverState, setServerState] = useState<z.infer<typeof launcherStateSchema>>();
   const { sites = [], startupSite = "", ownedSites = [], localSite, target, localCertificate,
-    controlPort, windowNavigation = false, debug: appDebug } = serverState ?? {};
+    controlPort, windowNavigation = false } = serverState ?? {};
   const startupMode = serverState?.startupMode === "external" ? "link" : serverState?.startupMode || undefined;
   const published = serverState?.publication;
   const [openOnApproval, setOpenOnApproval] = useState(false);
@@ -153,7 +152,7 @@ export function AppLauncherPage() {
         if (!openOwned && state.startupSite && !state.startupMode) enterOnReady = false;
         if (enterOnReady && (state.target || state.detail)) {
           enterOnReady = false;
-          if (state.target) void enterOwnedSite(state.windowNavigation, { debug: state.debug === true, controlPort: state.controlPort });
+          if (state.target) void enterOwnedSite(state.windowNavigation, state.controlPort);
         }
         if (state.starting) timer = setTimeout(() => void readState(), 750);
       })
@@ -188,21 +187,6 @@ export function AppLauncherPage() {
     return () => { pendingStateChanges.current--; };
   }
 
-  async function enableDebug(): Promise<void> {
-    if (debugBusy) return;
-    const finish = beginStateChange();
-    setDebugBusy(true);
-    setDebugError(false);
-    try {
-      const response = await fetch("/api/client-launcher/debug", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-      });
-      if (!response.ok) throw new Error();
-      setServerState(previous => previous && { ...previous, debug: true });
-    } catch { setDebugError(true); }
-    finally { finish(); setDebugBusy(false); }
-  }
-
   async function exportDebug(): Promise<void> {
     if (debugBusy) return;
     setDebugBusy(true);
@@ -217,7 +201,7 @@ export function AppLauncherPage() {
     finally { setDebugBusy(false); }
   }
 
-  function launchURL(target: string, settings = { debug: appDebug === true, controlPort }): string {
+  function launchURL(target: string, port = controlPort): string {
     const theme = currentThemePreference();
     const presentation: ClientLaunchPresentation = {
       lang, theme,
@@ -226,17 +210,17 @@ export function AppLauncherPage() {
         ...(theme !== null ? ["theme" as const] : []),
       ],
     };
-    return clientLaunchURL(target, presentation, settings.debug, settings.controlPort);
+    return clientLaunchURL(target, presentation, port);
   }
 
-  async function enterOwnedSite(integrated: boolean, settings = { debug: appDebug === true, controlPort }): Promise<void> {
+  async function enterOwnedSite(integrated: boolean, port = controlPort): Promise<void> {
     try {
       const response = await fetch("/api/client-launcher/owner-entry", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
       });
       if (!response.ok) throw new Error("site_unavailable");
       const { target } = launcherResultSchema.parse(await response.json());
-      const url = launchURL(target, settings);
+      const url = launchURL(target, port);
       if (integrated) await openLauncherSite(url);
       else window.location.replace(url);
     } catch { setError({ kind: "launch" }); setLaunching(false); }
@@ -388,15 +372,11 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" diagnosticControl={appDebug === undefined ? null : <>
+      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" diagnosticControl={serverState === undefined ? null :
         <Btn icon="arrowDown" size="compact" quiet title="client.launch.debugExportHint" cap="client.launch.debugExport"
-          hint="hint-debug-export" busy={debugBusy} disabled={debugBusy} onClick={() => void exportDebug()} />
-        <Btn icon="cpu" size="compact" quiet title={appDebug ? "client.launch.debugRecording" : "client.launch.debugHint"} cap="debug.start"
-          pressed={appDebug} tone={appDebug ? "on" : undefined} hint="debug-start"
-          disabled={appDebug || debugBusy || loading || error?.kind === "load"} onClick={() => void enableDebug()} />
-      </>} />}
+          hint="hint-debug-export" busy={debugBusy} disabled={debugBusy} onClick={() => void exportDebug()} />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
-        {debugError && <Pill icon="alert" tone="bad" comic="warning" alert label={t(appDebug ? "client.launch.debugExportFailed" : "client.launch.debugFailed")} />}
+        {debugError && <Pill icon="alert" tone="bad" comic="warning" alert label={t("client.launch.debugExportFailed")} />}
         {loading ? (
           <LoadingStatus label={starting ? "client.launch.starting" : "common.loading"} waitingCaption={starting} />
         ) : error?.kind === "load" ? (

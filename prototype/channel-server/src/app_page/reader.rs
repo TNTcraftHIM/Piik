@@ -24,7 +24,7 @@ fn request_failure(error: reqwest::Error) -> anyhow::Error {
     } else {
         "watch_media_unavailable"
     };
-    // The opt-in App recorder receives derived transport facts, never the source URL or text.
+    // The App recorder receives derived transport facts, never the source URL or text.
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
     let mut io_kind = None;
     for _ in 0..8 {

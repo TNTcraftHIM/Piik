@@ -380,7 +380,8 @@ impl App {
             }
             std::mem::take(&mut registry.hosts).into_values().collect()
         };
-        let report_shutdown = piik_channel_native::diagnostics::enabled();
+        // Shutdown progress on stderr is a developer's probe.
+        let report_shutdown = piik_channel_native::diagnostics::probes();
         if report_shutdown {
             eprintln!("App shutdown: waiting for host tasks");
         }
@@ -537,7 +538,6 @@ pub async fn serve(
             "/api/client-launcher/update",
             get(update_state).post(update_request),
         )
-        .route("/api/client-launcher/debug", post(diagnostics::enable))
         .route(
             "/api/client-launcher/debug/export",
             post(diagnostics::export),
@@ -872,7 +872,7 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
         "ownedSites":registry.local.as_ref().map(|local| vec![&local.origin,&local.invitation]).unwrap_or_default(),
         "version":BUILD_VERSION,"revision":BUILD_REVISION,
-        "packageTarget":PACKAGE_TARGET,"controlPort":port,"debug":piik_channel_native::diagnostics::enabled()});
+        "packageTarget":PACKAGE_TARGET,"controlPort":port});
     if let Some(origin) = public_origin {
         state["publicOrigin"] = json!(origin);
     }

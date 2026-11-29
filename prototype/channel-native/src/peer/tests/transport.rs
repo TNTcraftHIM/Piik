@@ -421,7 +421,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
     use crate::peer::tests::driver;
     use std::future::Future;
 
-    crate::diagnostics::enable()?;
+    crate::diagnostics::install()?;
     let (mut driver, _events, _commands, _stop) = driver();
     let (id, instance, mut requests, observer, dropped) =
         install_retirement_pair(&mut driver).await;

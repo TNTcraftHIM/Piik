@@ -1,21 +1,14 @@
 //! Process diagnostics belong to the local launcher, not approved remote sites.
-use super::{operation_failure, ApiResult, BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
+use super::{BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
 use axum::Json;
 use piik_channel_native::diagnostics;
 use serde::Deserialize;
-use serde_json::json;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Empty {}
 
-pub(super) async fn enable(Json(_): Json<Empty>) -> ApiResult {
-    diagnostics::enable().map_err(operation_failure)?;
-    Ok(Json(json!({"debug":true})))
-}
-
-/// A report can always be made. It holds the connections as they stand, and the recorded history
-/// when a person chose to record.
+/// A report can always be made. It holds the connections as they stand and the recent history.
 pub(super) async fn export(Json(_): Json<Empty>) -> crate::backup::ApiResult {
     let snapshot = diagnostics::snapshot();
     // The snapshot releases the recorder lock before ZIP serialization begins.
@@ -48,7 +41,7 @@ mod terminal_tests {
     use super::*;
     #[tokio::test]
     async fn terminal_export_uses_the_native_snapshot_zip_and_new_destination() -> anyhow::Result<()> {
-        diagnostics::enable()?;
+        diagnostics::install()?;
         let directory = tempfile::tempdir()?;
         let destination = directory.path().join("diagnostics");
         let first = export_to_directory(destination.clone()).await?;
@@ -60,19 +53,18 @@ mod terminal_tests {
         assert_eq!(metadata["version"], BUILD_VERSION);
         assert_eq!(metadata["revision"], BUILD_REVISION);
         assert!(archive.by_name("events.ndjson").is_ok());
-        assert!(diagnostics::enabled());
         Ok(())
     }
 
     #[tokio::test]
     async fn a_report_is_made_with_nothing_switched_on_beforehand() -> anyhow::Result<()> {
-        // No call to enable(): whether another test in this process recorded or not, the export
+        // No call to install(): whether another test in this process made it or not, the export
         // answers, and it holds the connections' state.
         let directory = tempfile::tempdir()?;
         let report = export_to_directory(directory.path().join("diagnostics")).await?;
         let mut archive = zip::ZipArchive::new(std::fs::File::open(report)?)?;
         let metadata: serde_json::Value = serde_json::from_reader(archive.by_name("metadata.json")?)?;
-        assert!(metadata["recording"].is_boolean());
+        assert!(metadata["probes"].is_boolean());
         let connections: serde_json::Value = serde_json::from_reader(archive.by_name("connections.json")?)?;
         assert!(connections.is_array());
         assert!(archive.by_name("events.ndjson").is_ok());

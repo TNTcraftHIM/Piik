@@ -35,7 +35,6 @@ const STATES: Record<ComicKind, ComicPresentation> = {
   "source-starting": CONNECTING,
   "preview-paused": LIMITED,
   "update-available": { tone: "off", motion: "still" },
-  "debug-start": NEUTRAL,
   "debug-export-failed": FAILED,
   "copy-failed": FAILED,
   "source-failed": FAILED,

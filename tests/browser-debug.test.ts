@@ -19,9 +19,9 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe("opt-in Browser diagnostics", () => {
-  it.each([false, true])("exports paired watch lengths only when diagnostics are enabled (%s)", async enabled => {
-    browser(enabled ? "?debug=1" : "");
+describe("Browser diagnostics", () => {
+  it("records paired watch lengths with nothing switched on", async () => {
+    browser("");
     const { exportBrowserDebug } = await import("../src/client/lib/debug");
     const { AppPage } = await import("../src/client/channel/app-link");
     const { preparePortableWatchMedia, preparePageSuppliedWatchMedia } = await import("../src/client/channel/watch-page-media");
@@ -66,10 +66,10 @@ describe("opt-in Browser diagnostics", () => {
         expect(releaseResource).not.toHaveBeenCalled();
         const report = JSON.parse(await exportBrowserDebug());
         const entries = report.events.filter((entry: { event: string }) => entry.event === "watch-offer-lengths");
-        expect(entries.map((entry: { scope: string; details: object }) => [entry.scope, entry.details])).toEqual(enabled ? [
+        expect(entries.map((entry: { scope: string; details: object }) => [entry.scope, entry.details])).toEqual([
           ["channel", { player: 31, prepared: 29, format: null, forwarded: false }],
           ["channel", { player: 32, prepared: 28, format: "file", forwarded: true }],
-        ] : []);
+        ]);
       } finally {
         forwarded.close();
       }
@@ -100,6 +100,8 @@ describe("opt-in Browser diagnostics", () => {
     });
     const debug = await import("../src/client/lib/debug");
     const release = debug.installBrowserDebug();
+    // The developer's flag adds the frame-gap loop and the console echo.
+    expect(console.info).toHaveBeenCalled();
     const tick = (time: number) => request.mock.calls.at(-1)![0](time);
     tick(20);
     tick(90);
@@ -151,11 +153,11 @@ describe("opt-in Browser diagnostics", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  describe.each([false, true])("composited frame diagnostics (opt-in %s)", enabled => {
+  describe("composited frame diagnostics", () => {
     let media: typeof import("../src/client/channel/components/ChannelMedia");
     let debug: typeof import("../src/client/lib/debug");
     beforeEach(async () => {
-      browser(enabled ? "?debug=1" : "");
+      browser("");
       vi.stubGlobal("document", { documentElement: {}, visibilityState: "visible" });
       [media, debug] = await Promise.all([
         import("../src/client/channel/components/ChannelMedia"),
@@ -179,12 +181,12 @@ describe("opt-in Browser diagnostics", () => {
       const report = await debug.exportBrowserDebug();
       expect(report).not.toContain(stream.id);
       const events = JSON.parse(report).events.filter((event: { event: string }) => event.event === "first-composited-frame");
-      expect(events.map((event: { details: unknown }) => event.details)).toEqual(enabled ? [{ flowId: "flow-0" }] : []);
+      expect(events.map((event: { details: unknown }) => event.details)).toEqual([{ flowId: "flow-0" }]);
     });
   });
-  it.each([false, true])("3.0 transport uses the shared opt-in collector and retires it with its peer (%s)", async enabled => {
+  it("3.0 transport uses the shared collector and retires it with its peer", async () => {
     vi.useFakeTimers();
-    const page = browser(enabled ? "?debug=1" : "");
+    const page = browser("");
     class Connection extends EventTarget {
       connectionState = "new";
       signalingState = "stable";
@@ -204,10 +206,10 @@ describe("opt-in Browser diagnostics", () => {
     page.dispatchEvent(error);
     const report = JSON.parse(await debug.exportBrowserDebug());
     const peerStats = (record: { event: string; details: { role?: string } }) => record.event === "stats" && record.details.role === "channel-peer";
-    expect(report.recording).toBe(enabled);
-    expect(report.events.some((record: { scope: string }) => record.scope === "window")).toBe(enabled);
-    expect(report.events.some(peerStats)).toBe(enabled);
-    // Recording or not, the report says how the live connection stands at the moment it is made.
+    expect(report.probes).toBe(false);
+    expect(report.events.some((record: { scope: string }) => record.scope === "window")).toBe(true);
+    expect(report.events.some(peerStats)).toBe(true);
+    // The report also says how the live connection stands at the moment it is made.
     expect(report.state.some(peerStats)).toBe(true);
     const connection = transport.pc as unknown as Connection;
     expect(connection.getStats).toHaveBeenCalledTimes(1);
@@ -354,37 +356,35 @@ describe("opt-in Browser diagnostics", () => {
     expect(launched.search).toBe("?existing=1&debug=1");
     expect(new URLSearchParams(launched.hash.slice(1)).get("owner")).toBe("target-owner");
     expect(launched.href).not.toContain("source-secret");
-    expect(new URL(clientLaunchURL("https://site.example/",
-      { lang: "en", theme: "light" }, false)).search).toBe("");
-    expect(new URL(clientLaunchURL("https://site.example/",
-      { lang: "en", theme: "light" }, true)).search).toBe("?debug=1");
     expect(withBrowserDebug("/join")).toBe("https://private.example/join?debug=1");
   });
 
-  it("records nothing without the person's choice, starts and stops with no reload, and can always make a report", async () => {
+  it("records with nothing switched on and starts no probe without the developer's flag", async () => {
     const page = browser("");
+    const request = vi.fn(() => 1);
+    Object.assign(page, { requestAnimationFrame: request, cancelAnimationFrame: vi.fn() });
+    const observe = vi.fn();
+    vi.stubGlobal("PerformanceObserver", class {
+      static supportedEntryTypes = ["long-animation-frame"];
+      observe = observe;
+      disconnect = vi.fn();
+      takeRecords = () => [];
+    });
     const debug = await import("../src/client/lib/debug");
     expect(debug.withBrowserDebug("/join")).toBe("/join");
     const release = debug.installBrowserDebug();
     debug.debugEvent("capture", "requested", { resolution: "1080p" });
     debug.debugError("capture", "failed", new Error("private detail"));
     expect(console.info).not.toHaveBeenCalled();
-    const first = JSON.parse(await page.__PIIK_DEBUG__!.export());
-    expect(first).toMatchObject({ recording: false, events: [] });
-    // The shared control starts recording while the page runs.
-    const changed = vi.fn();
-    const unsubscribe = debug.subscribeBrowserDebug(changed);
-    debug.setBrowserDebugRecording(true);
-    expect(changed).toHaveBeenCalledOnce();
-    expect(debug.withBrowserDebug("/join")).toBe("https://private.example/join?debug=1");
-    debug.debugEvent("capture", "requested", { resolution: "1080p" });
-    debug.setBrowserDebugRecording(false);
-    debug.debugEvent("capture", "requested", { resolution: "720p" });
-    const second = JSON.parse(await page.__PIIK_DEBUG__!.export());
-    // What was recorded stays after recording stops, and nothing is added to it.
-    expect(second.recording).toBe(false);
-    expect(second.events.filter((record: { event: string }) => record.event === "requested")).toHaveLength(1);
-    unsubscribe(); release();
+    expect(request).not.toHaveBeenCalled();
+    expect(observe).toHaveBeenCalledWith({ type: "long-animation-frame" });
+    const report = JSON.parse(await page.__PIIK_DEBUG__!.export());
+    expect(report.probes).toBe(false);
+    expect(report.events.map((record: { scope: string; event: string }) => [record.scope, record.event])).toEqual([
+      ["app", "loaded"], ["capture", "requested"], ["capture", "failed"],
+    ]);
+    expect(report.events[0].details).toEqual({ longAnimationFrames: true, animationFrameGaps: false });
+    release();
   });
 
   it("retains error causes, stacks and technical context while removing credentials and media", async () => {
@@ -527,8 +527,8 @@ type AudioDiagnosticEvent = { event: string; details: {
   settings?: { channelCount?: number }; route?: string;
 } };
 
-it.each([false, true])("microphone diagnostics distinguish raw input from the output graph and follow replacement (%s)", async enabled => {
-  browser(enabled ? "?debug=1" : "");
+it("microphone diagnostics distinguish raw input from the output graph and follow replacement", async () => {
+  browser("");
   const debug = await import("../src/client/lib/debug");
   const { MicrophoneInput } = await import("../src/client/media/microphone-input");
   const track = (id: string, channelCount: number) => ({ id, kind: "audio", readyState: "live", enabled: true,
@@ -546,18 +546,16 @@ it.each([false, true])("microphone diagnostics distinguish raw input from the ou
   const microphone = new MicrophoneInput(stream(input) as unknown as MediaStream, context as unknown as AudioContext, .5, vi.fn());
   const first = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
   const raw = first.events.find(event => event.details.role === "microphone-input");
-  expect(raw?.details.settings?.channelCount).toBe(enabled ? 1 : undefined);
-  // The state of the report holds the live input whether or not the page records.
+  expect(raw?.details.settings?.channelCount).toBe(1);
+  // The state of the report holds the live input as well.
   expect(first.state.find(event => event.details.role === "microphone-input")?.details.settings?.channelCount).toBe(1);
-  if (enabled) {
-    expect(raw?.details.outputTrackId).toBe("graph-output");
-    expect(first.events.find(event => event.event === "microphone-graph")?.details.gain).toBe(.5);
-  }
+  expect(raw?.details.outputTrackId).toBe("graph-output");
+  expect(first.events.find(event => event.event === "microphone-graph")?.details.gain).toBe(.5);
   await microphone.configure(stream(next) as unknown as MediaStream, false);
   const second = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[] };
   const latest = second.events.filter(event => event.details.role === "microphone-input").at(-1);
-  expect(latest?.details.trackId).toBe(enabled ? "raw-stereo" : undefined);
-  expect(latest?.details.settings?.channelCount).toBe(enabled ? 2 : undefined);
+  expect(latest?.details.trackId).toBe("raw-stereo");
+  expect(latest?.details.settings?.channelCount).toBe(2);
   microphone.close();
   expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(second.events.length);
   expect(input.getSettings).toHaveBeenCalledTimes(1);

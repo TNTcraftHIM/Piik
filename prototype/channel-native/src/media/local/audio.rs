@@ -1054,7 +1054,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[tokio::test]
     async fn independent_inputs_retain_one_opus_source_and_join_on_cancel() -> Result<()> {
-        crate::diagnostics::enable()?;
+        crate::diagnostics::install()?;
         use std::sync::Mutex;
         tokio::time::timeout(Duration::from_secs(3), async {
             let epoch = Instant::now();
