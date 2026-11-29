@@ -361,6 +361,16 @@ const preparationAttemptSchema = z.object({
 });
 export type NativePreparation = z.infer<typeof preparationAttemptSchema>;
 
+type ChannelAppHandlers = {
+  onClose: () => void;
+  onCaptureState: (publicationId: string, error?: "capture_audio_failed" | "capture_failed") => void;
+  onInputState?: (publicationId: string, state: ChannelRemoteControlState) => void;
+  onCaptureControlsChanged?: (publicationId: string) => void;
+  onExternalInput?: (event: NativeExternalInputState) => void;
+  canReceiveVoiceShortcut?: () => boolean;
+  onPreparationChanged?: () => void;
+};
+
 /** Hosting survives this link; captures selected through it belong to this page. */
 export class ChannelApp {
   private preparation: NativePreparation[] = [];
@@ -421,11 +431,7 @@ export class ChannelApp {
   }
 
   constructor(verifiedHealth: unknown, channelId: string, userId: string, credential: string, name: string,
-    private readonly onClose: () => void, onCaptureState: (publicationId: string, error?: "capture_audio_failed" | "capture_failed") => void,
-    onInputState: (publicationId: string, state: ChannelRemoteControlState) => void = () => {},
-    private readonly onCaptureControlsChanged: (publicationId: string) => void = () => {},
-    onExternalInput: (event: NativeExternalInputState) => void = () => {},
-    canReceiveVoiceShortcut: () => boolean = () => false, onPreparationChanged: () => void = () => {}) {
+    private readonly handlers: ChannelAppHandlers) {
     const identity = identitySchema.parse(verifiedHealth);
     checkAppVersion(identity.major);
     const health = healthSchema.parse(verifiedHealth);
@@ -453,7 +459,7 @@ export class ChannelApp {
       debugEvent("native", "control-closed", {
         reason, ...(close && { code: close.code, wasClean: close.wasClean }),
       });
-      this.close(); onClose();
+      this.close(); handlers.onClose();
     };
     this.ready = new Promise((resolve, reject) => {
       this.rejectReady = reject;
@@ -484,7 +490,7 @@ export class ChannelApp {
             return result.success ? [result.data] : [];
           });
           failure = "consumer";
-          onPreparationChanged();
+          handlers.onPreparationChanged?.();
           return;
         }
         if (reply.type === "picker_ready") {
@@ -498,7 +504,7 @@ export class ChannelApp {
             const intent = androidAppIntent(this.activationURL);
             if (intent?.startsWith("intent://media#Intent")) {
               request.pickerURL = intent.replace("media#Intent", `media/${captureId}#Intent`);
-              this.onCaptureControlsChanged(publication);
+              this.handlers.onCaptureControlsChanged?.(publication);
               if (microphone) activateNativePicker(request.pickerURL);
             }
           }
@@ -507,11 +513,11 @@ export class ChannelApp {
         if (reply.type === "input_state") {
           const event = inputStateSchema.parse(reply);
           failure = "consumer";
-          if (this.captures.has(event.publicationId) || this.prepared.has(event.publicationId)) onInputState(event.publicationId, event.state);
+          if (this.captures.has(event.publicationId) || this.prepared.has(event.publicationId)) handlers.onInputState?.(event.publicationId, event.state);
           return;
         }
         if (reply.type === "voice_shortcut") {
-          if (!this.backgroundVoiceShortcuts || !this.connected || !canReceiveVoiceShortcut()) return;
+          if (!this.backgroundVoiceShortcuts || !this.connected || !handlers.canReceiveVoiceShortcut?.()) return;
           const event = nativeVoiceShortcutEventSchema.safeParse(reply);
           if (!event.success) return;
           const timeDifference = Math.abs(Date.now() - event.data.activatedAtMs);
@@ -524,7 +530,7 @@ export class ChannelApp {
         if (reply.type === "capture_audio_failed") {
           const { publicationId } = captureAudioFailureSchema.parse(reply);
           failure = "consumer";
-          if (this.captures.has(publicationId) || this.prepared.has(publicationId)) onCaptureState(publicationId, "capture_audio_failed");
+          if (this.captures.has(publicationId) || this.prepared.has(publicationId)) handlers.onCaptureState(publicationId, "capture_audio_failed");
           return;
         }
         if (reply.type === "capture_ended") {
@@ -533,7 +539,7 @@ export class ChannelApp {
           if (this.captures.get(publicationId)?.id === captureId) {
             this.captures.delete(publicationId);
             this.audioStates.delete(publicationId);
-            onCaptureState(publicationId, failed ? "capture_failed" : undefined);
+            handlers.onCaptureState(publicationId, failed ? "capture_failed" : undefined);
           }
           return;
         }
@@ -542,7 +548,7 @@ export class ChannelApp {
           failure = "consumer";
           if (this.captures.has(publicationId) || this.prepared.has(publicationId)) {
             this.audioStates.set(publicationId, state);
-            this.onCaptureControlsChanged(publicationId);
+            this.handlers.onCaptureControlsChanged?.(publicationId);
           }
           return;
         }
@@ -565,7 +571,7 @@ export class ChannelApp {
             else if (event.state === "prepared") this.prepared.set(event.publicationId, "external");
             else if (this.captures.get(event.publicationId)?.id === input.captureId) this.captures.delete(event.publicationId);
           }
-          onExternalInput(event);
+          handlers.onExternalInput?.(event);
           return;
         }
         // Only untyped results and errors can settle a control request.
@@ -657,7 +663,7 @@ export class ChannelApp {
       // An in-flight admission remains useful while another caller is waiting.
       if (signal?.aborted && this.readyWaiters === 0 && !this.connected && !this.lifetime.signal.aborted) {
         this.close(new DOMException("App connection cancelled", "AbortError"));
-        this.onClose();
+        this.handlers.onClose();
       }
     }
   }
@@ -824,7 +830,7 @@ export class ChannelApp {
     const applied = microphoneSchema.parse(await this.request({ type: "capture_microphone", publicationId, captureId, roomId, settings }));
     if (this.captures.get(publicationId)?.id !== captureId) throw new DOMException("Capture cancelled", "AbortError");
     this.audioStates.set(publicationId, { sourceAudio: this.audioStates.get(publicationId)?.sourceAudio ?? false, microphone: applied });
-    this.onCaptureControlsChanged(publicationId);
+    this.handlers.onCaptureControlsChanged?.(publicationId);
   }
 
   private async editCapture(publicationId: string, command: AppCommand): Promise<void> {

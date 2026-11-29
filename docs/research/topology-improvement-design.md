@@ -352,6 +352,19 @@ Only the representation exceeding the pair estimate distinguished the two
 runs. Sender and receiver windows were aligned approximately. Predictive
 value across workloads remains open.
 
+A second 600 kbit/s run offered both 640x360 and 320x180 VP8. The fixture
+passed the larger feed first to the single-output selector. This matches the
+Native capture path: its layer inventory holds the half-size feed followed by
+the original, and single-output selection walks that inventory in reverse.
+The fixture still built the allocator request directly.
+
+The incumbent kept 640x360, going from 30.0 to 29.7 presented frames/s with
+zero freezes. The newcomer switched between the two sizes, presented 22.3
+frames/s and reported three freezes. Its allocation was limited in 36 of 50
+samples, while its lowest representation exceeded the pair estimate in zero.
+The latter reading missed adaptation of the newcomer. The incumbent's own
+presentation showed no comparable loss during admission.
+
 ## Room Writer Turn Cost
 
 A local control at `8e2ae86b` compared 8 and 8,192 retained messages with

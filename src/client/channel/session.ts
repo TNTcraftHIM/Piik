@@ -1202,29 +1202,37 @@ export class ChannelSession {
       if (this.closed || this.view.connection !== "connected" || this.view.self?.id !== self.id
           || this.view.state?.channel.id !== state.channel.id) throw new Error("disconnected");
       if (!this.app) {
-        const app: ChannelApp = new ChannelApp(health, state.channel.id, self.id, this.credential, self.name, () => {
-          if (this.app !== app) return;
-          this.app = undefined;
-          for (const stage of this.stages.values()) {
-            if (stage.screen) stage.forgetInactiveScreen(stage.screen.id);
-          }
-          this.patch({ remoteControls: new Map() });
-          void this.syncAppWatching();
-        }, (id, error) => {
-          if (this.app !== app) return;
-          this.forgetInactiveScreen(id);
-          this.patch(error ? { error } : {});
-        }, (id, state) => {
-          if (this.app === app) this.patch({ remoteControls: new Map(this.view.remoteControls).set(id, state) });
-        }, () => {
-          if (this.app === app) this.patch({});
-        }, event => {
-          if (this.app !== app) return;
-          if (event.state === "prepared") void this.commitExternalScreen(app, event).catch(() => {});
-          if (event.state === "closed") this.forgetInactiveScreen(event.publicationId);
-          this.patch({});
-        }, () => this.app === app && this.view.connection === "connected" && this.voice.joined(), () => {
-          if (this.app === app) this.publishNativePreparation();
+        const app: ChannelApp = new ChannelApp(health, state.channel.id, self.id, this.credential, self.name, {
+          onClose: () => {
+            if (this.app !== app) return;
+            this.app = undefined;
+            for (const stage of this.stages.values()) {
+              if (stage.screen) stage.forgetInactiveScreen(stage.screen.id);
+            }
+            this.patch({ remoteControls: new Map() });
+            void this.syncAppWatching();
+          },
+          onCaptureState: (id, error) => {
+            if (this.app !== app) return;
+            this.forgetInactiveScreen(id);
+            this.patch(error ? { error } : {});
+          },
+          onInputState: (id, state) => {
+            if (this.app === app) this.patch({ remoteControls: new Map(this.view.remoteControls).set(id, state) });
+          },
+          onCaptureControlsChanged: () => {
+            if (this.app === app) this.patch({});
+          },
+          onExternalInput: event => {
+            if (this.app !== app) return;
+            if (event.state === "prepared") void this.commitExternalScreen(app, event).catch(() => {});
+            if (event.state === "closed") this.forgetInactiveScreen(event.publicationId);
+            this.patch({});
+          },
+          canReceiveVoiceShortcut: () => this.app === app && this.view.connection === "connected" && this.voice.joined(),
+          onPreparationChanged: () => {
+            if (this.app === app) this.publishNativePreparation();
+          },
         });
         this.app = app;
       }
