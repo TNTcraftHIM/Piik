@@ -272,6 +272,7 @@ describe("native capture source selection", () => {
       initialTab: "display", initialAudio: true, onBrowser: () => {}, onNative: () => {},
       onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
     }));
+    expect(html).toMatch(/<div class="lr-source-picker-options"[^>]* data-tooltip-controls=/);
     expect(html).toContain('role="switch"');
     expect(html).toContain('aria-checked="true"');
     expect(html.includes("lr-source-exclusion")).toBe(processAudioExclusion);
