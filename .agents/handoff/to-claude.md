@@ -78,6 +78,13 @@ always belong to their calling panel, removing their public reportError switch.
 Both TypeScript projects and 20 affected regressions passed the combined delta.
 This change follows the frozen beta.71 source `1b0c2bf9`.
 
+The next increment removes the remaining internal reads of view.pending.
+Those keys belong to pendingActions; Stage still contributes its microphone
+and quality work to the view for display. Source-choice operations also leave
+errors with their existing initiating dialog, removing four reportError switches.
+Both TypeScript projects, all 756 Session tests and 146 related checks pass.
+There is no new operation owner or mirrored state.
+
 Your embedded-player second Play and source-window hint remain with you.
 The caption contact experiment's small input strip passed touch and pen movement,
 release and adjacent-button checks after adding the required compatibility
