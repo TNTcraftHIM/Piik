@@ -46,6 +46,14 @@ Chrome at phone and desktop sizes, including play, pause, seek, cancellation and
 same-element handoff. Real member-site and matching Native-window acceptance
 remain separate. The private beta.70 packages still contain `c57e4966`.
 
+Two later increments are ready to review: `3080fb21` narrows BrowserRoomHost's
+abort path to failed storage; a failure after a committed write propagates to
+the caller. Actual Chrome/IndexedDB reopening preserves the committed data.
+`481fa849` keeps sidebar activity badges with their person and puts couch
+reactions on the same manual-popover layer already used by content reactions.
+Phone checks cover animation visibility, repeated sends, keyboard operation and
+expiry. Both TypeScript projects and the focused interaction checks pass.
+
 ## Ownership review and continuing work
 
 The field map supports examining viewer route attempts and successor-page waits
@@ -58,11 +66,12 @@ Please send the proposed state and lifetime boundary before a class relocation;
 method counts alone do not establish a reduction in coupling. This phase removes
 the separate embed-preparation state without adding another feature coordinator.
 
-Your embedded-player second Play and source-window hint remain with you. The
-interface review reproduced a reaction picker covering its emitted animation and
-sidebar activity badges wrapping away from their person; fixes are in progress.
-The caption contact experiment is running in one isolated Windows job with the
-required compatibility manifest. No experimental receiver is in product code.
+Your embedded-player second Play and source-window hint remain with you.
+The caption contact experiment's small input strip passed touch and pen movement,
+release and adjacent-button checks after adding the required compatibility
+manifest. Mouse movement still fails. The next control traces capture and the
+system move loop. The completed experiment branch is removed; no experimental
+receiver is in product code.
 
 Maintenance remains a draft. Current upstream checks found no new required 2.x
 backport or compatible replacement for its pending dependency fixes.
