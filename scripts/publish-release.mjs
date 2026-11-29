@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import semver from "semver";
 import { readReleaseArtifacts } from "./release-artifacts.mjs";
 import { releaseNotes } from "./release-notes.mjs";
@@ -36,15 +36,16 @@ if (option === "--dry-run") {
   }
   verifyTag();
   const releases = gh("api", `repos/${repository}/releases?per_page=100`, "--paginate", "--jq",
-    ".[] | {tag_name,target_commitish,draft,prerelease,body,assets:[.assets[] | {name,state}]} | @json")
+    ".[] | {tag_name,target_commitish,draft,prerelease,body,assets:[.assets[] | {name,state,size,digest}]} | @json")
     .trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
   const existing = releases.find((release) => release.tag_name === version);
   if (existing) {
     if (existing.target_commitish !== revision) throw new Error("Existing release belongs to a different source revision");
     if (!existing.draft) {
       verifyTag(true);
-      if ([...files].some((path) => !existing.assets.some((uploaded) =>
-        uploaded.name === basename(path) && uploaded.state === "uploaded"))) {
+      if (artifacts.files.some((file) => !existing.assets.some((uploaded) =>
+        uploaded.name === file.name && uploaded.state === "uploaded" &&
+        uploaded.size === file.size && uploaded.digest === `sha256:${file.sha256}`))) {
         throw new Error("Published release is incomplete; publish a new version instead of modifying it");
       }
       process.stdout.write(`Release ${version} is already published; left unchanged.\n`);

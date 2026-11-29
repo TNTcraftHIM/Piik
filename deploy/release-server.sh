@@ -284,7 +284,8 @@ if [ "$old_asset" != "$main_asset" ]; then
 fi
 test -z "$(journalctl -u piik.service --since "$cutover_since" -p warning --no-pager --output=cat)"
 
-asset_sha="$(curl -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
+asset_sha="$(curl --compressed -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
+test "$asset_sha" = "$(awk -F'\t' -v path="web/$main_asset" '$3 == path { print $1 }' "$manifest")"
 release_owned=0
 cutover_started=0
 trap - ERR HUP INT TERM EXIT
