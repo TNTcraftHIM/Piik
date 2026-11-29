@@ -373,13 +373,6 @@ impl CopyHistoryImport {
         for mention in &mut message.mentions {
             mention.user_id = self.copied_author(mention.user_id);
         }
-        if let Some(reply) = &mut message.reply {
-            reply.archived_author_name = reply
-                .archived_author_name
-                .take()
-                .or_else(|| self.names.get(&reply.user_id).cloned());
-            reply.user_id = self.copied_author(reply.user_id);
-        }
         message.archived_author_name = message
             .archived_author_name
             .take()
@@ -487,6 +480,9 @@ pub(crate) fn stored_message<'de, D: serde::Deserializer<'de>>(input: D) -> Resu
         message: crate::wire::ChatMessage,
     }
     let row = Message::deserialize(input)?;
+    if row.message.reply.as_ref().is_some_and(|reply| !reply.is_reference()) {
+        return Err(serde::de::Error::custom("stored reply must be a reference"));
+    }
     Ok(StoredMessage { message: row.message, reactions: row.reactions })
 }
 
@@ -500,12 +496,7 @@ impl LiveHistoryRow {
             || message.reply.as_ref().is_some_and(|reply| {
                 reply.seq == 0
                     || reply.seq >= message.seq
-                    || reply.user_id.is_nil()
-                    || reply.text.encode_utf16().count() > crate::history::REPLY_TEXT_UTF16_LIMIT
-                    || reply
-                        .archived_author_name
-                        .as_deref()
-                        .is_some_and(|name| !crate::identity::valid_member_name(name))
+                    || !reply.is_reference()
             })
             || message
                 .archived_author_name

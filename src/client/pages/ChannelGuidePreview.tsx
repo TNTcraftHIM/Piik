@@ -131,6 +131,10 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       counts: { ...previous.get(target.publicationId)?.counts, [reaction]: (previous.get(target.publicationId)?.counts[reaction] ?? 0) + 1 },
     }));
   });
+  const [sampleEdits, setSampleEdits] = useState<Record<string, Pick<ChannelMessage, "text" | "mentions" | "editedAt">>>({});
+  const editMessage: ChannelController["editMessage"] = async (_roomId, _seq, id, text, mentions) => {
+    setSampleEdits(current => ({ ...current, [id]: { text, mentions, editedAt: Date.now() } }));
+  };
   const sampleMessages = visibleMessages("friday", [
     { id: "hello", seq: 1, userId: "sample-ada", text: zh ? "晚上好！先在这里聊聊。" : "Hi! We can chat here first.", time: new Date(2020, 0, 1, 20, 0).getTime(), attachments: [] },
     { id: "ready", seq: 2, userId: "sample-bo", text: zh ? "我也加入语音了，随时可以开始。" : "I've joined voice too. Ready when you are.", time: new Date(2020, 0, 1, 20, 1).getTime(), attachments: [] },
@@ -146,7 +150,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     const changes = historyChangesByRoom[roomId];
     if (!changes) return messages;
     return messages.filter(message => !messageRemoved(changes, message.seq))
-      .map(message => message.reply && messageRemoved(changes, message.reply.seq) ? { ...message, reply: undefined } : message);
+      .map(message => message.reply && messageRemoved(changes, message.reply.seq) ? { ...message, reply: { seq: message.reply.seq, notify: false as const } } : message);
   }
   const users = (multiRoom ? ["Ada", "Bo", "Coco", "Dora", "Eli", "Finn", "Gia", "Hana", "Iris"] : ["Ada", "Bo"])
     .map(name => ({ id: `sample-${name.toLowerCase()}`, name, avatar: null, ...(name === "Ada" ? profile : {}), version: "0".repeat(64) }));
@@ -209,8 +213,9 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     sessionId: "sample-ada-session", connection: "connected", appConnected: true, pending, attachments, sendMessage: onSend,
     readByRoom: {}, roomOpenFailures: new Map(), markRead: () => {}, loadMessage: async () => {},
     quality, setQuality, encodingExecution, setEncodingExecution, screenEncodingExecution: () => undefined, videoCodecMode: codec, setVideoCodecMode: setCodec, ownedScreens: new Set<string>(), localScreens: new Set<string>(), streams: new Map<string, MediaStream>(),
+    editMessage,
     messagesByRoom: { ...Object.fromEntries(Object.entries(messagesByRoom).map(([roomId, messages]) => [roomId, visibleMessages(roomId, messages)])),
-      friday: sampleMessages.map(message => ({ ...message, reactions: messageReactions[message.id] })) },
+      friday: sampleMessages.map(message => ({ ...message, ...sampleEdits[message.id], reactions: messageReactions[message.id] })) },
     historyChangesByRoom,
     deleteMessage: async (roomId, seq, messageId) => {
       const messages = roomId === "friday" ? sampleMessages : messagesByRoom[roomId] ?? [];
@@ -327,7 +332,8 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
       <ChannelConversation domainId={state.channel.id} selfUserId={channel.self?.id} roomId="friday" roomName={roomName} messages={channel.messagesByRoom.friday} users={state.users} profiles={channel.profiles} queryProfiles={channel.queryProfiles}
         authorized canSend sending={false} hidden={false} available attachments={channel.attachments} attachmentsAvailable
         history={{ hasMore: false, atLatest: true }} loadingHistory={false} onHistory={async () => {}} onLatest={async () => {}}
-        interaction={channel.interactionsByRoom.get("friday") ?? null} onSend={onSend} />
+        interaction={channel.interactionsByRoom.get("friday") ?? null} onSend={onSend}
+        onEditMessage={(id, message, text, mentions) => channel.editMessage(id, message.seq, message.id, text, mentions)} />
       <ChannelVoiceDock channel={channel} browsingRoomId="friday"
         renderingBySpeaker={new Map()} density={voiceView === "rail" ? "rail" : "rows"} onBrowse={received} />
       </div>

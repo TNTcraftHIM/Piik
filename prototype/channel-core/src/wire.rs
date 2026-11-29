@@ -1202,6 +1202,8 @@ pub struct ProfileId {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<crate::history::Mention>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

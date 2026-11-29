@@ -210,6 +210,7 @@ export interface ChannelActions {
   appConnectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<NativeConnectionMetrics>;
   discardMessageRetry(roomId: string, bindingId?: string): void;
   sendMessage(roomId: string, text: string, attachments?: DraftFile[], signal?: AbortSignal, options?: ChatOptions, preparation?: ChatAttachmentPreparation): Promise<void>;
+  editMessage(roomId: string, messageSeq: number, messageId: string, text: string, mentions: NonNullable<ChatOptions["mentions"]>): Promise<void>;
   deleteMessage(roomId: string, messageSeq: number, messageId: string): Promise<void>;
   purgeRoomHistory(roomId: string): Promise<void>;
   clearLocalRoomCache(roomId: string): Promise<void>;

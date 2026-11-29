@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { RoomHistory } from "../src/client/channel/room-history";
-import type { ChannelMessage } from "../src/client/channel/protocol";
+import { MAX_REPLY_TEXT_UNITS } from "../src/shared/core-limits";
+import { messageSchema, type ChannelMessage } from "../src/client/channel/protocol";
 
 const binding = "binding-1", historyWindow = 1000;
 function message(seq: number, text = ""): ChannelMessage & { reactions: { revision: number; counts: Record<string, number> } } {
@@ -25,7 +26,7 @@ test("a removal reaches a pending history read and redacts a reply to the remove
   const removed = history.remove(0, [1], historyWindow);
   expect([removed(1), removed(2)]).toEqual([true, false]);
   expect(merge(history, "latest", end([message(1), reply], null))).toBe(true);
-  expect(history.messages).toEqual([message(2)]);
+  expect(history.messages).toEqual([{ ...message(2), reply: { seq: 1, notify: false } }]);
   expect(history.visible(message(1))).toBeUndefined();
 });
 
@@ -43,6 +44,22 @@ test("a live reaction preceding the page keeps its newer revision and current bi
   expect(history.messages).toBe(window);
   history.applyReactions(binding, reactionSnapshot(1, 3, { heart: 3 }));
   expect(history.messages?.[0].reactions).toEqual({ revision: 3, counts: { heart: 3 } });
+});
+
+test("an in-flight page keeps newer text, quotes and reactions", () => {
+  const history = new RoomHistory();
+  history.openPage("latest", { bindingId: binding, replace: false });
+  const excerpt = "x".repeat(MAX_REPLY_TEXT_UNITS - 1);
+  const edit = { messageSeq: 1, messageId: "message-1", text: excerpt + String.fromCodePoint(0x1f600), mentions: [], editedAt: 10 };
+  history.applyEdit(binding, edit);
+  history.applyReactions(binding, reactionSnapshot(1, 2, { heart: 1 }));
+  history.applyEdit(binding, { ...edit, text: "older", editedAt: 9 });
+  const reply = { ...message(2), reply: { seq: 1, userId: "reader", text: "old", notify: true } };
+  merge(history, "latest", end([message(1, "old"), reply], null));
+  expect(history.messages).toEqual([
+    { ...message(1, edit.text), mentions: [], editedAt: 10, reactions: { revision: 2, counts: { heart: 1 } } },
+    { ...reply, reply: { ...reply.reply, text: excerpt, editedAt: 10 } },
+  ]);
 });
 
 test("a live message arriving while an older page loads stays in the latest window", () => {
@@ -142,4 +159,21 @@ test("a split refresh requires image coverage for each page before inferring rem
   history.openPage("retry", { bindingId: binding, before: 2, replace: true, refresh });
   expect(merge(history, "retry", end([clean[0]], 2, 1))).toBe(true);
   expect(history.messages).toEqual(clean);
+});
+
+test("a deleted reply admits additions but rejects malformed live fields", () => {
+  const reply = { seq: 1, notify: false };
+  expect(messageSchema.parse({ ...message(2), reply: { ...reply, extension: true } }).reply).toEqual(reply);
+  for (const fields of [{ userId: 1 }, { archivedAuthorName: "author" }, { text: "x".repeat(MAX_REPLY_TEXT_UNITS + 1) }, { editedAt: 0 }]) {
+    expect(messageSchema.safeParse({ ...message(2), reply: { ...reply, ...fields } }).success).toBe(false);
+  }
+});
+
+test("a delayed live row carries edits buffered by an in-flight page", () => {
+  const history = new RoomHistory();
+  history.openPage("latest", { bindingId: binding, replace: false });
+  history.applyEdit(binding, { messageSeq: 2, messageId: "message-2", text: "edited", mentions: [], editedAt: 10 });
+  history.receiveMessage(message(2, "original"), true, historyWindow);
+  merge(history, "latest", end([message(1)], null, 1));
+  expect(history.messages?.at(-1)?.text).toBe("edited");
 });

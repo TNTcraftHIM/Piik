@@ -51,7 +51,7 @@ export class ChannelConversation {
     return new TextDecoder().decode(runtime.encode_control(JSON.stringify({ kind: "file", body: JSON.parse(control) })));
   }
 
-  async send(command: Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "delete_message" | "clear_history" | "react" | "interaction_ready" }>, requestId: string, bindingId?: string): Promise<void> {
+  async send(command: Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" | "react" | "interaction_ready" }>, requestId: string, bindingId?: string): Promise<void> {
     const { signer } = await this.ready();
     if (bindingId && !this.options.pending?.(requestId, bindingId)) throw new DOMException("Request cancelled", "AbortError");
     const { state, sessionId, connected } = this.options.context();

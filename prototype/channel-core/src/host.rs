@@ -1663,6 +1663,9 @@ impl RoomHost {
                 .room
                 .authorize(endpoint.member, crate::RoomPermission::Read)
                 .and(Err("unsupported")),
+            ConversationCommand::EditMessage { message_seq, message_id, text, mentions } => self.room.authorize(endpoint.member, crate::RoomPermission::Read).map(|()| ConversationWork::History(HistoryRequest::EditMessage {
+                room_id: self.room.policy().id.clone(), message_seq, message_id, author_id: actor, text, mentions, now,
+            })),
             ConversationCommand::DeleteMessage {
                 message_seq,
                 message_id,
@@ -1865,11 +1868,12 @@ impl RoomHost {
                 Err(code) => result = Err(code),
             }
         }
+        let edited = matches!(&result, Ok(ConversationResult::History(HistoryResult::MessageEdited(_))));
         Ok(crate::conversation::ConversationOutcome {
             address,
             result,
             projection_update: update_projection.then(|| self.output(None)),
-            removal_recipients: removed_files.map_or_else(Vec::new, |participants| {
+            notice_recipients: removed_files.map_or_else(|| if edited { self.current_readers() } else { Vec::new() }, |participants| {
                 self.readers_and_file_participants(&participants)
             }),
         })

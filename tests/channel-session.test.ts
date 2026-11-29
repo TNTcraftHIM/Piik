@@ -123,7 +123,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
   } });
   vi.stubGlobal("WebSocket", ChannelSocket);
   const session = new Session();
-  type PeerRequest = Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "delete_message" | "clear_history" }> & { requestId: string };
+  type PeerRequest = Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" }> & { requestId: string };
   type InteractionRequest = Extract<ChannelCommand, { type: "interaction_ready" | "react" }> & { requestId: string };
   const sent: PeerRequest[] = [], pending: PeerRequest[] = [];
   const interactions: InteractionRequest[] = [];
@@ -399,7 +399,7 @@ test("writer-confirmed moderation removes messages, quotations and transfers for
     for (const { session } of [moderator, reader]) {
       const messages = session.getSnapshot().messagesByRoom.first;
       expect(messages.map(item => item.seq)).toEqual([2, 3]);
-      expect(messages[1].reply).toBeUndefined();
+      expect(messages[1].reply).toEqual({ seq: 1, notify: false });
     }
     const [room, removed] = readerTransfers.mock.calls[0];
     expect([room, removed(1), removed(2)]).toEqual(["first", true, false]);
@@ -12308,10 +12308,12 @@ test("a copy without room information round-trips real ZIP content and remaps hi
   const attachment = { id: crypto.randomUUID(), name: file.name, size: file.size,
     mediaType: "application/octet-stream" as const, sha256: hash.finish() };
   const quotedAuthor = crypto.randomUUID();
+  const original = { ...row, id: crypto.randomUUID(), userId: quotedAuthor, text: "Revised original", editedAt: 10 };
+  vi.spyOn(snapshot, "rows", "get").mockImplementation(() => (async function* () { yield original; yield row; })());
   vi.spyOn(session, "loadProfiles").mockImplementation(async ids => ids.includes(quotedAuthor)
     ? [{ id: quotedAuthor, name: "", avatar: null, version: "0".repeat(64) }] : []);
   Object.assign(row, { seq: 2, id: messageId, userId: author, nonce: "owned-copy-nonce", archivedAuthorName: "Archived author",
-    reply: { seq: 1, userId: quotedAuthor, text: "Original message", notify: true },
+    reply: { seq: 1, notify: true },
     attachments: [attachment], reactions: { revision: 1, counts: { wave: 1 } } });
   vi.spyOn(session.attachments, "retained").mockResolvedValue([
     { key: { roomId: "first", messageSeq: row.seq, attachmentId: attachment.id }, attachment, file },
@@ -12324,7 +12326,7 @@ test("a copy without room information round-trips real ZIP content and remaps hi
     });
     expect(metadata).toEqual({ kind: "room_copy", version: 2, authors: { [quotedAuthor]: "" }, retainedFiles: [{ messageSeq: row.seq, attachment }] });
     // A copy excludes room authority; it is not anonymized history before import.
-    expect(history).toEqual([row]);
+    expect(history).toEqual([original, row]);
     expect(await content.get(attachment.sha256)!.text()).toBe("owned copy bytes");
     const hostedCopySettings = { type: "create_room" as const, room: {
       id: "new", creatorId: author, name: "Hosted copy", icon: "couch", access: "public" as const, hidden: false,
@@ -12345,18 +12347,19 @@ test("a copy without room information round-trips real ZIP content and remaps hi
     await backupArchive.readBackup(archive, {
       copyHistory: true, metadata: () => {}, row: value => { copiedRows.push(value); }, content: () => {},
     });
-    expect(copiedRows).toHaveLength(1);
-    const [copied] = copiedRows;
+    expect(copiedRows).toHaveLength(2);
+    const [targetRow, copied] = copiedRows;
     expect(copied).toMatchObject({ seq: row.seq, text: row.text, attachments: [attachment],
-      archivedAuthorName: "Archived author", reactions: row.reactions, reply: { seq: 1, archivedAuthorName: "" } });
+      archivedAuthorName: "Archived author", reactions: row.reactions, reply: { seq: 1, notify: true } });
     if (!("id" in copied)) throw new Error("expected live archive message");
-    expect(copied.reply!.userId).not.toBe(quotedAuthor);
+    if (!("id" in targetRow)) throw new Error("expected live reply target");
+    expect(targetRow.userId).not.toBe(quotedAuthor);
     expect(copied.id).not.toBe(messageId); expect(copied.userId).not.toBe(author); expect(copied.nonce).not.toBe(row.nonce);
     const policy = JSON.parse(core.create_room_policy(JSON.stringify({ id: crypto.randomUUID(), creatorId: creator,
       name: "New copy", icon: "couch", access: "private", hidden: false })));
     const converted = await backupArchive.writeBackup({ kind: "room", version: 4, domainId: crypto.randomUUID(), policy,
       retainedFiles: metadata.kind === "room_copy" ? metadata.retainedFiles : [] },
-      (async function* () { yield copied; })(), async entry => content.get(entry.attachment.sha256)!);
+      (async function* () { yield* copiedRows; })(), async entry => content.get(entry.attachment.sha256)!);
     const restored: BackupHistoryRow[] = [];
     const result = await backupArchive.readBackup(converted, { metadata: () => {}, row: value => { restored.push(value); }, content: () => {} });
     expect(result).toMatchObject({ kind: "room", policy: { creatorId: creator, access: "private", grants: [], passwordHash: null } });
@@ -12371,7 +12374,13 @@ test("a copy without room information round-trips real ZIP content and remaps hi
     expect((await backupArchive.prepareHostedRoomArchive(writerArchive, target, () => {})).archive).toBe(writerArchive);
     expect(stripped).toEqual({ ...result, retainedFiles: [] });
     expect(uploaded).toEqual(restored);
-    expect(restored).toEqual([copied]); expect(snapshot.close).toHaveBeenCalledOnce();
+    const [restoredTarget, restoredReply] = uploaded;
+    if (!("id" in restoredTarget) || !("id" in restoredReply)) throw new Error("expected restored live rows");
+    const { nonce: _targetNonce, ...storedTarget } = restoredTarget;
+    const { nonce: _replyNonce, ...storedReply } = restoredReply;
+    const projected = JSON.parse(core.project_message(JSON.stringify(storedReply), JSON.stringify(storedTarget)));
+    expect(projected.reply).toEqual({ seq: 1, userId: targetRow.userId, text: original.text, editedAt: 10, archivedAuthorName: "", notify: true });
+    expect(restored).toEqual(copiedRows); expect(snapshot.close).toHaveBeenCalledOnce();
   } finally { session.close(); }
 });
 
@@ -15251,7 +15260,7 @@ test('rejected indexed start releases its reader and keeps the page open for ret
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(session.watchPage('first')?.watchSources?.candidateId).toBe(candidateId);
     expect(session.sourceSelectionCommitting('first')).toBe(false);
-    expect(socket.sent.some(command => command.type === 'stop_watch' && command.id === start.id)).toBe(true);
+    expect(socket.sent.some(command => command.type === 'stop_watch' && command.id === start.id)).toBe(false);
     expect(socket.sent.some(command => command.type === 'update_watch')).toBe(false);
     expect(socket.sent.some(command => command.type === 'set_watch_byte_source')).toBe(false);
     await session.cancelScreenSelection('first');
@@ -16360,6 +16369,45 @@ test('shared live seek controls select available content while pause keeps its o
    await session.setWatchPlayback('owned-live', { position: epoch + 40 });
    expect(patch).toHaveBeenLastCalledWith({ position: epoch + 30 });
  } finally { session.close(); }
+});
+
+test("App preparation ignores empty scoped updates and publishes running, selected and clear transitions", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
+    service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
+  });
+  const { session, socket } = await setup();
+  const bindingId = crypto.randomUUID(), publicationId = crypto.randomUUID();
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.rooms[0].delivery!.bindingId = bindingId;
+    state.publications = [{
+      audience: [], id: publicationId, roomId: "first", sessionId: "host", userId: "friend",
+      kind: "screen", source: { kind: "screen", name: null }, title: null, paused: false,
+      videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]),
+    }];
+    socket.receive({ type: "state", state });
+    const app = await startFixtureApp(session);
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    expect(session.getSnapshot().state?.channel.rooms.find(room => room.id === "first")?.delivery?.bindingId).toBe(bindingId);
+    expect(session.getSnapshot().state?.publications.map(publication => publication.id)).toContain(publicationId);
+    const listener = vi.fn(() => session.getSnapshot().nativePreparation);
+    session.subscribe(listener);
+    const attempt: appLink.NativePreparation = {
+      roomId: "first", bindingId, publicationId, pairId: crypto.randomUUID(), flowId: crypto.randomUUID(),
+      connectionId: crypto.randomUUID(), peerId: crypto.randomUUID(), direction: "receive", state: "running",
+    };
+
+    app.receive({ type: "native_preparation", attempts: [{ ...attempt, bindingId: crypto.randomUUID() }] });
+    expect(listener).not.toHaveBeenCalled();
+
+    app.receive({ type: "native_preparation", attempts: [attempt] });
+    const selected = { ...attempt, state: "selected" };
+    app.receive({ type: "native_preparation", attempts: [selected] });
+    app.receive({ type: "native_preparation", attempts: [] });
+    expect(listener.mock.results.map(result => result.value)).toEqual([[attempt], [selected], []]);
+  } finally { session.close(); }
 });
 
 test("review capability downgrade retains active Native source and resets a different App catalog", async () => {

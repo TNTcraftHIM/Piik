@@ -743,6 +743,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
                 inserted: true,
                 message: StoredMessage {
                     message: ChatMessage {
+                        edited_at: None,
                         id: Uuid::new_v4(),
                         seq: 1,
                         user_id: reader.user,
@@ -2820,6 +2821,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
                 nonce: format!("retained-{seq}"),
                 message: StoredMessage {
                     message: piik_channel_core::wire::ChatMessage {
+                        edited_at: None,
                         mentions: vec![],
                         reply: None,
                         inline_images: Default::default(),
@@ -3271,7 +3273,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
     let reply = json!({
         "nonce":"second", "id":Uuid::new_v4(), "seq":2, "userId":Uuid::new_v4(),
         "text":"Reply", "time":2, "attachments":[], "reactions":{"revision":0,"counts":{}},
-        "reply":{"seq":1,"userId":source_author,"text":"Copied history","notify":false}
+        "reply":{"seq":1,"notify":false}
     });
     let history = format!("{message}\n{reply}\n");
     let valid = pack(&history, &settings);

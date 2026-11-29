@@ -12,12 +12,13 @@ import { productVersionSchema } from '../../../src/client/channel/product-versio
 await init({ module_or_path: readFileSync(new URL('../pkg/piik_channel_browser_bg.wasm', import.meta.url)) });
 const productVersion = productVersionSchema.parse(JSON.parse(channel_wire_limits()));
 type ConversationCommand = Extract<ChannelCommand, {
-  type: 'chat' | 'history' | 'interaction_ready' | 'react' | 'delete_message';
+  type: 'chat' | 'history' | 'interaction_ready' | 'react' | 'delete_message' | 'edit_message';
 }>;
 export interface TextHistoryOptions {
   parts?: readonly (typeof HISTORY_INLINE_IMAGES)[];
 }
 export type TextHistoryPage = Omit<Extract<ConversationReply['record'], { type: 'history_page' }>, 'type' | 'parts'> & { parts: string[] };
+export type TextMessageEdit = Extract<ConversationReply['record'], { type: 'message_edited' }>;
 export type TextReactionResult = {
   type: 'reaction';
   nonce: number;
@@ -59,7 +60,7 @@ export interface TextParticipantOptions {
   credential?: string;
   admission?: { inviteKey?: string; password?: string };
 }
-type ConversationResult = 'confirmed' | 'history_page' | 'interaction_ready' | 'reaction' | 'message_deleted';
+type ConversationResult = 'confirmed' | 'history_page' | 'interaction_ready' | 'reaction' | 'message_deleted' | 'message_edited';
 type Pending = {
   roomId?: string;
   expects: 'done' | 'room_created' | ConversationResult;
@@ -79,6 +80,7 @@ export type TextParticipantEvents = {
   disconnected: [];
   confirmed: [message: StoredMessage];
   live: [message: ChannelMessage];
+  edited: [edit: TextMessageEdit];
 };
 export class TextParticipant extends EventEmitter<TextParticipantEvents> {
   private signer = new SessionSigner(randomBytes(32));
@@ -290,6 +292,16 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
     if (deleted.messageSeq !== seq) throw new Error('invalid_response');
   }
 
+  async editOwnMessage(message: ChannelMessage, text: string, { mentions }: Pick<ChatOptions, 'mentions'> = {}): Promise<TextMessageEdit> {
+    const roomId = this.selectedRoomId();
+    if (!this.userId || message.userId !== this.userId) throw new Error('own_confirmed_message_required');
+    const edit = await this.conversation({ type: 'edit_message', roomId, messageSeq: message.seq, messageId: message.id, text,
+      mentions: (mentions ?? []).map(({ userId, start, end }) => ({ userId, start, end })),
+    }, 'message_edited') as TextMessageEdit;
+    if (edit.messageSeq !== message.seq || edit.messageId !== message.id) throw new Error('invalid_response');
+    return edit;
+  }
+
   async react(messageSeq: number, messageId: string, reaction: string): Promise<TextReactionResult> {
     const roomId = this.selectedRoomId();
     const socket = this.socket, session = this.sessionId, binding = this.summary().bindingId;
@@ -365,7 +377,9 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
     if (reply.roomId !== this.roomId || reply.role === 'command')
       throw new Error('invalid_conversation_sender');
     if (reply.role === 'notice') {
-      if (this.socket?.readyState === WebSocket.OPEN && reply.notice.type === 'live_message') this.emit('live', reply.notice.message);
+      if (this.socket?.readyState !== WebSocket.OPEN) return;
+      if (reply.notice.type === 'live_message') this.emit('live', reply.notice.message);
+      if (reply.notice.type === 'message_edited') this.emit('edited', reply.notice);
       return;
     }
     const pending = this.pending.get(reply.requestId);
@@ -385,7 +399,7 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
       this.complete(reply.requestId, undefined, new Error('invalid_response'));
       return;
     }
-    if (record.type === pending?.expects && (record.type === 'interaction_ready' || record.type === 'reaction' || record.type === 'message_deleted'))
+    if (record.type === pending?.expects && (record.type === 'interaction_ready' || record.type === 'reaction' || record.type === 'message_deleted' || record.type === 'message_edited'))
       this.complete(reply.requestId, record);
     if (record.type === 'history_page' && pending?.expects === 'history_page') {
       if (record.hasMore && !record.messages.length)

@@ -329,6 +329,29 @@ keep the selected representation, source supply, encoding, transport and
 presentation measurements distinct. Packet loss cannot be subtracted directly
 from a frame count.
 
+### Native source with a stable incumbent
+
+At 3d460bb4 a Windows Native VP8 encoder supplied 640x360 synthetic motion
+at 30 fps to two direct Headless Chrome 156 receivers over a shared UDP
+token bucket. Before admission the incumbent presented 30 frames/s with zero
+freezes over ten seconds in both runs. The table uses ten seconds from each
+receiver's first sample five seconds after requesting the second viewer.
+Both retained 640x360. Freezes are receiver-reported.
+
+| Shared limit | Incumbent frames/s, freezes | New viewer frames/s, freezes | Samples with the only representation above the pair estimate (incumbent, new) |
+| --- | --- | --- | --- |
+| 12 Mbit/s | 29.9, 0 | 29.9, 0 | 0/50, 0/50 |
+| 600 kbit/s | 14.3, 9 | 11.5, 8 | 10/49, 24/50 |
+
+Native Output workers, SDK feedback and the production bandwidth allocator
+ran on loopback. The fixture constructed one selected single-representation
+allocator request per pair. The encoder policy received real encoded QP
+samples and omitted capture processing load. Neither run restricted pixels
+or frame rate, and the allocator kept the original representation throughout.
+Only the representation exceeding the pair estimate distinguished the two
+runs. Sender and receiver windows were aligned approximately. Predictive
+value across workloads remains open.
+
 ## Room Writer Turn Cost
 
 A local control at `8e2ae86b` compared 8 and 8,192 retained messages with

@@ -133,8 +133,8 @@ demand.
 Mentions refer to stable user IDs and UTF-16 ranges in the confirmed text;
 renaming a user does not retarget a mention. They grant no room access. A reply
 addresses the original message by its room sequence and stable message ID.
-The room writer verifies both while saving the reply, then confirms the
-original author's identity and a short excerpt. The sender
+The room writer verifies both and stores the target sequence and notification
+choice. The reader resolves the quote against the current target. The sender
 may turn off the reply's author notification. Copies remap historical identities
 while preserving room-local reference sequences.
 
@@ -557,7 +557,7 @@ The table describes current export formats and defaults. The [storage and backup
 | Room copy | Room owner through its hosting runtime | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the site's room-creation policy. |
 | Personal record export | Any participant | Records obtained by that client. The current text export includes the messages loaded on the page. |
 
-The Domain uses SQLite schema 1 with a domain header and one row per retained identity. Native room storage uses SQLite schema 11. An older private Domain can be exported with its matching build and restored into a fresh domain directory. Browser room hosting uses IndexedDB schema 9. Opening an older private room store reports `unsupported_storage_version` and preserves its contents. Use the build that created it to access the existing history. Room backups use archive version 4 and room copies use version 2. Import checks the format before replacing a room. Deleted rows carry only their room sequence and hashed retry identity, so restore preserves message order and rejects a delayed send after deletion.
+The Domain uses SQLite schema 1 with a domain header and one row per retained identity. Native room storage uses SQLite schema 12. An older private Domain can be exported with its matching build and restored into a fresh domain directory. Browser room hosting uses IndexedDB schema 10. Opening an older private room store reports `unsupported_storage_version` and preserves its contents. Use the build that created it to access the existing history. Room backups use archive version 4 and room copies use version 2. Import checks the format before replacing a room. Deleted rows carry only their room sequence and hashed retry identity, so restore preserves message order and rejects a delayed send after deletion.
 
 A new Native room is initialized and closed in a private staging directory before
 its final database path is published without replacing an existing file. The
@@ -605,9 +605,8 @@ file bytes are hash-verified; attachment descriptions remain when their bytes
 are no longer retained. This reuses the existing archive and room storage paths,
 without automatic replication, ownership transfer or a second storage role.
 
-Both restore and copy rebuild reply excerpts and author labels from the earlier
-message in the imported history. If that message was deleted or is missing,
-the reply keeps its own body and loses its quotation.
+Restore and copy preserve the reply's reference. Readers hydrate the current
+target and show a deletion marker without quoted text for a deleted target.
 Stores and archives reject unrecognized content at the typed read boundary.
 History reads validate the parts they consume. A text-only page can omit images
 without decoding or changing the stored image column; complete export validates

@@ -90,7 +90,10 @@ export const messageSchema = z.object({
   id, userId: id, text: z.string().refine(maxCodePoints(MAX_MESSAGE_CODE_POINTS), "Message exceeds the code point limit"), time: z.number(), seq: z.number().int().positive(), attachments: z.array(attachmentSchema),
   archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(),
   mentions: z.array(mentionSchema).optional(),
-  reply: z.object({ seq: z.number().int().positive(), userId: id, archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(), text: z.string().max(MAX_REPLY_TEXT_UNITS), notify: z.boolean() }).optional(),
+  editedAt: z.number().int().nonnegative().safe().optional(),
+  reply: z.union([z.object({ seq: z.number().int().positive(), userId: id, archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(), text: z.string().max(MAX_REPLY_TEXT_UNITS).optional(), notify: z.boolean(), editedAt: z.number().int().nonnegative().safe().optional() }), z.object({ seq: z.number().int().positive(), notify: z.literal(false),
+    userId: z.never().optional(), archivedAuthorName: z.never().optional(), text: z.never().optional(), editedAt: z.never().optional(),
+  }).transform(({ seq, notify }) => ({ seq, notify }))]).optional(),
   inlineImages: z.record(id, inlineImageSchema).optional(),
 });
 export const watchPlaybackSchema = z.object({ timeline: z.enum(["media", "program"]), position: z.number().nonnegative().finite(), paused: z.boolean(), rate: z.number().positive().max(MAX_WATCH_RATE), anchorTime: z.number().int().nonnegative().safe() });
@@ -302,12 +305,14 @@ export type ChannelReply = DomainReplyResult | Extract<ConversationReply["record
 export const HISTORY_INLINE_IMAGES = "inlineImages";
 export type SignedConversationPacket = z.infer<typeof signedConversationPacketSchema>;
 export type RoomInvitationState = { state: "available"; url: string } | { state: "missing" };
+export interface MessageEdit { messageSeq: number; messageId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]>; editedAt: number }
 export interface ConversationAddress { roomId: string; bindingId: string; sender: string; recipient: string; requestId: string }
 export type ConversationReply = ConversationAddress & { record:
   | { type: "reaction"; nonce: number; event: ReactionEvent | null; snapshot: ReactionSnapshot | null }
   | { type: "interaction_ready"; serverTime: number; reactionIds: string[]; publicationReactions: PublicationReactionSnapshot[] }
   | { type: "confirmed"; message: StoredMessage; inserted: boolean }
   | { type: "live_message"; message: ChannelMessage }
+  | ({ type: "message_edited" } & MessageEdit)
   | { type: "message_deleted"; messageSeq: number }
   | { type: "history_cleared"; throughSeq: number }
   | { type: "room_media_cleared"; throughSeq: number }
@@ -365,6 +370,7 @@ export type ChannelCommand =
   | { type: "react"; roomId: string; reaction: string; target: ReactionTarget; nonce: number }
   | { type: "history_seek"; roomId: string; after: number }
   | { type: "history"; roomId: string; before?: number; parts?: readonly string[] }
+  | { type: "edit_message"; roomId: string; messageSeq: number; messageId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]> }
   | { type: "delete_message"; roomId: string; messageSeq: number; messageId: string }
   | { type: "clear_history"; roomId: string; throughSeq: number }
   | ({ type: "chat"; roomId: string; text: string; nonce: string; attachments: ChannelAttachment[]; inlineImages?: Record<string, ImageRendition> } & ChatOptions)

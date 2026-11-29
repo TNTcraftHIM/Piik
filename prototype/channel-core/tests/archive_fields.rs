@@ -9,7 +9,7 @@ fn live_messages_and_archived_history_share_fields_with_different_extension_rule
     let message = json!({
         "seq": 2, "id": Uuid::new_v4(), "userId": user, "text": "@Sam", "time": 1,
         "mentions": [{"userId": user, "start": 0, "end": 4}],
-        "reply": {"seq": 1, "userId": user, "text": "Hello", "notify": false},
+        "reply": {"seq": 1, "notify": false},
         "attachments": [{"id": image, "name": "pic.gif", "size": 10,
             "sha256": "a".repeat(64), "mediaType": "image/gif"}],
         "inlineImages": {(image.clone()): {"data": "R0lGODlhZGVm", "width": 1,

@@ -1,4 +1,5 @@
-import type { ChannelMessage } from "./protocol";
+import { MAX_REPLY_TEXT_UNITS } from "../../shared/core-limits";
+import type { ChannelMessage, MessageEdit } from "./protocol";
 import { messageRemoved, type RoomHistoryChanges } from "./types";
 
 export function mergeMessages(messages: ChannelMessage[]): ChannelMessage[] {
@@ -8,14 +9,34 @@ export function mergeMessages(messages: ChannelMessage[]): ChannelMessage[] {
 }
 
 export function mergeMessage(previous: ChannelMessage | undefined, message: ChannelMessage): ChannelMessage {
-  return previous?.reactions && (!message.reactions || previous.reactions.revision > message.reactions.revision)
-    ? { ...message, reactions: previous.reactions } : message;
+  const reactions = previous?.reactions && (!message.reactions || previous.reactions.revision > message.reactions.revision)
+    ? previous.reactions : message.reactions;
+  const previousReply = previous?.reply;
+  const nextReply = message.reply;
+  if (previousReply && nextReply && previousReply.seq === nextReply.seq && "userId" in nextReply &&
+    (!("userId" in previousReply) || (previousReply.editedAt ?? -1) > (nextReply.editedAt ?? -1))) {
+    message = { ...message, reply: previousReply };
+  }
+  if (previous?.editedAt !== undefined && previous.editedAt > (message.editedAt ?? -1)) {
+    return { ...message, reactions, text: previous.text, mentions: previous.mentions, editedAt: previous.editedAt };
+  }
+  return reactions === message.reactions ? message : { ...message, reactions };
+}
+
+export function applyMessageEdit(message: ChannelMessage, edit: MessageEdit): ChannelMessage {
+  const reply = message.reply;
+  if (reply?.seq === edit.messageSeq && "userId" in reply && (reply.editedAt ?? -1) < edit.editedAt) {
+    const excerpt = edit.text.slice(0, MAX_REPLY_TEXT_UNITS).replace(/[\uD800-\uDBFF]$/u, "");
+    message = { ...message, reply: { ...reply, text: excerpt, editedAt: edit.editedAt } };
+  }
+  if (message.seq !== edit.messageSeq || message.id !== edit.messageId || (message.editedAt ?? -1) >= edit.editedAt) return message;
+  return { ...message, text: edit.text, mentions: edit.mentions, editedAt: edit.editedAt };
 }
 
 export function redactReply(message: ChannelMessage, changes: RoomHistoryChanges | undefined): ChannelMessage {
   if (!message.reply || !messageRemoved(changes, message.reply.seq)) return message;
-  const { reply: _reply, ...remaining } = message;
-  return remaining;
+  if (!("userId" in message.reply)) return message;
+  return { ...message, reply: { seq: message.reply.seq, notify: false } };
 }
 
 const textEncoder = new TextEncoder();
@@ -64,7 +85,7 @@ export function historyProfileIds(messages: readonly ChannelMessage[]): readonly
   const ids = new Set<string>();
   for (const message of messages) {
     if (message.archivedAuthorName === undefined) ids.add(message.userId);
-    if (message.reply && message.reply.archivedAuthorName === undefined) ids.add(message.reply.userId);
+    if (message.reply && "userId" in message.reply && message.reply.archivedAuthorName === undefined) ids.add(message.reply.userId);
     if (message.archivedAuthorName !== undefined) continue;
     for (const mention of message.mentions ?? []) ids.add(mention.userId);
   }
