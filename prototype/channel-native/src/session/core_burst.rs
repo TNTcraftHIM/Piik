@@ -35,7 +35,7 @@ impl CoreBurst {
                 command: join(None, None, true),
             },
             1,
-        );
+        ).effects;
         let (session, user, credential) = effects
             .events
             .into_iter()
@@ -82,7 +82,7 @@ impl CoreBurst {
                     },
                 },
                 value.now,
-            );
+            ).effects;
             value.settle(e)?;
             value.now += 1;
         }
@@ -158,7 +158,7 @@ impl CoreBurst {
                 request_id,
             },
             self.now,
-        )
+        ).effects
     }
     pub fn settle(&mut self, effects: Effects) -> Result<Vec<Event>> {
         let mut todo = VecDeque::from(effects.events);
@@ -170,7 +170,6 @@ impl CoreBurst {
             if recipient != self.connection {
                 continue;
             }
-            if matches!(event, Event::Deferred { .. }) { continue; }
             seen.push(event.clone());
             match event {
                 Event::HostBound {
@@ -214,7 +213,7 @@ impl CoreBurst {
                 ),
             },
             self.now,
-        );
+        ).effects;
         ensure!(effects.close.is_empty());
         let mut events = effects
             .events
@@ -241,7 +240,7 @@ impl CoreBurst {
                 None,
             );
             for (to, event) in effects.events {
-                if to == self.connection && !matches!(event, Event::Deferred { .. }) {
+                if to == self.connection {
                     if let Event::Error { code, .. } = &event {
                         return Err(anyhow!("resume host rejected: {code}"));
                     }

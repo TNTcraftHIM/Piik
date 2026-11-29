@@ -189,7 +189,7 @@ fn topology(
 ) -> piik_channel_core::topology::RoomTopology {
     let before = serde_json::to_value(network.authority.export_backup()).unwrap();
     let effects = network.authority.handle(connection, piik_channel_core::wire::Request::parse(
-        &json!({"type":"room_topology", "roomId":room, "publicationId":publication, "requestId":"topology"}).to_string()).unwrap(), 100);
+        &json!({"type":"room_topology", "roomId":room, "publicationId":publication, "requestId":"topology"}).to_string()).unwrap(), 100).effects;
     assert_eq!(
         effects.events.len(),
         1,
@@ -2395,7 +2395,7 @@ fn offline_room_host_consumes_pair_failure_before_resuming_a_prepared_branch() {
         )
         .unwrap(),
         100,
-    );
+    ).effects;
     let input = effects
         .events
         .into_iter()
@@ -2424,7 +2424,7 @@ fn offline_room_host_consumes_pair_failure_before_resuming_a_prepared_branch() {
         connections[relay],
         Request::parse(&json!({"type":"browse","roomId":room,"active":true}).to_string()).unwrap(),
         100,
-    );
+    ).effects;
     let repeated_input = repeated
         .events
         .into_iter()
@@ -2518,7 +2518,7 @@ fn unacknowledged_pair_failure_does_not_revoke_its_later_required_retry() {
     let input = |network: &mut RoomNetwork, command: Value, now| {
         network
             .authority
-            .handle(viewer, Request::parse(&command.to_string()).unwrap(), now)
+            .handle(viewer, Request::parse(&command.to_string()).unwrap(), now).effects
             .events
             .into_iter()
             .find_map(|(_, event)| match event {
@@ -2948,7 +2948,7 @@ fn publication_completion_waits_for_installed_projection_and_keeps_request_owner
         let effects = network.authority.handle(publisher, Request::parse(&json!({
             "type":"publish","requestId":"publication-order",
             "publication":{"id":publication,"roomId":room,"kind":if outcome == "error" { "voice" } else { "screen" },"source":{"kind":"screen","name":null},"videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":29.97,"maxBitrate":2500000},"degradationPreference":"balanced"}}
-        }).to_string()).unwrap(), 100);
+        }).to_string()).unwrap(), 100).effects;
         let input = effects
             .events
             .into_iter()
@@ -3009,7 +3009,7 @@ fn publication_completion_waits_for_installed_projection_and_keeps_request_owner
             )
             .unwrap(),
             101,
-        );
+        ).effects;
         let repair_input = failure
             .events
             .into_iter()
@@ -3231,7 +3231,7 @@ fn hosted_media_deadline_wakes_room_without_fencing_an_earlier_request() {
         )
         .unwrap(),
         100,
-    );
+    ).effects;
     let starting_input = starting_effects
         .events
         .into_iter()
@@ -3249,7 +3249,7 @@ fn hosted_media_deadline_wakes_room_without_fencing_an_earlier_request() {
         )
         .unwrap(),
         100,
-    );
+    ).effects;
     let input = effects
         .events
         .into_iter()
@@ -3379,7 +3379,7 @@ fn failed_pair_does_not_invalidate_an_earlier_browse_reply_or_revive_old_project
         )
         .unwrap(),
         100,
-    );
+    ).effects;
     let input = effects
         .events
         .into_iter()
@@ -3396,7 +3396,7 @@ fn failed_pair_does_not_invalidate_an_earlier_browse_reply_or_revive_old_project
         )
         .unwrap(),
         101,
-    );
+    ).effects;
     assert!(effects.events.iter().any(|(recipient, event)| {
         *recipient == host
             && matches!(event, Event::HostInput { input, .. }
@@ -3461,7 +3461,7 @@ fn unrelated_leave_does_not_invalidate_an_earlier_browse_reply_or_revive_retired
         )
         .unwrap(),
         100,
-    );
+    ).effects;
     let input = effects
         .events
         .into_iter()
@@ -3598,7 +3598,7 @@ fn coordinated_udp_preparation_preserves_the_pair_and_room_expiry() {
             Request::parse(&json!({"type":"browse","roomId":room,"active":true}).to_string())
                 .unwrap(),
             100,
-        )
+        ).effects
         .events
         .into_iter()
         .find_map(|(_, event)| match event {
@@ -3632,7 +3632,7 @@ fn coordinated_udp_preparation_preserves_the_pair_and_room_expiry() {
             Request::parse(&json!({"type":"browse","roomId":room,"active":true}).to_string())
                 .unwrap(),
             102,
-        )
+        ).effects
         .events
         .into_iter()
         .find_map(|(_, event)| match event {
@@ -3658,7 +3658,7 @@ fn coordinated_udp_preparation_preserves_the_pair_and_room_expiry() {
         )
         .unwrap(),
         103,
-    );
+    ).effects;
 
     network.deliver(effects);
     assert!(!network
@@ -3696,7 +3696,7 @@ fn failed_link_input_keeps_confirmed_links_between_room_readers() {
     let failure = json!({"type":"link_state","pairId":direct.id,"state":"failed"});
     let effects = network
         .authority
-        .handle(c, Request::parse(&failure.to_string()).unwrap(), 100);
+        .handle(c, Request::parse(&failure.to_string()).unwrap(), 100).effects;
     let input = effects
         .events
         .iter()
@@ -3855,7 +3855,7 @@ fn check_file_repair(hosted: bool, two_relays: bool) {
             let effects =
                 network
                     .authority
-                    .handle(socket, Request::parse(&report.to_string()).unwrap(), 100);
+                    .handle(socket, Request::parse(&report.to_string()).unwrap(), 100).effects;
             if let Some(input) = effects.events.iter().find_map(|(_, event)| match event {
                 Event::HostInput { room_id, input } if room_id == &room => Some(input),
                 _ => None,
@@ -3937,7 +3937,7 @@ fn confirmed_business_pairs_follow_room_scope_sockets_and_flow_leases() {
             .unwrap()
     };
     let report_rooms = |network: &mut RoomNetwork, socket, pair| {
-        let effects = network.authority.handle(socket, report(pair), 100);
+        let effects = network.authority.handle(socket, report(pair), 100).effects;
         let rooms: BTreeSet<_> = effects
             .events
             .iter()
@@ -3962,7 +3962,7 @@ fn confirmed_business_pairs_follow_room_scope_sockets_and_flow_leases() {
         "type":"join", "canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,
         "name":"Returning viewer","credential":credential,"sessionId":b,
         "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()
-    }).to_string()).unwrap(), 101);
+    }).to_string()).unwrap(), 101).effects;
     let mut synced = BTreeSet::new();
     for (_, event) in &effects.events {
         if let Event::HostInput { room_id, input } = event {
@@ -4048,7 +4048,7 @@ fn confirmed_business_pairs_follow_room_scope_sockets_and_flow_leases() {
         .all(|p| p.rooms.is_empty() && p.incoming.is_empty() && p.outgoing.is_empty()));
     command(&mut network, resumed, json!({"type":"leave"}));
     assert!(network.state(source).pairs.iter().all(|p| p.id != pair));
-    let stale = network.authority.handle(source, report(pair), 102);
+    let stale = network.authority.handle(source, report(pair), 102).effects;
     assert!(
         stale.events.is_empty(),
         "a retired pair report cannot wake a room"
@@ -4361,12 +4361,12 @@ fn demand_probes_one_shortcut_over_a_working_relay() {
             )
             .unwrap()
         };
-        let effects = network.authority.handle(source, report(), 101);
+        let effects = network.authority.handle(source, report(), 101).effects;
         assert!(effects.events.iter().all(|(_, e)| !matches!(e, Event::HostInput { input, .. } if input.confirmed_pairs.contains(&edge))));
         network.deliver(effects);
         match outcome {
             "confirmed" => {
-                let effects = network.authority.handle(viewer, report(), 102);
+                let effects = network.authority.handle(viewer, report(), 102).effects;
                 assert!(effects.events.iter().any(|(_, e)| matches!(e, Event::HostInput { input, .. } if input.confirmed_pairs.contains(&edge))));
                 network.deliver(effects);
                 assert!(network.state(viewer).pairs.iter().any(|p| p.id == trial.id));
@@ -4614,7 +4614,7 @@ fn coordinated_udp_preparation_uses_current_capability_and_never_restarts_a_conn
             )
             .unwrap(),
             101,
-        );
+        ).effects;
         network.deliver(effects);
         assert!(!network.state(host).pairs.iter().any(|p| p.id == failed_id));
     }
@@ -5201,7 +5201,7 @@ fn unfamiliar_screen_readiness_preserves_the_native_snapshot() {
     let title = json!({"type":"set_title","publicationId":screen,"title":"Current screen"});
     let input = network
         .authority
-        .handle(publisher, Request::parse(&title.to_string()).unwrap(), 100)
+        .handle(publisher, Request::parse(&title.to_string()).unwrap(), 100).effects
         .events
         .into_iter()
         .find_map(|(_, event)| match event {
@@ -5638,10 +5638,10 @@ fn in_flight_room_updates_merge_at_the_room_host() {
         owner,
         patch(json!({"access":"private","hidden":true,"picture":image,"password":"fixture"})),
         100,
-    );
+    ).effects;
     let audio = network
         .authority
-        .handle(owner, patch(json!({"voiceBitrate":96000})), 100);
+        .handle(owner, patch(json!({"voiceBitrate":96000})), 100).effects;
     network.deliver(privacy);
     network.deliver(audio);
     let policy = network.policy(&room);
@@ -5660,13 +5660,13 @@ fn in_flight_room_updates_merge_at_the_room_host() {
 
     let unauthorized = network
         .authority
-        .handle(outsider, patch(json!({"access":"public"})), 101);
+        .handle(outsider, patch(json!({"access":"public"})), 101).effects;
     network.deliver(unauthorized);
     assert!(network.policy(&room).access == RoomAccess::Private);
     let clear =
         network
             .authority
-            .handle(owner, patch(json!({"picture":null,"password":null})), 102);
+            .handle(owner, patch(json!({"picture":null,"password":null})), 102).effects;
     network.deliver(clear);
     let policy = network.policy(&room);
     assert!(
@@ -5687,7 +5687,7 @@ fn busy_room_retries_the_personal_limit_on_the_next_snapshot() {
     let mut pending = Vec::new();
     for _ in 0..64 {
         let request = Request::parse(&json!({"type":"browse","roomId":room,"active":true}).to_string()).unwrap();
-        let effect = network.authority.handle(socket, request, 100);
+        let effect = network.authority.handle(socket, request, 100).effects;
         assert!(effect.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
         pending.push(effect);
     }
@@ -5879,7 +5879,7 @@ fn resuming_without_peer_transport_retires_media_and_file_routes_but_keeps_room_
     // The writer has already performed this operation against the previous endpoints.
     let request = |value: Value| piik_channel_core::wire::Request::parse(&value.to_string()).unwrap();
     let browse_turn = net.authority.handle(owner, request(json!({"type":"browse","roomId":room,
-        "active":true,"requestId":"pending-browse"})), 100);
+        "active":true,"requestId":"pending-browse"})), 100).effects;
     let input = browse_turn.events.into_iter().find_map(|(_, event)| match event {
         Event::HostInput { input, .. } => Some(input),
         _ => None,
@@ -5888,8 +5888,8 @@ fn resuming_without_peer_transport_retires_media_and_file_routes_but_keeps_room_
     assert!(old_output.projection.relay_session_ids.contains(&participant));
     let sync = net.authority.handle(resumed, request(json!({"type":"join","name":"Same reader",
         "credential":credential,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"sessionId":participant,
-        "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()})), 101);
-    let pending = net.authority.handle(owner, request(json!({"type":"host_output","roomId":room,"output":old_output})), 101);
+        "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()})), 101).effects;
+    let pending = net.authority.handle(owner, request(json!({"type":"host_output","roomId":room,"output":old_output})), 101).effects;
     assert!(!pending.events.iter().any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. } | Event::Reply { room_id: Some(_), .. })));
     net.deliver(pending);
     let effects = net.deliver(sync);

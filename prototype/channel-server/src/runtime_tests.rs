@@ -332,7 +332,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     let join=Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
         "name":"Visitor","signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap();
     assert!(restored
-        .handle(Uuid::new_v4(), join, 1)
+        .handle(Uuid::new_v4(), join, 1).effects
         .events
         .iter()
         .any(|(_, event)| matches!(event, Event::Welcome { .. })));
@@ -1732,11 +1732,20 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
         == native));
     let query = json!({"type":"room_topology", "roomId":"living", "requestId":"topology"});
     let checkpoint = serde_json::to_value(hub.lock().unwrap().authority.export_backup()).unwrap();
-    assert!(!hub
-        .lock()
-        .unwrap()
-        .authority
-        .changes_metadata(Uuid::nil(), &Request::parse(&query.to_string()).unwrap()));
+    {
+        // A query commits without a durable change, so the hub saves nothing for it.
+        let mut authority = hub.lock().unwrap().authority.clone();
+        let connection = authority.current_connection(admin_session).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let query = Request::parse(&query.to_string()).unwrap();
+        assert!(matches!(
+            authority.handle(connection, query, now).outcome,
+            piik_channel_core::Outcome::Committed(piik_channel_core::Commit { durable: None, .. })
+        ));
+    }
     admin
         .send(Message::Text(query.to_string().into()))
         .await
@@ -3694,7 +3703,7 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
         for room in &rooms {
             let effects = hub.authority.handle(connection, Request::parse(&json!({
                 "type":"admit_room", "room":room,
-            }).to_string()).unwrap(), now());
+            }).to_string()).unwrap(), now()).effects;
             assert!(effects.close.is_empty());
             assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
         }

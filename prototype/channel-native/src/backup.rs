@@ -652,7 +652,7 @@ mod tests {
             let connection = Uuid::new_v4();
             let request = serde_json::json!({"type":"join","major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"canUsePeerTransport":false,"name":format!("Friend {index}"),"ownerKey":(index==0).then_some("owner"),"signingKey":vec![1;32]});
             let effects =
-                authority.handle(connection, Request::parse(&request.to_string()).unwrap(), 0);
+                authority.handle(connection, Request::parse(&request.to_string()).unwrap(), 0).effects;
             let (credential, _) = effects
                 .events
                 .into_iter()
@@ -667,7 +667,7 @@ mod tests {
                 .unwrap();
             let update = serde_json::json!({"type":"set_profile","name":format!("Friend {index}"),"avatar":avatar});
             let updated =
-                authority.handle(connection, Request::parse(&update.to_string()).unwrap(), 0);
+                authority.handle(connection, Request::parse(&update.to_string()).unwrap(), 0).effects;
             assert!(!updated
                 .events
                 .iter()
@@ -681,7 +681,7 @@ mod tests {
                 connection,
                 Request::parse(r#"{"type":"leave"}"#).unwrap(),
                 0,
-            );
+            ).effects;
         }
         let metadata = authority.export_backup();
         assert!(serde_json::to_vec(&metadata)?.len() > RECORD_BYTES);

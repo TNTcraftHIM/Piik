@@ -53,7 +53,7 @@ fn changing_the_screen_helper_updates_visibility_of_its_existing_pair() {
         let browse = json!({"type":"browse","roomId":room,"active":true});
         let effects =
             net.authority
-                .handle(source, Request::parse(&browse.to_string()).unwrap(), 102);
+                .handle(source, Request::parse(&browse.to_string()).unwrap(), 102).effects;
         let input = effects
             .events
             .iter()
@@ -153,7 +153,7 @@ fn losing_the_only_file_pair_withdraws_the_grant_before_host_ack() {
     let failure = json!({"type":"link_state","pairId":pair_id,"state":"failed"});
     let effects =
         net.authority
-            .handle(receiver, Request::parse(&failure.to_string()).unwrap(), 101);
+            .handle(receiver, Request::parse(&failure.to_string()).unwrap(), 101).effects;
     assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { room_id, input }
         if room_id == &room && input.failed_pairs.iter().any(|pair| (pair.first, pair.second) == (a.min(b), a.max(b))))));
     for target in [source, receiver] {
@@ -194,7 +194,7 @@ fn confirmation_during_scope_change_wakes_the_host_after_ack() {
 
     let effects = net
         .authority
-        .handle(other, Request::parse(r#"{"type":"leave"}"#).unwrap(), 101);
+        .handle(other, Request::parse(r#"{"type":"leave"}"#).unwrap(), 101).effects;
     let input = effects
         .events
         .into_iter()
@@ -207,7 +207,7 @@ fn confirmation_during_scope_change_wakes_the_host_after_ack() {
     let report = json!({"type":"link_state","pairId":pair_id,"state":"connected"});
     let effects = net
         .authority
-        .handle(viewer, Request::parse(&report.to_string()).unwrap(), 102);
+        .handle(viewer, Request::parse(&report.to_string()).unwrap(), 102).effects;
     assert!(!effects
         .events
         .iter()
@@ -225,7 +225,7 @@ fn confirmation_during_scope_change_wakes_the_host_after_ack() {
                 },
             },
             103,
-        )
+        ).effects
     };
     let effects = acknowledge(&mut net, input);
     let mut updates = effects

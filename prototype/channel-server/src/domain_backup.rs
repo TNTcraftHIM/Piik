@@ -14,7 +14,7 @@ use piik_channel_core::{
 };
 use piik_channel_native::{
     backup::{self as native_backup, RoomSnapshot, StagedBackup},
-    session::{ExistingRoomRestore, HostCommand},
+    session::{ExistingRoomRestore, HostCommand, OpenRoomError},
 };
 use std::sync::MutexGuard;
 use tokio::sync::{mpsc, oneshot};
@@ -247,7 +247,7 @@ pub(super) async fn create_copy(
                 Json(serde_json::json!({ "room": room })),
             )
                 .into_response()),
-            Ok(Err(code)) if code.reason() == "room_created_connection_failed" => Err((
+            Ok(Err(code @ OpenRoomError::MayExist(_))) => Err((
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({ "error": code.reason(), "roomId": room_id })),
             )),

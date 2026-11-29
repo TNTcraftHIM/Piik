@@ -147,7 +147,7 @@ fn review_admit(core: &mut piik_channel_core::Authority, connection: Uuid, key: 
         )
         .unwrap(),
         0,
-    )
+    ).effects
     .events
     .into_iter()
     .find_map(|(_, e)| match e {
@@ -172,7 +172,7 @@ fn review_host_turn(
             },
         },
         1,
-    )
+    ).effects
 }
 fn review_register(
     core: &mut piik_channel_core::Authority,
@@ -188,7 +188,7 @@ fn review_register(
             },
         },
         0,
-    );
+    ).effects;
     core.handle(
         host_connection,
         piik_channel_core::wire::Request {
@@ -199,7 +199,7 @@ fn review_register(
             },
         },
         0,
-    )
+    ).effects
     .events
     .into_iter()
     .find_map(|(_, e)| match e {
@@ -234,7 +234,7 @@ fn unchanged_host_projection_keeps_replies_without_rebroadcasting_room_state() {
     let enter = core.handle(owner, Request {
         request_id: Some("enter".into()),
         command: Command::EnterRoom { room_id: "emission-review".into(), password: None, invite_key: None },
-    }, 2);
+    }, 2).effects;
     let input = enter.events.into_iter().find_map(|(_, event)| match event {
         Event::HostInput { input, .. } => Some(input), _ => None,
     }).unwrap();
@@ -247,7 +247,7 @@ fn unchanged_host_projection_keeps_replies_without_rebroadcasting_room_state() {
     let read = core.handle(owner, Request {
         request_id: Some("read".into()),
         command: Command::Browse { room_id: "emission-review".into(), active: true },
-    }, 3);
+    }, 3).effects;
     let input = read.events.into_iter().find_map(|(_, event)| match event {
         Event::HostInput { input, .. } => Some(input), _ => None,
     }).unwrap();
@@ -280,7 +280,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
         review_admit(&mut core, owner, "owner");
         let joined = core.handle(reader, Request::parse(&serde_json::json!({
             "type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor, "name":"Reader", "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([2; 32]).signing_key()
-        }).to_string()).unwrap(), 0);
+        }).to_string()).unwrap(), 0).effects;
         let (reader_session, credential) = joined
             .events
             .into_iter()
@@ -355,7 +355,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                     command: Command::Leave,
                 },
                 1,
-            );
+            ).effects;
             let state = retired
                 .events
                 .iter()
@@ -378,7 +378,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                 },
             },
             1,
-        );
+        ).effects;
         let input = pending
             .events
             .into_iter()
@@ -395,7 +395,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
             core.handle(replacement, Request::parse(&serde_json::json!({
                 "type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor, "name":"Reader", "credential":credential, "sessionId":reader_session,
                 "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([2; 32]).signing_key()
-            }).to_string()).unwrap(), 2);
+            }).to_string()).unwrap(), 2).effects;
         }
         let effects = match case {
             "leave" => core.handle(
@@ -405,7 +405,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                     command: Command::Leave,
                 },
                 2,
-            ),
+            ).effects,
             "expire" => {
                 let grace = core.disconnect(owner, 2);
                 let state = grace
@@ -437,7 +437,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                     },
                 },
                 2,
-            ),
+            ).effects,
             _ => core.handle(
                 owner,
                 Request {
@@ -448,7 +448,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                     },
                 },
                 2,
-            ),
+            ).effects,
         };
         if matches!(case, "stop" | "leave" | "expire" | "rebind") {
             let state = effects
@@ -517,7 +517,7 @@ fn room_host_cannot_complete_an_unissued_other_room_request() {
                 },
             },
             0,
-        )
+        ).effects
         .events
         .into_iter()
         .find_map(|(connection, e)| match e {
@@ -586,7 +586,7 @@ fn room_entry_waits_for_commit_without_blocking_site_identity() {
                 },
             },
             0,
-        )
+        ).effects
         .events
         .into_iter()
         .find_map(|(target, e)| match e {
@@ -628,7 +628,7 @@ fn room_entry_waits_for_commit_without_blocking_site_identity() {
         )
         .unwrap(),
         1,
-    );
+    ).effects;
     let input = effects
         .events
         .into_iter()
@@ -648,7 +648,7 @@ fn room_entry_waits_for_commit_without_blocking_site_identity() {
             },
         },
         2,
-    );
+    ).effects;
     assert!(effects
         .events
         .iter()
@@ -664,7 +664,7 @@ fn room_entry_waits_for_commit_without_blocking_site_identity() {
             },
         },
         3,
-    );
+    ).effects;
     assert!(!stopped.close.contains(&c));
     assert!(stopped.events.iter().any(|(target,e)| *target==c && matches!(e,
         Event::Reply { room_id: Some(_), request_id: id, result: ReplyResult::Unknown } if id=="entry")));
@@ -692,7 +692,7 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
                 },
             },
             0,
-        )
+        ).effects
         .events
         .into_iter()
         .find_map(|(target, e)| match e {
@@ -755,7 +755,7 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
             },
         },
         1,
-    );
+    ).effects;
     let input = effects
         .events
         .into_iter()
@@ -775,7 +775,7 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
             },
         },
         1,
-    );
+    ).effects;
     assert!(queued
         .events
         .iter()
@@ -806,7 +806,7 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
             },
         },
         2,
-    );
+    ).effects;
     let state = effects
         .events
         .into_iter()
@@ -898,7 +898,7 @@ fn review_confirm_pairs(
                                 },
                             },
                             1,
-                        )
+                        ).effects
                         .events,
                     );
                 }
@@ -949,7 +949,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                     },
                 },
                 0,
-            )
+            ).effects
             .events
             .into_iter()
             .find_map(|(_, e)| {
@@ -1027,7 +1027,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                         command,
                     },
                     1,
-                );
+                ).effects;
                 let input = effects
                     .events
                     .into_iter()
@@ -1154,7 +1154,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                                 },
                             },
                             2,
-                        )
+                        ).effects
                         .events
                         .into_iter()
                         .find_map(|(target, e)| {
@@ -1248,7 +1248,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
                 },
             },
             1,
-        )
+        ).effects
         .events
         .into_iter()
         .find_map(|(target, event)| match event {
@@ -1272,7 +1272,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
                     command,
                 },
                 1,
-            )
+            ).effects
             .events
             .into_iter()
             .find_map(|(_, event)| match event {
@@ -1431,7 +1431,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
                 .find(|p| p.peer_id == relay).unwrap().id;
             core.handle(connections[0], Request { request_id: None, command: Command::LinkState {
                 pair_id: carrier, state: piik_channel_core::wire::LinkState::Failed,
-            }}, 1);
+            }}, 1).effects;
             let mut invalid = published.clone();
             invalid.projection.views.get_mut(&relay).unwrap().watch_bytes[0].upstream = Some(branch);
             assert!(review_host_turn(&mut core, connections[0], room_id, invalid).events.iter()
@@ -1669,7 +1669,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
             )
             .unwrap(),
             1,
-        );
+        ).effects;
         let admitted = effects.events
         .iter()
         .find_map(|(_, event)| match event {
@@ -1789,7 +1789,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
                 },
             },
             1,
-        );
+        ).effects;
         assert_eq!(
             rejected(review_host_turn(&mut core, writer, room, output.clone())),
             socket == writer
@@ -1871,18 +1871,18 @@ fn room_topology_exposes_only_admitted_pairs_inside_the_current_room_scope() {
         core.handle(
             writer,
             Request {
-                request_id: None,
+                request_id: Some("topology".into()),
                 command: Command::RoomTopology {
                     room_id: room.into(),
                     publication_id: None,
                 },
             },
             1,
-        )
+        ).effects
         .events
         .into_iter()
         .find_map(|(_, event)| match event {
-            Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } | Event::Deferred { result: ReplyResult::Topology { topology }, .. } => Some(topology),
+            Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } => Some(topology),
             _ => None,
         })
         .unwrap()
@@ -1913,7 +1913,7 @@ fn room_topology_exposes_only_admitted_pairs_inside_the_current_room_scope() {
                 },
             },
             1,
-        );
+        ).effects;
     }
     assert!(topology(&mut core).pairs[0].confirmed);
 }
@@ -1960,7 +1960,7 @@ fn relay_candidates_admit_the_writer_and_voice_member_within_the_room_grant() {
             },
         },
         1,
-    );
+    ).effects;
     let input = joined
         .events
         .into_iter()
@@ -2059,7 +2059,7 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
                 command,
             },
             1,
-        )
+        ).effects
     };
     let register = |core: &mut Authority, room: RoomSummary, resume_binding| {
         host_input(request(
@@ -2090,7 +2090,7 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
 
     // The writer committed the rename before its reply reached the domain.
     let rename = Request::parse(&serde_json::json!({"type":"update_room","roomId":id,"name":"Changed","icon":"couch","access":"public","hidden":false}).to_string()).unwrap();
-    let rename = host_input(domain.handle(connection, rename, 2));
+    let rename = host_input(domain.handle(connection, rename, 2).effects);
     host.dispatch(rename).unwrap();
     drop(host);
     let mut host = StoredRoomHost::open(&path).unwrap();
@@ -2164,7 +2164,7 @@ fn new_host_action_uses_the_pending_revision_and_a_later_projection_remains_usab
         core.handle(owner, Request {
             request_id: Some(id.into()),
             command: Command::EnterRoom { room_id: room_id.into(), password: None, invite_key: None },
-        }, 2).events.into_iter().find_map(|(_, event)| match event {
+        }, 2).effects.events.into_iter().find_map(|(_, event)| match event {
             Event::HostInput { input, .. } => Some(input),
             _ => None,
         }).unwrap()
@@ -2192,7 +2192,7 @@ fn new_host_action_uses_the_pending_revision_and_a_later_projection_remains_usab
     let unsupported = |core: &mut Authority, binding_id| core.handle(owner, Request {
         request_id: None,
         command: Command::HostUnsupported { room_id: room_id.into(), binding_id, revision: first.revision },
-    }, 3);
+    }, 3).effects;
     let stale = unsupported(&mut core, Uuid::new_v4());
     assert!(matches!(stale.events.as_slice(), [(_, Event::Error { code, .. })] if code == "stale_room_host"));
     let answered = unsupported(&mut core, first.binding_id);

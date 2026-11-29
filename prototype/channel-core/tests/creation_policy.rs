@@ -69,7 +69,7 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
         Request::parse(&json!({"type":"browse","roomId":private,"active":true}).to_string())
             .unwrap(),
         100,
-    );
+    ).effects;
     let input = turn
         .events
         .into_iter()
@@ -146,11 +146,11 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
     );
     let removed = site.command(
         owner,
-        json!({"type":"delete_room","roomId":private,"deleteData":true}),
+        json!({"type":"delete_room","roomId":private,"deleteData":true,"requestId":"remove"}),
     );
     assert!(removed.events.iter().any(|(_, event)| matches!(
         event,
-        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. } | Event::Deferred { result: ReplyResult::Deleted { data_removed: false }, .. }
+        Event::Reply { room_id: Some(_), result: ReplyResult::Deleted { data_removed: false }, .. }
     )));
     let checkpoint = site.authority.export_state();
     let mut restored = RoomNetwork::new();
@@ -204,7 +204,7 @@ fn only_creating_session_can_cancel_an_unbound_room() {
     site.command(stranger, json!({"type":"join","name":"Other"}));
     let bound = site.create(creator, RoomAccess::Public, false);
     let summary = RoomSummary::from_policy(&site.policy(&bound));
-    let create = json!({"type":"create_room","room":summary});
+    let create = json!({"type":"create_room","room":summary,"requestId":"create"});
     let mut pending = String::new();
     for _ in 1..32 {
         pending = site
@@ -212,7 +212,7 @@ fn only_creating_session_can_cancel_an_unbound_room() {
             .events
             .into_iter()
             .find_map(|(_, event)| match event {
-                Event::Reply { result: ReplyResult::RoomCreated { room }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id),
+                Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id),
                 _ => None,
             })
             .unwrap();
@@ -242,6 +242,6 @@ fn only_creating_session_can_cancel_an_unbound_room() {
         .command(creator, create.clone())
         .events
         .iter()
-        .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
+        .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. })));
     denied(site.command(creator, create), "room_limit");
 }

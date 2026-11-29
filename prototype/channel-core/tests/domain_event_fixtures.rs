@@ -26,7 +26,6 @@ fn native_reader_accepts_every_known_domain_event() {
         ($($variant:ident => $event:expr,)*) => {{
             let variant = |event: Event| match event {
                 $(Event::$variant { .. } => stringify!($variant),)*
-                Event::Deferred { .. } => "internal completion",
                 Event::ConversationWelcome { .. } | Event::ConversationState { .. } => {
                     "serialize-only conversation snapshot"
                 }
@@ -51,7 +50,7 @@ fn native_reader_accepts_every_known_domain_event() {
     let connection = Uuid::from_u128(1);
     let signer = SessionSigner::from_seed([1; 32]);
     let mut command =
-        |input: Value| authority.handle(connection, Request::parse(&input.to_string()).unwrap(), 0);
+        |input: Value| authority.handle(connection, Request::parse(&input.to_string()).unwrap(), 0).effects;
     let admitted = command(json!({
         "type": "join", "major": PRODUCT_VERSION.major, "minor": PRODUCT_VERSION.minor,
         "canUsePeerTransport": false, "name": "Owner", "ownerKey": "owner",
@@ -151,11 +150,7 @@ fn native_reader_accepts_every_known_domain_event() {
                 tracks: None,
             },
         },
-        Error => &Event::completion(
-            None,
-            Some(room.id.clone()),
-            ReplyResult::Error { code: "room_access_required".into() },
-        ),
+        Error => &Event::failure(None, Some(room.id.clone()), "room_access_required"),
     }
 }
 

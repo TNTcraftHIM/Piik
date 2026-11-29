@@ -595,7 +595,5 @@ fn domain_terminals_and_notifications_have_distinct_wire_roles() {
     assert!(matches!(notice, Event::Unknown));
     assert!(matches!(Request::parse(r#"{"type":"later_command","requestId":"a","detail":3}"#),
         Err((Some(id), "unsupported")) if id == "a"));
-    let deferred = Event::completion(None, Some("r".into()), ReplyResult::Deleted { data_removed: true });
-    assert!(matches!(deferred, Event::Deferred { .. }));
-    assert!(serde_json::to_value(deferred).is_err());
+    assert!(Event::completion(None, Some("r".into()), ReplyResult::Deleted { data_removed: true }).is_none());
 }

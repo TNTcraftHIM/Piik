@@ -62,6 +62,14 @@ pub struct Outcome {
     pub replies: Vec<RetiredRoomReply>,
     pub broadcast: bool,
     pub leave: bool,
+    pub record: Option<Record>,
+}
+
+/// The durable record a committed command changed.
+#[derive(Clone, Copy)]
+pub(crate) enum Record {
+    User,
+    Header,
 }
 
 fn screen_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap<Uuid, crate::Endpoint>) -> bool {
@@ -241,6 +249,7 @@ impl Channel {
         let mut observed_peer = None;
         let mut leave = false;
         let mut replies = Vec::new();
+        let mut record = None;
         match command {
             Command::Join { .. } => return Err("already_joined"),
             Command::SetProfile { name, avatar } => {
@@ -249,6 +258,7 @@ impl Channel {
                     .get_mut(&user_id)
                     .unwrap()
                     .set_profile(name, avatar)?;
+                record = broadcast.then_some(Record::User);
             }
             Command::UpdateDomain { name, icon, ask_unnamed_member_name } => {
                 if user_id != self.identity.owner_id {
@@ -264,6 +274,7 @@ impl Channel {
                     self.ask_unnamed_member_name = ask;
                 }
                 broadcast = true;
+                record = Some(Record::Header);
             }
             Command::SetRoomCreationPolicy { policy } => {
                 if user_id != self.identity.owner_id {
@@ -271,6 +282,7 @@ impl Channel {
                 }
                 replies = self.set_room_creation_policy(policy);
                 broadcast = true;
+                record = Some(Record::Header);
             }
             Command::HostRegister { .. }
             | Command::Conversation { .. }
@@ -440,6 +452,7 @@ impl Channel {
             replies,
             broadcast,
             leave,
+            record,
         })
     }
 

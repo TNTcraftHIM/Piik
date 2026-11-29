@@ -212,7 +212,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
             let leaver = Uuid::new_v4();
             join(&mut network, leaver);
             let leave = piik_channel_core::wire::Request::parse(r#"{"type":"leave"}"#).unwrap();
-            let effects = network.authority.handle(leaver, leave, 101);
+            let effects = network.authority.handle(leaver, leave, 101).effects;
             assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
             effects
         });
@@ -323,7 +323,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
     let register = piik_channel_core::wire::Request::parse(
         &json!({"type":"host_register","room":summary,"resumeBinding":address.binding_id}).to_string(),
     ).unwrap();
-    let resume = network.authority.handle(owner, register, 108);
+    let resume = network.authority.handle(owner, register, 108).effects;
     refused(&mut network, owner, reader, &private_reply, "room_busy");
     network.deliver(resume);
     relay(&mut network, owner, reader, &private_reply);
@@ -337,7 +337,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
     let revoke = piik_channel_core::wire::Request::parse(
         &json!({"type":"revoke_room_access","roomId":room,"userId":reader_user}).to_string(),
     ).unwrap();
-    let revoke = network.authority.handle(owner, revoke, 110);
+    let revoke = network.authority.handle(owner, revoke, 110).effects;
     let input = revoke.events.into_iter().find_map(|(_, event)| match event {
         Event::HostInput { input, .. } => Some(input),
         _ => None,
@@ -348,11 +348,11 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
     // An unrelated later input supersedes this projection while the durable
     // removal of the reader's grant already took effect at the room writer.
     let leave = piik_channel_core::wire::Request::parse(r#"{"type":"leave"}"#).unwrap();
-    let cover = network.authority.handle(outsider, leave, 111);
+    let cover = network.authority.handle(outsider, leave, 111).effects;
     let output = piik_channel_core::wire::Request::parse(
         &json!({"type":"host_output","roomId":room,"output":revoked}).to_string(),
     ).unwrap();
-    let stale = network.authority.handle(owner, output, 112);
+    let stale = network.authority.handle(owner, output, 112).effects;
     assert!(!stale.events.iter().any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
     refused(&mut network, owner, reader, &private_reply, "room_busy");
     network.deliver(cover);
@@ -415,7 +415,7 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     // Confirming the transport changes the room's routes while its writer still holds this reply.
     let link = json!({"type":"link_state","pairId":pair,"state":"connected"});
     network.command(owner, link.clone());
-    let route = network.authority.handle(reader, piik_channel_core::wire::Request::parse(&link.to_string()).unwrap(), 101);
+    let route = network.authority.handle(reader, piik_channel_core::wire::Request::parse(&link.to_string()).unwrap(), 101).effects;
     assert!(route.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
     relay(&mut network, owner, reader, &confirmed);
     network.deliver(route);
@@ -430,7 +430,7 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     let confirmed = signer.sign(owner_session, &replies[0]).unwrap();
     // This real permission check will fail. Read remains available after the writer answers.
     let change = json!({"type":"revoke_room_access","roomId":room,"userId":owner_user});
-    let covering = network.authority.handle(owner, piik_channel_core::wire::Request::parse(&change.to_string()).unwrap(), 102);
+    let covering = network.authority.handle(owner, piik_channel_core::wire::Request::parse(&change.to_string()).unwrap(), 102).effects;
     assert!(covering.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
     let blocked = network.command(owner, json!({"type":"conversation","packet":confirmed,"requestId":"writer-send"}));
     assert!(!blocked.events.iter().any(|(_, event)| matches!(event, Event::Conversation { .. })));
@@ -575,7 +575,7 @@ fn unsupported_read_policy_recovers_through_one_writer_sync() {
     relay(&mut network, reader, owner, &history);
 
     let handle = |net: &mut RoomNetwork, request: serde_json::Value| {
-        net.authority.handle(owner, Request::parse(&request.to_string()).unwrap(), 101)
+        net.authority.handle(owner, Request::parse(&request.to_string()).unwrap(), 101).effects
     };
     let take_input = |net: &mut RoomNetwork, request| {
         handle(net, request).events.into_iter().find_map(|(_, event)| match event {

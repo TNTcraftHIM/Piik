@@ -222,7 +222,7 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
             connection,
             Request::parse(&command.to_string()).unwrap(),
             now,
-        )
+        ).effects
     }
     fn state(effects: &Effects, connection: Uuid) -> &Snapshot {
         effects

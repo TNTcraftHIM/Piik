@@ -19,7 +19,7 @@ fn apply(core: &mut Authority, connection: Uuid, mut command: Value, now: u64) -
         connection,
         Request::parse(&command.to_string()).unwrap(),
         now,
-    )
+    ).effects
 }
 
 fn welcome(effects: Effects, connection: Uuid) -> (Uuid, String, Snapshot) {
@@ -354,7 +354,7 @@ fn join_version_is_checked_before_admission_and_tracks_the_resumed_signer() {
     let resume = json!({"type":"join","major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
         "snapshotForm":"conversation","name":"Friend","sessionId":session_id,"credential":credential,
         "signingKey":vec![2; 32]});
-    let resumed = core.handle(Uuid::new_v4(), Request::parse_first(&resume.to_string()).ok().unwrap(), 1);
+    let resumed = core.handle(Uuid::new_v4(), Request::parse_first(&resume.to_string()).ok().unwrap(), 1).effects;
     assert_eq!(resumed.close, [connection]);
     let Event::ConversationWelcome { version, state, .. } = &resumed.events[0].1 else { panic!("expected resumed welcome") };
     assert_eq!(*version, PRODUCT_VERSION);

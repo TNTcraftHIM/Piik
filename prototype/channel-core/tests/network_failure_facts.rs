@@ -240,7 +240,7 @@ fn replaced_pair(media_failure_first: bool) {
     .events
     .into_iter()
     .find_map(|(_, event)| match event {
-        Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } | Event::Deferred { result: ReplyResult::Topology { topology }, .. } => Some(topology),
+        Event::Reply { room_id: Some(_), result: ReplyResult::Topology { topology }, .. } => Some(topology),
         _ => None,
     })
     .unwrap();

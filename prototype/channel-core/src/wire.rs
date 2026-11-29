@@ -293,7 +293,7 @@ impl Request {
     /// Check the Join header before decoding fields owned by its major version.
     pub fn parse_first(text: &str) -> Result<Self, Box<Event>> {
         fn error((id, code): (Option<String>, &'static str)) -> Box<Event> {
-            Box::new(Event::completion(id, None, ReplyResult::Error { code: code.into() }))
+            Box::new(Event::failure(id, None, code))
         }
         let input: Value = serde_json::from_str(text).map_err(|_| error((None, "invalid_request")))?;
         if input["type"] == "join"
@@ -1224,12 +1224,6 @@ pub enum Event {
         room_id: Option<String>,
         result: ReplyResult,
     },
-    /// An ID-less successful operation may still require a hosted storage commit.
-    #[serde(skip)]
-    Deferred {
-        room_id: Option<String>,
-        result: ReplyResult,
-    },
     HostBound {
         room_id: String,
         binding_id: Uuid,
@@ -1303,11 +1297,20 @@ fn reply_room<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, 
 }
 
 impl Event {
-    pub fn completion(request_id: Option<String>, room_id: Option<String>, result: ReplyResult) -> Self {
+    /// A request's completion. Without a request ID only a failure has a recipient.
+    pub fn completion(request_id: Option<String>, room_id: Option<String>, result: ReplyResult) -> Option<Self> {
         match (request_id, result) {
-            (Some(request_id), result) => Self::Reply { request_id, room_id, result },
-            (None, ReplyResult::Error { code }) => Self::Error { code, room_id },
-            (None, result) => Self::Deferred { room_id, result },
+            (request_id, ReplyResult::Error { code }) => Some(Self::failure(request_id, room_id, code)),
+            (Some(request_id), result) => Some(Self::Reply { request_id, room_id, result }),
+            (None, _) => None,
+        }
+    }
+
+    pub fn failure(request_id: Option<String>, room_id: Option<String>, code: impl Into<String>) -> Self {
+        let code = code.into();
+        match request_id {
+            Some(request_id) => Self::Reply { request_id, room_id, result: ReplyResult::Error { code } },
+            None => Self::Error { code, room_id },
         }
     }
 }
