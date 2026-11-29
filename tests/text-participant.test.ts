@@ -21,7 +21,9 @@ test('Node text conversation ignores unrelated media descriptions and retains si
     origin: 'http://127.0.0.1', roomId: 'room', name: 'Text fixture' });
   const commands: string[] = [], live: ChannelMessage[] = [], errors: unknown[] = [];
   const storedMessage = { ...message, reactions: { revision: 0, counts: {} } };
-  let contradictDelete = false, futureDelete = false;
+  let contradictDelete = false;
+  let futureDelete: object | undefined;
+  let heldHistory: (() => void) | undefined;
   const firstLive = new Promise<ChannelMessage>(resolve => client.once('ready', () => client.once('live', resolve)));
   client.on('live', value => live.push(value));
   server.on('connection', (socket, request) => socket.on('message', raw => {
@@ -64,14 +66,21 @@ test('Node text conversation ignores unrelated media descriptions and retains si
               socket.send(JSON.stringify({ type: 'conversation', packet }));
             };
             if (request.command.type === 'history') {
-              reply({ type: 'history_page', parts: ['inlineImages'], messages: [{ ...message, reactions: { revision: 0, counts: {} } }], hasMore: false, oldestSeq: 1, before: null });
+              const deliverHistory = () => reply({ type: 'history_page', parts: ['inlineImages'], messages: [{ ...message, reactions: { revision: 0, counts: {} } }], hasMore: false, oldestSeq: 1, before: null });
+              if (futureDelete) heldHistory = deliverHistory;
+              else deliverHistory();
             } else if (request.command.type === 'delete_message') {
               expect(request.command).toEqual({ type: 'delete_message', messageSeq: message.seq, messageId: message.id });
               socket.send(JSON.stringify({ type: 'reply', requestId: address.requestId, result: { type: 'done' } }));
               socket.send(JSON.stringify({ type: 'reply', roomId: 'room', requestId: address.requestId, result: { type: 'done' } }));
               reply({ type: 'live_message', message }, 'notice');
               reply({ type: 'future_activity' }, 'notice');
-              if (futureDelete) reply({ type: 'future_result' });
+              if (futureDelete) {
+                expect(heldHistory).toBeTypeOf('function');
+                reply(futureDelete);
+                heldHistory!();
+                heldHistory = undefined;
+              }
               else if (contradictDelete) reply({ type: 'confirmed', message: storedMessage, inserted: false });
               reply({ type: 'message_deleted', messageSeq: message.seq });
             } else {
@@ -110,8 +119,17 @@ test('Node text conversation ignores unrelated media descriptions and retains si
     client.on('confirmed', value => receipts.push(value));
     await expect(client.deleteOwnMessage(confirmed)).rejects.toThrow('invalid_response');
     expect(receipts).toEqual([]);
-    futureDelete = true;
-    await expect(client.deleteOwnMessage(confirmed)).rejects.toThrow('unknown_outcome');
+    for (const outcome of [
+      { type: 'future_result' },
+      { type: 'reaction', nonce: 5, event: { id: randomUUID(), occurredAt: 1, senderUserId: user, reaction: 'heart', target: { type: 'future_target' } } },
+    ]) {
+      futureDelete = outcome;
+      const history = client.history();
+      const [page] = await Promise.all([history, expect(client.deleteOwnMessage(confirmed)).rejects.toThrow('unknown_outcome')]);
+      expect(page.messages).toEqual([storedMessage]);
+      expect(commands.filter(command => command === 'join')).toHaveLength(1);
+      expect(client.summary()).toMatchObject({ reading: true, bindingId: binding });
+    }
     // A signed receipt can arrive during the old socket's closing handshake.
     const send = client.chat('notice');
     const reconnect = client.reconnect();
@@ -121,7 +139,7 @@ test('Node text conversation ignores unrelated media descriptions and retains si
     expect(receipts).toHaveLength(1);
     expect(live.filter(entry => entry.text === 'live')).toHaveLength(1);
     await client.stop();
-    expect(commands).toEqual(['join', 'browse', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'join', 'browse', 'leave']);
+    expect(commands).toEqual(['join', 'browse', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'join', 'browse', 'leave']);
     expect(errors).toEqual([]);
   } finally {
     await client.stop();
