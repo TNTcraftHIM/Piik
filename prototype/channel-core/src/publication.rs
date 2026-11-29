@@ -679,7 +679,10 @@ impl Publication {
         };
         let (sender, receiver) = (flow.sender, flow.receiver);
         self.operation = None;
-        self.refused.insert(sender);
+        // A sibling that fails is the sender's own evidence. A newcomer that fails may be the newcomer's.
+        if !child_failed || crate::study::D1_NEWCOMER_CLOSES.get() {
+            self.refused.insert(sender);
+        }
         if child_failed {
             self.fail_delivery(receiver);
             self.plan.reject_parent(receiver, sender);

@@ -100,6 +100,9 @@ pub struct Driver {
     pub harmful: bool,
     #[cfg(feature = "study")]
     withheld: BTreeSet<Uuid>,
+    /// People whose picture never proves, whatever sends it: a decoder or a downlink of their own.
+    #[cfg(feature = "study")]
+    pub unprovable: BTreeSet<usize>,
     #[cfg(feature = "study")]
     pub lost_pictures: usize,
     /// When each endpoint first saw each pair or flow id in its own state.
@@ -215,6 +218,8 @@ impl Driver {
             harmful: false,
             #[cfg(feature = "study")]
             withheld: BTreeSet::new(),
+            #[cfg(feature = "study")]
+            unprovable: BTreeSet::new(),
             #[cfg(feature = "study")]
             lost_pictures: 0,
             seen: BTreeMap::new(),
@@ -501,7 +506,7 @@ impl Driver {
                         }
                     }
                     #[cfg(feature = "study")]
-                    if self.withheld.contains(&flow.id) {
+                    if self.unprovable.contains(&person) || self.withheld.contains(&flow.id) {
                         continue;
                     }
                     #[cfg(feature = "study")]

@@ -316,6 +316,61 @@ fn d1_source_only() {
 
 #[cfg(feature = "study")]
 #[test]
+#[ignore = "study: D1, who a failed trial closes"]
+fn d1_newcomer() {
+    use piik_channel_core::study::{D1, D1_NEWCOMER_CLOSES, D1_TRIALS};
+    let timing = driver::Timing { success_ms: 500, failure_ms: 5_000, proof_ms: 500 };
+    header("D1 source only, who a failed trial closes, 300 s observation", &[
+        "case", "a newcomer's own failure", "served at end", "started", "proved", "failed",
+        "picture losses", "last first picture (ms)", "last trial ended (ms)",
+    ]);
+    for (case, viewers, cap, stuck, harmful) in [
+        ("room for all 8, the third viewer cannot prove", 8, 19, true, false),
+        ("capacity 4 of 8, quiet", 8, 4, false, false),
+        ("capacity 4 of 8, harmful", 8, 4, false, true),
+        ("capacity 2 of 19, quiet", 19, 2, false, false),
+        ("capacity 2 of 19, harmful", 19, 2, false, true),
+    ] {
+        for (rule, closes) in [("closes the sender", true), ("turns away that viewer", false)] {
+            let script = source_only_script(viewers);
+            let mut driver = d1_driver(&script, 2, cap, true, harmful, Some(timing));
+            D1_NEWCOMER_CLOSES.set(closes);
+            let arrivals: Vec<_> = (0..script.people).filter(|&p| p != script.source).collect();
+            if stuck {
+                driver.unprovable.insert(arrivals[2]);
+            }
+            let start = driver.now;
+            for &viewer in &arrivals {
+                driver.arrive(viewer);
+            }
+            let mut ever = std::collections::BTreeSet::new();
+            let (mut last_first, mut last_trial, mut seen) = (0, 0, (0, 0, 0));
+            driver.run_until(start + 300_000, |d| {
+                let active = d.active_viewers();
+                if !active.is_subset(&ever) {
+                    last_first = d.now - start;
+                    ever.extend(&active);
+                }
+                let trials = D1_TRIALS.get();
+                if (trials.1, trials.2) != (seen.1, seen.2) {
+                    last_trial = d.now - start;
+                }
+                seen = trials;
+            });
+            let served = driver.observe().parent.len();
+            let (started, proved, failed) = D1_TRIALS.get();
+            println!("| {case} | {rule} | {served} | {started} | {proved} | {failed} | {} | {last_first} | {last_trial} |",
+                driver.lost_pictures);
+            assert_eq!((driver.errors, driver.unsettled), (0, 0));
+            assert!(served <= cap.min(viewers));
+        }
+    }
+    D1_NEWCOMER_CLOSES.set(true);
+    D1.set(false);
+}
+
+#[cfg(feature = "study")]
+#[test]
 #[ignore = "study: D1 proof, generation and retry boundaries"]
 fn d1_rollback() {
     use piik_channel_core::study::D1_TRIALS;

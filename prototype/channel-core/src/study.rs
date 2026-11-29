@@ -29,6 +29,9 @@ thread_local! {
     pub static D1: Cell<bool> = const { Cell::new(false) };
     /// Measurement only: D1 generations started, proved and failed on this thread.
     pub static D1_TRIALS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+    /// D1: whether a trial that ends by its own newcomer, with no sibling failing, closes the
+    /// sender for the publication. When false only that newcomer is turned away from it.
+    pub static D1_NEWCOMER_CLOSES: Cell<bool> = const { Cell::new(true) };
 }
 
 pub(crate) fn race_direct_after() -> Option<u64> {
