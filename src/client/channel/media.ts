@@ -227,7 +227,7 @@ export class ChannelMedia {
               const current = this.peers.get(plan.id);
               if (current?.transport === transport) this.reportConnected(current);
             },
-            connectionStateChanged: () => this.publishScreenChanges(),
+            connectionStateChanged: () => this.publishChanges(),
             disconnected: () => {
               if (this.peers.get(plan.id)?.transport === transport) {
                 this.send({ type: "link_state", pairId: plan.id, state: "disconnected" });
@@ -473,7 +473,7 @@ export class ChannelMedia {
       const peer = this.peers.get(plan.id), input = peer?.inputs.get(flow.id);
       const route = { peerId: plan.peerId, flowId: flow.id };
       if (input?.failed) return;
-      if (input?.ready || input?.shown) return { step: "decoded", ...route };
+      if (input?.ready || input?.shown) return { step: "ready", ...route };
       switch (peer?.transport.pc.connectionState) {
         case "new": case "connecting": return { step: "connecting", ...route };
         case "connected": return { step: "connected", ...route };
@@ -483,7 +483,7 @@ export class ChannelMedia {
     return { step: "routing" };
   }
 
-  private publishScreenChanges(mediaChanged = false): void {
+  private publishChanges(mediaChanged = false): void {
     const stages = new Map<string, ReceiveStage | null>();
     for (const publication of this.publications) {
       if (!this.subscriptions.includes(publication.id)) continue;
@@ -508,7 +508,7 @@ export class ChannelMedia {
       if (state === "shown") {
         if (flow.selected && !input.shown) {
           input.shown = true;
-          this.publishScreenChanges();
+          this.publishChanges();
         }
       } else if (state === "failed") {
         if (onSelectedFailure && this.selectedInput(flow.publicationId)?.input === input) onSelectedFailure(flow.publicationId);
@@ -670,7 +670,7 @@ export class ChannelMedia {
     }
     if (streamsChanged) this.streams = streams;
     if (inputsChanged) this.screenInputs = screenInputs;
-    this.publishScreenChanges(streamsChanged || inputsChanged);
+    this.publishChanges(streamsChanged || inputsChanged);
   }
 
   private syncRelayMedia(needed: ReadonlyMap<string, MediaStreamTrack[]>): void {

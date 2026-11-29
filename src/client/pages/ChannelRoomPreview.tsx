@@ -35,6 +35,7 @@ const mpdTracks: WatchMpdChoice[] = [{ candidate: {"id":"10000000-0000-4000-8000
 const watchSamples = [
   ["off", "关闭", "Off"], ["owner", "分享者", "Sharer"], ["viewer", "观看者", "Viewer"],
   ["available", "尚未加入", "Available"], ["blocked", "等待手动播放", "Playback blocked"],
+  ["first-load", "首次加载", "First load"], ["buffering", "播放中缓冲", "Buffering after playback"],
   ["local-seek", "本地进度偏移", "Local seek"],
   ["native-owner", "同步网页里的视频", "Sync video on its webpage"], ["native-viewer", "观看网页视频", "Watch webpage video"],
   ["native-owner-thumbnail", "原网页与共享画面", "Original page and shared screen"],
@@ -240,7 +241,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   useEffect(() => {
     if (!watchActivity || watchMode === "available") { setWatchPlayers(new Map()); return; }
     const prepared = publishedPreview.current?.activityId === watchActivity.id ? publishedPreview.current : undefined;
-    const recorded = watchMode === "owner" || watchMode === "viewer" || watchMode === "blocked";
+    const recorded = watchMode === "owner" || watchMode === "viewer" || watchMode === "blocked" || watchMode === "buffering";
     const native = watchMode.startsWith("native-");
     const stream = streams.values().next().value;
     if (!stream) return;
@@ -249,7 +250,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       ? new URL("../../../tests/fixtures/indexed-av1.mp4", import.meta.url).href
       : "data:video/webm;base64,");
     if (!prepared) media.video.muted = true;
-    if (!recorded) { media.video.removeAttribute("src"); media.video.srcObject = stream; }
+    if (watchMode === "first-load") { media.video.removeAttribute("src"); media.video.srcObject = new MediaStream(); }
+    if (!recorded && watchMode !== "first-load") { media.video.removeAttribute("src"); media.video.srcObject = stream; }
     let pageState = { position: 42, volume: 0.35, muted: true, paused: true, rate: 1, duration: 240, readyState: 4, ended: false, buffered: [[0, 60]] as [number, number][] };
     const listeners = new Set<(event: WatchMediaEvent) => void>();
     const page = new AppPageMedia({ id: "sample-watch-page", selectedCandidateId: "sample-watch-video", read: async () => pageState, patch: async patch => {
@@ -278,11 +280,18 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     }
     const player = new WatchPlayer(watchActivity.roomId, watchActivity.sessionId === "sample-ada-session", liveMedia ?? (native ? page : media), () => setWatchPlayers(previous => new Map(previous)));
     player.mode = receiveMode;
+    if (watchMode === "buffering") {
+      // Let the real composited frame arrive, then simulate data starvation.
+      const readyState = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState")!.get!;
+      Object.defineProperty(media.video, "readyState", {
+        get: () => player.hasPresentedFrame ? 1 : readyState.call(media.video),
+      });
+    }
     if (liveMedia || native) { player.calibrate(0, performance.now()); player.update(watchActivity.playback); }
-    void player.ready(new AbortController().signal).catch(() => {});
+    if (watchMode !== "first-load") void player.ready(new AbortController().signal).catch(() => {});
     player.blockedReason = watchMode === "blocked" ? "autoplay" : watchMode === "local-seek" ? "local-seek" : null;
     if (watchMode === "website-failed") player.error = "watch_media_failed";
-    if (!recorded && !native)
+    if (!recorded && !native && watchMode !== "first-load")
       void media.ready(new AbortController().signal).then(() => media.video.play()).catch(() => {});
     setWatchPlayers(new Map([[watchActivity.id, player]]));
     return () => {
@@ -526,6 +535,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     browse: () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
+    appConnectionMetrics: async roomId => {
+      const metrics = await sample.channel.appConnectionMetrics(roomId);
+      return metrics && roomId === "friday" && query.has("udp-preparing") ? {
+        ...metrics, connections: [...metrics.connections, {
+          pairId: "sample-udp-pair", connectionId: "sample-udp", peerId: "sample-bo-session", preparingUdp: true,
+          sampleTimestampMs: null, ageMs: null, rttMs: null, bweBps: null, streams: [],
+        }],
+      } : metrics;
+    },
     roomTopology: async (roomId, publicationId) => sampleRoomTopology(state, roomId, publicationId),
     screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }), screenCodec: () => ({ mode: sample.channel.videoCodecMode }),
     sourceAudio: id => ownedScreens.has(id) ? { level: 1, muted: false, bitrate: sample.channel.quality.maxAudioBitrate ?? 128_000,

@@ -56,7 +56,7 @@ export function ChannelSiteEntry({ channel, failure }: {
     <h1 id="c3-site-entry-title">{title}</h1>
     <p className="c3-site-entry-address">{location.host}</p>
     {showFailure && failure.message && <p role="alert">{failure.message}</p>}
-    {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("channel.siteEntry.slow") : title}</p>
+    {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
         : <>
           {channel.error === "page_update_required"
             ? <ChannelAction icon="refresh" label={t("common.refresh")} primary onClick={() => window.location.reload()} />

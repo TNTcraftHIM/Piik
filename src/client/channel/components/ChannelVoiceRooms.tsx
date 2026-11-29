@@ -48,7 +48,7 @@ export function ChannelVoiceRooms({ channel, state, joined, browsingRoomId, onBr
     // While a voice is on its way the line names the step it is at, as a watched picture does.
     const waiting = status === "joining" ? waitingVoicePublication(state, channel.sessionId, roomId, renderingBySpeaker) : undefined;
     const stage = waiting && channel.receiveStage(waiting.id);
-    const peer = stage?.peerId ? stagePeer(state, waiting!, stage.peerId) : undefined;
+    const peer = waiting && stage?.peerId ? stagePeer(state, waiting, stage.peerId) : undefined;
     const statusLabel = stage?.step === "routing" ? t("channel.voiceDock.voiceRouting")
       : stage?.step !== "connecting" || !peer ? t(VOICE_STATUS_LABEL[status])
       : peer === "site" ? t("screen.stage.connectingSite")

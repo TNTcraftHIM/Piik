@@ -480,6 +480,7 @@ export const ko = {
   "watch.rate": "모두의 재생 속도",
   "watch.failed": "동영상을 재생하지 못했어요. 직접 URL을 확인하거나 나갔다가 다시 참여하세요.",
   "watch.waiting": "동영상 준비 중",
+  "watch.buffering": "동영상 버퍼링 중",
   "watch.resume": "내 기기에서 재생 시작",
   "watch.play": "모두 재생",
   "watch.pause": "모두 일시 정지",

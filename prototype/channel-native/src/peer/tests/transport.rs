@@ -2055,13 +2055,26 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
         }
         driver.ice = vec![IceServer { urls, username: "test".into(), credential: "test".into() }];
         let id = Uuid::new_v4();
+        let screen = piik_channel_core::wire::PublicationInfo {
+            id: Uuid::new_v4(), room_id: "other-room".into(), session_id: Uuid::from_u128(1),
+            user_id: Uuid::new_v4(), kind: piik_channel_core::wire::Kind::Screen,
+            screen: None, paused: false, audience: vec![], video_settings: None,
+        };
         let plan = PairInfo {
             id, peer_id: Uuid::from_u128(1), udp_preparation: Some(UdpPreparation::Available),
-            can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
+            can_receive_video_layers: false, rooms: vec!["metrics-room".into(), "other-room".into()],
+            incoming: vec![piik_channel_core::wire::FlowBinding {
+                id: Uuid::new_v4(), publication_id: screen.id, input_flow_id: None,
+                presentation: false, selected: true,
+            }], outgoing: vec![],
         };
-        driver.update(vec![plan.clone()], vec![], vec![]).await;
+        driver.update(vec![plan.clone()], vec![screen.clone()], vec![]).await;
         let rtc = driver.pairs[&id].pc.clone();
         let job = driver.preparings[&id].task.abort_handle();
+
+        ensure!(driver.connection_metrics("metrics-room", None).await?[0].preparing_udp == Some(true));
+        ensure!(driver.connection_metrics("other-room", Some(screen.id)).await?[0].preparing_udp == Some(true));
+        ensure!(driver.connection_metrics("metrics-room", Some(screen.id)).await?.is_empty());
 
         let remote = Runtime::new(Some(ServerUdp::bind(&[("[::1]:0".parse()?, None)])?));
         let (peer, mut peer_events) = endpoint(&remote, id).await?;
@@ -2078,7 +2091,10 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
             NativeEvent::Command(Command::Signal { pair_id, payload: Signal {udp: Some(UdpSignal::Unavailable {}), ..} })
                 if pair_id == id));
         ensure!(driver.preparings.contains_key(&id) == turn && refused != turn, "configured TURN={turn}, pending={}, sent refusal={refused}, job ended={}", driver.preparings.contains_key(&id), job.is_finished());
-        if !turn { ensure!(job.is_finished()); }
+        if !turn {
+            ensure!(job.is_finished());
+            ensure!(driver.connection_metrics("metrics-room", None).await?[0].preparing_udp.is_none());
+        }
         exchange(&left, &right, "ordinary").await?;
         if turn {
             // An authenticated winner completes on the old instance just before its lease disappears.

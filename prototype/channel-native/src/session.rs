@@ -1475,7 +1475,14 @@ impl Session {
                     publication.id == stream.publication_id && publication.room_id == room_id
                 })
             });
-            !connection.streams.is_empty()
+            let preparation_in_scope = pair.udp_preparation.is_some() && match publication_id {
+                Some(id) => pair.incoming.iter().chain(&pair.outgoing).any(|flow| flow.publication_id == id),
+                None => pair.rooms.iter().any(|id| id == room_id),
+            };
+            if !preparation_in_scope {
+                connection.preparing_udp = None;
+            }
+            connection.preparing_udp.is_some() || !connection.streams.is_empty()
                 || (publication_id.is_none() && pair.rooms.iter().any(|id| id == room_id))
         });
         Ok(NativeConnectionMetrics {

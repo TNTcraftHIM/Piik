@@ -625,9 +625,7 @@ export class ChannelSession {
       this.historyOwner = identityKey;
       this.patch({ sessionId: event.sessionId, self: event.selfProfile, profiles: new Map([[event.selfProfile.id, event.selfProfile]]), connection: "connected", error: null, siteURL: this.siteURL(), forwardingLimit });
       for (const room of event.state.channel.rooms) if (room.reading) this.readingRooms.add(room.id);
-      for (const [id] of this.pendingWatchPlayers()) {
-        if (this.hasJoiningWatchCandidate(id)) this.retirePendingWatchPlayer(id);
-      }
+      for (const stage of this.stages.values()) stage.retireJoiningCandidates();
       this.applyState(event.state, true);
       void this.syncAppWatching(resumed);
       void this.resumeWatches();
@@ -2468,9 +2466,6 @@ export class ChannelSession {
   private *watchPlayers(): IterableIterator<[string, WatchPlayer]> {
     for (const stage of this.stages.values()) yield* stage.watches();
   }
-  private *pendingWatchPlayers(): IterableIterator<[string, WatchPlayer]> {
-    for (const stage of this.stages.values()) yield* stage.candidates();
-  }
   private selectSource(roomId: string): SourceSelection { return this.stage(roomId).selectSource(); }
   private ownedReplacementWatchId(selection?: SourceSelection): string | undefined {
     const id = selection?.replaceWatchId;
@@ -2680,15 +2675,11 @@ export class ChannelSession {
     }, player.roomId, { signal: player.signal });
     player.signal.throwIfAborted();
   }
-  private hasJoiningWatchCandidate(id: string): boolean {
-    const candidate = this.pendingWatchPlayer(id);
-    return !!candidate?.mode && candidate !== this.watchPlayer(id);
-  }
   resumeWatches = async (): Promise<void> => {
     if (this.view.connection !== "connected") return;
     await Promise.all([...this.watchPlayers()].map(async ([id, player]) => {
       // Once the candidate requests its mode, it owns the subscription until commit or cancellation.
-      if (player.mode === null || player.signal.aborted || this.hasJoiningWatchCandidate(id)
+      if (player.mode === null || player.signal.aborted || this.stages.get(player.roomId)?.hasJoiningCandidate(id)
         || this.waitingFor(id)?.browser && this.pendingActions.has(`watch-video:${id}`)) return;
       try {
         await this.joinWatchAndSyncClock(id, player, player.mode);

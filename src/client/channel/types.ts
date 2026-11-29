@@ -60,7 +60,8 @@ export interface ChannelScreenInput {
 
 /** How far this endpoint has come in receiving a publication it asked for, a picture or a voice, and from which immediate peer. */
 export interface ReceiveStage {
-  step: "requesting" | "routing" | "connecting" | "connected" | "decoded";
+  // Ready describes the selected input. Presentation is established by its consumer.
+  step: "requesting" | "routing" | "connecting" | "connected" | "ready";
   peerId?: string;
   flowId?: string;
   since?: number;

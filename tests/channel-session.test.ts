@@ -8389,9 +8389,9 @@ test.each(["decoded", "shown"])("a watched screen follows the subscription, sele
       session.screenPresentation(flow.id, stream, "shown");
       expect(socket.sent).toHaveLength(sent);
     }
-    await vi.waitFor(() => expect(notified).toHaveLastReturnedWith("decoded"));
+    await vi.waitFor(() => expect(notified).toHaveLastReturnedWith("ready"));
     pc.connectionState = "disconnected"; pc.onconnectionstatechange?.();
-    expect(stage()?.step).toBe("decoded");
+    expect(stage()?.step).toBe("ready");
 
     const stop = session.unwatch("picture");
     const stopRequest = socket.sent.at(-1)!;

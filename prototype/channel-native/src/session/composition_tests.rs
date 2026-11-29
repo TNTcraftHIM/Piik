@@ -1049,3 +1049,66 @@ async fn confirmed_registration_replies_locally_after_its_carrier_disconnects() 
     ensure!(reply.await?.map_err(anyhow::Error::msg)?.id == id);
     native.release().await
 }
+
+#[tokio::test]
+async fn streamless_preparation_metrics_follow_room_publication_and_binding() -> Result<()> {
+    use piik_channel_core::wire::{FlowBinding, PairInfo, PublicationInfo, UdpPreparation};
+    let (core, mut native, _directory, _ready, _welcome) = room_review_session()?;
+    let a = &core.room_ids[0];
+    let b = &core.room_ids[1];
+    let live = native.live.as_mut().unwrap();
+    let snapshot = live.room.snapshot.clone();
+    let mut view = snapshot.borrow().as_ref().unwrap().clone();
+    for room in &mut view.channel.rooms {
+        room.available = true;
+        room.authorized = true;
+        room.delivery = Some(RoomDelivery { host_session_id: core.session, binding_id: Uuid::new_v4() });
+    }
+    let peer = Uuid::new_v4();
+    let screen = PublicationInfo {
+        id: Uuid::new_v4(), room_id: a.clone(), session_id: peer, user_id: core.user,
+        kind: Kind::Screen, screen: None, paused: false, audience: vec![], video_settings: None,
+    };
+    let other = PublicationInfo { id: Uuid::new_v4(), room_id: b.clone(), ..screen.clone() };
+    let pair = PairInfo {
+        id: Uuid::new_v4(), peer_id: peer, udp_preparation: Some(UdpPreparation::Available),
+        can_receive_video_layers: false, rooms: vec![a.clone(), b.clone()],
+        incoming: [&screen, &other].map(|publication| FlowBinding {
+            id: Uuid::new_v4(), publication_id: publication.id, input_flow_id: None,
+            presentation: false, selected: true,
+        }).into(), outgoing: vec![],
+    };
+    view.pairs = vec![pair];
+    view.publications = vec![screen.clone(), other.clone()];
+    snapshot.send_replace(Some(view.clone()));
+    let first = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let second = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let ice = crate::peer::IceServer {
+        urls: vec![format!("stun:{}", first.local_addr()?), format!("stun:{}", second.local_addr()?)],
+        username: String::new(), credential: String::new(),
+    };
+    live.peers.close().await?;
+    let (commands, events) = mpsc::channel(64);
+    live.peers = NativePeers::new(core.session, vec![ice], commands);
+    live.commands = events;
+    live.pairs.insert(view.pairs[0].id);
+    live.peers.update(view.pairs.clone(), view.publications.clone(), vec![], vec![]).await?;
+    let mut sink = RecordedSink::default();
+    let measured = native.connection_metrics(a, Some(screen.id), &mut sink).await?;
+    let [connection] = measured.connections.as_slice() else { bail!("expected one preparing connection") };
+    ensure!(connection.streams.is_empty() && connection.preparing_udp == Some(true));
+    let denied = native.connection_metrics(a, Some(other.id), &mut sink).await.unwrap_err();
+    ensure!(denied.to_string() == "publication_unavailable");
+
+    {
+        let mut read = std::pin::pin!(native.connection_metrics(a, Some(screen.id), &mut sink));
+        ensure!(futures_util::poll!(&mut read).is_pending());
+        snapshot.send_modify(|view| {
+            let room = view.as_mut().unwrap().channel.rooms.iter_mut().find(|room| &room.id == a).unwrap();
+            room.delivery.as_mut().unwrap().binding_id = Uuid::new_v4();
+        });
+        ensure!(read.await.unwrap_err().to_string() == "room_context_changed");
+    }
+    native.live.as_mut().unwrap().peers.close().await?;
+    Ok(())
+}

@@ -15,10 +15,21 @@ views follow during the feedback period; they do not delay that delivery.
 
 ### Active work
 
+- [ ] **Unified diagnostic export.** Use the existing report control in the room,
+  site entry and launcher. When an App is linked, save one local archive with
+  App and page records; when it cannot answer, export the page and mark the
+  missing App record. Complete Android's system-download adapter and verify
+  actual saving through the combined implementation.
+- [ ] **App path-preparation feedback.** Extend the local running observation
+  with explicit current-connection outcomes. Preserve room/publication scope;
+  distinguish a prepared candidate from an ICE-selected direct path before
+  presenting the result in receiving and audience views.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand before changing budgets or deadlines. Identify proxies
   and tunnels in regional reachability measurements.
+  Trace the reported sequential streamless Browser attempts against standby
+  admission, business demand and the App's own preparation before tuning concurrency.
   Repeat the same-egress Android run and capture whether peer datagrams
   arrive after the STUN replies.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
@@ -57,9 +68,9 @@ views follow during the feedback period; they do not delay that delivery.
   [Apple IPv4 source-selection fix](https://github.com/n0-computer/noq/pull/912)
   in macOS acceptance before changing the UDP dependency. Keep patch ownership
   in the [Native provenance](../prototype/channel-native/README.md#rtc-dependency).
-- [ ] **Audio device acceptance.** Verify physical output selection, unplugging
-  and recovery across shared players. Keep failures actionable without silently
-  changing the selected device. Check audible message alerts with the Windows
+- [ ] **Audio device acceptance.** Verify physical output selection across shared
+  players. On unplug, check that the waiting player offers a device choice,
+  retains the selection and recovers on replug. Check audible message alerts with the Windows
   App focused and in the background, including when it is visible but unfocused
   or behind another fullscreen window. Check alert suppression while its room's
   conversation popout is focused. Compare throw sounds in their intended window
@@ -68,8 +79,7 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Capture device loss.** On real hardware, validate what a Windows share
   does when its graphics device is lost (`capture/gpu.rs`, `capture/frames.rs`),
   then state the accepted behaviour in the
-  [media standard](./standards/media-quality.md). The published line states a
-  rule; 3.0 has the code path and no accepted description.
+  [media standard](./standards/media-quality.md).
 - [ ] **Webpage source selection and watching continuity.** Complete
   matching-package GUI checks for document navigation, popup selection,
   consecutive source replacements and a viewer reselecting its local video.
@@ -86,8 +96,6 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Webpage viewer readiness.** Reproduce reports of a loading viewer shown
   as already watching, including Native original-page playback. Keep membership
   distinct from proved playable media in the viewer surface and participant list.
-  Distinguish initial preparation from later buffering using the current
-  player's presentation proof. Share the UI long-wait rule with site entry.
 - [ ] **Virtual LAN invitation and page access.** For intermittent Android 2.x
   failures across browsers, correlate the selected virtual address, effective
   firewall rules and incoming requests. Establish whether page access or media
@@ -99,9 +107,7 @@ views follow during the feedback period; they do not delay that delivery.
   Host capture and encoding continue during the observed cycle.
 - [ ] **Original webpage closes when a viewer joins.** On the reporting Windows
   setup, correlate the stop reason with the activity, selected page and App
-  control connection. Preserve original-page playback when the selected video
-  element changes its resource URL; keep media-byte grants bound to the selected
-  resource. [Original-page controls](./verification-status.md#current-evidence)
+  control connection. [Original-page controls](./verification-status.md#current-evidence)
 - [ ] **Freeze the first public 3.0 contract.** Decide
   [ADR-0017](./adr/0017-contracts-fixed-before-release.md) against actual readers,
   writers and release storage fixtures. The
@@ -316,8 +322,7 @@ views follow during the feedback period; they do not delay that delivery.
   separate mechanical format pass and review actionable Clippy findings by owner.
   Keep style-only changes separate from behavior fixes and new lint gates.
 - [ ] **3.0 documentation ownership.** Review remaining research files that
-  differ from their 2.x copies, unused research data and outdated couch markers
-  against current readers and code.
+  differ from their 2.x copies. Keep differences current readers or code still need.
 - [ ] **Whole-page collaboration.** Choose the intended co-browsing flow before
   extending synchronized playback. Evaluate a shared page with explicitly
   granted page-scoped input and each site's own collaborative links. Reuse the
@@ -359,10 +364,8 @@ views follow during the feedback period; they do not delay that delivery.
   concurrent use. [Random-mapping and linear-extension controls](./research/nat-traversal.md#random-mapping-collision-control)
   Compare parallel surveys and search budgets under the same preparation deadline
   before changing the accepted limits.
-  Prepare the isolated survey observer independently of the Demo service.
-  Package the survey client only after carrying forward its candidate-window
-  and reply-origin corrections; verify same-IP filtering separately from
-  cross-IP mapping and preserve destination identity in offline replay.
+  Package the corrected survey client. Verify same-IP filtering separately
+  from cross-IP mapping.
   Evaluate the isolated allocator proposal against held-out per-destination
   mappings, including burst allocations and missing observations; then verify a
   bounded schedule through authenticated preparation and ICE transfer.
@@ -371,16 +374,14 @@ views follow during the feedback period; they do not delay that delivery.
   address. Compare it under the present deadline. Run a physical pair across
   a network with a counter per destination on the present search order and
   default servers. Measure partial-observation recovery and the defaults from several
-  regions after the survey reports missing defaults even with zero or one
-  response. Then compare a wider bounded set that keeps each request's index
+  regions. Then compare a wider bounded set that keeps each request's index
   and treats a step across a gap as unknown.
   [Allocator controls](./research/nat-traversal.md#allocator-prediction-controls)
   Verify interface-scoped mDNS candidate resolution before adding a resolver.
   Define optional Server-port STUN exposure and authenticated ICE dispatch before
   adding a discovery responder to its existing socket owner.
 - [ ] **Codec capability and efficiency comparison.** Measure actual platform
-  encoder/decoder and Browser capabilities, then compare one available codec
-  with H.264 using synthetic text and motion. Compare hardware and software
+  encoder/decoder and Browser capabilities. Compare hardware and software
   execution under CPU/GPU contention, separating capture/copy, encoding and
   network cost. Include compatible H.264 forwarding cost and sustained runtime
   adaptation; keep congestion control with the RTC owner. Actual GPU-contention
@@ -408,7 +409,8 @@ views follow during the feedback period; they do not delay that delivery.
   before extending discovery. Verify provider restoration in the matching App
   and explicit audio selection on a real page with multiple AAC tracks.
   Retry girigirilove when the original player is
-  accessible. Explain the trusted-site scope and local website login before use.
+  accessible. Add the local website sign-in instruction to the Japanese, Korean
+  and Traditional Chinese picker text.
   [Playback and authority boundaries](./research/channel-network-design.md#synchronized-video-sources) ·
   [Website evidence](./verification-status.md#current-evidence)
 - [ ] **3.0 Native platform acceptance.** Complete same-room Windows/Android
@@ -461,8 +463,7 @@ views follow during the feedback period; they do not delay that delivery.
 
 ## Parked Product Work
 
-- **First-Join pacing.** The supported-scale control showed no queue benefit.
-  Reopen only on an observed admission burst that closes a room writer; review
+- **First-Join pacing.** Reopen only on an observed admission burst that closes a room writer; review
   the directory visibility and synchronization contract before adding a queue.
 - **NDI and additional codecs (#535, #530).** Assess NDI through the existing
   OBS/DistroAV-to-WHIP input before considering another native dependency.

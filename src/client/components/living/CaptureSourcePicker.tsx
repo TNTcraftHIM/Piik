@@ -168,7 +168,7 @@ export function CaptureSourcePicker({
   const exclusionUnavailable = activeTab === "display" && shareAudio && !!excludeAudio && (!canExcludeAudio || missingExclusion);
   const refreshing = activeTab === "camera" ? cameraSources.busy : nativeSources.kind === "loading";
   const refreshLabel = t(refreshing ? "host.sourcePicker.loading" : "host.sourcePicker.refresh");
-  const audioAction = t(!anyNativeAudio ? "host.noAudio" : audioLocked
+  const audioAction = t(!anyNativeAudio ? "host.sourcePicker.audioUnavailable" : audioLocked
     ? "host.sourcePicker.audioLocked"
     : shareAudio ? "host.sourcePicker.audioOff" : "host.sourcePicker.audioOn");
   const audioLabel = t(
@@ -306,7 +306,7 @@ export function CaptureSourcePicker({
                     kind={!anyNativeAudio ? "no-audio" : audioLocked
                       ? (shareAudio ? "hint-share-audio-fixed" : "hint-silent-share-fixed")
                       : shareAudio ? "hint-stop-audio" : "hint-share-audio"}
-                    text={`${audioAction}\n${t("host.sourcePicker.audioHint")}`}
+                    text={anyNativeAudio ? `${audioAction}\n${t("host.sourcePicker.audioHint")}` : audioAction}
                     place="below"
                   >
                     {audioSwitch}

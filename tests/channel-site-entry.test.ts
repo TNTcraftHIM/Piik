@@ -44,7 +44,7 @@ it("says a first connection is taking long and offers the site check, with no fa
   const render = (connection: "connecting" | "closed") => renderToStaticMarkup(createElement(ChannelSiteEntry, {
     channel: { connection, error: null, reconnect: vi.fn(), joinAsNewIdentity: vi.fn() }, failure: { message: "", connectionHelp: false },
   }));
-  const slow = t("en", "channel.siteEntry.slow");
+  const slow = t("en", "common.waitingLong");
   const waiting = render("connecting");
   expect(waiting).not.toContain(slow);
   expect(waiting).not.toContain("<details");

@@ -254,7 +254,7 @@ describe("Picture surface between flows", () => {
     expect(selected).toContain(en["screen.stage.connected"]);
     expect(selected).not.toContain(en["screen.stage.routing"]);
     expect(selected).not.toContain("c3-picture-comic");
-    const decoded = render({ ...steps[2], stage: { step: "decoded" } });
+    const decoded = render({ ...steps[2], stage: { step: "ready" } });
     expect(decoded).toContain("<video");
     expect(decoded).toContain(en["screen.waitingPicture"]);
     expect(decoded).not.toContain("c3-picture-comic");

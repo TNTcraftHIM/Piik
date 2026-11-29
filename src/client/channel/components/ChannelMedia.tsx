@@ -143,6 +143,12 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const seekAvailable = seekEnd > seekStart && (!live || live.seekable.length > 0);
   const livePosition = live?.active ? live.syncPosition : null;
   const thumbnail = presentation === "thumbnail";
+  const waitingLabel = receiving?.connecting && !thumbnail ? "watch.forward.connecting"
+    : surface.kind === "video" && player.hasPresentedFrame ? "watch.buffering" : "watch.waiting";
+  const waitSince = useMemo(() => waiting && !showOutputRecovery ? performance.now() : undefined,
+    [player, waiting, showOutputRecovery]);
+  const longWait = useLongWait(waitSince);
+  const waitCaption = <>{t(waitingLabel)}{longWait && <> <small>{t("common.waitingLong")}</small></>}</>;
   const showTimeline = !embedded && !thumbnail && seekAvailable;
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
   const draggingSeek = useRef(false);
@@ -252,17 +258,17 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
       {showOutputRecovery ? <div className="c3-frame-wait c3-watch-result c3-watch-output">
         {thumbnail ? <span role="status">{t("voice.output.failed")}</span> : <PlaybackDeviceSelect />}
       </div> : <span className="c3-frame-wait" role="status"><BrandMark size={thumbnail ? 24 : 32} motion="loop" />
-        {t(receiving?.connecting && !thumbnail ? "watch.forward.connecting" : "watch.waiting")}</span>}
+        {waitCaption}</span>}
     </div>}
     {pageId && <div ref={native.slot} className="c3-watch-native-slot" />}
     {surface.kind === "external" && thumbnail && !player.error && !player.blocked && !resync && <div className="c3-watch-page-thumbnail">
-      {waiting ? <><BrandMark size={24} motion="loop" /><span role="status">{t("watch.waiting")}</span></>
+      {waiting ? <><BrandMark size={24} motion="loop" /><span role="status">{waitCaption}</span></>
         : <><Glyph name="globe" size={24} /><span>{t("watch.originalPage")}</span></>}
     </div>}
     {surface.kind === "external" && !thumbnail && !player.error && !player.blocked && !resync && !native.mounted &&
       <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
         {waiting && <BrandMark size={32} motion="loop" />}
-        <span role={waiting ? "status" : undefined}>{t(waiting ? "watch.waiting" : owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
+        <span role={waiting ? "status" : undefined}>{waiting ? waitCaption : t(owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
         <Btn icon="window" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
       </div></div>}
     {player.error ? <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
@@ -311,7 +317,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
             title={ownerPaused ? "watch.play" : "watch.pause"} disabled={disabled} onClick={() => onPlayback({ paused: !ownerPaused })} />}
           {!thumbnail && <div className="c3-watch-position" data-seeking={seekPreview !== null || undefined}>
             {nativeWaiting && <span className="c3-watch-status" role="status">
-              <BrandMark size={16} motion="loop" />{t("watch.waiting")}
+              <BrandMark size={16} motion="loop" />{waitCaption}
             </span>}
             {ended && <span className="c3-watch-status" role="status">{t("watch.ended")}</span>}
             {live?.active && !seekAvailable && <span className="c3-watch-status">{t("watch.live")}</span>}
@@ -452,7 +458,7 @@ export function screenStageComic(stage: ScreenStageStatus): ComicKind | undefine
     case "requesting": return "signal-connecting";
     case "routing": return undefined;
     case "connecting": case "connected": return stage.peer === "site" ? "connecting-sfu" : stage.peer ? "connecting-p2p" : undefined;
-    case "decoded": return undefined;
+    case "ready": return undefined;
   }
 }
 
@@ -473,7 +479,7 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
       else if (stage.peer) label = t(stage.peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: stage.peer.name });
       else label = t("screen.stage.connectingUnknown");
       break;
-    case "decoded": return null;
+    case "ready": return null;
   }
   return <span key={stage.step} className="c3-screen-stage-caption">{label}{slow && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
@@ -695,7 +701,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">
         {comic && <PictureComic kind={comic} />}
         {sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}
-        {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "decoded" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
+        {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "ready" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
       {failure && <PictureFailure error={failure} onDismiss={clearFailure} />}
     </div>}
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"
