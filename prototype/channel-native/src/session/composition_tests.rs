@@ -223,6 +223,58 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
     Ok(())
 }
 
+#[tokio::test]
+async fn capture_end_and_snapshot_preserve_a_pending_screen() -> Result<()> {
+    use piik_channel_core::wire::{PublicationInfo, Request};
+
+    let mut core = CoreBurst::new()?;
+    let mut state = core.recovery()?.into_iter().find_map(|event| match event {
+        Event::Welcome { state, .. } => Some(state),
+        _ => None,
+    }).context("missing current Welcome")?;
+    let pending = Uuid::new_v4();
+    let orphan = Uuid::new_v4();
+    let voice = Uuid::new_v4();
+    let remote = Uuid::new_v4();
+    let other = state.sessions.iter().find(|s| s.id != core.session).context("missing peer")?;
+    for (id, room, session_id, user_id, kind) in [
+        (pending, 0, core.session, core.user, Kind::Screen),
+        (orphan, 1, core.session, core.user, Kind::Screen),
+        (voice, 0, core.session, core.user, Kind::Voice),
+        (remote, 0, other.id, other.user_id, Kind::Screen),
+    ] {
+        state.publications.push(PublicationInfo {
+            id, session_id, kind, room_id: core.room_ids[room].clone(), user_id,
+            paused: false, screen: None, video_settings: None, audience: vec![],
+        });
+    }
+    let mut native = session(&mut core, state.clone());
+    let mut writer = RecordedSink::default();
+    let (result, caller) = oneshot::channel();
+    native.pending_captures.insert("replacement".into(), PendingCapture::External(PrepareExternal {
+        publication_id: pending, room_id: core.room_ids[0].clone(), replaces: None, offer: String::new(), result,
+    }));
+    let live = native.live.as_mut().unwrap();
+    for publication_id in [pending, voice, remote] {
+        process_peer(
+            NativeEvent::CaptureEnded { publication_id, error: None },
+            &mut live.commands, &live.pairs, &live.room, &live.peers, &native.pending_captures, &mut writer,
+        ).await?;
+    }
+    ensure!(writer.messages.is_empty(), "an end retired a protected or unrelated publication");
+    native.state(state.clone(), &mut writer, BTreeSet::new()).await?;
+    ensure!(writer.messages.len() == 1);
+    drop(caller);
+    state.publications.retain(|p| p.id != orphan);
+    native.state(state, &mut writer, BTreeSet::new()).await?;
+    ensure!(writer.messages.len() == 2);
+    for (frame, expected) in writer.messages.iter().zip([orphan, pending]) {
+        let request = Request::parse(frame.to_text()?).map_err(|(_, code)| anyhow!(code))?;
+        ensure!(matches!(request.command, Command::Unpublish { publication_id, successor_watch_id: None } if publication_id == expected));
+    }
+    native.release().await
+}
+
 #[derive(Default)]
 struct RecordedSink {
     messages: Vec<Message>,

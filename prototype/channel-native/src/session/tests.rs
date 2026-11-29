@@ -1916,7 +1916,7 @@ async fn capture_ended_drains_saturated_native_driver() -> Result<()> {
         }).await?;
         process_peer(
             NativeEvent::CaptureEnded { publication_id: publication, error: None },
-            &mut live.commands, &live.pairs, &mut live.room, &live.peers, &mut socket,
+            &mut live.commands, &live.pairs, &live.room, &live.peers, &session.pending_captures, &mut socket,
         ).await?;
         let message = remote.next().await.ok_or_else(|| anyhow!("missing unpublish"))??.into_text()?;
         let value: serde_json::Value = serde_json::from_str(&message)?;
@@ -1952,7 +1952,7 @@ async fn capture_ended_preserves_replacement_and_audio_only() -> Result<()> {
         for publication_id in [video, audio, ended] {
             process_peer(
                 NativeEvent::CaptureEnded { publication_id, error: None },
-                &mut live.commands, &live.pairs, &mut live.room, &live.peers, &mut socket,
+                &mut live.commands, &live.pairs, &live.room, &live.peers, &session.pending_captures, &mut socket,
             ).await?;
         }
         let message = remote.next().await.ok_or_else(|| anyhow!("missing unpublish"))??.into_text()?;
