@@ -4685,6 +4685,7 @@ test("Browser source output gain and bitrate survive replacement and close with 
     });
     const changingQuality = session.setScreenQuality(publication.id, QUALITY_PROFILES["720p30"]);
     expect(subscriberEdit).toBe(changingQuality);
+    expect(session.sourceAudio(publication.id)).toMatchObject({ busy: true, canMute: true });
     expect(session.getSnapshot().pending.has(`quality:${publication.id}`)).toBe(true);
     expect(session.screenQuality(publication.id)?.applied).toEqual(originalProfile);
     expect(session.setScreenQuality(publication.id, QUALITY_PROFILES["1080p30"])).toBe(changingQuality);
@@ -4704,7 +4705,7 @@ test("Browser source output gain and bitrate survive replacement and close with 
     const liveProfile = { ...QUALITY_PROFILES["1080p60"], maxAudioBitrate: 192_000 };
     expect(session.screenQuality(publication.id)).toEqual({ applied: liveProfile, requested: liveProfile });
     expect(session.getSnapshot().quality).toEqual({ ...liveProfile, maxAudioBitrate: 96_000 });
-    expect(session.sourceAudio(publication.id)).toMatchObject({ level: 0.5, muted: false, bitrate: 192_000 });
+    expect(session.sourceAudio(publication.id)).toMatchObject({ level: 0.5, muted: false, bitrate: 192_000, busy: false });
     expect(first.getTracks().every(track => !track.enabled)).toBe(true);
     constraints.mockRejectedValueOnce(new Error("unsupported profile"));
     await expect(session.setScreenQuality(publication.id, QUALITY_PROFILES["720p30"])).rejects.toThrow("unsupported profile");
@@ -5964,6 +5965,7 @@ test("arming OBS preserves the current capture controls until the external sourc
     const cancelled = expect(editing).rejects.toMatchObject({ name: "AbortError" });
     const edit = app.sent.at(-1)!;
     expect(edit).toMatchObject({ type: "capture_video_settings", captureId: original });
+    expect(session.sourceAudio(publicationId)).toMatchObject({ busy: false, canMute: true });
     expect(session.setScreenQuality(publicationId, QUALITY_PROFILES["1080p60"])).toBe(editing);
     const external = crypto.randomUUID();
     app.receive({ type: "external_input_state", publicationId, state: "prepared", captureId: external, sessionId, codec: "h264" });

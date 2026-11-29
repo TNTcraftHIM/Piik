@@ -3720,7 +3720,8 @@ export class ChannelSession {
     const sourceAudioAvailable = local ? !!local.audio?.sourceAudioAvailable : !!this.app?.hasSourceAudio(publicationId);
     const hasAudio = local ? !!local.audio?.audioAvailable : sourceAudioAvailable || !!this.app?.sourceMicrophone(publicationId)?.enabled;
     return { ...share.volume, bitrate: share.profile.maxAudioBitrate ?? 128_000,
-      sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute };
+        sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute,
+        busy: !!this.screenStage(publicationId)?.qualityPending && !this.app?.hasSourceAudioControl(publicationId) };
   };
 
   setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> => {

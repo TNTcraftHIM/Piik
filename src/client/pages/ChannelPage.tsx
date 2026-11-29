@@ -766,7 +766,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             input: channel.inputChannels.get(publication.id),
             sourceAudio: (() => {
               const sound = channel.sourceAudio(publication.id);
-              return sound && { ...sound, busy: busy("screen", publication.roomId),
+              return sound && { ...sound, busy: sound.busy || busy("screen", publication.roomId),
                 onChange: (settings: { level?: number; muted?: boolean }) => run(channel.setSourceAudio(publication.id, settings)) };
             })(),
             sourceMicrophone: (() => {

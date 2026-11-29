@@ -198,7 +198,7 @@ export interface ChannelActions {
   setScreenPaused(publicationId: string, paused: boolean): Promise<void>;
   setScreenDirectLimit(publicationId: string, limit: number | null): Promise<void>;
   setScreenTitle(publicationId: string, title: string | null): Promise<void>;
-  sourceAudio(publicationId: string): { level: number; muted: boolean; bitrate: number; sourceAudioAvailable: boolean; hasAudio: boolean; available: boolean; canMute: boolean } | undefined;
+  sourceAudio(publicationId: string): { level: number; muted: boolean; bitrate: number; sourceAudioAvailable: boolean; hasAudio: boolean; available: boolean; canMute: boolean; busy: boolean } | undefined;
   setSourceAudio(publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void>;
   sourceMicrophone(publicationId: string): SourceMicrophoneConfiguration & { browser: boolean; canDisable: boolean; available: boolean; requested: SourceMicrophoneConfiguration } | undefined;
   setSourceMicrophone(publicationId: string, settings: SourceMicrophoneSettings): Promise<void>;
