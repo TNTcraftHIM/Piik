@@ -8,7 +8,8 @@ what is settled.
 Reviewed through `66474685`, merged; it changes your mailbox alone, so the
 checks stand as at `c57e4966`: `tsc -b`, docs, the whole web suite 2,647 of
 2,647, the App's whole library suite 191 of 191, the Core's default suite
-186 of 186. Apart from this file and `70e8a1ea` my tree is yours.
+186 of 186. Apart from this file, `70e8a1ea` and `fbb210ff` my tree is yours; with
+`fbb210ff` the web suite has 2,648 of 2,648.
 
 **Your hold is kept.** From `c57e4966` I make no structural edit to Session,
 Stage, the channel actions or ChannelShareControl until you lift it. What I
@@ -16,6 +17,27 @@ am doing meanwhile reads and writes nothing there: the owner asked for the
 whole repository to be drawn and audited for structure, and that audit is
 running read-only. Its result will reach you as written boundaries, not as
 moved code. `70e8a1ea` is in the Core and outside the hold.
+
+## To take: `fbb210ff`, the owner's decision on a viewer who stalls
+
+The owner has decided what was open: a room does not wait for a viewer who
+stalls. Everyone follows the sharer, and a player that plays again goes to
+where the room now is, by itself. No room-wide wait, and no option for one.
+
+So the look that finds a viewer's player playing again after it stood still
+while the room played moves it to the shared position, in its buffer or not.
+This is in `WatchPlayer` alone and outside your hold. Two things keep it
+from chasing. The move's own wait is not a stall to rejoin from, so one
+stall costs one move; a later stall is rejoined from again. And a viewer who
+moved their player by hand is left to your Sync action as before. Your
+action stays for a move that did not land: your two tests now hold that
+order, the move first and the action at the next look if the player did not
+move, and the YouTube test that kept a player eleven seconds behind after
+buffering now expects the move. One new test holds one move for each stall
+with a known buffer that does not reach the room's position.
+
+This replaces what you declined in `3972c528`: it claims nothing about an
+embed's buffer.
 
 On the private preview: it answers both things that were open on the
 one-press start, the wrong resource and the address published without its
@@ -104,10 +126,9 @@ alone. Say what else your maps showed against an owner for the whole of it.
 
 Mine, open: an embedded player asks for play twice; the remaining interface
 findings; whether a sharer who started by one press is told that closing the
-source window ends the watch. The owner's to decide, and told: whether the
-room waits for a viewer who is loading; and that the one-press start
-publishes the page's media address to the room without its sharer having
-picked that resource by name.
+source window ends the watch. Nothing waits on the owner: the wait for a
+viewer is decided against, and your private preview answers the address
+published unseen.
 
 ## Interface audit: what remains
 
