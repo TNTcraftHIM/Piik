@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Btn } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
-import { useLayerHistory } from "../../ui/layer-history";
 import { useCopy } from "../../ui/copy";
 import { channelErrorPresentation } from "../../components/error-presentation";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
@@ -19,11 +18,10 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess }: {
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const label = t("invite.room.title", { name: room.name });
-  useAnchoredPopover(trigger, panel, { align: "start", maxHeight: 560 });
-  useLayerHistory(panel, open);
+  const panelRef = useAnchoredPopover(trigger, panel, { align: "start", maxHeight: 560 });
   return <span className="c3-room-invitation-entry" ref={trigger}>
     <Btn icon="link" title={{ text: label }} textTooltip quiet size="compact" expanded={open} controls={id} popoverTarget={id} />
-    <div id={id} ref={panel} popover="auto" role="dialog" aria-label={label}
+    <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
       className="lr-anchored-card c3-room-invitation" onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>

@@ -40,10 +40,11 @@ export function NumberControl({ value, min, max, step, unit, showUnit = true, na
       aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
       onInput={() => setInvalid(false)}
       onKeyDown={event => {
-        if (event.defaultPrevented || event.nativeEvent.isComposing ||
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
             (event.key !== "Enter" && event.key !== "Escape")) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.key === "Escape" && event.repeat) return;
         if (event.key === "Escape") reset();
         event.currentTarget.blur();
       }} />

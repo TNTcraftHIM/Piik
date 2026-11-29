@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { useCallback, useId, useRef, type KeyboardEvent } from "react";
 import { locales, primaryLanguages, extraLanguages } from "../../locales";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -15,22 +15,8 @@ export function LanguageControl() {
   const pinned = pinnedLanguage ? locales[pinnedLanguage] : null;
   const selected = lang === pinnedLanguage;
   const opensMenu = selected || !pinned;
-  useAnchoredPopover(triggerRef, menuRef, { maxHeight: 360 });
-
-  useEffect(() => {
-    const menu = menuRef.current;
-    const trigger = triggerRef.current;
-    if (!menu || !trigger) return;
-    const opened = () => {
-      if (!menu.matches(":popover-open")) return;
-      const selected = menu.querySelector<HTMLButtonElement>('[aria-checked="true"]');
-      (selected ?? menu.querySelector<HTMLButtonElement>("button"))?.focus();
-    };
-    menu.addEventListener("toggle", opened);
-    return () => {
-      menu.removeEventListener("toggle", opened);
-    };
-  }, [extraLanguages.length]);
+  const returnFocus = useCallback(() => openerRef.current, []);
+  const attachMenu = useAnchoredPopover(triggerRef, menuRef, { maxHeight: 360, returnFocus });
 
   function dismiss() {
     // Nested native popovers do not restore focus to their own invoker.
@@ -39,13 +25,9 @@ export function LanguageControl() {
   }
 
   function navigate(event: KeyboardEvent<HTMLSpanElement>) {
-    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     const menu = event.currentTarget;
-    if (event.key === "Tab" || event.key === "Escape") {
-      if (event.key === "Escape") event.preventDefault();
-      dismiss();
-      return;
-    }
+    if (event.key === "Tab") { dismiss(); return; }
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const items = Array.from(menu.querySelectorAll<HTMLButtonElement>("button"));
     const current = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -102,8 +84,13 @@ export function LanguageControl() {
       </span>
     </span>
     <span
-      ref={menuRef} id={menuId} popover="auto" role="menu"
+      ref={attachMenu} id={menuId} popover="auto" role="menu"
       aria-label={t("mode.more")} className="lr-language-menu" onKeyDown={navigate}
+      onToggle={event => {
+        const menu = event.currentTarget;
+        if (event.target !== menu || !menu.matches(":popover-open")) return;
+        (menu.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? menu.querySelector("button"))?.focus();
+      }}
       onBlur={(event) => {
         // Either part of the language shortcut can toggle the native menu.
         if (!triggerRef.current?.parentElement?.contains(event.relatedTarget as Node | null) &&

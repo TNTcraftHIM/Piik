@@ -21,7 +21,6 @@ import type { ChannelController } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
 import { screenTitle } from "../presentation";
 import { formatMediaTime } from "../../media/media-time";
-import { useLayerHistory } from "../../ui/layer-history";
 import { channelErrorCopy, channelErrorPresentation } from "../../components/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
@@ -122,8 +121,6 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
   const [open, setOpen] = useState(false);
   const [otherSourcesRequested, setOtherSourcesRequested] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useLayerHistory(panel, open);
-  useLayerHistory(settingsPanel, settingsOpen);
   const [externalOpen, setExternalOpen] = useState(false);
   const [sources, setSources] = useState<Exclude<NativeSourceList, { kind: "ready" }> | ({ kind: "ready" } & NativeCaptureSources)>({ kind: "browser" });
   const { appConnected, nativeSources, startNativeScreen, startScreen } = channel;
@@ -190,8 +187,8 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
     : label;
   // The inner grid scrolls independently, so its clipped outer scrollHeight cannot size placement.
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
-  useAnchoredPopover(trigger, panel, { maxHeight: 560, preferredHeight: 560, minVisibleHeight: 360, returnFocus: sourceButton });
-  useAnchoredPopover(variant === "split" ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
+  const panelRef = useAnchoredPopover(trigger, panel, { maxHeight: 560, preferredHeight: 560, minVisibleHeight: 360, returnFocus: sourceButton });
+  const settingsPanelRef = useAnchoredPopover(variant === "split" ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
   const refresh = useCallback(() => {
@@ -351,7 +348,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
       <ChannelSettingsError error={startAction.error} />
       <Btn icon="x" title="notice.dismiss" hint="hint-close" size="dense" quiet onClick={startAction.clearError} />
     </span>}</span>
-    <div ref={settingsPanel} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card c3-quality-picker"
+    <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card c3-quality-picker"
       onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
       <header className="c3-quality-heading"><h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
         <ChannelAction icon="x" iconOnly quiet textTooltip label={t("room.action.close")}
@@ -415,7 +412,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
       </div>
       </div>
     </div>
-    <div ref={panel} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
+    <div ref={panelRef} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       {open && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} browserSupported={browserSupported} cameraSupported={cameraSupported}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}

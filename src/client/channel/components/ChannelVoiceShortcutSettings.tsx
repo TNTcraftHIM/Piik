@@ -31,7 +31,7 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
   }, [surface, setRecording]);
 
   const record = (event: KeyboardEvent<HTMLSpanElement>, action: VoiceShortcutAction) => {
-    if (recording !== action || event.key === "Tab" || isComposingOrAltGraph(event.nativeEvent)) return;
+    if (event.defaultPrevented || recording !== action || event.key === "Tab" || isComposingOrAltGraph(event.nativeEvent)) return;
     event.preventDefault();
     if (event.repeat || modifiers.has(event.key)) return;
     if (event.key === "Escape") { finish(); return; }

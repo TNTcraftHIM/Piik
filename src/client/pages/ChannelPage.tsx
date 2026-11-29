@@ -17,7 +17,6 @@ import { diagnoseChannelFact } from "../ui/diagnosis";
 import { selectedRoom } from "../channel/navigation";
 import { useRoomPane } from "../channel/use-room-pane";
 import { useSurfaceDocument } from "../ui/panel-window";
-import { LayerHistory } from "../ui/layer-history";
 import { composeDocumentTitle, usePageTitle } from "../ui/document-title";
 import { ChannelAudio } from "../channel/components/ChannelMedia";
 import { ChannelStage, type WaitingStageSource, type WatchStageSource } from "../channel/components/ChannelStage";
@@ -114,7 +113,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     roomId, replacingActivityId: replacement?.activityId, onOtherSources: replacement?.onOtherSources,
   });
   const preparingShare = useRef<object | null>(null);
-  const { pane: mobilePane, navigate: setMobilePane, track } = useRoomPane(restoreRoom);
+  const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
   const selectRoom = useCallback((id: string) => {
     preparingShare.current = null; setPickerRoom(null);
     onSelect(id); setSourceView(null); setMobilePane("room", id);
@@ -432,16 +431,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     }
     const target = mobilePane === "rooms" ? "#c3-room-list-heading" : mobilePane === "people" ? "#c3-people-heading" : "#c3-chat .c3-message-log";
     document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing &&
-        !document.querySelector('[popover="auto"]:popover-open, dialog:modal')) {
-        event.preventDefault();
-        setMobilePane("room");
-      }
-    };
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [mobilePane, setMobilePane]);
+  }, [mobilePane]);
   const run = (operation: Promise<void>) => { void operation.catch(() => {}); };
   // A picture's Watch and Retry report here: its offer, tile, help dialog and picture panel can all go first.
   // A result this owner can no longer receive still reaches the banner. A lost connection ends both owners, as it
@@ -576,7 +566,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     </div>
     {!bar && identity}
   </div>;
-  return <LayerHistory.Provider value={track}><div className="lr-app c3-app c3-living-app-frame">
+  return <div className="lr-app c3-app c3-living-app-frame">
     {stageWatches.map(activity => {
       const media = channel.watchEmbedPreparation(activity.id);
       if (!media) return null;
@@ -829,5 +819,5 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       </div>
       {personal}
     </main>
-  </div></LayerHistory.Provider>;
+  </div>;
 }

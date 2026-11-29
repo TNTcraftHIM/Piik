@@ -48,8 +48,8 @@ function editor() {
   field.props.ref.current = input;
   for (const effect of effects) effect();
   const blur = (relatedTarget: unknown = null) => result.props.onBlur({ currentTarget: container, relatedTarget });
-  const press = (value: string) => key({ key: value, nativeEvent: { isComposing: false }, currentTarget: { blur: () => blur() },
-    preventDefault() {}, stopPropagation() {} });
+  const press = (value: string, fields: Partial<KeyboardEvent> = {}) => key({ key: value, ...fields, nativeEvent: fields,
+    currentTarget: { blur: () => blur() }, preventDefault() {}, stopPropagation() {} });
   return { input, inside, onChange, choose, blur, press, setInvalid };
 }
 
@@ -135,6 +135,16 @@ describe("Numeric quality editing group", () => {
     current.press(key);
     expect(current.onChange.mock.calls).toEqual(key === "Enter" ? [[256]] : []);
     if (key === "Escape") expect(current.input.value).toBe("128");
+  });
+
+  it("retains the draft through a consumed, repeating or IME-owned Escape", () => {
+    const current = editor();
+    current.input.value = "256";
+    for (const fields of [{ defaultPrevented: true }, { repeat: true }, { keyCode: 229 }]) {
+      current.press("Escape", fields);
+      expect(current.input.value).toBe("256");
+      expect(current.onChange).not.toHaveBeenCalled();
+    }
   });
 
   it.each(["", "321"])("marks an invalid draft (%s) without losing or applying it", value => {

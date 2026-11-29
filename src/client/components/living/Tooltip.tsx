@@ -32,7 +32,7 @@ import { HintComic, isHintKind, type HintKind } from "./hints";
 import { isCopyKey, say } from "../../ui/copy";
 import { motionDuration, replaySvgAnimations } from "../../ui/animation";
 import { useSurfaceDocument } from "../../ui/panel-window";
-import { useLayerHistory } from "../../ui/layer-history";
+import { observePopover } from "../../ui/layer-history";
 import { useTouchHold } from "./use-touch-hold";
 import { comicStyle, getComicPresentation, type ComicTone, type ComicMotion } from "./comic-presentation";
 
@@ -354,7 +354,6 @@ export function Tooltip({
       tip?.hidePopover?.();
     }
   }, [panelMounted, caption, kind]);
-  useLayerHistory(tipRef, enabled && toggleOnClick && pressOpen);
   useLayoutEffect(() => {
     if (!ownerDocument || !panelMounted) return;
     const fullscreenChanged = () => {
@@ -418,23 +417,6 @@ export function Tooltip({
   }, [panelMounted, interactionOpen, caption, kind, ownerDocument]);
 
   useEffect(() => {
-    if (!interactionOpen) return;
-    // Hover does not move keyboard focus into the trigger.
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      // Close every hint channel, including a hover panel suppressed by a
-      // focused neighbour. Only visible guidance consumes the outer action.
-      const style = tipRef.current && ownerDocument?.defaultView?.getComputedStyle(tipRef.current);
-      if (style?.visibility === "visible" && style.pointerEvents !== "none") event.preventDefault();
-      dismissPanel();
-    };
-    // Guidance consumes Escape before its containing window, regardless of
-    // which surface mounted first. Outer handlers respect defaultPrevented.
-    ownerDocument?.addEventListener("keydown", dismiss, true);
-    return () => ownerDocument?.removeEventListener("keydown", dismiss, true);
-  }, [interactionOpen, ownerDocument]);
-
-  useEffect(() => {
     const tip = tipRef.current;
     if (interactionOpen || !panelMounted || !tip) return;
     panelUnmountTimer.current = window.setTimeout(() => {
@@ -487,6 +469,14 @@ export function Tooltip({
     setPressOpen(false);
     setFocusOpen(false);
   };
+  useLayoutEffect(() => {
+    const tip = tipRef.current;
+    if (!interactionOpen || !tip) return;
+    return observePopover(tip, () => {
+      const style = ownerDocument?.defaultView?.getComputedStyle(tip);
+      return style?.visibility === "visible" && style.pointerEvents !== "none" ? dismissPanel : null;
+    }, false);
+  }, [interactionOpen, ownerDocument]);
   const placeClass = position.placement === "above" ? "" : ` is-${position.placement}`;
   return (
     <span

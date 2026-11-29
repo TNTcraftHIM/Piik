@@ -6,6 +6,7 @@ import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
 import { channelErrorCopy, channelErrorPresentation } from "../error-presentation";
 import { audioApplicationKey, audioApplications, nativeCaptureTargetKey } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
+import { useLayer } from "../../ui/layer-history";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { Tooltip } from "./Tooltip";
@@ -112,7 +113,7 @@ export function CaptureSourcePicker({
 }) {
   const { t } = useCopy();
   const pickerId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
+  useLayer(true, onCancel);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<SourceTab | null>(null);
   const [shareAudio, setShareAudio] = useState(initialAudio);
@@ -146,18 +147,6 @@ export function CaptureSourcePicker({
       : null;
   const nativeFailure = nativeTab && nativeSources.kind === "failed" ? channelErrorCopy(nativeSources.error, "host.sourcePicker.failed") : null;
   const issueMessage = nativeFailure ? channelErrorPresentation(nativeFailure, t).message : issueKey ? t(issueKey) : null;
-
-  useEffect(() => {
-    const cancelOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
-          panelRef.current?.querySelector('[popover="auto"]:popover-open') ||
-          !panelRef.current?.contains(event.target as Node | null)) return;
-      event.preventDefault();
-      onCancel();
-    };
-    window.addEventListener("keydown", cancelOnEscape);
-    return () => window.removeEventListener("keydown", cancelOnEscape);
-  }, [onCancel]);
 
   const sources =
     nativeTab && nativeSources.kind === "ready"
@@ -201,7 +190,6 @@ export function CaptureSourcePicker({
 
   return (
     <div
-      ref={panelRef}
       className="lr-tv-overlay lr-source-picker"
       role="dialog"
       aria-labelledby={`${pickerId}-title`}

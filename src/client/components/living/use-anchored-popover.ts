@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import { observePopover } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
 
@@ -126,4 +127,10 @@ export function useAnchoredPopover(
       viewport?.removeEventListener("scroll", schedule);
     };
   }, [trigger, panel, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, ownerDocument]);
+  return useCallback((element: HTMLElement | null) => {
+    panel.current = element;
+    if (!element) return;
+    const unobserve = observePopover(element);
+    return () => { unobserve?.(); panel.current = null; };
+  }, [panel, ownerDocument]);
 }

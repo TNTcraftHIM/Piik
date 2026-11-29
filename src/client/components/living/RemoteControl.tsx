@@ -2,6 +2,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, 
 import { createPortal } from "react-dom";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
+import { useLayer } from "../../ui/layer-history";
+import { isDismissKey } from "../../ui/shortcut-key";
 import type { InputTransport } from "../../remote-control/input-route";
 import { RemoteInputSession, type RemoteInputState, type RemoteInputEvent, type RemoteInputInterruption } from "../../remote-control/input-session";
 import { RemoteTouchpad } from "../../remote-control/touchpad";
@@ -88,6 +90,9 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     if (document.pointerLockElement === surface.current && surface.current) document.exitPointerLock();
     session.current?.release();
   }, [reset]);
+  const closePassword = () => { setPasswordOpen(false); setPassword(""); release(); };
+  const parent = videoRef.current?.parentElement;
+  useLayer(passwordOpen && !!parent && channel?.readyState === "open" && state?.mode === "password", closePassword);
 
   useEffect(() => {
     setState(null);
@@ -283,7 +288,6 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     : state.inputFailed ? "remote.inputFailed"
     : gamepadConnected && controlled ? "remote.gamepadHelp"
     : undefined;
-  const parent = videoRef.current?.parentElement;
   return <>
     <span className="lr-remote-controls" role="group" aria-label={t("remote.title")}>
       {endedNotice}
@@ -311,14 +315,14 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         event.preventDefault(); session.current?.request(password); setPassword("");
       }} onKeyDown={event => {
         event.stopPropagation();
-        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
-          event.preventDefault(); setPasswordOpen(false); setPassword(""); release();
+        if (isDismissKey(event.nativeEvent)) {
+          event.preventDefault(); closePassword();
         }
       }}>
         <div className="lr-remote-panel-header">
           <strong><Glyph name="key" size={18} />{t("remote.password")}</strong>
           <button type="button" className="lr-btn is-dense is-quiet lr-popover-close" aria-label={t("common.cancel")}
-            onClick={() => { setPasswordOpen(false); setPassword(""); release(); }}>
+            onClick={closePassword}>
             <Glyph name="x" size={17} />
           </button>
         </div>
@@ -387,6 +391,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         }}
         onBlur={reset}
         onKeyDown={event => {
+          if (event.defaultPrevented || event.target !== event.currentTarget) return;
           event.preventDefault(); event.stopPropagation();
           if (!event.nativeEvent.isComposing) input({ type: "key", code: event.code, down: true, repeat: event.repeat });
         }}

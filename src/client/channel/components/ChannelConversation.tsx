@@ -619,8 +619,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
           setSelection({ start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd });
         }}
         onKeyDown={event => {
-          if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          if (query && event.key === "Escape") { event.preventDefault(); setSelection(null); return; }
+          if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (query && event.key === "Escape") { event.preventDefault(); if (!event.repeat) setSelection(null); return; }
           if (query && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             if (event.key === "ArrowDown" && activeMention === candidates.length - 1 && (mentionPage.next || mentionPage.failed) && !mentionPage.loading) {

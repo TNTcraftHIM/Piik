@@ -7,6 +7,7 @@ import { PLAYER_CONTROLS_IDLE_MS } from "../src/client/ui/control-timing";
 import { REMOTE_TOUCH_HOLD_MS } from "../src/client/remote-control/touchpad";
 import { RemoteDirectionPad } from "../src/client/components/living/RemoteDirectionPad";
 import { onDocumentInactive } from "../src/client/ui/document-active";
+import { isDismissKey } from "../src/client/ui/shortcut-key";
 
 // Exercise the actual component callbacks without adding a DOM runtime. Native
 // click generation and pointer capture ordering still require Browser acceptance.
@@ -38,6 +39,7 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
     style: { setProperty: vi.fn() }, setAttribute: vi.fn(), removeAttribute: vi.fn(), contains: () => false };
   const mini = { matches: () => false, focus: vi.fn() };
   const pointer = { button: vi.fn(), moveBy: vi.fn(), wheel: vi.fn(), setMode: vi.fn(), refresh: vi.fn() };
+  const useLayer = vi.fn<(_open: boolean, _close: () => void) => void>();
   const slot = () => slots[index++] ?? (slots[index - 1] = {});
   const changed = (previous: readonly unknown[] | undefined, next: readonly unknown[]) =>
     !previous || previous.length !== next.length || next.some((value, i) => !Object.is(value, previous[i]));
@@ -66,7 +68,7 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
       current.deps = [callback];
       return current.value ??= (...args: unknown[]) => (current.deps![0] as typeof callback)(...args);
     },
-    onDocumentInactive, useEffect: effect, useLayoutEffect: effect, Glyph: () => null, RemoteDirectionPad,
+    onDocumentInactive, isDismissKey, useLayer, useEffect: effect, useLayoutEffect: effect, Glyph: () => null, RemoteDirectionPad,
   });
   const nodes = (element: Element): Element[] => [element, ...[element.props.children].flat(Infinity)
     .filter((child): child is Element => Boolean(child && typeof child === "object" && "props" in child)).flatMap(nodes)];
@@ -82,7 +84,7 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
   render();
   const event = (x = 0, y = 0) => ({ pointerId: 1, button: 0, clientX: x, clientY: y,
     currentTarget: { setPointerCapture: vi.fn() }, preventDefault() {}, stopPropagation() {} });
-  return { pointer, widget, owner, listeners, find, render, event,
+  return { pointer, widget, owner, listeners, find, render, event, useLayer,
     sticks: () => nodes(tree).filter(node => node.type === RemoteDirectionPad),
     setVirtualSticksEnabled: (enabled: boolean) => { virtualSticksEnabled = enabled; render(); },
     setTouchMode: (next: typeof touchMode) => { touchMode = next; render(); },
@@ -90,6 +92,18 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
     docked: () => find("lr-remote-mouse-widget").props["data-docked"],
     dispose: () => slots.forEach(current => current.cleanup?.()) };
 }
+
+it("lets the layer owner minimize an expanded mouse with focus elsewhere", () => {
+  const view = mouse();
+  try {
+    view.find("lr-remote-mouse-mini").props.onClick({ detail: 0 }); view.render();
+    const [open, minimize] = view.useLayer.mock.lastCall!;
+    expect(open).toBe(true);
+    minimize(); view.render();
+    expect(view.expanded()).toBe(false);
+    expect(view.useLayer.mock.lastCall![0]).toBe(false);
+  } finally { view.dispose(); }
+});
 
 it("retains the compact trackpad option while the full mouse is minimized", () => {
   const view = mouse(100, "trackpad");

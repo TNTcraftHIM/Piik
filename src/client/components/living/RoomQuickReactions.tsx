@@ -1,6 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ReactionId } from "../../../shared/room-interactions";
-import { useLayerHistory } from "../../ui/layer-history";
 import { useCopy } from "../../ui/copy";
 import { BackButton, Btn } from "./primitives";
 import { RoomReactionGrid, personReactionIds, type InteractionParticipant } from "./RoomReactionPicker";
@@ -20,16 +19,15 @@ export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, 
   const [expanded, setExpanded] = useState(false);
   const anchor = useMemo(() => ({ current: trigger }), [trigger]);
   const panel = useRef<HTMLDivElement>(null);
-  useAnchoredPopover(anchor, panel, { side: "below", align: "center" });
+  const panelRef = useAnchoredPopover(anchor, panel, { side: "below", align: "center" });
   useLayoutEffect(() => {
     const menu = panel.current!;
     if (menu.matches(":popover-open")) menu.hidePopover();
     menu.showPopover({ source: trigger });
   }, [trigger]);
-  useLayerHistory(panel, true);
   const quick = person.peerId === selfPeerId ? SELF_QUICK_REACTIONS : QUICK_REACTIONS;
   const choices = expanded ? reactionIds : quick.filter(id => reactionIds.includes(id));
-  return <div id={id} ref={panel} popover="auto" role="dialog"
+  return <div id={id} ref={panelRef} popover="auto" role="dialog"
     aria-label={t("interaction.withPerson", { name: person.displayName })}
     className={`lr-floating-surface lr-quick-reactions${expanded ? " is-expanded" : ""}`}
     onToggle={event => {

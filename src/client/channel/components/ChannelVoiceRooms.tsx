@@ -70,14 +70,14 @@ function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  useAnchoredPopover(layoutAnchor ?? trigger, panel, { side: "above", align: "start", minVisibleHeight: 120 });
+  const panelRef = useAnchoredPopover(layoutAnchor ?? trigger, panel, { side: "above", align: "start", minVisibleHeight: 120 });
   const label = t("channel.voiceDock.otherVoiceRoomCount", { count: String(count) });
   return <div className="c3-voice-room-disclosure">
     <span ref={trigger}>
       <Btn icon="headphones" size="compact" quiet cap={{ text: "+" + count }}
         title={{ text: label }} textTooltip hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
     </span>
-    <div ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="lr-anchored-card c3-voice-rooms-popover"
+    <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={label} className="lr-anchored-card c3-voice-rooms-popover"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       {children(open, () => panel.current?.hidePopover())}
     </div>

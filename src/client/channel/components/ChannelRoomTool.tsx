@@ -5,6 +5,7 @@ import { FloatingPanel, type PanelWindowControl } from "../../components/living/
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
+import { useLayer } from "../../ui/layer-history";
 import { panelWindowAPI, SurfaceDocument } from "../../ui/panel-window";
 import "./channel-room-tool.css";
 
@@ -63,17 +64,7 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
     else if (!await panel.current?.open()) requested.current = false;
   };
   useLayoutEffect(pinRequested, [readyDocument, surface.document]);
-  useLayoutEffect(() => {
-    const child = readyDocument?.defaultView;
-    if (mode !== "editing" || !child) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
-        child.document.querySelector('[popover="auto"]:popover-open, dialog:modal')) return;
-      if (presentation("pinned")) event.preventDefault();
-    };
-    child.addEventListener("keydown", escape, true);
-    return () => child.removeEventListener("keydown", escape, true);
-  }, [mode, readyDocument, surface]);
+  useLayer(mode === "editing" && detached, () => presentation("pinned"), false, surface.document);
   const label = overlay ? t("channel.roomTool.roomPanel") : panelOpen ? t("channel.roomTool.returnRoomToPage")
     : inline ? t("channel.roomTool.roomPanel")
     : t("channel.roomTool.popOutRoom");

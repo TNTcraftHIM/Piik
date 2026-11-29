@@ -51,7 +51,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const helpId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const help = useRef<HTMLDivElement>(null);
-  useAnchoredPopover(trigger, help);
+  const helpRef = useAnchoredPopover(trigger, help);
   const pending = useRef<ConnectionAttempt | null>(null);
   const healthCheck = useRef<AbortController | null>(null);
   const automaticFailed = useRef(false);
@@ -323,8 +323,9 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       target="_blank" rel="noopener noreferrer" aria-label={t("client.launcher.manageSites")}>
       <Glyph name="star" size={16} /><span className="lr-cap">{t("client.launcher.manageSites")}</span>
     </a>}
-    <div ref={help} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={`${helpId}-message`}
+    <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={`${helpId}-message`}
       className="lr-anchored-card lr-app-connect-help" onToggle={event => {
+        if (event.target !== event.currentTarget) return;
         setHelpOpen(event.newState === "open");
         if (event.newState === "closed") setNavigationIssue(null);
         if (event.newState === "closed" && !pending.current?.popup) pending.current?.cancel?.();
