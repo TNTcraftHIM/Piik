@@ -421,7 +421,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
     use crate::peer::tests::driver;
     use std::future::Future;
 
-    crate::diagnostics::enable()?;
+    crate::diagnostics::install()?;
     let (mut driver, _events, _commands, _stop) = driver();
     let (id, instance, mut requests, observer, dropped) =
         install_retirement_pair(&mut driver).await;
@@ -442,7 +442,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
     driver.retire_pair(id, crate::diagnostics::RetirementReason::PeerFailed).await;
     log::warn!(target: "piik.rtc", "synthetic unrelated UDP warning");
     let mut bytes = Vec::new();
-    crate::diagnostics::snapshot().unwrap().write_archive(&mut bytes, "test", "test", "test")?;
+    crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "test")?;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     let mut lines = String::new();
     std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut lines)?;

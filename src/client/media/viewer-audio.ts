@@ -1,6 +1,6 @@
 import { playbackOutput } from "./playback-output";
-import { debugTrack } from "../lib/debug-webrtc";
-import { debugEvent, registerDebugCollector } from "../lib/debug";
+import { debugTrackSample } from "../lib/debug-webrtc";
+import { debugSample, registerDebugCollector } from "../lib/debug";
 
 export interface ViewerAudioSnapshot {
   level: number;
@@ -63,14 +63,14 @@ export class ViewerAudio {
     this.nativeMuted = video.muted;
     this.releaseOutput = playbackOutput.subscribe(this.sync);
     this.releaseDebug = registerDebugCollector("audio-playback", () => {
-      if (this.track) debugTrack(this.track, { role: "audio-playback-input" });
-      debugEvent("audio", "playback-graph", { trackId: this.track?.id ?? null,
+      if (this.track) debugTrackSample(this.track, { role: "audio-playback-input" });
+      debugSample("audio", "playback-graph", () => ({ trackId: this.track?.id ?? null,
         route: this.context?.state === "running" && this.source ? "web-audio" : "native-element",
         requestedLevel: this.level, muted: this.muted, elementMuted: this.video.muted,
         contextState: this.context?.state ?? null, sampleRate: this.context?.sampleRate ?? null,
         sourceNodeChannels: this.source?.channelCount ?? null, sourceNodeCountMode: this.source?.channelCountMode ?? null,
         gainNodeChannels: this.gain?.channelCount ?? null, gainNodeCountMode: this.gain?.channelCountMode ?? null,
-        gain: this.gain?.gain.value ?? null, destinationNodeChannels: this.context?.destination.channelCount ?? null });
+        gain: this.gain?.gain.value ?? null, destinationNodeChannels: this.context?.destination.channelCount ?? null }));
     });
     video.addEventListener("play", this.onPlay);
     video.addEventListener("volumechange", this.onNativeVolume);

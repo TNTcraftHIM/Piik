@@ -21,7 +21,6 @@ export type ComicKind =
   | "source-starting"
   | "preview-paused"
   | "update-available"
-  | "debug-start"
   | "debug-export-failed"
   | "copy-failed"
   | "source-failed"

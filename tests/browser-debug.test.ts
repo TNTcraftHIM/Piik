@@ -19,9 +19,9 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe("opt-in Browser diagnostics", () => {
-  it.each([false, true])("exports paired watch lengths only when diagnostics are enabled (%s)", async enabled => {
-    browser(enabled ? "?debug=1" : "");
+describe("Browser diagnostics", () => {
+  it("records paired watch lengths with nothing switched on", async () => {
+    browser("");
     const { exportBrowserDebug } = await import("../src/client/lib/debug");
     const { AppPage } = await import("../src/client/channel/app-link");
     const { preparePortableWatchMedia, preparePageSuppliedWatchMedia } = await import("../src/client/channel/watch-page-media");
@@ -66,10 +66,10 @@ describe("opt-in Browser diagnostics", () => {
         expect(releaseResource).not.toHaveBeenCalled();
         const report = JSON.parse(await exportBrowserDebug());
         const entries = report.events.filter((entry: { event: string }) => entry.event === "watch-offer-lengths");
-        expect(entries.map((entry: { scope: string; details: object }) => [entry.scope, entry.details])).toEqual(enabled ? [
+        expect(entries.map((entry: { scope: string; details: object }) => [entry.scope, entry.details])).toEqual([
           ["channel", { player: 31, prepared: 29, format: null, forwarded: false }],
           ["channel", { player: 32, prepared: 28, format: "file", forwarded: true }],
-        ] : []);
+        ]);
       } finally {
         forwarded.close();
       }
@@ -95,11 +95,15 @@ describe("opt-in Browser diagnostics", () => {
       static supportedEntryTypes = ["long-animation-frame"];
       observe = observe;
       disconnect = disconnect;
-      takeRecords = () => [{ startTime: 25, duration: 85, styleAndLayoutStart: 99, layoutDuration: 0,
-        scripts: [{ duration: 60, sourceURL: "private-script-path" }] }];
+      takeRecords = vi.fn().mockReturnValue([]).mockReturnValueOnce([
+        { startTime: 25, duration: 85, styleAndLayoutStart: 99, layoutDuration: 0,
+          scripts: [{ duration: 60, sourceURL: "synthetic-script-path" }] },
+      ]);
     });
     const debug = await import("../src/client/lib/debug");
     const release = debug.installBrowserDebug();
+    // The developer's flag adds the frame-gap loop and the console echo.
+    expect(console.info).toHaveBeenCalled();
     const tick = (time: number) => request.mock.calls.at(-1)![0](time);
     tick(20);
     tick(90);
@@ -115,11 +119,99 @@ describe("opt-in Browser diagnostics", () => {
       { startElapsedMs: expect.any(Number), durationMs: 85, attributedScripts: 1, attributedScriptMs: 60,
         styleAndLayoutStartElapsedMs: expect.any(Number), styleDurationMs: null, layoutDurationMs: 0 },
     ]);
+    expect(JSON.stringify(report)).not.toContain("synthetic-script-path");
+    expect(JSON.parse(await debug.exportBrowserDebug()).events).toEqual(report.events);
     release?.();
     expect(cancel).toHaveBeenCalledTimes(2);
     expect(disconnect).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledWith({ type: "long-animation-frame" });
     expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(report.events.length);
+  });
+
+  it("keeps script coordinates for the entry and its JS chunks without saving media URLs or stack text", async () => {
+    const page = browser("");
+    const entry = new URL("/assets/index-sample.js", page.location.href).href;
+    const chunk = new URL("/assets/ChannelPage-sample.js?token=private#private", page.location.href).href;
+    const media = new URL("/media/private-file.mp4", page.location.href).href;
+    vi.stubGlobal("document", { visibilityState: "visible", querySelector: () => ({ src: entry }) });
+    const debug = await import("../src/client/lib/debug");
+    const stop = debug.installBrowserDebug();
+    try {
+      const error = new TypeError(`failed to open ${media}:1:2`);
+      error.stack = `${error}\n    at run (${entry}:3:4)`;
+      for (const filename of [entry, chunk, media, new URL("/assets/private-file.mp4", entry).href])
+        page.dispatchEvent(Object.assign(new Event("error"), { error, filename, lineno: 3, colno: 4 }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: error }));
+      const records = page.__PIIK_DEBUG__!.events().filter(record => record.scope === "window");
+      expect(records.map(record => record.details)).toEqual([
+        { error: { name: "TypeError" }, asset: "index-sample.js", line: 3, column: 4 },
+        { error: { name: "TypeError" }, asset: "ChannelPage-sample.js", line: 3, column: 4 },
+        { error: { name: "TypeError" } },
+        { error: { name: "TypeError" } }, { error: { name: "TypeError" } },
+      ]);
+    } finally { stop(); }
+  });
+
+  it.each([false, true])("keeps safe window and ICE error facts in history (developer probes: %s)", async probes => {
+    const page = browser(probes ? "?debug=1" : "");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const stop = debug.installBrowserDebug();
+    const connection = Object.assign(new EventTarget(), {
+      connectionState: "connected", getSenders: () => [], getReceivers: () => [],
+      getStats: async () => new Map(),
+    });
+    const release = rtc.observeDebugConnection(connection as unknown as RTCPeerConnection, { role: "receive" });
+    try {
+      const media = "https://fixture-media.invalid/SYNTH-MEDIA.mp4?token=SYNTH-TOKEN#SYNTH-FRAGMENT";
+      const error = new Error(`loading ${media}`);
+      error.name = "SYNTH-CUSTOM-NAME";
+      error.stack = "Synthetic stack\nCookie: x=SYNTH-COOKIE";
+      page.dispatchEvent(Object.assign(new Event("error"), { error }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: { media } }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new DOMException(media, "AbortError") }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new DOMException(media, "NotAllowedError") }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new Error("watch_media_unsupported") }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: { code: "file_storage_unavailable", detail: media } }));
+      debug.debugError("playback", "failed", new Error("watch_media_unsupported"));
+      debug.debugOperation("storage", "save")("failed", {}, new Error("file_storage_full"));
+      connection.dispatchEvent(Object.assign(new Event("icecandidateerror"), {
+        errorCode: 701, errorText: "SYNTH-ICE-ERROR", address: "192.0.2.45", port: 39451,
+        url: "stun:fixture-service.invalid:3478",
+      }));
+      const { addRemoteIceCandidate } = await import("../src/client/webrtc/remote-ice-candidate");
+      const rejected = Object.assign(connection, {
+        addIceCandidate: async () => { throw new DOMException("SYNTH-REJECTED-CANDIDATE", "OperationError"); },
+      });
+      await addRemoteIceCandidate(rejected as unknown as RTCPeerConnection, null);
+      const records = page.__PIIK_DEBUG__!.events();
+      const history = JSON.stringify(records);
+      for (const marker of ["fixture-media.invalid", "SYNTH-MEDIA.mp4", "SYNTH-CUSTOM-NAME", "Synthetic stack",
+        "SYNTH-ICE-ERROR", "192.0.2.45", "39451", "SYNTH-REJECTED-CANDIDATE"]) {
+        if (probes) expect(history).toContain(marker);
+        else expect(history).not.toContain(marker);
+      }
+      for (const marker of ["SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT"]) expect(history).not.toContain(marker);
+      expect(records.find(record => record.event === "ice-candidate-error")).toMatchObject({ event: "ice-candidate-error",
+        details: { role: "receive", errorCode: 701, url: "stun:fixture-service.invalid:3478" } });
+      if (!probes) expect(records.filter(record => record.scope === "window").map(({ details }) => details)).toEqual([
+        { error: { name: "Error" } },
+        { error: { name: "object" } },
+        { error: { name: "AbortError", code: 20 } },
+        { error: { name: "NotAllowedError", code: 0 } },
+        { error: { name: "Error" } },
+        { error: { name: "object", code: "file_storage_unavailable" } },
+      ]);
+      if (!probes) expect(records.find(record => record.scope === "storage" && record.event === "save-completed")?.details)
+        .toMatchObject({ error: { name: "Error", code: "file_storage_full" } });
+      if (!probes) expect(records.find(record => record.scope === "playback")?.details)
+        .toEqual({ error: { name: "Error", code: "watch_media_unsupported" } });
+      if (!probes) expect(records.find(record => record.event === "remote-candidate-rejected")?.details)
+        .toMatchObject({ error: { name: "OperationError", code: 0 } });
+    } finally {
+      release();
+      stop();
+    }
   });
 
   it.each(["frame", "timeout", "close"])("exports a visible playback sample on %s", async outcome => {
@@ -142,7 +234,8 @@ describe("opt-in Browser diagnostics", () => {
     if (outcome === "close") release();
     const report = JSON.parse(await pending);
     expect(report.partial).toBe(false);
-    const events = report.events.filter((event: { scope: string }) => event.scope === "playback");
+    const events = report.state.filter((event: { scope: string }) => event.scope === "playback");
+    expect(report.events.filter((event: { scope: string }) => event.scope === "playback")).toEqual([]);
     if (outcome === "close") expect(events).toEqual([]);
     else expect(events[0].details).toMatchObject({ displayWidth: 320, displayHeight: 180,
       totalVideoFrames: 99, presentedFrames: outcome === "frame" ? 75 : null });
@@ -151,11 +244,11 @@ describe("opt-in Browser diagnostics", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  describe.each([false, true])("composited frame diagnostics (opt-in %s)", enabled => {
+  describe("composited frame diagnostics", () => {
     let media: typeof import("../src/client/channel/components/ChannelMedia");
     let debug: typeof import("../src/client/lib/debug");
     beforeEach(async () => {
-      browser(enabled ? "?debug=1" : "");
+      browser("");
       vi.stubGlobal("document", { documentElement: {}, visibilityState: "visible" });
       [media, debug] = await Promise.all([
         import("../src/client/channel/components/ChannelMedia"),
@@ -179,12 +272,12 @@ describe("opt-in Browser diagnostics", () => {
       const report = await debug.exportBrowserDebug();
       expect(report).not.toContain(stream.id);
       const events = JSON.parse(report).events.filter((event: { event: string }) => event.event === "first-composited-frame");
-      expect(events.map((event: { details: unknown }) => event.details)).toEqual(enabled ? [{ flowId: "flow-0" }] : []);
+      expect(events.map((event: { details: unknown }) => event.details)).toEqual([{ flowId: "flow-0" }]);
     });
   });
-  it.each([false, true])("3.0 transport uses the shared opt-in collector and retires it with its peer (%s)", async enabled => {
+  it("3.0 transport uses the shared collector and retires it with its peer", async () => {
     vi.useFakeTimers();
-    const page = browser(enabled ? "?debug=1" : "");
+    const page = browser("");
     class Connection extends EventTarget {
       connectionState = "new";
       signalingState = "stable";
@@ -203,13 +296,17 @@ describe("opt-in Browser diagnostics", () => {
     Object.assign(error, { error: new Error("Synthetic browser diagnostic") });
     page.dispatchEvent(error);
     const report = JSON.parse(await debug.exportBrowserDebug());
-    expect(report.events.some((record: { scope: string }) => record.scope === "window")).toBe(enabled);
-    expect(report.events.some((record: { event: string; details: { role?: string } }) => record.event === "stats" && record.details.role === "channel-peer")).toBe(enabled);
+    const peerStats = (record: { event: string; details: { role?: string } }) => record.event === "stats" && record.details.role === "channel-peer";
+    expect(report.probes).toBe(false);
+    expect(report.events.some((record: { scope: string }) => record.scope === "window")).toBe(true);
+    // How the live connection stands is the report's state; a raw sample is not history.
+    expect(report.events.some(peerStats)).toBe(false);
+    expect(report.state.some(peerStats)).toBe(true);
     const connection = transport.pc as unknown as Connection;
-    expect(connection.getStats).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(connection.getStats).toHaveBeenCalledTimes(1);
     transport.close();
     await debug.exportBrowserDebug();
-    expect(connection.getStats).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(connection.getStats).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
     release?.();
   });
@@ -225,11 +322,13 @@ describe("opt-in Browser diagnostics", () => {
     });
     for (const [id, stats] of [["source", nativeStats], ["unsupported", undefined], ["unavailable", null]] as const) {
       const track = { id, kind: "video", readyState: "live", enabled: true, muted: false, contentHint: "motion",
-        getSettings: () => ({ width: 1920, height: 1080, frameRate: 30 }), getConstraints: () => ({}) };
+        getSettings: () => ({ width: 1920, height: 1080, frameRate: 30, deviceId: "synthetic-device" }),
+        getConstraints: () => ({ groupId: { exact: "synthetic-group" } }) };
       if (stats !== undefined) Object.defineProperty(track, "stats", { get: () => stats });
       debugTrack(track as unknown as MediaStreamTrack, { senderTrackId: "generated-track" });
     }
     const exported = await debug.exportBrowserDebug();
+    expect(exported).not.toMatch(/synthetic-(device|group)/);
     const tracks = JSON.parse(exported).events.map((event: { details: object }) => event.details);
     expect(tracks).toEqual([
       expect.objectContaining({ trackId: "source", senderTrackId: "generated-track",
@@ -308,11 +407,11 @@ describe("opt-in Browser diagnostics", () => {
     decoded = 8;
     const report = JSON.parse(await debug.exportBrowserDebug());
     expect(report.partial).toBe(false);
-    expect(report.events).toContainEqual(expect.objectContaining({ event: "stats", details: expect.objectContaining({
+    expect(report.state).toContainEqual(expect.objectContaining({ event: "stats", details: expect.objectContaining({
       role: "native-preview", generation: 3,
       stats: [expect.objectContaining({ framesDecoded: 8, bytesReceived: 1234 })],
     }) }));
-    expect(report.events).toContainEqual(expect.objectContaining({ event: "snapshot", details: expect.objectContaining({
+    expect(report.state).toContainEqual(expect.objectContaining({ event: "snapshot", details: expect.objectContaining({
       source: "screen", flowId: "flow-0", selected: true, presentedFrame: true, visibility: "hidden", displayWidth: 0, displayHeight: 0, presentedFrames: null, width: 854, height: 480, totalVideoFrames: 7, droppedVideoFrames: 1,
     }) }));
     expect(JSON.stringify(report)).not.toMatch(/private-video-(url|title)/);
@@ -320,7 +419,10 @@ describe("opt-in Browser diagnostics", () => {
     releaseConnection(); // Browser close() need not dispatch a state-change event.
     releasePlayback();
     const retired = JSON.parse(await debug.exportBrowserDebug());
-    expect(retired.events.filter((event: { event: string }) => event.event === "stats" || event.event === "snapshot")).toHaveLength(2);
+    // Retired owners say nothing, and what the live ones said earlier never entered the history.
+    for (const said of [retired.state, retired.events]) {
+      expect(said.filter((event: { event: string }) => event.event === "stats" || event.event === "snapshot")).toEqual([]);
+    }
     expect(connection.getStats).toHaveBeenCalledOnce();
   });
 
@@ -350,22 +452,35 @@ describe("opt-in Browser diagnostics", () => {
     expect(launched.search).toBe("?existing=1&debug=1");
     expect(new URLSearchParams(launched.hash.slice(1)).get("owner")).toBe("target-owner");
     expect(launched.href).not.toContain("source-secret");
-    expect(new URL(clientLaunchURL("https://site.example/",
-      { lang: "en", theme: "light" }, false)).search).toBe("");
-    expect(new URL(clientLaunchURL("https://site.example/",
-      { lang: "en", theme: "light" }, true)).search).toBe("?debug=1");
     expect(withBrowserDebug("/join")).toBe("https://private.example/join?debug=1");
   });
 
-  it("does no diagnostic collection without the explicit flag", async () => {
+  it("records with nothing switched on and starts no probe without the developer's flag", async () => {
     const page = browser("");
+    const request = vi.fn(() => 1);
+    Object.assign(page, { requestAnimationFrame: request, cancelAnimationFrame: vi.fn() });
+    const observe = vi.fn();
+    vi.stubGlobal("PerformanceObserver", class {
+      static supportedEntryTypes = ["long-animation-frame"];
+      observe = observe;
+      disconnect = vi.fn();
+      takeRecords = () => [];
+    });
     const debug = await import("../src/client/lib/debug");
     expect(debug.withBrowserDebug("/join")).toBe("/join");
-    expect(debug.installBrowserDebug()).toBeUndefined();
+    const release = debug.installBrowserDebug();
     debug.debugEvent("capture", "requested", { resolution: "1080p" });
     debug.debugError("capture", "failed", new Error("private detail"));
     expect(console.info).not.toHaveBeenCalled();
-    expect(page.__PIIK_DEBUG__).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
+    expect(observe).toHaveBeenCalledWith({ type: "long-animation-frame" });
+    const report = JSON.parse(await page.__PIIK_DEBUG__!.export());
+    expect(report.probes).toBe(false);
+    expect(report.events.map((record: { scope: string; event: string }) => [record.scope, record.event])).toEqual([
+      ["app", "loaded"], ["capture", "requested"], ["capture", "failed"],
+    ]);
+    expect(report.events[0].details).toEqual({ longAnimationFrames: true, animationFrameGaps: false });
+    release();
   });
 
   it("retains error causes, stacks and technical context while removing credentials and media", async () => {
@@ -393,22 +508,29 @@ describe("opt-in Browser diagnostics", () => {
     cleanup?.();
   });
 
-  it("bounds history and reports eviction, truncation, retained range and collector failure", async () => {
+  it("bounds history by kind and by size, and reports eviction, truncation, retained range and collector failure", async () => {
     const page = browser();
     const debug = await import("../src/client/lib/debug");
     debug.installBrowserDebug();
+    // A rare event, then one repeated far past its bound: the repeated kind gives up its own oldest.
+    debug.debugEvent("webrtc", "path", { connectionId: "edge", route: "relay" });
     for (let revision = 0; revision < 8_300; revision++) debug.debugEvent("signal", "route", { revision });
-    const saved = page.__PIIK_DEBUG__!.events();
-    expect(saved).toHaveLength(8_192);
+    const routes = () => page.__PIIK_DEBUG__!.events().filter(event => event.event === "route");
+    const saved = routes();
+    expect(saved).toHaveLength(512);
     saved[0]!.details.revision = -1;
-    expect(page.__PIIK_DEBUG__!.events()[0]!.details.revision).toBe(108);
-    // Exercise the byte limit separately from the event-count limit.
+    expect(routes()[0]!.details.revision).toBe(8_300 - 512);
+    // The size bound: the kind that holds the most gives way, and the others keep what they had.
     for (let index = 0; index < 1_100; index++) debug.debugEvent("capture", "state", { message: "界".repeat(9_000) });
     debug.debugError("webrtc", "collector-failed", new Error("stats unavailable"), { collector: "getStats", connectionId: "edge" });
     const report = JSON.parse(await debug.exportBrowserDebug());
+    expect(report.events).toContainEqual(expect.objectContaining({ event: "path", details: { connectionId: "edge", route: "relay" } }));
+    expect(report.history.maxEventsPerKind).toBe(512);
     expect(report.history.retainedBytes).toBeLessThanOrEqual(8 * 1024 * 1024);
-    expect(report.history.retainedEvents).toBeLessThan(1_100);
-    expect(report.history.evictedEvents).toBeGreaterThan(108);
+    expect(report.events.filter((event: { event: string }) => event.event === "state").length).toBeLessThan(512);
+    expect(report.events.filter((event: { event: string }) => event.event === "route")).toHaveLength(512);
+    expect(report.history.retainedEvents).toBe(report.events.length);
+    expect(report.history.evictedEvents).toBeGreaterThan(8_300 - 512);
     expect(report.history.truncatedEvents).toBe(1_100);
     expect(report.history.firstSequence).toBe(report.events[0].sequence);
     expect(report.history.lastAt).toBe(report.events.at(-1).at);
@@ -471,6 +593,44 @@ describe("opt-in Browser diagnostics", () => {
     expect(report).not.toContain("private-certificate");
   });
 
+  it("records a connection's path when it changes, and its raw samples only for a report or a developer", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const sample = (state: string, requestsSent: number) => new Map<string, object>([
+      ["chosen", { type: "candidate-pair", state, localCandidateId: "local", remoteCandidateId: "remote", requestsSent }],
+      ["local", { type: "local-candidate", candidateType: "host", protocol: "udp" }],
+      ["remote", { type: "remote-candidate", candidateType: "srflx" }],
+      ["transport", { type: "transport", selectedCandidatePairId: "chosen" }],
+      ["video", { id: "video", type: "inbound-rtp", framesDecoded: requestsSent }],
+    ]) as unknown as RTCStatsReport;
+    const connection = Object.assign(new EventTarget(), {
+      connectionState: "connected", getSenders: () => [], getReceivers: () => [],
+      getStats: vi.fn(async () => sample("succeeded", 9)),
+    });
+    const peer = connection as unknown as RTCPeerConnection;
+    rtc.observeDebugConnection(peer, { connectionId: "edge", role: "receive" });
+    // The owner's own samples: counters move on each, the path changes once.
+    rtc.debugRtcStats(peer, sample("in-progress", 1));
+    rtc.debugRtcStats(peer, sample("in-progress", 2));
+    rtc.debugRtcStats(peer, sample("succeeded", 3));
+    rtc.debugRtcStats(peer, sample("succeeded", 4));
+    const history = (await import("../src/client/lib/debug")).exportBrowserDebug;
+    const report = JSON.parse(await history());
+    const paths = report.events.filter((event: { event: string }) => event.event === "path");
+    expect(paths.map((event: { details: { ice: { selected: Array<{ state: string; requestsSent: number }> } } }) =>
+      [event.details.ice.selected[0]!.state, event.details.ice.selected[0]!.requestsSent]))
+      .toEqual([["in-progress", 1], ["succeeded", 3]]);
+    // No raw sample enters the history, before a report or for one: the report's own is its state.
+    expect(report.events.filter((event: { event: string }) => event.event === "stats")).toEqual([]);
+    expect(report.state).toContainEqual(expect.objectContaining({ event: "stats",
+      details: expect.objectContaining({ connectionId: "edge",
+        stats: expect.arrayContaining([expect.objectContaining({ framesDecoded: 9 })]) }) }));
+    // A second report has the same history: making the first one added nothing to it.
+    const again = JSON.parse(await debug.exportBrowserDebug());
+    expect(again.events).toEqual(report.events);
+  });
+
   it("keeps selected ICE evidence when many interface pairs exceed the raw report limit", async () => {
     browser();
     const debug = await import("../src/client/lib/debug");
@@ -508,8 +668,8 @@ type AudioDiagnosticEvent = { event: string; details: {
   settings?: { channelCount?: number }; route?: string;
 } };
 
-it.each([false, true])("microphone diagnostics distinguish raw input from the output graph and follow replacement (%s)", async enabled => {
-  browser(enabled ? "?debug=1" : "");
+it("microphone diagnostics distinguish raw input from the output graph and follow replacement", async () => {
+  browser("");
   const debug = await import("../src/client/lib/debug");
   const { MicrophoneInput } = await import("../src/client/media/microphone-input");
   const track = (id: string, channelCount: number) => ({ id, kind: "audio", readyState: "live", enabled: true,
@@ -525,22 +685,24 @@ it.each([false, true])("microphone diagnostics distinguish raw input from the ou
     createAnalyser: () => ({ ...node(), fftSize: 256 }), createMediaStreamSource: vi.fn(node),
     createMediaStreamDestination: () => destination, close: vi.fn(async () => {}) };
   const microphone = new MicrophoneInput(stream(input) as unknown as MediaStream, context as unknown as AudioContext, .5, vi.fn());
-  const first = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[] };
-  const raw = first.events.find(event => event.details.role === "microphone-input");
-  expect(raw?.details.settings?.channelCount).toBe(enabled ? 1 : undefined);
-  if (enabled) {
-    expect(raw?.details.outputTrackId).toBe("graph-output");
-    expect(first.events.find(event => event.event === "microphone-graph")?.details.gain).toBe(.5);
-  }
+  const first = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
+  // The live input is the report's state, and is not history.
+  const raw = first.state.find(event => event.details.role === "microphone-input");
+  expect(raw?.details.settings?.channelCount).toBe(1);
+  expect(first.events.find(event => event.details.role === "microphone-input")).toBeUndefined();
+  expect(raw?.details.outputTrackId).toBe("graph-output");
+  expect(first.state.find(event => event.event === "microphone-graph")?.details.gain).toBe(.5);
   await microphone.configure(stream(next) as unknown as MediaStream, false);
-  const second = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[] };
-  const latest = second.events.filter(event => event.details.role === "microphone-input").at(-1);
-  expect(latest?.details.trackId).toBe(enabled ? "raw-stereo" : undefined);
-  expect(latest?.details.settings?.channelCount).toBe(enabled ? 2 : undefined);
+  const second = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
+  const latest = second.state.filter(event => event.details.role === "microphone-input").at(-1);
+  expect(latest?.details.trackId).toBe("raw-stereo");
+  expect(latest?.details.settings?.channelCount).toBe(2);
   microphone.close();
-  expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(second.events.length);
-  expect(input.getSettings).toHaveBeenCalledTimes(enabled ? 1 : 0);
-  expect(next.getSettings).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  const closed = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
+  expect(closed.state).toEqual([]);
+  expect(closed.events).toHaveLength(second.events.length);
+  expect(input.getSettings).toHaveBeenCalledTimes(1);
+  expect(next.getSettings).toHaveBeenCalledTimes(1);
   expect(input.stop).toHaveBeenCalledOnce();
   expect(next.stop).toHaveBeenCalledOnce();
 });
@@ -563,15 +725,15 @@ it("playback diagnostics distinguish native-element and gain-graph playback with
   vi.stubGlobal("AudioContext", function () { return context; });
   const audio = new ViewerAudio(video as unknown as HTMLMediaElement, vi.fn());
   audio.bind(new Stream([track]) as unknown as MediaStream);
-  let events = JSON.parse(await debug.exportBrowserDebug()).events as AudioDiagnosticEvent[];
+  let events = JSON.parse(await debug.exportBrowserDebug()).state as AudioDiagnosticEvent[];
   expect(events.find(event => event.event === "playback-graph")?.details.route).toBe("native-element");
   audio.setLevel(.5);
-  events = JSON.parse(await debug.exportBrowserDebug()).events as AudioDiagnosticEvent[];
+  events = JSON.parse(await debug.exportBrowserDebug()).state as AudioDiagnosticEvent[];
   const graph = events.filter(event => event.event === "playback-graph").at(-1);
   expect(graph?.details).toMatchObject({ trackId: "received-stereo", route: "web-audio", gain: .5,
     requestedLevel: .5, sourceNodeChannels: 2, destinationNodeChannels: 2 });
   audio.dispose();
-  expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(events.length);
+  expect(JSON.parse(await debug.exportBrowserDebug()).state).toEqual([]);
 });
 
 it("exports current Core pair, flow and helper facts without borrowing a sibling's connection or frames", async () => {
@@ -626,13 +788,13 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
   }
   try {
     const read = async () => JSON.parse(await debug.exportBrowserDebug());
-    const first = await read(), stats = first.events.filter((e: any) => e.event === "stats");
+    const first = await read(), stats = first.state.filter((e: any) => e.event === "stats");
     expect(stats.map((e: any) => [e.details.sessionId, e.details.pairId, e.details.peerId]))
       .toEqual([["self", "pair-0", "host"], ["self", "pair-1", "friend"]]);
     expect(stats.map((e: any) => e.details.incoming)).toEqual([
       [{ flowId: "flow-0", trackIds: ["track-0"] }], [{ flowId: "flow-1", trackIds: ["track-1"] }],
     ]);
-    const context = first.events.find((e: any) => e.event === "media-snapshot").details;
+    const context = first.state.find((e: any) => e.event === "media-snapshot").details;
     expect(context).toMatchObject({ appControlReady: true, nativeSessionIds: [],
       watches: [{ publicationId: state.publications[0].id, helperSessionId: "retired-helper", helperOnline: false }] });
     expect(context.pairs[0].incoming[0]).toMatchObject({ id: "flow-0", publicationId: state.publications[0].id, selected: true });
@@ -641,7 +803,7 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     expect(stats.every((e: any) => e.details.stats.find((r: any) => r.type === "inbound-rtp").framesDecoded === 0)).toBe(true);
     Connection.all[1].decoded = 12;
     const second = await read();
-    const latest = second.events.filter((e: any) => e.event === "stats").slice(-2);
+    const latest = second.state.filter((e: any) => e.event === "stats").slice(-2);
     expect(latest.map((e: any) => [e.details.pairId, e.details.stats.find((r: any) => r.type === "inbound-rtp").framesDecoded]))
       .toEqual([["pair-0", 0], ["pair-1", 12]]);
     for (const secret of ["private window title", "private participant name", "private-grant"])
@@ -652,7 +814,10 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     expect(Connection.all[1].getStats).toHaveBeenCalledTimes(2);
     session.close();
     const retired = await read();
-    expect(retired.events.filter((e: any) => e.event === "media-snapshot")).toHaveLength(3);
+    // A closed session says nothing, and none of the three earlier answers entered the history.
+    for (const said of [retired.state, retired.events]) {
+      expect(said.filter((e: any) => e.event === "media-snapshot")).toEqual([]);
+    }
     expect(Connection.all[0].getStats).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
   } finally { session.close(); }

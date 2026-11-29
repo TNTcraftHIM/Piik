@@ -877,8 +877,37 @@ async fn real_session_resumes_bindings_and_restarts_from_committed_room_files() 
 }
 
 #[tokio::test]
-async fn app_diagnostics_are_local_opt_in_and_survive_service_restart() {
+async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart() {
     use piik_channel_prototype::app;
+
+    // The recorder is process-wide and other tests start the App service.
+    const ISOLATED: &str = "PIIK_TEST_ISOLATED_DIAGNOSTICS";
+    if std::env::var_os(ISOLATED).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app_diagnostics_are_local_always_recorded_and_survive_service_restart",
+            ])
+            .env(ISOLATED, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let mut before = std::io::Cursor::new(Vec::new());
+    piik_channel_native::diagnostics::snapshot()
+        .write_archive(&mut before, "test", "test", "test")
+        .unwrap();
+    let mut archive = zip::ZipArchive::new(before).unwrap();
+    let metadata: serde_json::Value =
+        serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
+    assert_eq!(metadata["startedAtMs"], serde_json::Value::Null);
 
     let folder = tempfile::tempdir().unwrap();
     let assets = folder.path().join("web");
@@ -909,20 +938,9 @@ async fn app_diagnostics_are_local_opt_in_and_survive_service_restart() {
             None,
         ));
         let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
-        assert_eq!(state["debug"], restart);
+        // There is no recording switch to report.
+        assert!(state.get("debug").is_none());
         if !restart {
-            assert_eq!(
-                app_http(
-                    address,
-                    "POST",
-                    "/api/client-launcher/debug/export",
-                    Some(&local),
-                    Some(json!({}))
-                )
-                .await
-                .0,
-                409
-            );
             assert_eq!(
                 app_http(
                     address,
@@ -935,30 +953,20 @@ async fn app_diagnostics_are_local_opt_in_and_survive_service_restart() {
                 .0,
                 200
             );
-            for path in [
-                "/api/client-launcher/debug",
-                "/api/client-launcher/debug/export",
-            ] {
-                for origin in [None, Some("https://approved.example")] {
-                    assert_eq!(
-                        app_http(address, "POST", path, origin, Some(json!({})))
-                            .await
-                            .0,
-                        403
-                    );
-                }
+            for origin in [None, Some("https://approved.example")] {
+                assert_eq!(
+                    app_http(
+                        address,
+                        "POST",
+                        "/api/client-launcher/debug/export",
+                        origin,
+                        Some(json!({}))
+                    )
+                    .await
+                    .0,
+                    403
+                );
             }
-            assert_eq!(
-                app_http(
-                    address,
-                    "POST",
-                    "/api/client-launcher/debug",
-                    Some(&local),
-                    Some(json!({}))
-                )
-                .await,
-                (200, json!({"debug":true}))
-            );
             // A real reviewed error producer, with no capture or network setup:
             // the configured frontend deliberately has no index.html.
             let (status, failure) = app_http(
@@ -972,8 +980,6 @@ async fn app_diagnostics_are_local_opt_in_and_survive_service_restart() {
             assert_eq!(status, 503);
             assert_eq!(failure["reason"], "configuration");
         }
-        let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
-        assert_eq!(state["debug"], true);
         let bytes = {
             let response = http_client(Duration::from_secs(10))
                 .post(format!("{local}/api/client-launcher/debug/export"))
@@ -989,9 +995,14 @@ async fn app_diagnostics_are_local_opt_in_and_survive_service_restart() {
             response.bytes().await.unwrap()
         };
         assert!(bytes.starts_with(b"PK"));
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let metadata: serde_json::Value =
+            serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
+        assert!(metadata["startedAtMs"].as_u64().is_some());
         let contains = |value: &[u8]| bytes.windows(value.len()).any(|part| part == value);
         for value in [
             b"metadata.json".as_slice(),
+            b"connections.json",
             b"events.ndjson",
             b"piik.app",
             b"App startup configuration: frontend directory must contain index.html",

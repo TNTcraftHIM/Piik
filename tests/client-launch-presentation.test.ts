@@ -43,7 +43,7 @@ describe("App presentation handoff authority", () => {
     const { clientLaunchURL, takeClientLaunchBootstrap, clientRuntimePort } = await import("../src/client/lib/app-launch");
     env.page.location = new URL(clientLaunchURL("https://site.example/r?existing=1#room=owned-fixture&invite=fixture-key", {
       lang: "en", theme: "dark", explicit: ["copy", "theme"],
-    }, false, 19481));
+    }, 19481));
     runInNewContext(firstPaint, { ...env.page, document: env.document, URLSearchParams, matchMedia: env.page.matchMedia });
     expect(env.document.documentElement.dataset.theme).toBe("dark");
     const presentation = takeClientLaunchBootstrap()!;
@@ -134,7 +134,7 @@ describe("App presentation handoff authority", () => {
     const { clientLaunchURL, takeClientLaunchBootstrap } = await import("../src/client/lib/app-launch");
     const target = new URL(clientLaunchURL("https://site.example/?debug=1#piik-client=1&owner=room-owner", {
       lang: "zh", theme: "dark", explicit: ["copy", "theme"],
-    }, undefined, 39730));
+    }, 39730));
     const fragment = new URLSearchParams(target.hash.slice(1));
     expect(fragment.get("piik-lang")).toBe("zh");
     expect(fragment.has("piik-mode")).toBe(false);

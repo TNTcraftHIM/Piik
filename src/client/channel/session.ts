@@ -39,7 +39,7 @@ import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, typ
 import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
-import { browserDebugEnabled, debugEvent, debugOperation, registerDebugCollector } from "../lib/debug";
+import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
 import { HostAudio } from "../media/host-audio";
 import { readPreferredQuality, savePreferredQuality, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { SCREEN_BUFFER_TARGET_MAX_MS, type ScreenPlaybackError } from "../media/viewer-playback";
@@ -496,7 +496,7 @@ export class ChannelSession {
     this.releaseDebug ??= registerDebugCollector("channel", () => {
       const { state, sessionId } = this.view;
       if (!state || !sessionId) return;
-      debugEvent("channel", "media-snapshot", { sessionId, connection: this.view.connection,
+      debugSample("channel", "media-snapshot", () => ({ sessionId, connection: this.view.connection,
         appControlReady: this.app?.connected ?? false, nativeSessionIds: [...this.localNativeEndpoints],
         nativePublicationIds: [...(this.app?.screens ?? [])],
         watches: [...this.watching].map(([publicationId, watch]) => ({ publicationId, helperSessionId: watch.helperSessionId ?? null,
@@ -505,7 +505,7 @@ export class ChannelSession {
         publications: state.publications.map(({ id, roomId, sessionId, kind }) => ({ id, roomId, sessionId, kind })),
         rooms: state.channel.rooms.filter(room => room.authorized).map(room => ({ roomId: room.id, bindingId: room.delivery?.bindingId ?? null })),
         pairs: state.pairs.map(({ id, peerId, rooms, incoming, outgoing }) => ({ pairId: id, peerId, rooms, incoming, outgoing })),
-      });
+      }));
     });
     const url = new URL("/prototype/channel", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -908,7 +908,7 @@ export class ChannelSession {
     if (command.type === "flow_state") {
       const { pairId, flowId, state } = command;
       debugEvent("channel", "flow-state-sent", { pairId, flowId, state });
-    } else if (command.type === "link_state" && browserDebugEnabled) {
+    } else if (command.type === "link_state") {
       debugEvent("channel", "link-state-sent", { pairId: command.pairId, state: command.state });
     }
   }

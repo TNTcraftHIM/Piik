@@ -1,5 +1,8 @@
-//! Explicit App diagnostics, retained only in this process. Records carry reviewed
-//! technical failures and capture configuration, never input content or SDK dumps.
+//! App diagnostics, retained only in this process and bounded. A report can always be made: it
+//! holds what each pair last said of itself, which is the state of the connections, and the
+//! recent history, which the App records from its start once it calls [`install`]. Both carry
+//! reviewed technical facts, never addresses, input content or SDK dumps. Active probes that cost
+//! work of their own run only when a developer asks for them ([`probes`]).
 use anyhow::{anyhow, Result};
 use log::{LevelFilter, Log, Metadata, Record};
 use serde::Serialize;
@@ -22,11 +25,17 @@ pub(crate) use capture_frames::CaptureFrames;
 const MAX_RECORDS: usize = 8_192;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 8 * 1024;
+/// Pairs whose last facts are kept. A pair leaves when the oldest gives its place to a new one.
+const MAX_PAIRS: usize = 256;
 static RECORDER: Recorder = Recorder::new();
 static INSTALLED: OnceLock<std::result::Result<(), log::SetLoggerError>> = OnceLock::new();
 
-pub fn enabled() -> bool {
-    RECORDER.0.lock().unwrap().buffer.is_some()
+/// Whether a developer asked for the active probes, by setting `PIIK_DIAGNOSTIC_PROBES=1`.
+pub fn probes() -> bool {
+    static PROBES: OnceLock<bool> = OnceLock::new();
+    *PROBES.get_or_init(|| {
+        std::env::var_os("PIIK_DIAGNOSTIC_PROBES").is_some_and(|value| value == "1")
+    })
 }
 
 // Canonical UUID text permits offline correlation with Browser pairId; the
@@ -211,8 +220,9 @@ pub(crate) fn system_audio_source(process: Option<(u32, bool)>) {
     RECORDER.system_audio_source(process);
 }
 
-/// Logger installation and opt-in survive Android runtime restarts in one PID.
-pub fn enable() -> Result<()> {
+/// Starts this process's history and installs its logger. The App calls it before anything can
+/// log; a later call changes nothing, so it survives Android runtime restarts in one PID.
+pub fn install() -> Result<()> {
     INSTALLED
         .get_or_init(|| {
             log::set_logger(&RECORDER)?;
@@ -223,22 +233,26 @@ pub fn enable() -> Result<()> {
         .map_err(|error| anyhow!("App diagnostics could not start: {error}"))?;
     let mut state = RECORDER.0.lock().unwrap();
     state.buffer.get_or_insert_with(Buffer::new);
-    #[cfg(all(feature = "capture", windows))]
-    capture_frames::ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 
-pub fn snapshot() -> Option<Snapshot> {
+/// A report of this process as it stands: the pairs' state and the history recorded since
+/// [`install`].
+pub fn snapshot() -> Snapshot {
     let state = RECORDER.0.lock().unwrap();
-    state.buffer.as_ref().map(|buffer| Snapshot {
+    let buffer = state.buffer.as_ref();
+    Snapshot {
         #[cfg(all(feature = "capture", windows))]
-        capture_sources: state.captures.samples(buffer.started),
-        started_at_ms: buffer.started_at_ms,
-        evicted: buffer.evicted,
-        truncated: buffer.truncated,
-        retained_bytes: buffer.bytes,
-        events: buffer.events.iter().cloned().collect(),
-    })
+        capture_sources: state.captures.samples(),
+        started_at_ms: buffer.map(|buffer| buffer.started_at_ms),
+        evicted: buffer.map_or(0, |buffer| buffer.evicted),
+        truncated: buffer.map_or(0, |buffer| buffer.truncated),
+        retained_bytes: buffer.map_or(0, |buffer| buffer.bytes),
+        events: buffer
+            .map(|buffer| buffer.events.iter().cloned().collect())
+            .unwrap_or_default(),
+        pairs: state.pairs.snapshot(),
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -313,8 +327,46 @@ fn target(value: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+/// The last fact of each stage for each pair this process has known, newest pairs kept. It is
+/// the answer to "how does this connection stand, and how did it get there": whether a
+/// preparation ran, what it observed and how it ended, which path was selected, how it closed.
+struct Pairs {
+    order: VecDeque<Uuid>,
+    facts: std::collections::BTreeMap<Uuid, Vec<RtcPairEvent>>,
+}
+impl Pairs {
+    const fn new() -> Self {
+        Self {
+            order: VecDeque::new(),
+            facts: std::collections::BTreeMap::new(),
+        }
+    }
+    fn note(&mut self, pair: Uuid, event: RtcPairEvent) {
+        if !self.facts.contains_key(&pair) {
+            self.order.push_back(pair);
+            while self.order.len() > MAX_PAIRS {
+                let oldest = self.order.pop_front().unwrap();
+                self.facts.remove(&oldest);
+            }
+        }
+        // The last fact of each stage, in the order the stages last happened: a pair that
+        // disconnected and connected again ends on connected.
+        let facts = self.facts.entry(pair).or_default();
+        let stage = std::mem::discriminant(&event);
+        facts.retain(|known| std::mem::discriminant(known) != stage);
+        facts.push(event);
+    }
+    fn snapshot(&self) -> Vec<(Uuid, Vec<RtcPairEvent>)> {
+        self.order
+            .iter()
+            .filter_map(|pair| Some((*pair, self.facts.get(pair)?.clone())))
+            .collect()
+    }
+}
+
 struct RecorderState {
     buffer: Option<Buffer>,
+    pairs: Pairs,
     #[cfg(all(feature = "capture", windows))]
     captures: capture_frames::Captures,
 }
@@ -324,6 +376,7 @@ impl Recorder {
     const fn new() -> Self {
         Self(Mutex::new(RecorderState {
             buffer: None,
+            pairs: Pairs::new(),
             #[cfg(all(feature = "capture", windows))]
             captures: capture_frames::Captures::new(),
         }))
@@ -331,11 +384,14 @@ impl Recorder {
 
     fn rtc_pair(&self, pair: Uuid, event: RtcPairEvent) {
         let mut state = self.0.lock().unwrap();
+        // The pair's present state is kept as the reviewed value itself, with no formatting or
+        // hashing until a report is made.
+        state.pairs.note(pair, event);
         let Some(buffer) = state.buffer.as_mut() else {
             return;
         };
-        // No formatting or hashing before opt-in; fields are reviewed values,
-        // never an upstream error string, address, SDP or preparation key.
+        // Fields are reviewed values, never an upstream error string, address, SDP or
+        // preparation key.
         if let Ok(message) =
             serde_json::to_string(&serde_json::json!({"pair": pair_alias(pair), "event": event}))
         {
@@ -447,11 +503,12 @@ fn technical_text(text: &str) -> String {
 pub struct Snapshot {
     #[cfg(all(feature = "capture", windows))]
     capture_sources: Vec<capture_frames::Sample>,
-    started_at_ms: u64,
+    started_at_ms: Option<u64>,
     evicted: u64,
     truncated: u64,
     retained_bytes: usize,
     events: Vec<Event>,
+    pairs: Vec<(Uuid, Vec<RtcPairEvent>)>,
 }
 impl Snapshot {
     /// Snapshot owns bounded data; compression/download never holds the logger.
@@ -470,6 +527,7 @@ impl Snapshot {
             &serde_json::json!({
                 "version":version,"revision":revision,"packageTarget":package_target,
                 "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "probes":probes(),"pairs":self.pairs.len(),
                 "startedAtMs":self.started_at_ms,"exportedAtMs":now_ms(),
                 "maxRecords":MAX_RECORDS,"maxBytes":MAX_BYTES,"maxRecordBytes":MAX_RECORD_BYTES,
                 "retainedRecords":self.events.len(),"retainedBytes":self.retained_bytes,
@@ -481,6 +539,17 @@ impl Snapshot {
             zip.start_file("capture-frames.json", options)?;
             serde_json::to_writer(&mut zip, &self.capture_sources)?;
         }
+        // The state of the connections: for each pair, by the alias both sides' reports share,
+        // the last fact of each stage.
+        zip.start_file("connections.json", options)?;
+        serde_json::to_writer(
+            &mut zip,
+            &self
+                .pairs
+                .iter()
+                .map(|(pair, facts)| serde_json::json!({"pair": pair_alias(*pair), "facts": facts}))
+                .collect::<Vec<_>>(),
+        )?;
         zip.start_file("events.ndjson", options)?;
         for event in self.events {
             serde_json::to_writer(&mut zip, &event)?;
@@ -494,6 +563,114 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pair_keeps_the_last_fact_of_each_stage_and_the_oldest_pair_gives_its_place() {
+        let mut pairs = Pairs::new();
+        let first = Uuid::new_v4();
+        pairs.note(first, RtcPairEvent::PreparationStarted { initiator: true });
+        pairs.note(
+            first,
+            RtcPairEvent::Mappings {
+                local: MappingKind::Stable,
+                remote: MappingKind::Irregular,
+            },
+        );
+        pairs.note(
+            first,
+            RtcPairEvent::PreparationFinished {
+                outcome: PreparationOutcome::Failed,
+            },
+        );
+        // A second preparation of the same pair replaces what the first said at that stage.
+        pairs.note(
+            first,
+            RtcPairEvent::PreparationFinished {
+                outcome: PreparationOutcome::Succeeded,
+            },
+        );
+        pairs.note(first, RtcPairEvent::SelectedPair { ipv6: false });
+        let state = serde_json::to_value(&pairs.snapshot()[0].1).unwrap();
+        assert_eq!(
+            state,
+            serde_json::json!([
+                {"stage":"preparation_started","initiator":true},
+                {"stage":"mappings","local":"stable","remote":"irregular"},
+                {"stage":"preparation_finished","outcome":"succeeded"},
+                {"stage":"selected_pair","ipv6":false},
+            ])
+        );
+        // A closed pair keeps how it ended; it leaves only when newer pairs need its place.
+        pairs.note(first, RtcPairEvent::TransportClosed);
+        assert_eq!(pairs.snapshot()[0].1.len(), 5);
+        for _ in 0..MAX_PAIRS {
+            pairs.note(Uuid::new_v4(), RtcPairEvent::TransportCreated);
+        }
+        let kept = pairs.snapshot();
+        assert_eq!(kept.len(), MAX_PAIRS);
+        assert!(kept.iter().all(|(pair, _)| *pair != first));
+        assert_eq!(pairs.facts.len(), MAX_PAIRS);
+    }
+
+    #[test]
+    fn a_stage_that_happens_again_is_the_latest_fact() {
+        let mut pairs = Pairs::new();
+        let pair = Uuid::new_v4();
+        for event in [
+            RtcPairEvent::IceConnected,
+            RtcPairEvent::IceDisconnected,
+            RtcPairEvent::IceConnected,
+        ] {
+            pairs.note(pair, event);
+        }
+        assert_eq!(
+            serde_json::to_value(&pairs.snapshot()[0].1).unwrap(),
+            serde_json::json!([{"stage":"ice_disconnected"},{"stage":"ice_connected"}])
+        );
+    }
+
+    #[test]
+    fn a_report_holds_the_pairs_state_with_nothing_switched_on() {
+        let pair = Uuid::new_v4();
+        // No call to install() here: another test in this process may have made it, and the
+        // state must be in the report either way.
+        rtc_pair(
+            pair,
+            RtcPairEvent::Mappings {
+                local: MappingKind::Observed,
+                remote: MappingKind::Sequential,
+            },
+        );
+        rtc_pair(pair, RtcPairEvent::IceConnected);
+        let mut bytes = Vec::new();
+        snapshot()
+            .write_archive(&mut bytes, "test", "revision", "fixture")
+            .unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let metadata: serde_json::Value =
+            serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
+        assert!(metadata["probes"].is_boolean());
+        assert!(metadata.get("recording").is_none());
+        assert!(metadata["pairs"].as_u64().unwrap() >= 1);
+        let connections: serde_json::Value =
+            serde_json::from_reader(archive.by_name("connections.json").unwrap()).unwrap();
+        let mine = connections
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["pair"] == pair_alias(pair))
+            .expect("the pair by its alias");
+        assert_eq!(
+            mine["facts"],
+            serde_json::json!([
+                {"stage":"mappings","local":"observed","remote":"sequential"},
+                {"stage":"ice_connected"},
+            ])
+        );
+        // The alias is all that names the pair: its identifier is not in the report.
+        assert!(!connections.to_string().contains(&pair.to_string()));
+        assert!(archive.by_name("events.ndjson").is_ok());
+    }
+
     #[test]
     fn preparation_checks_summary_serializes_reviewed_fields() {
         let event = RtcPairEvent::PreparationChecksFinished {
@@ -543,18 +720,17 @@ mod tests {
         let source = CaptureFrames::start().unwrap();
         source.callback();
         source.received();
-        assert!(snapshot().is_none());
-        enable().unwrap();
-        source.callback();
+        // Counting needs nothing switched on.
+        assert_eq!(snapshot().capture_sources[0].wgc_callbacks, 1);
+        install().unwrap();
         source.published();
         source.callback();
         source.cadence_skipped();
         source.received();
-        source.received();
         let second_source = CaptureFrames::start().unwrap();
         second_source.callback();
 
-        let active = snapshot().unwrap().capture_sources;
+        let active = snapshot().capture_sources;
         assert_eq!(active.len(), 2);
         assert_eq!(active[0].wgc_callbacks, 2);
         assert_eq!(active[0].raw_published, 1);
@@ -563,11 +739,12 @@ mod tests {
         assert_eq!(active[1].wgc_callbacks, 1);
         assert_eq!(active[1].encoded_aus_read_all_outputs, 0);
         assert_ne!(active[0].source, active[1].source);
-        enable().unwrap();
-        assert_eq!(snapshot().unwrap().capture_sources[0].raw_published, 1);
+        // A second installation changes nothing.
+        install().unwrap();
+        assert_eq!(snapshot().capture_sources[0].raw_published, 1);
 
         drop(source);
-        let report = snapshot().unwrap();
+        let report = snapshot();
         assert_eq!(report.capture_sources.len(), 1);
         assert_eq!(report.capture_sources[0].source, active[1].source);
         let summaries: Vec<serde_json::Value> = report
@@ -582,13 +759,11 @@ mod tests {
     }
 
     #[test]
-    fn pair_stages_export_only_after_opt_in_without_conflating_preparation_and_ice() {
+    fn pair_stages_export_without_conflating_preparation_and_ice() {
         let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         let first = Uuid::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
         let second = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
-        recorder.rtc_pair(first, RtcPairEvent::TransportConnected);
-        assert!(recorder.0.lock().unwrap().buffer.is_none());
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         recorder.rtc_pair(
             first,
             RtcPairEvent::Mappings {
@@ -646,7 +821,8 @@ mod tests {
         let snapshot = Snapshot {
             #[cfg(all(feature = "capture", windows))]
             capture_sources: Vec::new(),
-            started_at_ms: buffer.started_at_ms,
+            pairs: Vec::new(),
+            started_at_ms: Some(buffer.started_at_ms),
             evicted: buffer.evicted,
             truncated: buffer.truncated,
             retained_bytes: buffer.bytes,
@@ -724,10 +900,8 @@ mod tests {
     }
 
     #[test]
-    fn audio_scope_is_opt_in_and_distinguishes_process_exclusion() {
+    fn audio_scope_distinguishes_process_exclusion() {
         let recorder = Recorder::new();
-        recorder.system_audio_source(Some((42, false)));
-        assert!(recorder.0.lock().unwrap().buffer.is_none());
         recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         recorder.system_audio_source(None);
         recorder.system_audio_source(Some((41, true)));
@@ -751,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn opt_in_bounds_targets_and_export() {
+    fn history_bounds_targets_and_export() {
         let recorder = Recorder::new();
         let emit = |target: &str, args: fmt::Arguments<'_>| {
             recorder.log(
@@ -762,9 +936,6 @@ mod tests {
                     .build(),
             );
         };
-        emit("piik.capture", format_args!("off"));
-        emit("piik.rtc", format_args!("off transport"));
-        assert!(recorder.0.lock().unwrap().buffer.is_none());
         recorder.0.lock().unwrap().buffer = Some(Buffer::new());
         emit("piik.capture.extra", format_args!("not an accepted target"));
         emit("str0m", format_args!("SDK body"));
@@ -809,7 +980,8 @@ mod tests {
         let snapshot = Snapshot {
             #[cfg(all(feature = "capture", windows))]
             capture_sources: Vec::new(),
-            started_at_ms: buffer.started_at_ms,
+            pairs: Vec::new(),
+            started_at_ms: Some(buffer.started_at_ms),
             evicted: buffer.evicted,
             truncated: buffer.truncated,
             retained_bytes: buffer.bytes,
@@ -821,7 +993,8 @@ mod tests {
             .write_archive(&mut bytes, "test", "revision", "fixture")
             .unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        assert_eq!(zip.len(), 2);
+        // The build, the connections' state and the history.
+        assert_eq!(zip.len(), 3);
         let metadata: serde_json::Value =
             serde_json::from_reader(zip.by_name("metadata.json").unwrap()).unwrap();
         assert_eq!(metadata["version"], "test");

@@ -3,7 +3,7 @@ import { inputFrameFits } from "../remote-control/protocol";
 import { LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
-import { debugTrack, observeDebugConnection } from "../lib/debug-webrtc";
+import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
 import { applyVideoCodecPreference, normalizeVideoOfferSdp, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
@@ -122,8 +122,8 @@ export class ChannelTransport {
       if (!track) return [];
       // Picture counters belong to the producer while this sender uses its clock.
       if (video && track !== video.encoded?.track) {
-        debugTrack(video.source, { flowId, role: "source", senderTrackId: track.id });
-        debugTrack(senderCaptureTrack(track), { flowId, role: "sender-input", senderTrackId: track.id });
+        debugTrackSample(video.source, { flowId, role: "source", senderTrackId: track.id });
+        debugTrackSample(senderCaptureTrack(track), { flowId, role: "sender-input", senderTrackId: track.id });
       }
       const audio = binding.senders.find(value => value.source.kind === "audio")?.sender.track;
       return collectTrackConnectionMetrics(report, "send", binding.metrics ??= new Map(), {

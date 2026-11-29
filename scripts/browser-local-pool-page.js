@@ -2,7 +2,7 @@
 import { BrowserEncodingPool as ProbePool } from '../src/client/media/browser-encoding-pool';
 import { ChannelTransport } from '../src/client/channel/transport';
 import { applyVideoCaptureProfile as probeApplyProfile, QUALITY_RESOLUTIONS } from '../src/client/media/quality';
-import { browserDebugEnabled, exportBrowserDebug } from '../src/client/lib/debug';
+import { browserDebugProbes, exportBrowserDebug } from '../src/client/lib/debug';
 
 const settings = new URLSearchParams(location.search);
 const mode = settings.get('mode') || 'carrier', codec = settings.get('codec') || 'VP8';
@@ -451,7 +451,7 @@ const configuration = { mode, codec, product: true, network, automatic, av, high
     background, nativeSource, displaySource, quietStart, lifecycle, relay, shapedRate, profile: selectedProfile() };
 try {
     window.probeResult = { ...configuration, ...await run(), controls, visibility, productTrace, errors };
-    if (browserDebugEnabled) {
+    if (browserDebugProbes) {
         const report = JSON.parse(await exportBrowserDebug());
         window.probeResult.debug = report;
         if (productPool && (!report.events.some(e => e.scope === 'encoding-pool' && e.event === 'sample') ||

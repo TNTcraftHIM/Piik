@@ -17981,23 +17981,10 @@ test.each(["surface", "session"])("export retires the ZIP reader when its %s clo
   } finally { session.close(); }
 });
 
-test.each([false, true])("exports flow reports and plan retirement only with Browser debug enabled (%s)", async enabled => {
-  vi.resetModules();
-  vi.stubGlobal("window", Object.assign(new EventTarget(), {
-    location: new URL(enabled ? "https://channel.test/?debug=1" : "https://channel.test/"),
-    setTimeout, clearTimeout,
-  }));
+test("records flow reports and plan retirement with nothing switched on", async () => {
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   vi.stubGlobal("document", { documentElement: { lang: "" }, body: { append: vi.fn() }, createElement: (tag: string) => new RoomAudio(tag.toUpperCase()) });
-  vi.spyOn(console, "info").mockImplementation(() => {});
-  const { ChannelSession: DebugSession } = await import("../src/client/channel/session");
-  const { ChannelConversation: DebugConversation } = await import("../src/client/channel/conversation");
-  vi.spyOn(DebugConversation.prototype, "initialize").mockResolvedValue(testSigningKey);
-  const { exportBrowserDebug } = await import("../src/client/lib/debug");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
-  const { session, socket } = await setup(1000, false, "room=first", true, ["first"], "saved", DebugSession);
+  const { session, socket, exportBrowserDebug } = await debugChannelSession();
   const [pairId, flowId, publicationId] = Array.from({ length: 3 }, () => crypto.randomUUID());
   const source = "source";
   const state = { ...session.getSnapshot().state!, subscriptions: [publicationId],
@@ -18026,18 +18013,18 @@ test.each([false, true])("exports flow reports and plan retirement only with Bro
     const { events } = JSON.parse(await exportBrowserDebug());
     const flowEvents = events.filter((event: { event: string }) => event.event === "flow-state-sent" || event.event === "flow-assignment-removed")
       .map(({ event, details }: { event: string; details: unknown }) => ({ event, details }));
-    expect(flowEvents).toEqual(enabled ? [
+    expect(flowEvents).toEqual([
       { event: "flow-state-sent", details: { pairId, flowId, state: "decoded" } },
       { event: "flow-state-sent", details: { pairId, flowId, state: "failed" } },
       { event: "flow-assignment-removed", details: { pairId, flowId, direction: "incoming" } },
-    ] : []);
+    ]);
   } finally { session.close(); }
 });
 
-async function debugChannelSession(enabled: boolean) {
+async function debugChannelSession() {
   vi.resetModules();
   vi.stubGlobal("window", Object.assign(new EventTarget(), {
-    location: new URL(enabled ? "https://channel.test/?debug=1" : "https://channel.test/"),
+    location: new URL("https://channel.test/"),
     setTimeout, clearTimeout,
   }));
   vi.spyOn(console, "info").mockImplementation(() => {});
@@ -18051,10 +18038,10 @@ async function debugChannelSession(enabled: boolean) {
   return { ...await setup(1000, false, "room=first", true, ["first"], "saved", DebugSession), exportBrowserDebug };
 }
 
-test.each([false, true])("logs flow assignments, selections and link states only with Browser debug enabled (%s)", async enabled => {
+test("records flow assignments, selections and link states with nothing switched on", async () => {
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   vi.stubGlobal("document", { documentElement: { lang: "" }, body: { append: vi.fn() }, createElement: (tag: string) => new RoomAudio(tag.toUpperCase()) });
-  const { session, socket, exportBrowserDebug } = await debugChannelSession(enabled);
+  const { session, socket, exportBrowserDebug } = await debugChannelSession();
   const [pairId, incomingId, outgoingId, publicationId] = Array.from({ length: 4 }, () => crypto.randomUUID());
   const peerId = "source";
   const base = session.getSnapshot().state!;
@@ -18076,14 +18063,14 @@ test.each([false, true])("logs flow assignments, selections and link states only
       .map(({ event, details }: { event: string; details: unknown }) => ({ event, details }));
     const incoming = { pairId, peerId, flowId: incomingId, publicationId, inputFlowId: null, direction: "incoming" };
     const outgoing = { pairId, peerId, flowId: outgoingId, publicationId, inputFlowId: incomingId, direction: "outgoing" };
-    expect(logged).toEqual(enabled ? [
+    expect(logged).toEqual([
       { event: "flow-assignment-added", details: incoming },
       { event: "flow-assignment-selected", details: incoming },
       { event: "flow-assignment-added", details: outgoing },
       { event: "link-state-sent", details: { pairId, state: "connected" } },
       { event: "flow-assignment-removed", details: { pairId, flowId: incomingId, direction: "incoming" } },
       { event: "flow-assignment-removed", details: { pairId, flowId: outgoingId, direction: "outgoing" } },
-    ] : []);
+    ]);
   } finally { session.close(); }
 });
 

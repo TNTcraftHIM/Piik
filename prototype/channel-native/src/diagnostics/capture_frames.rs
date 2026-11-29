@@ -4,15 +4,14 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc,
     },
     time::Instant,
 };
 
 // The recorder lock serializes registration, final summaries and ZIP snapshots.
-// On the capture thread only the opt-in flag and the counters are accessed.
-pub(super) static ENABLED: AtomicBool = AtomicBool::new(false);
+// On the capture thread only the counters are accessed.
 
 pub(super) struct Captures {
     next_source: u64,
@@ -27,11 +26,11 @@ impl Captures {
         }
     }
 
-    pub(super) fn samples(&self, enabled_at: Instant) -> Vec<Sample> {
+    pub(super) fn samples(&self) -> Vec<Sample> {
         let now = Instant::now();
         self.active
             .iter()
-            .map(|(&source, counts)| counts.sample(source, enabled_at, now))
+            .map(|(&source, counts)| counts.sample(source, now))
             .collect()
     }
 }
@@ -45,10 +44,10 @@ struct Counts {
 }
 
 impl Counts {
-    fn sample(&self, source: u64, enabled_at: Instant, now: Instant) -> Sample {
+    fn sample(&self, source: u64, now: Instant) -> Sample {
         Sample {
             source,
-            elapsed_ms: now.duration_since(self.started.max(enabled_at)).as_millis(),
+            elapsed_ms: now.duration_since(self.started).as_millis(),
             encoded_aus_read_all_outputs: self.received.load(Ordering::Relaxed),
             raw_published: self.published.load(Ordering::Relaxed),
             cadence_skipped: self.cadence_skipped.load(Ordering::Relaxed),
@@ -93,9 +92,7 @@ impl CaptureFrames {
     }
 
     fn increment(counter: &AtomicU64) {
-        if ENABLED.load(Ordering::Relaxed) {
-            counter.fetch_add(1, Ordering::Relaxed);
-        }
+        counter.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn callback(&self) {
@@ -117,10 +114,7 @@ impl Drop for CaptureFrames {
         let mut state = RECORDER.0.lock().unwrap();
         state.captures.active.remove(&self.source);
         if let Some(buffer) = state.buffer.as_mut() {
-            let sample = self
-                .counts
-                .sample(self.source, buffer.started, Instant::now());
-            buffer.capture_finished(&sample);
+            buffer.capture_finished(&self.counts.sample(self.source, Instant::now()));
         }
     }
 }
