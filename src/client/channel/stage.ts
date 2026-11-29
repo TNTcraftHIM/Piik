@@ -77,7 +77,15 @@ export class Stage {
   get screen(): ScreenShare | undefined { return this.share; }
   get empty(): boolean { return !this.selection && !this.share && !this.players.size && !this.preparations.size; }
   watches(): IterableIterator<[string, WatchPlayer]> { return this.players.entries(); }
-  candidates(): IterableIterator<[string, WatchPlayer]> { return this.preparations.entries(); }
+  hasJoiningCandidate(id: string): boolean {
+    const candidate = this.preparations.get(id);
+    return !!candidate?.mode && candidate !== this.players.get(id);
+  }
+  retireJoiningCandidates(): void {
+    for (const id of this.preparations.keys()) {
+      if (this.hasJoiningCandidate(id)) this.retireCandidate(id);
+    }
+  }
   watch(id: string): WatchPlayer | undefined { return this.players.get(id); }
   candidate(id: string): WatchPlayer | undefined { return this.preparations.get(id); }
 
