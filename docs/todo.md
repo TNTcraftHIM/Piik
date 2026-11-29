@@ -15,10 +15,21 @@ views follow during the feedback period; they do not delay that delivery.
 
 ### Active work
 
+- [ ] **Unified diagnostic export.** Use the existing report control in the room,
+  site entry and launcher. When an App is linked, save one local archive with
+  App and page records; when it cannot answer, export the page and mark the
+  missing App record. Complete Android's system-download adapter and verify
+  actual saving through the combined implementation.
+- [ ] **App path-preparation feedback.** Extend the local running observation
+  with explicit current-connection outcomes. Preserve room/publication scope;
+  distinguish a prepared candidate from an ICE-selected direct path before
+  presenting the result in receiving and audience views.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand before changing budgets or deadlines. Identify proxies
   and tunnels in regional reachability measurements.
+  Trace the reported sequential streamless Browser attempts against standby
+  admission, business demand and the App's own preparation before tuning concurrency.
   Repeat the same-egress Android run and capture whether peer datagrams
   arrive after the STUN replies.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
