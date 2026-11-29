@@ -118,3 +118,41 @@ test("a player that answers slower than the periodic look still takes its person
     await paused;
   } finally { player.close(); }
 });
+
+test.each([false, true])("a viewer rejoins once for each stall (seek waits: %s)", async seekWaits => {
+  vi.useFakeTimers();
+  // The player holds thirty seconds from where it plays, and nothing further on.
+  const state: WatchMediaState = { position: 0, duration: 600, rate: 1, paused: false, readyState: 3, ended: false, buffered: [[0, 30]] };
+  const moves: number[] = [];
+  const patch = vi.fn(async (value: WatchMediaPatch) => { if (value.position !== undefined) { moves.push(value.position); state.position = value.position; } });
+  const media: WatchMedia = { read: async () => ({ ...state }), patch, ready: async () => {}, listen: () => () => {}, close: vi.fn() };
+  const player = new WatchPlayer("room", false, media, () => {});
+  try {
+    await player.ready();
+    const now = performance.now();
+    player.calibrate(now, now, now);
+    player.update({ timeline: "media", position: 0, paused: false, rate: 1, anchorTime: now });
+    await vi.advanceTimersByTimeAsync(0);
+    // A minute without data: the room is at sixty, far outside what this player holds.
+    state.readyState = 2;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(moves).toEqual([]);
+    state.readyState = 3;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(moves).toEqual([61]);
+    // The move cost three seconds of waiting. That lag is its own and is left alone.
+    state.readyState = seekWaits ? 2 : 3;
+    state.buffered = [[61, 62]];
+    await vi.advanceTimersByTimeAsync(3000);
+    state.readyState = 3;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(moves).toEqual([61]);
+    // A second stall is rejoined from again.
+    state.position = 62;
+    state.readyState = 2;
+    await vi.advanceTimersByTimeAsync(20_000);
+    state.readyState = 3;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(moves).toEqual([61, 86]);
+  } finally { player.close(); }
+});

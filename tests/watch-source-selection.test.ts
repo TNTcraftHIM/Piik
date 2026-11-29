@@ -198,11 +198,15 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
   });
   const { session, page, candidateId, open, request } = pageSession("https://source.test/watch", respond);
   // Supply ready playback in Node while exercising the actual page commands and room commit.
-  const playback = vi.spyOn(pagePlayback, "preparePageSuppliedWatchMedia").mockImplementation(async () =>
-    new AppPageMedia(page, candidateId, page.hold()) as unknown as pagePlayback.PageSuppliedMedia);
+  const playback = vi.spyOn(pagePlayback, "preparePageSuppliedWatchMedia").mockImplementation(async (_page, byteSource) =>
+    Object.assign(new AppPageMedia(page, candidateId, page.hold()), { retainedByteSource: byteSource }) as unknown as pagePlayback.PageSuppliedMedia);
   try {
     await open();
     await session.startPageWatch("room", candidateId);
+    const preview = session.watchPreview("room")!;
+    expect(preview.retainedByteSource).toEqual(selected);
+    expect(request).not.toHaveBeenCalled();
+    await session.confirmWatchPreview("room", preview);
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room");
     expect(respond.mock.calls.map(([command]) => command).filter(command => command.type.startsWith("page_media_prepare")))
       .toHaveLength(1);

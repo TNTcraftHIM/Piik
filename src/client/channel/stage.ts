@@ -10,7 +10,7 @@ import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { WatchMediaSources, observeWatchSources } from "./watch-page-media";
 import { debugEvent } from "../lib/debug";
-import type { ChannelSnapshot } from "./protocol";
+import type { ChannelSnapshot, WatchSource } from "./protocol";
 import { sameWatchByteSource } from "./watch-bytes";
 
 export interface SourceSelection {
@@ -18,6 +18,7 @@ export interface SourceSelection {
   replaceScreenId?: string;
   controller: AbortController;
   committing: boolean;
+  prepared?: { source: WatchSource; media: WatchMedia };
   watchCandidate?: WatchPlayer;
   browserCaptureGranted?: boolean;
   releaseBrowserCandidate?: () => void;
@@ -25,7 +26,6 @@ export interface SourceSelection {
   // Scopes Native media preparation and cancellation on a borrowed page until confirmation.
   pendingCandidateId?: string;
   readonly page?: AppPage;
-  embed?: WatchMedia & { readonly sourceURL: string };
   watchSources?: { candidateId: string } & WatchMediaSources;
   discovery?: ReturnType<typeof observeWatchSources>;
 }
@@ -200,13 +200,15 @@ export class Stage {
     this.selection = undefined;
     const candidateId = selection.pendingCandidateId;
     delete selection.pendingCandidateId;
-    if (candidateId) void selection.page?.stopMedia(candidateId).catch(() => {});
+    const prepared = selection.prepared;
+    delete selection.prepared;
+    if (!selection.watchCandidate) prepared?.media.close();
+    if (candidateId || !selection.watchCandidate && prepared?.media.retainedByteSource) void selection.page?.stopMedia(candidateId).catch(() => {});
     selection.controller.abort();
     selection.releaseBrowserCandidate?.();
     current.releasePage?.();
     if (!selection.committing) {
       if (selection.watchCandidate) selection.watchCandidate.close();
-      else selection.embed?.close();
     }
     if (this.share) this.forgetInactiveScreen(this.share.id);
   }

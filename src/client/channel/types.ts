@@ -145,11 +145,12 @@ export interface ChannelActions {
   startWatch(roomId: string, url: string, reportError?: boolean): Promise<void>;
   /** Starts from one address; "choosing" means its page or embedded player now asks its sharer which video. */
   watchTogether(roomId: string, url: string, reportError?: boolean): Promise<"started" | "choosing">;
-  /** Starts the chosen video of the opened webpage by the first offer that works. */
+  confirmWatchPreview(roomId: string, preview: WatchMedia, reportError?: boolean): Promise<void>;
+  discardWatchPreview(roomId: string, preview: WatchMedia, reportError?: boolean): Promise<void>;
+  /** Prepares the first playable offer; an unassociated resource requires preview confirmation. */
   startPageWatch(roomId: string, candidateId: string, reportError?: boolean): Promise<void>;
   prepareWatchEmbed(roomId: string, url: string, reportError?: boolean): Promise<void>;
-  confirmWatchEmbed(roomId: string, reportError?: boolean): Promise<void>;
-  watchEmbed(roomId: string): WatchMedia | undefined;
+  watchPreview(roomId: string): WatchMedia | undefined;
   prepareWatchPage(roomId: string, url: string, activityId?: string, reportError?: boolean): Promise<void>;
   watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
   selectWatchPage(roomId: string, candidateId: string, activityId?: string, reportError?: boolean, mode?: "choose-source" | "original-page"): Promise<boolean>;

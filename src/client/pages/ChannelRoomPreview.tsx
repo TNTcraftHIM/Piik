@@ -100,6 +100,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [watchPlayers, setWatchPlayers] = useState(new Map<string, WatchPlayer>());
   const [receiveMode, setReceiveMode] = useState<"direct" | "peer">("direct");
   const [forwarding, setForwarding] = useState(new URLSearchParams(location.search).has("forward"));
+  const samplePreview = useRef<{ roomId: string; media: HTMLVideoMedia; mediaUrl: string } | undefined>(undefined);
+  const publishedPreview = useRef<{ activityId: string; media: HTMLVideoMedia } | undefined>(undefined);
+  const releasePreview = () => {
+    samplePreview.current?.media.close();
+    samplePreview.current = undefined;
+  };
   const [pageSample, setPageSample] = useState<ReturnType<ChannelController["watchPage"]>>();
   const [capturePendingSample, setCapturePendingSample] = useState(() => new URLSearchParams(location.search).has("share-pending"));
   const [browserSourcePending, setBrowserSourcePending] = useState<string | null>(null);
@@ -156,7 +162,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     });
   const ownedScreens = new Set(publications.filter(publication => publication.userId === "sample-ada").map(publication => publication.id));
   const subscriptions = publications.filter(publication => !unwatched.has(publication.id)).map(publication => publication.id);
-  const needsSamples = ownedScreens.size > 0 || subscriptions.length > 0 || !!watchActivity;
+  const needsSamples = ownedScreens.size > 0 || subscriptions.length > 0 || !!watchActivity || !!pageSample;
   // Keep the same samples while any player needs them.
   useEffect(() => {
     if (!needsSamples) { setStreams(new Map()); return; }
@@ -205,17 +211,19 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     [{ flowId: "sample-candidate", stream: sampleFlows[1], selected: true, switchReady: false }],
   ][handoffStep];
   const selectedSample = sampleInputs?.find(input => input.selected);
+  useEffect(() => releasePreview, []);
   useEffect(() => {
     if (!watchActivity || watchMode === "available") { setWatchPlayers(new Map()); return; }
+    const prepared = publishedPreview.current?.activityId === watchActivity.id ? publishedPreview.current : undefined;
     const recorded = watchMode === "owner" || watchMode === "viewer" || watchMode === "blocked";
     const native = watchMode.startsWith("native-");
     const stream = streams.values().next().value;
     if (!stream) return;
     // Use a finite local fixture so the on-demand preview exercises the real seek bar.
-    const media = new HTMLVideoMedia(recorded
+    const media = prepared?.media ?? new HTMLVideoMedia(recorded
       ? new URL("../../../tests/fixtures/indexed-av1.mp4", import.meta.url).href
       : "data:video/webm;base64,");
-    media.video.muted = true;
+    if (!prepared) media.video.muted = true;
     if (!recorded) { media.video.removeAttribute("src"); media.video.srcObject = stream; }
     let pageState = { position: 42, paused: true, rate: 1, duration: 240, readyState: 4, ended: false, buffered: [[0, 60]] as [number, number][] };
     const listeners = new Set<(event: WatchMediaEvent) => void>();
@@ -251,7 +259,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     if (!recorded && !native)
       void media.ready(new AbortController().signal).then(() => media.video.play()).catch(() => {});
     setWatchPlayers(new Map([[watchActivity.id, player]]));
-    return () => player.close();
+    return () => {
+      if (publishedPreview.current === prepared) publishedPreview.current = undefined;
+      player.close();
+    };
   }, [watchActivity?.id, watchMode, streams, receiveMode]);
   const watchViewerSessionIds = watchActivity ? users.filter(user => user.id !== watchActivity.userId
     && (audienceSample || user.id === (watchActivity.userId === "sample-ada" ? "sample-bo" : "sample-ada") && watchMode !== "available"))
@@ -334,6 +345,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 42, paused: true, rate: 1, anchorTime: 0 } });
     setWatchMode(activityId ? "native-viewer" : "native-owner"); setPageSample(undefined);
   };
+  const preparePageSample = (roomId: string, mediaUrl = browserSourceChoices[0].displayURL) => {
+    releasePreview();
+    const media = new HTMLVideoMedia(new URL("../../../tests/fixtures/indexed-av1.mp4", import.meta.url).href);
+    media.video.muted = true;
+    samplePreview.current = { roomId, media, mediaUrl };
+    setPageSample(current => current && { ...current });
+  };
   const pendingScreenRoom = capturePendingSample ? "friday" : browserSourcePending;
   const channel = { ...sample.channel, state, self: profiles.get(users[0].id)!, profiles, streams: omitSamplePicture ? new Map([...[...streams].filter(([id]) => id !== samplePictureId),
       ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : streams, error: watchError, siteURL: "https://friends.example/",
@@ -346,6 +364,25 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setWatchByteSource: async (_id, choiceId) => setForwarding(choiceId !== null),
     pagePlayer: new URLSearchParams(location.search).has("page-player"),
     watchPage: (_roomId, activityId) => pageSample?.activityId === activityId ? pageSample : undefined,
+    watchPreview: roomId => samplePreview.current?.roomId === roomId ? samplePreview.current.media : undefined,
+    confirmWatchPreview: async (roomId, media) => {
+      const pending = samplePreview.current;
+      if (!pending || pending.roomId !== roomId || pending.media !== media || !pageSample) throw new Error("watch_source_unavailable");
+      await media.patch({ paused: true });
+      if (samplePreview.current !== pending) throw new DOMException("Cancelled", "AbortError");
+      const id = `sample-watch-${crypto.randomUUID()}`;
+      publishedPreview.current = { activityId: id, media: pending.media };
+      samplePreview.current = undefined;
+      setWatchMode("owner");
+      setWatchActivity({ id, roomId, viewerSessionIds: [], source: { kind: "website", url: pageSample.url, mediaUrl: pending.mediaUrl },
+        userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media", position: media.presentation?.kind === "video" ? media.presentation.element.currentTime : 0, paused: true, rate: 1, anchorTime: 0 } });
+      setPageSample(undefined);
+    },
+    discardWatchPreview: async (roomId, media) => {
+      if (samplePreview.current?.roomId !== roomId || samplePreview.current.media !== media) throw new Error("watch_source_unavailable");
+      releasePreview();
+      setPageSample(current => current && { ...current });
+    },
     prepareWatchPage: async (_roomId, url, activityId) => setPageSample({ pageId: crypto.randomUUID(), url, activityId, candidates: sampleCandidates(url) }),
     watchTogether: async (roomId, url) => {
       if (new URLSearchParams(location.search).has("page-player") && !/\.(?:mp4|webm|ogv|m3u8|mpd)$/i.test(new URL(url).pathname)) {
@@ -361,10 +398,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         setPageSample({ ...pageSample!, watchSources: { candidateId, choices: browserSourceChoices, indexed: [], mpd: [] } });
         throw new Error("watch_media_unplayable");
       }
-      setForwarding(true); commitPageSelection(roomId, undefined, browserSourceChoices[0].displayURL);
+      setForwarding(true); preparePageSample(roomId);
     },
     focusWatchPage: async () => sample.received(), focusWatch: async () => { actionFails("watch-focus"); sample.received(); },
-    cancelScreenSelection: async () => { setCapturePendingSample(false); setBrowserSourcePending(null); setPageSample(undefined); },
+    cancelScreenSelection: async () => { releasePreview(); setCapturePendingSample(false); setBrowserSourcePending(null); setPageSample(undefined); },
     selectWatchPage: async (roomId, candidateId, activityId, _reportError, mode) => {
       const query = new URLSearchParams(location.search);
       if (!activityId && mode === "choose-source") {
@@ -402,11 +439,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         mpd: page.watchSources.mpd.map(value => ({ candidate: value.candidate, ...(value.candidate.id === choiceId ? { catalog: choice.catalog } : {}) })) } } : page);
       return choice.catalog!;
     },
-    selectWatchMpdSource: async roomId => { setForwarding(true); commitPageSelection(roomId); },
-    selectWatchIndexedSource: async roomId => { setForwarding(true); commitPageSelection(roomId); },
-    selectWatchForwardSource: async roomId => { setForwarding(true); commitPageSelection(roomId); },
+    selectWatchMpdSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
+    selectWatchIndexedSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
+    selectWatchForwardSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
     selectWatchBrowserSource: async (roomId, choiceId) => {
-      commitPageSelection(roomId, undefined, browserSourceChoices.find(choice => choice.id === choiceId)?.displayURL);
+      const choice = browserSourceChoices.find(choice => choice.id === choiceId);
+      if (choice) preparePageSample(roomId, choice.displayURL);
+      else commitPageSelection(roomId);
     },
     startWatch: async (roomId, url) => {
       setWatchMode("owner"); setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "media", url },

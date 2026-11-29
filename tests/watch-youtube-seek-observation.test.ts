@@ -101,7 +101,9 @@ test("a shared YouTube seek can buffer beyond ten seconds without blocking a new
   sdk.position = 60;
   sdk.playVideo();
   await vi.advanceTimersByTimeAsync(1000);
-  expect(player.mediaState).toMatchObject({ position: 60, paused: false, readyState: 3 });
+  // The room played on for those eleven seconds: the player that plays again is moved to where the room is.
+  expect(sdk.seeks.at(-1)).toBeGreaterThan(70);
+  expect(sdk.seeks.at(-1)).toBeLessThan(73);
   expect(player.error).toBeNull();
   player.close();
 });

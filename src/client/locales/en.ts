@@ -289,6 +289,8 @@ export const en: Record<CopyKey, string> = {
   "screen.grid": "Grid",
   "screen.focusView": "Focus view",
   "screen.focus": "Focus",
+  "watch.privatePreviewHelp": "Check the video before you start sharing.",
+  "watch.privatePreviewPosition": "Preview position",
   "screen.localPreview": "Local preview",
   "screen.decodeFailed": "This browser could not decode the shared picture.",
   "screen.unplayable": "This browser could not play the shared picture.",

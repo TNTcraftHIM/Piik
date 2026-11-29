@@ -38,6 +38,7 @@ export interface WatchMedia {
   playbackRates?(): readonly number[];
   audioTracks?(): readonly WatchAudioTrack[];
   selectAudioTrack?(id: number): void;
+  /** For embedded media, the room stage calls presentation.mounted() after taking the element. */
   waitForPresentation?(signal: AbortSignal): Promise<void>;
   read(): Promise<WatchMediaState>;
   patch(value: WatchMediaPatch): Promise<void>;

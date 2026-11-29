@@ -22,7 +22,9 @@ export function WatchEmbedPreview({ media, busy, confirmLabel = "watch.selectVid
       else target.append(surface.element);
     }
     const ownerDocument = target.ownerDocument;
-    const sync = () => surface.setVisible(ownerDocument.visibilityState === "visible");
+    const sync = () => {
+      if (surface.element.parentNode === target) surface.setVisible(ownerDocument.visibilityState === "visible");
+    };
     ownerDocument.addEventListener("visibilitychange", sync); sync();
     return () => {
       ownerDocument.removeEventListener("visibilitychange", sync);
