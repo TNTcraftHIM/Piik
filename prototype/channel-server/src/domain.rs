@@ -79,7 +79,7 @@ impl Hub {
         {
             return None;
         }
-        let Handled { mut effects, outcome } = self.authority.handle(connection, request, now());
+        let Handled { effects, outcome } = self.authority.handle(connection, request, now());
         let Outcome::Committed(commit) = outcome else {
             self.apply(effects);
             return None;
