@@ -144,7 +144,8 @@ describe("Browser diagnostics", () => {
     if (outcome === "close") release();
     const report = JSON.parse(await pending);
     expect(report.partial).toBe(false);
-    const events = report.events.filter((event: { scope: string }) => event.scope === "playback");
+    const events = report.state.filter((event: { scope: string }) => event.scope === "playback");
+    expect(report.events.filter((event: { scope: string }) => event.scope === "playback")).toEqual([]);
     if (outcome === "close") expect(events).toEqual([]);
     else expect(events[0].details).toMatchObject({ displayWidth: 320, displayHeight: 180,
       totalVideoFrames: 99, presentedFrames: outcome === "frame" ? 75 : null });
@@ -208,8 +209,8 @@ describe("Browser diagnostics", () => {
     const peerStats = (record: { event: string; details: { role?: string } }) => record.event === "stats" && record.details.role === "channel-peer";
     expect(report.probes).toBe(false);
     expect(report.events.some((record: { scope: string }) => record.scope === "window")).toBe(true);
-    expect(report.events.some(peerStats)).toBe(true);
-    // The report also says how the live connection stands at the moment it is made.
+    // How the live connection stands is the report's state; a raw sample is not history.
+    expect(report.events.some(peerStats)).toBe(false);
     expect(report.state.some(peerStats)).toBe(true);
     const connection = transport.pc as unknown as Connection;
     expect(connection.getStats).toHaveBeenCalledTimes(1);
@@ -314,11 +315,11 @@ describe("Browser diagnostics", () => {
     decoded = 8;
     const report = JSON.parse(await debug.exportBrowserDebug());
     expect(report.partial).toBe(false);
-    expect(report.events).toContainEqual(expect.objectContaining({ event: "stats", details: expect.objectContaining({
+    expect(report.state).toContainEqual(expect.objectContaining({ event: "stats", details: expect.objectContaining({
       role: "native-preview", generation: 3,
       stats: [expect.objectContaining({ framesDecoded: 8, bytesReceived: 1234 })],
     }) }));
-    expect(report.events).toContainEqual(expect.objectContaining({ event: "snapshot", details: expect.objectContaining({
+    expect(report.state).toContainEqual(expect.objectContaining({ event: "snapshot", details: expect.objectContaining({
       source: "screen", flowId: "flow-0", selected: true, presentedFrame: true, visibility: "hidden", displayWidth: 0, displayHeight: 0, presentedFrames: null, width: 854, height: 480, totalVideoFrames: 7, droppedVideoFrames: 1,
     }) }));
     expect(JSON.stringify(report)).not.toMatch(/private-video-(url|title)/);
@@ -326,7 +327,10 @@ describe("Browser diagnostics", () => {
     releaseConnection(); // Browser close() need not dispatch a state-change event.
     releasePlayback();
     const retired = JSON.parse(await debug.exportBrowserDebug());
-    expect(retired.events.filter((event: { event: string }) => event.event === "stats" || event.event === "snapshot")).toHaveLength(2);
+    // Retired owners say nothing, and what the live ones said earlier never entered the history.
+    for (const said of [retired.state, retired.events]) {
+      expect(said.filter((event: { event: string }) => event.event === "stats" || event.event === "snapshot")).toEqual([]);
+    }
     expect(connection.getStats).toHaveBeenCalledOnce();
   });
 
@@ -525,13 +529,14 @@ describe("Browser diagnostics", () => {
     expect(paths.map((event: { details: { ice: { selected: Array<{ state: string; requestsSent: number }> } } }) =>
       [event.details.ice.selected[0]!.state, event.details.ice.selected[0]!.requestsSent]))
       .toEqual([["in-progress", 1], ["succeeded", 3]]);
-    // No raw sample entered the history before the report asked for one; the report's own is its state.
-    expect(report.events.filter((event: { event: string; sequence: number }) =>
-      event.event === "stats" && event.sequence < report.state[0].sequence)).toEqual([]);
+    // No raw sample enters the history, before a report or for one: the report's own is its state.
+    expect(report.events.filter((event: { event: string }) => event.event === "stats")).toEqual([]);
     expect(report.state).toContainEqual(expect.objectContaining({ event: "stats",
       details: expect.objectContaining({ connectionId: "edge",
         stats: expect.arrayContaining([expect.objectContaining({ framesDecoded: 9 })]) }) }));
-    expect(debug.browserDebugSampling()).toBe(false);
+    // A second report has the same history: making the first one added nothing to it.
+    const again = JSON.parse(await debug.exportBrowserDebug());
+    expect(again.events).toEqual(report.events);
   });
 
   it("keeps selected ICE evidence when many interface pairs exceed the raw report limit", async () => {
@@ -589,19 +594,21 @@ it("microphone diagnostics distinguish raw input from the output graph and follo
     createMediaStreamDestination: () => destination, close: vi.fn(async () => {}) };
   const microphone = new MicrophoneInput(stream(input) as unknown as MediaStream, context as unknown as AudioContext, .5, vi.fn());
   const first = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
-  const raw = first.events.find(event => event.details.role === "microphone-input");
+  // The live input is the report's state, and is not history.
+  const raw = first.state.find(event => event.details.role === "microphone-input");
   expect(raw?.details.settings?.channelCount).toBe(1);
-  // The state of the report holds the live input as well.
-  expect(first.state.find(event => event.details.role === "microphone-input")?.details.settings?.channelCount).toBe(1);
+  expect(first.events.find(event => event.details.role === "microphone-input")).toBeUndefined();
   expect(raw?.details.outputTrackId).toBe("graph-output");
-  expect(first.events.find(event => event.event === "microphone-graph")?.details.gain).toBe(.5);
+  expect(first.state.find(event => event.event === "microphone-graph")?.details.gain).toBe(.5);
   await microphone.configure(stream(next) as unknown as MediaStream, false);
-  const second = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[] };
-  const latest = second.events.filter(event => event.details.role === "microphone-input").at(-1);
+  const second = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
+  const latest = second.state.filter(event => event.details.role === "microphone-input").at(-1);
   expect(latest?.details.trackId).toBe("raw-stereo");
   expect(latest?.details.settings?.channelCount).toBe(2);
   microphone.close();
-  expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(second.events.length);
+  const closed = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
+  expect(closed.state).toEqual([]);
+  expect(closed.events).toHaveLength(second.events.length);
   expect(input.getSettings).toHaveBeenCalledTimes(1);
   expect(next.getSettings).toHaveBeenCalledTimes(1);
   expect(input.stop).toHaveBeenCalledOnce();
@@ -626,15 +633,15 @@ it("playback diagnostics distinguish native-element and gain-graph playback with
   vi.stubGlobal("AudioContext", function () { return context; });
   const audio = new ViewerAudio(video as unknown as HTMLMediaElement, vi.fn());
   audio.bind(new Stream([track]) as unknown as MediaStream);
-  let events = JSON.parse(await debug.exportBrowserDebug()).events as AudioDiagnosticEvent[];
+  let events = JSON.parse(await debug.exportBrowserDebug()).state as AudioDiagnosticEvent[];
   expect(events.find(event => event.event === "playback-graph")?.details.route).toBe("native-element");
   audio.setLevel(.5);
-  events = JSON.parse(await debug.exportBrowserDebug()).events as AudioDiagnosticEvent[];
+  events = JSON.parse(await debug.exportBrowserDebug()).state as AudioDiagnosticEvent[];
   const graph = events.filter(event => event.event === "playback-graph").at(-1);
   expect(graph?.details).toMatchObject({ trackId: "received-stereo", route: "web-audio", gain: .5,
     requestedLevel: .5, sourceNodeChannels: 2, destinationNodeChannels: 2 });
   audio.dispose();
-  expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(events.length);
+  expect(JSON.parse(await debug.exportBrowserDebug()).state).toEqual([]);
 });
 
 it("exports current Core pair, flow and helper facts without borrowing a sibling's connection or frames", async () => {
@@ -689,13 +696,13 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
   }
   try {
     const read = async () => JSON.parse(await debug.exportBrowserDebug());
-    const first = await read(), stats = first.events.filter((e: any) => e.event === "stats");
+    const first = await read(), stats = first.state.filter((e: any) => e.event === "stats");
     expect(stats.map((e: any) => [e.details.sessionId, e.details.pairId, e.details.peerId]))
       .toEqual([["self", "pair-0", "host"], ["self", "pair-1", "friend"]]);
     expect(stats.map((e: any) => e.details.incoming)).toEqual([
       [{ flowId: "flow-0", trackIds: ["track-0"] }], [{ flowId: "flow-1", trackIds: ["track-1"] }],
     ]);
-    const context = first.events.find((e: any) => e.event === "media-snapshot").details;
+    const context = first.state.find((e: any) => e.event === "media-snapshot").details;
     expect(context).toMatchObject({ appControlReady: true, nativeSessionIds: [],
       watches: [{ publicationId: state.publications[0].id, helperSessionId: "retired-helper", helperOnline: false }] });
     expect(context.pairs[0].incoming[0]).toMatchObject({ id: "flow-0", publicationId: state.publications[0].id, selected: true });
@@ -704,7 +711,7 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     expect(stats.every((e: any) => e.details.stats.find((r: any) => r.type === "inbound-rtp").framesDecoded === 0)).toBe(true);
     Connection.all[1].decoded = 12;
     const second = await read();
-    const latest = second.events.filter((e: any) => e.event === "stats").slice(-2);
+    const latest = second.state.filter((e: any) => e.event === "stats").slice(-2);
     expect(latest.map((e: any) => [e.details.pairId, e.details.stats.find((r: any) => r.type === "inbound-rtp").framesDecoded]))
       .toEqual([["pair-0", 0], ["pair-1", 12]]);
     for (const secret of ["private window title", "private participant name", "private-grant"])
@@ -715,7 +722,10 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     expect(Connection.all[1].getStats).toHaveBeenCalledTimes(2);
     session.close();
     const retired = await read();
-    expect(retired.events.filter((e: any) => e.event === "media-snapshot")).toHaveLength(3);
+    // A closed session says nothing, and none of the three earlier answers entered the history.
+    for (const said of [retired.state, retired.events]) {
+      expect(said.filter((e: any) => e.event === "media-snapshot")).toEqual([]);
+    }
     expect(Connection.all[0].getStats).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
   } finally { session.close(); }

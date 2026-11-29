@@ -454,6 +454,10 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
     ready: Option<oneshot::Sender<String>>,
 ) -> Result<()> {
+    // The App keeps its history from the start of its service, on every platform: the
+    // desktop binary and the Android runtime both enter here. A later start in the same
+    // process changes nothing.
+    piik_channel_native::diagnostics::install()?;
     // reqwest's rustls-no-provider requires a process default even for HTTP URLs.
     // Initialize before any App request, independent of earlier WSS/HTTPS activity.
     let _ = rustls::crypto::ring::default_provider().install_default();

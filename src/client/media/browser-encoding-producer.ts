@@ -1,6 +1,6 @@
 import { parse, write } from "sdp-transform";
 import { debugError, debugEvent } from "../lib/debug";
-import { debugRtcFailure, debugRtcStats, debugTrack, observeDebugConnection } from "../lib/debug-webrtc";
+import { debugRtcFailure, debugRtcStats, debugTrack, debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { normalizeVideoOfferSdp, withoutVideoOrientation } from "../webrtc/video-codec";
 import { encodedStreams } from "./browser-encoding-output";
@@ -170,8 +170,8 @@ export class BrowserEncodingProducer {
     });
     if (this.disposed) return report;
     debugRtcStats(connection, report);
-    debugTrack(this.source, { producerId: this.id, role: "source", senderTrackId: input.id });
-    debugTrack(senderCaptureTrack(input), { producerId: this.id, role: "sender-input", senderTrackId: input.id });
+    debugTrackSample(this.source, { producerId: this.id, role: "source", senderTrackId: input.id });
+    debugTrackSample(senderCaptureTrack(input), { producerId: this.id, role: "sender-input", senderTrackId: input.id });
     if (this.startupPending &&
       (this.startupFrames ?? 0) >= STARTUP_VIDEO_ENCODED_FRAMES) {
       this.startupPending = false;

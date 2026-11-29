@@ -1,6 +1,6 @@
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
 import type { NatTraversalPath } from "../../shared/nat-candidate";
-import { browserDebugSampling, debugError, debugEvent, registerDebugCollector } from "./debug";
+import { browserDebugProbes, debugError, debugEvent, debugSample, registerDebugCollector } from "./debug";
 import { isPredictedCandidateFoundation } from "../../shared/nat-candidate";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
@@ -64,8 +64,11 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       connection.addEventListener(event, () => snapshot(event));
     }
     connection.addEventListener("icecandidateerror", (event) => {
+      // Which server refused and how is the fact. The local address it was asked from is kept
+      // only for a developer.
       debugEvent("webrtc", "ice-candidate-error", { ...identity,
-        errorCode: event.errorCode, errorText: event.errorText, address: event.address, port: event.port, url: event.url });
+        errorCode: event.errorCode, errorText: event.errorText, url: event.url,
+        ...(browserDebugProbes ? { address: event.address, port: event.port } : {}) });
     });
   } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-events" }); }
   snapshot("created");
@@ -101,14 +104,14 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
     const box = video.getBoundingClientRect();
     const quality = video.getVideoPlaybackQuality?.();
     const decoded = (video as HTMLVideoElement & { webkitDecodedFrameCount?: number }).webkitDecodedFrameCount;
-    debugEvent("playback", "snapshot", { ...context(),
+    debugSample("playback", "snapshot", () => ({ ...context(),
       displayWidth: box.width, displayHeight: box.height, presentedFrames,
       width: video.videoWidth, height: video.videoHeight, readyState: video.readyState,
       paused: video.paused, ended: video.ended, visibility: video.ownerDocument.visibilityState,
       decodedVideoFrames: decoded ?? null,
       totalVideoFrames: quality?.totalVideoFrames ?? null,
       droppedVideoFrames: quality?.droppedVideoFrames ?? null,
-    });
+    }));
   });
   return () => { lifetime.abort(); unregister(); };
 }
@@ -116,7 +119,7 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
 /**
  * Called with each statistics sample its owner already takes. The history records the path of the
  * connection when it changes: how its candidate pairs stand and which one carries it. The raw
- * sample is recorded only where a repeated measurement belongs, see `browserDebugSampling`.
+ * sample is a sample, see `debugSample`.
  */
 export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
   const identity = connections.get(connection);
@@ -152,10 +155,11 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
     paths.set(connection, path);
     debugEvent("webrtc", "path", { ...identity, ice });
   }
-  if (!browserDebugSampling()) return;
-  const stats: object[] = [];
-  report.forEach((record) => { if (statsTypes.has(record.type)) stats.push(record); });
-  debugEvent("webrtc", "stats", { ...identity, ice, stats });
+  debugSample("webrtc", "stats", () => {
+    const stats: object[] = [];
+    report.forEach((record) => { if (statsTypes.has(record.type)) stats.push(record); });
+    return { ...identity, ice, stats };
+  });
 }
 
 export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): void {
@@ -163,15 +167,24 @@ export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): 
     { ...connections.get(connection), collector: "getStats" });
 }
 
+function trackDetails(track: MediaStreamTrack, details: object): object {
+  const stats = track.kind === "video" ? (track as MediaStreamTrack & {
+    stats?: { deliveredFrames: number; discardedFrames: number; totalFrames: number } | null;
+  }).stats : null;
+  return { ...details, trackId: track.id, kind: track.kind,
+    state: track.readyState, enabled: track.enabled, muted: track.muted, contentHint: track.contentHint,
+    settings: track.getSettings(), constraints: track.getConstraints(),
+    ...(stats ? { videoFrameStats: { deliveredFrames: stats.deliveredFrames,
+      discardedFrames: stats.discardedFrames, totalFrames: stats.totalFrames } } : {}) };
+}
+
+/** Something happened to a track: it started, ended, was muted, took a profile. */
 export function debugTrack(track: MediaStreamTrack, details: object = {}): void {
-  try {
-    const stats = track.kind === "video" ? (track as MediaStreamTrack & {
-      stats?: { deliveredFrames: number; discardedFrames: number; totalFrames: number } | null;
-    }).stats : null;
-    debugEvent("capture", "track", { ...details, trackId: track.id, kind: track.kind,
-      state: track.readyState, enabled: track.enabled, muted: track.muted, contentHint: track.contentHint,
-      settings: track.getSettings(), constraints: track.getConstraints(),
-      ...(stats ? { videoFrameStats: { deliveredFrames: stats.deliveredFrames,
-        discardedFrames: stats.discardedFrames, totalFrames: stats.totalFrames } } : {}) });
-  } catch (error) { debugError("capture", "collector-failed", error, { collector: "track", trackId: track.id }); }
+  try { debugEvent("capture", "track", trackDetails(track, details)); }
+  catch (error) { debugError("capture", "collector-failed", error, { collector: "track", trackId: track.id }); }
+}
+
+/** How a track stands now, for a report or beside a statistics sample: a sample, not an event. */
+export function debugTrackSample(track: MediaStreamTrack, details: object = {}): void {
+  debugSample("capture", "track", () => trackDetails(track, details));
 }

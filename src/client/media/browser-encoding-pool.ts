@@ -1,4 +1,4 @@
-import { browserDebugProbes, debugError, debugEvent } from "../lib/debug";
+import { debugError, debugEvent, debugSample } from "../lib/debug";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import { captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator } from "../webrtc/stats";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
@@ -211,15 +211,14 @@ export class BrowserEncodingPool {
         if (!member.pending && !member.replacement && member.output.frames > 0 &&
           member.output.lastProducerId === (member.current?.producer.id ?? null)) member.mixed = false;
       }
-      // A sample twice a second is a developer's probe, not history.
-      if (browserDebugProbes) debugEvent("encoding-pool", "sample", {
+      debugSample("encoding-pool", "sample", () => ({
         members: [...this.members].map((member) => ({ memberId: member.id, trackId: member.source.id,
           rtpStatsId: member.raw?.id, ssrc: member.raw?.ssrc,
           producerId: member.current?.producer.id, pendingProducerId: member.pending?.group.producer.id,
           budget: member.budget, carrier: member.carrier, paused: member.paused, disabled: member.disabled, output: member.output })),
         groups: [...this.groups].map((group) => ({ producerId: group.producer.id, budget: group.budget,
           ready: group.ready, failed: group.failed, output: group.output })),
-      });
+      }));
     } finally { this.polling = false; }
   }
 

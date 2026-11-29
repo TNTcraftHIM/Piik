@@ -349,12 +349,12 @@ impl Pairs {
                 self.facts.remove(&oldest);
             }
         }
+        // The last fact of each stage, in the order the stages last happened: a pair that
+        // disconnected and connected again ends on connected.
         let facts = self.facts.entry(pair).or_default();
         let stage = std::mem::discriminant(&event);
-        match facts.iter_mut().find(|known| std::mem::discriminant(*known) == stage) {
-            Some(known) => *known = event,
-            None => facts.push(event),
-        }
+        facts.retain(|known| std::mem::discriminant(known) != stage);
+        facts.push(event);
     }
     fn snapshot(&self) -> Vec<(Uuid, Vec<RtcPairEvent>)> {
         self.order
@@ -609,6 +609,23 @@ mod tests {
         assert_eq!(kept.len(), MAX_PAIRS);
         assert!(kept.iter().all(|(pair, _)| *pair != first));
         assert_eq!(pairs.facts.len(), MAX_PAIRS);
+    }
+
+    #[test]
+    fn a_stage_that_happens_again_is_the_latest_fact() {
+        let mut pairs = Pairs::new();
+        let pair = Uuid::new_v4();
+        for event in [
+            RtcPairEvent::IceConnected,
+            RtcPairEvent::IceDisconnected,
+            RtcPairEvent::IceConnected,
+        ] {
+            pairs.note(pair, event);
+        }
+        assert_eq!(
+            serde_json::to_value(&pairs.snapshot()[0].1).unwrap(),
+            serde_json::json!([{"stage":"ice_disconnected"},{"stage":"ice_connected"}])
+        );
     }
 
     #[test]

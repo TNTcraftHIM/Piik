@@ -42,11 +42,6 @@ const started = performance.now();
 let sequence = 0, retainedBytes = 0, evictedEvents = 0, truncatedEvents = 0;
 // While a report is being made, what the live owners say of themselves is its state.
 let collecting: BrowserDebugEvent[] | null = null;
-/**
- * Whether a repeated measurement has somewhere worth going: a developer's probes, or the report
- * being made, whose state it is. The history itself keeps what changed, not every sample of it.
- */
-export const browserDebugSampling = (): boolean => browserDebugProbes || collecting !== null;
 
 function evictOldest(kind: Kind): void {
   const oldest = kind.entries.shift()!;
@@ -145,7 +140,7 @@ function errorDetails(error: unknown, depth = 0): object {
   } catch { return { message: "Error details unavailable" }; }
 }
 
-export function debugEvent(scope: string, event: string, details: DebugDetails = {}): void {
+function record(scope: string, event: string, details: DebugDetails, history: boolean): void {
   if (!/^[a-z][a-z-]{0,47}$/.test(scope) || !/^[a-z][a-z-]{0,47}$/.test(event)) return;
   try {
     const safe = sanitize(details);
@@ -155,10 +150,29 @@ export function debugEvent(scope: string, event: string, details: DebugDetails =
       ...(safe.truncated ? { truncated: true } : {}),
     };
     collecting?.push(record);
-    retain(record);
-    if (safe.truncated) truncatedEvents++;
+    if (history) {
+      retain(record);
+      if (safe.truncated) truncatedEvents++;
+    }
     if (browserDebugProbes) console.info("[piik]", record);
   } catch { /* Diagnostics must not interrupt the operation being observed. */ }
+}
+
+/** Something that happened. It enters the history, and the state of a report being made. */
+export function debugEvent(scope: string, event: string, details: DebugDetails = {}): void {
+  record(scope, event, details, true);
+}
+
+/**
+ * A measurement that is taken again and again, or what a live owner says of itself for a report.
+ * It is the state of the report being made and does not enter the history, which keeps what
+ * happened. Taken outside a report it is kept only under the developer's probes. `details` is
+ * called only when the sample has somewhere to go.
+ */
+export function debugSample(scope: string, event: string, details: () => DebugDetails): void {
+  if (collecting === null && !browserDebugProbes) return;
+  try { record(scope, event, details(), collecting === null); }
+  catch { /* Diagnostics must not interrupt the operation being observed. */ }
 }
 
 export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): void {

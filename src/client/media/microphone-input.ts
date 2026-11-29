@@ -1,5 +1,5 @@
-import { debugTrack } from "../lib/debug-webrtc";
-import { debugEvent, registerDebugCollector } from "../lib/debug";
+import { debugTrackSample } from "../lib/debug-webrtc";
+import { debugSample, registerDebugCollector } from "../lib/debug";
 import gateWorkletURL from "./voice-gate-worklet.ts?worker&url";
 import { levelFromDbfs, SPEAKING_LEVEL, VOICE_GATE_PROCESSOR, type MicrophoneMode, type VoiceGateSettings } from "./voice-gate";
 
@@ -46,14 +46,14 @@ export class MicrophoneInput {
     captured.getAudioTracks()[0]!.onended = ended;
     this.releaseDebug = registerDebugCollector("microphone", () => {
       const input = this.captured.getAudioTracks()[0]!, output = this.stream.getAudioTracks()[0]!;
-      debugTrack(input, { role: "microphone-input", outputTrackId: output.id });
-      debugTrack(output, { role: "microphone-output", inputTrackId: input.id });
-      debugEvent("audio", "microphone-graph", { inputTrackId: input.id, outputTrackId: output.id,
+      debugTrackSample(input, { role: "microphone-input", outputTrackId: output.id });
+      debugTrackSample(output, { role: "microphone-output", inputTrackId: input.id });
+      debugSample("audio", "microphone-graph", () => ({ inputTrackId: input.id, outputTrackId: output.id,
         contextState: this.context.state, sampleRate: this.context.sampleRate,
         sourceNodeChannels: this.source.channelCount, sourceNodeCountMode: this.source.channelCountMode,
         gainNodeChannels: this.gain.channelCount, gainNodeCountMode: this.gain.channelCountMode,
         destinationNodeChannels: destination.channelCount, gain: this.gain.gain.value,
-        mode: this.gateNode ? this.gateSettings.mode : "open" });
+        mode: this.gateNode ? this.gateSettings.mode : "open" }));
     });
   }
 
