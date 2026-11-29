@@ -449,7 +449,8 @@ async fn a_reused_sender_preserves_the_remote_sending_half_of_its_media() -> Res
     let runtime = Runtime::new(None);
     let other = Runtime::new(None);
     let (pc, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
-    let (remote, _) = endpoint(&other, Uuid::new_v4()).await?;
+    // The remote must accept the track whose ingress counters we read below.
+    let (remote, _remote_events) = endpoint(&other, Uuid::new_v4()).await?;
     let result = async {
         let id = Uuid::new_v4();
         let (_, forward_writable, stream) = pc

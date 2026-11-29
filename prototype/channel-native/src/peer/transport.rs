@@ -203,11 +203,15 @@ enum EventTarget {
     },
 }
 impl EventTarget {
-    fn emit(&self, event: Event, overflow: &AtomicBool) {
+    /// Local input consumes the event even when it reports an error through `ended`.
+    fn emit(&self, event: Event, overflow: &AtomicBool) -> bool {
         match self {
             EventTarget::Peer(events) => {
-                if events.try_send(event).is_err() {
-                    overflow.store(true, Ordering::Release);
+                if let Err(error) = events.try_send(event) {
+                    if !matches!(error.into_inner(), Event::Track(..)) {
+                        overflow.store(true, Ordering::Release);
+                    }
+                    return false;
                 }
             }
             EventTarget::Local { tracks, ended } => match event {
@@ -228,6 +232,7 @@ impl EventTarget {
                 _ => {}
             },
         }
+        true
     }
 
     fn local(&self) -> bool {
@@ -2114,7 +2119,7 @@ impl Engine {
             }
         }
     }
-    fn emit(&mut self, event: Event) {
+    fn emit(&mut self, event: Event) -> bool {
         #[cfg(not(target_os = "android"))]
         if matches!(
             event,
@@ -2125,7 +2130,7 @@ impl Engine {
         ) {
             self.stop_host_refresh();
         }
-        self.events.emit(event, &self.overflow);
+        self.events.emit(event, &self.overflow)
     }
     fn drain(&mut self) {
         self.drain_turn();
@@ -2505,15 +2510,17 @@ impl Engine {
                                 .collect(),
                         )),
                     };
+                    if !self.emit(Event::Track(self.handle.pair, track.clone())) {
+                        return;
+                    }
                     self.tracks.insert(
                         mid,
                         TrackState {
                             since: Instant::now(),
-                            track: track.clone(),
+                            track,
                             tx,
                         },
                     );
-                    self.emit(Event::Track(self.handle.pair, track));
                 }
                 let track = self.tracks.get(&mid).unwrap();
                 if self.events.local() && track.track.first_ssrc != ssrc {
