@@ -366,6 +366,8 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
     network.restore_room(owner, policy);
     rejected(&mut network, reader, &packet, "invalid_conversation_scope");
     assert!(verify_delivery(&packet, owner_session, network.state(owner)).is_err());
+    network.authority.disconnect(owner, 113);
+    rejected(&mut network, reader, &packet, "room_host_offline");
 }
 
 #[test]

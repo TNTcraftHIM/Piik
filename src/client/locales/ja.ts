@@ -486,6 +486,7 @@ export const ja = {
   "watch.openedPage": "開いたページに戻る",
   "watch.originalPage": "元のウェブページ",
   "watch.inWindow": "この動画は別のページウィンドウを使用します。音声はそのページで調整してください。",
+  "watch.inWindowSource": "この動画は別のページウィンドウで再生中です。閉じると「一緒に見る」が終了します。",
   "watch.focusWindow": "再生ウィンドウに戻る",
   "watch.inApp": "App で見る",
   "watch.browserFailed": "このページの動画は、このブラウザーで直接再生できません。",

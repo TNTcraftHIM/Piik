@@ -61,7 +61,7 @@ impl RoomNetwork {
         let mut delivered = Effects::default();
         while let Some(effects) = pending.pop_front() {
             delivered.close.extend(effects.close);
-            for (connection, event) in effects.events {
+            for (connection, event) in effects.events.into_iter().chain(effects.conversation_to_writer) {
                 match event {
                     Event::HostInput { room_id, input } => {
                         let now = input.now;

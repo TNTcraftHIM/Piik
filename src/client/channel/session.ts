@@ -8,7 +8,7 @@ import { canMoveWatchEmbed, canWatchInBrowser, originalWatchURL, sharedWatchEmbe
 import { PageSuppliedMedia, preparePageSuppliedWatchMedia, preparePortableWatchMedia, observeWatchSources, directForwardMediaURL, type WatchMediaSources } from "./watch-page-media";
 import { youtubeStartSeconds } from "./watch-youtube-source";
 import { indexedMediaSelection } from "./watch-indexed-source";
-import { defaultMpdTracks, watchOffers, watchRoutes, type WatchOffer } from "./watch-plan";
+import { defaultMpdTracks, supportsWatchTrack, watchOffers, watchRoutes, type WatchOffer } from "./watch-plan";
 import { sameWatchByteSource, WatchBytes } from "./watch-bytes";
 import { directWatchFormat } from "../../shared/watch-format";
 import { z } from "zod";
@@ -2794,7 +2794,11 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection, sources = selection?.watchSources;
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
     let failure: unknown = new Error("watch_source_unavailable");
-    for (const offer of watchOffers(sources, null)) {
+    const duration = selection.page.candidates.find(candidate => candidate.id === candidateId)?.duration;
+    const offers = watchOffers(sources, duration);
+    if (!offers.length && sources.indexed.some(choice => choice.inspection?.metadata.kind === "video"))
+      throw new Error("watch_media_unsupported");
+    for (const offer of offers) {
       try { return await this.commitWatchOffer(roomId, offer); }
       catch (error) {
         // A room refusal leaves the picker available for an explicit retry.
@@ -2832,7 +2836,7 @@ export class ChannelSession {
         const catalog = await page.inspectMpd(offer.choiceId, signal, candidateId);
         signal.throwIfAborted();
         // The sharer's own picture plays first, so a track this browser cannot play is never the default.
-        const tracks = defaultMpdTracks(catalog, (mimeType, codec) => typeof MediaSource === "undefined" || MediaSource.isTypeSupported(`${mimeType}; codecs="${codec}"`));
+        const tracks = defaultMpdTracks(catalog, supportsWatchTrack);
         if (!tracks) throw new Error("watch_media_unsupported");
         return this.preparePageSuppliedWatch(page, selection, await page.prepareMedia(tracks, signal, candidateId));
       }

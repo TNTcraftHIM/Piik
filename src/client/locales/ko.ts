@@ -487,6 +487,7 @@ export const ko = {
   "watch.openedPage": "열린 웹페이지로 돌아가기",
   "watch.originalPage": "원본 웹페이지",
   "watch.inWindow": "별도의 웹페이지 창에서 재생하는 동영상이에요. 소리는 해당 웹페이지에서 조절하세요.",
+  "watch.inWindowSource": "별도의 웹페이지 창에서 재생하는 동영상이에요. 그 창을 닫으면 함께 보기가 끝나요.",
   "watch.focusWindow": "재생 창으로 돌아가기",
   "watch.inApp": "App에서 보기",
   "watch.browserFailed": "이 브라우저에서는 이 웹페이지 동영상을 직접 재생할 수 없어요.",

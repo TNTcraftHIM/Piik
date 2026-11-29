@@ -376,13 +376,11 @@ async fn dispatch_request(state: &Domain, connection: Uuid, request: Request) {
         let mut effects = hub.authority.handle(connection, request, now());
         // Queue authority snapshots in the turn that produced them. Otherwise a
         // later turn can reach healthy readers while this one waits for a peer.
-        let (true, [(_, Event::Conversation { .. })], []) =
-            (effects.conversation_to_writer, effects.events.as_slice(), effects.close.as_slice())
-        else {
-            hub.apply(effects);
+        let writer = effects.conversation_to_writer.take();
+        hub.apply(effects);
+        let Some((target, event)) = writer else {
             return;
         };
-        let (target, event) = effects.events.pop().unwrap();
         let Some(client) = hub.clients.get(&target).cloned() else {
             return;
         };

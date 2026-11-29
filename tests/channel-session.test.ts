@@ -14977,6 +14977,34 @@ test('an empty first source list stays open for later sources or an explicit ori
   } finally { session.close(); }
 });
 
+test("automatic indexed selection previews usable tracks and keeps unsupported choices for manual selection", async () => {
+  localProviderVideo();
+  vi.stubGlobal("MediaSource", { isTypeSupported: (mime: string) => !mime.includes("av01") && !mime.includes("ac-3") });
+  const tracks = [indexedInspection("video"), indexedInspection("video"), indexedInspection("audio"), indexedInspection("audio")];
+  for (const [i, codec] of [[0, "av01.0.08M.08"], [2, "ac-3"]] as const) {
+    tracks[i].metadata.codec = codec;
+    tracks[i].recipe.codec = codec;
+  }
+  vi.spyOn(indexedSource, "inspectIndexedTrack").mockImplementation(async candidate => tracks.find(track => track.candidate.id === candidate.id)!);
+  const { session, page, socket, candidateId } = await websiteSourceSelection(async () => ({
+    choices: [], indexedCandidates: tracks.map(track => track.candidate), byteSource: null,
+  }));
+  const prepare = vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" });
+  try {
+    await session.startPageWatch("first", candidateId);
+    expect(prepare).toHaveBeenCalledWith({ video: tracks[1].recipe, audio: tracks[3].recipe }, expect.any(AbortSignal), undefined);
+    expect(session.watchPreview("first")).toBeDefined();
+    expect(socket.sent.some(command => command.type === "start_watch")).toBe(false);
+    await session.discardWatchPreview("first", session.watchPreview("first")!);
+    prepare.mockRejectedValueOnce(new Error("watch_media_unsupported"));
+    await expect(session.selectWatchIndexedSource("first", tracks[0].candidate.id)).rejects.toThrow("watch_media_unsupported");
+    expect(prepare.mock.lastCall?.[0]).toEqual({ video: tracks[0].recipe });
+    vi.stubGlobal("MediaSource", { isTypeSupported: () => false });
+    await expect(session.startPageWatch("first", candidateId)).rejects.toThrow("watch_media_unsupported");
+    expect(session.watchPage("first")?.watchSources?.indexed).toHaveLength(4);
+  } finally { session.close(); }
+});
+
 test.each([false, true])('indexed sharing explicitly prepares video with optional audio=%s and publishes it atomically', async audioSelected => {
   localProviderVideo();
   const video = indexedInspection('video'), audio = indexedInspection('audio');

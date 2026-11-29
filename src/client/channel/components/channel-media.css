@@ -44,7 +44,10 @@
   > .c3-mini-message { position: relative; inset: auto; flex: 1; min-height: 0; padding: 8px; overflow-y: auto; pointer-events: auto; }
   > .c3-watch-controls { position: relative; inset: auto; flex: none; align-self: center; margin-block-end: 10px; }
 }
-.c3-shell .c3-watch-player[data-external]:not([data-native-page], :fullscreen) { contain: size; }
+.c3-shell .c3-watch-player[data-external]:not([data-native-page], :fullscreen) {
+  &:has(> .c3-watch-page-thumbnail) { contain: size; }
+  &:not(:has(> .c3-watch-page-thumbnail)) { min-height: min-content; }
+}
 .c3-video.c3-watch-player[data-diagnosis]:not(:fullscreen) {
   aspect-ratio: auto;
   grid-template-rows: minmax(160px, auto) auto;

@@ -585,6 +585,7 @@ export const en: Record<CopyKey, string> = {
   "watch.openedPage": "Return to opened webpage",
   "watch.originalPage": "Original webpage",
   "watch.inWindow": "This video uses a separate webpage window. Adjust sound in that webpage.",
+  "watch.inWindowSource": "This video plays in a separate webpage window. Closing it ends Watch together.",
   "watch.focusWindow": "Return to playback window",
   "watch.inApp": "Watch in App",
   "watch.browserFailed": "This webpage video cannot play directly in this browser.",

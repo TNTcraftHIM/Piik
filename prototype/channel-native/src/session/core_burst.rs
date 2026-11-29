@@ -162,6 +162,7 @@ impl CoreBurst {
     }
     pub fn settle(&mut self, effects: Effects) -> Result<Vec<Event>> {
         let mut todo = VecDeque::from(effects.events);
+        todo.extend(effects.conversation_to_writer);
         let mut seen = Vec::new();
         let mut count = 0;
         while let Some((recipient, event)) = todo.pop_front() {

@@ -951,7 +951,7 @@ struct Pending {
 
 struct RoomAuthority {
     // Peer turns reconcile routing on the channel's clock alongside this endpoint snapshot.
-    now: u64,
+    channel_now: u64,
     confirmed_pairs: BTreeSet<(Uuid, Uuid)>,
     channel_owner_id: Uuid,
     binding_id: Uuid,
@@ -1838,7 +1838,7 @@ impl RoomHost {
         if update_projection {
             self.room.reconcile_with_pairs(
                 &authority.endpoints,
-                authority.now,
+                authority.channel_now,
                 &authority.confirmed_pairs,
             );
         }
@@ -2116,7 +2116,7 @@ impl RoomHost {
         self.room
             .reconcile_with_pairs(&input.endpoints, input.now, &input.confirmed_pairs);
         self.authority = Some(RoomAuthority {
-            now: input.now,
+            channel_now: input.now,
             confirmed_pairs: input.confirmed_pairs,
             channel_owner_id: input.channel_owner_id,
             binding_id: input.binding_id,

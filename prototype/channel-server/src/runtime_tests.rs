@@ -699,6 +699,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         let mut host = Endpoint::join(&mut hub, "owner");
         let mut reader = Endpoint::join(&mut hub, "invite");
         let mut observer = Endpoint::join(&mut hub, "invite");
+        let leaving = Endpoint::join(&mut hub, "invite");
         let policy = RoomState::new(
             "living".into(),
             "Living".into(),
@@ -760,15 +761,17 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         let packet = SessionSigner::from_seed([1; 32])
             .sign(host.session, &confirmation)
             .unwrap();
+        // This session's grace period expires on the signed history request.
+        let disconnected = hub.authority.disconnect(leaving.id, 0);
+        hub.apply(disconnected);
         reader.drain();
         observer.drain();
         let client = hub.clients.get_mut(&reader.id).unwrap();
         let closing = client.close.subscribe();
         (client.events, reader.events) = mpsc::channel(1);
-        client.events.try_send(Event::Reply { request_id: "queued".into(), room_id: None, result: ReplyResult::Done }).unwrap();
         let writer = hub.clients.get_mut(&host.id).unwrap();
-        (writer.events, host.events) = mpsc::channel(1);
-        writer.events.try_send(Event::Reply { request_id: "queued".into(), room_id: None, result: ReplyResult::Done }).unwrap();
+        // Expiry fills these slots with a host sync and the new snapshot.
+        (writer.events, host.events) = mpsc::channel(2);
         (host, reader, observer, packet, page, history, closing)
     };
 
@@ -778,7 +781,10 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     let forwarding = dispatch_request(&domain, reader.id, request(history));
     tokio::pin!(forwarding);
     assert!(forwarding.as_mut().now_or_never().is_none());
-    host.drain();
+    let expiry = host.drain();
+    assert!(expiry.iter().any(|event| event["type"] == "host_input"));
+    assert!(expiry.iter().any(|event| event["type"] == "state"));
+    assert!(observer.drain().iter().any(|event| event["type"] == "state"));
     forwarding.await;
     assert!(matches!(host.events.try_recv(), Ok(Event::Conversation { .. })));
     // The next writer turn can proceed while this recipient still has a full queue.

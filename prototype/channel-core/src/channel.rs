@@ -1123,9 +1123,7 @@ impl Channel {
             .sessions
             .get(&address.recipient)
             .ok_or("session_expired")?;
-        if recipient.connection.is_none() {
-            return Err("disconnected");
-        }
+        let connection = recipient.connection.ok_or("disconnected")?;
         let endpoint = self
             .identity
             .sessions
@@ -1150,7 +1148,7 @@ impl Channel {
                     result: crate::wire::ReplyResult::Error { code: code.into() },
                 };
                 return Ok(Some((
-                    address.recipient,
+                    connection,
                     error,
                     ConversationDelivery::ToReader,
                 )));
@@ -1187,7 +1185,7 @@ impl Channel {
             ConversationDelivery::ToReader
         };
         Ok(Some((
-            address.recipient,
+            connection,
             Event::Conversation { packet },
             delivery,
         )))

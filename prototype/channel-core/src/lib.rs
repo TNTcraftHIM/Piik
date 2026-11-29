@@ -63,7 +63,7 @@ pub struct Effects {
     pub events: Vec<(Uuid, Event)>,
     pub close: Vec<Uuid>,
     /// A member submitted a signed conversation request to its current room writer.
-    pub conversation_to_writer: bool,
+    pub conversation_to_writer: Option<(Uuid, Event)>,
     /// Save this change before delivering the command's effects.
     pub checkpoint: Option<Checkpoint>,
 }
@@ -364,12 +364,13 @@ impl Authority {
         if let Command::Conversation { packet } = request.command {
             match self.channel.relay_conversation(session_id, packet) {
                 Ok(None) => {}
-                Ok(Some((recipient, event, delivery))) => {
-                    self.deliver(recipient, event, &mut effects);
-                    match delivery {
-                        channel::ConversationDelivery::ToWriter => effects.conversation_to_writer = true,
-                        channel::ConversationDelivery::AdvancedHistory => self.broadcast(None, &mut effects),
-                        channel::ConversationDelivery::ToReader => {}
+                Ok(Some((target, event, channel::ConversationDelivery::ToWriter))) => {
+                    effects.conversation_to_writer = Some((target, event));
+                }
+                Ok(Some((target, event, delivery))) => {
+                    effects.events.push((target, event));
+                    if matches!(delivery, channel::ConversationDelivery::AdvancedHistory) {
+                        self.broadcast(None, &mut effects);
                     }
                 }
                 Err(code) => Self::error(connection, request.request_id, code, &mut effects),
