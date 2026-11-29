@@ -140,13 +140,43 @@ function errorDetails(error: unknown, depth = 0): object {
   } catch { return { message: "Error details unavailable" }; }
 }
 
+// The names the language and the platform define for an error. A name outside them is code's own
+// text and is not kept. ECMAScript native errors, and the DOMException names table of Web IDL.
+const ERROR_NAMES = new Set(["EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError",
+  "AbortError", "ConstraintError", "DataCloneError", "DataError", "EncodingError", "HierarchyRequestError", "InUseAttributeError",
+  "InvalidAccessError", "InvalidCharacterError", "InvalidModificationError", "InvalidNodeTypeError", "InvalidStateError",
+  "NamespaceError", "NetworkError", "NoModificationAllowedError", "NotAllowedError", "NotFoundError", "NotReadableError",
+  "NotSupportedError", "OperationError", "OptOutError", "QuotaExceededError", "ReadOnlyError", "SecurityError",
+  "TimeoutError", "TransactionInactiveError", "UnknownError", "VersionError", "WrongDocumentError", "OverconstrainedError"]);
+const MAX_ERROR_FRAMES = 6;
+
+/** Where in this page's own scripts an error was raised: path, line and column. Other origins and all other text are left out. */
+function ownFrames(stack: unknown): string[] {
+  if (typeof stack !== "string") return [];
+  const frames: string[] = [];
+  for (const match of stack.matchAll(/(https?:\/\/[^\s()]+?):(\d+):(\d+)/g)) {
+    try {
+      const url = new URL(match[1]);
+      if (url.origin === window.location.origin) frames.push(`${url.pathname}:${match[2]}:${match[3]}`);
+    } catch { /* Not an address. */ }
+    if (frames.length === MAX_ERROR_FRAMES) break;
+  }
+  return frames;
+}
+
+/**
+ * What failed, without what it said. A message is free text and can name a media address, so the
+ * history keeps the error's defined name and where in the page's own code it was raised.
+ */
 function windowErrorCategory(error: unknown): object {
   try {
-    if (typeof DOMException !== "undefined" && error instanceof DOMException) {
-      const code = error.code;
-      return { name: "DOMException", ...(Number.isInteger(code) ? { code } : {}) };
+    const dom = typeof DOMException !== "undefined" && error instanceof DOMException;
+    if (dom || error instanceof Error) {
+      const frames = ownFrames(error.stack);
+      return { name: ERROR_NAMES.has(error.name) ? error.name : dom ? "DOMException" : "Error",
+        ...(dom && Number.isInteger(error.code) ? { code: error.code } : {}),
+        ...(frames.length ? { frames } : {}) };
     }
-    if (error instanceof Error) return { name: "Error" };
   } catch { /* A rejection can carry any JavaScript value. */ }
   return { name: error === null ? "null" : typeof error };
 }

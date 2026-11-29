@@ -160,11 +160,24 @@ describe("Browser diagnostics", () => {
       for (const marker of ["SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT"]) expect(history).not.toContain(marker);
       expect(records.at(-1)).toMatchObject({ event: "ice-candidate-error",
         details: { role: "receive", errorCode: 701, url: "stun:fixture-service.invalid:3478" } });
+      // A name of code's own is not kept; a name the platform defines is.
       if (!probes) expect(records.slice(-4, -1).map(({ details }) => details)).toEqual([
         { error: { name: "Error" } },
         { error: { name: "object" } },
-        { error: { name: "DOMException", code: 20 } },
+        { error: { name: "AbortError", code: 20 } },
       ]);
+      if (!probes) {
+        // What failed and where in the page's own scripts, without the message or another origin's frames.
+        const failure = new TypeError(`cannot read ${media}`);
+        failure.stack = [`TypeError: cannot read ${media}`,
+          "    at play (https://private.example/assets/index-abc.js:12:3456)",
+          "    at other (https://fixture-media.invalid/player.js:1:2)",
+          "    at https://private.example/assets/index-abc.js:9:10"].join("\n");
+        page.dispatchEvent(Object.assign(new Event("error"), { error: failure }));
+        expect(page.__PIIK_DEBUG__!.events().at(-1)!.details).toEqual({ error: { name: "TypeError",
+          frames: ["/assets/index-abc.js:12:3456", "/assets/index-abc.js:9:10"] } });
+        expect(JSON.stringify(page.__PIIK_DEBUG__!.events())).not.toContain("fixture-media.invalid");
+      }
     } finally {
       release();
       stop();
