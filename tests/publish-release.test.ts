@@ -41,7 +41,10 @@ for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "w
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 const packageNames = readdirSync(directory).filter((name) => /\.(apk|zip|tar\.gz)$/.test(name));
-const completeAssets = packageNames.map((name) => ({ name, state: "uploaded" }));
+const completeAssets = packageNames.map((name) => {
+  const bytes = readFileSync(join(directory, name));
+  return { name, state: "uploaded", size: bytes.length, digest: `sha256:${hash(bytes)}` };
+});
 type Release = { tag_name: string; target_commitish: string; draft: boolean;
   prerelease: boolean; body?: string; assets: { name: string; state: string; size?: number; digest?: string; browser_download_url?: string }[] };
 const release = (draft: boolean): Release => ({
@@ -482,6 +485,10 @@ describe("publisher recovery", () => {
   it("leaves complete published releases unchanged and rejects incomplete published releases", async () => {
     const complete = await publish([release(false)], "annotated");
     expect(complete).toEqual({ failure: undefined, mutations: [] });
+    const changed = await publish([{ ...release(false), assets: completeAssets.map((asset, i) =>
+      i === 0 ? { ...asset, digest: `sha256:${"0".repeat(64)}` } : asset) }], "annotated");
+    expect(changed.failure).toContain("publish a new version");
+    expect(changed.mutations).toEqual([]);
     const incomplete = await publish([{ ...release(false), assets: completeAssets.slice(1) }], "annotated");
     expect(incomplete.failure).toContain("publish a new version");
     expect(incomplete.mutations).toEqual([]);

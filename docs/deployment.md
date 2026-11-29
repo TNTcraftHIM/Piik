@@ -317,7 +317,7 @@ The wrapper:
 5. proves the old and new releases share no regular-file inode;
 6. atomically switches `/opt/piik/current`, starts the service, and polls
    bounded local/public health; and
-7. restores the exact prior symlink and service when cutover or health fails.
+7. restores the prior service on cutover failure until the new Server start is attempted.
 
 Never hard-link release files or recursively mutate permissions before the
 inode audit: metadata changes would violate both releases. Expected service
@@ -350,10 +350,13 @@ to [verification status](./verification-status.md), not routine postflight.
 
 ## Recovery
 
-Before cutover, the wrapper keeps the exact prior release path. On failure after
-the switch begins, it stops Piik, restores that path atomically, restarts the
-service, and waits for health. A failed recovery exits distinctly and requires
-operator intervention; it must not silently report the new release as active.
+Before attempting to start the new Server, the wrapper can undo the switch by
+restoring the exact prior release path, restarting the service, and checking health.
+Once startup is attempted, the new Server may have written durable state. A
+startup or postflight failure exits nonzero and keeps the selected release and
+data in place for operator recovery. For a public main-script digest mismatch,
+compare the reported resource and digests with the origin and release manifest
+before choosing a storage-compatible recovery.
 
 Infrastructure or persistent-state recovery is separate and limited to the
 surfaces changed by that task. Do not restore an entire server, old firewall, or

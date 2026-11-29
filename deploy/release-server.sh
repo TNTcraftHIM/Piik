@@ -15,7 +15,7 @@ public_origin="${PIIK_PUBLIC_ORIGIN:-}"
 descriptor="$(realpath -e -- "$1")"
 stage=''
 release_owned=0
-cutover_started=0
+cutover_phase=staging
 old_release=''
 
 test "$(dirname -- "$descriptor")" = "$upload_root"
@@ -115,7 +115,7 @@ recover() {
   local code="${1:-$?}" ok=1 link=''
   trap - ERR HUP INT TERM EXIT
   set +e
-  if [ "$cutover_started" -eq 1 ]; then
+  if [ "$cutover_phase" = switching ]; then
     systemctl stop piik.service || ok=0
     if [ "$(readlink -f -- "$current" 2>/dev/null)" != "$old_release" ]; then
       link="${current}.recover-${release_id}-$$"
@@ -134,8 +134,8 @@ recover() {
     cleanup_release || ok=0
   fi
   cleanup_stage
-  printf 'deployment_failed=%s recovery_ok=%s current=%s active=%s\n' \
-    "$code" "$ok" \
+  printf 'deployment_failed=%s phase=%s cleanup_ok=%s current=%s active=%s\n' \
+    "$code" "$cutover_phase" "$ok" \
     "$(readlink -f -- "$current" 2>/dev/null || true)" \
     "$(systemctl show piik.service -p ActiveState --value 2>/dev/null || true)" >&2
   if [ "$ok" -ne 1 ]; then
@@ -239,13 +239,17 @@ firewall_before="$(nft --stateless list ruleset | sha256sum | awk '{print $1}')"
 nginx_restarts="$(systemctl show nginx.service -p NRestarts --value)"
 cutover_since="$(date '+%Y-%m-%d %H:%M:%S')"
 cutover_start="$(date +%s%3N)"
-cutover_started=1
+cutover_phase=switching
 systemctl stop piik.service
 test "$(systemctl show piik.service -p ActiveState --value)" = 'inactive'
 ln -s "$release" "${current}.${release_id}-$$"
 mv -Tf "${current}.${release_id}-$$" "$current"
 test "$(readlink -f -- "$current")" = "$release"
+# From the start attempt onward the new Server may have written durable state.
+cutover_phase=starting
+release_owned=0
 systemctl start piik.service
+cutover_phase=postflight
 wait_for_health
 health_ready="$(date +%s%3N)"
 
@@ -267,9 +271,12 @@ if [ "$old_asset" != "$main_asset" ]; then
 fi
 test -z "$(journalctl -u piik.service --since "$cutover_since" -p warning --no-pager --output=cat)"
 
-asset_sha="$(curl -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
-release_owned=0
-cutover_started=0
+asset_sha="$(curl --compressed -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
+expected_asset_sha="$(awk -F'\t' -v path="web/$main_asset" '$3 == path { print $1 }' "$manifest")"
+if [ "$asset_sha" != "$expected_asset_sha" ]; then
+  printf 'asset_mismatch=%s expected_sha=%s actual_sha=%s\n' "$main_asset" "$expected_asset_sha" "$asset_sha" >&2
+  exit 1
+fi
 trap - ERR HUP INT TERM EXIT
 printf 'deployment=ok revision=%s release=%s previous=%s artifact_sha=%s manifest_sha=%s asset=%s asset_sha=%s health_ms=%s firewall_sha=%s\n' \
   "$revision" "$release_id" "$old_release" "$artifact_sha" "$manifest_sha" "$main_asset" "$asset_sha" "$((health_ready - cutover_start))" "$firewall_before"
