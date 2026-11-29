@@ -95,7 +95,7 @@ readlink() {
   local path="${!#}"
   if [ "$path" = "$current" ] && [ -f "$current" ]; then
     cat "$current"
-    return
+    return "$?"
   fi
   command readlink "$@"
 }
@@ -103,7 +103,7 @@ readlink() {
 ln() {
   if [ "${1:-}" = '-s' ]; then
     printf '%s\n' "$2" > "$3"
-    return
+    return "$?"
   fi
   command ln "$@"
 }
@@ -111,7 +111,7 @@ ln() {
 mv() {
   if [ "${1:-}" = '-Tf' ]; then
     command mv -f -- "$2" "$3"
-    return
+    return "$?"
   fi
   command mv "$@"
 }
@@ -133,7 +133,7 @@ reset_release() {
 run_recover() {
   local expected="$1" code
   set +e
-  (recover 37) >/dev/null 2>&1
+  (trap 'recover $?' EXIT; exit 37) >/dev/null 2>&1
   code=$?
   set -e
   test "$code" -eq "$expected"
@@ -212,3 +212,9 @@ for failure in start digest; do
     grep -Fq "asset_mismatch=assets/index-test.js" "$test_root/result"
   fi
 done
+
+reset_release
+release_owned=0
+stage="$old_release"
+run_recover 90
+test -d "$stage"
