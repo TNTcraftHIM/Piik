@@ -426,7 +426,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               onFocus(source.id);
             }}>
             {waiting ? <div className="c3-monitor-wait"><Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused}
-              onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && !source.pending}
+              onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
               interaction={source.interaction}
@@ -441,7 +441,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                 {!source.paused && !source.owned && !source.localSource && (retryable || help) &&
                   <div className="c3-monitor-wait-actions">
                     {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet
-                      title="screen.retryPicture" cap="screen.retryPicture" disabled={!canSubscribe || source.pending}
+                      title="screen.retryPicture" cap="screen.retryPicture" disabled={!canSubscribe || source.available === false || source.pending}
                       onClick={() => onRetryPicture(source.id)} />}
                     {help && <PictureDeliveryHelp
                       key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
