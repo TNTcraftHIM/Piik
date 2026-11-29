@@ -467,8 +467,8 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   const slow = useLongWait(useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]));
   let label: string;
   switch (stage.step) {
-    case "requesting": label = t("screen.stage.requesting"); break;
-    case "routing": label = t("screen.stage.routing"); break;
+    // Until someone is known to connect to, every step reads the same to the person waiting.
+    case "requesting": case "routing": label = t("screen.connectingPicture"); break;
     case "connected":
       label = t("screen.stage.connected");
       if (stage.peer === "site") label += ` · ${t("connection.siteForwarding")}`;
@@ -477,7 +477,7 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
     case "connecting":
       if (stage.peer === "site") label = t("screen.stage.connectingSite");
       else if (stage.peer) label = t(stage.peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: stage.peer.name });
-      else label = t("screen.stage.connectingUnknown");
+      else label = t("screen.connectingPicture");
       break;
     case "ready": return null;
   }

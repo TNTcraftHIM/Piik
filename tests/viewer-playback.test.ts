@@ -248,11 +248,11 @@ describe("Picture surface between flows", () => {
     const unselected = render(steps[1]);
     expect(unselected).toMatch(/<video[^>]*data-selected="false"/);
     expect(unselected).not.toMatch(/<video[^>]*data-selected="true"/);
-    expect(unselected).toContain(en["screen.stage.routing"]);
+    expect(unselected).toContain(en["screen.connectingPicture"]);
     expect(unselected).toContain(comicOf("signal-connecting"));
     const selected = render(steps[2]);
     expect(selected).toContain(en["screen.stage.connected"]);
-    expect(selected).not.toContain(en["screen.stage.routing"]);
+    expect(selected).not.toContain(en["screen.connectingPicture"]);
     expect(selected).not.toContain("c3-picture-comic");
     const decoded = render({ ...steps[2], stage: { step: "ready" } });
     expect(decoded).toContain("<video");
@@ -268,7 +268,7 @@ describe("Picture surface between flows", () => {
     for (const inputs of [undefined, []]) {
       const waiting = render({ inputs });
       expect(waiting).not.toContain("<video");
-      expect(waiting).toContain(en["screen.stage.routing"]);
+      expect(waiting).toContain(en["screen.connectingPicture"]);
     }
     const failed = render({ inputs: [], stage: undefined, deliveryFailed: true });
     expect(failed).toContain(en["screen.deliveryRetry"]);
@@ -283,7 +283,7 @@ describe("Picture surface between flows", () => {
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onRetryPicture: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
       onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
     }));
-    expect(html).toContain(en["screen.stage.routing"]);
+    expect(html).toContain(en["screen.connectingPicture"]);
     expect(html).toContain(comicOf("connecting-p2p"));
     expect(html).not.toContain(comicOf("waiting-for-host"));
   });

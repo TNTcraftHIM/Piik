@@ -28,9 +28,9 @@ test("the slow line follows the current step across a player mount and clears on
     await render(connecting, "tile");
     await advance(9_999);
     await render(connecting, "player");
-    expect(container.textContent).toBe(t("en", "screen.stage.connectingUnknown"));
+    expect(container.textContent).toBe(t("en", "screen.connectingPicture"));
     await advance(1);
-    expect(container.textContent).toBe(t("en", "screen.stage.connectingUnknown") + t("en", "screen.stage.slow"));
+    expect(container.textContent).toBe(t("en", "screen.connectingPicture") + t("en", "screen.stage.slow"));
     await render({ step: "connected", since: performance.now() }, "player");
     expect(container.textContent).toBe(t("en", "screen.stage.connected"));
     await advance(LONG_WAIT_MS - 1);

@@ -97,7 +97,7 @@ test("voice rendering is independent of room membership and subscription", () =>
 
 test.each<[ReceiveStage | undefined, string]>([
   [undefined, t("en", "channel.voiceDock.voiceConnecting")],
-  [{ step: "routing" }, t("en", "channel.voiceDock.voiceRouting")],
+  [{ step: "routing" }, t("en", "channel.voiceDock.voiceConnecting")],
   [{ step: "connecting", peerId: "speaker" }, t("en", "screen.stage.connecting", { name: "Friend" })],
   [{ step: "connecting", peerId: "relay" }, t("en", "screen.stage.connectingThrough", { name: "Relay" })],
   [{ step: "connecting", peerId: "nobody" }, t("en", "channel.voiceDock.voiceConnecting")],
