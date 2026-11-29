@@ -152,11 +152,15 @@ test("HLS can receive through the Reader when Service Workers are unavailable", 
 });
 
 test("peer HLS preserves controlled Reader failure boundaries without publishing arbitrary response text", () => {
-  for (const code of ["watch_path_unavailable", "watch_media_timeout", "watch_source_failed"]) {
+  for (const code of ["watch_path_unavailable", "watch_media_timeout", "watch_source_failed", "unknown_outcome", "unsupported",
+    "disconnected", "app_disconnected", "watch_resource_unavailable", "watch_media_unavailable", "watch_media_changed",
+    "watch_media_truncated", "invalid_watch_range_response", "watch_media_credentials_unavailable", "watch_media_size_unavailable",
+    "watch_media_range_unsupported", "watch_media_encoding_unsupported"]) {
     const error = { type: Hls.ErrorTypes.NETWORK_ERROR, details: Hls.ErrorDetails.MANIFEST_LOAD_ERROR,
       response: { url: "https://watch-media.invalid/resource", code: 0, data: undefined, text: code } };
     expect(watchHlsFailure(error, true)).toBe(code);
     expect(watchHlsFailure(error)).toBe("watch_media_unavailable");
+    expect(watchHlsFailure({ ...error, response: { ...error.response, code: 500 } }, true)).toBe("watch_media_unavailable");
   }
   expect(watchHlsFailure({ type: Hls.ErrorTypes.NETWORK_ERROR, details: Hls.ErrorDetails.FRAG_LOAD_ERROR,
     response: { url: "https://watch-media.invalid/resource", code: 0, data: undefined, text: "https://private.invalid/?token=secret" } }, true)).toBe("watch_media_unavailable");

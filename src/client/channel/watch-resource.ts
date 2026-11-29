@@ -7,6 +7,14 @@ export interface WatchByteResult {
 export type WatchByteReader = (resourceId: string, offset: number, length: number, signal: AbortSignal) => Promise<WatchByteResult>;
 export interface WatchResourceLease { url: string; close(): void }
 
+/** Public outcomes from room delivery, the App source reader and the player's bounded reads. */
+export const watchReaderFailures: ReadonlySet<string> = new Set([
+  "watch_path_unavailable", "watch_read_busy", "watch_source_failed", "watch_source_changed", "unknown_outcome", "unsupported",
+  "disconnected", "app_disconnected", "watch_source_unavailable", "watch_source_retired", "watch_resource_unavailable", "watch_resource_limit",
+  "watch_media_timeout", "watch_media_unavailable", "watch_media_changed", "watch_media_truncated", "invalid_watch_range_response",
+  "watch_media_credentials_unavailable", "watch_media_size_unavailable", "watch_media_range_unsupported", "watch_media_encoding_unsupported",
+]);
+
 /** All media requests in one player share four source reads. */
 export function limitWatchReads(read: WatchByteReader): WatchByteReader {
   let active = 0;

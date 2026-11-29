@@ -1,7 +1,7 @@
 import { playbackOutput } from "../media/playback-output";
 import type Hls from "hls.js";
 import type { WatchByteSource, WatchTimeline, WatchFormat } from "./protocol";
-import { canReadWatchResources, limitWatchReads, openWatchResource, type WatchByteReader, type WatchResourceLease } from "./watch-resource";
+import { canReadWatchResources, limitWatchReads, openWatchResource, watchReaderFailures, type WatchByteReader, type WatchResourceLease } from "./watch-resource";
 import { createWatchHlsLoader, watchHlsUrl, type WatchHlsDeadlineOwner } from "./watch-hls-loader";
 import { canReadWatchMp4, isWatchMp4, WatchMp4Media } from "./watch-mp4-media";
 import { watchElementFailure } from "./watch-media-failure";
@@ -135,8 +135,12 @@ export class HTMLVideoMedia implements WatchMedia {
       }
       if (hlsModule?.Hls.isSupported()) { hlsResource = peer; source = watchHlsUrl(peer.resourceId); }
       else {
-        const read = limitWatchReads(peer.read);
         if (format === "file" && canReadWatchMp4()) {
+          const bounded = limitWatchReads(peer.read);
+          const read: WatchByteReader = (id, offset, length, signal) => bounded(id, offset, length, signal).catch(error => {
+            signal.throwIfAborted();
+            throw error instanceof Error && watchReaderFailures.has(error.message) ? error : new Error("watch_media_failed");
+          });
           const first = await read(peer.resourceId, 0, 65536, this.lifetime.signal);
           this.lifetime.signal.throwIfAborted();
           if (isWatchMp4(first)) {

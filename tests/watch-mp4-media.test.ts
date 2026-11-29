@@ -206,6 +206,23 @@ test("Reader I/O errors stay source errors instead of falling through to SW", as
   expect(register).not.toHaveBeenCalled(); media.close();
 });
 
+test.each([
+  ["probe", "private reader diagnostic", "watch_media_failed"],
+  ["window", "watch_mp4_mse_unavailable", "watch_media_failed"],
+  ["window", "watch_source_failed", "watch_source_failed"],
+])("MP4 %s reports reader rejection %s as %s", async (phase, message, expected) => {
+  const video = setup(), register = worker();
+  const read = vi.fn<WatchByteReader>().mockRejectedValue(new Error(message));
+  if (phase === "window") read.mockResolvedValueOnce(first);
+  const failure = new Promise<void>(resolve => video.addEventListener("error", () => resolve(), { once: true }));
+  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { hlsDeadlineOwner: "reader" });
+  try {
+    await failure;
+    await expect(media.read()).rejects.toMatchObject({ message: expected });
+    expect(register).not.toHaveBeenCalled();
+  } finally { media.close(); }
+});
+
 test("a sample outside the MSE budget fails before segmentation or an alternate adapter", async () => {
   setup(); const register = worker(); runtime.oversized = true;
   const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { hlsDeadlineOwner: "reader" });
