@@ -123,7 +123,7 @@ export interface ScreenStageSource extends StagePictureSource {
   sourceAudio?: SourceAudioControl;
   shareControls?: (actions: ReactNode, compact: boolean) => ReactNode;
   interaction?: RoomInteractionSession | null;
-  sourceMicrophone?: { enabled: boolean; busy?: boolean; disabled?: boolean; canDisable?: boolean; onEnabled: (enabled: boolean) => void };
+  sourceMicrophone?: { enabled: boolean; busy?: boolean; disabled?: boolean; canDisable?: boolean; error?: string; onEnabled: (enabled: boolean) => void };
   inputs?: readonly ChannelScreenInput[];
   input?: InputTransport;
   remoteControl?: Omit<ChannelRemoteControlState, "requests"> & { requests: (ChannelRemoteControlState["requests"][number] & { name: string })[] };
@@ -481,6 +481,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                     hint="hint-close" busy={!waiting && source.pending} disabled={!waiting && source.pending} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} /></span>}
                 </div>
               </div>
+              {microphone && <ChannelSettingsError error={microphone.error ?? null} />}
             </footer>
           </article>;
         })}

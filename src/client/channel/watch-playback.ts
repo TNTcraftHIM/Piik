@@ -348,6 +348,17 @@ export class WatchPlayer {
   }
   patch(value: WatchMediaPatch): Promise<void> { return this.serialize(() => this.apply(value)); }
   play(): Promise<void> { return this.patch({ paused: false }); }
+  /** Plays as soon as the media may. An embed takes no command before its stage shows it and lets it play. */
+  start(): void {
+    const play = () => { void this.play().catch(() => {}); };
+    if (this.media.playbackAvailable?.() !== false) { play(); return; }
+    const stop = this.media.listen(event => {
+      if (event !== "visibility-resumed") return;
+      stop();
+      play();
+    });
+    this.signal.addEventListener("abort", stop, { once: true });
+  }
   async resume(): Promise<void> {
     if (!await this.align(true, true)) return;
     if (this.blockedReason === "local-seek" || this.playback?.paused && !this.owner) {

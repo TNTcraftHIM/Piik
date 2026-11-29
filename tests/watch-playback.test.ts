@@ -129,6 +129,43 @@ test("an embedded viewer resumes at the current host anchor after a hidden inter
   }finally{player.close();}
 });
 
+test("a start waits until the media may play, plays once, and a closed player starts nothing", async () => {
+  const state: WatchMediaState = { position: 0, paused: true, rate: 1, duration: 120, readyState: 2, buffered: null, ended: false };
+  const make = (available: boolean | undefined) => {
+    const listeners = new Set<(event: WatchMediaEvent) => void>();
+    let may = available;
+    const patch = vi.fn(async (value: object) => { Object.assign(state, value); });
+    const media: WatchMedia = { read: async () => ({ ...state }), patch, ready: async () => {}, close() {},
+      listen: fn => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+      ...(available === undefined ? {} : { playbackAvailable: () => may! }) };
+    return { patch, player: new WatchPlayer("room", true, media, vi.fn()),
+      resume: () => { may = true; for (const listener of [...listeners]) listener("visibility-resumed"); } };
+  };
+  // A file has no such condition: it starts at once.
+  const file = make(undefined);
+  file.player.start();
+  await vi.waitFor(() => expect(file.patch).toHaveBeenCalledWith({ paused: false }));
+  file.player.close();
+  // An embed that may not play yet starts when it may, once.
+  const embed = make(false);
+  embed.player.start();
+  await Promise.resolve();
+  expect(embed.patch).not.toHaveBeenCalled();
+  embed.resume();
+  await vi.waitFor(() => expect(embed.patch).toHaveBeenCalledWith({ paused: false }));
+  embed.resume();
+  await Promise.resolve();
+  expect(embed.patch.mock.calls.filter(([value]) => (value as { paused?: boolean }).paused === false)).toHaveLength(1);
+  embed.player.close();
+  // Closed before it may: nothing is started.
+  const closed = make(false);
+  closed.player.start();
+  closed.player.close();
+  closed.resume();
+  await Promise.resolve();
+  expect(closed.patch).not.toHaveBeenCalled();
+});
+
 test("a local iframe scrub offers explicit resynchronization without periodic seek fights", async () => {
   vi.useFakeTimers();let now=0;vi.spyOn(performance,'now').mockImplementation(()=>now);
   const state:WatchMediaState={position:10,paused:true,rate:1,duration:120,readyState:2,buffered:null,ended:false};

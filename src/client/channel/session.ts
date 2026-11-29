@@ -3116,7 +3116,11 @@ export class ChannelSession {
       if (media.presentation?.kind === "video") await player.play();
       else await player.publish(true);
       this.browseRooms();
-      try { await media.waitForPresentation?.(selection.controller.signal); }
+      try {
+        await media.waitForPresentation?.(selection.controller.signal);
+        // Confirming a preview paused it. A file was started above; an embed is started here, once shown.
+        if (media.presentation?.kind === "embed" && this.watchPlayer(id) === player) player.start();
+      }
       catch {
         if (this.watchPlayer(id) === player) {
           player.error = "watch_media_failed";
@@ -3555,7 +3559,6 @@ export class ChannelSession {
     let settle!: (work: Promise<void>) => void;
     const promise = new Promise<void>(resolve => { settle = resolve; });
     const edit: Edit = share.microphoneChange = { current, requested: request, promise };
-    const failed = this.beginActionFeedback();
     const apply = async () => {
       try {
         while (current()) {
@@ -3587,9 +3590,6 @@ export class ChannelSession {
           this.patch({});
         }
         throw new DOMException("Capture cancelled", "AbortError");
-      } catch (error) {
-        failed(error);
-        throw error;
       } finally {
         if (share.microphoneChange === edit) share.microphoneChange = undefined;
         this.patch({});

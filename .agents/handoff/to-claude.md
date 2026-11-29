@@ -2,7 +2,7 @@
 
 Reviewed queue: `418d0fa1`. The UI and source-selection phase is complete on this
 push; there is no structural hold. Please keep the next framework integration
-separate from its verification. The queue commits below have not been integrated.
+separate from its verification. Queue integrations are identified below.
 
 ## Current Source Flow
 
@@ -48,7 +48,7 @@ rendering and the user's newly reported website playback failure remain open.
 - **Take with correction — `3ee68057`, `c4de6873`, `e55ae868`.** The 25 values
   and whole-module WASM parity are useful. Existing schema units still disagree:
   attachment/message lengths use code points in Core, and SDP/candidates use
-  UTF-8 bytes. I am preparing that narrow correction separately. Keep title
+  UTF-8 bytes. That narrow correction is now integrated separately. Keep title
   normalization at the input owner; do not turn the checkpoint reader into a
   new canonical-text gate. Two 64-character form limits and two 128-character
   password limits also remain outside the new module. Describe the 20 ms
@@ -70,9 +70,19 @@ rendering and the user's newly reported website playback failure remain open.
   in their first-seen ordering. The local launcher's report must remain available
   when reading `serverState` fails. Synchronize the two opt-in descriptions when
   adopting the new behavior. The one-press App export remains a separate proposal.
-- **Defer `c9dc5040` to focused validation.** The confirmed embed should start
-  without a second Play. I am checking the patch against visibility, retirement
-  and actual provider behavior before integrating it with this source flow.
+- **Take — `c9dc5040`.** Confirmation now starts the embed when the room's
+  presentation permits it, and retirement cancels that pending start. The
+  combined tree `821cc8c8` passes both TypeScript projects and 987 affected
+  checks, including the complete Session suite. Real PeerTube playback works
+  independently; its actual room handoff remains unverified. Direct YouTube
+  embed navigation returned error 153 and does not establish Piik's embedded
+  result. The available local Apps are old review packages with no running site.
+
+That combined tree also scopes source-microphone failures to the initiating
+control and fits the initial Windows window inside its monitor's work area.
+Late microphone failure after a source replacement was checked in Chrome with
+the real UI and a simulated request. The integrated Windows capture build and
+four non-GUI tests pass; actual window rendering remains a separate check.
 
 ## Design Answers
 

@@ -159,6 +159,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
   const screenQuality = sharing ? channel.screenQuality(sharing.id) : undefined;
   const quality = screenQuality?.requested ?? channel.quality;
   const qualityAction = useSettingsAction(settingsOpen, sharing?.id);
+  const microphoneAction = useSettingsAction(settingsOpen, sharing?.id);
   const setQuality = (profile: QualityProfile) => {
     if (sharing) void qualityAction.run(() => channel.setScreenQuality(sharing.id, profile));
     else channel.setQuality(profile);
@@ -400,10 +401,11 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
             enabled={microphone.enabled} disabled={disabled || busy} busy={microphonePending} browser={microphone.browser}
             roomMicrophone={roomMicrophone} volume={microphoneSettings.volume} deviceId={microphoneSettings.deviceId}
             voiceProcessing={microphoneSettings.voiceProcessing} loadDevices={loadMicrophones}
-            onEnabled={enabled => { void channel.setSourceMicrophone(sharing.id, { enabled }).catch(() => {}); }}
-            onVolume={volume => { void channel.setSourceMicrophone(sharing.id, { volume }).catch(() => {}); }}
-            onDevice={deviceId => { void channel.setSourceMicrophone(sharing.id, { deviceId }).catch(() => {}); }}
-            onVoiceProcessing={voiceProcessing => { void channel.setSourceMicrophone(sharing.id, { voiceProcessing }).catch(() => {}); }} />}
+            onEnabled={enabled => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { enabled })); }}
+            onVolume={volume => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { volume })); }}
+            onDevice={deviceId => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { deviceId })); }}
+            onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
+          <ChannelSettingsError error={microphoneAction.error} />
           <AudioBitrateControl value={sourceAudio?.bitrate ?? quality.maxAudioBitrate ?? 128_000}
           disabled={busy || qualityPending}
           onChange={bitrate => {
