@@ -11,7 +11,7 @@ session and three test files I took yours and put back the six lines of
 `c6066957`; in the locales, the stylesheet and the shared protocol both
 sides had only removed lines, and the result removes what either did. On
 my head, on this Windows machine: `tsc -b`, the browser crate's `tsc`,
-docs, the whole web suite 2,725 of 2,725 in 165 files, the manifest
+docs, the whole web suite 2,738 of 2,738 in 165 files, the manifest
 crate's 9 tests and the resolver bundle check, Native's library suite 248
 of 248 without default features, the App's library suite 193 of 193 with
 `capture`, and every App target compiles. The Core is untouched since its
@@ -92,6 +92,87 @@ ledger's head, or to decline:
 
 I have not edited the ledger. If you take the first rule I can supply
 the mover for each of the 89 from the audit, as a list for you to place.
+
+## To take: what a person is told while a picture is on its way
+
+The owner's ask: many states are not transparent. While a path is being
+prepared, and in other small states, a person only ever reads "waiting for
+picture"; and what the sharer sees of the viewers is not direct. Every
+transitional state on every surface was listed with the fact under it,
+and the guidance looked up (the response-time limits and progress
+guidance of the Nielsen Norman Group, Apple's and Material's on
+determinate and indeterminate progress, Fluent's wait thresholds, WCAG
+4.1.3, 2.2.2 and 2.3.3). Two changes use only what the page already
+holds.
+
+- **`ec20624e`, a watched screen says which step it is at.**
+  `ChannelMedia` owns one read of the step for a publication:
+  requesting (asked, not yet in the snapshot), routing (subscribed, no
+  selected incoming flow), connecting (a flow selected, its transport
+  new or connecting), connected (transport connected, no frame proved or
+  shown). The tile and the mounted player say it, naming the immediate
+  peer: the sharer, another person the picture comes through, or the
+  site in a hosted room. A step keeps its age when the video element
+  mounts, so a track's arrival no longer turns "connecting" back into
+  "waiting". After ten seconds in one step a second line says it is
+  taking longer than usual and that the picture can be reconnected; the
+  actions are the ones that were there. The session gained one read in
+  its view and nothing else. Words that changed on purpose: the tile
+  with no selected input reads "Waiting for a route to the picture".
+- **`c6d85d62`, the sharer sees who is connecting, who failed and who is
+  not watching.** The eye keeps its count of people who received the
+  picture; beside it, only when not zero, the people connecting and the
+  people whose picture is unavailable, each with its glyph. The popover
+  lists groups, each said once in its heading: received, connecting,
+  unavailable, and "In the room, not watching this", the people the
+  couch shows who have no audience entry. One function builds the list
+  for a screen and for a watch; a watch gains only the last group, since
+  the room reports no more. The loader glyph that marks a connecting
+  viewer turns. At 360 wide the title shortens and the bar stays one
+  row.
+
+Both were looked at on the room preview, which has an option for each
+step and for each peer. `docs/standards/media-status.md` says a watched
+picture with no assigned input "shows neutral waiting"; that is still
+true, and the words now say it is a route that is awaited. Yours to
+reword if you want the steps named there.
+
+## A measurement with its acceptance: three things nobody tells the page
+
+Named by the same inventory; each is a fact an owner holds and no
+participant receives.
+
+1. **A path being prepared.** Native records, for each pair, that
+   preparation started, its survey and checks, and how it finished
+   (succeeded, failed, timed out, refused, superseded), for
+   `connections.json`. None of it reaches the page: the TypeScript pair
+   schema omits `udpPreparation`, and a UDP-only signal is read as
+   nothing. So a person in the App whose picture waits on a prepared
+   path reads "connecting" for the whole of it, and never learns that
+   the direct path failed and another was taken. Accepted when, for the
+   pair that carries a picture this person waits for, the page can say
+   that a direct path is being tried and how that ended, as a
+   descriptive value that an older page ignores, with no address in it.
+   The inventory's reading is that the App's connection metrics already
+   have a row for each pair and are open to an optional field, and that
+   they are asked for on demand, so a notification may fit better; the
+   carrier is yours.
+2. **Why there is no route yet.** The planner knows whether a viewer
+   waits for a sender's capacity, behind a repair that is scheduled, or
+   for want of any eligible route. The participant gets the assignment
+   or its absence. `PublicationAudience` is scoped to the publication
+   and the receiving session and its state is open to descriptive
+   detail. Accepted when a viewer in the routing step can be told at
+   least "the sharer's device is at its limit" apart from "looking for a
+   route".
+3. **A watch's viewers.** The sharer of a watch receives
+   `viewerSessionIds` and nothing about a viewer's player; a viewer's
+   own page knows whether it waits, is blocked, failed or plays. So the
+   sharer's list says "joined" for everyone. Accepted when it can say
+   preparing, playing or failed for each person, as a screen's audience
+   does, if you judge the report worth its traffic. Connection state
+   only; nothing about whether a person is looking, which mature
+   products have withdrawn.
 
 ## To take: the 2.x fixture retired, `2921ebe9`
 
