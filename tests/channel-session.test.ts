@@ -14127,7 +14127,7 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
     expect(stopped.watchSubscriptions).toEqual([]); expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(stopped.watchActivities[0].viewerSessionIds).toEqual(["other-endpoint"]);
     expect(roomActivityPeople(stopped, "first").find(person => person.id === "self")?.viewing).toBeUndefined();
-    expect(watchAudience(stopped, stopped.watchActivities[0]).map(person => person.userId)).toEqual(["other-viewer"]);
+    expect(watchAudience(stopped, stopped.watchActivities[0]).map(person => [person.userId, person.state])).toEqual([["other-viewer", "joined"], ["self", "notWatching"]]);
     expect(activity.viewerSessionIds).toEqual(["endpoint", "other-endpoint"]);
     let resumed = socket;
     if (recovery === "writer") {

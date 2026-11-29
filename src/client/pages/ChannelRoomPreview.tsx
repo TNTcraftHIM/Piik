@@ -266,7 +266,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     };
   }, [watchActivity?.id, watchMode, streams, receiveMode]);
   const watchViewerSessionIds = watchActivity ? users.filter(user => user.id !== watchActivity.userId
-    && (audienceSample || user.id === (watchActivity.userId === "sample-ada" ? "sample-bo" : "sample-ada") && watchMode !== "available"))
+    && (audienceSample ? watchMode !== "available" || user.id !== "sample-ada"
+      : watchMode !== "available" && user.id === (watchActivity.userId === "sample-ada" ? "sample-bo" : "sample-ada"))).slice(0, 5)
     .map(user => `${user.id}-session`) : [];
   const watchSessions = watchActivity ? [watchActivity.sessionId, ...watchViewerSessionIds] : [];
   const state = { ...sample.channel.state!, channel: { ...sample.channel.state!.channel,
@@ -286,6 +287,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       ] : [],
       participantSessionIds: (hostOffline && room.id === "friday") || (rosterSample === "empty" && room.id === "studio") ? [] : [...new Set([
         ...room.participantSessionIds,
+        ...(audienceSample && (publications.some(source => source.roomId === room.id) || watchActivity?.roomId === room.id)
+          ? ["sample-gia-session", "sample-hana-session"] : []),
         ...(room.id === "friday" && (rosterSample === "crowded" || rosterSample === "four")
           ? ["sample-ada-app-session", "sample-eli-session", ...(rosterSample === "crowded" ? ["sample-finn-session", "sample-gia-session"] : [])]
           : []),

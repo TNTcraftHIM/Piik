@@ -22,8 +22,8 @@ import { VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
 import { Btn, Cap } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
-import { ChannelUser } from "./ChannelUser";
-import { participantViewingLabel, screenTitle, viewingAppearance, type ScreenAudiencePerson, type AudiencePerson } from "../presentation";
+import { ChannelUser, ViewingGlyph } from "./ChannelUser";
+import { screenTitle, viewingAppearance, type AudiencePerson } from "../presentation";
 import type { MessageReactions, ScreenSource } from "../protocol";
 import { ChannelContentReactions } from "./ChannelContentReactions";
 import { BrandLoader } from "../../components/living/BrandMark";
@@ -109,7 +109,7 @@ export interface ScreenStageSource extends StagePictureSource {
   /** A different room is being browsed; the same player retains its watch. */
   hidden?: boolean;
   paused: boolean;
-  audience: readonly ScreenAudiencePerson[];
+  audience: readonly AudiencePerson[];
   reactions?: MessageReactions;
   deliveryFailed?: boolean;
   playbackError?: ScreenPlaybackError;
@@ -184,25 +184,51 @@ function SourceOfferAction({ source, disabled, onWatch }: {
     disabled={disabled} busy={source.pending} onClick={join} />;
 }
 
-export function SourceAudience({ people, joined = false }: { people: readonly ScreenAudiencePerson[]; joined?: false } | { people: readonly AudiencePerson[]; joined: true }) {
+const audienceHeadings = [
+  ["active", "screen.pictureReceived"],
+  ["preparing", "screen.audienceConnecting"],
+  ["failed", "screen.audienceUnavailable"],
+  ["joined", "watch.joined"],
+  ["notWatching", "screen.audienceNotWatching"],
+] as const;
+
+export function SourceAudience({ people, joined = false }: { people: readonly AudiencePerson[]; joined?: boolean }) {
   const { t } = useCopy();
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "end", maxHeight: 360 });
   const duplicates = duplicateMemberNames(people);
-  const count = joined ? people.length : people.filter(person => "state" in person && person.state === "active").length;
+  const groups: Record<AudiencePerson["state"], AudiencePerson[]> = { active: [], preparing: [], failed: [], joined: [], notWatching: [] };
+  for (const person of people) groups[person.state].push(person);
+  const count = groups[joined ? "joined" : "active"].length;
+  const title = !joined && (groups.preparing.length || groups.failed.length)
+    ? t("screen.audienceSummary", { received: String(count), connecting: String(groups.preparing.length), failed: String(groups.failed.length) })
+    : t(joined ? "watch.viewersCount" : "screen.pictureReceivedCount", { count: String(count) });
+  const label = t(joined ? "watch.joined" : "screen.viewers");
   return <span ref={trigger} className="c3-screen-audience">
-    <Btn icon={joined ? viewingAppearance.joined.icon : "eye"} iconOverlay={<span aria-hidden="true">{count}</span>} quiet size="dense" expanded={open} controls={id} popoverTarget={id}
-      title={{ text: t(joined ? "watch.viewersCount" : "screen.pictureReceivedCount", { count: String(count) }) }} />
-    <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={t(joined ? "watch.joined" : "screen.viewers")}
+    <Btn icon={joined ? viewingAppearance.joined.icon : "eye"} quiet size="dense" expanded={open} controls={id} popoverTarget={id}
+      title={{ text: title }} textTooltip={!joined} iconOverlay={<>
+        <span aria-hidden="true">{count}</span>
+        {(["preparing", "failed"] as const).map(state => groups[state].length > 0 &&
+          <span key={state} className="c3-audience-count" data-viewing={state} aria-hidden="true">
+            <ViewingGlyph state={state} size={14} />{groups[state].length}
+          </span>)}
+      </>} />
+    <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
       className="lr-anchored-card c3-screen-audience-panel" onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>
-      <h3>{t(joined ? "watch.joined" : "screen.viewers")}</h3>
-      {people.length ? people.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
-        self={false} owner={false} online activity={joined ? t("watch.joined") : "state" in person
-          ? participantViewingLabel(person.state, t) : undefined} />)
-        : <p>{t(joined ? "watch.noViewers" : "screen.noViewers")}</p>}
+      {people.length ? audienceHeadings.map(([state, heading]) => {
+        const members = groups[state];
+        if (!members.length) return null;
+        const headingId = `${id}-${state}`;
+        // The heading says the state once, with its glyph; a row is the person.
+        return <section key={state} aria-labelledby={headingId}>
+          <h3 id={headingId} className="c3-section-label"><span data-viewing={state}><ViewingGlyph state={state} size={14} />{t(heading)}</span> <span>{members.length}</span></h3>
+          {members.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))}
+            avatar={person.avatar} self={false} owner={false} online />)}
+        </section>;
+      }) : <><h3>{label}</h3><p>{t(joined ? "watch.noViewers" : "screen.noViewers")}</p></>}
     </div>
   </span>;
 }

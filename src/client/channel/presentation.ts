@@ -57,9 +57,9 @@ export interface AudiencePerson {
   userId: string;
   name: string;
   avatar?: string;
+  state: ParticipantViewing | "notWatching";
 }
 export type ParticipantViewing = "preparing" | "active" | "failed" | "joined";
-export interface ScreenAudiencePerson extends AudiencePerson { state: ParticipantViewing }
 export interface ParticipantActivity {
   sharing: boolean;
   viewing?: ParticipantViewing;
@@ -173,30 +173,35 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
   return people;
 }
 
-/** Joining a watch is a room fact; it does not assert local video readiness. */
-export function watchAudience(state: ChannelSnapshot, activity: WatchActivity, profiles: ReadonlyMap<string, ChannelUser> = new Map()): AudiencePerson[] {
-  const people = new Map<string, AudiencePerson>();
-  for (const sessionId of activity.viewerSessionIds) {
-    const endpoint = state.sessions.find(session => session.id === sessionId);
-    const user = userProfile(state, profiles, endpoint?.userId ?? "");
-    if (user && user.id !== activity.userId) people.set(user.id, { userId: user.id, name: user.name, avatar: user.avatar ?? undefined });
+function sourceAudience(state: ChannelSnapshot, source: { roomId: string; userId: string },
+  entries: readonly { sessionId: string; state: string }[], profiles: ReadonlyMap<string, ChannelUser>): AudiencePerson[] {
+  const endpoints = new Map(state.sessions.map(session => [session.id, session.userId]));
+  const viewers = new Map<string, ParticipantViewing>();
+  for (const entry of entries) {
+    const userId = endpoints.get(entry.sessionId);
+    if (userId === undefined || userId === source.userId) continue;
+    const viewing = screenAudienceViewing(entry.state);
+    if (takesViewingPriority(viewing, viewers.get(userId))) viewers.set(userId, viewing);
   }
-  return [...people.values()];
+  const people: AudiencePerson[] = [];
+  // An established watch can outlive signaling presence.
+  for (const [userId, viewing] of viewers) {
+    const user = userProfile(state, profiles, userId);
+    if (user) people.push({ userId, name: user.name, avatar: user.avatar ?? undefined, state: viewing });
+  }
+  for (const { userId, name, avatar } of roomPeople(state, source.roomId, profiles)) {
+    if (userId !== source.userId && !viewers.has(userId)) people.push({ userId, name, avatar, state: "notWatching" });
+  }
+  return people;
 }
 
-/** The room owns watch/delivery facts; Browser and App endpoints draw one person. */
-export function screenAudience(state: ChannelSnapshot, publication: ChannelPublication, profiles: ReadonlyMap<string, ChannelUser> = new Map()): ScreenAudiencePerson[] {
-  const people = new Map<string, ScreenAudiencePerson>();
-  for (const entry of publication.audience) {
-    const endpoint = state.sessions.find(session => session.id === entry.sessionId);
-    const user = userProfile(state, profiles, endpoint?.userId ?? "");
-    if (!user || user.id === publication.userId) continue;
-    // Signaling can disconnect while an established media watch continues.
-    const previous = people.get(user.id);
-    const viewing = screenAudienceViewing(entry.state);
-    if (takesViewingPriority(viewing, previous?.state)) people.set(user.id, { userId: user.id, name: user.name, avatar: user.avatar ?? undefined, state: viewing });
-  }
-  return [...people.values()];
+/** Joining a watch is a room fact; it does not assert local video readiness. */
+export function watchAudience(state: ChannelSnapshot, activity: WatchActivity, profiles: ReadonlyMap<string, ChannelUser> = new Map()) {
+  return sourceAudience(state, activity, activity.viewerSessionIds.map(sessionId => ({ sessionId, state: "joined" })), profiles);
+}
+
+export function screenAudience(state: ChannelSnapshot, publication: ChannelPublication, profiles: ReadonlyMap<string, ChannelUser> = new Map()) {
+  return sourceAudience(state, publication, publication.audience, profiles);
 }
 
 /** Remote voice streams played by this endpoint, independently of the browsed room. */

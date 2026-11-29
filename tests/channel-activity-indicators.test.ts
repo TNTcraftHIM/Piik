@@ -8,7 +8,7 @@ import { setCopy, type Lang } from "../src/client/ui/copy";
 
 type Activity = Parameters<typeof ChannelActivityIndicators>[0];
 const render = (activity: Activity) => renderToStaticMarkup(createElement(ChannelActivityIndicators, activity));
-const glyph = (name: GlyphName, size = 14) => renderToStaticMarkup(createElement(Glyph, { name, size }));
+const glyph = (name: GlyphName, size = 14, className?: string) => renderToStaticMarkup(createElement(Glyph, { name, size, className }));
 afterEach(() => setCopy({ lang: "en" }));
 
 function activityButtonGlyphs(html: string, label: string) {
@@ -64,7 +64,7 @@ test("an offline person's row retains simultaneous activities and local playback
   expect(html).toContain('class="c3-user is-offline"');
   const label = "Joined voice; Microphone off; Sharing; Sending and receiving files; Connecting picture";
   expect(activityButtonGlyphs(html, label)).toEqual([
-    glyph("microphoneOff"), glyph("cast"), glyph("fileTransfer"), glyph("eye"), glyph("loader", 10),
+    glyph("microphoneOff"), glyph("cast"), glyph("fileTransfer"), glyph("eye"), glyph("loader", 10, "lr-spin"),
   ]);
   expect(html).toContain('data-viewing="preparing"');
   expect(html).not.toContain("Picture received");
@@ -111,6 +111,15 @@ test.each([
   expect(html).toContain(`aria-description="${description.join("; ")}"`);
   expect(html).not.toContain("c3-couch-activity");
   expect(html).toContain('data-emblem=""');
-  expect(html.match(/class="lr-person-emblem".*?(<svg\b.*?<\/svg>)/s)?.[1]).toBe(glyph(emblem, size));
+  expect(html.match(/class="lr-person-emblem".*?(<svg\b.*?<\/svg>)/s)?.[1]).toBe(glyph(emblem, size, emblem === "loader" ? "lr-spin" : undefined));
   expect(html.includes(glyph("plus", 10))).toBe(additional);
 });
+
+test.each([["active", "eye"], ["failed", "alert"], ["joined", "clapperboard"]] as const)(
+  "the couch keeps the %s viewing emblem still", (viewing, emblem) => {
+    const html = renderToStaticMarkup(createElement(ChannelCouch, {
+      people: [{ userId: "friend", name: "Bo", viewing }], selfUserId: null, session: null,
+    }));
+    expect(html).toContain(glyph(emblem));
+    expect(html).not.toContain("lr-spin");
+  });

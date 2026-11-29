@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { PawnSvg, type PawnVoice } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
@@ -7,7 +7,7 @@ import { joinSentences, useCopy, type Copy } from "../../ui/copy";
 import { ChannelImageDialog } from "./ChannelImageDialog";
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph, type GlyphName } from "../../ui/icons";
-import { participantViewingLabel, viewingAppearance, type ParticipantActivity, type ParticipantViewing } from "../presentation";
+import { participantViewingLabel, viewingAppearance, type AudiencePerson, type ParticipantActivity, type ParticipantViewing } from "../presentation";
 import type { ChannelController } from "../types";
 import "./channel-activity-indicators.css";
 
@@ -52,6 +52,11 @@ export function personActivityBadges({ voice, sharing, viewing, sendingFiles, re
   return badges;
 }
 
+export function ViewingGlyph({ state, size }: { state: AudiencePerson["state"]; size: number }) {
+  return <Glyph name={state === "notWatching" ? "eyeOff" : viewingAppearance[state].icon} size={size}
+    className={state === "preparing" ? "lr-spin" : undefined} />;
+}
+
 export function ChannelActivityIndicators(activity: PersonActivity) {
   const copy = useCopy();
   const badges = personActivityBadges(activity, copy);
@@ -62,7 +67,7 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
       <span className="c3-participant-activity" aria-hidden="true">
         {badges.map(({ icon, viewing, status }) => <span key={icon} data-viewing={viewing}>
           <Glyph name={icon} size={14} />
-          {status && <Glyph name={status} size={10} />}
+          {status && viewing && <ViewingGlyph state={viewing} size={10} />}
         </span>)}
       </span>
     </button>
@@ -71,7 +76,7 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
 
 export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, collaboration, activity, voicePlayback, onPreviewAvatar }: {
   id: string; name: string; self: boolean; owner: boolean; online: boolean;
-  roomActivity?: PersonActivity; activity?: string; collaboration?: boolean;
+  roomActivity?: PersonActivity; activity?: ReactNode; collaboration?: boolean;
   avatar?: string; voicePlayback?: VoicePlaybackControls; onPreviewAvatar?: () => void;
 }) {
   const { t } = useCopy();

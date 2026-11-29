@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
+import type { AudiencePerson } from "../src/client/channel/presentation";
+import { Glyph } from "../src/client/ui/icons";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
@@ -556,15 +558,70 @@ describe("Webpage watch presentation", () => {
   });
 });
 
+function renderAudience(people: AudiencePerson[], joined = false) {
+  return renderToStaticMarkup(createElement(SourceAudience, { people, joined }));
+}
+
+function audienceGroups(html: string) {
+  return Array.from(html.matchAll(/<section\b[^>]*><h3\b[^>]*><span data-viewing="[^"]+"><svg\b.*?<\/svg>([^<]+)<\/span> <span>(\d+)<\/span><\/h3>(.*?)<\/section>/gs),
+    ([, heading, count, rows]) => [heading, Number(count), ...Array.from(rows.matchAll(/data-user-id="([^"]+)"/g), ([, id]) => id)]);
+}
+
 it("counts watch joins without claiming screen delivery readiness", () => {
   setCopy({ lang: "en" });
-  const person = { userId: "friend", name: "Bo" };
-  const joined = renderToStaticMarkup(createElement(SourceAudience, { people: [person], joined: true }));
+  const joined = renderAudience([{ userId: "idle", name: "Ada", state: "notWatching" }, { userId: "friend", name: "Bo", state: "joined" }], true);
   expect(joined).toContain('aria-label="Joined this watch: 1"');
   expect(joined).toContain("Joined this watch");
   expect(joined).not.toContain("Connecting");
-  const preparing = renderToStaticMarkup(createElement(SourceAudience, { people: [{ ...person, state: "preparing" }] }));
-  expect(preparing).toContain(`aria-label="${t("en", "screen.pictureReceivedCount", { count: "0" })}"`);
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard" })) + '<span aria-hidden="true">1</span>');
+  expect(audienceGroups(joined)).toEqual([["Joined this watch", 1, "friend"], ["In the room, not watching this", 1, "idle"]]);
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard", size: 14 })) + "Joined this watch");
+  expect(joined).not.toContain("lr-spin");
+});
+
+it("groups a screen's people in delivery order and says each state once, in its heading, with its glyph", () => {
+  setCopy({ lang: "en" });
+  const html = renderAudience([
+    { userId: "idle", name: "Ada", state: "notWatching" }, { userId: "failed", name: "Bo", state: "failed" },
+    { userId: "first", name: "Coco", state: "active" }, { userId: "pending", name: "Dora", state: "preparing" },
+    { userId: "second", name: "Eli", state: "active" },
+  ]);
+  const buttons = html.match(/<button\b.*?<\/button>/gs) ?? [];
+  expect(buttons).toHaveLength(1);
+  const [trigger] = buttons;
+  expect(trigger).toContain('aria-label="Picture received: 2. Connecting: 1. Unavailable: 1."');
+  expect(trigger).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye" })) + '<span aria-hidden="true">2</span>');
+  expect(trigger?.replace(/<[^>]+>/g, "")).toBe("211");
+  expect(html.split('role="dialog"')[0]).toContain('role="tooltip"');
+  expect(audienceGroups(html)).toEqual([
+    ["Picture received", 2, "first", "second"], ["Connecting", 1, "pending"],
+    ["Picture unavailable", 1, "failed"], ["In the room, not watching this", 1, "idle"],
+  ]);
+  for (const [name, label] of [["eye", "Picture received"], ["loader", "Connecting"],
+    ["alert", "Picture unavailable"], ["eyeOff", "In the room, not watching this"]] as const) {
+    const glyph = renderToStaticMarkup(createElement(Glyph, { name, size: 14, className: name === "loader" ? "lr-spin" : undefined }));
+    expect(html).toContain(glyph + label);
+    if (name === "loader" || name === "alert") expect(trigger).toContain(glyph + "1");
+  }
+});
+
+it.each([
+  ["en", "Picture received: 0. Connecting: 1. Unavailable: 0.", "Picture received: 0. Connecting: 0. Unavailable: 1."],
+  ["zh", "已收到画面：0 人；正在连接：1 人；画面不可用：0 人", "已收到画面：0 人；正在连接：0 人；画面不可用：1 人"],
+] as const)("names all delivery counts in %s and only shows nonzero extra counts", (lang, preparing, failed) => {
+  setCopy({ lang });
+  for (const [state, title] of [["preparing", preparing], ["failed", failed], ["active", t(lang, "screen.pictureReceivedCount", { count: "1" })]] as const) {
+    const html = renderAudience([{ userId: "friend", name: "Bo", state }, { userId: "idle", name: "Ada", state: "notWatching" }]);
+    const trigger = html.match(/<button\b.*?<\/button>/s)?.[0] ?? "";
+    expect(trigger).toContain(`aria-label="${title}"`);
+    expect(trigger.replace(/<[^>]+>/g, "")).toBe(state === "active" ? "1" : "01");
+    expect(Array.from(trigger.matchAll(/data-viewing="([^"]+)"/g), ([, status]) => status)).toEqual(state === "active" ? [] : [state]);
+    expect(audienceGroups(html)).toHaveLength(2);
+  }
+  const empty = renderAudience([]);
+  expect(empty).toContain(`aria-label="${t(lang, "screen.pictureReceivedCount", { count: "0" })}"`);
+  expect(empty).toContain(t(lang, "screen.noViewers"));
+  expect(audienceGroups(empty)).toEqual([]);
 });
 
 

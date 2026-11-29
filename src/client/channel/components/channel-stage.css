@@ -85,8 +85,14 @@
 .c3-source-audio { display: inline-flex; flex: none; }
 .c3-monitor-tile-actions > .c3-message-reactions { min-width: 0; max-width: 100%; }
 .c3-screen-audience { display: inline-flex; flex: none; }
+.c3-screen-audience [data-viewing] { display: inline-flex; align-items: center; gap: 3px; }
+.c3-screen-audience [data-viewing] > svg { flex: none; }
+.c3-screen-audience [data-viewing="failed"] { color: var(--danger-ink); }
+.c3-audience-count { margin-inline-start: 3px; }
 .c3-screen-audience-panel { width: 280px; padding: 12px; overflow-y: auto; }
-.c3-screen-audience-panel h3 { margin: 0 0 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-screen-audience-panel > h3 { margin: 0 0 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-screen-audience-panel .c3-section-label { min-height: 0; margin: 0; padding-inline: 6px; }
+.c3-screen-audience-panel section + section { margin-top: 10px; }
 .c3-screen-audience-panel > p { margin: 8px 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) {
   border-radius: var(--stage-picture-radius, var(--c3-media-radius)) var(--stage-picture-radius, var(--c3-media-radius)) 0 0;
