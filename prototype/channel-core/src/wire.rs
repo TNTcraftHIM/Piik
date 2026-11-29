@@ -322,6 +322,8 @@ pub(crate) enum PairReport<'a> {
 }
 
 impl Command {
+    /// The owner that applies this command. The match has no catch-all, so a
+    /// new command cannot be added without naming its owner here.
     pub fn route(&self) -> Route<'_> {
         use RoomAddress::{Flow, Id, Publication};
         match self {
@@ -404,7 +406,10 @@ impl Command {
             | Self::JoinWatch { mode: Some(WatchMode::Peer), .. })
     }
 
-    /// Commands whose durable change is undone when it cannot be saved.
+    /// Commands whose durable change is undone when it cannot be saved. The
+    /// authority keeps its state from before the turn only for these, so a
+    /// branch of `Authority::turn` that reports a changed user or header
+    /// record must be listed here: it has nothing to return to otherwise.
     pub(crate) fn undoable(&self) -> bool {
         match self {
             Self::Join { .. }
