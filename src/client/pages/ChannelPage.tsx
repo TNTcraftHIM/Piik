@@ -48,7 +48,7 @@ import { ChannelCouch } from "../channel/components/ChannelCouch";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, screenTitle, userProfile, watchAudience } from "../channel/presentation";
+import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, screenStagePeer, screenTitle, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -291,14 +291,20 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const publications = state?.publications ?? [];
   const screens = publications.filter(value => value.kind === "screen");
   const mine = screens.filter(value => channel.ownedScreens.has(value.id));
-  const watched = screens.filter(value => !channel.ownedScreens.has(value.id) && state?.subscriptions.includes(value.id));
-  const selectedInputs = new Set(state?.pairs.flatMap(pair => pair.incoming.filter(flow => flow.selected).map(flow => flow.publicationId)));
+  const screenStages = new Map(screens.map(publication => {
+    const stage = channel.ownedScreens.has(publication.id) ? undefined : channel.screenStage(publication.id);
+    const peer = stage?.peerId && state ? screenStagePeer(state, publication, stage.peerId) : undefined;
+    return [publication.id, stage && { ...stage, peer }] as const;
+  }));
+  const watched = screens.filter(value => !channel.ownedScreens.has(value.id)
+    && (state?.subscriptions.includes(value.id) || screenStages.get(value.id)?.step === "requesting"));
   const activeScreens = [...mine, ...watched];
   const watches = state?.watchActivities ?? [];
   const ownsWatch = (id: string) => watches.some(activity => activity.id === id && activity.sessionId === sessionId);
   const activeWatches = watches.filter(activity => ownsWatch(activity.id) || channel.waitingWatchPages?.has(activity.id) || state?.watchSubscriptions.some(value => value.id === activity.id));
   const sharesIn = (id: string) => mine.some(source => source.roomId === id) || activeWatches.some(source => source.roomId === id && ownsWatch(source.id));
-  const activeSources = [...activeScreens, ...activeWatches, ...sourceView.waiting.filter(source => !channel.waitingWatchPages?.has(source.id))];
+  const waitingSources = sourceView.waiting.filter(source => !channel.waitingWatchPages?.has(source.id) && screenStages.get(source.id)?.step !== "requesting");
+  const activeSources = [...activeScreens, ...activeWatches, ...waitingSources];
   const visibleScreens = activeSources.filter(source => source.roomId === roomId);
   const otherScreens = activeSources.filter(source => source.roomId !== roomId);
   const focusedScreen = sourceView.focus?.roomId === roomId ? sourceView.focus.focusedId : null;
@@ -748,8 +754,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             roomAdmitted: rooms.find(value => value.id === publication.roomId)?.authorized,
             deliveryScope: JSON.stringify([roomId, sessionId, publication.sessionId,
               rooms.find(value => value.id === publication.roomId)?.delivery?.bindingId]),
-            waitingForInput: connected && !channel.localScreens.has(publication.id) && !channel.ownedScreens.has(publication.id)
-              && state?.subscriptions.includes(publication.id) && !selectedInputs.has(publication.id),
+            stage: screenStages.get(publication.id),
             available: rooms.find(value => value.id === publication.roomId)?.available ?? false,
             subscribed: state?.subscriptions.includes(publication.id) ?? false, stream: streams.get(publication.id), inputs: channel.screenInputs.get(publication.id),
             interaction: channel.interactionsByRoom.get(publication.roomId) ?? null,
@@ -773,7 +778,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 name: nameOfUser(state?.sessions.find(session => session.id === request.peerId)?.userId ?? request.peerId) })) };
             })(),
             pending: busy(channel.ownedScreens.has(publication.id) ? "stop" : "watch", publication.id) || busy("retry-picture", publication.id),
-          })), ...watchSources, ...sourceView.waiting.filter(source => !channel.waitingWatchPages?.has(source.id)).map(source => ({ ...source, hidden: source.roomId !== roomId, onClose: () => closeWaiting(source.id) }))]} focusedId={focusedScreen} onFocus={id => setSourceView({ roomId, focusedId: id })} canSubscribe={connected}
+          })), ...watchSources, ...waitingSources.map(source => ({ ...source, hidden: source.roomId !== roomId, onClose: () => closeWaiting(source.id) }))]} focusedId={focusedScreen} onFocus={id => setSourceView({ roomId, focusedId: id })} canSubscribe={connected}
             onWatch={id => { showSource(roomId, id); attemptPicture(id, reportError => channel.watch(id, reportError)); }} onUnwatch={id => attemptPicture(id, () => channel.unwatch(id))}
             onRetryPicture={id => attemptPicture(id, reportError => channel.retryPicture(id, reportError))}
             onPause={channel.setScreenPaused}

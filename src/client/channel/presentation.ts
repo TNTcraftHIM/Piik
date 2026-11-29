@@ -4,6 +4,24 @@ import type { GlyphName } from "../ui/icons";
 import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
 
+export type ScreenStagePeer = "site" | { name: string; sharer: boolean };
+
+export function screenStagePeer(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "sessionId" | "userId">, peerId: string): ScreenStagePeer | undefined {
+  const room = state.channel.rooms.find(room => room.id === publication.roomId);
+  const source = peerId === publication.sessionId;
+  const writer = peerId === room?.delivery?.hostSessionId;
+  // Only a hosted room binds its writer to the site's own endpoint.
+  if (!source && writer && state.channel.hostingMode === "hosted") return "site";
+  const userId = source ? publication.userId : state.sessions.find(session => session.id === peerId)?.userId;
+  const user = state.users.find(user => user.id === userId);
+  if (!user) return;
+  // The lightweight site's service can share its owner's identity. An unlisted
+  // endpoint of that account alone doesn't identify a person or the service.
+  if (!source && !writer && state.channel.hostingMode === "lightweight" && userId === state.channel.ownerId
+    && !room?.participantSessionIds.includes(peerId)) return;
+  return { name: memberName(user.id, user.name), sharer: user.id === publication.userId };
+}
+
 export function sameCalendarDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }

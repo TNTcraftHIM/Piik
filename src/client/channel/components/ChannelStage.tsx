@@ -5,7 +5,7 @@ import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type Copy } from "../../ui/copy";
-import { ChannelVideo, ChannelWatchVideo, PictureFailure, WatchPeerAction, type WatchReceiving } from "./ChannelMedia";
+import { ChannelVideo, ChannelWatchVideo, PictureFailure, ScreenStageCaption, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
 import { ChannelAction } from "./ChannelAction";
 import type { ChannelActions, ChannelScreenInput } from "../types";
 import type { ScreenPlaybackError } from "../../media/viewer-playback";
@@ -118,7 +118,7 @@ export interface ScreenStageSource extends StagePictureSource {
   clearPictureFailure?(): void;
   roomAdmitted?: boolean;
   deliveryScope?: string;
-  waitingForInput?: boolean;
+  stage?: ScreenStageStatus;
   stream?: MediaStream;
   sourceAudio?: SourceAudioControl;
   shareControls?: (actions: ReactNode, compact: boolean) => ReactNode;
@@ -156,7 +156,7 @@ export interface WaitingStageSource {
 }
 export type ChannelStageSource = ScreenStageSource | WatchStageSource | WaitingStageSource;
 /** A picture's surface lives while it has any live input, so a moment without a selection keeps its candidate. */
-const hasPicture = (source: ScreenStageSource) => !!source.stream || !!source.inputs?.length;
+const hasPicture = (source: ScreenStageSource) => source.stage?.step !== "requesting" && (!!source.stream || !!source.inputs?.length);
 const stageTitle = (source: ChannelStageSource, t: Copy["t"]) => source.kind === "screen" ? screenTitle(source, t) : source.title;
 
 function stagePictureRatio(tile: Element) {
@@ -270,9 +270,9 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
 export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], buffering, sources, focusedId, canSubscribe, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
   const { lang, t } = useCopy();
-  const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed);
+  const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
   const active = retained.filter(source => !source.hidden);
-  const available = sources.filter((source): source is ScreenStageSource | WatchStageSource => source.kind !== "waiting" && !source.hidden && !source.owned && !source.subscribed);
+  const available = sources.filter((source): source is ScreenStageSource | WatchStageSource => source.kind !== "waiting" && !source.hidden && !retained.includes(source));
   const focused = active.find(source => source.id === focusedId);
   const automaticEmbed = (focused?.kind === "watch" && focused.player?.presentation.kind === "embed" ? focused
     : active.find(source => source.kind === "watch" && source.player?.presentation.kind === "embed"))?.id;
@@ -430,9 +430,10 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const sourceLabel = `${title} / ${source.name} / ${source.roomName}${!waiting && source.localSource ? ` / ${t("screen.localPreview")}` : ""}`;
           const playbackFailed = !waiting && source.playbackError !== undefined;
           const failed = !waiting && !source.paused && (playbackFailed || source.deliveryFailed);
+          const waitingForInput = !waiting && !source.localSource && canSubscribe && source.stage?.step === "routing";
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
-            deliveryFailed: source.deliveryFailed, waitingForInput: source.waitingForInput, playbackError: source.playbackError });
-          const retryable = failed || !waiting && !source.waitingForInput;
+            deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
+          const retryable = failed || !waiting && !waitingForInput;
           const help = diagnosis && canSubscribe && !waiting && !source.pending && !source.hidden;
           const publishingActions = !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} />}
@@ -451,7 +452,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait"><Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused}
+            {waiting ? <div className="c3-monitor-wait"><Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -461,9 +462,9 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               }}
               label={sourceLabel} />
               : <div className="c3-monitor-wait" data-failed={failed || undefined}>
-                {source.paused || failed || source.waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
-                <span role="status">{t(source.paused ? "host.pauseNotice" : playbackFailed && diagnosis ? diagnosis.message
-                  : source.deliveryFailed ? "screen.deliveryRetry" : source.waitingForInput ? "screen.waitingPicture" : "screen.connectingPicture")}</span>
+                {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
+                <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
+                  : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
                 {!source.paused && !source.owned && !source.localSource && (retryable || help) &&
                   <div className="c3-monitor-wait-actions">
                     {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet

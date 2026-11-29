@@ -3,7 +3,7 @@ import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAcc
 import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
 import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
-import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus } from "./types";
+import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus, ScreenStage } from "./types";
 import { ChannelTransport, type OutgoingMedia } from "./transport";
 import { applyCaptureProfile, screenAudioBitrate, screenContentHint, type QualityProfile } from "../media/quality";
 import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
@@ -24,6 +24,7 @@ interface MediaInput {
   audio: MediaStreamTrack | undefined;
   receiver: RTCRtpReceiver | undefined;
   ready: boolean;
+  shown?: boolean;
   presentationReady?: boolean;
   qualityApproved?: boolean;
   switchReady?: boolean;
@@ -45,10 +46,13 @@ export class ChannelMedia {
   private peers = new Map<string, Peer | null>();
   private publications: ChannelSnapshot["publications"] = [];
   private subscriptions: ChannelSnapshot["subscriptions"] = [];
+  // A selected flow can outlive a failed acquisition of its transport.
+  private plans: ChannelPair[] = [];
   private rooms: ChannelSnapshot["channel"]["rooms"] = [];
   private local = new Map<string, { stream: MediaStream; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; paused?: boolean }>();
   private streams = new Map<string, MediaStream>();
   private screenInputs = new Map<string, ChannelScreenInput[]>();
+  private screenStages = new Map<string, ScreenStage | null>();
   private relayMedia = new Map<string, { tracks: MediaStreamTrack[]; player: HTMLMediaElement }>();
   private videoPool = new BrowserEncodingPool();
 
@@ -180,6 +184,7 @@ export class ChannelMedia {
     this.rooms = state.channel.rooms;
     this.publications = state.publications;
     this.subscriptions = state.subscriptions;
+    this.plans = state.pairs;
     const plans = new Map(state.pairs.map(plan => [plan.id, plan]));
     let released = false;
     for (const [id, peer] of this.peers) {
@@ -222,6 +227,7 @@ export class ChannelMedia {
               const current = this.peers.get(plan.id);
               if (current?.transport === transport) this.reportConnected(current);
             },
+            connectionStateChanged: () => this.publishScreenChanges(),
             disconnected: () => {
               if (this.peers.get(plan.id)?.transport === transport) {
                 this.send({ type: "link_state", pairId: plan.id, state: "disconnected" });
@@ -454,13 +460,57 @@ export class ChannelMedia {
     return null;
   }
 
+  screenStage(publicationId: string, requested: boolean): ScreenStage | undefined {
+    const subscribed = this.screenStages.get(publicationId);
+    if (requested && subscribed === undefined) return { step: "requesting" };
+    return subscribed ?? undefined;
+  }
+
+  private subscribedScreenStage(publicationId: string): ScreenStage | undefined {
+    for (const plan of this.plans) {
+      const flow = plan.incoming.find(flow => flow.publicationId === publicationId && flow.selected);
+      if (!flow) continue;
+      const peer = this.peers.get(plan.id), input = peer?.inputs.get(flow.id);
+      const route = { peerId: plan.peerId, flowId: flow.id };
+      if (input?.failed) return;
+      if (input?.ready || input?.shown) return { step: "decoded", ...route };
+      switch (peer?.transport.pc.connectionState) {
+        case "new": case "connecting": return { step: "connecting", ...route };
+        case "connected": return { step: "connected", ...route };
+        default: return;
+      }
+    }
+    return { step: "routing" };
+  }
+
+  private publishScreenChanges(mediaChanged = false): void {
+    const stages = new Map<string, ScreenStage | null>();
+    for (const publication of this.publications) {
+      if (publication.kind !== "screen" || !this.subscriptions.includes(publication.id)) continue;
+      const stage = this.subscribedScreenStage(publication.id);
+      if (!stage) { stages.set(publication.id, null); continue; }
+      const previous = this.screenStages.get(publication.id);
+      // Mounting the video for an arriving track keeps the age of the same step and flow.
+      stages.set(publication.id, previous?.step === stage.step && previous.flowId === stage.flowId && previous.peerId === stage.peerId
+        ? previous : { ...stage, since: performance.now() });
+    }
+    if (!mediaChanged && stages.size === this.screenStages.size && [...stages].every(([id, stage]) => this.screenStages.get(id) === stage)) return;
+    this.screenStages = stages;
+    this.changed(this.streams, this.screenInputs);
+  }
+
   screenPresentation(flowId: string, stream: MediaStream, state: ScreenPresentation, onSelectedFailure?: (id: string) => void): void {
     for (const peer of this.peerRuntimes()) {
       const flow = peer.plan.incoming.find(flow => flow.id === flowId);
       const input = peer.inputs.get(flowId);
       if (!flow || !input || input.stream !== stream || input.failed || !this.subscriptions.includes(flow.publicationId)
         || !this.ownsInput(peer, flowId, input)) continue;
-      if (state === "failed") {
+      if (state === "shown") {
+        if (flow.selected && !input.shown) {
+          input.shown = true;
+          this.publishScreenChanges();
+        }
+      } else if (state === "failed") {
         if (onSelectedFailure && this.selectedInput(flow.publicationId)?.input === input) onSelectedFailure(flow.publicationId);
         input.failed = true;
         input.release?.();
@@ -618,10 +668,9 @@ export class ChannelMedia {
       })) screenInputs.set(id, previous);
       else inputsChanged = true;
     }
-    if (!streamsChanged && !inputsChanged) return;
     if (streamsChanged) this.streams = streams;
     if (inputsChanged) this.screenInputs = screenInputs;
-    this.changed(this.streams, this.screenInputs);
+    this.publishScreenChanges(streamsChanged || inputsChanged);
   }
 
   private syncRelayMedia(needed: ReadonlyMap<string, MediaStreamTrack[]>): void {
@@ -749,6 +798,8 @@ export class ChannelMedia {
   }
 
   reset(): void {
+    this.plans = [];
+    this.subscriptions = [];
     for (const peer of this.peerRuntimes()) this.closePeer(peer);
     this.peers.clear();
     this.videoPool.dispose();

@@ -7,7 +7,8 @@ import { participantColor } from "../components/living/participant-color";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
 import { screenVideoSettings } from "../media/quality";
-import type { ChannelController } from "../channel/types";
+import type { ChannelController, ScreenStage } from "../channel/types";
+import { SCREEN_STAGE_SLOW_MS } from "../channel/components/ChannelMedia";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../channel/watch-page-media";
 import { roomCreationPolicySchema, type ChannelRoom, type RoomCreationPolicy, type WatchActivity } from "../channel/protocol";
 import { WatchPlayer, watchPosition } from "../channel/watch-playback";
@@ -18,6 +19,11 @@ import type { AppDiscovery } from "../native/discovery";
 import "./channel-room-preview.css";
 
 const screenCounts = [0, 1, 2, 3, 4, 8];
+const pictureSamples = [
+  ["playing", "播放中", "Playing"], ["requesting", "请求画面", "Requesting"],
+  ["no-route", "等待线路", "Waiting for a route"], ["connecting", "连接中", "Connecting"],
+  ["connected", "已连通", "Connected"], ["slow", "耗时较长", "Taking longer"], ["failed", "传输重试", "Delivery retry"],
+] as const;
 const sampleProgramStart = 1_700_000_000;
 const mpdTracks: WatchMpdChoice[] = [{ candidate: {"id":"10000000-0000-4000-8000-000000000001","order":0,"name":"Whole film","hostname":"media.example"}, catalog: {
   sourceId: "37d9d97c-6b56-46d1-b337-f6c2aaa5f24f", tracks: [
@@ -119,10 +125,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     const value = Number(new URLSearchParams(location.search).get("screens") ?? (watchMode === "native-owner-thumbnail" ? 1 : 0));
     return screenCounts.includes(value) ? value : 0;
   });
-  const picture = new URLSearchParams(location.search).get("picture");
+  const [picture, setPicture] = useState(query.get("picture") ?? "playing");
+  const [picturePeer, setPicturePeer] = useState(query.get("picture-peer") ?? "sharer");
+  const hasSamplePeer = picture === "connecting" || picture === "connected" || picture === "slow";
+  const siteForwarding = hasSamplePeer && picturePeer === "site";
   const samplePictureId = "sample-screen-0";
   const sampleFlowsShown = picture === "candidate" || picture === "handoff";
-  const omitSamplePicture = !sharingRoom && (picture === "failed" || picture === "connecting" || picture === "no-route" || picture === "paused" || sampleFlowsShown);
+  const omitSamplePicture = !sharingRoom && (sampleFlowsShown || picture === "paused" || pictureSamples.some(([mode]) => mode !== "playing" && mode === picture));
   const [watchError, setWatchError] = useState<string | null>(null);
   const watchFailure = async (name: string, report: boolean | (() => boolean) = true) => {
     if (new URLSearchParams(location.search).get("fails") !== name) return;
@@ -161,7 +170,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ? [...audience.filter(viewer => viewer.sessionId !== sample.channel.sessionId), { sessionId: sample.channel.sessionId!, state: "failed" as const }] : audience };
     });
   const ownedScreens = new Set(publications.filter(publication => publication.userId === "sample-ada").map(publication => publication.id));
-  const subscriptions = publications.filter(publication => !unwatched.has(publication.id)).map(publication => publication.id);
+  const requesting = picture === "requesting" && omitSamplePicture && !unwatched.has(samplePictureId);
+  const subscriptions = publications.filter(publication => !unwatched.has(publication.id) && !(requesting && publication.id === samplePictureId)).map(publication => publication.id);
   const needsSamples = ownedScreens.size > 0 || subscriptions.length > 0 || !!watchActivity || !!pageSample;
   // Keep the same samples while any player needs them.
   useEffect(() => {
@@ -194,7 +204,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [handoffStep, setHandoffStep] = useState(picture === "candidate" ? 1 : 0);
   const sampleStream = streams.get(samplePictureId);
   const sampleFlows = useMemo(() => sampleFlowsShown && sampleStream
-    ? [new MediaStream(sampleStream.getVideoTracks()), new MediaStream(sampleStream.getVideoTracks())] : undefined, [sampleStream]);
+    ? [new MediaStream(sampleStream.getVideoTracks()), new MediaStream(sampleStream.getVideoTracks())] : undefined, [sampleStream, sampleFlowsShown]);
   useEffect(() => {
     if (picture !== "handoff" || !sampleFlows) return;
     const [incumbent] = sampleFlows;
@@ -204,13 +214,24 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       setHandoffStep(step);
     }, step * 4000));
     return () => timers.forEach(window.clearTimeout);
-  }, [sampleFlows]);
+  }, [picture, sampleFlows]);
   const sampleInputs = sampleFlows && [
     [{ flowId: "sample-flow", stream: sampleFlows[0], selected: true, switchReady: false }, { flowId: "sample-candidate", stream: sampleFlows[1], selected: false, switchReady: false }],
     [{ flowId: "sample-candidate", stream: sampleFlows[1], selected: false, switchReady: false }],
     [{ flowId: "sample-candidate", stream: sampleFlows[1], selected: true, switchReady: false }],
   ][handoffStep];
   const selectedSample = sampleInputs?.find(input => input.selected);
+  const sitePeer = rooms.find(room => room.id === "friday")?.delivery?.hostSessionId;
+  const samplePeer = siteForwarding ? sitePeer : hasSamplePeer && picturePeer === "friend" ? "sample-dora-session" : `${screenUsers[0].id}-session`;
+  const sampleStage = useMemo((): ScreenStage => {
+    const since = performance.now();
+    switch (picture) {
+      case "requesting": return { step: "requesting" };
+      case "connecting": return { step: "connecting", peerId: samplePeer, since };
+      case "slow": case "connected": return { step: "connected", peerId: samplePeer, since: picture === "slow" ? since - SCREEN_STAGE_SLOW_MS : since };
+      default: return selectedSample ? { step: "connected", peerId: samplePeer, since } : { step: "routing", since };
+    }
+  }, [picture, samplePeer, selectedSample?.flowId]);
   useEffect(() => releasePreview, []);
   useEffect(() => {
     if (!watchActivity || watchMode === "available") { setWatchPlayers(new Map()); return; }
@@ -273,12 +294,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const state = { ...sample.channel.state!, channel: { ...sample.channel.state!.channel,
     id: unnamedGuest ? "sample-unnamed-guest" : sample.channel.state!.channel.id,
     ownerId: guestPreview ? "sample-bo" : sample.channel.state!.channel.ownerId, roomCreationPolicy,
-    hostingMode: new URLSearchParams(location.search).has("hosted") ? "hosted" as const : "lightweight" as const,
+    hostingMode: query.has("hosted") || siteForwarding ? "hosted" as const : "lightweight" as const,
     managedRoomIds: guestPreview ? [] : [...roomIds,
       ...(new URLSearchParams(location.search).has("hosted") && new URLSearchParams(location.search).get("fails") === "room-data-removal" ? removedRooms : []),
       ...(extraRoomId && !removedRooms.has(extraRoomId) ? [extraRoomId] : [])],
     rooms: rooms.map(room => ({ ...room, ...(hostOffline && room.id === "friday" ? { available: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
       ...(new URLSearchParams(location.search).has("offline-locked") ? { authorized: false, canManage: false } : {}) } : {}),
+      ...(siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true } } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { authorized: false, canManage: false, reading: false } : {}),
       name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
       fileActivity: fileSample && room.id === "friday" && !hostOffline ? [
@@ -299,9 +321,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     voice: sample.channel.state!.voice.filter(voice => !watchOnly && roomIds.has(voice.roomId) && !(hostOffline && voice.roomId === "friday")),
     users,
     subscriptions,
-    // A selected flow with no stream is connecting. Without one the viewer has no route yet.
-    pairs: omitSamplePicture && picture === "connecting" ? [{ id: "sample-pair", peerId: `${screenUsers[0].id}-session`, canReceiveVideoLayers: false, rooms: ["friday"],
-      outgoing: [], incoming: [{ id: "sample-flow", publicationId: samplePictureId, selected: true, inputFlowId: null }] }] : sample.channel.state!.pairs,
+    pairs: omitSamplePicture && sampleStage.peerId ? [{ id: "sample-pair", peerId: sampleStage.peerId, canReceiveVideoLayers: false, rooms: ["friday"],
+      outgoing: [], incoming: [{ id: selectedSample?.flowId ?? "sample-flow", publicationId: samplePictureId, selected: true,
+        inputFlowId: hasSamplePeer && picturePeer !== "sharer" ? "forwarded-input" : null }] }] : sample.channel.state!.pairs,
     watchActivities: watchActivity ? [{ ...watchActivity, viewerSessionIds: watchViewerSessionIds, ...(forwarding ? { byteSource: { sessionId: "sample-ada-session", resourceId: "sample-resource", format: "file" as const } } : {}) }] : [],
     watchSubscriptions: watchActivity && watchMode !== "available" ? [{ id: watchActivity.id, mode: receiveMode }] : [],
     watchBytes: [],
@@ -357,9 +379,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setPageSample(current => current && { ...current });
   };
   const pendingScreenRoom = capturePendingSample ? "friday" : browserSourcePending;
+  const pending = new Set(sample.channel.pending);
+  if (pendingScreenRoom) pending.add(`screen:${pendingScreenRoom}`);
+  if (requesting) pending.add(`watch:${samplePictureId}`);
   const channel = { ...sample.channel, state, self: profiles.get(users[0].id)!, profiles, streams: omitSamplePicture ? new Map([...[...streams].filter(([id]) => id !== samplePictureId),
       ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : streams, error: watchError, siteURL: "https://friends.example/",
-    pending: pendingScreenRoom ? new Set([...sample.channel.pending, `screen:${pendingScreenRoom}`]) : sample.channel.pending,
+    pending,
     watchPlayers, roomOpenFailures: unopened && hostOffline ? new Map([["friday", unopened]]) : sample.channel.roomOpenFailures,
     watchMediaChoices: async () => new URLSearchParams(location.search).has("mpd-tracks") ? { choices: [], indexed: [], mpd: mpdSample.map(({ candidate }) => ({ candidate })) }
       : new URLSearchParams(location.search).has("indexed-tracks") ? { choices: [], indexed: indexedTracks, mpd: [] }
@@ -491,6 +516,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ownedScreens, localScreens: nativePauseRejected ? new Set<string>() : ownedScreens,
     hostMediaTargets: query.has("host-media") ? previewHostMediaTargets : sample.channel.hostMediaTargets,
     screenInputs: new Map(sampleInputs ? [[samplePictureId, sampleInputs]] : []), inputChannels: new Map(), remoteControls: new Map(), voicePlaybackByUser: new Map(),
+    screenStage: id => id === samplePictureId && omitSamplePicture && !unwatched.has(id) ? sampleStage : undefined,
     browse: () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
@@ -573,6 +599,19 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           <fieldset><legend>{zh ? "画面数量" : "Screens"}</legend><div className="c3-room-preview-tools">
             {screenCounts.map(value => <Chip key={value} title={zh ? `${value} 个画面` : `${value} screen${value === 1 ? "" : "s"}`} selected={count === value}
               onClick={() => { setCount(value); setSharingRoom(null); setStopped(new Set()); setUnwatched(new Set()); }}>{value}</Chip>)}
+          </div></fieldset>
+          <fieldset><legend>{zh ? "观看的画面" : "Watched screen"}</legend><div className="c3-room-preview-tools">
+            {pictureSamples.map(([mode, chinese, english]) => <Chip key={mode} title={zh ? chinese : english} selected={picture === mode}
+              onClick={() => {
+                setPicture(mode); setSelected("friday"); setRoomCount(Math.max(1, roomCount)); setHostOffline(false);
+                setRemovedRooms(previous => { const next = new Set(previous); next.delete("friday"); return next; });
+                setCount(1); setSharingRoom(null); setStopped(new Set()); setUnwatched(new Set());
+              }}>{zh ? chinese : english}</Chip>)}
+            {hasSamplePeer && <label>{zh ? "直接相连的端点" : "Immediate peer"} <select className="lr-select" value={picturePeer} onChange={event => setPicturePeer(event.target.value)}>
+              <option value="sharer">{zh ? "分享者" : "Sharer"}</option>
+              <option value="friend">{zh ? "转发的朋友" : "Forwarding friend"}</option>
+              <option value="site">{zh ? "站点" : "Site"}</option>
+            </select></label>}
           </div></fieldset>
           <fieldset><legend>{zh ? "同步观看" : "Watch together"}</legend><div className="c3-room-preview-tools">
             {watchSamples.map(([mode, chinese, english]) => <Chip key={mode}

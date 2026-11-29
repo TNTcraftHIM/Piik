@@ -24,7 +24,8 @@ import { observeCompositedVideoFrame } from "../../media/video-frame-proof";
 import { elementPlaybackError, playbackFailure, type ScreenPlaybackError } from "../../media/viewer-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import type { VideoFit, VideoRotation, VideoSize } from "../../media/video-geometry";
-import type { ChannelActions, ChannelScreenInput } from "../types";
+import type { ChannelActions, ChannelScreenInput, ScreenStage } from "../types";
+import type { ScreenStagePeer } from "../presentation";
 import { watchSeekPosition } from "../watch-media";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -436,10 +437,43 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
+// Nielsen Norman Group's response-time limits put the limit of attention at ten seconds.
+export const SCREEN_STAGE_SLOW_MS = 10_000;
+
+export type ScreenStageStatus = ScreenStage & { peer?: ScreenStagePeer };
+
+export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
+  const { t } = useCopy();
+  const since = useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]);
+  const [elapsed, setElapsed] = useState<number>();
+  useEffect(() => {
+    const timer = setTimeout(() => setElapsed(since), Math.max(0, Math.ceil(since + SCREEN_STAGE_SLOW_MS - performance.now())));
+    return () => clearTimeout(timer);
+  }, [since]);
+  const slow = elapsed === since || performance.now() - since >= SCREEN_STAGE_SLOW_MS;
+  let label: string;
+  switch (stage.step) {
+    case "requesting": label = t("screen.stage.requesting"); break;
+    case "routing": label = t("screen.stage.routing"); break;
+    case "connected":
+      label = t("screen.stage.connected");
+      if (stage.peer === "site") label += ` · ${t("connection.siteForwarding")}`;
+      else if (stage.peer) label += ` · ${t(stage.peer.sharer ? "voice.details.receiveFrom" : "screen.stage.through", { name: stage.peer.name })}`;
+      break;
+    case "connecting":
+      if (stage.peer === "site") label = t("screen.stage.connectingSite");
+      else if (stage.peer) label = t(stage.peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: stage.peer.name });
+      else label = t("screen.stage.connectingUnknown");
+      break;
+    case "decoded": return null;
+  }
+  return <span className="c3-screen-stage-caption">{label}{slow && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
+}
+
+export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
   /** The selected stream; a remote picture may have only an unselected candidate for a moment. */
   stream?: MediaStream; owned: boolean; localSource: boolean; label: string; inputs?: readonly ChannelScreenInput[];
-  presentation?: "full" | "thumbnail" | "background"; sourcePaused?: boolean;
+  presentation?: "full" | "thumbnail" | "background"; sourcePaused?: boolean; stage?: ScreenStageStatus;
   input?: InputTransport;
   buffering?: PlaybackSettingsProps["buffering"];
   onRetryPicture?(): void; retryAvailable?: boolean;
@@ -583,8 +617,9 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       if (previous !== element) previous?.pause();
     }
     setReady(binding.composited);
+    if (binding.composited && !("localDisplayKey" in selected)) onPresentation?.(selected.flowId, selected.stream, "shown");
     if (swapping) setDisplayed(selected);
-  }, [selected?.flowId, selected?.stream, displayed?.flowId, displayed?.stream, consumerVersion, owned, localSource]);
+  }, [selected?.flowId, selected?.stream, displayed?.flowId, displayed?.stream, consumerVersion, owned, localSource, onPresentation]);
   useEffect(() => {
     if (!activeVideo || !displayed) return;
     const selectedStream = displayed.stream;
@@ -639,14 +674,15 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     fullscreen: { ...fullscreen, ready: fullscreen.ready && !nativeEntryBlocked },
     fullscreenFailed, toggleFullscreen: fullscreenToggle, quiet: true,
   };
+  const waitingForFrame = held || !ready && stage?.step !== "decoded";
   return <div className="c3-video c3-mini-player" data-tooltip-player data-controls-hidden={visibility.hidden} data-thumbnail={thumbnail || undefined} inert={presentation === "background"}>
     {rendered.map(input => <ChannelVideoInput key={`${input.flowId}:${input.stream.id}`} input={input} visible={shown(input)} held={held && shown(input)}
       negotiatedFlowId={"localDisplayKey" in input ? undefined : input.flowId}
       interactive={interactive} label={label} fit={pictureFit} rotation={pictureRotation} register={register} frame={frame} issue={issue} playing={playing} fullscreen={fullscreenToggle} />)}
     <RoomChatOverlay session={interaction} visible={interactive && ready && !blocked && !paused && !sourcePaused} />
-    {(sourcePaused || !blocked && (!ready || held || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
-      {(sourcePaused || !ready || held) && <span className="c3-frame-wait" role="status">{sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}
-        {t(sourcePaused ? "host.pauseNotice" : "screen.waitingPicture")}</span>}
+    {(sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
+      {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">{sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}
+        {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "decoded" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
       {failure && <PictureFailure error={failure} onDismiss={clearFailure} />}
     </div>}
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"
