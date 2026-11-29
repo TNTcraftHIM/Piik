@@ -85,12 +85,26 @@ errors with their existing initiating dialog, removing four reportError switches
 Both TypeScript projects, all 756 Session tests and 146 related checks pass.
 There is no new operation owner or mirrored state.
 
+Low-height room layouts now retain a usable stage minimum and scroll the room
+when its contents cannot fit. The header keeps its intrinsic height and stays
+visible, below the existing navigation layer. Chrome checks cover wheel, keyboard
+and emulated touch navigation to the couch and back, sidebar opening, playback,
+fullscreen and resizing between short, phone and desktop views.
+
+Actual mixed-version controls also pass on Linux: packaged beta.70 Site with
+beta.71 App, and beta.71 Site with beta.70 App, complete discovery, launcher
+approval and authenticated control. A fresh Browser reconnects after beta.71
+reopens the beta.70-written App grant. These scoped candidate checks exercise
+the real packaged callers; they do not freeze the first public contract.
+
 Your embedded-player second Play and source-window hint remain with you.
 The caption contact experiment's small input strip passed touch and pen movement,
 release and adjacent-button checks after adding the required compatibility
-manifest. Mouse movement still fails. The next control traces capture and the
-system move loop. The completed experiment branch is removed; no experimental
-receiver is in product code.
+manifest. Mouse movement still fails even when injection waits for the OS move
+loop. The next experiment returns mouse dragging to the existing Tao action.
+The screenshot fixture omitted production's workspace-origin registration, so
+navigation was correctly refused. Its test-only repair is ready; there are no
+native screenshots from the failed run. No experimental receiver is in product code.
 
 Maintenance remains a draft. Current upstream checks found no new required 2.x
 backport or compatible replacement for its pending dependency fixes.
