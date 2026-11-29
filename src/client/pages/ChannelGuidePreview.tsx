@@ -292,7 +292,7 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
       { id: "10000000-0000-4000-8000-000000000002", pageURL: url, title: zh ? "幕后花絮" : "Behind the scenes",
         url: null, duration: 206 },
     ] }),
-    selectWatchPage: async (_roomId, candidateId, _activityId, _reportError, mode) => {
+    selectWatchPage: async (_roomId, candidateId, _activityId, mode) => {
       const candidate = watchPage?.candidates.find(item => item.id === candidateId);
       if (!watchPage || !candidate) throw new Error("watch_page_unavailable");
       if (mode === "original-page" || (candidate.url && mode !== "choose-source")) { received(); return true; }

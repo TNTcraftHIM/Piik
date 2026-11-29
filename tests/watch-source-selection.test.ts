@@ -153,7 +153,7 @@ test("when no offer starts, the start fails with the last reason and the page's 
   const { session, candidateId, choice, request, open } = pageSession(null);
   try {
     await open();
-    await expect(session.startPageWatch("room", candidateId, false)).rejects.toThrow("watch_media_unplayable");
+    await expect(session.startPageWatch("room", candidateId)).rejects.toThrow("watch_media_unplayable");
     expect(request).not.toHaveBeenCalled();
     expect(session.watchPage("room")?.watchSources?.choices).toEqual([choice]);
     expect(session.getSnapshot().pending.has("screen:room")).toBe(false);
@@ -171,7 +171,7 @@ test("one address finds its own way: a media address starts, a webpage opens in 
     expect(started.mock.calls.map(call => call[1])).toEqual(["https://media.test/film.mp4", page.url]);
     view.appConnected = true; view.pagePlayer = true;
     expect(await session.watchTogether("room", page.url)).toBe("choosing");
-    expect(opened).toHaveBeenCalledWith("room", page.url, undefined, true);
+    expect(opened).toHaveBeenCalledWith("room", page.url);
     // A known media address needs no page even with the App.
     expect(await session.watchTogether("room", "https://media.test/list.m3u8")).toBe("started");
     expect(opened).toHaveBeenCalledTimes(1);

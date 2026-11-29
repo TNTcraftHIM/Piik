@@ -142,18 +142,18 @@ export type ReportError = boolean | (() => boolean);
 export type HostMediaTarget = "domain" | "app" | "browser";
 
 export interface ChannelActions {
-  startWatch(roomId: string, url: string, reportError?: boolean): Promise<void>;
+  startWatch(roomId: string, url: string): Promise<void>;
   /** Starts from one address; "choosing" means its page or embedded player now asks its sharer which video. */
-  watchTogether(roomId: string, url: string, reportError?: boolean): Promise<"started" | "choosing">;
+  watchTogether(roomId: string, url: string): Promise<"started" | "choosing">;
   confirmWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;
   discardWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;
   /** Prepares the first playable offer; an unassociated resource requires preview confirmation. */
-  startPageWatch(roomId: string, candidateId: string, reportError?: boolean): Promise<void>;
-  prepareWatchEmbed(roomId: string, url: string, reportError?: boolean): Promise<void>;
+  startPageWatch(roomId: string, candidateId: string): Promise<void>;
+  prepareWatchEmbed(roomId: string, url: string): Promise<void>;
   watchPreview(roomId: string): WatchMedia | undefined;
-  prepareWatchPage(roomId: string, url: string, activityId?: string, reportError?: boolean): Promise<void>;
+  prepareWatchPage(roomId: string, url: string, activityId?: string): Promise<void>;
   watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
-  selectWatchPage(roomId: string, candidateId: string, activityId?: string, reportError?: boolean, mode?: "choose-source" | "original-page"): Promise<boolean>;
+  selectWatchPage(roomId: string, candidateId: string, activityId?: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
   selectWatchBrowserSource(roomId: string, choiceId: string | null): Promise<void>;
   focusWatch(id: string): Promise<void>;
   focusWatchPage(roomId: string, activityId?: string): Promise<void>;

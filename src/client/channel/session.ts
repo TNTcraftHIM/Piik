@@ -2687,7 +2687,7 @@ export class ChannelSession {
     return player;
   }
   watchPreview = (roomId: string): WatchMedia | undefined => this.stages.get(roomId)?.sourceSelection?.prepared?.media;
-  prepareWatchEmbed = (roomId: string, rawURL: string, reportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  prepareWatchEmbed = (roomId: string, rawURL: string): Promise<void> => this.action(`screen:${roomId}`, async () => {
     if (!canMoveWatchEmbed()) throw new Error("watch_media_unsupported");
     const embed = watchEmbed(rawURL);
     if (!embed) throw new Error("invalid_watch_url");
@@ -2699,28 +2699,28 @@ export class ChannelSession {
       get source(): WatchSource { return { kind: "website", url: media.sourceURL }; },
     };
     this.patch({});
-  }, reportError);
-  startWatch = (roomId: string, rawURL: string, reportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  }, false);
+  startWatch = (roomId: string, rawURL: string): Promise<void> => this.action(`screen:${roomId}`, async () => {
     const source = this.watchSource(rawURL);
     const selection = this.selectSource(roomId);
     const media = new HTMLVideoMedia(source.url, directWatchFormat(new URL(source.url)));
     await this.commitWatch(roomId, source, media, selection);
-  }, reportError);
+  }, false);
   /** One address and one button: an embeddable page, a media address, or a webpage the linked App opens. */
-  watchTogether = (roomId: string, rawURL: string, reportError = true): Promise<"started" | "choosing"> => {
+  watchTogether = (roomId: string, rawURL: string): Promise<"started" | "choosing"> => {
     const url = rawURL.trim();
     if (canMoveWatchEmbed() && watchEmbed(url))
-      return this.prepareWatchEmbed(roomId, url, reportError).then(() => "choosing" as const);
+      return this.prepareWatchEmbed(roomId, url).then(() => "choosing" as const);
     const page = URL.canParse(url) && directWatchFormat(new URL(url)) === undefined && this.view.appConnected && this.view.pagePlayer;
-    return page ? this.prepareWatchPage(roomId, url, undefined, reportError).then(() => "choosing" as const)
-      : this.startWatch(roomId, url, reportError).then(() => "started" as const);
+    return page ? this.prepareWatchPage(roomId, url).then(() => "choosing" as const)
+      : this.startWatch(roomId, url).then(() => "started" as const);
   };
   private watchSource(rawURL: string): Extract<WatchSource, { kind: "media" }> {
     try { return watchSourceSchema.parse({ kind: "media", url: new URL(rawURL).href }) as Extract<WatchSource, { kind: "media" }>; }
     catch { throw new Error("invalid_watch_url"); }
   }
-  prepareWatchPage = (roomId: string, rawURL: string, activityId?: string, reportError = true): Promise<void> => {
-    if (activityId) return this.prepareWatchingPage(activityId, reportError);
+  prepareWatchPage = (roomId: string, rawURL: string, activityId?: string): Promise<void> => {
+    if (activityId) return this.prepareWatchingPage(activityId);
     return this.action(`screen:${roomId}`, async () => {
       const url = this.watchSource(rawURL).url;
       const stage = this.stage(roomId);
@@ -2731,7 +2731,7 @@ export class ChannelSession {
         await stage.openPage(selection, app, url);
         this.patch({});
       } catch (error) { stage.finishSelection(selection); throw error; }
-    }, reportError);
+    }, false);
   };
   watchPage = (roomId: string, activityId?: string): ReturnType<ChannelActions["watchPage"]> => {
     if (activityId) {
@@ -2741,9 +2741,9 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection, page = selection?.page;
     return page ? { pageId: page.id, url: page.url, candidates: page.candidates, watchSources: selection?.watchSources } : undefined;
   };
-  selectWatchPage = async (roomId: string, candidateId: string, activityId?: string, reportError = true, mode?: "choose-source" | "original-page"): Promise<boolean> => {
-    if (activityId) { await this.selectWatchingPage(activityId, candidateId, reportError); return true; }
-    return this.action(`screen:${roomId}`, () => this.selectPageCandidate(roomId, candidateId, mode), reportError);
+  selectWatchPage = async (roomId: string, candidateId: string, activityId?: string, mode?: "choose-source" | "original-page"): Promise<boolean> => {
+    if (activityId) { await this.selectWatchingPage(activityId, candidateId); return true; }
+    return this.action(`screen:${roomId}`, () => this.selectPageCandidate(roomId, candidateId, mode), false);
   };
   private async selectPageCandidate(roomId: string, candidateId: string, mode?: "choose-source" | "original-page"): Promise<boolean> {
     const selection = this.stages.get(roomId)?.sourceSelection, page = selection?.page;
@@ -2788,8 +2788,8 @@ export class ChannelSession {
       throw error;
     }
   }
-  /** From the video its sharer picked on the webpage to a running activity: the first offer that starts. */
-  startPageWatch = (roomId: string, candidateId: string, reportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  /** Prepare the first playable offer for the selected video, retaining any required preview. */
+  startPageWatch = (roomId: string, candidateId: string): Promise<void> => this.action(`screen:${roomId}`, async () => {
     await this.selectPageCandidate(roomId, candidateId, "choose-source");
     const selection = this.stages.get(roomId)?.sourceSelection, sources = selection?.watchSources;
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
@@ -2803,7 +2803,7 @@ export class ChannelSession {
       }
     }
     throw failure;
-  }, reportError);
+  }, false);
   /** Commits one thing the selected webpage can offer. A rejection before the room is asked leaves the selection for another offer. */
   private async commitWatchOffer(roomId: string, offer: WatchOffer): Promise<void> {
     const selection = this.stages.get(roomId)?.sourceSelection, page = selection?.page, sources = selection?.watchSources;
@@ -3013,7 +3013,7 @@ export class ChannelSession {
     const candidate = this.pendingWatchPlayer(id);
     return candidate?.presentation.kind === "embed" ? candidate.media : undefined;
   };
-  private prepareWatchingPage(id: string, reportError: boolean): Promise<void> {
+  private prepareWatchingPage(id: string): Promise<void> {
     return this.action(`watch-video:${id}`, async () => {
       const activity = this.view.state?.watchActivities.find(value => value.id === id);
       if (!activity || activity.source.kind !== "website" || activity.sessionId === this.view.sessionId) throw new Error("watch_unavailable");
@@ -3034,9 +3034,9 @@ export class ChannelSession {
         if (this.pendingWatchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
         this.patch({});
       } catch (error) { if (this.pendingWatchPlayer(id) === player) this.cancelWatchPage(id); throw error; }
-    }, reportError);
+    }, false);
   }
-  private selectWatchingPage(id: string, candidateId: string, reportError: boolean): Promise<void> {
+  private selectWatchingPage(id: string, candidateId: string): Promise<void> {
     return this.action(`watch-video:${id}`, async () => {
       const player = this.pendingWatchPlayer(id), media = player?.media;
       const page = media?.page;
@@ -3059,7 +3059,7 @@ export class ChannelSession {
         if (this.pendingWatchPlayer(id) === player) this.cancelWatchPage(id);
         throw error;
       }
-    }, reportError);
+    }, false);
   }
   private async commitWatch(roomId: string, source: WatchSource, media: WatchMedia, selection: SourceSelection, byteSource?: WatchByteSource, confirmPage?: () => Promise<void>): Promise<void> {
     const current = () => this.stages.get(roomId)?.sourceSelection === selection;

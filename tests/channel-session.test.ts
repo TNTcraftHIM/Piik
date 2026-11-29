@@ -5592,7 +5592,7 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
     vi.spyOn(page, "prepareMedia").mockResolvedValue(resource);
     await session.prepareWatchPage("first", page.url);
     page.receive({ type: "page_candidates", pageId, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, title: "Film", url: null, duration: 60 }] });
-    await session.selectWatchPage("first", candidateId, undefined, false, "choose-source");
+    await session.selectWatchPage("first", candidateId, undefined, "choose-source");
     const announcing = nextSocketCommand(socket, "start_watch");
     await session.selectWatchForwardSource("first", choice.id);
     const preview = session.watchPreview("first")!;
@@ -13898,7 +13898,7 @@ test('program-time activity refuses an original-page App viewer before acquiring
     playback: { timeline: 'program' as const, position: 1794744006, paused: false, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
-    await expect(session.prepareWatchPage('first', activity.source.url, activity.id, false)).rejects.toThrow('watch_live_timeline_unsupported');
+    await expect(session.prepareWatchPage('first', activity.source.url, activity.id)).rejects.toThrow('watch_live_timeline_unsupported');
     expect(connect).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.has(activity.id)).toBe(false);
     expect(session.getSnapshot().state?.watchActivities[0]).toEqual(activity);
@@ -14335,7 +14335,7 @@ test.each(['original-page', 'choose-source'] as const)('selecting a child webpag
     expect(session.watchPage('first')?.candidates).toHaveLength(0);
     page.receive({ type: 'page_candidates', pageId, url: page.url, candidates });
     expect(commit).not.toHaveBeenCalled();
-    const selecting = session.selectWatchPage('first', candidateId, undefined, false, mode);
+    const selecting = session.selectWatchPage('first', candidateId, undefined, mode);
     // Native resolves the selected view before confirming page_select; the homepage stays open.
     page.receive({ type: 'page_candidates', pageId, url: 'https://video.test/video/child', candidates });
     confirm(ready);
@@ -14571,8 +14571,8 @@ test('MPD manifests are inspected explicitly and replacing the current catalog r
   } finally { session.close(); }
 });
 
-test.each([true, false])('a rejected webpage candidate keeps the live page with global reporting %s', async reportError => {
-  const { session, page, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
+test('a rejected webpage candidate keeps the live page and the connection error', async () => {
+  const { session, socket, page, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   const secondId = crypto.randomUUID();
   page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [
     { pageURL: page.url, id: candidateId, title: 'Unavailable preview', url: null, duration: 60 },
@@ -14580,16 +14580,19 @@ test.each([true, false])('a rejected webpage candidate keeps the live page with 
   ] });
   const select = vi.spyOn(page, 'select').mockRejectedValueOnce(new Error('page_candidate_unavailable'));
   try {
-    await expect(session.selectWatchPage('first', candidateId, undefined, reportError ? undefined : false)).rejects.toThrow('page_candidate_unavailable');
+    socket.receive({ type: 'error', code: 'connection_lost' });
+    const selection = session.selectWatchPage('first', candidateId);
+    expect(session.getSnapshot().error).toBe('connection_lost');
+    await expect(selection).rejects.toThrow('page_candidate_unavailable');
     expect(session.watchPage('first')?.candidates).toHaveLength(2);
-    expect(session.getSnapshot().error).toBe(reportError ? 'page_candidate_unavailable' : null);
+    expect(session.getSnapshot().error).toBe('connection_lost');
     expect(dispose).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
     expect(request.mock.calls.some(([command]) => command.type === 'page_media_sources')).toBe(false);
 
     await expect(session.selectWatchPage('first', secondId)).resolves.toBe(false);
     expect(select).toHaveBeenLastCalledWith(secondId, false);
-    expect(session.getSnapshot().error).toBeNull();
+    expect(session.getSnapshot().error).toBe('connection_lost');
     expect(session.watchPage('first')?.watchSources).toMatchObject({ candidateId: secondId, choices: [], indexed: [] });
     expect(dispose).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
@@ -14793,7 +14796,7 @@ test('active original-page settings reuse discovery and retire it without closin
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [
       ...page.candidates, { pageURL: page.url, id: otherId, title: 'Next', url: null, duration: 60 },
     ] });
-    await session.selectWatchPage('first', otherId, undefined, false, 'choose-source');
+    await session.selectWatchPage('first', otherId, undefined, 'choose-source');
     await session.watchMediaChoices(id, reopened.signal, published);
     const manifest = mpdSelectionFixture();
     let reply!: (value: unknown) => void;
@@ -15070,7 +15073,7 @@ test.each(["preparation", "withdrawal"] as const)("a retired forwarding %s canno
     } });
   }
   try {
-    const opening = session.selectWatchPage("first", candidateId, undefined, false, "original-page");
+    const opening = session.selectWatchPage("first", candidateId, undefined, "original-page");
     const old = await confirmStart(1);
     await opening;
 
@@ -15092,7 +15095,7 @@ test.each(["preparation", "withdrawal"] as const)("a retired forwarding %s canno
       { pageURL: page.url, id: candidateId, title: "Current", url: null, duration: 60 },
       { pageURL: page.url, id: nextId, title: "Next", url: null, duration: 60 },
     ] });
-    expect(await session.selectWatchPage("first", nextId, undefined, false, "choose-source")).toBe(false);
+    expect(await session.selectWatchPage("first", nextId, undefined, "choose-source")).toBe(false);
     await session.selectWatchForwardSource("first", choice.id);
     const preview = session.watchPreview("first")!;
     expect(preview).toBeDefined();
@@ -15781,7 +15784,7 @@ test.each([false, true])('webpage discovery requires an explicit source choice (
     if (portable) page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [
       { pageURL: page.url, id: candidateId, title: 'Film', url: 'https://video.test/film.mp4', duration: 60 },
     ] });
-    await expect(session.selectWatchPage('first', candidateId, undefined, false, portable ? 'choose-source' : undefined)).resolves.toBe(false);
+    await expect(session.selectWatchPage('first', candidateId, undefined, portable ? 'choose-source' : undefined)).resolves.toBe(false);
     expect(session.watchPage('first')?.watchSources?.choices).toEqual(choices);
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(commit).not.toHaveBeenCalled();
@@ -15858,7 +15861,7 @@ test('explicit file forwarding publishes the selected direct URL and retains the
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ pageURL: page.url, id: candidateId, title: 'Direct video', url: choice.displayURL, duration: 60 }] });
-    await expect(session.selectWatchPage('first', candidateId, undefined, false)).rejects.toThrow('watch_source_inspection_unavailable');
+    await expect(session.selectWatchPage('first', candidateId)).rejects.toThrow('watch_source_inspection_unavailable');
     expect(discover).toHaveBeenCalledOnce();
     expect(session.watchPage('first')?.watchSources?.choices).toEqual([choice]);
     expect(prepare).not.toHaveBeenCalled(); expect(dispose).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
@@ -15979,7 +15982,7 @@ test.each(['cancel', 'page-close'] as const)('failed direct-source discovery ret
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ pageURL: page.url, id: candidateId, title: 'Direct video', url: choice.displayURL, duration: 60 }] });
-    await expect(session.selectWatchPage('first', candidateId, undefined, false)).rejects.toThrow('watch_source_inspection_unavailable');
+    await expect(session.selectWatchPage('first', candidateId)).rejects.toThrow('watch_source_inspection_unavailable');
     expect(discover).toHaveBeenCalledOnce();
     page.receive({ type: 'page_media_changed', pageId: page.id });
     await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
@@ -18013,7 +18016,7 @@ test.each(['direct', 'fallback'] as const)('late original-page confirmation afte
     if (mode === 'fallback') await session.selectWatchPage('first', candidateId);
     let confirm!: () => void;
     vi.spyOn(page, 'select').mockImplementationOnce(() => new Promise<void>(resolve => { confirm = resolve; }));
-    const pending = mode === 'direct' ? session.selectWatchPage('first', candidateId, undefined, false, 'original-page')
+    const pending = mode === 'direct' ? session.selectWatchPage('first', candidateId, undefined, 'original-page')
       : session.selectWatchBrowserSource('first', null);
     await session.cancelScreenSelection('first');
     session.browse('second');
@@ -18035,9 +18038,9 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
   const bytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
   commit.mockRestore();
   async function select(mode: "forward" | "original", current: appLink.AppPage, id: string) {
-    if (mode === "original") return session.selectWatchPage("first", id, undefined, false, "original-page");
+    if (mode === "original") return session.selectWatchPage("first", id, undefined, "original-page");
     vi.spyOn(current, "prepareMedia").mockResolvedValue(bytes);
-    expect(await session.selectWatchPage("first", id, undefined, false, "choose-source")).toBe(false);
+    expect(await session.selectWatchPage("first", id, undefined, "choose-source")).toBe(false);
     await session.selectWatchForwardSource("first", choice.id);
     const preview = session.watchPreview("first")!;
     expect(preview).toBeDefined();
@@ -18081,12 +18084,12 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     ] });
     expect(page.selectedCandidateId).toBe(candidateId);
     vi.spyOn(page, "read").mockRejectedValueOnce(new Error("page_candidate_unavailable"));
-    await expect(session.selectWatchPage("first", otherId, undefined, false, "choose-source")).rejects.toThrow("page_candidate_unavailable");
+    await expect(session.selectWatchPage("first", otherId, undefined, "choose-source")).rejects.toThrow("page_candidate_unavailable");
     expect(session.watchPage("first")?.pageId).toBe(next.id);
     expect(session.watchPage("first")?.watchSources).toBeUndefined();
     expect(page.selectedCandidateId).toBe(candidateId);
     expect(session.getSnapshot().watchPlayers.has(old.id as string)).toBe(true);
-    expect(await session.selectWatchPage("first", otherId, undefined, false, "choose-source")).toBe(false);
+    expect(await session.selectWatchPage("first", otherId, undefined, "choose-source")).toBe(false);
     expect(page.selectedCandidateId).toBe(candidateId);
     await session.cancelScreenSelection("first");
     expect(dispose).not.toHaveBeenCalled();
@@ -18097,10 +18100,10 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     expect(request.mock.calls.some(([cmd]) => cmd.type === "page_media_stop" && !("candidateId" in cmd))).toBe(false);
     const stage = (session as unknown as { stage(roomId: string): Stage }).stage("first");
     const stale = stage.sourceSelection!;
-    await session.selectWatchPage("first", otherId, undefined, false, "choose-source");
+    await session.selectWatchPage("first", otherId, undefined, "choose-source");
     await session.cancelScreenSelection("first");
     next.receive({ type: "page_share_requested", pageId: next.id });
-    await session.selectWatchPage("first", otherId, undefined, false, "choose-source");
+    await session.selectWatchPage("first", otherId, undefined, "choose-source");
     const stops = () => request.mock.calls.filter(([cmd]) => cmd.type === "page_media_stop").length;
     const stopped = stops();
     stage.finishSelection(stale);
@@ -18150,7 +18153,7 @@ test("stopping a borrowed-page replacement before confirmation keeps it retired"
   commit.mockRestore();
   let confirm!: (value: unknown) => void;
   try {
-    const initial = session.selectWatchPage("first", candidateId, undefined, false, "original-page");
+    const initial = session.selectWatchPage("first", candidateId, undefined, "original-page");
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "start_watch")).toBe(true));
     const old = socket.sent.findLast(command => command.type === "start_watch")!;
     socket.receive({ type: "reply", roomId: "first", requestId: old.requestId, result: { type: "watch_ready", serverTime: 1000 } });
@@ -18173,7 +18176,7 @@ test("stopping a borrowed-page replacement before confirmation keeps it retired"
     request.mockImplementation(command => command.type === "page_select"
       ? new Promise(resolve => { confirm = resolve; }) : respond(command));
     const listenSources = vi.spyOn(page, "listenMediaSources");
-    const replacing = session.selectWatchPage("first", nextId, undefined, false, "original-page");
+    const replacing = session.selectWatchPage("first", nextId, undefined, "original-page");
     const rejected = expect(replacing).rejects.toMatchObject({ name: "AbortError" });
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(2));
     const start = socket.sent.findLast(command => command.type === "start_watch")!;
@@ -18200,7 +18203,7 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
   const { session, socket, page, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
   const roomId = "first";
-  const select = (id: string) => session.selectWatchPage(roomId, id, undefined, false, "original-page");
+  const select = (id: string) => session.selectWatchPage(roomId, id, undefined, "original-page");
   const waitForStart = async (count: number) => {
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(count));
     return socket.sent.findLast(command => command.type === "start_watch")!;
@@ -18498,7 +18501,7 @@ test('original-page navigation keeps the page and publishes its popup candidate 
     return start;
   };
   try {
-    const starting = session.selectWatchPage('first', candidateId, undefined, false, 'original-page');
+    const starting = session.selectWatchPage('first', candidateId, undefined, 'original-page');
     const old = await confirm(1); await starting;
     const base = structuredClone(session.getSnapshot().state!);
     base.sessions.push({ ...base.sessions[0], id: source.sessionId });
@@ -18525,12 +18528,12 @@ test('original-page navigation keeps the page and publishes its popup candidate 
     // Native's catalog still addresses root A until candidate B is selected after room confirmation.
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [nextCandidate] });
     page.receive({ type: 'page_share_requested', pageId: page.id });
-    await session.selectWatchPage('first', nextId, undefined, false, 'choose-source');
+    await session.selectWatchPage('first', nextId, undefined, 'choose-source');
     await session.cancelScreenSelection('first');
     expect(dispose).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.get(String(old.id))).toBe(player);
     page.receive({ type: 'page_share_requested', pageId: page.id });
-    const changing = session.selectWatchPage('first', nextId, undefined, false, 'original-page');
+    const changing = session.selectWatchPage('first', nextId, undefined, 'original-page');
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(2));
     expect(page.url).not.toBe(nextURL);
     expect(page.selectedCandidateId).toBeUndefined();
@@ -18558,10 +18561,10 @@ test.each(['portable', 'forward'] as const)('a webpage without its own navigable
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ id: candidateId, pageURL: null, title: 'Local player', url: choice.displayURL, duration: 60 }] });
-    await expect(session.selectWatchPage('first', candidateId, undefined, false, 'original-page')).rejects.toThrow('watch_page_unavailable');
+    await expect(session.selectWatchPage('first', candidateId, undefined, 'original-page')).rejects.toThrow('watch_page_unavailable');
     expect(commit).not.toHaveBeenCalled(); expect(dispose).not.toHaveBeenCalled();
     expect(page.candidates).toHaveLength(1);
-    await session.selectWatchPage('first', candidateId, undefined, false, 'choose-source');
+    await session.selectWatchPage('first', candidateId, undefined, 'choose-source');
     expect(session.watchPage('first')?.watchSources?.choices).toEqual([choice]);
     commit.mockRestore();
     const publishing = mode === 'portable' ? session.selectWatchBrowserSource('first', choice.id) : session.selectWatchForwardSource('first', choice.id);
@@ -18594,7 +18597,7 @@ test.each(['indexed', 'mpd'] as const)('opaque webpage forwarding does not requi
     // Its media URL stays private, while the App has an actual-shaped admitted byte grant.
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ id: candidateId, pageURL: null, title: 'Popup film', url: null, duration: 60 }] });
-    await session.selectWatchPage('first', candidateId, undefined, false, 'choose-source');
+    await session.selectWatchPage('first', candidateId, undefined, 'choose-source');
     if (kind === 'mpd') await session.inspectWatchMpdSource('first', mpd.candidate.id, new AbortController().signal);
     let failure: unknown;
     await (kind === 'indexed' ? session.selectWatchIndexedSource('first', video.candidate.id)
@@ -18649,7 +18652,7 @@ test('an App viewer follows a locator-free successor through its byte grant and 
     confirmWatchJoinOrLeave(socket);
     socket.receive({ type: 'state', state: subscribed('peer', first) });
     await vi.waitFor(() => expect(session.getSnapshot().waitingWatchPages?.has(next.id)).toBe(false));
-    await expect(session.prepareWatchPage('first', 'https://ignored.test/', next.id, false)).rejects.toThrow('watch_page_unavailable');
+    await expect(session.prepareWatchPage('first', 'https://ignored.test/', next.id)).rejects.toThrow('watch_page_unavailable');
     expect(connect).not.toHaveBeenCalled(); expect(app.preparePage).not.toHaveBeenCalled();
     await expect(session.joinWatch(next.id, 'direct')).rejects.toThrow('watch_source_unavailable');
     const previous = session.getSnapshot().watchPlayers.get(next.id)!;
@@ -18683,7 +18686,7 @@ test.each(['while disconnected', 'before withdrawal confirmation'] as const)('or
   const ack = (connection: ChannelSocket, command: Record<string, unknown>, result: object = { type: 'done' }) =>
     connection.receive({ type: 'reply', roomId: 'first', requestId: command.requestId, result });
   try {
-    const starting = session.selectWatchPage('first', candidateId, undefined, false, 'original-page');
+    const starting = session.selectWatchPage('first', candidateId, undefined, 'original-page');
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     ack(socket, start, { type: 'watch_ready', serverTime: 1000 });
@@ -18801,7 +18804,7 @@ test("an automatic page offer stops at the room's refusal and keeps the page ava
   vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" });
   const starts = () => socket.sent.filter(command => command.type === "start_watch");
   try {
-    const outcome = session.startPageWatch("first", candidateId, false).catch(error => error);
+    const outcome = session.startPageWatch("first", candidateId).catch(error => error);
     await vi.waitFor(() => expect(starts()).toHaveLength(1));
     socket.receive({ type: "reply", roomId: "first", requestId: starts()[0].requestId,
       result: { type: "error", code: "room_unavailable" } });
@@ -18847,7 +18850,7 @@ test('a frame-only resource stays private until its prepared player is confirmed
   const bytesB = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
   const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValue(bytesB);
   try {
-    await session.startPageWatch('first', candidateId, false);
+    await session.startPageWatch('first', candidateId);
     const preview = session.watchPreview("first")!;
     expect(preview.retainedByteSource).toEqual(bytesB);
     expect(socket.sent.some(c => c.type === 'start_watch')).toBe(false);
@@ -18904,7 +18907,7 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
   const starts = () => socket.sent.filter(command => command.type === "start_watch");
   const reply = (command: Record<string, unknown>, result: object) => socket.receive({ type: "reply", roomId: "first", requestId: command.requestId, result });
   try {
-    const opening = session.selectWatchPage("first", candidateId, undefined, false, "original-page");
+    const opening = session.selectWatchPage("first", candidateId, undefined, "original-page");
     await vi.waitFor(() => expect(starts()).toHaveLength(1));
     const old = starts()[0];
     const state = session.getSnapshot().state!;

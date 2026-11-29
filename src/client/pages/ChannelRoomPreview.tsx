@@ -402,7 +402,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     },
     focusWatchPage: async () => sample.received(), focusWatch: async () => { actionFails("watch-focus"); sample.received(); },
     cancelScreenSelection: async () => { releasePreview(); setCapturePendingSample(false); setBrowserSourcePending(null); setPageSample(undefined); },
-    selectWatchPage: async (roomId, candidateId, activityId, _reportError, mode) => {
+    selectWatchPage: async (roomId, candidateId, activityId, mode) => {
       const query = new URLSearchParams(location.search);
       if (!activityId && mode === "choose-source") {
         if (query.has("mpd-tracks")) {
