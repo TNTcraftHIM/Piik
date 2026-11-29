@@ -11,7 +11,7 @@ import {
 } from "../../shared/protocol";
 import type { CopyKey } from "../ui/copy";
 import { displayMediaOptions } from "./audio-capture";
-import { browserDebugEnabled, debugOperation } from "../lib/debug";
+import { debugOperation } from "../lib/debug";
 import { debugTrack } from "../lib/debug-webrtc";
 import { applySenderCaptureConstraints, senderCaptureTrack } from "./sender-video-track";
 import { cameraCaptureConstraints } from "./capture-devices";
@@ -279,7 +279,7 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
     audioTrack.contentHint = "music";
   }
   complete("applied", { audio: stream.getAudioTracks().length > 0, trackId: videoTrack.id });
-  if (browserDebugEnabled) for (const track of stream.getTracks()) {
+  for (const track of stream.getTracks()) {
     debugTrack(track, { event: "started" });
     for (const event of ["mute", "unmute", "ended"]) track.addEventListener(event, () => debugTrack(track, { event }));
   }

@@ -26,10 +26,12 @@ function createVideoStream() {
     enabled: true,
     applyConstraints: vi.fn(async () => undefined),
     getSettings: () => ({ width: 1920, height: 1080, frameRate: 60 }),
+    addEventListener: vi.fn(),
   } as unknown as MediaStreamTrack;
   const audioTrack = {
     contentHint: "",
     enabled: true,
+    addEventListener: vi.fn(),
   } as unknown as MediaStreamTrack;
   const stream = {
     getTracks: () => [videoTrack, audioTrack],

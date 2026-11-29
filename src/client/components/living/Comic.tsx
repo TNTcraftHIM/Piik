@@ -34,7 +34,6 @@ const DEFAULT_THEME: Record<ComicKind, ComicTheme> = {
   "source-starting": "stage",
   "preview-paused": "stage",
   "update-available": "paper",
-  "debug-start": "paper",
   "debug-export-failed": "paper",
   "copy-failed": "paper",
   "source-failed": "stage",
@@ -1384,18 +1383,18 @@ ${rmBlock(["vls-entry-closed", "vls-entry-invalid", "vls-entry-key"], [], false)
 }
 
 function SceneBrowserAction({ theme, action }: {
-  theme: ComicTheme; action: "refresh" | "update" | "debug" | "export-failed" | "copy-failed" | "settings-failed";
+  theme: ComicTheme; action: "refresh" | "update" | "export-failed" | "copy-failed" | "settings-failed";
 }) {
   const colour = "var(--comic-tone, var(--ink))";
   return <>
     <style>{`
 .vls-browser-refresh{transform-origin:235px 55px;animation:vlsBrowserRefresh var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-browser-update,.vls-browser-debug{animation:vlsBrowserLift var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
+.vls-browser-update{animation:vlsBrowserLift var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
 .vls-browser-export-failed,.vls-browser-copy-failed,.vls-browser-settings-failed{animation:vlsBrowserRefuse var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
 @keyframes vlsBrowserRefresh{0%{transform:rotate(-360deg)}12%{transform:rotate(-300deg) scale(.72)}32%{transform:rotate(-30deg) scale(.72)}44%,100%{transform:none}}
 @keyframes vlsBrowserLift{0%,40%,100%{transform:none}10%{transform:translateY(6px)}22%{transform:translateY(-2px)}}
 @keyframes vlsBrowserRefuse{0%{transform:none}10%{transform:translateX(-3px)}18%{transform:translateX(3px)}26%,100%{transform:none}}
-${rmBlock(["vls-browser-refresh", "vls-browser-update", "vls-browser-debug", "vls-browser-export-failed", "vls-browser-copy-failed", "vls-browser-settings-failed"], [], false)}
+${rmBlock(["vls-browser-refresh", "vls-browser-update", "vls-browser-export-failed", "vls-browser-copy-failed", "vls-browser-settings-failed"], [], false)}
 `}</style>
     <Frame x={4} w={152} theme={theme} />
     <Frame x={164} w={152} theme={theme} result />
@@ -1405,7 +1404,7 @@ ${rmBlock(["vls-browser-refresh", "vls-browser-update", "vls-browser-debug", "vl
         <g fill="var(--paper)" stroke={LINE} strokeWidth={2.5}>
           <circle cx={54} cy={44} r={4} /><circle cx={82} cy={55} r={4} /><circle cx={65} cy={66} r={4} />
         </g>
-      </> : action === "debug" || action === "export-failed"
+      </> : action === "export-failed"
         ? <path d="M37 63V51m17 12V41m17 22V48m17 15V37" stroke={LINE} strokeWidth={7} strokeLinecap="round" />
         : <path d="M33 44h63M33 55h47M33 66h63" stroke={LINE} strokeWidth={3} strokeLinecap="round" />}
     </BrowserWindow>
@@ -1415,12 +1414,8 @@ ${rmBlock(["vls-browser-refresh", "vls-browser-update", "vls-browser-debug", "vl
         <circle cx={216} cy={44} r={4} /><circle cx={244} cy={55} r={4} /><circle cx={227} cy={66} r={4} />
       </g>
       <RedX cx={280} cy={69} arm={9} />
-    </BrowserWindow> : action === "refresh" || action === "debug" ? <BrowserWindow x={179} y={20} w={113} h={58}>
-      {action === "refresh" ? <path className="vls-browser-refresh" d="M218 44a18 18 0 1 1-1 20m1-20h14m-14 0V31" stroke={colour} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" fill="none" /> : <>
-        <path className="vls-browser-debug" d="M193 64V53m15 11V44m15 20V50" stroke={LINE} strokeWidth={6} strokeLinecap="round" />
-        <circle cx={262} cy={52} r={11} fill="none" stroke={colour} strokeWidth={2.5} />
-        <circle cx={262} cy={52} r={5} fill={colour} />
-      </>}
+    </BrowserWindow> : action === "refresh" ? <BrowserWindow x={179} y={20} w={113} h={58}>
+      <path className="vls-browser-refresh" d="M218 44a18 18 0 1 1-1 20m1-20h14m-14 0V31" stroke={colour} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" fill="none" />
     </BrowserWindow> : <>
       <rect x={199} y={27} width={48} height={50} rx={5} fill="var(--paper)" stroke={LINE} strokeWidth={2.5} />
       <g className={`vls-browser-${action}`}>
@@ -1501,7 +1496,6 @@ const SCENES: Record<ComicKind, (props: { theme: ComicTheme }) => ReactNode> = {
   "site-access": (p) => <SceneRoomEntry {...p} state="password" />,
   "page-refresh": (p) => <SceneBrowserAction {...p} action="refresh" />,
   "update-available": (p) => <SceneBrowserAction {...p} action="update" />,
-  "debug-start": (p) => <SceneBrowserAction {...p} action="debug" />,
   "debug-export-failed": (p) => <SceneBrowserAction {...p} action="export-failed" />,
   "copy-failed": (p) => <SceneBrowserAction {...p} action="copy-failed" />,
   "source-switching": SceneSourceSwitching,

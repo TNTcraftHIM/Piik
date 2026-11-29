@@ -1,6 +1,6 @@
 // App header: brand mark, LED connection state, language selection and theme.
 import { useId, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import { browserDebugEnabled, debugError, downloadBrowserDebug, withBrowserDebug } from "../../lib/debug";
+import { debugError, downloadBrowserDebug, withBrowserDebug } from "../../lib/debug";
 import { BrandMark } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
@@ -10,11 +10,9 @@ import { applyTheme, currentTheme, subscribeTheme } from "../../ui/theme";
 import { Glyph } from "../../ui/icons";
 import { AppConnectionButton } from "./AppConnectionButton";
 import { useLayerHistory } from "../../ui/layer-history";
-import { reloadFromRoomLayer } from "../../channel/use-room-pane";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { Btn } from "./primitives";
-import { ChannelConfirmDialog } from "../../channel/components/ChannelSettingsDialog";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
 
@@ -48,49 +46,37 @@ export function LedStrip({
   );
 }
 
-/** Shared explicit opt-in/export action; starting diagnostics reloads the page. */
-export function BrowserDiagnosticsButton({ quiet, size, restoreFocus }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & { restoreFocus?: () => void } = {}) {
+/**
+ * The shared diagnostic control: it downloads a report of the present state and the recent history,
+ * which the page always keeps. Nothing needs switching on beforehand.
+ */
+export function BrowserDiagnosticsButton({ quiet, size }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> = {}) {
   const { t } = useCopy();
-  const [confirming, setConfirming] = useState(false);
   const [debugExport, setDebugExport] = useState<"idle" | "busy" | "failed">("idle");
-  const title = !browserDebugEnabled ? "debug.startHint" :
-    debugExport === "failed" ? "debug.exportFailed" : "debug.exportHint";
-  const debugTitle = t(title);
-  const debugButton = (
-    <Btn
-      size={size} quiet={quiet} tone={browserDebugEnabled ? "on" : undefined}
-      title={title} disabled={debugExport === "busy"} busy={debugExport === "busy"}
-      icon={!browserDebugEnabled ? "cpu" : debugExport === "failed" ? "alert" : "arrowDown"}
-      cap={!browserDebugEnabled ? "debug.start" : debugExport === "failed" ? "common.retry" : "debug.export"}
-      hasPopup={browserDebugEnabled ? undefined : "dialog"}
-      onClick={event => {
-        if (!browserDebugEnabled) {
-          event?.currentTarget.focus({ preventScroll: true });
-          setConfirming(true);
-          return;
-        }
-        setDebugExport("busy");
-        void downloadBrowserDebug().then(() => setDebugExport("idle")).catch((error) => {
-          debugError("export", "collector-failed", error, { collector: "download" });
-          setDebugExport("failed");
-        });
-      }} />
+  const exportTitle = debugExport === "failed" ? "debug.exportFailed" : "debug.exportHint";
+  return (
+    <Tooltip kind={debugExport === "failed" ? "debug-export-failed" : "hint-debug-export"}
+      tone={debugExport === "failed" ? "bad" : debugExport === "busy" ? "busy" : "off"}
+      motion={debugExport === "failed" ? "still" : debugExport === "busy" ? "progress" : "demo"}
+      text={t(exportTitle)} place="below" align="end">
+      <Btn size={size} quiet={quiet} title={exportTitle} disabled={debugExport === "busy"} busy={debugExport === "busy"}
+        icon={debugExport === "failed" ? "alert" : "arrowDown"} cap={debugExport === "failed" ? "common.retry" : "debug.export"}
+        onClick={() => {
+          setDebugExport("busy");
+          void downloadBrowserDebug().then(() => setDebugExport("idle")).catch((error) => {
+            debugError("export", "collector-failed", error, { collector: "download" });
+            setDebugExport("failed");
+          });
+        }} />
+    </Tooltip>
   );
-  return <><Tooltip kind={!browserDebugEnabled ? "debug-start" : debugExport === "failed" ? "debug-export-failed" : "hint-debug-export"}
-    tone={debugExport === "failed" ? "bad" : debugExport === "busy" ? "busy" : "off"}
-    motion={debugExport === "failed" ? "still" : debugExport === "busy" ? "progress" : "demo"}
-    text={debugTitle} place="below" align="end">{debugButton}</Tooltip>
-    {confirming && <ChannelConfirmDialog title={t("debug.start")} question={t("debug.startConfirm")}
-      icon="cpu" label={t("debug.start")} onClose={() => { setConfirming(false); window.requestAnimationFrame(() => restoreFocus?.()); }}
-      onConfirm={() => reloadFromRoomLayer(withBrowserDebug(window.location.href, true))} />}
-  </>;
 }
 
 const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
 const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
   ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
 
-function BrowserHelpContent({ active, diagnosticControl, restoreFocus }: { active: boolean; diagnosticControl?: React.ReactNode; restoreFocus(): void }) {
+function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; diagnosticControl?: React.ReactNode }) {
   const { lang, t } = useCopy();
   const guide = diagnosisGuide("troubleshooting", lang).fallback;
   return <div className="lr-help-content">
@@ -106,7 +92,7 @@ function BrowserHelpContent({ active, diagnosticControl, restoreFocus }: { activ
           </a>
         </Tooltip>
       </>}
-      {diagnosticControl === undefined ? <BrowserDiagnosticsButton size="compact" quiet restoreFocus={restoreFocus} /> : active && diagnosticControl}
+      {diagnosticControl === undefined ? <BrowserDiagnosticsButton size="compact" quiet /> : active && diagnosticControl}
     </nav>
   </div>;
 }
@@ -142,8 +128,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
         </div>
         {personalControls}
         {maintenanceControls?.(open, () => trigger.current?.querySelector("button")?.focus())}
-        <BrowserHelpContent active={open} diagnosticControl={diagnosticControl}
-          restoreFocus={() => trigger.current?.querySelector("button")?.focus()} />
+        <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} />
       </div>
     </div>
   );

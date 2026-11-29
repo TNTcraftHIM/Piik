@@ -366,11 +366,8 @@ struct CaptureCounts {
     closed_queue_frames: u64,
 }
 
+// No sample values or source/device identities are inspected.
 impl CaptureCounts {
-    // Enable before acquisition; no sample values or source/device identities are inspected.
-    fn enabled() -> Option<Self> {
-        crate::diagnostics::enabled().then(Self::default)
-    }
     fn packet(&mut self, frames: u32, flags: &BufferFlags) {
         self.packets += 1;
         self.input_frames += u64::from(frames);
@@ -412,11 +409,9 @@ fn run(
         Input::RenderEndpoint(_) => "selected-endpoint",
         Input::Microphone(_) => "microphone",
     };
-    let mut counts = CaptureCounts::enabled();
+    let mut counts = CaptureCounts::default();
     let result = run_capture(input, control, frames, ready, &mut counts);
-    if let Some(counts) = counts {
-        counts.finish(mode, result.is_ok());
-    }
+    counts.finish(mode, result.is_ok());
     result
 }
 
@@ -505,7 +500,7 @@ fn run_capture(
     control: &AudioControl,
     frames: mpsc::Sender<AudioFrame>,
     ready: &mut Option<oneshot::Sender<Result<()>>>,
-    counts: &mut Option<CaptureCounts>,
+    counts: &mut CaptureCounts,
 ) -> Result<()> {
     let _com = Com::start()?;
     let pinned = matches!(&input, Input::RenderEndpoint(_));
@@ -565,9 +560,7 @@ fn run_capture(
         return Ok(());
     }
     client.start_stream()?;
-    if let Some(counts) = counts {
-        counts.stream_started = true;
-    }
+    counts.stream_started = true;
     if let Some(ready) = ready.take() {
         let _ = ready.send(Ok(()));
     }
@@ -601,15 +594,11 @@ fn run_capture(
                     packet.resize(next_bytes, 0);
                 }
                 let (count, info) = capture.read_from_device(&mut packet)?;
-                if let Some(counts) = counts {
-                    counts.packet(count, &info.flags);
-                }
+                counts.packet(count, &info.flags);
                 let data = &packet[..count as usize * BYTES_PER_FRAME];
                 let closed = assembly.packet(&clock, data, &info, |frame| {
                     let result = frames.try_send(frame);
-                    if let Some(counts) = counts {
-                        counts.delivery(&result);
-                    }
+                    counts.delivery(&result);
                     matches!(result, Err(mpsc::error::TrySendError::Closed(_)))
                 });
                 if closed {

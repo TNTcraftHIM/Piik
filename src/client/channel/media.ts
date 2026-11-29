@@ -9,7 +9,7 @@ import { applyCaptureProfile, screenAudioBitrate, screenContentHint, type Qualit
 import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
 import { BrowserEncodingPool } from "../media/browser-encoding-pool";
-import { browserDebugEnabled, debugEvent } from "../lib/debug";
+import { debugEvent } from "../lib/debug";
 
 interface Peer {
   plan: ChannelPair;
@@ -726,7 +726,6 @@ export class ChannelMedia {
   }
 
   private recordAssignments(previous: ChannelPair | undefined, next?: ChannelPair): void {
-    if (!browserDebugEnabled) return;
     for (const direction of ["incoming", "outgoing"] as const) {
       for (const flow of previous?.[direction] ?? []) {
         if (!next?.[direction].some(current => current.id === flow.id)) {

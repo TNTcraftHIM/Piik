@@ -39,7 +39,7 @@ import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, typ
 import { MAX_RELAY_CAPACITY } from "../../shared/relay-capacity";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
-import { browserDebugEnabled, debugEvent, debugOperation, registerDebugCollector } from "../lib/debug";
+import { debugEvent, debugOperation, registerDebugCollector } from "../lib/debug";
 import { HostAudio } from "../media/host-audio";
 import { readPreferredQuality, savePreferredQuality, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { SCREEN_BUFFER_TARGET_MAX_MS, type ScreenPlaybackError } from "../media/viewer-playback";
@@ -908,7 +908,7 @@ export class ChannelSession {
     if (command.type === "flow_state") {
       const { pairId, flowId, state } = command;
       debugEvent("channel", "flow-state-sent", { pairId, flowId, state });
-    } else if (command.type === "link_state" && browserDebugEnabled) {
+    } else if (command.type === "link_state") {
       debugEvent("channel", "link-state-sent", { pairId: command.pairId, state: command.state });
     }
   }

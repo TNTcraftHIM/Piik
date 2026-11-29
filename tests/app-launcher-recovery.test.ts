@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { runInNewContext } from "node:vm";
-import { createElement, useState, type ReactElement } from "react";
+import { createElement, Fragment, useState, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
@@ -81,7 +81,7 @@ function collect(node: ts.Node): void {
   if (ts.isVariableDeclaration(node) && /^(?:launcher.*|localCertificate)Schema$/.test(node.name.getText(source))) {
     declarations.push(`const ${node.getText(source)};`);
   }
-  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "enableDebug", "exportDebug", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen"].includes(node.name?.text ?? "")) {
+  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "exportDebug", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen"].includes(node.name?.text ?? "")) {
     declarations.push(node.getText(source));
   }
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
@@ -96,26 +96,26 @@ if (!diagnosticControl) throw new Error("Missing App launcher diagnostic control
 const diagnosticExecutable = ts.transpileModule(`(${diagnosticControl})`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText;
-const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, enableDebug, exportDebug, launch, reopen, openForm});`, {
+const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, exportDebug, launch, reopen, openForm});`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 const saved = {
   sites: ["https://site.example"], startupSite: "",
-  revision: "test", version: "development", debug: false, sitePort: 8787, siteAddress: "http://127.0.0.1:8787",
+  revision: "test", version: "development", sitePort: 8787, siteAddress: "http://127.0.0.1:8787",
   lan: { addresses: [{ address: "192.0.2.1", name: "LAN" }], selected: "192.0.2.1" },
 };
 const response = (state: typeof saved & { detail?: string; target?: string; localCertificate?: LocalCertificate; startupMode?: "local" | "link" | "external"; publicOrigin?: string;
   publication?: { mode: "local" | "link" | "external"; publicOrigin?: string; lanAddress?: string } } = saved) => ({ ok: true, status: 200, json: async () => state });
 
-function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup = false, publicOrigin }: { debug?: boolean; mode?: AppMode; startup?: boolean; publicOrigin?: string } = {}) {
+function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicOrigin }: { mode?: AppMode; startup?: boolean; publicOrigin?: string } = {}) {
   const downloads = vi.fn();
   const initialMode: AppMode = mode ?? "link";
   const state: Record<string, unknown> = { Mode: initialMode };
   // Keep assertions about the rendered facts while the page owns one snapshot.
   for (const [name, field] of Object.entries({ ControlPort: "controlPort", Target: "target",
     LocalCertificate: "localCertificate", Sites: "sites", StartupSite: "startupSite",
-    StartupMode: "startupMode", OwnedSites: "ownedSites", LocalSite: "localSite", AppDebug: "debug" })) {
+    StartupMode: "startupMode", OwnedSites: "ownedSites", LocalSite: "localSite" })) {
     Object.defineProperty(state, name, { get: () => {
       const value = (state.ServerState as Record<string, unknown> | undefined)?.[field];
       return name === "StartupMode" ? value || undefined : value;
@@ -141,7 +141,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup =
     ...setters, z, fetch, window, URLSearchParams, AbortController, downloadBlob: downloads,
     stateRead: { current: null }, pendingStateChanges: { current: 0 },
     windowNavigation: false, siteBusy: false, debugBusy: false, starting: false, sites: saved.sites, startupSite: saved.startupSite, openOnApproval: false,
-    mode: initialMode, lang: "en", appDebug: debug, lan: saved.lan, sitePort: saved.sitePort,
+    mode: initialMode, lang: "en", lan: saved.lan, sitePort: saved.sitePort,
     publicEntry: { existing: publicOrigin !== undefined, origin: publicOrigin ?? "" }, publicSiteOrigin,
     chineseOrEnglish: () => "en", clientLaunchURL, currentThemePreference: () => null, hasCopyPreference: () => false,
     controlPort: undefined, t: (key: string) => key,
@@ -150,7 +150,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { debug = false, mode, startup =
       return nextTimer;
     },
     clearTimeout: (id: number) => timers.delete(id),
-  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; enableDebug(): Promise<void>; exportDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void };
+  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; exportDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void };
   return { state, setters, ...actions, downloads, navigate: window.location.replace, focus: () => window.dispatchEvent(new Event("focus")),
     notifyApproval: (site: string, postMessage: ReturnType<typeof vi.fn>) => runInNewContext(`(${approvalEffect})()`, {
       approvalCurrent: (state.Sites as string[]).includes(site), requestedSite: site,
@@ -334,14 +334,13 @@ describe("App launcher state recovery", () => {
     } finally { later.cleanup(); }
   });
 
-  it("launches with diagnostics enabled without sending its process flag to the room command", async () => {
+  it("launches with no diagnostic flag in the room command or the destination", async () => {
     const target = "http://127.0.0.1:41234/#piik-client=1";
-    const fetch = vi.fn(async () => response({ ...saved, debug: true }));
-    const page = mount(fetch, { debug: true, mode: "local" });
+    const fetch = vi.fn(async () => response(saved));
+    const page = mount(fetch, { mode: "local" });
     vi.stubGlobal("window", { location: { href: "http://127.0.0.1:39722/client" } });
     try {
       await settle();
-      expect(page.state.AppDebug).toBe(true);
       fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ target }) } as ReturnType<typeof response>);
       fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ target: `${target}&launch=test-ticket` }) } as ReturnType<typeof response>);
       await page.launch({ preventDefault() {} });
@@ -350,35 +349,36 @@ describe("App launcher state recovery", () => {
       expect(JSON.parse(request.body)).toEqual({ mode: "local", port: saved.sitePort, language: "en", lanAddress: saved.lan.selected });
       const destination = new URL(page.navigate.mock.calls[0]![0] as string);
       expect(destination.origin).toBe(new URL(target).origin);
-      expect(destination.searchParams.get("debug")).toBe("1");
+      expect(destination.searchParams.has("debug")).toBe(false);
       expect(new URLSearchParams(destination.hash.slice(1)).get("piik-client")).toBe("1");
     } finally {
       page.cleanup();
       vi.unstubAllGlobals();
     }
   });
-  it("enables App diagnostics while its existing domain is running without navigating", async () => {
+  it("offers one App report while its existing domain is running, with nothing to switch on", async () => {
     const fetch = vi.fn(async () => response({ ...saved, target: "https://room.example" }));
     const page = mount(fetch);
     await settle();
     const control = runInNewContext(diagnosticExecutable, {
-      React: { createElement }, Btn, appDebug: false, debug: false, debugBusy: false,
-      loading: false, starting: true, target: page.state.Target, error: null,
-      enableDebug: page.enableDebug, exportDebug: page.exportDebug,
+      React: { createElement, Fragment }, Btn, serverState: page.state.ServerState, debugBusy: false,
+      exportDebug: page.exportDebug,
     }) as ReactElement<{ onClick(): void }>;
+    expect(control.type).toBe(Btn);
     expect(renderToStaticMarkup(control)).not.toContain("disabled");
+    fetch.mockResolvedValueOnce({ ok: true, blob: async () => new Blob(["zip"]) } as unknown as ReturnType<typeof response>);
     control.props.onClick();
     await settle();
-    expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/debug", {
+    expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/debug/export", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     });
-    expect(page.state.AppDebug).toBe(true);
+    expect(page.downloads).toHaveBeenCalledOnce();
     expect(page.state.Target).toBe("https://room.example");
     expect(page.navigate).not.toHaveBeenCalled();
     page.cleanup();
   });
   it("retries an explicit App ZIP export without navigating or changing launcher state", async () => {
-    const fetch = vi.fn(async () => response({ ...saved, debug: true }));
+    const fetch = vi.fn(async () => response(saved));
     const page = mount(fetch);
     await settle();
     fetch.mockResolvedValueOnce({ ok: false } as ReturnType<typeof response>);
@@ -392,7 +392,6 @@ describe("App launcher state recovery", () => {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     });
     expect(page.downloads).toHaveBeenCalledWith(blob, expect.stringMatching(/^piik-app-.*\.zip$/));
-    expect(page.state.AppDebug).toBe(true);
     expect(page.state.DebugError).toBe(false);
     expect(page.state.DebugBusy).toBe(false);
     expect(page.navigate).not.toHaveBeenCalled();
@@ -459,7 +458,7 @@ describe("App launcher state recovery", () => {
     const html = renderToStaticMarkup(createElement(SiteStartControls, {
       mode: "local",
       target: "http://127.0.0.1:8787/#piik-client=1",
-      entryURL: target => clientLaunchURL(target, { lang: "en", theme: "light", explicit: ["theme"] }, false, 39729),
+      entryURL: target => clientLaunchURL(target, { lang: "en", theme: "light", explicit: ["theme"] }, 39729),
       onModeChange() {},
     }));
     const entries = [...html.matchAll(/href="([^"]+)"/g)]
@@ -583,7 +582,7 @@ describe("App launcher state recovery", () => {
     for (const setter of Object.values(page.setters)) expect(setter).not.toHaveBeenCalled();
   });
 
-  it.each(["site", "startup-site", "debug", "launch"] as const)("retires stale reads as soon as a %s command starts", async (operation) => {
+  it.each(["site", "startup-site", "launch"] as const)("retires stale reads as soon as a %s command starts", async (operation) => {
     for (const failedRead of [false, true]) {
       let obsoleteSignal: AbortSignal | undefined;
       let resolveRead!: (value: ReturnType<typeof response>) => void;
@@ -601,15 +600,14 @@ describe("App launcher state recovery", () => {
       page.focus();
       if (operation === "site") await page.changeSite(saved.sites[0]!, "site", false, false);
       if (operation === "startup-site") await page.changeSite(saved.sites[0]!, "startup-site");
-      if (operation === "debug") await page.enableDebug();
       if (operation === "launch") await page.launch({ preventDefault() {} });
       expect(obsoleteSignal?.aborted).toBe(true);
       page.state.LanAddress = "192.0.2.2";
-      fetch.mockResolvedValueOnce(response({ ...saved, sites: [], debug: true }));
+      fetch.mockResolvedValueOnce(response({ ...saved, sites: [], startupSite: "https://site.example" }));
       // Focus can start a current read while the old promise is still pending.
       page.focus();
       await settle();
-      expect(page.state).toMatchObject({ Sites: [], AppDebug: true, Lan: { selected: "192.0.2.2" } });
+      expect(page.state).toMatchObject({ Sites: [], StartupSite: "https://site.example", Lan: { selected: "192.0.2.2" } });
       const committed = { ...page.state };
       if (failedRead) rejectRead(new Error("old read failed"));
       else resolveRead(response());
@@ -626,15 +624,15 @@ describe("App launcher state recovery", () => {
     const page = mount(fetch);
     await settle();
     const approve = page.changeSite(saved.sites[0]!, "site", false, false);
-    const debug = page.enableDebug();
+    const startup = page.changeSite(saved.sites[0]!, "startup-site");
     page.focus();
     expect(fetch).toHaveBeenCalledTimes(3);
     pending[0]!({ ok: true, status: 200, json: async () => ({ sites: [], startupSite: "" }) });
     await approve;
     page.retry();
     expect(fetch).toHaveBeenCalledTimes(3);
-    pending[1]!({ ok: true });
-    await debug;
+    pending[1]!({ ok: true, status: 200, json: async () => ({ sites: [], startupSite: "" }) });
+    await startup;
     page.retry();
     await settle();
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -685,7 +683,7 @@ it("keeps committed approval when the startup preference body stalls", async () 
     page.cleanup();
   });
 
-it("enters the fresh App-owned startup result once with its current debug setting and port", async () => {
+it("enters the fresh App-owned startup result once with its port", async () => {
   vi.stubGlobal("window", { location: { href: "http://127.0.0.1:39731/client?start=1" } });
   const fetch = vi.fn().mockResolvedValueOnce(response({ ...saved, starting: true } as typeof saved));
   const page = mount(fetch, { startup: true });
@@ -693,14 +691,14 @@ it("enters the fresh App-owned startup result once with its current debug settin
     await settle();
     expect(page.navigate).not.toHaveBeenCalled();
     const fresh = "http://127.0.0.1:45678/#piik-client=1";
-    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...saved, target: fresh, debug: true, controlPort: 39732 }) })
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...saved, target: fresh, controlPort: 39732 }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ target: `${fresh}&launch=fresh` }) })
       .mockResolvedValue(response(saved));
     page.retry();
     await settle();
     const destination = new URL(page.navigate.mock.calls[0]![0]);
     expect(destination.origin).toBe("http://127.0.0.1:45678");
-    expect(destination.searchParams.get("debug")).toBe("1");
+    expect(destination.searchParams.has("debug")).toBe(false);
     expect(destination.searchParams.get("piik-client-port")).toBe("39732");
     page.focus();
     await settle();

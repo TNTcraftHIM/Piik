@@ -380,7 +380,8 @@ impl App {
             }
             std::mem::take(&mut registry.hosts).into_values().collect()
         };
-        let report_shutdown = piik_channel_native::diagnostics::enabled();
+        // Shutdown progress on stderr is a developer's probe.
+        let report_shutdown = piik_channel_native::diagnostics::probes();
         if report_shutdown {
             eprintln!("App shutdown: waiting for host tasks");
         }
@@ -537,7 +538,6 @@ pub async fn serve(
             "/api/client-launcher/update",
             get(update_state).post(update_request),
         )
-        .route("/api/client-launcher/debug", post(diagnostics::enable))
         .route(
             "/api/client-launcher/debug/export",
             post(diagnostics::export),
@@ -600,11 +600,7 @@ pub async fn serve(
                     terminal::Command::Quit => { app.closing.send_replace(true); break; }
                     terminal::Command::Diagnostics => {
                         if report.is_some() { continue; }
-                        if piik_channel_native::diagnostics::enabled() {
-                            report = Some(diagnostics::export_to_directory(app.config.data_root.join("diagnostics")).boxed());
-                        } else {
-                            terminal.as_ref().unwrap().message("Enable Help → Debug in the App launcher, reproduce the issue, then press D + Enter. / 请在 App 启动页启用帮助 → 调试，复现问题后按 D + Enter。");
-                        }
+                        report = Some(diagnostics::export_to_directory(app.config.data_root.join("diagnostics")).boxed());
                     }
                     action => {
                         if action != terminal::Command::Refresh && opening.is_some() { continue; }
@@ -876,7 +872,7 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
         "ownedSites":registry.local.as_ref().map(|local| vec![&local.origin,&local.invitation]).unwrap_or_default(),
         "version":BUILD_VERSION,"revision":BUILD_REVISION,
-        "packageTarget":PACKAGE_TARGET,"controlPort":port,"debug":piik_channel_native::diagnostics::enabled()});
+        "packageTarget":PACKAGE_TARGET,"controlPort":port});
     if let Some(origin) = public_origin {
         state["publicOrigin"] = json!(origin);
     }

@@ -1,4 +1,5 @@
-//! Opt-in timing of posted events owned by the Windows App loop.
+//! Timing of posted events owned by the Windows App loop: an active probe, run only when a
+//! developer asks for diagnostic probes.
 use super::ServiceEvent;
 use piik_channel_native::diagnostics;
 use std::{
@@ -49,8 +50,8 @@ impl Samples {
 }
 
 pub(super) async fn sample(events: &EventLoopProxy<ServiceEvent>) {
-    while !diagnostics::enabled() {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    if !diagnostics::probes() {
+        return;
     }
 
     let pending = Arc::new(AtomicBool::new(false));
