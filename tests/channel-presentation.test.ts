@@ -1,5 +1,5 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
-import { memberName, memberSeatName } from "../src/client/channel/member-name";
+import { memberName } from "../src/client/channel/member-name";
 import { historyProfileIds } from "../src/client/channel/message-history";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
@@ -269,13 +269,12 @@ it("distinguishes unnamed members, chosen names and missing profiles", () => {
   expect(historyProfileIds([row])).toEqual([]);
 });
 
-it("a seat's name tag fits the seat: a name stands alone and an unnamed member is their tag", () => {
+it("keeps the guest name and identity tag together", () => {
   const id = "00000000-0000-4000-8000-000000000001";
-  const tag = memberName(id, "", true).split(" ").at(-1)!;
+  const name = memberName(id, "");
+  const tag = name.split(" ").at(-1)!;
   expect(tag).toMatch(/^#[2-9A-HJ-NP-Z]{4}$/);
-  expect(memberSeatName(id, "")).toBe(tag);
-  // A duplicated name keeps its tag in lists and hints; the seat shows the name its neighbours know.
+  expect(name).toMatch(/^(Guest|\u8bbf\u5ba2) #[2-9A-HJ-NP-Z]{4}$/);
+  expect(memberName(id, "", true)).toBe(name);
   expect(memberName(id, "Ada", true)).toBe(`Ada ${tag}`);
-  expect(memberSeatName(id, "Ada")).toBe("Ada");
-  expect(memberSeatName(id, undefined)).toBe(memberName(id, undefined));
 });

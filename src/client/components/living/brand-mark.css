@@ -1,17 +1,20 @@
 @import "../../../../site/assets/brand-motion.css";
 
 .lr-brand-lockup { display: flex; align-items: baseline; }
-.lr-brand-lockup.is-compact { align-items: center; gap: 8px; font-size: 16px; letter-spacing: -.03em; }
+.lr-brand-lockup.is-compact { gap: 8px; font-size: 16px; letter-spacing: -.03em; }
 .lr-brand-lockup.is-compact small { margin-inline-start: .4em; font-size: .7em; font-weight: 500; color: var(--muted); }
-/* The mascot's feet sit at y=29 in its 32-unit canvas; align them to the wordmark baseline. */
-.lr-brand-lockup:not(.is-compact) > .lr-brand-mark { translate: 0 9.375%; }
+
+.lr-brand-lockup > .lr-brand-mark { translate: 0 var(--brand-foot-inset); }
 .lr-brand-dot { color: #e77d38; }
 
 .lr-brand-mark {
+  /* The foot extends to y=29 plus half its stroke in the 32-unit view box. */
+  --brand-foot-inset: 5.625%;
   display: block;
   flex: 0 0 auto;
   overflow: visible;
 }
+.lr-brand-mark:is(.is-animated, .is-once) { --brand-foot-inset: 6.25%; }
 .lr-brand-loader {
   display: grid;
   width: 88px;

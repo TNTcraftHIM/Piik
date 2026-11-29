@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { Btn } from "../../components/living/primitives";
 import { formatMediaTime } from "../../media/media-time";
@@ -7,8 +7,8 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { watchSeekPosition, type WatchMedia } from "../watch-media";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 
-export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard }: {
-  media: WatchMedia; busy: boolean; confirmLabel: CopyKey; onConfirm(): void; onDiscard(): void;
+export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, children }: {
+  media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; children?: ReactNode; onConfirm(): void; onDiscard(): void;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction(true, media);
@@ -78,8 +78,9 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       </div>
     </>}
     {error && <ChannelSettingsError error={error} />}
+    {children}
     <div className="c3-private-watch-actions">
-      <Btn icon="arrowLeft" title="watch.chooseAnotherVideo" cap="watch.chooseAnotherVideo" quiet size="compact"
+      <Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
         disabled={busy} onClick={onDiscard} />
       <Btn icon="play" title={confirmLabel} cap={confirmLabel} tone="primary" size="compact"
         busy={busy} disabled={busy || !video} onClick={onConfirm} />

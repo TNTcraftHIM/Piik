@@ -137,6 +137,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
 export function AppHeader({
   led,
   appIdentity,
+  leadingControl,
   homeHref = "/",
   diagnosticControl,
   appControl,
@@ -145,6 +146,7 @@ export function AppHeader({
 }: {
   led?: React.ReactNode;
   appIdentity?: React.ReactNode;
+  leadingControl?: React.ReactNode;
   homeHref?: string;
   diagnosticControl?: React.ReactNode;
   appControl?: React.ReactNode;
@@ -155,6 +157,7 @@ export function AppHeader({
   return (
     <header className="lr-top">
       {appIdentity && <span className="lr-top-app-identity">{appIdentity}</span>}
+      {leadingControl}
       {homeHref !== "/client" && <a
         className="lr-brand"
         href={withBrowserDebug(homeHref)}

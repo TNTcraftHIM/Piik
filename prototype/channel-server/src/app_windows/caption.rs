@@ -1,7 +1,7 @@
 //! Compiled, trusted window controls; website WebViews never receive this handler.
 use super::{
     Language, ModalMaterial, ServiceEvent, Theme, WindowAction, WindowControls, CAPTION, CONTROLS,
-    MODAL_BACKDROP, PALETTE,
+    MODAL_BACKDROP, PALETTE, TYPOGRAPHY,
 };
 use anyhow::Result;
 use std::cell::{Cell, RefCell};
@@ -92,6 +92,7 @@ impl Caption {
         view.load_html(
             &CAPTION
                 .replace("__PIIK_PALETTE__", PALETTE)
+                .replace("__PIIK_TYPOGRAPHY__", TYPOGRAPHY)
                 .replace("__PIIK_MODAL_BACKDROP__", MODAL_BACKDROP)
                 .replace("__PIIK_WINDOW_CONTROLS__", CONTROLS),
         )?;

@@ -295,7 +295,8 @@ describe("Webpage watch presentation", () => {
     if (inspected) {
       expect(html.match(/<button[^>]*aria-label="Video"/g)).toHaveLength(1);
       expect(html).toContain('<summary>Playback method</summary>');
-      expect(html).toMatch(/<button[^>]*aria-label="Start watching together"(?![^>]*disabled)/);
+      expect(html).toMatch(/<button[^>]*aria-label="Local preview"(?![^>]*disabled)/);
+      expect(html).not.toContain('aria-label="Start watching together"');
     }
   });
 

@@ -1,0 +1,19 @@
+:root {
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Consolas, monospace;
+  --type-badge-size: 0.6875rem;
+  --type-badge-line: 0.875rem;
+  --type-caption-size: 0.75rem;
+  --type-caption-line: 1rem;
+  --type-label-size: 0.875rem;
+  --type-label-line: 1.25rem;
+  --type-body-size: 1rem;
+  --type-body-line: 1.5rem;
+  --type-heading-size: 1.25rem;
+  --type-heading-line: 1.75rem;
+  --type-title-size: 1.5rem;
+  --type-title-line: 2rem;
+  --type-weight-regular: 400;
+  --type-weight-strong: 600;
+}

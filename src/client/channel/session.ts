@@ -2780,8 +2780,8 @@ export class ChannelSession {
     };
     if (!selected.url || mode === "choose-source") { await discover(); return false; }
     try {
-      await this.commitPortableWatch(roomId, page, selection, selected.url);
-      return true;
+      await this.preparePortableWatch(page, selection, selected.url);
+      return false;
     } catch (error) {
       if (this.stages.get(roomId)?.sourceSelection !== selection || selection.controller.signal.aborted) throw error;
       await discover();
@@ -2794,7 +2794,7 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection, sources = selection?.watchSources;
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
     let failure: unknown = new Error("watch_source_unavailable");
-    for (const offer of watchOffers(sources, selection.page.candidatePageURL(candidateId))) {
+    for (const offer of watchOffers(sources, null)) {
       try { return await this.commitWatchOffer(roomId, offer); }
       catch (error) {
         // A room refusal leaves the picker available for an explicit retry.
@@ -2818,16 +2818,15 @@ export class ChannelSession {
       case "forward": {
         const choice = sources.choices.find(value => value.id === offer.id);
         if (!choice) throw new Error("watch_page_unavailable");
-        const associated = page.candidates.find(value => value.id === sources.candidateId)?.url === choice.displayURL;
-        if (offer.kind === "direct") return this.commitPortableWatch(roomId, page, selection, choice.displayURL, choice.format, associated);
+        if (offer.kind === "direct") return this.preparePortableWatch(page, selection, choice.displayURL, choice.format);
         const source = await page.prepareMedia(offer.id, signal, candidateId);
-        return this.commitPageSuppliedWatch(roomId, page, selection, source, source.format === choice.format ? directForwardMediaURL(choice) : undefined, associated);
+        return this.preparePageSuppliedWatch(page, selection, source, source.format === choice.format ? directForwardMediaURL(choice) : undefined);
       }
       case "indexed": {
         const video = sources.indexed.find(value => value.candidate.id === offer.videoId)?.inspection;
         const audio = offer.audioId ? sources.indexed.find(value => value.candidate.id === offer.audioId)?.inspection : undefined;
         if (!video || offer.audioId && !audio) throw new Error("watch_indexed_unsupported");
-        return this.commitPageSuppliedWatch(roomId, page, selection, await page.prepareMedia(indexedMediaSelection(video, audio), signal, candidateId));
+        return this.preparePageSuppliedWatch(page, selection, await page.prepareMedia(indexedMediaSelection(video, audio), signal, candidateId));
       }
       case "mpd": {
         const catalog = await page.inspectMpd(offer.choiceId, signal, candidateId);
@@ -2835,7 +2834,7 @@ export class ChannelSession {
         // The sharer's own picture plays first, so a track this browser cannot play is never the default.
         const tracks = defaultMpdTracks(catalog, (mimeType, codec) => typeof MediaSource === "undefined" || MediaSource.isTypeSupported(`${mimeType}; codecs="${codec}"`));
         if (!tracks) throw new Error("watch_media_unsupported");
-        return this.commitPageSuppliedWatch(roomId, page, selection, await page.prepareMedia(tracks, signal, candidateId));
+        return this.preparePageSuppliedWatch(page, selection, await page.prepareMedia(tracks, signal, candidateId));
       }
     }
   }
@@ -2856,11 +2855,10 @@ export class ChannelSession {
     const url = page.candidatePageURL(candidateId);
     return { kind: "website", ...(url && { url }), ...(mediaUrl && { mediaUrl }) };
   }
-  private async commitPortableWatch(roomId: string, page: AppPage, selection: SourceSelection, url: string, format?: WatchFormat, associated = true): Promise<void> {
+  private async preparePortableWatch(page: AppPage, selection: SourceSelection, url: string, format?: WatchFormat): Promise<void> {
     const source = this.watchPageSource(page, selection.pendingCandidateId, url);
     const media = await preparePortableWatchMedia(page, url, selection.controller.signal, format, selection.pendingCandidateId);
-    if (associated) await this.commitWatch(roomId, source, media, selection);
-    else selection.prepared = { source, media };
+    selection.prepared = { source, media };
   }
   selectWatchForwardSource = (roomId: string, choiceId: string): Promise<void> => this.action(`screen:${roomId}`,
     () => this.commitWatchOffer(roomId, { kind: "forward", id: choiceId }), false);
@@ -2890,17 +2888,16 @@ export class ChannelSession {
     if (selection.prepared) await this.releasePreparedWatch(selection);
     selection.controller.signal.throwIfAborted();
     const byteSource = await page.prepareMedia(selected, selection.controller.signal, selection.pendingCandidateId);
-    await this.commitPageSuppliedWatch(roomId, page, selection, byteSource);
+    await this.preparePageSuppliedWatch(page, selection, byteSource);
   }, false);
-  private async commitPageSuppliedWatch(roomId: string, page: AppPage, selection: SourceSelection, byteSource: WatchByteSource, mediaUrl?: string, associated = false): Promise<void> {
+  private async preparePageSuppliedWatch(page: AppPage, selection: SourceSelection, byteSource: WatchByteSource, mediaUrl?: string): Promise<void> {
     const candidateId = selection.pendingCandidateId;
     const source = this.watchPageSource(page, candidateId, mediaUrl);
     const media = await preparePageSuppliedWatchMedia(page, byteSource, selection.controller.signal, candidateId).catch(async error => {
       await selection.discovery?.refresh().catch(() => {});
       throw error;
     });
-    if (associated) await this.publishPreparedWatch(roomId, selection, source, media);
-    else selection.prepared = { source, media };
+    selection.prepared = { source, media };
   }
 
   private async releasePreparedWatch(selection: SourceSelection): Promise<void> {

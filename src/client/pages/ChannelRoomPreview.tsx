@@ -394,8 +394,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       return "started";
     },
     startPageWatch: async (roomId, candidateId) => {
+      setPageSample({ ...pageSample!, watchSources: { candidateId, choices: browserSourceChoices, indexed: [], mpd: [] } });
       if (new URLSearchParams(location.search).has("browser-source-failed")) {
-        setPageSample({ ...pageSample!, watchSources: { candidateId, choices: browserSourceChoices, indexed: [], mpd: [] } });
         throw new Error("watch_media_unplayable");
       }
       setForwarding(true); preparePageSample(roomId);
@@ -405,6 +405,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     selectWatchPage: async (roomId, candidateId, activityId, mode) => {
       const query = new URLSearchParams(location.search);
       if (!activityId && mode === "choose-source") {
+        releasePreview();
         if (query.has("mpd-tracks")) {
           setPageSample({ ...pageSample!, watchSources: { candidateId, choices: [], indexed: [], mpd: mpdSample.map(({ candidate }) => ({ candidate })) } });
           return false;
@@ -441,7 +442,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     },
     selectWatchMpdSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
     selectWatchIndexedSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
-    selectWatchForwardSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
+    selectWatchForwardSource: async (roomId, choiceId) => {
+      const choice = browserSourceChoices.find(choice => choice.id === choiceId);
+      if (!choice) throw new Error("watch_source_unavailable");
+      setForwarding(true); preparePageSample(roomId, choice.displayURL);
+    },
     selectWatchBrowserSource: async (roomId, choiceId) => {
       const choice = browserSourceChoices.find(choice => choice.id === choiceId);
       if (choice) preparePageSample(roomId, choice.displayURL);

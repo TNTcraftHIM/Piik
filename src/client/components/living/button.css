@@ -10,7 +10,8 @@
   --control-compact-size: 44px;
   --control-dense-size: 36px;
   --control-icon-size: 18px;
-  --control-label-size: 12.5px;
+  --control-label-line: var(--type-caption-line);
+  --control-label-size: var(--type-caption-size);
   --control-border-width: 2px;
   --control-hover-transform: translateY(-2px);
   --control-press-transform: translateY(2px);
@@ -18,7 +19,8 @@
 }
 button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 :root[data-living-room] {
-  --control-label-size: 14px;
+  --control-label-line: var(--type-label-line);
+  --control-label-size: var(--type-label-size);
   --control-selected: color-mix(in srgb, var(--ink) 10%, transparent);
   --control-selected-ink: var(--ink);
 }
@@ -36,7 +38,8 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   background: var(--paper);
   color: var(--ink);
   font-size: var(--control-label-size);
-  font-weight: 600;
+  line-height: var(--control-label-line);
+  font-weight: var(--type-weight-strong);
   white-space: nowrap;
   text-decoration: none;
   box-shadow: var(--control-shadow);
@@ -52,7 +55,7 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn.is-on { border-color: var(--action); background: var(--control-selected); color: var(--control-selected-ink); box-shadow: inset 0 0 0 1px var(--action), var(--control-shadow); }
 .lr-btn.is-on:active:not(:disabled):not([aria-disabled="true"]) { box-shadow: inset 0 0 0 1px var(--action); }
 :root[data-living-room] .lr-btn.is-on { border-color: transparent; box-shadow: none; }
-.lr-btn .lr-cap { margin-left: 2px; font-size: var(--control-label-size); font-weight: 600; }
+.lr-btn .lr-cap { margin-left: 2px; font: inherit; }
 .lr-btn > .lr-glyph { width: var(--button-icon-size, var(--control-icon-size)); height: var(--button-icon-size, var(--control-icon-size)); pointer-events: none; }
 .lr-btn.is-compact { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .lr-btn.is-dense { --button-size: var(--control-dense-size); --button-padding: 8px; --button-icon-size: 16px; }

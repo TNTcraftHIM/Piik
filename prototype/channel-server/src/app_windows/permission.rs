@@ -1,5 +1,5 @@
 //! A trusted, owner-bound prompt holds each deferred camera or microphone request.
-use super::{window_builder, Language, ServiceEvent, Theme, CONTROLS, PALETTE};
+use super::{window_builder, Language, ServiceEvent, Theme, CONTROLS, PALETTE, TYPOGRAPHY};
 use anyhow::Result;
 use std::{
     cell::{Cell, RefCell},
@@ -290,6 +290,7 @@ impl Prompt {
         webview.load_html(
             &DOCUMENT
                 .replace("__PIIK_PALETTE__", PALETTE)
+                .replace("__PIIK_TYPOGRAPHY__", TYPOGRAPHY)
                 .replace("__PIIK_BUTTONS__", BUTTONS)
                 .replace("__PIIK_PANEL__", PANEL)
                 .replace("__PIIK_BRAND_MARK__", BRAND_MARK)
