@@ -354,28 +354,10 @@ impl Authority {
     /// Apply a validated request only through its current connection binding.
     pub fn handle(&mut self, connection: Uuid, request: Request, now: u64) -> Handled {
         // Undoing a turn also undoes its expiry; the next turn expires again.
-        let mut before = Self::undoable(&request.command).then(|| Box::new(self.clone()));
+        let mut before = request.command.undoable().then(|| Box::new(self.clone()));
         let mut effects = self.expire(now);
         let outcome = self.turn(connection, request, now, &mut effects, &mut before);
         Handled { effects, outcome }
-    }
-
-    /// Commands whose durable change is undone when it cannot be saved.
-    fn undoable(command: &Command) -> bool {
-        match command {
-            Command::Join { .. }
-            | Command::SetProfile { .. }
-            | Command::UpdateDomain { .. }
-            | Command::SetRoomCreationPolicy { .. }
-            | Command::AdmitRoom { .. }
-            | Command::DeleteRoom { .. }
-            | Command::HostRegister { .. } => true,
-            Command::HostOutput { output, .. } => output
-                .reply
-                .as_ref()
-                .is_some_and(|reply| matches!(reply.result, RoomResult::Deleted { .. })),
-            _ => false,
-        }
     }
 
     fn undo(before: &mut Option<Box<Self>>, reply: ReplyTo) -> Undo {

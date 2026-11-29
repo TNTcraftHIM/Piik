@@ -753,12 +753,7 @@ impl RoomRuntime {
             history: None,
             policy_changed: false,
         };
-        let needs_peer = matches!(&command,
-            Command::Publish { .. } | Command::Subscribe { enabled: true, .. }
-            | Command::Voice { joined: true, .. } | Command::FileOffer { available: true, .. }
-            | Command::FileReceive { enabled: true, .. }
-            | Command::JoinWatch { mode: Some(crate::wire::WatchMode::Peer), .. });
-        if needs_peer && !endpoints.get(&session).is_some_and(Endpoint::online_peer) {
+        if command.needs_peer() && !endpoints.get(&session).is_some_and(Endpoint::online_peer) {
             return Err("peer_transport_unavailable");
         }
         match command {

@@ -787,30 +787,17 @@ impl Channel {
     }
 
     pub(crate) fn command_room(&self, session: Uuid, command: &Command) -> Option<String> {
-        match command {
-            Command::StartWatch { room_id, .. }
-            | Command::SetWatchByteSource { room_id, .. }
-            | Command::UpdateWatch { room_id, .. }
-            | Command::JoinWatch { room_id, .. }
-            | Command::StopWatch { room_id, .. }
-            | Command::Browse { room_id, .. }
-            | Command::RoomDataState { room_id, .. }
-            | Command::FileOffer { room_id, .. }
-            | Command::ByteBranchRefused { room_id, .. }
-            | Command::ForwardingAvailable { room_id, .. }
-            | Command::FileReceive { room_id, .. }
-            | Command::ObserveFiles { room_id, .. }
-            | Command::UpdateRoom { room_id, .. }
-            | Command::EnterRoom { room_id, .. }
-            | Command::RoomInvite { room_id }
-            | Command::GetRoomInvite { room_id }
-            | Command::RevokeRoomAccess { room_id, .. }
-            | Command::Voice { room_id, .. } => Some(room_id.clone()),
-            Command::RelayCapacity { room_id, .. } => Some(room_id.clone()),
-            Command::Publish { publication } => Some(publication.room_id.clone()),
-            Command::Subscribe { publication_id, enabled: false, .. } => {
-                self.publication_room_id(*publication_id).or_else(|| {
-                    let old = crate::wire::ViewSource::Screen(*publication_id);
+        let Route::Room(address) = command.route() else {
+            return None;
+        };
+        match address {
+            RoomAddress::Id(room_id) => Some(room_id.to_owned()),
+            RoomAddress::Publication(publication_id) => {
+                self.publication_room_id(publication_id).or_else(|| {
+                    let Command::Subscribe { enabled: false, .. } = command else {
+                        return None;
+                    };
+                    let old = crate::wire::ViewSource::Screen(publication_id);
                     self.remote.iter().find_map(|(id, room)| {
                         let view = room.projection.as_ref()?.views.get(&session)?;
                         (view.authorized && view.handoffs.iter().any(|p| p.predecessor == old))
@@ -818,21 +805,10 @@ impl Channel {
                     })
                 })
             }
-            Command::Unpublish { publication_id, .. }
-            | Command::SetScreenDirectLimit { publication_id, .. }
-            | Command::SetTitle { publication_id, .. }
-            | Command::SetPaused { publication_id, .. }
-            | Command::TransferSource { publication_id, .. }
-            | Command::Subscribe { publication_id, .. } => {
-                self.publication_room_id(*publication_id)
-            }
-            Command::FlowState {
-                flow_id, pair_id, ..
-            } => self
+            RoomAddress::Flow { pair_id, flow_id } => self
                 .transports
-                .flow(*pair_id, *flow_id)
+                .flow(pair_id, flow_id)
                 .and_then(|flow| self.publication_room_id(flow.publication_id)),
-            _ => None,
         }
     }
 
@@ -1358,24 +1334,18 @@ impl Channel {
     }
 
     pub(crate) fn current_report(&self, session: Uuid, command: &Command) -> bool {
-        match command {
-            Command::RoomDataState {
-                room_id, pair_id, ..
-            } => {
-                self.peer(session, *pair_id).is_some()
-                    && self.transports.serves_room(*pair_id, room_id)
+        match command.pair_report() {
+            None => true,
+            Some(PairReport::Link(pair_id)) => self.peer(session, pair_id).is_some(),
+            Some(PairReport::RoomData { pair_id, room_id }) => {
+                self.peer(session, pair_id).is_some()
+                    && self.transports.serves_room(pair_id, room_id)
             }
-            Command::FlowState {
-                flow_id,
+            Some(PairReport::Flow {
                 pair_id,
+                flow_id,
                 state,
-            } => self
-                .flow_direction(session, *pair_id, *flow_id, *state)
-                .is_some(),
-            Command::Signal { pair_id, .. } | Command::LinkState { pair_id, .. } => {
-                self.peer(session, *pair_id).is_some()
-            }
-            _ => true,
+            }) => self.flow_direction(session, pair_id, flow_id, state).is_some(),
         }
     }
 
