@@ -20,14 +20,16 @@ export type WatchOffer =
   | { kind: "indexed"; videoId: string; audioId?: string }
   /** A manifest; its tracks are chosen once it has been read. */
   | { kind: "mpd"; choiceId: string }
-  /** Nothing could be taken out of the page: each person plays it in their own App. */
+  /** The page itself: each person plays it in their own App. A person chooses this; a start never falls back to it. */
   | { kind: "website" };
 
 /**
- * Use Native's player URL first when it is readable. For a blob player the remaining frame resources
- * carry observation order only. Try each resource's playback methods together.
+ * The media a start tries, in order. Use Native's player URL first when it is readable. For a blob
+ * player the remaining frame resources carry observation order only. Try each resource's playback
+ * methods together. The original page is not among them: playing the page in each person's own App
+ * is another way of watching, with the site's own player and sound, and is entered by its own choice.
  */
-export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexed" | "mpd">, pageURL: string | null): WatchOffer[] {
+export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexed" | "mpd">): WatchOffer[] {
   const ranked: { order: number; offer: WatchOffer }[] = [];
   for (const choice of sources.choices) {
     ranked.push({ order: choice.order, offer: { kind: "forward", id: choice.id } },
@@ -41,9 +43,7 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
     const video = sources.indexed.find(choice => choice.candidate.id === tracks.videoId)!;
     ranked.push({ order: video.candidate.order, offer: { kind: "indexed", ...tracks } });
   }
-  const offers = ranked.sort((a, b) => a.order - b.order).map(value => value.offer);
-  if (pageURL) offers.push({ kind: "website" });
-  return offers;
+  return ranked.sort((a, b) => a.order - b.order).map(value => value.offer);
 }
 
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);

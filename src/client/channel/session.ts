@@ -2794,7 +2794,7 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection, sources = selection?.watchSources;
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
     let failure: unknown = new Error("watch_source_unavailable");
-    for (const offer of watchOffers(sources, null)) {
+    for (const offer of watchOffers(sources)) {
       try { return await this.commitWatchOffer(roomId, offer); }
       catch (error) {
         // A room refusal leaves the picker available for an explicit retry.

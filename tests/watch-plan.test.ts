@@ -16,15 +16,15 @@ function track(value: number, kind: "video" | "audio", extra: Partial<{ codec: s
     language: "und", role: extra.role ?? "", width: height && Math.round(height * 16 / 9), height, bandwidth: extra.bandwidth ?? null, frameRate: null };
 }
 
-test("a start tries the page's own source first, with the site's address behind the App's bytes, and the page last", () => {
+test("a start tries the page's own source first, with the site's address behind the App's bytes, and never the page itself", () => {
   const choices = [{ id: id(1), order: 1, displayURL: "https://media.test/master.m3u8", name: "master.m3u8", format: "hls" as const },
     { id: id(2), order: 2, displayURL: "https://media.test/film.mp4", name: "film.mp4", format: "file" as const }];
   const mpd = [{ candidate: { id: id(3), order: 3, name: "manifest.mpd", hostname: "media.test" } }];
-  expect(watchOffers({ choices, indexed: [indexed(4, "video", [1280, 720]), indexed(5, "audio")], mpd }, "https://site.test/watch")).toEqual([
+  expect(watchOffers({ choices, indexed: [indexed(4, "video", [1280, 720]), indexed(5, "audio")], mpd })).toEqual([
     { kind: "forward", id: id(1) }, { kind: "direct", id: id(1) }, { kind: "forward", id: id(2) }, { kind: "direct", id: id(2) },
-    { kind: "mpd", choiceId: id(3) }, { kind: "indexed", videoId: id(4), audioId: id(5) }, { kind: "website" }]);
-  expect(watchOffers({ choices: [], indexed: [], mpd: [] }, null)).toEqual([]);
-  expect(watchOffers({ choices: [], indexed: [], mpd: [] }, "https://site.test/watch")).toEqual([{ kind: "website" }]);
+    { kind: "mpd", choiceId: id(3) }, { kind: "indexed", videoId: id(4), audioId: id(5) }]);
+  // A page nothing can be taken out of offers nothing: its start fails, and the page is the person's to choose.
+  expect(watchOffers({ choices: [], indexed: [], mpd: [] })).toEqual([]);
 });
 
 test("separately loaded tracks default to the largest picture and retain audio order on equal durations", () => {
@@ -39,7 +39,7 @@ test("an earlier advertisement audio track does not replace the selected picture
   const tracks = [indexed(1, "video", [1920, 1080], 4), indexed(2, "audio", undefined, 2.02322),
     indexed(3, "video", [320, 180], 4.004), indexed(4, "audio", undefined, 4.02322),
     indexed(5, "audio", undefined, 4.02322)];
-  expect(watchOffers({ choices: [], indexed: tracks, mpd: [] }, null))
+  expect(watchOffers({ choices: [], indexed: tracks, mpd: [] }))
     .toEqual([{ kind: "indexed", videoId: id(1), audioId: id(4) }]);
 });
 
@@ -75,8 +75,8 @@ test.each([true, false])("the App's source order survives mixed DASH and HLS lis
     indexedCandidates: [], byteSource: null,
   }), () => {}, () => {});
   const { choices, mpdCandidates } = await page.mediaSources();
-  const offers = watchOffers({ choices, mpd: mpdCandidates.map(candidate => ({ candidate })), indexed: [] }, page.url);
+  const offers = watchOffers({ choices, mpd: mpdCandidates.map(candidate => ({ candidate })), indexed: [] });
   const hls = [{ kind: "forward", id: id(2) }, { kind: "direct", id: id(2) }];
   const dash = { kind: "mpd", choiceId: id(3) };
-  expect(offers).toEqual([...(dashFirst ? [dash, ...hls] : [...hls, dash]), { kind: "website" }]);
+  expect(offers).toEqual(dashFirst ? [dash, ...hls] : [...hls, dash]);
 });
