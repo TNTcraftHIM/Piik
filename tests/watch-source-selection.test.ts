@@ -64,7 +64,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     choices = [b];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([b]));
-    await expect(session.selectWatchForwardSource("room", b.id, false)).rejects.toThrow("watch_media_access_denied");
+    await expect(session.selectWatchForwardSource("room", b.id)).rejects.toThrow("watch_media_access_denied");
     choices = [c];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([c]));
@@ -72,7 +72,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     expect(request).not.toHaveBeenCalled();
 
     const read = vi.spyOn(page, "read").mockRejectedValueOnce(new Error("page_candidate_unavailable"));
-    await expect(session.selectWatchBrowserSource("room", null, false)).rejects.toThrow("page_candidate_unavailable");
+    await expect(session.selectWatchBrowserSource("room", null)).rejects.toThrow("page_candidate_unavailable");
     read.mockRestore();
     expect(session.watchPage("room")?.watchSources).toBe(sources);
     expect(dispose).not.toHaveBeenCalled();
@@ -87,7 +87,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
       expect(dispose).not.toHaveBeenCalled();
     } else if (finish === "unknown") {
       request.mockRejectedValueOnce(new Error("unknown_outcome"));
-      await expect(session.selectWatchBrowserSource("room", null, false)).rejects.toThrow("unknown_outcome");
+      await expect(session.selectWatchBrowserSource("room", null)).rejects.toThrow("unknown_outcome");
       expect(dispose).toHaveBeenCalledOnce();
     } else {
       await session.cancelScreenSelection("room");

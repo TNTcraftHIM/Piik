@@ -15864,7 +15864,7 @@ test('explicit file forwarding publishes the selected direct URL and retains the
     expect(prepare).not.toHaveBeenCalled(); expect(dispose).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.get('old')).toBe(incumbent);
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    const forwarding = session.selectWatchForwardSource('first', choice.id, false);
+    const forwarding = session.selectWatchForwardSource('first', choice.id);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(prepare).toHaveBeenCalledWith(choice.id, expect.any(AbortSignal), undefined);
@@ -18014,7 +18014,7 @@ test.each(['direct', 'fallback'] as const)('late original-page confirmation afte
     let confirm!: () => void;
     vi.spyOn(page, 'select').mockImplementationOnce(() => new Promise<void>(resolve => { confirm = resolve; }));
     const pending = mode === 'direct' ? session.selectWatchPage('first', candidateId, undefined, false, 'original-page')
-      : session.selectWatchBrowserSource('first', null, false);
+      : session.selectWatchBrowserSource('first', null);
     await session.cancelScreenSelection('first');
     session.browse('second');
     vi.mocked(app.preparePage).mockResolvedValueOnce(next);
@@ -18597,8 +18597,8 @@ test.each(['indexed', 'mpd'] as const)('opaque webpage forwarding does not requi
     await session.selectWatchPage('first', candidateId, undefined, false, 'choose-source');
     if (kind === 'mpd') await session.inspectWatchMpdSource('first', mpd.candidate.id, new AbortController().signal);
     let failure: unknown;
-    await (kind === 'indexed' ? session.selectWatchIndexedSource('first', video.candidate.id, undefined, false)
-      : session.selectWatchMpdSource('first', mpd.selected, false));
+    await (kind === 'indexed' ? session.selectWatchIndexedSource('first', video.candidate.id)
+      : session.selectWatchMpdSource('first', mpd.selected));
     const preview = session.watchPreview('first')!;
     expect(preview).toBeDefined();
     const publishing = session.confirmWatchPreview('first', preview).catch(error => { failure = error; });

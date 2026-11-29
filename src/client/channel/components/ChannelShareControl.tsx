@@ -580,11 +580,11 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   };
   const commitSource = (choice: SourceChoice) => {
     switch (choice.kind) {
-      case "website": return channel.selectWatchBrowserSource(roomId, null, false);
-      case "direct": return channel.selectWatchBrowserSource(roomId, choice.id, false);
-      case "forward": return channel.selectWatchForwardSource(roomId, choice.id, false);
-      case "indexed": return channel.selectWatchIndexedSource(roomId, choice.videoId, choice.audioId, false);
-      case "mpd": return channel.selectWatchMpdSource(roomId, choice.selection, false);
+      case "website": return channel.selectWatchBrowserSource(roomId, null);
+      case "direct": return channel.selectWatchBrowserSource(roomId, choice.id);
+      case "forward": return channel.selectWatchForwardSource(roomId, choice.id);
+      case "indexed": return channel.selectWatchIndexedSource(roomId, choice.videoId, choice.audioId);
+      case "mpd": return channel.selectWatchMpdSource(roomId, choice.selection);
     }
   };
   const pageSourcesHeading = useRef<HTMLHeadingElement>(null);

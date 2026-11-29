@@ -627,7 +627,7 @@ export class ChannelSession {
           }
         }
         for (const id of this.watching.keys()) {
-          if (!event.state.subscriptions.includes(id) && !this.view.pending.has(`watch:${id}`)) void this.watch(id).catch(() => {});
+          if (!event.state.subscriptions.includes(id) && !this.pendingActions.has(`watch:${id}`)) void this.watch(id).catch(() => {});
         }
       }
       this.browse(this.roomId);
@@ -752,7 +752,7 @@ export class ChannelSession {
     }
     for (const [id, watch] of this.watching) {
       const publication = state.publications.find(value => value.id === id);
-      if (!publication && (watch.query || !this.view.pending.has(`watch:${id}`))) this.retireWatch(id);
+      if (!publication && (watch.query || !this.pendingActions.has(`watch:${id}`))) this.retireWatch(id);
       if (watch.playbackError !== undefined) {
         const before = this.view.state?.publications.find(value => value.id === id);
         const room = state.channel.rooms.find(value => value.id === publication?.roomId);
@@ -1206,7 +1206,7 @@ export class ChannelSession {
 
   private async syncAppWatching(resync = false): Promise<void> {
     if (this.closed || this.view.connection !== "connected") return;
-    const watches = [...this.watching].filter(([id, watch]) => !this.local.has(id) && !watch.retry && !this.view.pending.has(`watch:${id}`));
+    const watches = [...this.watching].filter(([id, watch]) => !this.local.has(id) && !watch.retry && !this.pendingActions.has(`watch:${id}`));
     if (!watches.length) return;
     const socket = this.socket, sessionId = this.view.sessionId;
     const app = this.app?.connected ? this.app : undefined;
@@ -1221,7 +1221,7 @@ export class ChannelSession {
     // Cached placement hints are not authority acknowledgements after recovery.
     for (const [publicationId, watch] of watches) {
       if (this.watching.get(publicationId) !== watch || watch.retry
-        || this.view.pending.has(`watch:${publicationId}`) || !resync && watch.helperSessionId === helperSessionId) continue;
+        || this.pendingActions.has(`watch:${publicationId}`) || !resync && watch.helperSessionId === helperSessionId) continue;
       watch.helperSessionId = helperSessionId;
       // Assistance changes route placement; failure must not withdraw the watch.
       void this.request({ type: "subscribe", publicationId, enabled: true, helperSessionId }).then(() => {
@@ -1345,7 +1345,7 @@ export class ChannelSession {
         if (this.readings.get(id) !== current || this.socket !== current.socket || !this.wantedReadings().has(id)) return;
         this.retireReadings();
         if (this.view.self && this.conversationBinding(id) === current.reader.bindingId) current.reader.admit(this.view.self.id);
-        if (this.roomId !== id || current.history || this.view.pending.has(`history:${id}`)) return;
+        if (this.roomId !== id || current.history || this.pendingActions.has(`history:${id}`)) return;
         const history = this.histories.get(id), rows = history?.messages;
         const latest = history?.paging?.atLatest !== false;
         const refresh: HistoryRefresh | undefined = rows?.length ? { from: rows[0].seq,
@@ -1420,9 +1420,9 @@ export class ChannelSession {
         return current.get("room") === roomId && current.get("invite") === key ? current : null;
       };
       const entry = `enter:${roomId}`;
-      if (this.view.pending.has(entry)) {
+      if (this.pendingActions.has(entry)) {
         const checkSession = this.sessionContext();
-        await this.waitForState(() => !this.view.pending.has(entry));
+        await this.waitForState(() => !this.pendingActions.has(entry));
         checkSession();
         if (!currentInvitation()) return null;
       }
@@ -1491,7 +1491,7 @@ export class ChannelSession {
         if (this.histories.get(roomId)?.paging?.atLatest === false)
           void this.requestHistory(roomId, undefined, false, { clearError: false }).catch(() => {});
       };
-      if (reading.history && this.view.pending.has(`history:${roomId}`)) void reading.history.then(follow, follow);
+      if (reading.history && this.pendingActions.has(`history:${roomId}`)) void reading.history.then(follow, follow);
       else follow();
     }
   });
@@ -1574,7 +1574,7 @@ export class ChannelSession {
   private requestHistory(roomId: string, before?: number, replace = false, options: { clearError?: boolean; signal?: AbortSignal; bindingId?: string } = {}): Promise<void> {
     const reading = this.readings.get(roomId);
     if (reading) delete reading.followLatest;
-    const pending = this.view.pending.has(`history:${roomId}`);
+    const pending = this.pendingActions.has(`history:${roomId}`);
     const loading = this.action(`history:${roomId}`, () => this.request(
       fullHistoryCommand(roomId, before), undefined, roomId, { signal: options.signal, replaceHistory: replace, bindingId: options.bindingId }), !options.signal, options);
     if (reading && !pending) reading.history = loading;
@@ -2669,7 +2669,7 @@ export class ChannelSession {
     await Promise.all([...this.watchPlayers()].map(async ([id, player]) => {
       // Once the candidate requests its mode, it owns the subscription until commit or cancellation.
       if (player.mode === null || player.signal.aborted || this.hasJoiningWatchCandidate(id)
-        || this.waitingWatchPages.get(id)?.browser && this.view.pending.has(`watch-video:${id}`)) return;
+        || this.waitingWatchPages.get(id)?.browser && this.pendingActions.has(`watch-video:${id}`)) return;
       try {
         await this.joinWatchAndSyncClock(id, player, player.mode);
         if (player.owner && this.watchPlayer(id) === player) await this.reconcileWatchBytes(id, player);
@@ -2839,8 +2839,8 @@ export class ChannelSession {
       }
     }
   }
-  selectWatchBrowserSource = (roomId: string, choiceId: string | null, reportError = true): Promise<void> => this.action(`screen:${roomId}`,
-    () => this.commitWatchOffer(roomId, choiceId === null ? { kind: "website" } : { kind: "direct", id: choiceId }), reportError);
+  selectWatchBrowserSource = (roomId: string, choiceId: string | null): Promise<void> => this.action(`screen:${roomId}`,
+    () => this.commitWatchOffer(roomId, choiceId === null ? { kind: "website" } : { kind: "direct", id: choiceId }), false);
   private async commitOriginalPageWatch(roomId: string, page: AppPage, selection: SourceSelection, candidateId: string): Promise<void> {
     const confirmPage = () => page.select(candidateId, true);
     if (!selection.borrowed) {
@@ -2862,10 +2862,10 @@ export class ChannelSession {
     if (associated) await this.commitWatch(roomId, source, media, selection);
     else selection.prepared = { source, media };
   }
-  selectWatchForwardSource = (roomId: string, choiceId: string, reportError = true): Promise<void> => this.action(`screen:${roomId}`,
-    () => this.commitWatchOffer(roomId, { kind: "forward", id: choiceId }), reportError);
-  selectWatchIndexedSource = (roomId: string, videoId: string, audioId?: string, reportError = true): Promise<void> => this.action(`screen:${roomId}`,
-    () => this.commitWatchOffer(roomId, { kind: "indexed", videoId, ...(audioId ? { audioId } : {}) }), reportError);
+  selectWatchForwardSource = (roomId: string, choiceId: string): Promise<void> => this.action(`screen:${roomId}`,
+    () => this.commitWatchOffer(roomId, { kind: "forward", id: choiceId }), false);
+  selectWatchIndexedSource = (roomId: string, videoId: string, audioId?: string): Promise<void> => this.action(`screen:${roomId}`,
+    () => this.commitWatchOffer(roomId, { kind: "indexed", videoId, ...(audioId ? { audioId } : {}) }), false);
   inspectWatchMpdSource = (roomId: string, choiceId: string, signal: AbortSignal, activityId?: string): Promise<NativePageMpdCatalog> => this.action(activityId ? `watch-source:${activityId}` : `screen:${roomId}`, async () => {
     const selection = activityId ? undefined : this.stages.get(roomId)?.sourceSelection;
     const player = activityId ? this.watchPlayer(activityId) : undefined;
@@ -2884,14 +2884,14 @@ export class ChannelSession {
     }
     return catalog;
   }, false);
-  selectWatchMpdSource = (roomId: string, selected: NativePageMpdSelection, reportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  selectWatchMpdSource = (roomId: string, selected: NativePageMpdSelection): Promise<void> => this.action(`screen:${roomId}`, async () => {
     const selection = this.stages.get(roomId)?.sourceSelection, page = selection?.page;
     if (!selection || !page || !selection.watchSources?.mpd.some(choice => choice.catalog?.sourceId === selected.sourceId)) throw new Error("watch_page_unavailable");
     if (selection.prepared) await this.releasePreparedWatch(selection);
     selection.controller.signal.throwIfAborted();
     const byteSource = await page.prepareMedia(selected, selection.controller.signal, selection.pendingCandidateId);
     await this.commitPageSuppliedWatch(roomId, page, selection, byteSource);
-  }, reportError);
+  }, false);
   private async commitPageSuppliedWatch(roomId: string, page: AppPage, selection: SourceSelection, byteSource: WatchByteSource, mediaUrl?: string, associated = false): Promise<void> {
     const candidateId = selection.pendingCandidateId;
     const source = this.watchPageSource(page, candidateId, mediaUrl);
@@ -2958,8 +2958,8 @@ export class ChannelSession {
     while (true) {
       actual = page.selectedCandidateId ? (await page.mediaSources()).byteSource : null;
       if (!current() || sameWatchByteSource(declared, actual)) return;
-      if (!this.view.pending.has(key)) break;
-      await this.waitForState(() => !current() || !this.view.pending.has(key));
+      if (!this.pendingActions.has(key)) break;
+      await this.waitForState(() => !current() || !this.pendingActions.has(key));
       if (!current()) return;
     }
     await this.action(key, async () => {
@@ -3766,7 +3766,7 @@ export class ChannelSession {
       this.refreshActivity();
       if (this.view.connection !== "connected") return;
       const command = { type: "set_paused" as const, publicationId, paused };
-      if (this.view.pending.has(`pause:${publicationId}`)) { this.send(command); return; }
+      if (this.pendingActions.has(`pause:${publicationId}`)) { this.send(command); return; }
       await this.action(`pause:${publicationId}`, async () => {
         try { await this.request(command, undefined, publication.roomId); }
         catch (error) { if (!(error instanceof Error) || error.message !== "disconnected") throw error; }
