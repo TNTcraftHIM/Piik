@@ -38,7 +38,9 @@ export class EncryptedInput extends EventTarget implements InputTransport {
       this.transmit({ id: this.identity.endpointId, epoch: this.epoch, data: btoa(String.fromCharCode(...bytes)) });
     }).catch(() => this.close()).finally(() => { this.bufferedAmount -= plain.length; });
   }
-  receive(data: string): void {
+  /** `data` is whatever a peer put in its frame. Anything but text is dropped before it is counted. */
+  receive(data: unknown): void {
+    if (typeof data !== "string") return;
     if (this.incomingBase64Chars + data.length > MAX_QUEUED_BASE64_CHARS) { this.close(); return; }
     this.incomingBase64Chars += data.length;
     this.inbound = this.inbound.then(async () => {

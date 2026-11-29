@@ -4,6 +4,7 @@ import { picturePoint, rotatePicturePoint, rotatePictureDelta, type VideoRotatio
 import { INPUT_FRAME_BYTES } from "../src/shared/core-limits";
 import { inputFrameFits, matchesRemoteShortcut, remoteInputStateSchema, remoteTextFits } from "../src/client/remote-control/protocol";
 import { RemoteGamepad } from "../src/client/remote-control/gamepad";
+import { EncryptedInput } from "../src/client/remote-control/input-route";
 
 it("recognizes only the selected local release chord outside IME composition", () => {
   const chord = { code: "F9", ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, isComposing: false,
@@ -28,6 +29,15 @@ it("admits text by both UTF-8 content and escaped command size", () => {
   expect(remoteTextFits("😀".repeat(512) + "a")).toBe(false);
   expect(remoteTextFits('"'.repeat(1998))).toBe(true);
   expect(remoteTextFits('"'.repeat(1998) + "a")).toBe(false);
+});
+
+it("keeps its inbound budget when a peer's packet carries something that is not text", () => {
+  const input = new EncryptedInput({ endpointId: "a".repeat(32), secret: "00".repeat(32) }, { sent: 0n }, () => {});
+  // Counted as text, an object's missing length made the budget NaN, and no later packet could exceed it.
+  input.receive({});
+  expect(input.readyState).toBe("open");
+  input.receive("A".repeat(8193));
+  expect(input.readyState).toBe("closed");
 });
 
 class Channel extends EventTarget {
