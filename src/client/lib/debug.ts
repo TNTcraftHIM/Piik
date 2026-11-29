@@ -29,16 +29,48 @@ export function withBrowserDebug(target: string, enabled = browserDebugProbes): 
   return url.href;
 }
 
-const MAX_EVENTS = 8_192;
+// Each kind of event keeps its own newest few hundred, as a system log keeps separate buffers:
+// an event repeated all session long cannot push out the rare one that explains a failure.
+const MAX_EVENTS_PER_KIND = 512;
 const MAX_BYTES = 8 * 1024 * 1024;
 // Match the Long Animation Frames API's threshold (w3.org/TR/long-animation-frames/).
 const LONG_ANIMATION_FRAME_MS = 50;
-const events: Array<{ record: BrowserDebugEvent; bytes: number }> = [];
+interface Kind { entries: Array<{ record: BrowserDebugEvent; bytes: number }>; bytes: number }
+const kinds = new Map<string, Kind>();
 const startedAt = new Date().toISOString();
 const started = performance.now();
 let sequence = 0, retainedBytes = 0, evictedEvents = 0, truncatedEvents = 0;
 // While a report is being made, what the live owners say of themselves is its state.
 let collecting: BrowserDebugEvent[] | null = null;
+/**
+ * Whether a repeated measurement has somewhere worth going: a developer's probes, or the report
+ * being made, whose state it is. The history itself keeps what changed, not every sample of it.
+ */
+export const browserDebugSampling = (): boolean => browserDebugProbes || collecting !== null;
+
+function evictOldest(kind: Kind): void {
+  const oldest = kind.entries.shift()!;
+  kind.bytes -= oldest.bytes;
+  retainedBytes -= oldest.bytes;
+  evictedEvents++;
+}
+
+function retain(record: BrowserDebugEvent): void {
+  const bytes = new TextEncoder().encode(JSON.stringify(record)).byteLength;
+  const name = `${record.scope}/${record.event}`;
+  let kind = kinds.get(name);
+  if (!kind) kinds.set(name, kind = { entries: [], bytes: 0 });
+  kind.entries.push({ record, bytes });
+  kind.bytes += bytes;
+  retainedBytes += bytes;
+  if (kind.entries.length > MAX_EVENTS_PER_KIND) evictOldest(kind);
+  // Over the whole budget, the kind that holds the most gives up its oldest.
+  while (retainedBytes > MAX_BYTES) {
+    let heaviest = kind;
+    for (const candidate of kinds.values()) if (candidate.bytes > heaviest.bytes) heaviest = candidate;
+    evictOldest(heaviest);
+  }
+}
 const secretKey = /(?:token|password|passwd|secret|credential|authorization|cookie|private.?key|ice.?pwd|ufrag|usernamefragment|sdp|grant)|^(?:candidate|title|displayName|text)$/i;
 
 function safeText(value: string): string {
@@ -123,14 +155,8 @@ export function debugEvent(scope: string, event: string, details: DebugDetails =
       ...(safe.truncated ? { truncated: true } : {}),
     };
     collecting?.push(record);
-    const bytes = new TextEncoder().encode(JSON.stringify(record)).byteLength;
-    events.push({ record, bytes });
-    retainedBytes += bytes;
+    retain(record);
     if (safe.truncated) truncatedEvents++;
-    while (events.length > MAX_EVENTS || retainedBytes > MAX_BYTES) {
-      retainedBytes -= events.shift()!.bytes;
-      evictedEvents++;
-    }
     if (browserDebugProbes) console.info("[piik]", record);
   } catch { /* Diagnostics must not interrupt the operation being observed. */ }
 }
@@ -152,7 +178,8 @@ export function debugOperation(scope: string, event: string, details: DebugDetai
 }
 
 function snapshot(): BrowserDebugEvent[] {
-  return structuredClone(events.map(({ record }) => record));
+  return structuredClone([...kinds.values()].flatMap(kind => kind.entries.map(({ record }) => record))
+    .sort((left, right) => left.sequence - right.sequence));
 }
 
 const exportCollectors = new Set<{ name: string; collect: () => void | Promise<void> }>();
@@ -216,7 +243,7 @@ async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
       revision: buildEnvironment?.VITE_PIIK_REVISION ?? "development" },
     asset: new URL(import.meta.url).pathname.split("/").at(-1),
     environment: sanitize(environment).value,
-    history: { maxEvents: MAX_EVENTS, maxBytes: MAX_BYTES, retainedBytes,
+    history: { maxEventsPerKind: MAX_EVENTS_PER_KIND, maxBytes: MAX_BYTES, retainedBytes,
       retainedEvents: history.length, evictedEvents, truncatedEvents,
       firstSequence: history[0]?.sequence ?? null, lastSequence: history.at(-1)?.sequence ?? null,
       firstAt: history[0]?.at ?? null, lastAt: history.at(-1)?.at ?? null },
@@ -282,7 +309,11 @@ function observeFrameGaps(): () => void {
 export function installBrowserDebug(): () => void {
   window.__PIIK_DEBUG__ = {
     events: snapshot,
-    clear: () => { evictedEvents += events.length; events.length = 0; retainedBytes = 0; },
+    clear: () => {
+      for (const kind of kinds.values()) evictedEvents += kind.entries.length;
+      kinds.clear();
+      retainedBytes = 0;
+    },
     export: exportBrowserDebug,
   };
   const reportError = (event: ErrorEvent) => debugError("window", "error", event.error ?? event.message);

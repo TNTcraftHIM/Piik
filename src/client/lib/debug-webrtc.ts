@@ -1,9 +1,11 @@
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
 import type { NatTraversalPath } from "../../shared/nat-candidate";
-import { debugError, debugEvent, registerDebugCollector } from "./debug";
+import { browserDebugSampling, debugError, debugEvent, registerDebugCollector } from "./debug";
 import { isPredictedCandidateFoundation } from "../../shared/nat-candidate";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
+// The path each connection last said it was on, so that the history records it when it changes.
+const paths = new WeakMap<RTCPeerConnection, string>();
 const linearCandidates = new WeakMap<RTCPeerConnection, RTCIceCandidateInit[]>();
 
 export function recordLinearCandidate(connection: RTCPeerConnection, candidate: RTCIceCandidateInit): void {
@@ -111,11 +113,14 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
   return () => { lifetime.abort(); unregister(); };
 }
 
+/**
+ * Called with each statistics sample its owner already takes. The history records the path of the
+ * connection when it changes: how its candidate pairs stand and which one carries it. The raw
+ * sample is recorded only where a repeated measurement belongs, see `browserDebugSampling`.
+ */
 export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
   const identity = connections.get(connection);
   if (!identity) return;
-  const stats: object[] = [];
-  report.forEach((record) => { if (statsTypes.has(record.type)) stats.push(record); });
   // Preserve a small connectivity summary before the bounded raw array. With
   // many interfaces, raw pairs can otherwise push the selected path past it.
   const pairs = { total: 0, waiting: 0, "in-progress": 0, succeeded: 0, failed: 0, frozen: 0, unknown: 0 };
@@ -139,7 +144,18 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
       currentRoundTripTime: pair.currentRoundTripTime ?? null,
     });
   });
-  debugEvent("webrtc", "stats", { ...identity, ice: { pairs, selected }, stats });
+  const ice = { pairs, selected };
+  // Counters and the round-trip time move with every sample; the path is the rest.
+  const path = JSON.stringify(ice, (key, value) =>
+    key === "requestsSent" || key === "responsesReceived" || key === "currentRoundTripTime" ? undefined : value);
+  if (paths.get(connection) !== path) {
+    paths.set(connection, path);
+    debugEvent("webrtc", "path", { ...identity, ice });
+  }
+  if (!browserDebugSampling()) return;
+  const stats: object[] = [];
+  report.forEach((record) => { if (statsTypes.has(record.type)) stats.push(record); });
+  debugEvent("webrtc", "stats", { ...identity, ice, stats });
 }
 
 export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): void {

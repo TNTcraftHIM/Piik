@@ -412,22 +412,29 @@ describe("Browser diagnostics", () => {
     cleanup?.();
   });
 
-  it("bounds history and reports eviction, truncation, retained range and collector failure", async () => {
+  it("bounds history by kind and by size, and reports eviction, truncation, retained range and collector failure", async () => {
     const page = browser();
     const debug = await import("../src/client/lib/debug");
     debug.installBrowserDebug();
+    // A rare event, then one repeated far past its bound: the repeated kind gives up its own oldest.
+    debug.debugEvent("webrtc", "path", { connectionId: "edge", route: "relay" });
     for (let revision = 0; revision < 8_300; revision++) debug.debugEvent("signal", "route", { revision });
-    const saved = page.__PIIK_DEBUG__!.events();
-    expect(saved).toHaveLength(8_192);
+    const routes = () => page.__PIIK_DEBUG__!.events().filter(event => event.event === "route");
+    const saved = routes();
+    expect(saved).toHaveLength(512);
     saved[0]!.details.revision = -1;
-    expect(page.__PIIK_DEBUG__!.events()[0]!.details.revision).toBe(108);
-    // Exercise the byte limit separately from the event-count limit.
+    expect(routes()[0]!.details.revision).toBe(8_300 - 512);
+    // The size bound: the kind that holds the most gives way, and the others keep what they had.
     for (let index = 0; index < 1_100; index++) debug.debugEvent("capture", "state", { message: "界".repeat(9_000) });
     debug.debugError("webrtc", "collector-failed", new Error("stats unavailable"), { collector: "getStats", connectionId: "edge" });
     const report = JSON.parse(await debug.exportBrowserDebug());
+    expect(report.events).toContainEqual(expect.objectContaining({ event: "path", details: { connectionId: "edge", route: "relay" } }));
+    expect(report.history.maxEventsPerKind).toBe(512);
     expect(report.history.retainedBytes).toBeLessThanOrEqual(8 * 1024 * 1024);
-    expect(report.history.retainedEvents).toBeLessThan(1_100);
-    expect(report.history.evictedEvents).toBeGreaterThan(108);
+    expect(report.events.filter((event: { event: string }) => event.event === "state").length).toBeLessThan(512);
+    expect(report.events.filter((event: { event: string }) => event.event === "route")).toHaveLength(512);
+    expect(report.history.retainedEvents).toBe(report.events.length);
+    expect(report.history.evictedEvents).toBeGreaterThan(8_300 - 512);
     expect(report.history.truncatedEvents).toBe(1_100);
     expect(report.history.firstSequence).toBe(report.events[0].sequence);
     expect(report.history.lastAt).toBe(report.events.at(-1).at);
@@ -488,6 +495,43 @@ describe("Browser diagnostics", () => {
     expect(report).toContain("received-voice");
     expect(report).toContain("packetization-mode=1;profile-level-id=42e01f");
     expect(report).not.toContain("private-certificate");
+  });
+
+  it("records a connection's path when it changes, and its raw samples only for a report or a developer", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const sample = (state: string, requestsSent: number) => new Map<string, object>([
+      ["chosen", { type: "candidate-pair", state, localCandidateId: "local", remoteCandidateId: "remote", requestsSent }],
+      ["local", { type: "local-candidate", candidateType: "host", protocol: "udp" }],
+      ["remote", { type: "remote-candidate", candidateType: "srflx" }],
+      ["transport", { type: "transport", selectedCandidatePairId: "chosen" }],
+      ["video", { id: "video", type: "inbound-rtp", framesDecoded: requestsSent }],
+    ]) as unknown as RTCStatsReport;
+    const connection = Object.assign(new EventTarget(), {
+      connectionState: "connected", getSenders: () => [], getReceivers: () => [],
+      getStats: vi.fn(async () => sample("succeeded", 9)),
+    });
+    const peer = connection as unknown as RTCPeerConnection;
+    rtc.observeDebugConnection(peer, { connectionId: "edge", role: "receive" });
+    // The owner's own samples: counters move on each, the path changes once.
+    rtc.debugRtcStats(peer, sample("in-progress", 1));
+    rtc.debugRtcStats(peer, sample("in-progress", 2));
+    rtc.debugRtcStats(peer, sample("succeeded", 3));
+    rtc.debugRtcStats(peer, sample("succeeded", 4));
+    const history = (await import("../src/client/lib/debug")).exportBrowserDebug;
+    const report = JSON.parse(await history());
+    const paths = report.events.filter((event: { event: string }) => event.event === "path");
+    expect(paths.map((event: { details: { ice: { selected: Array<{ state: string; requestsSent: number }> } } }) =>
+      [event.details.ice.selected[0]!.state, event.details.ice.selected[0]!.requestsSent]))
+      .toEqual([["in-progress", 1], ["succeeded", 3]]);
+    // No raw sample entered the history before the report asked for one; the report's own is its state.
+    expect(report.events.filter((event: { event: string; sequence: number }) =>
+      event.event === "stats" && event.sequence < report.state[0].sequence)).toEqual([]);
+    expect(report.state).toContainEqual(expect.objectContaining({ event: "stats",
+      details: expect.objectContaining({ connectionId: "edge",
+        stats: expect.arrayContaining([expect.objectContaining({ framesDecoded: 9 })]) }) }));
+    expect(debug.browserDebugSampling()).toBe(false);
   });
 
   it("keeps selected ICE evidence when many interface pairs exceed the raw report limit", async () => {
