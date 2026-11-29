@@ -1,7 +1,7 @@
 import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { roomAvailabilityGroups, useRoomOrder } from "../channel/room-order";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { BrandMark } from "../components/living/BrandMark";
@@ -59,7 +59,7 @@ import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { useElementWidthLayout } from "../lib/use-element-width";
 import type { ChannelController } from "../channel/types";
-import { canReceivePeerWatch } from "../channel/watch-media";
+import { canReceivePeerWatch, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
 import "../channel/bootstrap";
 import "./channel-living.css";
 
@@ -464,14 +464,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const stopWatch = (origin: string, id: string) =>
     stopped.run(id, () => channel.stopWatch(id), nameOfRoom(origin));
   const stageWatches = watches.filter(activity => activity.roomId === roomId || activeWatches.includes(activity));
-  const [hlsSupported, setHlsSupported] = useState(false);
-  const inspectHls = stageWatches.some(activity => activity.sessionId !== sessionId && activity.byteSource?.format === "hls")
-    && !canReceivePeerWatch("hls");
+  const [, refreshPeerSupport] = useReducer(value => value + 1, 0);
+  const inspectHls = stageWatches.some(activity => activity.sessionId !== sessionId && needsPeerWatchProbe(activity.byteSource?.format));
   useEffect(() => {
-    if (!inspectHls) return;
-    let current = true;
-    void import("../channel/watch-hls").then(({ Hls }) => { if (current) setHlsSupported(Hls.isSupported()); }, () => {});
-    return () => { current = false; };
+    if (inspectHls) void probeWatchHls().then(refreshPeerSupport, () => {});
   }, [inspectHls]);
   function watchTitle(url?: string) { if (!url) return t("watch.video"); const source = new URL(url); return source.host + source.pathname; };
   const watchSources: WatchStageSource[] = stageWatches.map(activity => {
@@ -493,7 +489,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       } : undefined,
       roomName: nameOfRoom(activity.roomId), avatar: userProfile(state, channel.profiles, activity.userId)?.avatar ?? undefined,
       owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state ? watchAudience(state, activity, channel.profiles) : [],
-      receiving: !owned ? { peerAvailable: !!activity.byteSource, peerSupported: canReceivePeerWatch(activity.byteSource?.format, hlsSupported),
+      receiving: !owned ? { peerAvailable: !!activity.byteSource, peerSupported: canReceivePeerWatch(activity.byteSource?.format),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
         fellBack: player?.mode === "peer" && player.fallbackFrom === "direct",
         connecting: player?.mode === "peer" && state?.watchBytes.some(plan => plan.roomId === activity.roomId

@@ -1,6 +1,6 @@
 import Hls from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
-import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
+import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, needsPeerWatchProbe, probeWatchHls, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
 import { M3U8Parser, watchHlsFailure } from "../src/client/channel/watch-hls";
 import { channelErrorPresentation } from "../src/client/components/error-presentation";
 import { t } from "../src/client/ui/copy";
@@ -141,14 +141,34 @@ test("a slow resource setup and later media event complete without an invented r
 });
 
 test("HLS can receive through the Reader when Service Workers are unavailable", async () => {
-  vi.spyOn(Hls, "isSupported").mockReturnValue(true);
+  const probe = vi.spyOn(Hls, "isSupported").mockReturnValue(true);
   vi.stubGlobal("isSecureContext", false); vi.stubGlobal("navigator", {});
-  expect(canReceivePeerWatch("hls", Hls.isSupported())).toBe(true); expect(canReceivePeerWatch("file")).toBe(false);
-  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
-  expect(canReceivePeerWatch("hls", Hls.isSupported())).toBe(false);
+  expect(needsPeerWatchProbe("hls")).toBe(true);
+  await Promise.all([probeWatchHls(), probeWatchHls()]);
+  expect(canReceivePeerWatch("hls")).toBe(true); expect(canReceivePeerWatch("file")).toBe(false);
+  expect(needsPeerWatchProbe("hls")).toBe(false);
+  expect(probe).toHaveBeenCalledOnce();
+  probe.mockReturnValue(false);
+  await probeWatchHls();
+  expect(canReceivePeerWatch("hls")).toBe(false);
   const v = video(); vi.stubGlobal("document", { createElement: () => v });
   const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "hls" }, vi.fn(), { hlsDeadlineOwner: "reader" });
   await expect(media.ready(new AbortController().signal)).rejects.toThrow("watch_peer_requires_secure_context"); media.close();
+});
+
+test("DASH requires MSE even when the worker can receive HLS and files", () => {
+  vi.stubGlobal("isSecureContext", true); vi.stubGlobal("navigator", { serviceWorker: {} });
+  vi.stubGlobal("MediaSource", {});
+  expect(canReceivePeerWatch("dash")).toBe(false);
+  expect(canReceivePeerWatch("hls")).toBe(true);
+  expect(needsPeerWatchProbe("hls")).toBe(false);
+  expect(canReceivePeerWatch("file")).toBe(true);
+  expect(canReceivePeerWatch()).toBe(true);
+  vi.stubGlobal("isSecureContext", false);
+  vi.stubGlobal("MediaSource", { isTypeSupported: () => false });
+  expect(canReceivePeerWatch("dash")).toBe(true);
+  expect(canReceivePeerWatch("file")).toBe(true);
+  expect(canReceivePeerWatch()).toBe(false);
 });
 
 test("peer HLS preserves controlled Reader failure boundaries without publishing arbitrary response text", () => {

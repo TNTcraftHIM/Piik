@@ -122,7 +122,7 @@ test.each(["response", "source failure", "cancel"] as const)("HLS waits beyond t
   const callbacks = { onSuccess: vi.fn(), onError: vi.fn(), onTimeout: vi.fn(), onAbort: vi.fn() };
   const video = Object.assign(new EventTarget(), { pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
   vi.stubGlobal("document", { createElement: () => video });
-  vi.spyOn(Hls, "isSupported").mockReturnValue(true);
+  const supported = vi.spyOn(Hls, "isSupported").mockReturnValue(true);
   const loadSource = vi.spyOn(Hls.prototype, "loadSource").mockImplementation(() => {});
   const attached = new Promise<Hls>(resolve => {
     vi.spyOn(Hls.prototype, "attachMedia").mockImplementation(function (this: Hls) { resolve(this); });
@@ -132,6 +132,7 @@ test.each(["response", "source failure", "cancel"] as const)("HLS waits beyond t
   try {
     bytes.update(sessionId, [{ ...routed, upstream: null }], []);
     const { config } = await attached;
+    expect(supported).toHaveBeenCalledOnce();
     const loadPolicy = config.manifestLoadPolicy.default;
     const manifestURL = loadSource.mock.calls[0][0];
     new config.loader(config).load({ type: LoaderContextType.MANIFEST, url: manifestURL, responseType: "text" },

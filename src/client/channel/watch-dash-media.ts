@@ -2,13 +2,6 @@
 import { attachWatchDashReader } from "./watch-dash-loader";
 import { watchReaderFailures, type WatchByteReader } from "./watch-resource";
 
-export function canReadWatchDash(): boolean {
-  return (
-    typeof MediaSource !== "undefined" &&
-    typeof MediaSource.isTypeSupported === "function"
-  );
-}
-
 function dashFailure(error: unknown, fromReader: boolean): Error {
   // Never expose Shaka's data array, which can contain resource URLs or platform diagnostics.
   if (error instanceof Error && (fromReader ? watchReaderFailures.has(error.message)

@@ -40,6 +40,10 @@ export function canReadWatchResources(): boolean {
   return globalThis.isSecureContext === true && "serviceWorker" in navigator && typeof MessageChannel !== "undefined" && typeof ReadableStream !== "undefined";
 }
 
+export function hasWatchMediaSource(): boolean {
+  return typeof MediaSource !== "undefined" && typeof MediaSource.isTypeSupported === "function";
+}
+
 const workerPath = "/watch-media-worker.js";
 const resourceIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 

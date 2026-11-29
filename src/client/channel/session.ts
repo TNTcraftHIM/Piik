@@ -14,7 +14,7 @@ import { directWatchFormat } from "../../shared/watch-format";
 import { z } from "zod";
 import { WatchPlayer } from "./watch-playback";
 import { Stage, type SourceSelection, type ScreenShare } from "./stage";
-import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, waitForWatchMedia, type WatchMedia } from "./watch-media";
+import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, needsPeerWatchProbe, probeWatchHls, waitForWatchMedia, type WatchMedia } from "./watch-media";
 import { watchSourceSchema, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
 import { ChannelMedia } from "./media";
@@ -3175,8 +3175,8 @@ export class ChannelSession {
     }
   }
   private async watchRoutesOf(activity: WatchActivity): Promise<WatchMode[]> {
-    const hls = activity.byteSource?.format === "hls" && !canReceivePeerWatch("hls") && (await import("./watch-hls")).Hls.isSupported();
-    return watchRoutes(activity, format => canReceivePeerWatch(format, hls), this.watchPlayer(activity.id));
+    if (needsPeerWatchProbe(activity.byteSource?.format)) await probeWatchHls();
+    return watchRoutes(activity, canReceivePeerWatch, this.watchPlayer(activity.id));
   }
   /** A route that failed gives its place to the next one this endpoint has not taken for the activity. */
   private async followWatchFailure(id: string, player: WatchPlayer): Promise<void> {

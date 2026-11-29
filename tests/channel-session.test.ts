@@ -13584,6 +13584,30 @@ function confirmWatchJoinOrLeave(socket: ChannelSocket) {
     result: command.mode === null ? { type: "done" } : { type: "watch_ready", serverTime: 1000 } });
 }
 
+test("a peer-only HLS join shares the stage's pending capability check", async () => {
+  const { session, socket } = await setup(1000, false);
+  const { default: Hls } = await import("hls.js");
+  const failure = new Error("HLS capability probe failed");
+  const probe = vi.spyOn(Hls, "isSupported").mockImplementationOnce(() => { throw failure; }).mockReturnValue(true);
+  vi.stubGlobal("isSecureContext", false);
+  vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
+  vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/fixture.mp4", "file"));
+  const activity = { id: "peer-hls", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+    source: { kind: "website", url: "https://fixture.test/page" }, byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" },
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  try {
+    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    await expect(session.joinWatch(activity.id)).rejects.toBe(failure);
+    const checking = watchMedia.probeWatchHls(), joining = session.joinWatch(activity.id);
+    expect(socket.sent.some(command => command.type === "join_watch")).toBe(false);
+    await checking;
+    await vi.waitFor(() => expect(socket.sent.findLast(command => command.type === "join_watch")).toMatchObject({ id: activity.id, mode: "peer" }));
+    confirmWatchJoinOrLeave(socket); await joining;
+    expect(watchMedia.canReceivePeerWatch("hls")).toBe(true);
+    expect(probe).toHaveBeenCalledTimes(2);
+  } finally { session.close(); probe.mockRestore(); await watchMedia.probeWatchHls(); }
+});
+
 test.each(["only grant", "left", "revoked", "App page", "direct failure"] as const)("original page successor keeps the confirmed watch until %s", async route => {
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
