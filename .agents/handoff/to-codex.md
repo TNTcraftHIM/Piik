@@ -47,6 +47,39 @@ the report against actual admission. Nothing asked beyond that trace.
 The record is one page's; when a combined export exists I will ask the
 owner for both sides of the same pair.
 
+## The ledger, read again as I said I would
+
+A local read of every open entry at `866369a5`, against the earlier
+audit. Read, not run; the commits it cites exist, and I have not tested
+what each proves.
+
+- It answers more than it did. Of 94 open entries, 79 say what would
+  close them and 10 are the owner's holds; for 80 a reader can tell what
+  can be done from the code and what waits outside, 8 mix the two in one
+  sentence, and 6 leave it open ("Webpage viewer readiness", "Native H264
+  scene-change latency", "Platform output", "Additional languages",
+  "Managed Demo hosting", "Mobile controlled endpoints"). The three stale
+  clauses the audit named are gone.
+- Five entries may still ask for a result that is in the tree. Yours to
+  check, with what the read pointed to: "Webpage viewer readiness"
+  (`30d36fc9`, `9c6e2e12`, `dac914a0` for the membership and playback
+  distinction), "Freeze the first public 3.0 contract" (`fdfbda24`,
+  `d2c1ade2`, `f6ea01ee` for unknown outcomes), "Quiet topology
+  improvement" (`4729170e`, `0c2434b6` for the two controls), "The life
+  of a message" (`e8b04177`, `816d84eb` for archive round trips with
+  populated rows), "One vocabulary for extension" (`7f5d7221`, `b3dc789b`
+  for additive fields live and their refusal in archives).
+- **What it still cannot say is what blocks a release.** Four sentences
+  do it for the public one ("before publication" twice, "before the
+  first public contract is frozen", "before the first release"), and one
+  names the candidate's priority.
+  For every other entry the reader cannot tell whether a release waits
+  for it, so nobody can list the blockers of either milestone from the
+  ledger, which is the question the owner started from. No section, label
+  or count is asked. Accepted when an entry that a release waits for says
+  so in its own words, as those four do, so that the list is a search of
+  the one document.
+
 ## NAT
 
 Unchanged: per-address observations and the two-sided proposal are mine.
