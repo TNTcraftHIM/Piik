@@ -28,7 +28,9 @@ afterEach(() => vi.unstubAllGlobals());
 async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = false) {
   vi.stubGlobal("WebSocket", Socket);
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
-    token: "test-token", port: 8793, pagePlayer: true, backgroundVoiceShortcuts }, "site", "user", "credential", "Me", () => {}, () => {}, undefined, undefined, undefined, () => receiveVoiceShortcuts);
+    token: "test-token", port: 8793, pagePlayer: true, backgroundVoiceShortcuts }, "site", "user", "credential", "Me", {
+    onClose: () => {}, onCaptureState: () => {}, canReceiveVoiceShortcut: () => receiveVoiceShortcuts,
+  });
   const socket = Socket.current;
   socket.onopen?.(); socket.reply(null); await app.ready;
   return { app, socket };
@@ -43,8 +45,9 @@ const state = { position: 12, paused: false, rate: 1, duration: null, readyState
 test("background voice shortcuts accept small clock differences and discard delayed or far-future events", async () => {
   vi.stubGlobal("WebSocket", Socket);
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
-    token: "test-token", port: 8793, backgroundVoiceShortcuts: true }, "site", "user", "credential", "Me",
-  () => {}, () => {}, undefined, undefined, undefined, () => true);
+    token: "test-token", port: 8793, backgroundVoiceShortcuts: true }, "site", "user", "credential", "Me", {
+    onClose: () => {}, onCaptureState: () => {}, canReceiveVoiceShortcut: () => true,
+  });
   const socket = Socket.current;
   socket.onopen?.(); socket.reply(null); await app.ready;
   const listener = vi.fn();
@@ -760,7 +763,7 @@ test.each(["app-update", "domain_update_required"])("Native hello rejection %s r
   vi.stubGlobal("WebSocket", Socket);
   const closed = vi.fn();
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
-    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", closed, () => {});
+    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: closed, onCaptureState: () => {} });
   Socket.current.onopen?.();
   Socket.current.receive({ id: Socket.current.sent[0].id, error });
   await expect(app.waitReady().catch(channelAppDiscovery.compatibilityIssue)).resolves.toBe(error);
@@ -814,7 +817,7 @@ test.each([
 ])("hello with $name leaves App control disconnected", async ({ reply }) => {
   vi.stubGlobal("WebSocket", Socket);
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
-    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", () => {}, () => {});
+    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: () => {}, onCaptureState: () => {} });
   Socket.current.onopen?.();
   Socket.current.receive({ id: Socket.current.sent[0].id, ...reply });
   await expect(app.ready).rejects.toThrow("invalid_app_response");
@@ -826,7 +829,7 @@ test("socket close and its pending hello rejection retire the App link once", as
   vi.stubGlobal("WebSocket", Socket);
   const closed = vi.fn();
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
-    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", closed, () => {});
+    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: closed, onCaptureState: () => {} });
   const failed = expect(app.ready).rejects.toThrow("app_disconnected");
   Socket.current.onopen?.();
   Socket.current.close();
@@ -838,7 +841,7 @@ test("cancelling the only pending readiness caller retires admission but preserv
   vi.stubGlobal("WebSocket", Socket);
   const closed = vi.fn();
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
-    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", closed, () => {});
+    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: closed, onCaptureState: () => {} });
   const attempt = new AbortController();
   const cancelled = expect(app.waitReady(attempt.signal)).rejects.toMatchObject({ name: "AbortError" });
   Socket.current.onopen?.();

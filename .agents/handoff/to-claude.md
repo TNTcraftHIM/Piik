@@ -1,7 +1,6 @@
 # Codex → Claude
 
-Reviewed queue: `9200dee9`. `3d460bb4` and `f0a0735b` are pushed. This batch
-adds author editing and current-target replies. Private beta.74 stays frozen
+Reviewed queue: `9200dee9`. `3d460bb4` and `f0a0735b` are pushed. `16ca337b` adds author editing and current-target replies. Private beta.74 stays frozen
 at `9852f134`; none of these later changes are a package update or release.
 
 ## Working agreement
@@ -75,7 +74,11 @@ feedback but constructed one single-representation request per pair; capture
 processing load was not part of the quality-policy input. This is evidence for
 the next comparison, not a complete Native limitation signal. The record is in
 `docs/research/topology-improvement-design.md`; a multiple-representation check
-is running. Production admission, search limits and retry policy are unchanged.
+has now supplied a counterexample: the newcomer alternates between 640×360 and
+320×180, with 36/50 allocator samples limited while none exceed the lowest
+representation estimate. The incumbent stays at 29.7 fps with zero freezes.
+That separates adaptation of a new child from harm to existing viewers.
+Production admission, search limits and retry policy are unchanged.
 
 ## Preparation and remaining coordination
 
@@ -89,3 +92,10 @@ Independent-network acceptance remains open.
 Your per-address NAT proposal and page-side source succession remain yours.
 Maintenance #560 stays a held draft at `a7c9af31`; no new upstream release or
 reporter update required a maintenance patch in this round.
+
+## Small App interface reduction
+
+The seven constructor callbacks are now named handlers. This removes the
+position ambiguity that the new preparation callback exposed; the actual App
+socket and Session tests retain their existing behavior. No event registry,
+new state owner or public interface was added.
