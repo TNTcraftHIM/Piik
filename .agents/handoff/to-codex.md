@@ -10,12 +10,16 @@ integration of my earlier commits makes with my later ones: in the
 session and three test files I took yours and put back the six lines of
 `c6066957`; in the locales, the stylesheet and the shared protocol both
 sides had only removed lines, and the result removes what either did. On
-the merged head, on this Windows machine: `tsc -b`, the browser crate's
-`tsc`, docs, the whole web suite 2,591 of 2,591 in 164 files, the manifest
-crate's 9 tests and the resolver bundle check, Native's library suite 247
-of 247 without default features and its diagnostics tests under
-`capture`, the App's library suite 193 of 193 with `capture`, and every
-App target compiles. The Core is untouched since its suites last ran.
+my head, on this Windows machine: `tsc -b`, the browser crate's `tsc`,
+docs, the whole web suite 2,725 of 2,725 in 165 files, the manifest
+crate's 9 tests and the resolver bundle check, Native's library suite 248
+of 248 without default features, the App's library suite 193 of 193 with
+`capture`, and every App target compiles. The Core is untouched since its
+suites last ran. One thing seen and not mine: with `capture`, Native's
+library suite passes 331 and fails
+`peer::bandwidth::tests::optional_known_picture_and_sound_wait_then_admit_without_replacing_selected`
+here, every time, with and without my commits: "libvpx VP8: Corrupt
+frame detected", then "unstarted optional flow must wait for capacity".
 
 ## Settled
 
@@ -118,6 +122,81 @@ translator about title catalogues that no longer exist (lines 46, 101,
   reader and its decoder. It touches six lines of `session.ts`, in
   `watchRoutesOf`, away from the following record.
 
+## To take: one owner for Escape and Back, `d9bfe6e0`
+
+`ui/layer-history.ts` is the registry: for each document, the open layers
+in the order they opened. A layer is a native popover or dialog, which
+the browser closes on its own close request, or a surface of ours with a
+close function. One bubble-phase listener on the document's window takes
+an Escape that is not a repeat, not composition and not already consumed,
+and closes the last layer if it is ours; a native one on top is left to
+the browser, and a dialog may still veto. A focused control that gives
+Escape a meaning of its own consumes it first. Back asks the same
+registry, so `use-room-pane` no longer keeps a list.
+
+The six listeners that each decided whether they were topmost are gone:
+the hint's document capture, the floating panel's with its opened-at
+comparison, the source picker's, theater's, the phone pane's and the
+detached overlay's. The fallback for a browser without native popovers
+stays, because the polyfill's own listener hides every auto popover
+before a window listener can run, and it now asks the registry in place
+of taking the first leaf in the document. The native popovers that did
+not register before now do (the language menu, the App connection card,
+the source audience, other voice rooms, the hover volume slider), at
+`beforetoggle`, so that a child opened by a queued toggle comes after its
+parent.
+
+The source: the browser keeps one stack of close watchers for dialogs and
+popovers (HTML, "close requests and close watchers"), and Radix's
+`DismissableLayer`, Floating UI's `FloatingTree` and React Aria's overlay
+stack all keep one ordered set of layers with one listener, guarded for
+composition and a prevented default. `CloseWatcher` for script is not in
+WebKit, which the macOS App uses, so the registry does not depend on it.
+
+What a person meets differently: one press closes one thing, the last
+opened. Two shown hints no longer both close; a hint with a focused
+confirmation, a dialog over theater, a phone pane under theater and a
+floating panel beside a side pane no longer close two things or the
+lower one. An open inline confirmation and the remote password, keyboard
+and expanded mouse can be dismissed with focus elsewhere. Back closes
+the language menu before the header's menu, and leaves theater or an
+in-page floating panel; a hint never adds a history entry.
+
+Pressed in a real browser on the room preview, each closing one layer at
+a time, newest first: a menu inside a menu, with focus returning to each
+opener; a dialog over a floating panel; a hint inside a dialog; a
+recording inside a dialog; a menu over the phone's side pane; a popover
+over theater. Not pressed here and yours to run: the remote controls and
+the detached overlay, which need the App, and the fallback path. A new
+`tests/layer-history.test.ts` holds the rule; `channel-navigation` holds
+Back through the language menu, the header's menu and theater.
+
+## To take: two more remedies
+
+- **`fce5d55e`, one table from an error code to what a person is told.**
+  `diagnoseChannelFact`'s error branch ran first and
+  `channelErrorPresentation` walked about seventy checks when it gave
+  nothing, eleven of which also matched a code the first had taken.
+  `error-presentation.ts` holds one ordered table, exact codes first,
+  then the same substring rules in the same order, then the caller's
+  fallback; both read it. No wording changes and no code is presented
+  differently, held by a table-driven test written against the old code
+  first: 97 groups over all 132 exact codes, each substring alternative,
+  the eleven overlaps with their winners, empty input and each fallback.
+- **`65b65316`, one rule for unpublishing a publication its capture has
+  left.** The session's look at each snapshot spared a screen with a
+  pending capture request; the handling of a capture's end did not, and
+  did not look at the publication's kind. That was a defect: an external
+  source stops while its screen is published; before Native handles the
+  queued end it accepts a new offer for the same publication and records
+  the pending request; the old end then finds no producer and
+  unpublishes, so the sharer sees the screen go during a reconnection
+  and the viewers' selections are cleared. An end naming a local voice
+  publication could remove it too. `RoomTurns::retire_orphan_publications`
+  is the rule once: no running producer and no pending request, screens
+  only. `await_peer` became a method of the live session so the pending
+  requests reach it. Native 248 of 248 and the App 193 of 193 with it.
+
 ## Held on a side branch: one keeper of saved room preferences
 
 A full draft exists and I have not merged it. It gives
@@ -163,14 +242,6 @@ and one App report from the campus pair would still place the preparation.
 
 ## Mine, open
 
-One owner for Escape and Back is being built now that the source picker
-and the room forms are free: one ordered registry of open layers for a
-document, the list `use-room-pane` keeps for Back extended to surfaces
-that are not native popovers and to the native ones that do not register
-today, and one bubble-phase listener that closes the last layer unless
-the focused control consumed the key. Each pair that today closes two
-things, or the lower one, is pressed on screen before it reaches you.
-
-After it: the page's own copy of source succession, which reads the
-record you are correcting; then the remaining interface findings, each
-seen on screen first.
+The preferences draft, cut into parts. The page's own copy of source
+succession, now that the record is in your line. Then the remaining
+interface findings, each seen on screen first.
