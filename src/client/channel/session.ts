@@ -36,7 +36,7 @@ import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, ty
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
-import { CHANNEL_EVENT_BYTES, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
+import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
 import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
@@ -130,7 +130,7 @@ function captureSource(track: MediaStreamTrack | undefined, camera = false): Scr
     || /^(?:current-)?web-contents-media-stream:\/\/[A-F0-9]{32}$/.test(label))) return { kind: "screen", name: null };
   let name = "";
   for (const character of label) {
-    if (name.length + character.length > MAX_NAME_UNITS) break;
+    if (name.length + character.length > 64) break;
     name += character;
   }
   return { kind: camera ? "camera" : "screen", name: name || null };
@@ -3198,8 +3198,7 @@ export class ChannelSession {
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
         if (!activity || !(await this.watchRoutesOf(activity)).includes(mode)) throw new Error("watch_source_unavailable");
       }
-      await this.joinWatchRoute(id, mode);
-      this.preferRoute(id, mode);
+      await this.joinWatchRoute(id, mode, true);
       return;
     }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
@@ -3213,9 +3212,15 @@ export class ChannelSession {
     const player = this.watchPlayer(id);
     if (player) void this.followWatchFailure(id, player);
   });
-  private async joinWatchRoute(id: string, mode: WatchMode): Promise<void> {
+  private async joinWatchRoute(id: string, mode: WatchMode, manual = false): Promise<void> {
     const current = this.watchPlayer(id);
-    if (current?.mode === mode && !current.error && current.presentation.kind !== "external") return;
+    if (current?.mode === mode && !current.error && current.presentation.kind !== "external") {
+      if (manual) {
+        await current.ready();
+        if (this.watchPlayer(id) === current) this.preferRoute(id, mode);
+      }
+      return;
+    }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
     if (mode === "peer") {
@@ -3223,21 +3228,21 @@ export class ChannelSession {
       if (!source) throw new Error("watch_source_unavailable");
       await this.joinWatchMedia(id, createResourceWatchMedia(source, (resourceId, offset, length, signal) =>
         this.watchBytes.read(activity.roomId, id, source, resourceId, offset, length, signal),
-      { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode);
+      { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode, manual);
       return;
     }
     const url = activity.source.kind === "media" ? activity.source.url : activity.source.mediaUrl;
     if (url) {
-      await this.joinWatchMedia(id, new HTMLVideoMedia(url, activity.source.kind === "media" ? directWatchFormat(new URL(url)) : undefined, activity.playback.timeline));
+      await this.joinWatchMedia(id, new HTMLVideoMedia(url, activity.source.kind === "media" ? directWatchFormat(new URL(url)) : undefined, activity.playback.timeline), mode, manual);
       return;
     }
     const embed = sharedWatchEmbed(activity.source);
     if (!embed) throw new Error(originalWatchURL(activity.source) ? "watch_page_required" : "watch_source_unavailable");
     if (!canWatchInBrowser(activity.source, current)) throw new Error("watch_media_unsupported");
     await this.joinWatchMedia(id, embed.provider === "youtube"
-      ? new YouTubeMedia(embed.id, undefined, true) : new PeerTubeMedia(embed.id, true));
+      ? new YouTubeMedia(embed.id, undefined, true) : new PeerTubeMedia(embed.id, true), mode, manual);
   }
-  private async joinWatchMedia(id: string, media: WatchMedia, mode: WatchMode = "direct"): Promise<void> {
+  private async joinWatchMedia(id: string, media: WatchMedia, mode: WatchMode, manual: boolean): Promise<void> {
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) { media.close(); throw new Error("watch_unavailable"); }
     const previous = this.watchPlayer(id);
@@ -3261,6 +3266,7 @@ export class ChannelSession {
         player.mode = mode;
         if (previous.mode === mode) player.inheritClock(previous);
         stage.useWatch(id, player);
+        if (manual) this.preferRoute(id, mode);
         player.update(current.playback);
         this.patch({});
         if (embedded) await media.waitForPresentation?.(player.signal).catch(() => {});
@@ -3277,7 +3283,8 @@ export class ChannelSession {
     this.stage(player.roomId).useWatch(id, player);
     player.update(activity.playback);
     this.patch({});
-    void player.ready().catch(error => {
+    const ready = player.ready();
+    void ready.catch(error => {
       if (!player.signal.aborted && this.watchPlayer(id) === player) {
         player.error = error instanceof Error ? error.message : "watch_media_failed";
         this.patch({});
@@ -3292,6 +3299,14 @@ export class ChannelSession {
         this.patch({});
       }
       this.browseRooms();
+      if (manual) {
+        const intent = this.intents.get(id);
+        const selected = ready.then(() => {
+          if (this.intents.get(id) === intent && this.watchPlayer(id) === player && !player.error) this.preferRoute(id, mode);
+        });
+        if (previous) await selected;
+        else void selected.catch(() => {});
+      }
     }
     catch (error) {
       if (!player.signal.aborted && this.watchPlayer(id) === player) this.retireWatchPlayer(id);

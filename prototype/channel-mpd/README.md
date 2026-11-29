@@ -1,4 +1,4 @@
-﻿# Native MPD resources
+# Native MPD resources
 
 This crate resolves explicitly selected tracks from an immutable, clear static
 MPD. The approved page owns the input and opaque choice IDs. Public
@@ -16,6 +16,8 @@ caller does not synchronously join an already-running blocking worker.
 and stack budgets. The App currently supplies a 64 MiB heap and 1 MiB stack
 engineering budget; these are not DASH requirements. Encoded fragment limits
 and 64 KiB read windows belong to the shared media-resource owner.
+
+Viewer manifests contain the selected clear VOD tracks, playback timing and admitted media, initialization and index resources. Required descriptors outside the supported audio/video presentation return an unsupported-manifest result.
 
 From the repository root:
 

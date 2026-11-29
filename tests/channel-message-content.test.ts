@@ -82,3 +82,16 @@ test("leading blank lines and indented code preserve literal mentions and invita
   expect(html).not.toContain('<mark');
   expect(html).not.toContain('<a ');
 });
+
+test.each(["[]", "![ ]"])("empty Markdown labels expose the safe destination as readable link text (%s)", label => {
+  const href = "https://example.test/room.png";
+  const html = render(label + "(" + href + ")");
+  expect(html).toContain('rel="noopener noreferrer">' + href + "</a>");
+  expect(html).not.toContain("<img");
+});
+
+test("a literal private-use character immediately before a confirmed mention keeps both", () => {
+  const text = "\uE000@Bo";
+  const html = render(text, [{ userId: "bo", start: 1, end: 4 }]);
+  expect(html).toContain('\uE000<mark class="c3-message-mention is-self" title="Bo">@Bo</mark>');
+});

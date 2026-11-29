@@ -19,7 +19,7 @@ import { writeServerLicenseNotices } from "./package-licenses.mjs";
 import { createZip, extractZip, tarExecutable } from "./archive-tool.mjs";
 import { assertBuildInputRetained, assertCleanRevision, resetBuildWorkspace } from "./build-workspace.mjs";
 import { buildVersion } from "./release-version.mjs";
-import { SERVER_PACKAGE_TARGETS } from "./server-package-targets.mjs";
+import { SERVER_PACKAGE_TARGETS, serverReleaseNames } from "./server-package-targets.mjs";
 import { sha256, fileRecords, compareFileRecords } from "./package-files.mjs";
 import { copyChannelWeb } from "./channel-web-artifact.mjs";
 import { buildChannelWeb } from "./build-channel-web.mjs";
@@ -180,11 +180,7 @@ try {
 
   const paths = runtimePaths(target);
   const records = recordsFor(runtimeRoot, paths);
-  const stem = `piik-${releaseId}${target.suffix}`;
-  const manifestName = `${stem}.manifest.tsv`;
-  const archiveKind = target.goos === "windows" ? "zip" : "tar.gz";
-  const artifactName = `${stem}-runtime.${archiveKind}`;
-  const descriptorName = `${stem}.release.json`;
+  const { manifest: manifestName, artifact: artifactName, descriptor: descriptorName } = serverReleaseNames(target, revision);
   mkdirSync(outputRoot, { recursive: false, mode: 0o700 });
   outputOwned = true;
   const manifestPath = join(outputRoot, manifestName);
@@ -196,7 +192,7 @@ try {
     "ascii",
   );
 
-  if (archiveKind === "zip") {
+  if (target.goos === "windows") {
     createZip(runtimeRoot, artifactPath);
     mkdirSync(verifyRoot);
     extractZip(artifactPath, verifyRoot);

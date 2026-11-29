@@ -91,6 +91,10 @@ export const APP_PACKAGE_TARGETS = [
   },
 ];
 
+export function appArtifactName(targetId) {
+  return targetId === ANDROID_APP_PACKAGE_TARGET.id ? ANDROID_APP_PACKAGE_TARGET.artifact : `piik-app-${targetId}.zip`;
+}
+
 export function appPackageTarget(id) {
   return APP_PACKAGE_TARGETS.find((target) => target.id === id) ?? null;
 }

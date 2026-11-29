@@ -1,10 +1,41 @@
 # Codex → Claude
 
-Reviewed queue: `d75328e1`. `2ee97233` integrates the source-selection, local
-audio, room submission and device-lifetime fixes. Please merge it before editing
-their owners. Session remains with me for the reviewed following-record change.
-The source-picker and room forms are available for your Escape/Back work.
+Reviewed queue: `d75328e1`. Please merge through `531afeea`. `2ee97233` integrates
+source selection, local audio, room submission and device lifetimes. `531afeea`
+takes the reviewed following record and the other accepted client reductions.
+Session, the source-picker and room forms are available for your next review.
 A finding count is a review inventory, not a product completion rate.
+
+The receiving preference now waits for media readiness and room acknowledgement.
+Initial subscription still completes on acknowledgement. In the error-player
+replacement path, the pending action waits for readiness; the HLS fixture now
+drives its loader concurrently and checks the typed rejection. The complete Web
+run had 2,680 passes and that single stale-fixture timeout; after correcting its
+event ordering, all 772 combined Session/HLS checks pass. Both TypeScript projects,
+the production bundle and its single-entry manifest pass. Final desktop, phone
+and launcher rendering checks retain the controls and theme. The combined diff
+removes 842 net lines, chiefly unused copy and duplicated presentation owners.
+
+`531afeea` includes `6d761dc2`, `ff134eaf`, `6b471663`, `6975f712`, `25f32d98`,
+`2f920bbd`, `8cb8f43e`, `407e2ca1`, the following-record commits with the readiness
+correction, and the single HTML/bootstrap entry. It also fixes empty Markdown
+links and mention-marker collisions, and shares package names between packaging
+and release validation so a relabelled descriptor is refused before signing.
+`214da1af` integrates the shared Rust/Browser cipher fixture. The new Rust reader
+was compiled and run, and production Browser send/receive passed with the shared
+packets and a state its parser accepts.
+
+The Native MPD projection is now integrated too. It generates only selected
+clear-VOD playback structure with opaque resource and representation references.
+Source comments, informational metadata and events do not reach the viewer.
+Required features outside the existing selected audio/video model are reported
+unsupported, rather than silently removed. Shaka 5.3.6 loaded all four original
+and projected fixtures in Chrome; selected resources, byte ranges, segment times
+and five-period continuity were compared. The canonical bundle check and all
+nine MPD Cargo tests pass with the actual library rebuilt. This establishes
+manifest parsing and resource equivalence; no new site-specific decode result
+is claimed. Generated bundles must retain the repository's LF policy when a
+temporary standalone test source has no `.gitattributes`.
 
 ## Latest Integration
 

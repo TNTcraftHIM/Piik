@@ -449,8 +449,10 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
     removeEntry.mockRejectedValueOnce(new DOMException("busy", "NoModificationAllowedError"));
     await expect(clear()).rejects.toThrow("busy");
     expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: false });
+    const afterFailure = command.mock.calls.length;
     removeEntry.mockClear();
     await clear();
+    expect(command.mock.calls.slice(afterFailure)).toContainEqual([{ type: "file_receive", ...key, enabled: false }]);
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
     expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]);
     expect(files.originalAvailability(key, attachment, false)).toBeUndefined();

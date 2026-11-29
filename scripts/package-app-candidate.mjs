@@ -17,7 +17,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { appPackageTarget, CLOUDFLARED_VERSION } from "./app-package-targets.mjs";
+import { appArtifactName, appPackageTarget, CLOUDFLARED_VERSION } from "./app-package-targets.mjs";
 import { createZip, extractZip, tarExecutable } from "./archive-tool.mjs";
 import { assertBuildInputRetained, assertCleanRevision, resetBuildWorkspace } from "./build-workspace.mjs";
 import { buildVersion } from "./release-version.mjs";
@@ -122,7 +122,7 @@ try {
 
   mkdirSync(outputRoot, { recursive: false, mode: 0o700 });
   outputOwned = true;
-  const archiveName = `piik-app-${target.id}.zip`;
+  const archiveName = appArtifactName(target.id);
   const archive = join(outputRoot, archiveName);
   createZip(packageRoot, archive);
   const extractedRoot = join(temporaryRoot, "extracted");

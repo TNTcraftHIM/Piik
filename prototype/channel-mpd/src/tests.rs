@@ -170,3 +170,31 @@ fn static_mpd_without_a_complete_track_is_unsupported() {
     );
     assert_eq!(result.err().unwrap().to_string(), "watch_mpd_unsupported");
 }
+
+#[test]
+fn viewer_manifest_projects_playback_metadata() {
+    let fixture = include_str!("../fixtures/clear-multiperiod.mpd");
+    let serialize = |extra: &str| {
+        let xml = fixture.replacen("<Period ", &format!("{extra}<Period "), 1);
+        assert_ne!(xml, fixture);
+        let doc = MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false))?;
+        let ids = [doc.choices()[0].id];
+        let tracks = doc.resolve_selected(&ids)?;
+        let mapping = tracks
+            .iter()
+            .flat_map(ResolvedTrack::resources)
+            .map(|r| (r.url.clone(), Uuid::new_v4()))
+            .collect();
+        doc.serialize_selected(&ids, &mapping)
+    };
+    let output = serialize(r#"<!--fixture-note--><ProgramInformation><Title>fixture-title</Title></ProgramInformation><EventStream schemeIdUri="urn:fixture:event"/><ext:Annotation xmlns:ext="urn:fixture:ext">fixture-extension</ext:Annotation>"#).unwrap();
+    for marker in [
+        "fixture-note",
+        "fixture-title",
+        "urn:fixture:event",
+        "fixture-extension",
+    ] {
+        assert!(!output.contains(marker));
+    }
+    assert!(serialize(r#"<EssentialProperty schemeIdUri="urn:fixture:unsupported"/>"#).is_err());
+}

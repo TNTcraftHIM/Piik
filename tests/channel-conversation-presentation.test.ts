@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChannelConversation as ConversationView } from "../src/client/channel/components/ChannelConversation";
@@ -64,8 +64,10 @@ test("profile pages retry the failed cursor and retire a pending read when the q
   let reply!: (page: ProfilePage) => void, reject!: (reason: Error) => void;
   const read = vi.fn<Parameters<typeof useProfileDirectory>[0]>(() => new Promise((resolve, fail) => { reply = resolve; reject = fail; }));
   let directory!: ReturnType<typeof useProfileDirectory>;
+  const committed = vi.fn();
   function Reader({ query, known }: { query: { query?: string } | null; known?: { id: string }[] }) {
     directory = useProfileDirectory(read, query, known);
+    useLayoutEffect(() => { committed(directory); });
     return null;
   }
   const render = (query: { query?: string } | null, known?: { id: string }[]) => act(() => root.render(createElement(Reader, { query, known })));
@@ -108,7 +110,9 @@ test("profile pages retry the failed cursor and retire a pending read when the q
     await load();
     const closing = read.mock.lastCall!;
     expect(closing[0]).toStrictEqual({ query: "ab", after: "ab" });
+    committed.mockClear();
     await render(null);
+    expect(committed.mock.calls[0]?.[0]).toMatchObject({ ids: [], next: undefined, loading: false, failed: false });
     expect(closing[1]?.aborted).toBe(true);
     await act(() => reject(new Error("aborted")));
     await load();

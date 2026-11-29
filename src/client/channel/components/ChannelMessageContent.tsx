@@ -33,7 +33,9 @@ export function ChannelMessageContent({ message, users, selfUserId }: {
     // Markdown also decodes entities; neither raw nor decoded text may forge a reference.
     const decoded = markdown.utils.unescapeAll(message.text);
     let marker = "\uE000";
-    while ([message.text, decoded].some(text => text.includes(marker) || text.toLowerCase().includes(encodeURI(marker).toLowerCase()))) marker += "\uE000";
+    while ([message.text, decoded].some(text => text.includes(marker) || text.toLowerCase().includes(encodeURI(marker).toLowerCase()))) {
+      marker = String.fromCharCode(marker.charCodeAt(0) + 1);
+    }
     const mentions = message.mentions ?? [];
     const references = mentions.map((mention, index) => ({ mention, marker: `${marker}${index}${marker}`,
       text: message.text.slice(mention.start, mention.end) }));
@@ -67,13 +69,15 @@ export function ChannelMessageContent({ message, users, selfUserId }: {
         else if (token.type === "fence" || token.type === "code_block") result.push(<CodeBlock key={key} text={restore(token.content)} />);
         else if (token.type === "softbreak" || token.type === "hardbreak") result.push(<br key={key} />);
         else if (token.nesting === 1) {
+          const contentStart = index;
           const inner = children();
           if (token.tag === "a") {
             const href = references.reduce((href, reference) => href.split(encodeURI(reference.marker)).join(encodeURI(reference.text)),
               restore(String(token.attrGet("href") ?? "")));
+            const hasLabel = tokens.slice(contentStart, index - 1).some(token => token.content.trim());
             // Chat links never navigate within the app or execute another URL scheme.
             result.push(isExternalLink(href)
-              ? <a key={key} href={href} target="_blank" rel="noopener noreferrer">{inner}</a> : <Fragment key={key}>{inner}</Fragment>);
+              ? <a key={key} href={href} target="_blank" rel="noopener noreferrer">{hasLabel ? inner : href}</a> : <Fragment key={key}>{inner}</Fragment>);
           } else if (tags.has(token.tag)) result.push(createElement(token.tag, { key,
             ...(token.tag === "ol" && token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {}) }, inner));
           else result.push(<Fragment key={key}>{inner}</Fragment>);

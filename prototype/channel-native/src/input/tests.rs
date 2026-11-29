@@ -1186,12 +1186,16 @@ fn browser_webcrypto_vector_authenticates_direction_epoch_and_sequence() {
     // key=00..1f, nonce=20..2b, seq=1, direction=0, ASCII simple UUID epoch.
     let secret = std::array::from_fn(|i| i as u8);
     let flow = Uuid::parse_str("0123456789abcdef0123456789abcdef").unwrap();
-    let packet = "AAAAAAAAAAEgISIjJCUmJygpKiupGNIJHP04NDgPO6CiOol+MAJ012RUZOuDGCEWCIGW";
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/input-cipher.json"
+    )).unwrap();
+    let packet = fixture["packet"].as_str().unwrap();
+    let ready = serde_json::to_vec(&fixture["state"]).unwrap();
     let mut cipher = Cipher::new(&secret);
     assert!(cipher.open(packet, Uuid::new_v4()).is_err());
     assert_eq!(cipher.open(packet, flow).unwrap(), br#"{"type":"sync"}"#);
     assert!(cipher.open(packet, flow).is_err());
-    let state = cipher.seal(br#"{"state":"ready"}"#, flow).unwrap();
+    let state = cipher.seal(&ready, flow).unwrap();
     let bytes = STANDARD.decode(&state).unwrap();
     let plain = Aes256Gcm::new((&secret).into())
         .decrypt(
@@ -1202,7 +1206,7 @@ fn browser_webcrypto_vector_authenticates_direction_epoch_and_sequence() {
             },
         )
         .unwrap();
-    assert_eq!(plain, br#"{"state":"ready"}"#);
+    assert_eq!(plain, ready);
     assert!(
         Cipher::new(&secret).open(&state, flow).is_err(),
         "reflected reply is not controller input"

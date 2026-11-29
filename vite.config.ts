@@ -39,6 +39,7 @@ export default defineConfig({
   // Local build output includes Browser profiles, not application entries.
   optimizeDeps: { entries: ["index.html", "site/**/*.html"] },
   build: {
+    manifest: "vite-manifest.json",
     outDir: "build/channel-web",
     emptyOutDir: true,
   },

@@ -2,8 +2,8 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET } from "./app-package-targets.mjs";
-import { SERVER_PACKAGE_TARGETS } from "./server-package-targets.mjs";
+import { appArtifactName, APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET } from "./app-package-targets.mjs";
+import { SERVER_PACKAGE_TARGETS, serverReleaseNames } from "./server-package-targets.mjs";
 
 export function updateIndex(release) {
   return { schema: 1, version: release.version, revision: release.revision,
@@ -109,15 +109,19 @@ export function readReleaseArtifacts(directory, version, revision, { publicKey =
     const target = descriptor.target ?? "server";
     if (targets.has(target)) throw new Error(`Duplicate release target: ${target}`);
     targets.add(target);
+    const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
+    const serverNames = serverTarget && serverReleaseNames(serverTarget, revision);
+    if (descriptor.artifact !== (serverNames?.artifact ?? appArtifactName(target))) {
+      throw new Error(`Release artifact name mismatch: ${target}`);
+    }
     const archive = asset(descriptor.artifact);
     if (archive.sha256 !== descriptor.artifactSha256) {
       throw new Error(`Release artifact checksum mismatch: ${name}`);
     }
     packages.push(archive);
     packagesByTarget.set(target, archive);
-    const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
     if (serverTarget) {
-      if (asset(descriptor.manifest).sha256 !== descriptor.manifestSha256) {
+      if (descriptor.manifest !== serverNames.manifest || asset(descriptor.manifest).sha256 !== descriptor.manifestSha256) {
         throw new Error("Server manifest checksum mismatch");
       }
       servers.push({ ...archive, arch: serverTarget.goarch, goos: serverTarget.goos });

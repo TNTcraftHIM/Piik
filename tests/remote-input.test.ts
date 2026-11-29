@@ -1,3 +1,4 @@
+import fixture from "./fixtures/input-cipher.json";
 import { expect, it, vi } from "vitest";
 import { RemoteInputSession } from "../src/client/remote-control/input-session";
 import { picturePoint, rotatePicturePoint, rotatePictureDelta, type VideoRotation } from "../src/client/media/video-geometry";
@@ -543,4 +544,29 @@ it.each([
   expect(picturePoint(video, gutter.x, gutter.y)).toBeNull();
   const point = picturePoint(video, inside.x, inside.y);
   expect(point?.x).toBeCloseTo(.2); expect(point?.y).toBeCloseTo(.5);
+});
+
+it("exchanges sync and ready packets with the Native input cipher", async () => {
+  const epoch = "0123456789abcdef0123456789abcdef";
+  const secret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+  const sent = vi.fn();
+  const channel = new EncryptedInput({ endpointId: "a".repeat(32), secret }, { sent: 0n }, sent, epoch);
+  const nonce = vi.spyOn(crypto, "getRandomValues").mockImplementationOnce(bytes => {
+    (bytes as Uint8Array).set(Array.from({ length: 12 }, (_, i) => 32 + i));
+    return bytes;
+  });
+  try {
+    channel.send('{"type":"sync"}');
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith({
+      id: "a".repeat(32), epoch, data: fixture.packet,
+    }));
+  } finally {
+    nonce.mockRestore();
+  }
+  const message = new Promise<string>(resolve => {
+    channel.addEventListener("message", event => resolve((event as MessageEvent<string>).data), { once: true });
+  });
+  // Captured from Native Cipher::seal with the same synthetic key and epoch.
+  channel.receive(fixture.reply);
+  expect(remoteInputStateSchema.parse(JSON.parse(await message))).toMatchObject(fixture.state);
 });

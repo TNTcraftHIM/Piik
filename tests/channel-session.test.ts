@@ -14302,6 +14302,8 @@ test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watc
       const direct = socket.sent.findLast(command => command.type === 'join_watch')!;
       expect(direct).toMatchObject({ id: activity.id, mode: 'direct' });
       socket.receive({ type: 'reply', roomId: 'first', requestId: direct.requestId, result: { type: 'watch_ready', serverTime: 1100 } });
+      video.readyState = 4;
+      video.dispatchEvent(new Event("loadeddata"));
       await switching;
       expect(session.getSnapshot().watchPlayers.get(activity.id)?.signal.aborted).toBe(false);
     }
@@ -19108,4 +19110,37 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
     expect(starts()).toHaveLength(outcome === "cancel" ? 1 : 2);
     expect(session.getSnapshot().watchPlayers.get(String(old.id))).toBe(oldPlayer);
   } finally { session.close(); }
+});
+test("a replacement inherits the confirmed peer while direct media is pending after acknowledgement", async () => {
+  const { session, socket } = await setup(1000, false);
+  let readyState = 2;
+  vi.stubGlobal("document", { createElement: () => Object.assign(new WatchTestVideo(), { readyState }) });
+  vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
+  vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/peer.mp4"));
+  const base = session.getSnapshot().state!;
+  const source = { id: "before", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+    source: { kind: "media", url: "https://media.test/direct.mp4" },
+    byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" },
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  const reply = (id: string, mode: string) => {
+    const join = socket.sent.findLast(c => c.type === "join_watch")!;
+    expect(join).toMatchObject({ id, mode });
+    socket.receive({ type: "reply", roomId: "first", requestId: join.requestId, result: { type: "watch_ready", serverTime: 1000 } });
+  };
+  try {
+    socket.receive({ type: "state", state: { ...base, watchActivities: [source] } });
+    const joining = session.joinWatch(source.id, "peer");
+    reply(source.id, "peer");
+    await joining;
+    socket.receive({ type: "state", state: { ...base, watchActivities: [source], watchSubscriptions: [{ id: source.id, mode: "peer" }] } });
+    session.getSnapshot().watchPlayers.get(source.id)!.error = "watch_media_failed";
+    readyState = 0;
+    const switching = session.joinWatch(source.id, "direct").catch(() => {});
+    reply(source.id, "direct");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const next = { ...source, id: "after", predecessor: { kind: "watch", id: source.id } };
+    socket.receive({ type: "state", state: { ...base, watchActivities: [next] } });
+    await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: "peer" }));
+    await switching;
+  } finally { session.close(); vi.unstubAllGlobals(); }
 });

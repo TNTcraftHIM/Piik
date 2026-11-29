@@ -28,7 +28,7 @@ export function buildChannelWeb(root, { version, revision, cargoTarget }) {
   writeChannelWebLicenseNotices(root, join(root, 'public', 'third-party-licenses.txt'));
   for (const args of [
     [join(root, 'prototype', 'channel-browser', 'build.mjs')],
-    [join(root, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--config', 'prototype/channel-browser/web.vite.config.ts'],
+    [join(root, 'node_modules', 'vite', 'bin', 'vite.js'), 'build'],
   ]) {
     const result = spawnSync(process.execPath, args, { cwd: root, env, stdio: 'inherit', windowsHide: true });
     if (result.error) throw result.error;
