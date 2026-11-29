@@ -13,7 +13,8 @@ import { readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "
 import { RemoteKeyboard } from "./RemoteKeyboard";
 import { RemoteMouse, placeRemotePointer, remotePointerRoom } from "./RemoteMouse";
 import { Btn, Pill } from "./primitives";
-import { videoFullscreenState, type FullscreenVideo } from "./video-fullscreen";
+import { isPictureInPicture } from "./use-picture-in-picture";
+import { videoFullscreenState } from "./video-fullscreen";
 import { picturePoint, pictureRect, rotatePicturePoint, rotatePictureDelta, videoRotation, type VideoFit, type VideoRotation } from "../../media/video-geometry";
 import "./remote-control.css";
 
@@ -167,13 +168,12 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     reset(); viewport.current?.reset(); viewport.current?.refresh(); touchpad.current?.refresh();
   }, [pictureRotation, reset]);
   useEffect(() => {
-    const video = videoRef.current as FullscreenVideo | null;
+    const video = videoRef.current;
     if (!video) return;
     // Native PiP/fullscreen moves the picture away from the page's input surface.
     // DOM fullscreen retains that surface and can continue controlling normally.
     const syncPresentation = () => {
-      const external = document.pictureInPictureElement === video ||
-        video.webkitPresentationMode === "picture-in-picture" || videoFullscreenState(video).nativeActive;
+      const external = isPictureInPicture(video) || videoFullscreenState(video).nativeActive;
       const current = external ? "external" : video.paused || video.ended ? "paused" : "playing";
       // Invalidate the request as well as its grant before a late approval arrives.
       if (current !== "playing") release();
@@ -202,13 +202,11 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       reset(); setLocked(document.pointerLockElement === element);
       if (document.pointerLockElement === element) { setLockFailed(false); element?.focus({ preventScroll: true }); }
     };
-    window.addEventListener("blur", reset);
     document.addEventListener("pointerlockchange", lockChanged);
     return () => {
       mouseButtons.current.clear();
       element?.removeEventListener("wheel", wheel);
       window.removeEventListener("mouseup", mouseUp, true);
-      window.removeEventListener("blur", reset);
       document.removeEventListener("pointerlockchange", lockChanged);
       if (document.pointerLockElement === element) document.exitPointerLock();
       setLocked(false); setLockFailed(false);
@@ -217,14 +215,23 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   useEffect(() => {
     if (!controlled) return;
     const owners = [...new Set([document, ...(keyboardDocument ? [keyboardDocument] : [])])];
-    const hidden = () => {
-      reset();
+    const inactive = () => {
       // A visible detached keyboard is still an attended input surface.
       if (owners.every(owner => owner.hidden || owner.defaultView?.closed)) release();
+      else reset();
     };
-    owners.forEach(owner => owner.addEventListener("visibilitychange", hidden));
-    hidden();
-    return () => owners.forEach(owner => owner.removeEventListener("visibilitychange", hidden));
+    const visibilityChanged = (event: Event) => {
+      if ((event.currentTarget as Document).hidden) inactive();
+    };
+    owners.forEach(owner => {
+      owner.defaultView?.addEventListener("blur", inactive);
+      owner.addEventListener("visibilitychange", visibilityChanged);
+    });
+    inactive();
+    return () => owners.forEach(owner => {
+      owner.defaultView?.removeEventListener("blur", inactive);
+      owner.removeEventListener("visibilitychange", visibilityChanged);
+    });
   }, [controlled, keyboardDocument, release, reset]);
   useEffect(() => {
     if (!controlled) return;

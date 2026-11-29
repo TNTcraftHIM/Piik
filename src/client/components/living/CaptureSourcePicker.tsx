@@ -305,7 +305,7 @@ export function CaptureSourcePicker({
           {nativeTab &&
           nativeSources.kind === "ready" &&
           (supportsCaptureBorder || sources.length > 0) ? (
-            <div className="lr-source-picker-options">
+            <div className="lr-source-picker-options" data-tooltip-controls>
               {supportsCaptureBorder ? (
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true"><Glyph name="window" size={19} /></span>

@@ -39,6 +39,7 @@ const PANEL_EXIT_MS = 160;
 export const HOVER_ENTER_MS = 500;
 // Minimum clearance the re-picked alignment keeps to each viewport edge.
 const EDGE_MARGIN = 8;
+const CONTROL_GROUP_SELECTOR = "[data-tooltip-controls]";
 export const HOVER_EXIT_GRACE_MS = 160;
 // Paper panel before its mounted content is measured.
 const FALLBACK_PANEL_HEIGHT = 96;
@@ -202,8 +203,8 @@ export function Tooltip({
     const surface = wrap.closest<HTMLElement>("[popover], :fullscreen");
     const insideSurface = (element: HTMLElement | null) => element && (!surface || surface.contains(element)) ? element : null;
     // A wrapped control row remains one working area, including on narrow screens.
-    const controlBar = insideSurface(wrap.closest<HTMLElement>(".lr-media-toolbar, .lr-source-picker-options, [data-tooltip-controls]"));
-    const playback = Boolean(controlBar?.closest(".lr-playback"));
+    const controlBar = insideSurface(wrap.closest<HTMLElement>(CONTROL_GROUP_SELECTOR));
+    const playback = controlBar?.dataset.tooltipControls === "playback";
     const avoid = controlBar?.getBoundingClientRect() ?? rect;
     const screen = insideSurface(wrap.closest<HTMLElement>(".lr-tv-screen"));
     const player = screen?.getBoundingClientRect();
@@ -264,7 +265,7 @@ export function Tooltip({
     // Viewport fit comes first; within it, keep guidance off neighbouring
     // media controls. Reserve auto-hidden bars too: entering the player can
     // reveal them while this guidance is still open.
-    const controls = [...(surface ?? wrap.ownerDocument).querySelectorAll<HTMLElement>(".lr-media-toolbar, [data-tooltip-controls]")]
+    const controls = [...(surface ?? wrap.ownerDocument).querySelectorAll<HTMLElement>(CONTROL_GROUP_SELECTOR)]
       .filter(element => !element.contains(wrap) && element.getClientRects().length)
       .map(element => element.getBoundingClientRect());
     const boundedLeft = (left: number) => Math.max(x + EDGE_MARGIN, Math.min(left, right - width - EDGE_MARGIN));
@@ -374,6 +375,12 @@ export function Tooltip({
     for (const element of [wrapRef.current, wrapRef.current?.firstElementChild, tipRef.current, surface]) if (element) observer.observe(element);
     const movement = new MutationObserver(schedulePick);
     if (surface) movement.observe(surface, { attributes: true, attributeFilter: ["style"] });
+    const containsControls = (node: Node) => node instanceof view.Element
+      && (node.matches(CONTROL_GROUP_SELECTOR) || node.querySelector(CONTROL_GROUP_SELECTOR) !== null);
+    const controls = new MutationObserver(records => {
+      if (records.some(record => [...record.addedNodes, ...record.removedNodes].some(containsControls))) schedulePick();
+    });
+    controls.observe(surface ?? ownerDocument.body, { childList: true, subtree: true });
     schedulePick();
     const viewport = view.visualViewport;
     viewport?.addEventListener("resize", schedulePick);
@@ -385,6 +392,7 @@ export function Tooltip({
       observer.disconnect();
       trigger?.removeEventListener("transitionend", schedulePick);
       movement.disconnect();
+      controls.disconnect();
       viewport?.removeEventListener("resize", schedulePick);
       viewport?.removeEventListener("scroll", schedulePick);
       view.removeEventListener("resize", schedulePick);
