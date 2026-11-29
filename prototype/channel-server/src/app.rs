@@ -68,6 +68,7 @@ use tower_http::services::ServeDir;
 use uuid::Uuid;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_PAGE_REPORT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const SERVICE: &str = "piik-channel-app";
 const BUILD_VERSION: &str = match option_env!("PIIK_BUILD_VERSION") {
@@ -546,6 +547,10 @@ pub async fn serve(
             "/api/client-launcher/debug/export",
             post(diagnostics::export),
         )
+        .route(
+            "/diagnostics/export",
+            post(diagnostics::save_page_report).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)),
+        )
         .route("/api/client-launcher/launch", post(hosted::launch))
         .route("/api/client-launcher/reopen", post(hosted::reopen))
         .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
@@ -708,6 +713,7 @@ async fn access(
     let path = request.uri().path();
     let discovery = path == "/connect-discovery";
     let health = path == "/health";
+    let report = path == "/diagnostics/export";
     let backup = path.starts_with("/rooms/");
     let whip_methods = request
         .extensions()
@@ -742,11 +748,11 @@ async fn access(
             return StatusCode::FORBIDDEN.into_response();
         }
     }
-    if ((health || backup) || (whip_methods.is_some() && origin.is_some())) && !allowed {
+    if ((health || report || backup) || (whip_methods.is_some() && origin.is_some())) && !allowed {
         return StatusCode::FORBIDDEN.into_response();
     }
     let cors =
-        origin.filter(|_| discovery || ((health || backup || whip_methods.is_some()) && allowed));
+        origin.filter(|_| discovery || ((health || report || backup || whip_methods.is_some()) && allowed));
     let private_network = headers
         .get("access-control-request-private-network")
         .is_some_and(|value| value == "true");
@@ -760,7 +766,7 @@ async fn access(
                 .insert("accept-post", "application/sdp".parse().unwrap());
         }
         response
-    } else if request.method() == axum::http::Method::OPTIONS && (discovery || health || backup) {
+    } else if request.method() == axum::http::Method::OPTIONS && (discovery || health || report || backup) {
         StatusCode::NO_CONTENT.into_response()
     } else {
         next.run(request).await
@@ -775,14 +781,16 @@ async fn access(
         response.headers_mut().insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
             whip_methods
-                .unwrap_or(if backup { "GET, PUT, POST, OPTIONS" } else { "GET" })
+                .unwrap_or(if backup { "GET, PUT, POST, OPTIONS" } else if report { "POST, OPTIONS" } else { "GET" })
                 .parse()
                 .unwrap(),
         );
-        if backup || whip_methods.is_some() {
+        if backup || report || whip_methods.is_some() {
             response.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                if backup {
+                if report {
+                    "Content-Type"
+                } else if backup {
                     "Authorization, Content-Type, X-Piik-Credential"
                 } else {
                     "Authorization, Content-Type"

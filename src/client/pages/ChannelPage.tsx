@@ -2,7 +2,7 @@ import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { roomAvailabilityGroups, useRoomOrder } from "../channel/room-order";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { HeaderControls, LedStrip } from "../components/living/Header";
+import { DiagnosticsButton, HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { BrandMark } from "../components/living/BrandMark";
 import { Btn, Cap } from "../components/living/primitives";
@@ -104,6 +104,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   previewOptions?: ReactNode;
 }) {
   const { t, lang } = useCopy();
+  const [lastAppPort, setLastAppPort] = useState(channel.appPort);
+  if (channel.appPort !== undefined && channel.appPort !== lastAppPort) setLastAppPort(channel.appPort);
   const [pickerRoom, setPickerRoom] = useState<string | null>(null);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
   const [watchSource, setWatchSource] = useState<{ roomId: string; replacingActivityId?: string; onOtherSources?(): void } | null>(null);
@@ -542,6 +544,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     </>}
   </div></div>
   <div className="lr-top c3-global-tools">{standingTools}<HeaderControls appControl={appControl} personalControls={personalControls}
+    diagnosticControl={<DiagnosticsButton appPort={channel.appPort ?? lastAppPort} size="compact" quiet />}
     maintenanceControls={(open, restoreFocus) => <ChannelHostMediaCleanup channel={channel} moreOpen={open} restoreFocus={restoreFocus} />} /></div></div>
 </div>;
   const ownShare = mine.find(source => source.roomId === roomId);
@@ -705,7 +708,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             </div>;
           })}
         </div>}
-          {!state ? <ChannelSiteEntry channel={channel} failure={failure} /> : unlistedRoom
+          {!state ? <ChannelSiteEntry channel={channel} failure={failure} diagnosticAppPort={channel.appPort ?? lastAppPort} /> : unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
             {minimal && canCreateRoom ? <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">

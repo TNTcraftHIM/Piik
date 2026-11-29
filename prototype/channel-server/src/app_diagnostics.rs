@@ -1,4 +1,4 @@
-//! Process diagnostics belong to the local launcher, not approved remote sites.
+//! The App keeps process diagnostics local when an approved site requests a combined export.
 use super::{BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
 use axum::Json;
 use piik_channel_native::diagnostics;
@@ -14,21 +14,54 @@ pub(super) async fn export(Json(_): Json<Empty>) -> crate::backup::ApiResult {
     // The snapshot releases the recorder lock before ZIP serialization begins.
     Ok(crate::backup::archive(
         "piik-app-diagnostics.zip",
-        move |writer| snapshot.write_archive(writer, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET),
+        move |writer| snapshot.write_archive(writer, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, None),
     ))
+}
+
+/// An approved page contributes its own JSON. Only the App opens the destination.
+pub(super) async fn save_page_report(body: axum::body::Bytes) -> axum::http::StatusCode {
+    use axum::http::StatusCode;
+    if serde_json::from_slice::<serde::de::IgnoredAny>(&body).is_err() {
+        return StatusCode::BAD_REQUEST;
+    }
+    let snapshot = diagnostics::snapshot();
+    match tokio::task::spawn_blocking(move || save_download(snapshot, &body)).await {
+        Ok(Ok(_)) => StatusCode::NO_CONTENT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+#[cfg(target_os = "android")]
+fn save_download(snapshot: diagnostics::Snapshot, page: &[u8]) -> anyhow::Result<()> {
+    diagnostics::save_download(&report_filename(), |file| {
+        snapshot.write_archive(file, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, Some(page))
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn save_download(snapshot: diagnostics::Snapshot, page: &[u8]) -> anyhow::Result<()> {
+    let directory = dirs::download_dir();
+    #[cfg(target_os = "linux")]
+    let directory = directory.or_else(|| dirs::home_dir().map(|home| home.join("Downloads")));
+    let directory = directory.ok_or_else(|| anyhow::anyhow!("Downloads directory unavailable"))?;
+    write_snapshot(snapshot, directory, Some(page)).map(|_| ())
+}
+
+fn report_filename() -> String {
+    format!("piik-app-diagnostics-{}.zip", uuid::Uuid::new_v4())
 }
 
 /// The terminal borrows the same recorder and ZIP writer as the local launcher.
 pub(super) async fn export_to_directory(directory: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
     let snapshot = diagnostics::snapshot();
-    tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory)).await?
+    tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory, None)).await?
 }
 
-fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
+fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf, page: Option<&[u8]>) -> anyhow::Result<std::path::PathBuf> {
     std::fs::create_dir_all(&directory)?;
-    let path = directory.join(format!("piik-app-diagnostics-{}.zip", uuid::Uuid::new_v4()));
+    let path = directory.join(report_filename());
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-    if let Err(error) = snapshot.write_archive(&mut file, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET) {
+    if let Err(error) = snapshot.write_archive(&mut file, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, page) {
         drop(file);
         let _ = std::fs::remove_file(&path);
         return Err(error);
@@ -56,6 +89,19 @@ mod terminal_tests {
         assert_eq!(metadata["version"], BUILD_VERSION);
         assert_eq!(metadata["revision"], BUILD_REVISION);
         assert!(archive.by_name("events.ndjson").is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn linked_export_saves_the_page_and_app_reports_together() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let page = br#"{"synthetic":true}"#;
+        let path = write_snapshot(diagnostics::snapshot(), directory.path().to_owned(), Some(page))?;
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
+        assert!(zip.by_name("events.ndjson").is_ok());
+        let mut saved = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name("page-report.json")?, &mut saved)?;
+        assert_eq!(saved, page);
         Ok(())
     }
 

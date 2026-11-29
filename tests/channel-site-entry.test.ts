@@ -69,7 +69,7 @@ it.each([
   }));
   expect(html).toContain(`role="alert">${t("zh", message)}</p>`);
   expect(html).toContain(`aria-label="${t("zh", "channel.siteEntry.reconnect")}"`);
-  expect(html.match(/<button\b/g)).toHaveLength(1);
+  expect(html).toContain('aria-label="' + t("zh", "debug.exportHint") + '"');
 });
 
 it.each([
@@ -84,7 +84,7 @@ it.each([
   }));
   expect(html).toContain('role="alert">' + t("en", message) + "</p>");
   expect(html).toContain('aria-label="' + t("en", action) + '"');
-  expect(html.match(/<button\b/g)).toHaveLength(1);
+  expect(html).toContain('aria-label="' + t("en", "debug.exportHint") + '"');
 });
 
 it("checks only the current origin and recognizes the Domain response", async () => {

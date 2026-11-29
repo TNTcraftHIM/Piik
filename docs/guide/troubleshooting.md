@@ -589,10 +589,11 @@ Include the Piik version, OS/browser, time, expected result and reproduction ste
 For capture problems, add the source type, codec, GPU/driver and whether another
 source or VP8 works. For network problems, add the network type.
 
-- For a Web report, open **More options → Diagnostic report** on the affected
-  page before refreshing or closing it.
-- For an App report about capture, hosting or remote control, open
-  **More options → App report** on the local App launcher.
+- Before refreshing or closing the affected room or site entry page, choose
+  **More options → Diagnostic report**. A linked App saves a combined ZIP in
+  Downloads. A Browser without a linked App downloads a page JSON. If the App
+  does not reply, use the same control to save the page report on its own.
+- To export from the local App launcher, choose **More options → Diagnostic report**.
 - **Room or connection failure:** include the room host's report and the affected participant's report from the same attempt. For Server-hosted rooms, ask its operator for the corresponding service error.
 
 Reports stay on your device. Review private information before sharing them;

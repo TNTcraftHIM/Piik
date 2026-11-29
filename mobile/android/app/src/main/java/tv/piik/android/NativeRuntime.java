@@ -1,7 +1,10 @@
 package tv.piik.android;
 
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.os.Environment;
+import android.provider.MediaStore;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -34,6 +37,39 @@ final class NativeRuntime implements AutoCloseable {
         new File(application.getApplicationInfo().nativeLibraryDir, "libcloudflared.so").getAbsolutePath());
     runtime.entry = nativeEntryURL(runtime.handle);
     return runtime;
+  }
+
+  // Called from Rust after the ZIP is complete in the application cache.
+  private static void saveDiagnosticDownload(Context application, String path, String name)
+      throws IOException {
+    var resolver = application.getContentResolver();
+    var values = new ContentValues();
+    values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+    values.put(MediaStore.Downloads.MIME_TYPE, "application/zip");
+    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+    values.put(MediaStore.Downloads.IS_PENDING, 1);
+    var entry = resolver.insert(
+        MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+    if (entry == null) throw new IOException("Could not create diagnostic download");
+
+    try {
+      try (var output = resolver.openOutputStream(entry, "w")) {
+        if (output == null) throw new IOException("Could not open diagnostic download");
+        Files.copy(new File(path).toPath(), output);
+      }
+      values.clear();
+      values.put(MediaStore.Downloads.IS_PENDING, 0);
+      if (resolver.update(entry, values, null, null) != 1) {
+        throw new IOException("Could not publish diagnostic download");
+      }
+    } catch (IOException | RuntimeException error) {
+      try {
+        resolver.delete(entry, null, null);
+      } catch (RuntimeException cleanup) {
+        error.addSuppressed(cleanup);
+      }
+      throw error;
+    }
   }
 
   private static void extractFrontend(AssetManager assets, File target) throws IOException {

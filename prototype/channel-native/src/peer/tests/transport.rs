@@ -442,7 +442,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
     driver.retire_pair(id, crate::diagnostics::RetirementReason::PeerFailed).await;
     log::warn!(target: "piik.rtc", "synthetic unrelated UDP warning");
     let mut bytes = Vec::new();
-    crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "test")?;
+    crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "test", None)?;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     let mut lines = String::new();
     std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut lines)?;

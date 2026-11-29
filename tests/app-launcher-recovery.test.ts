@@ -13,6 +13,9 @@ vi.mock("react", async original => {
 import { z } from "zod";
 import { SiteStartControls, type LocalCertificate } from "../src/client/components/living/LauncherForm";
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
+import { DiagnosticsButton } from "../src/client/components/living/Header";
+import { exportDiagnostics } from "../src/client/lib/diagnostic-export";
+import * as files from "../src/client/lib/download";
 import { Btn } from "../src/client/components/living/primitives";
 import { isQuickTunnelAddress, publicSiteOrigin, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { clientLaunchURL, type AppMode } from "../src/client/lib/app-launch";
@@ -81,7 +84,7 @@ function collect(node: ts.Node): void {
   if (ts.isVariableDeclaration(node) && /^(?:launcher.*|localCertificate)Schema$/.test(node.name.getText(source))) {
     declarations.push(`const ${node.getText(source)};`);
   }
-  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "exportDebug", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen"].includes(node.name?.text ?? "")) {
+  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen"].includes(node.name?.text ?? "")) {
     declarations.push(node.getText(source));
   }
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
@@ -96,7 +99,7 @@ if (!diagnosticControl) throw new Error("Missing App launcher diagnostic control
 const diagnosticExecutable = ts.transpileModule(`(${diagnosticControl})`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText;
-const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, exportDebug, launch, reopen, openForm});`, {
+const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, launch, reopen, openForm});`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -109,7 +112,6 @@ const response = (state: typeof saved & { detail?: string; target?: string; loca
   publication?: { mode: "local" | "link" | "external"; publicOrigin?: string; lanAddress?: string } } = saved) => ({ ok: true, status: 200, json: async () => state });
 
 function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicOrigin }: { mode?: AppMode; startup?: boolean; publicOrigin?: string } = {}) {
-  const downloads = vi.fn();
   const initialMode: AppMode = mode ?? "link";
   const state: Record<string, unknown> = { Mode: initialMode };
   // Keep assertions about the rendered facts while the page owns one snapshot.
@@ -130,7 +132,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
     && (state.Launching === true || (state.ServerState as { starting?: boolean } | undefined)?.starting === true) });
   const setters = Object.fromEntries([
     "Mode", "LanAddress", "ServerState", "Launching", "Error", "Loading", "PublicEntry", "PublicEntryError",
-    "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload", "PortDraft", "Panel",
+    "SiteBusy", "SiteError", "Reload", "PortDraft", "Panel",
   ].map(name => [`set${name}`, vi.fn((value: unknown) => {
     state[name] = typeof value === "function" ? value(state[name]) : value;
   })]));
@@ -138,7 +140,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
   const timers = new Map<number, { callback: () => void; delay: number }>();
   let nextTimer = 0;
   const actions = runInNewContext(executable, {
-    ...setters, z, fetch, window, URLSearchParams, AbortController, downloadBlob: downloads,
+    ...setters, z, fetch, window, URLSearchParams, AbortController,
     stateRead: { current: null }, pendingStateChanges: { current: 0 },
     windowNavigation: false, siteBusy: false, debugBusy: false, starting: false, sites: saved.sites, startupSite: saved.startupSite, openOnApproval: false,
     mode: initialMode, lang: "en", lan: saved.lan, sitePort: saved.sitePort,
@@ -150,8 +152,8 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
       return nextTimer;
     },
     clearTimeout: (id: number) => timers.delete(id),
-  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; exportDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void };
-  return { state, setters, ...actions, downloads, navigate: window.location.replace, focus: () => window.dispatchEvent(new Event("focus")),
+  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void };
+  return { state, setters, ...actions, navigate: window.location.replace, focus: () => window.dispatchEvent(new Event("focus")),
     notifyApproval: (site: string, postMessage: ReturnType<typeof vi.fn>) => runInNewContext(`(${approvalEffect})()`, {
       approvalCurrent: (state.Sites as string[]).includes(site), requestedSite: site,
       siteBusy: state.SiteBusy, siteError: state.SiteError, window: { opener: { postMessage } },
@@ -356,46 +358,32 @@ describe("App launcher state recovery", () => {
       vi.unstubAllGlobals();
     }
   });
-  it("offers one App report while its existing domain is running, with nothing to switch on", async () => {
-    const fetch = vi.fn(async () => response({ ...saved, target: "https://room.example" }));
-    const page = mount(fetch);
-    await settle();
+  it("uses the shared diagnostic action on the launcher", () => {
     const control = runInNewContext(diagnosticExecutable, {
-      React: { createElement, Fragment }, Btn, serverState: page.state.ServerState, debugBusy: false,
-      exportDebug: page.exportDebug,
-    }) as ReactElement<{ onClick(): void }>;
-    expect(control.type).toBe(Btn);
-    expect(renderToStaticMarkup(control)).not.toContain("disabled");
-    fetch.mockResolvedValueOnce({ ok: true, blob: async () => new Blob(["zip"]) } as unknown as ReturnType<typeof response>);
-    control.props.onClick();
-    await settle();
-    expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/debug/export", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-    });
-    expect(page.downloads).toHaveBeenCalledOnce();
-    expect(page.state.Target).toBe("https://room.example");
-    expect(page.navigate).not.toHaveBeenCalled();
-    page.cleanup();
+      React: { createElement, Fragment }, DiagnosticsButton,
+    }) as ReactElement<{ launcher: boolean }>;
+    expect(control.type).toBe(DiagnosticsButton);
+    expect(control.props.launcher).toBe(true);
   });
-  it("retries an explicit App ZIP export without navigating or changing launcher state", async () => {
-    const fetch = vi.fn(async () => response(saved));
-    const page = mount(fetch);
-    await settle();
-    fetch.mockResolvedValueOnce({ ok: false } as ReturnType<typeof response>);
-    await page.exportDebug();
-    expect(page.state.DebugError).toBe(true);
-    expect(page.downloads).not.toHaveBeenCalled();
+  it("allows retrying the launcher ZIP download after a request fails", async () => {
     const blob = new Blob(["fixture ZIP"], { type: "application/zip" });
-    fetch.mockResolvedValueOnce({ ok: true, blob: async () => blob } as unknown as ReturnType<typeof response>);
-    await page.exportDebug();
-    expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/debug/export", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-    });
-    expect(page.downloads).toHaveBeenCalledWith(blob, expect.stringMatching(/^piik-app-.*\.zip$/));
-    expect(page.state.DebugError).toBe(false);
-    expect(page.state.DebugBusy).toBe(false);
-    expect(page.navigate).not.toHaveBeenCalled();
-    page.cleanup();
+    const fetch = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true, blob: async () => blob });
+    const download = vi.spyOn(files, "downloadBlob").mockImplementation(() => {});
+    vi.stubGlobal("fetch", fetch);
+    const signal = new AbortController().signal;
+    const outcome = vi.fn();
+    try {
+      await expect(exportDiagnostics(undefined, true, signal, outcome, vi.fn())).rejects.toThrow("app_export_failed");
+      expect(download).not.toHaveBeenCalled();
+      await exportDiagnostics(undefined, true, signal, outcome, vi.fn());
+      expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/debug/export", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,
+      });
+      expect(download).toHaveBeenCalledWith(blob, expect.stringMatching(/^piik-app-.*\.zip$/), { signal, outcome });
+    } finally {
+      download.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
   it("uses the installed build identity without retaining a second presentation state", async () => {
     const revision = "a".repeat(40);

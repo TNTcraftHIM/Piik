@@ -1,5 +1,3 @@
-import { downloadBlob } from "./download";
-
 type DebugValue = null | boolean | number | string | DebugValue[] | { [key: string]: DebugValue };
 type DebugDetails = object;
 interface BrowserDebugEvent {
@@ -287,11 +285,6 @@ async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
     state: structuredClone(state),
     events: history,
   }, null, 2);
-}
-
-export async function downloadBrowserDebug(): Promise<void> {
-  downloadBlob(new Blob([await exportBrowserDebug()], { type: "application/json" }),
-    `piik-browser-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
 }
 
 interface LongAnimationFrame extends PerformanceEntry {

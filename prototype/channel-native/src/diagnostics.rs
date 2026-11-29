@@ -17,6 +17,11 @@ use std::{
 use uuid::Uuid;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
+#[cfg(all(feature = "capture", target_os = "android"))]
+mod android;
+#[cfg(all(feature = "capture", target_os = "android"))]
+pub use android::save_download;
+
 #[cfg(all(feature = "capture", windows))]
 mod capture_frames;
 #[cfg(all(feature = "capture", windows))]
@@ -518,6 +523,7 @@ impl Snapshot {
         version: &str,
         revision: &str,
         package_target: &str,
+        page_report: Option<&[u8]>,
     ) -> Result<()> {
         let mut zip = ZipWriter::new_stream(output);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -554,6 +560,10 @@ impl Snapshot {
         for event in self.events {
             serde_json::to_writer(&mut zip, &event)?;
             zip.write_all(b"\n")?;
+        }
+        if let Some(report) = page_report {
+            zip.start_file("page-report.json", options)?;
+            zip.write_all(report)?;
         }
         zip.finish()?;
         Ok(())
@@ -643,7 +653,7 @@ mod tests {
         rtc_pair(pair, RtcPairEvent::IceConnected);
         let mut bytes = Vec::new();
         snapshot()
-            .write_archive(&mut bytes, "test", "revision", "fixture")
+            .write_archive(&mut bytes, "test", "revision", "fixture", None)
             .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let metadata: serde_json::Value =
@@ -831,7 +841,7 @@ mod tests {
         drop(state);
         let mut bytes = Vec::new();
         snapshot
-            .write_archive(&mut bytes, "test", "revision", "fixture")
+            .write_archive(&mut bytes, "test", "revision", "fixture", None)
             .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut text = String::new();
@@ -990,7 +1000,7 @@ mod tests {
         drop(state);
         let mut bytes = Vec::new();
         snapshot
-            .write_archive(&mut bytes, "test", "revision", "fixture")
+            .write_archive(&mut bytes, "test", "revision", "fixture", None)
             .unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         // The build, the connections' state and the history.
