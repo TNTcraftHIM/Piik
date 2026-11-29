@@ -657,15 +657,15 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
   setCopy({ lang });
   try {
     for (const [sample, english, chinese, comic] of [
-      ["requesting", "Asking the room for the picture", "正在向房间请求画面", "signal-connecting"],
-      ["no-route", "Waiting for a route to the picture", "正在等待画面线路", undefined],
+      ["requesting", "Asking to watch", "正在请求观看", "signal-connecting"],
+      ["no-route", "Arranging who will send you the picture", "正在安排由谁把画面传给你", "signal-connecting"],
       ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
-      ["connecting&picture-peer=friend", "Connecting through Dora", "正在经 Dora 连接", "connecting-p2p"],
-      ["connecting&picture-peer=site", "Connecting through the site", "正在经站点转发连接", "connecting-sfu"],
-      ["connected", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo", "connecting-p2p"],
-      ["connected&picture-peer=friend", "Connected, waiting for the first frame · Through Dora", "已连通，等待第一帧画面 · 经 Dora 转发", "connecting-p2p"],
-      ["connected&picture-peer=site", "Connected, waiting for the first frame · Site forwarding", "已连通，等待第一帧画面 · 站点转发", "connecting-sfu"],
-      ["slow", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo", "connecting-p2p"],
+      ["connecting&picture-peer=friend", "Connecting through Dora", "正在通过 Dora 连接", "connecting-p2p"],
+      ["connecting&picture-peer=site", "Connecting through the site", "正在通过站点连接", "connecting-sfu"],
+      ["connected", "Receiving the picture · From Bo", "正在接收画面 · 来自 Bo", "connecting-p2p"],
+      ["connected&picture-peer=friend", "Receiving the picture · Forwarded by Dora", "正在接收画面 · 由 Dora 转发", "connecting-p2p"],
+      ["connected&picture-peer=site", "Receiving the picture · Site forwarding", "正在接收画面 · 站点转发", "connecting-sfu"],
+      ["slow", "Receiving the picture · From Bo", "正在接收画面 · 来自 Bo", "connecting-p2p"],
       ["failed", "Picture delivery failed. Retrying.", "画面传输失败，正在重试。", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
@@ -683,7 +683,7 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
 });
 
 it.each([
-  { step: "routing", deliveryFailed: false, paused: false, label: "screen.stage.routing", comic: undefined },
+  { step: "routing", deliveryFailed: false, paused: false, label: "screen.stage.routing", comic: "signal-connecting" },
   { step: "connecting", deliveryFailed: false, paused: false, label: "screen.stage.connectingUnknown", comic: undefined },
   { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering" },
   { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused" },

@@ -455,8 +455,8 @@ export function PictureComic({ kind }: { kind: ComicKind }) {
 /** The drawing of the step a watched screen is waiting at. */
 export function screenStageComic(stage: ScreenStageStatus): ComicKind | undefined {
   switch (stage.step) {
-    case "requesting": return "signal-connecting";
-    case "routing": return undefined;
+    // Asking the room and the room allocating a route are both the page and the room talking: the drawing 2.x gave them.
+    case "requesting": case "routing": return "signal-connecting";
     case "connecting": case "connected": return stage.peer === "site" ? "connecting-sfu" : stage.peer ? "connecting-p2p" : undefined;
     case "ready": return undefined;
   }

@@ -249,7 +249,7 @@ describe("Picture surface between flows", () => {
     expect(unselected).toMatch(/<video[^>]*data-selected="false"/);
     expect(unselected).not.toMatch(/<video[^>]*data-selected="true"/);
     expect(unselected).toContain(en["screen.stage.routing"]);
-    expect(unselected).not.toContain("c3-picture-comic");
+    expect(unselected).toContain(comicOf("signal-connecting"));
     const selected = render(steps[2]);
     expect(selected).toContain(en["screen.stage.connected"]);
     expect(selected).not.toContain(en["screen.stage.routing"]);
