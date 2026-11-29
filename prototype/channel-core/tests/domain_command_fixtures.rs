@@ -71,7 +71,7 @@ fn domain_reads_each_known_command_kind() {
         action: HostAction::Sync,
     })
     .unwrap();
-    let output = host.finish(None, 1000).unwrap();
+    let output = host.finish(None).unwrap();
 
     let packet = signer
         .sign(

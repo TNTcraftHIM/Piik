@@ -400,7 +400,7 @@ export class BrowserRoomHost implements HostedRoom {
       } catch (error) {
         return JSON.parse(this.room.abort(roomErrorCode(error)));
       }
-      return JSON.parse(this.room.finish(result && JSON.stringify(result), BigInt((input as { now: number }).now)));
+      return JSON.parse(this.room.finish(result && JSON.stringify(result)));
     });
   }
 
@@ -422,7 +422,7 @@ export class BrowserRoomHost implements HostedRoom {
         result = { Err: roomErrorCode(error) };
       }
       const { replies, broadcast, projectionUpdate }: PeerDelivery & { projectionUpdate: unknown } = JSON.parse(
-        this.room.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result), BigInt(now)));
+        this.room.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result)));
       if (projectionUpdate) publish?.(projectionUpdate);
       return { replies, broadcast };
     });

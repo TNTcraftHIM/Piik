@@ -100,7 +100,7 @@ it("WASM reports unknown host input before its first projection and completes th
     expect(dispatch({ type: "future_action" }, 1))
       .toEqual({ type: "host_unsupported", roomId: "room", bindingId, revision: 1 });
     dispatch({ type: "sync" }, 2);
-    expect(JSON.parse(host.finish(undefined, 1000n))).toMatchObject({ bindingId, revision: 2, projection: { summary: { id: "room" } } });
+    expect(JSON.parse(host.finish(undefined))).toMatchObject({ bindingId, revision: 2, projection: { summary: { id: "room" } } });
   } finally { host.free(); }
 });
 

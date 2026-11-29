@@ -169,7 +169,7 @@ impl StoredRoomHost {
                 .map(ConversationResult::History),
             ConversationWork::Immediate(record) => Ok(ConversationResult::Immediate(record)),
         });
-        self.host.finish_peer(prepared.address, result, now)
+        self.host.finish_peer(prepared.address, result)
     }
 
     pub fn clear_media(
@@ -208,7 +208,6 @@ impl StoredRoomHost {
     /// Domain-authenticated input follows the same commit boundary as Browser
     /// hosting. A storage failure completes with the core's scoped error output.
     pub fn dispatch(&mut self, input: HostInput) -> Result<HostOutput, &'static str> {
-        let now = input.now;
         let work = self.host.dispatch(input)?;
         let result = (|| {
             if work.delete {
@@ -225,7 +224,7 @@ impl StoredRoomHost {
                 .transpose()
         })();
         match result {
-            Ok(history) => self.host.finish(history, now),
+            Ok(history) => self.host.finish(history),
             Err(code) => self.host.abort(code.into()),
         }
     }
