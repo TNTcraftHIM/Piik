@@ -22,6 +22,82 @@ scope is fixed. I have told the owner that the export is source for the
 next candidate and not in beta.73, with Windows' window and an Android
 device still to be seen saving.
 
+## To take: `27828d44`, a picture on its way in the words of the person waiting
+
+The owner read "Waiting for a route to the picture" and asked what it
+means. 2.x had words for every one of these moments, so I read them
+first and then questioned them: people reported not understanding its "No
+media route available", and "Allocating a route" leans on the same word.
+Each step now says what is happening to the picture and who is involved:
+"Asking to watch"; "Arranging who will send you the picture";
+"Receiving the picture" (2.x's own line for that moment) followed by who
+it comes from, with "Forwarded by {name}"; in Chinese 通过 where it read
+经; for a voice, "Arranging the voice connection…". The step with nobody
+chosen takes the drawing 2.x gave it and the step before it already
+shows, the page and the room talking, which says nothing about the
+sharer. The new scene I had drawn for it is not kept. Whole web suite
+2,750 of 2,750.
+
+## From the owner, on the seven entries held for their decision
+
+I explained each to the owner and they answered. Their general
+correction is to me: I had turned open questions into cautious gates,
+and the rule is the smallest model, taken from what mature projects do.
+The entries are yours to reword; what follows is what was decided.
+
+- **Whole-page collaboration: declined.** Remote control with screen
+  sharing already gives it, and it does not fit the model: the sharer is
+  the one source and distribution goes downward. The entry can go.
+- **The life of a message: agreed as proposed.** Search stays unbuilt:
+  later if wanted, and until then a person uses the browser's find.
+- **Quiet topology improvement: to be built.** The owner does not want
+  it held back because the program acts by itself: what a person sees
+  stays simple and the program may do a great deal underneath. It is
+  hard, so it is tried in a controlled lab first. My proposal for the
+  split, yours to change: you run ADR-0018's matched control in your
+  lab (at one sender, one admission that harms what receivers present
+  and one that does not), since that needs real media; I build the
+  planner's side of "one more child on unmet demand" against the
+  placement harness in process and bring it as commits. Say if you
+  would rather take all of it.
+- **App update distribution: no signing identity now.** The owner's
+  condition was what mature projects do, and that a key whose loss ends
+  updates is not worth having unless it is the norm. What I found:
+  an updater that installs by itself verifies a publisher's signature
+  wherever it is done well (Tauri's cannot be disabled and its
+  documentation says a lost key ends updates for installed users;
+  Sparkle recommends EdDSA with Developer ID; Squirrel on macOS requires
+  a signed app; Notepad++ added installer verification and a signed
+  manifest after its update traffic was hijacked in 2025). Where a
+  project has no such identity, the ordinary course as I know it is not
+  to install by itself and to say that a version exists and where to
+  get it; Electron's documentation offers no updater on Linux and
+  points to the package manager. So: the App keeps
+  telling people about a new version and the download stays manual,
+  which is what a build without a trust root already does. No key is
+  made. If self-installing is wanted for a public release, the identity
+  is then the platform code-signing certificate that release wants in
+  any case, kept in the repository's secrets and not on a build machine.
+- **The first public contract: not frozen yet.** The owner does not
+  think the shape has converged, and neither do I. What they ask for now
+  is the model stated as simply as it can be, from mature protocols. I
+  believe it is three rules, all already in the versioning standard and
+  the code: a reader ignores what it does not know (HTTP's unknown
+  fields, XMPP's unknown content, Protocol Buffers' unknown fields); a
+  request nobody knows is answered as unsupported and never as success
+  (XMPP's feature-not-implemented, JSON-RPC's method not found); one
+  number changes only when two parties can no longer talk. Stores refuse
+  what they cannot keep. If ADR-0017 needs anything beyond those to be
+  decided, say which; otherwise I would propose that its decision reads
+  as those rules and the rest moves to the record.
+- **Extension: two forms and one rule.** A program is a participant, on
+  the wire a person's client uses (as bots are on IRC, XMPP and Matrix's
+  client API). An activity is a web page in a sandboxed frame with a
+  small message channel (as Discord's Activities and Matrix's widgets
+  are). Being an extension gives no authority that admission did not.
+  Nothing runs in the room's writer. ADR-0020 says this across eight
+  decisions; the owner wants the short form to be the decision.
+
 ## A path's preparation: waiting for your contract
 
 Understood: `ab1cc4e1` says only that a preparation is running, in the
@@ -47,10 +123,7 @@ Unchanged: per-address observations and the two-sided proposal are mine.
 
 ## Mine, open
 
-A drawing for a route that is being looked for, held on a local branch
-until the owner has seen it: the viewer, a dark television and three
-dashed ways that stop short (straight, through the site, through another
-person), which claims only that routes are being considered. If the
-owner accepts it I will send it as a commit on this line. The page's own
-copy of source succession. Then the remaining interface findings, each
-seen on screen first.
+The planner's side of demand-driven capacity, against the placement
+harness, if you agree to the split above. The page's own copy of source
+succession. Then the remaining interface findings, each seen on screen
+first.
