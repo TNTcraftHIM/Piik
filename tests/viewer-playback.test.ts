@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { playbackFailure } from "../src/client/media/viewer-playback.ts";
-import { ChannelVideo } from "../src/client/channel/components/ChannelMedia";
+import { ChannelVideo, PictureComic } from "../src/client/channel/components/ChannelMedia";
+import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, type ChannelStageProps } from "../src/client/channel/components/ChannelStage";
 import { PlaybackSettings } from "../src/client/components/living/PlaybackSettings";
 import { setCopy } from "../src/client/ui/copy";
@@ -169,6 +170,8 @@ describe("Local source playback", () => {
   });
 });
 
+const comicOf = (kind: ComicKind) => renderToStaticMarkup(createElement(PictureComic, { kind }));
+
 describe("Screen delivery result", () => {
   it("shows the watch failure without replacing an existing picture or changing its controls", () => {
     setCopy({ lang: "en" });
@@ -190,6 +193,7 @@ describe("Screen delivery result", () => {
       expect(result).toContain('aria-label="Retry picture"');
       expect(result).toContain('aria-label="Picture help"');
       expect(result).not.toContain(en["screen.deliveryRetry"]);
+      expect(result).toContain(comicOf("playback-failed"));
     }
 
     const stream = { id: "retained", getAudioTracks: () => [] } as unknown as MediaStream;
@@ -204,6 +208,8 @@ describe("Screen delivery result", () => {
     expect(pausedWithStream).toContain(en["host.pauseNotice"]);
     expect(pausedWithStream).not.toContain(en["screen.waitingPicture"]);
     expect(pausedWithStream).toContain("<video");
+    // Over a picture the pause stays a line: the drawing belongs to a box with no picture.
+    expect(pausedWithStream).not.toContain("c3-picture-comic");
     expect(retained).not.toContain(en["host.pauseNotice"]);
 
     const reconnecting = renderToStaticMarkup(createElement(ChannelStage, { ...props, canSubscribe: false }));
@@ -243,12 +249,15 @@ describe("Picture surface between flows", () => {
     expect(unselected).toMatch(/<video[^>]*data-selected="false"/);
     expect(unselected).not.toMatch(/<video[^>]*data-selected="true"/);
     expect(unselected).toContain(en["screen.stage.routing"]);
+    expect(unselected).toContain(comicOf("waiting-for-host"));
     const selected = render(steps[2]);
     expect(selected).toContain(en["screen.stage.connected"]);
     expect(selected).not.toContain(en["screen.stage.routing"]);
+    expect(selected).toContain(comicOf("connecting-p2p"));
     const decoded = render({ ...steps[2], stage: { step: "decoded" } });
     expect(decoded).toContain("<video");
     expect(decoded).not.toContain("c3-frame-wait");
+    expect(decoded).not.toContain("c3-picture-comic");
   });
 
   it("releases the surface when the candidate's picture is unwatched and keeps the waiting states without any input", () => {
@@ -264,6 +273,19 @@ describe("Picture surface between flows", () => {
     const failed = render({ inputs: [], stage: undefined, deliveryFailed: true });
     expect(failed).toContain(en["screen.deliveryRetry"]);
     expect(failed).toContain('aria-label="Retry picture"');
+  });
+
+  it("keeps the glyph alone where the picture box is a thumbnail", () => {
+    setCopy({ lang: "en" });
+    const other = { ...source, id: "other", stage: { step: "connecting" as const } };
+    const html = renderToStaticMarkup(createElement(ChannelStage, {
+      companion: "none", theaterMode: [false, vi.fn()], sources: [source, other] as ChannelStageProps["sources"], focusedId: "other", canSubscribe: true,
+      onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onRetryPicture: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
+      onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+    }));
+    expect(html).toContain(en["screen.stage.routing"]);
+    expect(html).toContain(comicOf("connecting-p2p"));
+    expect(html).not.toContain(comicOf("waiting-for-host"));
   });
 });
 

@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo, PictureComic, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
+import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
 import type { AudiencePerson } from "../src/client/channel/presentation";
 import { Glyph } from "../src/client/ui/icons";
@@ -649,21 +650,24 @@ it("keeps return-to-source reachable for a healthy main player only while it ret
 });
 
 
+const comicOf = (kind: ComicKind) => renderToStaticMarkup(createElement(PictureComic, { kind }));
+const comicsIn = (html: string) => html.split('class="c3-picture-comic"').length - 1;
+
 it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile's status region in %s", lang => {
   setCopy({ lang });
   try {
-    for (const [sample, english, chinese] of [
-      ["requesting", "Asking the room for the picture", "正在向房间请求画面"],
-      ["no-route", "Waiting for a route to the picture", "正在等待画面线路"],
-      ["connecting", "Connecting to Bo", "正在连接 Bo"],
-      ["connecting&picture-peer=friend", "Connecting through Dora", "正在经 Dora 连接"],
-      ["connecting&picture-peer=site", "Connecting through the site", "正在经站点转发连接"],
-      ["connected", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo"],
-      ["connected&picture-peer=friend", "Connected, waiting for the first frame · Through Dora", "已连通，等待第一帧画面 · 经 Dora 转发"],
-      ["connected&picture-peer=site", "Connected, waiting for the first frame · Site forwarding", "已连通，等待第一帧画面 · 站点转发"],
-      ["slow", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo"],
-      ["failed", "Picture delivery failed. Retrying.", "画面传输失败，正在重试。"],
-    ]) {
+    for (const [sample, english, chinese, comic] of [
+      ["requesting", "Asking the room for the picture", "正在向房间请求画面", "signal-connecting"],
+      ["no-route", "Waiting for a route to the picture", "正在等待画面线路", "waiting-for-host"],
+      ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
+      ["connecting&picture-peer=friend", "Connecting through Dora", "正在经 Dora 连接", "connecting-p2p"],
+      ["connecting&picture-peer=site", "Connecting through the site", "正在经站点转发连接", "connecting-sfu"],
+      ["connected", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo", "connecting-p2p"],
+      ["connected&picture-peer=friend", "Connected, waiting for the first frame · Through Dora", "已连通，等待第一帧画面 · 经 Dora 转发", "connecting-p2p"],
+      ["connected&picture-peer=site", "Connected, waiting for the first frame · Site forwarding", "已连通，等待第一帧画面 · 站点转发", "connecting-sfu"],
+      ["slow", "Connected, waiting for the first frame · From Bo", "已连通，等待第一帧画面 · 来自 Bo", "connecting-p2p"],
+      ["failed", "Picture delivery failed. Retrying.", "画面传输失败，正在重试。", "recovering"],
+    ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
       const tile = html.match(/<article\b[^>]*data-publication-id="sample-screen-0"[^>]*>([\s\S]*?)<footer>/)?.[1];
@@ -671,16 +675,19 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       expect(status, sample).toContain(lang === "zh" ? chinese : english);
       expect(status!.includes(t(lang, "screen.stage.slow"))).toBe(sample === "slow");
       expect(status).not.toContain("-session");
+      // One drawing, of this state, before the glyph it stands in for.
+      expect(comicsIn(tile!), sample).toBe(1);
+      expect(tile, sample).toContain(comicOf(comic) + "<s");
     }
   } finally { vi.unstubAllGlobals(); }
 });
 
 it.each([
-  { step: "routing", deliveryFailed: false, paused: false, label: "screen.stage.routing" },
-  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.stage.connectingUnknown" },
-  { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry" },
-  { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice" },
-] as const)("shows $label for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label }) => {
+  { step: "routing", deliveryFailed: false, paused: false, label: "screen.stage.routing", comic: "waiting-for-host" },
+  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.stage.connectingUnknown", comic: "connecting-p2p" },
+  { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering" },
+  { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused" },
+] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic }) => {
   setCopy({ lang: "en" });
   const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
@@ -692,8 +699,22 @@ it.each([
   expect(html).toContain('data-publication-id="picture"');
   expect(html.includes('data-failed="true"')).toBe(deliveryFailed && !paused);
   expect(html).toContain(t("en", label));
+  expect(comicsIn(html)).toBe(1);
+  expect(html).toContain(comicOf(comic));
   expect(html.includes('aria-label="' + t("en", "screen.retryPicture") + '"')).toBe(!paused && (deliveryFailed || step !== "routing"));
   expect(html).not.toContain(t("en", "channel.previewPage.reconnecting"));
+});
+
+it("draws an ended share in the place its picture had", () => {
+  setCopy({ lang: "en" });
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+    sources: [{ kind: "waiting", id: "picture", userId: "friend", name: "Friend", title: "Owned picture", roomName: "Room", onClose() {} }],
+    focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, async onPause() {}, onStop() {},
+    onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+  }));
+  expect(html).toContain("share has ended");
+  expect(comicsIn(html)).toBe(1);
+  expect(html).toContain(comicOf("share-ended"));
 });
 
 it.each([true, false])("a picture retry is offered only while its room can be reached (available=%s)", available => {

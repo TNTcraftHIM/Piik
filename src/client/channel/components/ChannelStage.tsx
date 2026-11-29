@@ -5,7 +5,7 @@ import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type Copy } from "../../ui/copy";
-import { ChannelVideo, ChannelWatchVideo, PictureFailure, ScreenStageCaption, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
+import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
 import { ChannelAction } from "./ChannelAction";
 import type { ChannelActions, ChannelScreenInput } from "../types";
 import type { ScreenPlaybackError } from "../../media/viewer-playback";
@@ -32,7 +32,7 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
-import { Comic } from "../../components/living/Comic";
+import { Comic, type ComicKind } from "../../components/living/Comic";
 
 function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, onRetry }: {
   diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean; onRetry?: () => void;
@@ -434,6 +434,9 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
             deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
           const retryable = failed || !waiting && !waitingForInput;
+          const comic: ComicKind | undefined = thumbnail || source.hidden ? undefined : waiting ? "share-ended"
+            : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
+            : source.deliveryFailed ? "recovering" : !failed && source.stage ? screenStageComic(source.stage) : undefined;
           const help = diagnosis && canSubscribe && !waiting && !source.pending && !source.hidden;
           const publishingActions = !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} />}
@@ -452,7 +455,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait"><Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -462,6 +465,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               }}
               label={sourceLabel} />
               : <div className="c3-monitor-wait" data-failed={failed || undefined}>
+                {comic && <PictureComic kind={comic} />}
                 {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
                 <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
                   : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
