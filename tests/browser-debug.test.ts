@@ -203,13 +203,17 @@ describe("opt-in Browser diagnostics", () => {
     Object.assign(error, { error: new Error("Synthetic browser diagnostic") });
     page.dispatchEvent(error);
     const report = JSON.parse(await debug.exportBrowserDebug());
+    const peerStats = (record: { event: string; details: { role?: string } }) => record.event === "stats" && record.details.role === "channel-peer";
+    expect(report.recording).toBe(enabled);
     expect(report.events.some((record: { scope: string }) => record.scope === "window")).toBe(enabled);
-    expect(report.events.some((record: { event: string; details: { role?: string } }) => record.event === "stats" && record.details.role === "channel-peer")).toBe(enabled);
+    expect(report.events.some(peerStats)).toBe(enabled);
+    // Recording or not, the report says how the live connection stands at the moment it is made.
+    expect(report.state.some(peerStats)).toBe(true);
     const connection = transport.pc as unknown as Connection;
-    expect(connection.getStats).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(connection.getStats).toHaveBeenCalledTimes(1);
     transport.close();
     await debug.exportBrowserDebug();
-    expect(connection.getStats).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(connection.getStats).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
     release?.();
   });
@@ -357,15 +361,30 @@ describe("opt-in Browser diagnostics", () => {
     expect(withBrowserDebug("/join")).toBe("https://private.example/join?debug=1");
   });
 
-  it("does no diagnostic collection without the explicit flag", async () => {
+  it("records nothing without the person's choice, starts and stops with no reload, and can always make a report", async () => {
     const page = browser("");
     const debug = await import("../src/client/lib/debug");
     expect(debug.withBrowserDebug("/join")).toBe("/join");
-    expect(debug.installBrowserDebug()).toBeUndefined();
+    const release = debug.installBrowserDebug();
     debug.debugEvent("capture", "requested", { resolution: "1080p" });
     debug.debugError("capture", "failed", new Error("private detail"));
     expect(console.info).not.toHaveBeenCalled();
-    expect(page.__PIIK_DEBUG__).toBeUndefined();
+    const first = JSON.parse(await page.__PIIK_DEBUG__!.export());
+    expect(first).toMatchObject({ recording: false, events: [] });
+    // The shared control starts recording while the page runs.
+    const changed = vi.fn();
+    const unsubscribe = debug.subscribeBrowserDebug(changed);
+    debug.setBrowserDebugRecording(true);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(debug.withBrowserDebug("/join")).toBe("https://private.example/join?debug=1");
+    debug.debugEvent("capture", "requested", { resolution: "1080p" });
+    debug.setBrowserDebugRecording(false);
+    debug.debugEvent("capture", "requested", { resolution: "720p" });
+    const second = JSON.parse(await page.__PIIK_DEBUG__!.export());
+    // What was recorded stays after recording stops, and nothing is added to it.
+    expect(second.recording).toBe(false);
+    expect(second.events.filter((record: { event: string }) => record.event === "requested")).toHaveLength(1);
+    unsubscribe(); release();
   });
 
   it("retains error causes, stacks and technical context while removing credentials and media", async () => {
@@ -525,9 +544,11 @@ it.each([false, true])("microphone diagnostics distinguish raw input from the ou
     createAnalyser: () => ({ ...node(), fftSize: 256 }), createMediaStreamSource: vi.fn(node),
     createMediaStreamDestination: () => destination, close: vi.fn(async () => {}) };
   const microphone = new MicrophoneInput(stream(input) as unknown as MediaStream, context as unknown as AudioContext, .5, vi.fn());
-  const first = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[] };
+  const first = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
   const raw = first.events.find(event => event.details.role === "microphone-input");
   expect(raw?.details.settings?.channelCount).toBe(enabled ? 1 : undefined);
+  // The state of the report holds the live input whether or not the page records.
+  expect(first.state.find(event => event.details.role === "microphone-input")?.details.settings?.channelCount).toBe(1);
   if (enabled) {
     expect(raw?.details.outputTrackId).toBe("graph-output");
     expect(first.events.find(event => event.event === "microphone-graph")?.details.gain).toBe(.5);
@@ -539,8 +560,8 @@ it.each([false, true])("microphone diagnostics distinguish raw input from the ou
   expect(latest?.details.settings?.channelCount).toBe(enabled ? 2 : undefined);
   microphone.close();
   expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(second.events.length);
-  expect(input.getSettings).toHaveBeenCalledTimes(enabled ? 1 : 0);
-  expect(next.getSettings).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  expect(input.getSettings).toHaveBeenCalledTimes(1);
+  expect(next.getSettings).toHaveBeenCalledTimes(1);
   expect(input.stop).toHaveBeenCalledOnce();
   expect(next.stop).toHaveBeenCalledOnce();
 });

@@ -1,6 +1,6 @@
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
 import type { NatTraversalPath } from "../../shared/nat-candidate";
-import { browserDebugEnabled, debugError, debugEvent, registerDebugCollector } from "./debug";
+import { browserDebugActive, debugError, debugEvent, registerDebugCollector } from "./debug";
 import { isPredictedCandidateFoundation } from "../../shared/nat-candidate";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
@@ -31,9 +31,9 @@ const statsTypes = new Set([
 ]);
 
 // Observe existing connection owners and their existing statistics samples.
-// These listeners add no polling or transport actions.
+// These listeners add no polling or transport actions. Every connection is known here whether or
+// not the page records, so that a report can always say which path each one took.
 export function observeDebugConnection(connection: RTCPeerConnection, identity: object): () => void {
-  if (!browserDebugEnabled) return () => { linearCandidates.delete(connection); };
   connections.set(connection, identity);
   const live = () => connection.connectionState !== "closed";
   const release = registerDebugCollector("webrtc", async () => {
@@ -57,13 +57,16 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       }
     } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-state" }); }
   };
-  for (const event of ["connectionstatechange", "iceconnectionstatechange", "icegatheringstatechange", "signalingstatechange", "track"]) {
-    connection.addEventListener(event, () => snapshot(event));
-  }
-  connection.addEventListener("icecandidateerror", (event) => {
-    debugEvent("webrtc", "ice-candidate-error", { ...identity,
-      errorCode: event.errorCode, errorText: event.errorText, address: event.address, port: event.port, url: event.url });
-  });
+  // Observation never interrupts the connection it observes.
+  try {
+    for (const event of ["connectionstatechange", "iceconnectionstatechange", "icegatheringstatechange", "signalingstatechange", "track"]) {
+      connection.addEventListener(event, () => snapshot(event));
+    }
+    connection.addEventListener("icecandidateerror", (event) => {
+      debugEvent("webrtc", "ice-candidate-error", { ...identity,
+        errorCode: event.errorCode, errorText: event.errorText, address: event.address, port: event.port, url: event.url });
+    });
+  } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-events" }); }
   snapshot("created");
   return () => { linearCandidates.delete(connection); connections.delete(connection); release(); };
 }
@@ -71,7 +74,6 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
 const PLAYBACK_FRAME_SAMPLE_WAIT_MS = 250;
 
 export function observeDebugPlayback(video: HTMLVideoElement, context: () => { source: "screen" | "watch"; flowId?: string; selected: boolean; presentedFrame: boolean }): () => void {
-  if (!browserDebugEnabled) return () => {};
   const lifetime = new AbortController();
   const unregister = registerDebugCollector("playback", async () => {
     if (lifetime.signal.aborted) return;
@@ -111,7 +113,7 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
 }
 
 export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
-  if (!browserDebugEnabled) return;
+  if (!browserDebugActive()) return;
   const identity = connections.get(connection);
   if (!identity) return;
   const stats: object[] = [];
@@ -143,12 +145,12 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
 }
 
 export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): void {
-  if (browserDebugEnabled) debugError("webrtc", "collector-failed", error,
+  if (browserDebugActive()) debugError("webrtc", "collector-failed", error,
     { ...connections.get(connection), collector: "getStats" });
 }
 
 export function debugTrack(track: MediaStreamTrack, details: object = {}): void {
-  if (!browserDebugEnabled) return;
+  if (!browserDebugActive()) return;
   try {
     const stats = track.kind === "video" ? (track as MediaStreamTrack & {
       stats?: { deliveredFrames: number; discardedFrames: number; totalFrames: number } | null;
