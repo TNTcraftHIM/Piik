@@ -394,9 +394,13 @@ standby edge both use local resources. Retire stale generations and pending
 attempts through the existing pair lifecycle. Application route selection
 runs for each source on the confirmed, authorized graph.
 
-When a direct screen connection fails, the channel can hold confirmed segments
-reachable from the publisher or the waiting viewer and try one missing link at
-a time through eligible room readers. Each trial has its own deadline. Once a
+The channel can hold confirmed segments reachable from a source or waiting
+receiver and complete a path through eligible room readers. While the direct
+attempt is pending, a missing relay link may use capacity left after necessary
+work. Such an optional attempt yields to later necessary work; another activity's
+use or an existing lease keeps its protection. The direct attempt continues.
+After direct failure, ordinary repair can try missing links in turn.
+Each trial has its own deadline. Once a
 pair is confirmed, other waiting activities can use the trial slot. Ending the
 subscription or losing room access releases the segments held for that request.
 Any other authorized use of the same connection continues.

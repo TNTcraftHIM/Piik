@@ -3,10 +3,10 @@ import { defaultIndexedTracks, defaultMpdTracks, watchOffers, watchRoutes } from
 import type { WatchIndexedChoice } from "../src/client/channel/watch-page-media";
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
-function indexed(value: number, kind: "video" | "audio", size?: [number, number]): WatchIndexedChoice {
+function indexed(value: number, kind: "video" | "audio", size?: [number, number], duration = 60): WatchIndexedChoice {
   const candidate = { id: id(value), order: value, name: kind, hostname: "media.test", mimeType: `${kind}/mp4`, totalSize: 100 };
   return { candidate, inspection: { candidate,
-    metadata: { kind, codec: kind === "video" ? "avc1.640028" : "mp4a.40.2", duration: 60, firstPTS: 0, timescale: 1000, language: "und",
+    metadata: { kind, codec: kind === "video" ? "avc1.640028" : "mp4a.40.2", duration, firstPTS: 0, timescale: 1000, language: "und",
       ...(size ? { width: size[0], height: size[1] } : {}) },
     recipe: { choiceId: candidate.id, totalSize: 100, codec: "avc1.640028", timescale: 1000, mediaOffset: 40, initBase64: "aW5pdA==", segments: [[60, 1000]] } } };
 }
@@ -27,12 +27,20 @@ test("a start tries the page's own source first, with the site's address behind 
   expect(watchOffers({ choices: [], indexed: [], mpd: [] }, "https://site.test/watch")).toEqual([{ kind: "website" }]);
 });
 
-test("separately loaded tracks default to the largest picture and the sound beside it", () => {
+test("separately loaded tracks default to the largest picture and retain audio order on equal durations", () => {
   expect(defaultIndexedTracks([indexed(1, "video", [1280, 720]), indexed(2, "audio"), indexed(3, "video", [1920, 1080])]))
     .toEqual({ videoId: id(3), audioId: id(2) });
   expect(defaultIndexedTracks([indexed(1, "video", [1280, 720])])).toEqual({ videoId: id(1) });
   // Sound alone, or a track that could not be read, is not a video.
   expect(defaultIndexedTracks([indexed(2, "audio"), { candidate: indexed(1, "video").candidate, error: "watch_indexed_unsupported" }])).toBeUndefined();
+});
+
+test("an earlier advertisement audio track does not replace the selected picture's sound", () => {
+  const tracks = [indexed(1, "video", [1920, 1080], 4), indexed(2, "audio", undefined, 2.02322),
+    indexed(3, "video", [320, 180], 4.004), indexed(4, "audio", undefined, 4.02322),
+    indexed(5, "audio", undefined, 4.02322)];
+  expect(watchOffers({ choices: [], indexed: tracks, mpd: [] }, null))
+    .toEqual([{ kind: "indexed", videoId: id(1), audioId: id(4) }]);
 });
 
 test("a manifest defaults to the largest picture up to 1080 lines, the widest decoded codec among equals, and the main sound", () => {

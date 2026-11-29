@@ -126,7 +126,7 @@ export async function inspectIndexedTrack(candidate: NativePageIndexedCandidate,
   } finally { parser.stop(); }
 }
 
-/** The user chooses these two roles; metadata duration never selects a pairing. */
+/** Validate and serialize the caller's selected video and audio tracks. */
 export function indexedMediaSelection(video: IndexedTrackInspection, audio?: IndexedTrackInspection): NativePageIndexedSelection {
   requireValue(video.metadata.kind === "video" && (!audio || audio.metadata.kind === "audio"));
   return nativePageIndexedSelectionSchema.parse({ video: video.recipe, ...(audio && { audio: audio.recipe }) });

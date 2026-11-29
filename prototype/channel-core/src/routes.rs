@@ -507,16 +507,24 @@ impl Plan {
         if neighbors.is_empty() {
             return;
         }
-        // With an empty incumbent tree, one available output per sender suffices for
-        // any simple confirmed path. Ordinary channel gap repair already serves that case.
+        // Without a confirmed leg through a relay only direct discovery can start.
         if self.parents.is_empty()
             && self.failed_parents.is_empty()
             && helpers.is_empty()
             && limits.get(self.source, self.source) > 0
-            && relays.iter().all(|&id| {
-                id == self.source
-                    || limits.get(id, self.source) > limits.shared.get(&id).map_or(0, BTreeSet::len)
+            && relays.iter().all(|id| {
+                *id == self.source
+                    || limits.get(*id, self.source) > limits.shared.get(id).map_or(0, BTreeSet::len)
             })
+            && !std::iter::once(&self.source)
+                .chain(receivers)
+                .any(|endpoint| {
+                    neighbors
+                        .get(endpoint)
+                        .into_iter()
+                        .flatten()
+                        .any(|peer| relays.contains(peer) && *peer != self.source)
+                })
         {
             return;
         }

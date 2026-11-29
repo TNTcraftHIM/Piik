@@ -9,6 +9,7 @@ pub(crate) enum Interest {
     Recovering,
     Channel,
     Room,
+    Spare,
     Activity,
     Delivery,
 }
@@ -118,6 +119,11 @@ pub struct TransportBook {
 }
 
 impl TransportBook {
+    #[cfg(test)]
+    pub(crate) fn pending_deadline(&self, edge: &DiscoveryEdge) -> Option<u64> {
+        self.discovery.get(&edge.endpoints).map(|pending| pending.deadline)
+    }
+
     pub(crate) fn pending(&self, edge: &DiscoveryEdge) -> bool {
         self.discovery
             .get(&edge.endpoints)

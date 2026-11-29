@@ -15,8 +15,8 @@ the feedback period; they do not delay that delivery.
 ### Active work
 
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
-  and first media after direct failure on independent networks. Trace the remaining
-  cold-relay allocation delay before changing budgets or deadlines. Identify proxies
+  and early relay preparation on independent networks and during concurrent
+  activity demand before changing budgets or deadlines. Identify proxies
   and tunnels in regional reachability measurements.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
@@ -261,21 +261,14 @@ the feedback period; they do not delay that delivery.
   replacing the current exclusive launch choice.
 
 - [ ] **Quiet topology improvement.** Decide
-  [ADR-0018](./adr/0018-quiet-topology-improvement.md). Stage 0 is offline:
-  replay the planner on exported diagnostics and look for an opportunity that
-  recurs. Resolve the Native observation boundary against receiver playback:
-  encoder restrictions, representation selection and pair allocation do not
-  yet establish one per-flow limitation reason. Keep automatic trial admission
-  on hold until that comparison distinguishes harmless and harmful admission.
-  The first production step is one more child tried on unmet demand,
-  then one leaf moved to a strictly better place with the present proof.
-  The [evidence](./research/topology-improvement-design.md) lists the
-  remaining comparisons. Retain the room's explicit voice limit and compare
-  Native forwarding cost with the measured Browser hops. Extend relay-exit controls to media-only loss while
-  signaling stays connected, and preserve healthy paths during control recovery.
-  Reuse the matching-runtime recovery and late-proof controls when extending
-  current operation ownership. Calibrate on independent networks before tuning
-  candidate budgets or measured-benefit policy.
+  [ADR-0018](./adr/0018-quiet-topology-improvement.md) after offline replay
+  finds recurring opportunities. Validate Native per-flow limits against
+  receiver playback before admitting automatic trials. Complete the
+  [remaining comparisons](./research/topology-improvement-design.md):
+  Native versus Browser forwarding costs within the voice limit, media-only
+  relay loss with signaling connected, and healthy paths during control
+  recovery. Reuse matching-runtime recovery and late-proof controls.
+  Calibrate candidate budgets and measured benefit on independent networks.
 - [ ] **The life of a message.** Decide
   [ADR-0019](./adr/0019-the-life-of-a-message.md): author editing, quote
   behavior and the merge rule for text and reaction changes. Search is not

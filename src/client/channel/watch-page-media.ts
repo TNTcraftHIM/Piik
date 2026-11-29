@@ -95,15 +95,12 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
 }
 
 /** Prepare the main player without transferring the selected page's lifetime. */
-async function prepareMainPlayback(page: AppPage, media: HTMLVideoMedia, signal: AbortSignal, candidateId?: string): Promise<void> {
+async function prepareMainPlayback(page: AppPage, media: WatchMedia, signal: AbortSignal, candidateId?: string): Promise<void> {
   await media.ready(signal);
   const main = await media.read();
   const state = main.live ? undefined : await page.read(candidateId);
   signal.throwIfAborted();
-  // Two readings that should be of one video: the length the page's own player reports and the
-  // length of what was taken out of the page for it. Kept only in a debug session its person opted
-  // into. Nothing here acts on them: they are the evidence a check against a wrong resource needs.
-  const forwarded = (media as WatchMedia).retainedByteSource;
+  const forwarded = media.retainedByteSource;
   debugEvent("channel", "watch-offer-lengths", { player: state?.duration ?? null, prepared: main.duration,
     format: forwarded?.format ?? null, forwarded: !!forwarded });
   await media.patch({ ...(state && { position: state.position, rate: state.rate }), paused: true });
