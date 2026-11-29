@@ -64,11 +64,10 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       connection.addEventListener(event, () => snapshot(event));
     }
     connection.addEventListener("icecandidateerror", (event) => {
-      // Which server refused and how is the fact. The local address it was asked from is kept
-      // only for a developer.
+      // The server URL and code identify the failure. Local endpoints and free text are developer probes.
       debugEvent("webrtc", "ice-candidate-error", { ...identity,
-        errorCode: event.errorCode, errorText: event.errorText, url: event.url,
-        ...(browserDebugProbes ? { address: event.address, port: event.port } : {}) });
+        errorCode: event.errorCode, url: event.url,
+        ...(browserDebugProbes ? { errorText: event.errorText, address: event.address, port: event.port } : {}) });
     });
   } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-events" }); }
   snapshot("created");

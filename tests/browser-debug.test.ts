@@ -95,8 +95,10 @@ describe("Browser diagnostics", () => {
       static supportedEntryTypes = ["long-animation-frame"];
       observe = observe;
       disconnect = disconnect;
-      takeRecords = () => [{ startTime: 25, duration: 85, styleAndLayoutStart: 99, layoutDuration: 0,
-        scripts: [{ duration: 60, sourceURL: "private-script-path" }] }];
+      takeRecords = vi.fn().mockReturnValue([]).mockReturnValueOnce([
+        { startTime: 25, duration: 85, styleAndLayoutStart: 99, layoutDuration: 0,
+          scripts: [{ duration: 60, sourceURL: "synthetic-script-path" }] },
+      ]);
     });
     const debug = await import("../src/client/lib/debug");
     const release = debug.installBrowserDebug();
@@ -117,11 +119,56 @@ describe("Browser diagnostics", () => {
       { startElapsedMs: expect.any(Number), durationMs: 85, attributedScripts: 1, attributedScriptMs: 60,
         styleAndLayoutStartElapsedMs: expect.any(Number), styleDurationMs: null, layoutDurationMs: 0 },
     ]);
+    expect(JSON.stringify(report)).not.toContain("synthetic-script-path");
+    expect(JSON.parse(await debug.exportBrowserDebug()).events).toEqual(report.events);
     release?.();
     expect(cancel).toHaveBeenCalledTimes(2);
     expect(disconnect).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledWith({ type: "long-animation-frame" });
     expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(report.events.length);
+  });
+
+  it.each([false, true])("keeps safe window and ICE error facts in history (developer probes: %s)", async probes => {
+    const page = browser(probes ? "?debug=1" : "");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const stop = debug.installBrowserDebug();
+    const connection = Object.assign(new EventTarget(), {
+      connectionState: "connected", getSenders: () => [], getReceivers: () => [],
+      getStats: async () => new Map(),
+    });
+    const release = rtc.observeDebugConnection(connection as unknown as RTCPeerConnection, { role: "receive" });
+    try {
+      const media = "https://fixture-media.invalid/SYNTH-MEDIA.mp4?token=SYNTH-TOKEN#SYNTH-FRAGMENT";
+      const error = new Error(`loading ${media}`);
+      error.name = "SYNTH-CUSTOM-NAME";
+      error.stack = "Synthetic stack\nCookie: x=SYNTH-COOKIE";
+      page.dispatchEvent(Object.assign(new Event("error"), { error }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: { media } }));
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new DOMException(media, "AbortError") }));
+      connection.dispatchEvent(Object.assign(new Event("icecandidateerror"), {
+        errorCode: 701, errorText: "SYNTH-ICE-ERROR", address: "192.0.2.45", port: 39451,
+        url: "stun:fixture-service.invalid:3478",
+      }));
+      const records = page.__PIIK_DEBUG__!.events();
+      const history = JSON.stringify(records);
+      for (const marker of ["fixture-media.invalid", "SYNTH-MEDIA.mp4", "SYNTH-CUSTOM-NAME", "Synthetic stack",
+        "SYNTH-ICE-ERROR", "192.0.2.45", "39451"]) {
+        if (probes) expect(history).toContain(marker);
+        else expect(history).not.toContain(marker);
+      }
+      for (const marker of ["SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT"]) expect(history).not.toContain(marker);
+      expect(records.at(-1)).toMatchObject({ event: "ice-candidate-error",
+        details: { role: "receive", errorCode: 701, url: "stun:fixture-service.invalid:3478" } });
+      if (!probes) expect(records.slice(-4, -1).map(({ details }) => details)).toEqual([
+        { error: { name: "Error" } },
+        { error: { name: "object" } },
+        { error: { name: "DOMException", code: 20 } },
+      ]);
+    } finally {
+      release();
+      stop();
+    }
   });
 
   it.each(["frame", "timeout", "close"])("exports a visible playback sample on %s", async outcome => {
@@ -232,11 +279,13 @@ describe("Browser diagnostics", () => {
     });
     for (const [id, stats] of [["source", nativeStats], ["unsupported", undefined], ["unavailable", null]] as const) {
       const track = { id, kind: "video", readyState: "live", enabled: true, muted: false, contentHint: "motion",
-        getSettings: () => ({ width: 1920, height: 1080, frameRate: 30 }), getConstraints: () => ({}) };
+        getSettings: () => ({ width: 1920, height: 1080, frameRate: 30, deviceId: "synthetic-device" }),
+        getConstraints: () => ({ groupId: { exact: "synthetic-group" } }) };
       if (stats !== undefined) Object.defineProperty(track, "stats", { get: () => stats });
       debugTrack(track as unknown as MediaStreamTrack, { senderTrackId: "generated-track" });
     }
     const exported = await debug.exportBrowserDebug();
+    expect(exported).not.toMatch(/synthetic-(device|group)/);
     const tracks = JSON.parse(exported).events.map((event: { details: object }) => event.details);
     expect(tracks).toEqual([
       expect.objectContaining({ trackId: "source", senderTrackId: "generated-track",

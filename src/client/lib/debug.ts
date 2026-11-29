@@ -66,7 +66,7 @@ function retain(record: BrowserDebugEvent): void {
     evictOldest(heaviest);
   }
 }
-const secretKey = /(?:token|password|passwd|secret|credential|authorization|cookie|private.?key|ice.?pwd|ufrag|usernamefragment|sdp|grant)|^(?:candidate|title|displayName|text)$/i;
+const secretKey = /(?:token|password|passwd|secret|credential|authorization|cookie|private.?key|ice.?pwd|ufrag|usernamefragment|sdp|grant)|^(?:candidate|title|displayName|text|deviceId|groupId)$/i;
 
 function safeText(value: string): string {
   return value
@@ -138,6 +138,17 @@ function errorDetails(error: unknown, depth = 0): object {
     }
     return { message: typeof error === "string" ? error : "Non-Error rejection", value: error };
   } catch { return { message: "Error details unavailable" }; }
+}
+
+function windowErrorCategory(error: unknown): object {
+  try {
+    if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+      const code = error.code;
+      return { name: "DOMException", ...(Number.isInteger(code) ? { code } : {}) };
+    }
+    if (error instanceof Error) return { name: "Error" };
+  } catch { /* A rejection can carry any JavaScript value. */ }
+  return { name: error === null ? "null" : typeof error };
 }
 
 function record(scope: string, event: string, details: DebugDetails, history: boolean): void {
@@ -330,8 +341,13 @@ export function installBrowserDebug(): () => void {
     },
     export: exportBrowserDebug,
   };
-  const reportError = (event: ErrorEvent) => debugError("window", "error", event.error ?? event.message);
-  const reportRejection = (event: PromiseRejectionEvent) => debugError("window", "unhandled-rejection", event.reason);
+  const reportWindowError = (event: "error" | "unhandled-rejection", error: unknown) => {
+    if (browserDebugProbes) debugError("window", event, error);
+    else debugEvent("window", event, { error: windowErrorCategory(error) });
+  };
+  const reportError = (event: ErrorEvent) =>
+    reportWindowError("error", event.error ?? (browserDebugProbes ? event.message : null));
+  const reportRejection = (event: PromiseRejectionEvent) => reportWindowError("unhandled-rejection", event.reason);
   window.addEventListener("error", reportError);
   window.addEventListener("unhandledrejection", reportRejection);
   const hasLongFrames = globalThis.PerformanceObserver?.supportedEntryTypes?.includes("long-animation-frame") ?? false;
