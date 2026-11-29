@@ -58,20 +58,27 @@ six different combinations: `read_floor` alone (`relay_conversation`,
 `remote.rs:278`), scope and projection (`awaiting_pair_failure`,
 `remote.rs:41`), `scope_floor` alone (`input`, `remote.rs:334`). Each
 reader decides for itself what "current" means, and
-the topology read decided wrongly until a fresh build showed it. Accepted
-when each meaning has one name on `Binding` and the readers call it; and
-when `snapshot` and `planning_sessions`, which look at the projection floor
-alone, are said to need no read policy or are given it.
+the topology read decided wrongly until a fresh build showed it. Done here in
+`70e8a1ea`, to take: `Binding` says the three things itself
+(`scope_current`, `routes_current`, `read_policy_current`), the eight
+readers ask by those names, and no floor is compared anywhere else.
+Behaviour is unchanged; the Core's suite and the App's pass. Still yours to
+say: whether `snapshot` and `planning_sessions`, which ask for the routes
+alone, need the read policy too.
 
 **In the page, watching and screen sharing have no owner object.**
 `ChannelSession` is 3,770 lines, 62 fields and 241 methods. By the feature a
-method's name belongs to: watching 61 methods and 710 lines, screen sharing
-47 and 681, rooms 35 and 450, chat 22 and 321, voice 7 and 19, files 8 and
-47. Voice, files, media, transport and the App each have their own class,
-which is why their rows are small. Watching keeps four fields of its own in
-the session (`waitingWatchPages`, `declinedSources`, `watchRouting`,
-`watching`), and each is also written by the state application and the
-teardown, whose fifteen methods write into nearly every feature's fields.
+method's name belongs to: watching together about 54 methods and 610 lines,
+screen sharing with the watching of a screen about 53 and 770, rooms 35 and
+450, chat 22 and 321, voice 7 and 19, files 8 and 47. (My first count gave
+watching 61 and 710: it took in `watch`, `unwatch`, `retireWatch` and
+`syncAppWatching`, which watch a screen. One word names two things in this
+class, and the `watching` map is the screens'.) Voice, files, media,
+transport and the App each have their own class, which is why their rows are
+small. Watching together keeps `waitingWatchPages` and `watchRouting` in the
+session and shares `declinedSources` with screens, and each is also written
+by the state application and the teardown, whose fifteen methods write into
+nearly every feature's fields.
 So what happens to a watch on a snapshot, a reconnect and a close is decided
 outside the watch's own methods. The defects this review found in watching
 sat in that seam: the successor handoff inside `applyState`, the route
