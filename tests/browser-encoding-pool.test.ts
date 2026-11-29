@@ -146,6 +146,24 @@ describe("Browser encoding pool ownership", () => {
     expect(later.producerId()).toBe(producer.id);
   });
 
+  it("pauses a shared producer immediately when its last active member leaves", async () => {
+    const first = member(), second = member();
+    await sample(4);
+    const producer = [...producers.keys()][0]!;
+    expect(first.producerId()).toBe(producer.id);
+    expect(second.producerId()).toBe(producer.id);
+
+    first.handle.setPaused(true);
+    expect(producer.setPaused).toHaveBeenLastCalledWith(false);
+    second.handle.dispose();
+    expect(producer.setPaused).toHaveBeenLastCalledWith(true);
+    expect(producer.dispose).not.toHaveBeenCalled();
+
+    first.handle.setPaused(false);
+    expect(producer.setPaused).toHaveBeenLastCalledWith(false);
+    expect(first.producerId()).toBe(producer.id);
+  });
+
   it("pauses a shared producer only when all of its members pause", async () => {
     const first = member(), second = member();
     await sample(4);
