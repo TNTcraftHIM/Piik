@@ -283,7 +283,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
         {!owned && receiving?.mode === "direct" && receiving.browserSource && surface.kind !== "external" &&
           <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={disabled || receiving.disabled || receiving.pending}
             busy={receiving.pending} onClick={receiving.onDirect} />}
-        {owned && player.media.retainedByteSource && <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact"
+        {owned && (player.error === "watch_update_failed" || player.media.retainedByteSource) && <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact"
           disabled={disabled || retryPending} busy={retryPending} onClick={onResume} />}
         {owned && player.media.page && !returnToSource && <Btn icon="window" title={player.media.retainedByteSource ? "watch.openedPage" : "watch.focusWindow"}
           cap={player.media.retainedByteSource ? "watch.openedPage" : "watch.focusWindow"} onClick={onFocusWindow} />}

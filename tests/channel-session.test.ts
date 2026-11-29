@@ -15491,7 +15491,7 @@ test("foreground recovery cannot withdraw a replacement watch byte source", asyn
   } finally { session.close(); }
 });
 
-test.each(["source", "candidate", "ready", "cancel"] as const)("resume feedback: the current player owns %s failure without a Session banner", async fault => {
+test.each(["source", "candidate", "ready", "cancel", "retired", "update"] as const)("resume feedback: the current player owns %s failure without a Session banner", async fault => {
   const { session } = await setup(1000, false);
   const incumbentVideo = localProviderVideo();
   vi.stubGlobal("document", { createElement: vi.fn().mockReturnValueOnce(incumbentVideo).mockImplementation(() => new WatchTestVideo()) });
@@ -15503,7 +15503,8 @@ test.each(["source", "candidate", "ready", "cancel"] as const)("resume feedback:
   await media.ready(new AbortController().signal);
   await media.patch({ paused: false });
   const player = new WatchPlayer("first", true, media, () => {});
-  player.error = "watch_media_failed";
+  if (fault === "retired") player.sourceUnavailable();
+  else if (fault !== "update") player.error = "watch_media_failed";
   installWatchPlayer(session, "owned", player);
   const state = session.getSnapshot().state!;
   state.watchActivities = fault === "source" ? [] : [{ id: "owned", roomId: "first", sessionId: "endpoint", userId: "self", viewerSessionIds: [],
@@ -15511,10 +15512,23 @@ test.each(["source", "candidate", "ready", "cancel"] as const)("resume feedback:
   const failure = fault === "cancel" ? new DOMException("Cancelled", "AbortError")
     : new Error(fault === "source" ? "watch_unavailable" : fault === "candidate" ? "watch_source_unavailable" : "watch_media_access_denied");
   if (fault === "candidate") vi.spyOn(page, "hold").mockImplementationOnce(() => { throw failure; });
-  if (fault === "ready" || fault === "cancel") vi.spyOn(watchResource, "openWatchResource").mockRejectedValueOnce(failure);
+  if (fault === "ready" || fault === "cancel" || fault === "retired") vi.spyOn(watchResource, "openWatchResource").mockRejectedValueOnce(failure);
   try {
+    if (fault === "update") {
+      player.calibrate(1000, performance.now());
+      const send = vi.fn(async () => {}).mockRejectedValueOnce(new Error("offline"));
+      player.activate(send);
+      await expect(player.publish(true)).rejects.toThrow("offline");
+      expect(player.error).toBe("watch_update_failed");
+      await session.resumeWatch("owned");
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(player.error).toBeNull();
+      expect(incumbentVideo.src).toBe("https://fixture.test/local.mp4");
+      expect(player.signal.aborted).toBe(false);
+      return;
+    }
     await expect(session.resumeWatch("owned")).rejects.toThrow(failure.message);
-    expect(player.error).toBe(fault === "cancel" ? "watch_media_failed" : failure.message);
+    expect(player.error).toBe(fault === "cancel" ? "watch_media_failed" : fault === "retired" ? "watch_source_unavailable" : failure.message);
     expect(session.getSnapshot().watchPlayers.get("owned")).toBe(player);
     expect(session.getSnapshot().error).toBeNull();
     expect(session.getSnapshot().pending.has("watch-video:owned")).toBe(false);

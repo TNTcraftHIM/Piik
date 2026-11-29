@@ -111,6 +111,8 @@ function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct
       <Tooltip className="c3-voice-room c3-voice-room-name" overflow={{ text: name, selector: "button" }}>
         <button id={id} type="button" className="lr-btn" aria-current={current ? "true" : undefined} onClick={onBrowse}>{name}</button>
       </Tooltip>
+    </div>}
+    {showRoomInfo && (direct || status !== "joined" || preparationLabel) && <div className="c3-voice-room-status">
       {(direct || status !== "joined") && <small role="status" data-status={status}>{statusLabel}</small>}
       {preparationLabel && <small>{preparationLabel}</small>}
     </div>}

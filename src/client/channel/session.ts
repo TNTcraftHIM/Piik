@@ -3487,6 +3487,7 @@ export class ChannelSession {
   resumeWatch = async (id: string): Promise<void> => {
     const player = this.watchPlayer(id);
     if (!player) return;
+    if (player.error === "watch_update_failed") return player.publish(true);
     const media = player.media;
     if (!player.owner || !player.error || !(media instanceof PageSuppliedMedia)) return player.resume();
     await this.action(`watch-video:${id}`, async () => {
@@ -3510,7 +3511,7 @@ export class ChannelSession {
         next?.close();
         if (this.watchPlayer(id) === player && !player.signal.aborted
           && !(error instanceof DOMException && error.name === "AbortError"))
-          player.error = error instanceof Error ? error.message : "watch_media_failed";
+          player.failMedia(error);
         throw error;
       }
     }, false);
