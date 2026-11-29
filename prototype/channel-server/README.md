@@ -530,9 +530,9 @@ share ends the activity; closing a viewer's window only ends that viewer's watch
 
 The App service keeps a bounded technical history in process memory on desktop
 and Android. Restarting the service in the same process preserves it. Choose
-**More options → App report** on the local launcher to download a ZIP with build
-metadata, recent events and the latest stages of up to 256 connection pairs.
-Only the local launcher and terminal can export the process-wide report.
+**More options → Diagnostic report** on the local launcher to download an App ZIP.
+The terminal also provides App export. The ZIP includes build metadata, recent
+events and the latest stages of up to 256 connection pairs.
 
 UDP send failures are summarized against the most recent ICE path observation,
 separating other candidates and unresolved paths without retaining endpoint addresses.
@@ -545,8 +545,13 @@ Windows window-loop queue delay. The maximum reports sampled delay. Timer
 granularity affects the interval, and one in-flight probe bounds the backlog.
 
 Each Browser page keeps up to 512 events per kind and 8 MiB of event data in
-memory until reload or close. **More options → Diagnostic report** downloads the recent
-history and samples the page's current media and connections. The same report
+memory until reload or close. **More options → Diagnostic report** on the room
+or site entry page collects recent history and samples current media and
+connections. With a linked App, the App saves a ZIP with `page-report.json`
+in the system Downloads folder. App report contents stay on the App side of
+the approved-site connection. Without a linked App, the Browser downloads a
+page JSON. If the App does not reply, use the same control to save a page-only
+JSON that records the missing App report. The page report
 is available from `await window.__PIIK_DEBUG__.export()`. The default history
 includes numerical long-frame events and configured ICE service failures.
 Developer mode (`?debug=1`) adds animation-frame gap sampling, raw statistics

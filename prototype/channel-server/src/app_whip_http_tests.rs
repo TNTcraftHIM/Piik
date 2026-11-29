@@ -73,6 +73,8 @@ fn fixture() -> (
     );
     let router = routes()
         .route("/health", get(health))
+        .route("/diagnostics/export", post(diagnostics::save_page_report).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(middleware::from_fn_with_state(app.clone(), access))
         .with_state(app);
     (directory, router, permit, snapshot, incoming)
@@ -401,4 +403,20 @@ async fn post_and_delete_keep_existing_authenticated_page_requests_and_expose_on
     assert!(to_bytes(response.into_body(), 0).await.unwrap().is_empty());
     assert!(!permit.stopped());
     assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn diagnostics_export_checks_origin_and_report_size_before_saving() {
+    let (_dir, router, _permit, _snapshot, _requests) = fixture();
+    let path = "/diagnostics/export";
+    for headers in [vec![], vec![("origin", "https://unapproved.example")]] {
+        assert_eq!(call(&router, "POST", path, &headers, "{}").await.status(), StatusCode::FORBIDDEN);
+    }
+    let headers = [("origin", ORIGIN)];
+    let response = call(&router, "OPTIONS", path, &headers, "").await;
+    assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS], "POST, OPTIONS");
+    let malformed = format!("{}{{", " ".repeat(MAX_REQUEST_BYTES));
+    assert_eq!(call(&router, "POST", path, &headers, &malformed).await.status(), StatusCode::BAD_REQUEST);
+    let oversized = " ".repeat(MAX_PAGE_REPORT_BYTES + 1);
+    assert_eq!(call(&router, "POST", path, &headers, &oversized).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }

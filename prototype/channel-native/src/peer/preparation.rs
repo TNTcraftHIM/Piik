@@ -919,7 +919,7 @@ mod tests {
 
         let mut bytes = Vec::new();
         crate::diagnostics::snapshot()
-            .write_archive(&mut bytes, "test", "revision", "fixture")?;
+            .write_archive(&mut bytes, "test", "revision", "fixture", None)?;
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
         let mut text = String::new();
         std::io::Read::read_to_string(&mut zip.by_name("events.ndjson")?, &mut text)?;

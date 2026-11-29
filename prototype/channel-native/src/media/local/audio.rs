@@ -1278,7 +1278,7 @@ mod tests {
             let mut state = control.state.clone();
             state.wait_for(|state| !state.source_audio).await?;
             let mut report = Vec::new();
-            crate::diagnostics::snapshot().write_archive(&mut report, "test", "revision", "fixture")?;
+            crate::diagnostics::snapshot().write_archive(&mut report, "test", "revision", "fixture", None)?;
             let mut report = zip::ZipArchive::new(std::io::Cursor::new(report))?;
             let mut recorded = String::new();
             std::io::Read::read_to_string(&mut report.by_name("events.ndjson")?, &mut recorded)?;

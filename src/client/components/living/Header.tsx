@@ -1,6 +1,7 @@
 // App header: brand mark, LED connection state, language selection and theme.
-import { useId, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import { debugError, downloadBrowserDebug, withBrowserDebug } from "../../lib/debug";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { debugError, withBrowserDebug } from "../../lib/debug";
+import { exportDiagnostics, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
 import { BrandMark } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
@@ -11,7 +12,8 @@ import { Glyph } from "../../ui/icons";
 import { AppConnectionButton } from "./AppConnectionButton";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
-import { Btn } from "./primitives";
+import { useLongWait } from "../../ui/long-wait";
+import { Btn, Pill } from "./primitives";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
 
@@ -49,25 +51,50 @@ export function LedStrip({
  * The shared diagnostic control: it downloads a report of the present state and the recent history,
  * which the page always keeps. Nothing needs switching on beforehand.
  */
-export function BrowserDiagnosticsButton({ quiet, size }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> = {}) {
+export function DiagnosticsButton({ quiet, size, appPort, launcher }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & { appPort?: number; launcher?: boolean } = {}) {
   const { t } = useCopy();
-  const [debugExport, setDebugExport] = useState<"idle" | "busy" | "failed">("idle");
-  const exportTitle = debugExport === "failed" ? "debug.exportFailed" : "debug.exportHint";
+  const [debugExport, setDebugExport] = useState<"idle" | "busy" | DiagnosticExportOutcome>("idle");
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  const [appMissing, setAppMissing] = useState(false);
+  const appWaitStarted = useMemo(() => debugExport === "app-pending" ? performance.now() : undefined, [debugExport]);
+  const offerPageOnly = useLongWait(appWaitStarted);
+  const busy = (debugExport === "app-pending" && !offerPageOnly) || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
+  const result = debugExport === "app-saved" ? "debug.appSaved"
+    : debugExport === "saved" ? "debug.saved"
+    : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
+    : debugExport === "dispatched" ? "channel.attachment.downloadSent"
+    : debugExport === "unconfirmed" ? "channel.attachment.downloadUnconfirmed" : null;
+  const exportTitle = offerPageOnly ? "debug.appUnconfirmed" : debugExport === "failed" ? "debug.exportFailed" : "debug.exportHint";
   return (
-    <Tooltip kind={debugExport === "failed" ? "debug-export-failed" : "hint-debug-export"}
-      tone={debugExport === "failed" ? "bad" : debugExport === "busy" ? "busy" : "off"}
-      motion={debugExport === "failed" ? "still" : debugExport === "busy" ? "progress" : "demo"}
-      text={t(exportTitle)} place="below" align="end">
-      <Btn size={size} quiet={quiet} title={exportTitle} disabled={debugExport === "busy"} busy={debugExport === "busy"}
-        icon={debugExport === "failed" ? "alert" : "arrowDown"} cap={debugExport === "failed" ? "common.retry" : "debug.export"}
-        onClick={() => {
-          setDebugExport("busy");
-          void downloadBrowserDebug().then(() => setDebugExport("idle")).catch((error) => {
-            debugError("export", "collector-failed", error, { collector: "download" });
-            setDebugExport("failed");
-          });
-        }} />
-    </Tooltip>
+    <>
+      <Tooltip kind={debugExport === "failed" ? "debug-export-failed" : "hint-debug-export"}
+        tone={debugExport === "failed" ? "bad" : busy ? "busy" : "off"}
+        motion={debugExport === "failed" ? "still" : busy ? "progress" : "demo"}
+        text={t(exportTitle)} place="below" align="end">
+        <Btn size={size} quiet={quiet} title={offerPageOnly ? "debug.pageOnly" : exportTitle} disabled={busy} busy={busy}
+          icon={debugExport === "failed" ? "alert" : "arrowDown"} cap={offerPageOnly ? "debug.pageOnly" : debugExport === "failed" ? "common.retry" : "debug.export"}
+          onClick={() => {
+            request.current?.abort();
+            const controller = request.current = new AbortController();
+            setDebugExport("busy");
+            setAppMissing(false);
+            void exportDiagnostics(appPort, launcher, controller.signal, state => {
+              if (controller.signal.aborted) return;
+              setDebugExport(state);
+            }, () => setAppMissing(true), offerPageOnly).catch((error) => {
+              if (controller.signal.aborted) return;
+              debugError("export", "collector-failed", error, { collector: "download" });
+              setDebugExport("failed");
+            });
+          }} />
+      </Tooltip>
+      {debugExport === "failed" && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert label={t("debug.exportFailed")} />}
+      {result && <Pill icon={debugExport === "app-saved" || debugExport === "saved" ? "check" : "arrowDown"}
+        tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" label={t(result)} />}
+      {(offerPageOnly || appMissing) && <Pill icon="alert" tone="warn" comic="warning"
+        label={t(offerPageOnly ? "debug.appUnconfirmed" : "debug.appMissing")} />}
+    </>
   );
 }
 
@@ -91,7 +118,7 @@ function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; di
           </a>
         </Tooltip>
       </>}
-      {diagnosticControl === undefined ? <BrowserDiagnosticsButton size="compact" quiet /> : active && diagnosticControl}
+      {diagnosticControl === undefined ? <DiagnosticsButton size="compact" quiet /> : diagnosticControl}
     </nav>
   </div>;
 }

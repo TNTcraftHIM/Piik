@@ -15,11 +15,9 @@ views follow during the feedback period; they do not delay that delivery.
 
 ### Active work
 
-- [ ] **Unified diagnostic export.** Use the existing report control in the room,
-  site entry and launcher. When an App is linked, save one local archive with
-  App and page records; when it cannot answer, export the page and mark the
-  missing App record. Complete Android's system-download adapter and verify
-  actual saving through the combined implementation.
+- [ ] **Unified diagnostic export.** Verify actual combined-archive saving in
+  the Windows App, a linked Browser and Android's system Downloads. Preserve
+  a usable page-only export when the App cannot confirm saving.
 - [ ] **App path-preparation feedback.** Extend the local running observation
   with explicit current-connection outcomes. Preserve room/publication scope;
   distinguish a prepared candidate from an ICE-selected direct path before

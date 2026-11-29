@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
+import { DiagnosticsButton } from "../../components/living/Header";
 import { BrandLoader } from "../../components/living/BrandMark";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
@@ -34,7 +35,8 @@ function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
 }
 
 /** Site connection precedes Welcome; room access stays with the room entry. */
-export function ChannelSiteEntry({ channel, failure }: {
+export function ChannelSiteEntry({ channel, failure, diagnosticAppPort }: {
+  diagnosticAppPort?: number;
   channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "joinAsNewIdentity">;
   failure: ChannelErrorPresentation;
 }) {
@@ -67,5 +69,6 @@ export function ChannelSiteEntry({ channel, failure }: {
           </>}
         </>}
     {showConnectionHelp && <SiteConnectionHelp key={`${location.origin}:${checkSite}`} checkSite={checkSite} />}
+    {(!connecting || showConnectionHelp) && <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />}
   </main>;
 }

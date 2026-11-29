@@ -7,7 +7,7 @@ import { LoadingStatus } from "../components/living/WaitingStatus";
 import { AppReleaseNotice, AppUpdateStatus } from "../components/living/AppReleaseNotice";
 import { useAppUpdate } from "../lib/use-app-update";
 import { useProjectLink } from "../lib/use-project-link";
-import { AppHeader } from "../components/living/Header";
+import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
@@ -21,7 +21,6 @@ import { clientLaunchURL, isStartupSite, type AppMode, type ClientLaunchPresenta
 import { useReleaseUpdate } from "../lib/use-release-update";
 import { AppSiteBookmarks } from "./AppSiteBookmarks";
 import type { SiteManagementProps } from "../components/living/SiteManagement";
-import { downloadBlob } from "../lib/download";
 import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
 
@@ -74,8 +73,6 @@ export function AppLauncherPage() {
   const [openOnApproval, setOpenOnApproval] = useState(false);
   const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string } | null>(null);
   const starting = error?.kind !== "load" && (launching || serverState?.starting === true);
-  const [debugBusy, setDebugBusy] = useState(false);
-  const [debugError, setDebugError] = useState(false);
   const [reload, setReload] = useState(0);
   const [lanAddress, setLanAddress] = useState<string>();
   const lan = serverState?.lan && { ...serverState.lan, selected: lanAddress ?? serverState.lan.selected };
@@ -187,20 +184,6 @@ export function AppLauncherPage() {
     pendingStateChanges.current++;
     stateRead.current?.abort();
     return () => { pendingStateChanges.current--; };
-  }
-
-  async function exportDebug(): Promise<void> {
-    if (debugBusy) return;
-    setDebugBusy(true);
-    setDebugError(false);
-    try {
-      const response = await fetch("/api/client-launcher/debug/export", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-      });
-      if (!response.ok) throw new Error();
-      downloadBlob(await response.blob(), `piik-app-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`);
-    } catch { setDebugError(true); }
-    finally { setDebugBusy(false); }
   }
 
   function launchURL(target: string, port = controlPort): string {
@@ -378,10 +361,8 @@ export function AppLauncherPage() {
         leadingControl={homeReady && <Btn icon="sidebar" quiet size="compact" title="client.bookmarks.title"
           expanded={sidebarOpen} controls={sidebarId} onClick={() => setSidebarOpen(open => !open)} />}
         // The report is offered whether or not the launcher could read its state: that is when it is wanted.
-        diagnosticControl={<Btn icon="arrowDown" size="compact" quiet title="client.launch.debugExportHint" cap="client.launch.debugExport"
-          hint="hint-debug-export" busy={debugBusy} disabled={debugBusy} onClick={() => void exportDebug()} />} />}
+        diagnosticControl={<DiagnosticsButton launcher size="compact" quiet />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
-        {debugError && <Pill icon="alert" tone="bad" comic="warning" alert label={t("client.launch.debugExportFailed")} />}
         {loading ? (
           <LoadingStatus label={starting ? "client.launch.starting" : "common.loading"} waitingCaption={starting} />
         ) : error?.kind === "load" ? (

@@ -902,7 +902,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
 
     let mut before = std::io::Cursor::new(Vec::new());
     piik_channel_native::diagnostics::snapshot()
-        .write_archive(&mut before, "test", "test", "test")
+        .write_archive(&mut before, "test", "test", "test", None)
         .unwrap();
     let mut archive = zip::ZipArchive::new(before).unwrap();
     let metadata: serde_json::Value =
