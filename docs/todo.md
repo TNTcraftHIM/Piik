@@ -35,6 +35,9 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Webpage startup and seek delays.** On the reporting source, identify the
   delivery path and measure time to the first read, connection and picture.
   Trace stalls and position realignment after seeking through Sync watching.
+  Project forwarded DASH manifests from supported playback fields; keep source
+  comments, informational metadata and events outside the viewer manifest.
+  Verify selected tracks and multi-period playback before replacing serialization.
   Define the delivery owner's outcome for a completed route search before adding
   a terminal Watch state; a missing upstream alone also covers pending attempts
   and capacity that can become available.
@@ -299,6 +302,8 @@ views follow during the feedback period; they do not delay that delivery.
   requested keyframes and rebuilding with the longer interval. Extend the
   Windows hardware control beyond the tested NVIDIA encoder and short sequence.
   Compare admitted input and actual output around forced frames and codec priming.
+  Verify the Android NDK output-buffer size and offset contract against the
+  binding and supported API levels before changing the encoder output reader.
 - [ ] **Rust formatting and diagnostics.** At an agreed file handoff, apply a
   separate mechanical format pass and review actionable Clippy findings by owner.
   Keep style-only changes separate from behavior fixes and new lint gates.
