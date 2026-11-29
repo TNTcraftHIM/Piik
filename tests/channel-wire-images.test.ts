@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import * as coreLimits from "../src/shared/core-limits";
 import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT } from "../src/shared/core-limits";
-import { ChannelEventDecoder, eventSchema } from "../src/client/channel/protocol";
+import { ChannelEventDecoder, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
 
 const picture = "data:image/png;base64,YWJj";
 const version = "a".repeat(64);
@@ -243,4 +243,25 @@ describe("physical socket site and room pictures", () => {
     const wire = { type: "state", state: { ...state, channel: { ...state.channel, icon: "star" } } };
     expect(() => decoder.decode(wire, CHANNEL_EVENT_BYTES - 1)).toThrow();
   });
+});
+
+it("enforces Core's code point limits for attachment names and message text", () => {
+  const supplementary = "\u{1F642}";
+  const attachment = { id: crypto.randomUUID(), size: 3, mediaType: "application/octet-stream", sha256: "a".repeat(64) };
+  expect(attachmentSchema.safeParse({ ...attachment, name: supplementary.repeat(240) }).success).toBe(true);
+  expect(attachmentSchema.safeParse({ ...attachment, name: supplementary.repeat(241) }).success).toBe(false);
+
+  const message = { id: "message", userId: "user", time: 0, seq: 1, attachments: [{ ...attachment, name: "sample.bin" }] };
+  expect(messageSchema.safeParse({ ...message, text: "" }).success).toBe(true);
+  expect(messageSchema.safeParse({ ...message, text: supplementary.repeat(2000) }).success).toBe(true);
+  expect(messageSchema.safeParse({ ...message, text: "a".repeat(2001) }).success).toBe(false);
+});
+
+it("enforces Core's UTF-8 byte limits for SDP and ICE candidates", () => {
+  const description = (sdp: string) => ({ exchangeId: crypto.randomUUID(), description: { type: "offer", sdp } });
+  const candidate = (value: string) => ({ candidate: { candidate: value } });
+  expect(signalSchema.safeParse(description("a".repeat(149_998) + "\u00e9")).success).toBe(true);
+  expect(signalSchema.safeParse(description("a".repeat(149_999) + "\u00e9")).success).toBe(false);
+  expect(signalSchema.safeParse(candidate("a".repeat(4094) + "\u00e9")).success).toBe(true);
+  expect(signalSchema.safeParse(candidate("a".repeat(4095) + "\u00e9")).success).toBe(false);
 });

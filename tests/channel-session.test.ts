@@ -4989,6 +4989,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(session.nativeCaptureRequest("first")).toBeUndefined();
     enabledMicrophone.volume = .9;
     app.receive({ id: app.sent.at(-1)!.id, result: enabledMicrophone }); await gaining;
+    expect(session.getSnapshot().error).toBe("capture_failed");
     const failedDevice = session.setSourceMicrophone(publicationId, { deviceId: "missing" });
     expect(activateMicrophone).toHaveBeenCalledWith(activationURL);
     expect(session.nativeCaptureRequest("first")).toEqual({ publicationId, activationURL });
@@ -5009,12 +5010,12 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
       app.receive(cancelFirst ? cancelled : failed);
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(app.sent.at(-1)).toBe(offRequest);
-      expect(session.getSnapshot().error).toBeNull();
+      expect(session.getSnapshot().error).toBe("capture_failed");
       app.receive(cancelFirst ? failed : cancelled);
       await rejected;
       expect(app.sent.at(-1)).toBe(offRequest);
-      expect(session.getSnapshot().error).toBe("microphone_unavailable");
-      expect(patchView.mock.calls.filter(([value]) => value.error)).toEqual([[{ error: "microphone_unavailable" }]]);
+      expect(session.getSnapshot().error).toBe("capture_failed");
+      expect(patchView.mock.calls.filter(([value]) => "error" in value)).toEqual([]);
       expect(session.sourceMicrophone(publicationId)).toMatchObject({ ...enabledMicrophone, requested: enabledMicrophone });
     }
     patchView.mockRestore();
@@ -5269,7 +5270,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     const stopping = session.stopScreen(publicationId);
     expect(app.sent.at(-1)).toMatchObject({ type: "stop_capture", publicationId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
-    app.receive({ id: microphoneRequest.id, result: enabledMicrophone });
+    app.receive({ id: microphoneRequest.id, error: "microphone_unavailable" });
     await interruptedMicrophone;
     socket.receive({ type: "state", state });
     await stopping;

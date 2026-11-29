@@ -657,6 +657,7 @@ impl MainWindow {
                 .with_visible(false)
                 .build(target)?,
         );
+        fit_initial_window(&window);
         set_minimum_client_size(&window);
         let id = window.id();
         let popup_controls = *controls;
@@ -783,6 +784,53 @@ impl MainWindow {
             size: controls.size().into(),
         });
         let _ = self.caption.view.set_visible(self.window.fullscreen().is_none());
+    }
+}
+
+fn fit_initial_window(window: &Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+        UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER},
+    };
+    let hwnd = HWND(window.hwnd() as _);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut frame = RECT::default();
+    // SAFETY: Tao owns the live HWND and the outputs live through both queries.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(monitor, &mut info).as_bool()
+            || GetWindowRect(hwnd, &mut frame).is_err()
+        {
+            return;
+        }
+        let area = info.rcWork;
+        let (x, width) = fit_axis(frame.left, frame.right, area.left, area.right);
+        let (y, height) = fit_axis(frame.top, frame.bottom, area.top, area.bottom);
+        if (x, y, x + width, y + height) != (frame.left, frame.top, frame.right, frame.bottom) {
+            let _ = SetWindowPos(hwnd, None, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
+}
+
+fn fit_axis(start: i32, end: i32, work_start: i32, work_end: i32) -> (i32, i32) {
+    let size = (end - start).min(work_end - work_start);
+    (start.clamp(work_start, work_end - size), size)
+}
+
+#[test]
+fn initial_frame_fits_the_monitor_work_area() {
+    for (frame, work, expected) in [
+        ((32, 1168), (0, 1024), (0, 1024)),
+        ((48, 824), (0, 728), (0, 728)),
+        ((-750, -150), (-1920, -200), (-800, 600)),
+        ((50, 1190), (0, 1920), (50, 1140)),
+    ] {
+        assert_eq!(fit_axis(frame.0, frame.1, work.0, work.1), expected);
     }
 }
 

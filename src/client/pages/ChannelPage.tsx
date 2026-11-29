@@ -448,6 +448,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   // ends the banner's claim: the session drops a result whose socket has gone, and a reconnect starts clean.
   const sourceAction = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId, connected]), [
     ...publications.map(publication => ({ id: `picture:${publication.id}` })), ...watches.map(activity => ({ id: `watch:${activity.id}` })),
+    ...mine.map(publication => ({ id: `microphone:${publication.id}` })),
   ]);
   function watchAction(id: string, operation: (reportError: () => boolean) => Promise<void>) {
     void sourceAction.run(`watch:${id}`, operation);
@@ -777,7 +778,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               const microphone = channel.sourceMicrophone(publication.id);
               return microphone?.available ? { enabled: microphone.enabled, busy: busy("source-microphone", publication.id), canDisable: microphone.canDisable,
                 disabled: !connected || busy("screen", publication.roomId),
-                onEnabled: (enabled: boolean) => run(channel.setSourceMicrophone(publication.id, { enabled })) } : undefined;
+                error: sourceAction.errors.get(`microphone:${publication.id}`)?.code,
+                onEnabled: (enabled: boolean) => { void sourceAction.run(`microphone:${publication.id}`, () => channel.setSourceMicrophone(publication.id, { enabled })); } } : undefined;
             })(),
             remoteControl: (() => {
               const remote = channel.remoteControls.get(publication.id);

@@ -3559,7 +3559,6 @@ export class ChannelSession {
     let settle!: (work: Promise<void>) => void;
     const promise = new Promise<void>(resolve => { settle = resolve; });
     const edit: Edit = share.microphoneChange = { current, requested: request, promise };
-    const failed = this.beginActionFeedback();
     const apply = async () => {
       try {
         while (current()) {
@@ -3591,9 +3590,6 @@ export class ChannelSession {
           this.patch({});
         }
         throw new DOMException("Capture cancelled", "AbortError");
-      } catch (error) {
-        failed(error);
-        throw error;
       } finally {
         if (share.microphoneChange === edit) share.microphoneChange = undefined;
         this.patch({});
