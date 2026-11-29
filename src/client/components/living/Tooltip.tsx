@@ -9,7 +9,7 @@
 // start/center/end is re-picked so the panel never clips off-screen (rows
 // wrap at narrow widths, so a static choice cannot hold). Player controls may
 // use a complete left/right placement when the whole bar has empty space;
-// otherwise prefer below the television, then above the playback bar.
+// otherwise prefer below the player, then above the playback bar.
 // The native top layer
 // avoids clipping by scrolling lists; the caret points back to the trigger.
 // Styling in styles.css under "comic tooltip" / "glyph draw-in". SSR-safe:
@@ -41,7 +41,7 @@ const TOUCH_HIDE_MS = 1500;
 export const HOVER_ENTER_MS = 500;
 // Minimum clearance the re-picked alignment keeps to each viewport edge.
 const EDGE_MARGIN = 8;
-const CONTROL_GROUP_SELECTOR = ".lr-media-toolbar, [data-tooltip-controls]";
+export const CONTROL_GROUP_SELECTOR = "[data-tooltip-controls]";
 export const HOVER_EXIT_GRACE_MS = 160;
 // Paper panel before its mounted content is measured.
 const FALLBACK_PANEL_HEIGHT = 96;
@@ -216,11 +216,10 @@ export function Tooltip({
     const surface = wrap.closest<HTMLElement>("[popover], dialog:modal, :fullscreen");
     const insideSurface = (element: HTMLElement | null) => element && (!surface || surface.contains(element)) ? element : null;
     // A wrapped control row remains one working area, including on narrow screens.
-    const controlBar = insideSurface(wrap.closest<HTMLElement>(".lr-media-toolbar, .lr-source-picker-options, [data-tooltip-controls]"));
+    const controlBar = insideSurface(wrap.closest<HTMLElement>(CONTROL_GROUP_SELECTOR));
     const playback = controlBar?.dataset.tooltipControls === "playback";
     const avoid = controlBar?.getBoundingClientRect() ?? rect;
-    const screen = playback ? insideSurface(wrap.closest<HTMLElement>("[data-tooltip-player]")) : null;
-    const player = screen?.getBoundingClientRect();
+    const player = playback ? insideSurface(wrap.closest<HTMLElement>("[data-tooltip-player]"))?.getBoundingClientRect() : undefined;
     const below = player?.bottom ?? avoid.bottom;
     const measured = panelMounted ? (tipRef.current?.offsetWidth ?? 0) : 0;
     const width = Math.max(0, Math.min(measured || 320, vw - EDGE_MARGIN * 2));
@@ -251,8 +250,6 @@ export function Tooltip({
       const nearRight = sideAvoid.right - rect.right <= rect.width;
       const fitsLeft = nearLeft && sideAvoid.left - width - EDGE_MARGIN >= x + EDGE_MARGIN;
       const fitsRight = nearRight && sideAvoid.right + width + EDGE_MARGIN <= right - EDGE_MARGIN;
-      // Prefer space below the television (including its status strip) to
-      // covering the picture. Fullscreen falls back above the entire bar.
       livePlace = fitsSideVertically && (fitsLeft || fitsRight) ? fitsLeft ? "left" : "right"
         : fitsBelow ? "below" : "above";
     }
@@ -271,9 +268,7 @@ export function Tooltip({
     ];
     let top = livePlace === "below" ? below + EDGE_MARGIN : avoid.top - panelHeight - EDGE_MARGIN;
     top = Math.max(y + EDGE_MARGIN, Math.min(top, bottom - panelHeight - EDGE_MARGIN));
-    // Viewport fit comes first; within it, keep guidance off neighbouring
-    // control groups. Both media generations share the toolbar boundary;
-    // other owners mark their control group without supplying geometry.
+    // Within the viewport, keep guidance off neighbouring control groups.
     // Reserve auto-hidden controls too: entering the player can reveal them.
     const controls = [...(surface ?? wrap.ownerDocument).querySelectorAll<HTMLElement>(CONTROL_GROUP_SELECTOR)]
       .filter(element => !element.contains(wrap) && element.getClientRects().length)
