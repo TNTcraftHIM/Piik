@@ -217,6 +217,24 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         payload,
     };
     let result = tokio::time::timeout(Duration::from_secs(2), async {
+        let reported = |event, flow, expected| matches!(event, Ok(NativeEvent::Command(WireCommand::FlowState {
+            pair_id, flow_id, state,
+        })) if pair_id == pair && flow_id == flow && state == expected);
+        // The transport gets the track kind from its media line and the codec from its payload.
+        let (unusable, _) = track("voice", MediaKind::Audio, vp8());
+        driver.event(Event::Track(pair, unusable)).await?;
+        ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Failed), "selected voice audio rejection must report Failed");
+        for (stream, kind) in [("voice", MediaKind::Video), ("screen", MediaKind::Audio)] {
+            let (extra, _) = track(stream, kind, vp8());
+            driver.event(Event::Track(pair, extra)).await?;
+        }
+        ensure!(reports.try_recv().is_err(), "extra media failed a selected flow");
+        driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = false;
+        let (trial_audio, _) = track("screen", MediaKind::Audio, vp8());
+        driver.event(Event::Track(pair, trial_audio)).await?;
+        ensure!(reported(reports.try_recv(), flows[0].id, FlowState::Failed));
+        driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = true;
+
         let (audio, audio_packets) = track("voice", MediaKind::Audio, crate::peer::codec());
         driver.track(pair, audio).await?;
         audio_packets.send(TrackEvent::Rtp(packet(vec![0xf8, 0xff, 0xfe].into(), 1, true), 1, 3000, crate::peer::codec())).await?;
@@ -224,7 +242,9 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         let audio_id = audio.source.id;
         driver.source_ready(audio).await;
         let audio_reader = driver.pairs[&pair].latest[&(flows[1].id, MediaKind::Audio)];
-        while reports.try_recv().is_ok() {}
+        ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Forwardable));
+        driver.resync().await;
+        ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Forwardable));
 
         let (video, video_packets) = track("screen", MediaKind::Video, vp8());
         driver.track(pair, video).await?;

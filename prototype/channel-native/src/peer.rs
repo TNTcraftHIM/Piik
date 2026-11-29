@@ -1252,6 +1252,13 @@ pub(crate) fn codec() -> RtpCodec {
     }
 }
 
+fn establishes_flow(publication: Kind, media: MediaKind) -> bool {
+    match publication {
+        Kind::Screen => media == MediaKind::Video,
+        Kind::Voice => media == MediaKind::Audio,
+    }
+}
+
 impl Driver {
     fn preparation_state(&self, pair: &Pair) -> Option<PreparationState> {
         if self.preparings.get(&pair.plan.id).is_some_and(|pending| pending.instance == pair.pc.instance) {
@@ -1488,10 +1495,9 @@ impl Driver {
         media: MediaKind,
     ) -> bool {
         !flow.selected
-            || media == MediaKind::Video
             || publications
                 .get(&flow.publication_id)
-                .is_some_and(|publication| publication.kind == Kind::Voice)
+                .map_or(media == MediaKind::Video, |p| establishes_flow(p.kind, media))
     }
 
     async fn output_failed(&mut self, pair: Uuid, key: TrackKey, source: Uuid, output: Uuid) {
@@ -2336,10 +2342,7 @@ impl Driver {
                 && self
                     .publications
                     .get(&source.publication_id)
-                    .is_some_and(|publication| {
-                        source.kind == MediaKind::Video
-                            || publication.kind == piik_channel_core::wire::Kind::Voice
-                    })
+                    .is_some_and(|p| establishes_flow(p.kind, source.kind))
             {
                 self.send(Command::FlowState {
                     flow_id,
@@ -3049,10 +3052,9 @@ impl Driver {
         let Some(binding) = p.plan.incoming.iter().find(|flow| flow.id == flow_id) else {
             return Ok(());
         };
-        let publication = binding.publication_id;
-        if !self.publications.contains_key(&publication) {
+        let Some(publication) = self.publications.get(&binding.publication_id) else {
             return Ok(());
-        }
+        };
         let ssrc = track.first_ssrc;
         let codec = track.first_codec.rtp_codec.clone();
         let kind = track.kind;
@@ -3060,14 +3062,9 @@ impl Driver {
         let rids = track.rids.clone();
         let layered = kind == MediaKind::Video && !rids.is_empty();
         if !supported(&codec, kind)
-            || (kind == MediaKind::Video
-                && self.publications[&publication].kind != piik_channel_core::wire::Kind::Screen)
+            || (kind == MediaKind::Video && !establishes_flow(publication.kind, kind))
         {
-            if !binding.selected
-                || (kind == MediaKind::Video
-                    && self.publications[&publication].kind
-                        == piik_channel_core::wire::Kind::Screen)
-            {
+            if Self::fails_flow(&self.publications, binding, kind) {
                 self.send(Command::FlowState {
                     flow_id,
                     pair_id: id,
@@ -3083,7 +3080,7 @@ impl Driver {
         let report: crate::media::SourceReport = track.report(ssrc);
         let mut source = Source {
             id: Uuid::new_v4(),
-            publication_id: publication,
+            publication_id: publication.id,
             origin: SourceOrigin::Incoming {
                 pair: id,
                 flow_id,
@@ -3422,9 +3419,9 @@ impl Driver {
         }
         let SourceReady { source, media } = ready;
         let publication = source.publication_id;
-        if !self.publications.contains_key(&publication) {
+        let Some(publication_kind) = self.publications.get(&publication).map(|p| p.kind) else {
             return;
-        }
+        };
         let incoming = match &source.origin {
             SourceOrigin::Incoming {
                 pair,
@@ -3527,18 +3524,13 @@ impl Driver {
                 }
             }
         }
-        // A screen's audio alone does not establish its picture transport.
-        if let Some((pair_id, flow_id)) = incoming {
-            if source.kind == MediaKind::Video
-                || self.publications[&publication].kind == piik_channel_core::wire::Kind::Voice
-            {
-                self.send(Command::FlowState {
-                    flow_id,
-                    pair_id,
-                    state: FlowState::Forwardable,
-                })
-                .await;
-            }
+        if let Some((pair_id, flow_id)) = incoming.filter(|_| establishes_flow(publication_kind, source.kind)) {
+            self.send(Command::FlowState {
+                flow_id,
+                pair_id,
+                state: FlowState::Forwardable,
+            })
+            .await;
         }
     }
     async fn refresh_outputs(&mut self) {
