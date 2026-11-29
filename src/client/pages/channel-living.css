@@ -205,11 +205,19 @@
   position: relative;
   container-name: channel-living;
   grid-template-columns: var(--room-nav) minmax(0, 1fr) 0;
-  grid-template-rows: var(--living-top-size, minmax(48px, auto)) minmax(0, 1fr) auto auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
   grid-template-areas: "top top top" "rooms stage side" "self stage side" "self couch side";
 }
+/* Let a short room scroll once the stage reaches one picture and its controls. */
+.c3-shell[data-layout="living"]:has(.c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])) {
+  --living-stage-min: calc(var(--c3-stage-picture-min) + 2 * var(--control-compact-size) + var(--room-inset) + 6px);
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  :is(.c3-monitor:not(.is-theater), .c3-monitor-grid.is-focused) { overscroll-behavior-y: auto; }
+  & > .c3-site-bar { position: sticky; inset-block-start: 0; z-index: 2; }
+}
 .c3-shell[data-layout="living"][data-main-chat] {
-  grid-template-rows: var(--living-top-size, minmax(48px, auto)) auto minmax(0, 1fr) auto auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) auto minmax(0, 1fr) auto auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms chat side" "self chat side" "self couch side";
 }
 .c3-shell[data-layout="living"][data-sidebars="rail"] { --room-nav: var(--room-rail); }
@@ -430,7 +438,7 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 .c3-shell[data-layout="living"][data-sidebars="phone"] {
   --room-inset: 12px;
   --heading-end-inset: 4px;
-  grid-template-rows: var(--living-top-size, minmax(48px, auto)) minmax(0, 1fr) auto auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "top" "stage" "couch" "self";
   margin: 0;
@@ -503,7 +511,7 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 
 
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-main-chat] {
-  grid-template-rows: var(--living-top-size, minmax(48px, auto)) auto minmax(0, 1fr) auto auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) auto minmax(0, 1fr) auto auto;
   grid-template-areas: "top" "stage" "chat" "couch" "self";
 }
 
@@ -570,7 +578,7 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) {
   --room-nav: 0px;
-  grid-template-rows: var(--living-top-size, minmax(48px, auto)) minmax(0, 1fr) auto auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "self self side";
 }
 /* The toggle stands on the rail’s axis, over the marks of the list it opens, where the other forms have it. */
