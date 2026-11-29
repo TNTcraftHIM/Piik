@@ -114,6 +114,26 @@ test("a player without seek events publishes an observed paused scrub on the exi
   } finally { player.close(); }
 });
 
+test("an owner can publish its first ready sample and measures later movement from the previous rate", async () => {
+  vi.useFakeTimers();
+  const state: WatchMediaState = { position: 0, paused: false, rate: 2, duration: 60, readyState: 1, ended: false, buffered: null };
+  const player = new WatchPlayer("room", true, { read: async () => ({ ...state }), patch: vi.fn(), ready: vi.fn(),
+    listen: () => () => {}, close() {}, seekEvents: false }, vi.fn());
+  const publish = vi.fn();
+  try {
+    player.calibrate(0, 0, 0); await player.ready(); player.activate(publish);
+    state.position = 10; state.readyState = 3;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ position: 10 }));
+    state.position = 12.25; state.rate = 1;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(publish).toHaveBeenCalledOnce();
+    state.position = 13.75;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(publish).toHaveBeenCalledTimes(2);
+  } finally { player.close(); }
+});
+
 test("an embedded viewer resumes at the current host anchor after a hidden interval", async () => {
   vi.useFakeTimers();let now=0;vi.spyOn(performance,'now').mockImplementation(()=>now);
   const state:WatchMediaState={position:10,paused:false,rate:1,duration:120,readyState:3,buffered:null,ended:false};
@@ -181,6 +201,14 @@ test("a local iframe scrub offers explicit resynchronization without periodic se
     player.update({ timeline: "media", position: 10, paused: false, rate: 1, anchorTime: 6000 });
     await player.serialize(async () => {});
     expect(state.paused).toBe(false);
+    player.update({ timeline: "media", position: 10, paused: true, rate: 1, anchorTime: 6000 });
+    await player.serialize(async () => {});
+    state.position = 12; now += 1000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(player.blockedReason).toBeNull();
+    state.position = 13; now += 1000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(player.blockedReason).toBe("local-seek");
   }finally{player.close();}
 });
 
@@ -212,6 +240,9 @@ test("late metadata and manual autoplay retry use the latest domain anchor; soun
     video.currentTime = 3.2;
     player.update({ timeline: "media" as const, position: 3, anchorTime: 9100, paused: true, rate: 0.5 });
     expect(video.currentTime).toBe(3.2);
+    player.update({ timeline: "media", position: 3, anchorTime: 10100, paused: false, rate: 2 });
+    await player.serialize(async () => {});
+    expect(video.currentTime).toBe(3);
   } finally { player.close(); }
   expect(video.src).toBe("");
   expect(vi.getTimerCount()).toBe(0);
@@ -646,6 +677,21 @@ test.each(["pause", "close", "play"])("waits for the selected output before firs
     expect(video.play).toHaveBeenCalledTimes(action === "play" ? 1 : 0);
   } finally { blocker(); release(); complete?.(); media.close(); await choosing; await playbackOutput.choose(""); }
 });
+
+test.each([["paused", 10], ["ended", 10], ["waiting", 10], ["playing", 12]] as const)(
+  "source loss freezes %s playback within its duration", async (mode, position) => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const video = Object.assign(new Video(), { currentTime: 10, duration: 12, readyState: 4, paused: mode === "paused", ended: mode === "ended" });
+    vi.stubGlobal("document", { createElement: () => video });
+    const player = new WatchPlayer("room", true, new HTMLVideoMedia("https://media.test/video.mp4", "file"), vi.fn());
+    try {
+      await player.ready();
+      if (mode === "waiting") video.dispatchEvent(new Event("waiting"));
+      clock.mockReturnValue(5000);
+      player.sourceUnavailable();
+      expect(player.mediaState).toMatchObject({ position, paused: true });
+    } finally { player.close(); }
+  });
 
 test.each(['resolve', 'reject'] as const)('source retirement freezes the owned clock across a pending page read (%s)', async completion => {
   vi.useFakeTimers();

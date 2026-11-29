@@ -10,7 +10,7 @@ import { screenVideoSettings } from "../media/quality";
 import type { ChannelController } from "../channel/types";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../channel/watch-page-media";
 import { roomCreationPolicySchema, type ChannelRoom, type RoomCreationPolicy, type WatchActivity } from "../channel/protocol";
-import { WatchPlayer } from "../channel/watch-playback";
+import { WatchPlayer, watchPosition } from "../channel/watch-playback";
 import { HTMLVideoMedia, AppPageMedia, type WatchMedia, type WatchMediaState, type WatchMediaEvent } from "../channel/watch-media";
 import { useAnchoredPopover } from "../components/living/use-anchored-popover";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
@@ -238,7 +238,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       let observedAt = openedAt;
       const read = async (): Promise<WatchMediaState> => {
         const now = performance.now(), elapsed = ended ? 0 : (now - openedAt) / 1000;
-        state = { ...state, position: state.position + (state.paused ? 0 : (now - observedAt) / 1000 * state.rate) };
+        state = { ...state, position: watchPosition({ ...state, anchorTime: observedAt }, now) };
         observedAt = now;
         return { ...state, buffered: [[sampleProgramStart + elapsed + 90, sampleProgramStart + elapsed + 120]],
           live: { active: !ended, seekable: [[sampleProgramStart + elapsed, sampleProgramStart + elapsed + 120]],
