@@ -3,19 +3,6 @@ use piik_channel_mpd::MpdSnapshot;
 pub(super) struct MpdCatalog {
     pub reader: Arc<reader::OriginReader>,
     pub snapshot: Arc<MpdSnapshot>,
-    pub cancel: watch::Sender<bool>,
-    pub retired: watch::Receiver<bool>,
-}
-struct Preparing {
-    cancel: watch::Sender<bool>,
-    committed: bool,
-}
-impl Drop for Preparing {
-    fn drop(&mut self) {
-        if !self.committed {
-            self.cancel.send_replace(true);
-        }
-    }
 }
 impl Connection {
     pub fn inspect_mpd(
@@ -41,10 +28,6 @@ impl Connection {
         Ok(async move {
             let _read = read;
             let (cancel, _) = watch::channel(false);
-            let mut preparing = Preparing {
-                cancel: cancel.clone(),
-                committed: false,
-            };
             let work = async {
                 let dispatch = connection
                     .dispatch
@@ -86,10 +69,7 @@ impl Connection {
                 slot.mpd = Some(Arc::new(MpdCatalog {
                     reader,
                     snapshot,
-                    cancel: cancel.clone(),
-                    retired,
                 }));
-                preparing.committed = true;
                 Ok(reply)
             };
             let result = Abortable::new(work, cancelled)

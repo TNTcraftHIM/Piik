@@ -34,7 +34,7 @@
 | 内容 | 修改位置 |
 | --- | --- |
 | App 启动页、网页端与 App 共用界面、3.0 站点与房间，含 tooltip 和无障碍标签 | [语言登记表](../../src/client/locales/index.ts)：[英文](../../src/client/locales/en.ts)、[简体中文](../../src/client/locales/zh.ts)、[繁體中文](../../src/client/locales/zh-Hant.ts)、[日文](../../src/client/locales/ja.ts)、[韩文](../../src/client/locales/ko.ts) |
-| 欢迎语、等待短句、浏览器标签页的轮换标题 | 各语言文件中的俏皮话及标题词库；官网欢迎语共用英文和简体中文词库 |
+| 欢迎语、等待短句 | 各语言文件中的俏皮话；官网欢迎语共用英文和简体中文词库 |
 | 官网 | [页面正文](../../site/index.html)和[交互文案](../../site/main.js)，按 `en`、`zh-CN` 成对组织 |
 | 宣传短片 | [短片源码说明](../../site/film/README.md)，字幕、插画和播放控件有各自的中英文内容 |
 | README 与读者文档 | [README](../../README.md)、[文档首页](./README.md)、[使用指南](./getting-started.md)、[问题排查](./troubleshooting.md)，均有对应的 `.zh-CN.md` 文件 |
@@ -77,19 +77,18 @@ App 启动错误需同步修改共用启动页与错误说明，保留 Rust 运�
 先搜索是否已有相关 Issue 或 PR。准备翻译较多内容时，可以开一个 Issue，说明语言代码、
 翻译范围，以及术语或排版疑问，方便大家分工和校对。
 
-1. 复制 `src/client/locales/en.ts`，例如命名为 `fr.ts`。翻译正文与标题标签，按语境编写
-   [俏皮话](#俏皮话)，修改三个导出变量名。
+1. 复制 `src/client/locales/en.ts`，例如命名为 `fr.ts`。翻译正文，按语境编写
+   [俏皮话](#俏皮话)，修改两个导出变量名。
    消息对象使用 `satisfies Partial<Record<CopyKey, string>>`，保留从 `zh.ts` 引入的
-   `CopyKey`、`TitleFrameCatalog`、`PlayfulCatalog` 类型。
+   `CopyKey`、`PlayfulCatalog` 类型。
    新增语言的要求见[贡献指南](../../CONTRIBUTING.md#ways-to-help)。
    中文词库目前定义键名集合，理解内容时可以参考任一现有语言。
    后续版本新增的键名可使用英文回退；已有译文须保留正确占位符，过时键名应删除。
-2. 在 [locales/index.ts](../../src/client/locales/index.ts) 中导入三个导出变量，并添加一项登记。
+2. 在 [locales/index.ts](../../src/client/locales/index.ts) 中导入两个导出变量，并添加一项登记。
    例如，**完成词库翻译后**：
 
    ```ts
-   fr: { name: "Français", short: "FR", tag: "fr", copy: fr,
-     titleFrames: frTitleFrames, playful: frPlayful },
+   fr: { name: "Français", short: "FR", tag: "fr", copy: fr, playful: frPlayful },
    ```
 
    文件名和键名使用 ASCII，`name` 使用语言本名，`short` 使用一至三个易识别的字符，
@@ -108,10 +107,8 @@ App 启动错误需同步修改共用启动页与错误说明，保留 Rust 运�
 
 ## 俏皮话
 
-各语言独立维护欢迎语、等待短句数组；可轮换标题由固定的 `label` 和 `variations` 数组组成。
-可以单独增删某种语言的条目，不要求与其他语言的数量、顺序或梗一一对应。
-空数组不显示装饰文案；只有一条时保持静止。操作键名和标题标签的中英文保持完整、明确，
-错误、暂停、结束、必需操作提示及 slogan 保持固定。
+各语言独立维护欢迎语和等待短句，可以独立增删条目。
+空数组省略装饰文案，只有一条时保持静止。操作文案须完整、明确。
 
 欢迎语每项包含 `text`，例如：
 
@@ -123,7 +120,7 @@ App 启动错误需同步修改共用启动页与错误说明，保留 Rust 运�
 避免时效热点、直接照搬台词，以及虚构进度、成功状态或剩余时间的说法。
 
 轮换时间遵循[俏皮话生命周期](../standards/visual-language.md#playful-copy-lifecycle)。
-欢迎语在 `/__tooltip-preview` 预览；等待短句与标题在 `/__status-preview` 预览。
+欢迎语在 `/__tooltip-preview` 预览；等待短句在 `/__status-preview` 预览。
 检查窄窗口和切换语言的效果。官网构建会自动使用更新后的欢迎语，其他官网文案单独维护。
 
 ## 预览与检查

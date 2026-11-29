@@ -2,7 +2,7 @@ import Hls from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, needsPeerWatchProbe, probeWatchHls, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
 import { M3U8Parser, watchHlsFailure } from "../src/client/channel/watch-hls";
-import { channelErrorPresentation } from "../src/client/components/error-presentation";
+import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { t } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 
@@ -175,7 +175,7 @@ test("peer HLS preserves controlled Reader failure boundaries without publishing
   for (const code of ["watch_path_unavailable", "watch_media_timeout", "watch_source_failed", "unknown_outcome", "unsupported",
     "disconnected", "app_disconnected", "watch_resource_unavailable", "watch_media_unavailable", "watch_media_changed",
     "watch_media_truncated", "invalid_watch_range_response", "watch_media_credentials_unavailable", "watch_media_size_unavailable",
-    "watch_media_range_unsupported", "watch_media_encoding_unsupported"]) {
+    "watch_media_range_unsupported", "watch_media_encoding_unsupported", "watch_manifest_extension_unsupported", "watch_media_encryption_unsupported"]) {
     const error = { type: Hls.ErrorTypes.NETWORK_ERROR, details: Hls.ErrorDetails.MANIFEST_LOAD_ERROR,
       response: { url: "https://watch-media.invalid/resource", code: 0, data: undefined, text: code } };
     expect(watchHlsFailure(error, true)).toBe(code);

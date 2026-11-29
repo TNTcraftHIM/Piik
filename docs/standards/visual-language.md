@@ -965,8 +965,7 @@ playful line in an operational page's main content, with no duplicates in
 subpanels. Review the whole composition before adding another caption.
 
 Website/App welcomes select one entry immediately and keep it during that visit.
-Tab titles retain one variation per actual activity, without a timer. Ordinary
-rerenders and metric updates do not draw another entry. Language changes use
+Ordinary rerenders and metric updates do not draw another entry. Language changes use
 that language's pool, never a cross-language array index.
 
 Only App room startup and media waits rotate their secondary caption: show one
@@ -984,7 +983,7 @@ entry without inventing equivalents in other languages. Keep operational labels
 in the ordinary translation contract.
 
 Actual status, error reasons, paused/ended states, required actions and slogans
-remain literal. A title retains its primary activity and any applicable warning.
+remain literal.
 Waiting decorations never invent steps, remaining time or success; they are
 excluded from live status announcements. Small controls retain concise labels
 and their existing motion. Graphic composition still follows its own contextual
@@ -994,7 +993,7 @@ review; this copy policy does not require a mascot or a new tooltip everywhere.
 | --- | --- |
 | Website welcome, App launcher, sharing entry | One welcome per entry in the selected language. |
 | App room startup and media waiting | One slowly rotating caption according to [feedback composition](#feedback-composition). Ordinary page loading and access checks use literal status only. |
-| Browser tab | Sharing, watching, starting, ready-to-share, not-started and waiting states may append one stable variation; room identity, literal activity and warnings remain visible. |
+| Browser tab | Room and Site identity, without playful title variants. |
 | Error, pause, ended state, required action, tooltip, small control | Keep the existing literal message and contextual graphic; no rotating caption is added. |
 
 ## Panel Composition

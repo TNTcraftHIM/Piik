@@ -126,7 +126,7 @@ reset_release() {
   mkdir -p "$release"
   set_current "$old_release"
   stage=''
-  cutover_started=0
+  cutover_phase=staging
   systemctl_start_fails=0
 }
 
@@ -160,7 +160,7 @@ rm_release_fails=0
 
 reset_release
 release_owned=1
-cutover_started=1
+cutover_phase=switching
 set_current "$release"
 run_recover 37
 test "$(readlink -f -- "$current")" = "$old_release"
@@ -168,8 +168,47 @@ test ! -e "$release"
 
 reset_release
 release_owned=1
-cutover_started=1
+cutover_phase=switching
 systemctl_start_fails=1
 set_current "$release"
 run_recover 90
 test -d "$release"
+
+# A start attempt may write durable data even when systemctl reports failure.
+for failure in start digest; do
+  reset_release
+  set_current "$release"
+  cutover_phase=switching
+  release_owned=1
+  : > "$test_root/starts"
+  set +e
+  (
+    set -e
+    trap 'code=$?; if [ "$code" -ne 0 ]; then recover "$code"; fi' EXIT
+    systemctl() {
+      if [ "$1" = start ]; then
+        readlink -f -- "$current" >> "$test_root/starts"
+        printf '%s\n' "$(readlink -f -- "$current")" > "$test_root/room-data"
+        test "$failure" != start
+      fi
+    }
+    source <(sed -n '/^test "$(readlink -f -- "$current")" = "$release"$/,/^wait_for_health$/p' "$release_script" | sed '/^wait_for_health$/q')
+    main_asset='assets/index-test.js'
+    public_origin=http://fixture.invalid
+    manifest="$test_root/manifest"
+    printf '%064d\t5\tweb/%s\n' 0 "$main_asset" > "$manifest"
+    curl() { printf 'wrong'; }
+    if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256; }; fi
+    source <(sed -n '/^asset_sha="$(curl /,/^fi$/p' "$release_script")
+  ) > "$test_root/result" 2>&1
+  code=$?
+  set -e
+  test "$code" -eq 1
+  test "$(cat "$test_root/starts")" = "$release"
+  test "$(cat "$test_root/room-data")" = "$release"
+  test "$(readlink -f -- "$current")" = "$release"
+  test -d "$release"
+  if [ "$failure" = digest ]; then
+    grep -Fq "asset_mismatch=assets/index-test.js" "$test_root/result"
+  fi
+done

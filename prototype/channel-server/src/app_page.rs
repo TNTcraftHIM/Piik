@@ -32,6 +32,7 @@ pub struct ObservedRequestContext {
     pub referer: Option<reqwest::header::HeaderValue>,
     pub user_agent: Option<reqwest::header::HeaderValue>,
 }
+#[derive(Clone)]
 pub struct MediaContext {
     pub request: Option<Arc<ObservedRequestContext>>,
     pub url: String,
@@ -430,12 +431,7 @@ impl Connection {
         selection: MediaSelection,
         host: mpsc::Sender<HostCommand>,
     ) -> Result<BoxFuture<'static, Result<Value>>> {
-        let (cancel, mut cancelled) = match &selection {
-            MediaSelection::Mpd { catalog, .. } => {
-                (catalog.cancel.clone(), catalog.cancel.subscribe())
-            }
-            _ => watch::channel(false),
-        };
+        let (cancel, mut cancelled) = watch::channel(false);
         let catalog_source = match &selection {
             MediaSelection::Mpd { catalog, .. } => Some(catalog.snapshot.source_id),
             _ => None,
@@ -471,16 +467,10 @@ impl Connection {
                     watch::Receiver<bool>,
                 ) = match selection {
                     MediaSelection::Mpd { catalog, selected } => {
-                        catalog
-                            .reader
-                            .admit_mpd(catalog.snapshot.clone(), selected)
-                            .await?;
-                        (
-                            catalog.reader.root,
-                            Format::Dash,
-                            catalog.reader.clone(),
-                            catalog.retired.clone(),
-                        )
+                        let reader = catalog.reader.admit_mpd(
+                            catalog.snapshot.clone(), selected, cancel.subscribe(),
+                        ).await?;
+                        (reader.root, Format::Dash, reader, catalog.reader.context.retired.clone())
                     }
                     MediaSelection::Direct(choice) => {
                         let (context, _) = resolve(choice, false).await?;
@@ -510,7 +500,9 @@ impl Connection {
                 let mut watching = retired.clone();
                 let mut stop = cancel.subscribe();
                 let revoke = host.clone();
-                // Own revocation before Register can enqueue a successful reply.
+                let registered = session::request(host.reserve().await, |result| HostCommand::RegisterWatchReader {
+                    resource_id: root, reader: reader.clone(), result,
+                });
                 tokio::spawn(async move {
                     let provider = async {
                         if let Ok(mut retired) = provider_ready.await {
@@ -527,9 +519,7 @@ impl Connection {
                     }
                     let _ = revoke.send(HostCommand::RevokeWatchReader { resource_id: root }).await;
                 });
-                let provider = session::request(host.reserve().await, |result| HostCommand::RegisterWatchReader {
-                    resource_id: root, reader: reader.clone(), result,
-                }).await?.map_err(anyhow::Error::msg)?;
+                let provider = registered.await?.map_err(anyhow::Error::msg)?;
                 let source = piik_channel_core::wire::WatchByteSource { session_id: provider.session_id, resource_id: root, format };
                 let registration = Registration { reader, source: source.clone(), retired, cancel: cancel.clone(), provider_retired: provider.retired.clone() };
                 let _ = lifetime.send(provider.retired);
@@ -761,6 +751,15 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn cancelling_after_native_registration_reply_was_queued_still_revokes_reader() {
+        cancel_reader_registration(false).await;
+    }
+
+    #[tokio::test]
+    async fn cancelling_while_host_queue_is_full_leaves_no_reader_commands() {
+        cancel_reader_registration(true).await;
+    }
+
+    async fn cancel_reader_registration(full_queue: bool) {
         use piik_channel_native::{peer::NativePeers, session::WatchReaderRegistration};
         let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -784,12 +783,35 @@ mod tests {
         });
         let (events, _queue) = mpsc::channel(8);
         let connection = Arc::new(Connection::new(Some(dispatch), events));
-        let (host, mut commands) = mpsc::channel(8);
+        let (host, mut commands) = mpsc::channel(1);
         let (events, _queue) = mpsc::channel(8);
         let session = Uuid::new_v4();
         let mut peers = NativePeers::new(session, vec![], events);
         let page = Uuid::new_v4();
-        let mut preparing = connection.prepare_media(page, None, Uuid::new_v4(), host).unwrap();
+        let mut preparing = connection.prepare_media(page, None, Uuid::new_v4(), host.clone()).unwrap();
+        if full_queue {
+            let blocked = host.reserve().await.unwrap();
+            let waiting = async {
+                while host.strong_count() < 3 {
+                    tokio::task::yield_now().await;
+                }
+            };
+            tokio::select! {
+                _ = tokio::time::timeout(Duration::from_secs(5), waiting) => {
+                    assert!(host.strong_count() >= 3, "reader never reached host registration");
+                }
+                result = preparing.as_mut() => panic!("unexpected preparation result: {result:?}"),
+            }
+            connection.stop_media(page);
+            assert_eq!(preparing.await.unwrap_err().to_string(), "watch_source_retired");
+            drop(blocked);
+            drop(host);
+            assert!(tokio::time::timeout(Duration::from_secs(1), commands.recv()).await.unwrap().is_none());
+            peers.close().await.unwrap();
+            server.abort();
+            let _ = server.await;
+            return;
+        }
         let command = tokio::select! {
             command = commands.recv() => command.unwrap(),
             result = preparing.as_mut() => panic!("prepare completed before registration: {result:?}"),

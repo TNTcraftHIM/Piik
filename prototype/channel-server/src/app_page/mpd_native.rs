@@ -57,17 +57,26 @@ impl OriginReader {
         &self,
         snapshot: Arc<MpdSnapshot>,
         selected: Vec<Uuid>,
-    ) -> Result<()> {
+        stopped: watch::Receiver<bool>,
+    ) -> Result<Arc<Self>> {
         ensure!(snapshot.source_id == self.root, "watch_source_changed");
-        self.source_operation(async {
+        let reader = Arc::new(Self {
+            root: Uuid::new_v4(),
+            context: self.context.clone(),
+            stopped,
+            client: self.client.clone(),
+            resources: Mutex::new(BTreeMap::new()),
+        });
+        reader.source_operation(async {
+            let cancelled = reader.mpd_cancelled();
             let selected_for_resolve = selected.clone();
             let snapshot_for_resolve = snapshot.clone();
             let tracks = tokio::task::spawn_blocking(move || {
-                snapshot_for_resolve.resolve_selected(&selected_for_resolve)
+                snapshot_for_resolve.resolve_selected(&selected_for_resolve, cancelled)
             })
             .await
             .map_err(|_| anyhow!("watch_mpd_engine_unavailable"))??;
-            ensure!(!(self.mpd_cancelled())(), "watch_source_retired");
+            ensure!(!(reader.mpd_cancelled())(), "watch_source_retired");
             let mut next = BTreeMap::new();
             let mut ids = BTreeMap::new();
             for recipe in tracks.iter().flat_map(ResolvedTrack::resources) {
@@ -81,23 +90,25 @@ impl OriginReader {
                 ensure!(next.len() < MAX_RESOURCES, "watch_resource_limit");
                 ids.insert(recipe.url.clone(), id);
             }
+            let cancelled = reader.mpd_cancelled();
             let manifest = tokio::task::spawn_blocking(move || {
-                snapshot.serialize_selected(&selected, &ids)
+                snapshot.serialize_selected(&selected, &ids, cancelled)
             })
             .await
             .map_err(|_| anyhow!("watch_mpd_engine_unavailable"))??;
-            ensure!(!(self.mpd_cancelled())(), "watch_source_retired");
+            ensure!(!(reader.mpd_cancelled())(), "watch_source_retired");
             next.insert(
-                self.root,
+                reader.root,
                 Resource::Memory {
                     bytes: Arc::new(manifest.into_bytes()),
                     mime_type: "application/dash+xml".into(),
                 },
             );
-            *self.resources.lock().await = next;
+            *reader.resources.lock().await = next;
             Ok(())
         })
-        .await
+        .await?;
+        Ok(reader)
     }
     pub(super) async fn source_operation<T>(
         &self,

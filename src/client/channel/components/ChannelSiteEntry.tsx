@@ -3,7 +3,7 @@ import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { BrandLoader } from "../../components/living/BrandMark";
 import type { ChannelController } from "../types";
-import type { ChannelErrorPresentation } from "../../components/error-presentation";
+import type { ChannelErrorPresentation } from "../../ui/error-presentation";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { currentSiteResponds } from "../site-health";
 import { ChannelAction } from "./ChannelAction";

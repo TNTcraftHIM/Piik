@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Btn } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy } from "../../ui/copy";
-import { channelErrorPresentation } from "../../components/error-presentation";
+import { channelErrorPresentation } from "../../ui/error-presentation";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";

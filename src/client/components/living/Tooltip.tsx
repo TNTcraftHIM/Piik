@@ -475,8 +475,8 @@ export function Tooltip({
     return observePopover(tip, () => {
       const style = ownerDocument?.defaultView?.getComputedStyle(tip);
       return style?.visibility === "visible" && style.pointerEvents !== "none" ? dismissPanel : null;
-    }, false);
-  }, [interactionOpen, ownerDocument]);
+    }, toggleOnClick && pressOpen);
+  }, [interactionOpen, ownerDocument, toggleOnClick, pressOpen]);
   const placeClass = position.placement === "above" ? "" : ` is-${position.placement}`;
   return (
     <span

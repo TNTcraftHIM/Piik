@@ -10,7 +10,7 @@ import { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
-import { channelErrorPresentation } from "../src/client/components/error-presentation";
+import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
 import { WatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
 import type { ChannelController } from "../src/client/channel/types";

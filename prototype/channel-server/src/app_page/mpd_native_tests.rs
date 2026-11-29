@@ -101,7 +101,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
         retired,
         cookies: Arc::new(|_| Box::pin(async { Ok(Some("Owned=fixture".into())) })),
     };
-    let (reader, snapshot) = OriginReader::prepare_mpd(context(retired), stopped).await?;
+    let (reader, snapshot) = OriginReader::prepare_mpd(context(retired), stopped.clone()).await?;
     assert_eq!(facts.requests.lock().unwrap().len(), 1);
     let ids = ["7", "13"].map(|label| {
         snapshot
@@ -112,11 +112,15 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
             .id
     });
     assert!(reader
-        .admit_mpd(snapshot.clone(), vec![Uuid::new_v4()])
+        .admit_mpd(snapshot.clone(), vec![Uuid::new_v4()], stopped.clone())
         .await
         .is_err());
     assert_eq!(reader.resources.lock().await.len(), 1);
-    reader.admit_mpd(snapshot.clone(), ids.to_vec()).await?;
+    let catalog = reader;
+    let reader = catalog.admit_mpd(snapshot.clone(), ids.to_vec(), stopped.clone()).await?;
+    let video = catalog.admit_mpd(snapshot.clone(), vec![ids[0]], stopped.clone()).await?;
+    assert_ne!(video.root, reader.root);
+    assert_eq!(video.resources.lock().await.len(), 2);
     let admitted: BTreeMap<_, _> = reader
         .resources
         .lock()
@@ -136,7 +140,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
     assert!(!xml.contains("video_360p_400k_h264.mp4"));
     assert_eq!(facts.requests.lock().unwrap().len(), 1);
     let mut reads = 0;
-    for track in snapshot.resolve_selected(&ids)? {
+    for track in snapshot.resolve_selected(&ids, reader.mpd_cancelled())? {
         for recipe in track.resources() {
             let range = recipe.range.as_ref().unwrap();
             let data = reader
@@ -168,7 +172,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
     let (_page_b, retired_b) = watch::channel(false);
     let (_stop_b, stopped_b) = watch::channel(false);
     let (other, _) = OriginReader::prepare_mpd(context(retired_b), stopped_b).await?;
-    assert!(other.admit_mpd(snapshot, ids.to_vec()).await.is_err());
+    assert!(other.admit_mpd(snapshot, ids.to_vec(), stopped).await.is_err());
     facts.hold.store(true, Ordering::SeqCst);
     let source = reader.clone();
     let reading = tokio::spawn(async move { source.read(selected, 1500, 16).await });

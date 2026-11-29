@@ -1,10 +1,8 @@
 # Media Status
 
-`src/client/ui/media-status.ts` owns the shared visual projection, demonstrated
-by `/__status-preview`. It is not a routing or quality controller. The existing
-presentation reducer continues to own playback facts; roster and quality
-evidence retain their own authority. Overlay, indicators, notices and title are
-consumers, not truth sources.
+Each share stage projects its current publication, delivery and player state.
+The page connection and each operation keep their own status. The loading and
+waiting catalogue is at `/__status-preview`.
 
 When supplementary guidance is needed, controls, names and details share `Tooltip`, following the
 [visual language](./visual-language.md). Its native Popover top layer escapes scrolling
@@ -12,8 +10,7 @@ containers, with viewport-relative placement. Hover, keyboard focus and touch
 hold share one visibility owner; Escape dismisses even a mouse-only hint.
 `/__tooltip-preview` shows the catalogue. [Playback ownership](#playback-ownership)
 assigns playback actions, and [screen audio](./media-quality.md#screen-audio)
-owns local listening gain; `/__playback-preview` exercises the actual control bar
-with generated local media.
+owns local listening gain.
 
 ## Status Meaning
 
@@ -24,40 +21,24 @@ picture or a healthy sibling unhealthy.
 
 The shared [visual language](./visual-language.md) owns colours, cast, shapes,
 panel accents and motion. This document owns the evidence and scope that select
-those meanings. Current `StatusDescriptor` tone and progress take precedence
-over a reused comic's default; localized tooltips retain that context.
+those meanings. The current status supplies tone and progress for a reused comic and its localized tooltip.
 
 ## Projection Rules
 
 - Overlay: appears when there is no usable picture, an intentional Host pause,
   or a required user action. Ordinary quality warnings never cover playback.
   Initial connection guidance is not an error even though it occupies the stage.
-- Television: one media-status icon sits inside the lower television frame
-  (`lr-tv-chin`). Its comic tooltip includes the specific localized status
-  beneath the scene. It uses `Tooltip` for hover, keyboard focus, touch hold and viewport
-  placement; no native `title` competes with the custom status hint. There is no
-  permanent text bubble, additional round lamp, or repeated control-menu caption.
-  Room/session termination refines this same indicator before and during sharing;
-  it must not become an operation pill merely because no source is active. Keep
-  its reason available to assistive technology without moving focus.
-  The Host television describes its local source, not an arbitrary outbound
-  child. A confirmed limitation may colour the relevant icon amber while the
-  page title still says watching.
-  A Host failure may open a troubleshooting dialog from this same icon. Keep
-  the existing hover explanation; the dialog owns actionable help, not a second
-  banner or an interactive tooltip. Preserve the observed operation and failure
-  boundary (timeout, disconnect, rejection); an unspecified App rejection does
-  not establish a driver or network cause. Copy only bounded diagnostic context,
-  never raw exceptions, source names or invitation URLs. Recent technical events
-  stay in bounded local memory. The report control samples current state on export.
-  Troubleshooting follows the known failure boundary: unknown/session/settings failures must not default
-  to capture advice, and retiring a share must retain a known App control or
-  media-connection failure instead of replacing it with a generic stop notice.
+- The share stage shows source pause, picture waiting and required playback
+  actions. A watch with no assigned input shows neutral waiting while the
+  channel planner seeks a route. Preparation, delivery and playback failures
+  offer recovery at the affected share. Troubleshooting follows the observed
+  failure and uses bounded diagnostic context.
 - Room participation follows the workspace's presence and activity projections.
   Remote-control grants belong to the controls for the selected share.
   [3.0 Room Workspace](./visual-language.md#30-room-workspace)
 - The [published 2.x status rules](https://github.com/TNTcraftHIM/Piik/blob/v2.8.0/docs/standards/media-status.md#projection-rules)
-  define the Host couch's route lamps, Viewer readiness motion and remote-control marks.
+  define the television indicator, activity titles, Host couch route lamps,
+  Viewer readiness motion and remote-control marks.
 - Integrated pawn accessories describe participation: headphones mean voice
   membership, worn on the head while listening and around the neck when listening
   is paused. The microphone boom extends when input is on and folds up when muted.
@@ -84,8 +65,7 @@ over a reused comic's default; localized tooltips retain that context.
   a stale operation warning after reconnection. Remote-input and voice feedback
   stays in its own controls or tool panel. Raw
   PeerConnection errors remain diagnostic observations, not persistent red
-  warnings after media recovers. The control menu does not repeat the television
-  status or aggregate the first weak outbound edge into a global quality warning.
+  warnings after media recovers. Scope outbound quality warnings to their own media edge.
   The operation supplies its outcome tone and matching scene together. Neither
   the presence of an illustration nor a default checkmark proves success;
   partial application retains a limitation instead of claiming completion.
@@ -105,12 +85,8 @@ over a reused comic's default; localized tooltips retain that context.
 - Topology: unready edges use the blue pending treatment. Readiness alone cannot
   distinguish initial connection from recovery, so this view does not invent a
   warning. Confirmed interruption remains owned by the status projection.
-- Title: keeps the primary activity, with a compact warning for an applicable
-  problem. Losing focus alone never means waiting for media.
-- In 3.0, a watched picture with no assigned input shows neutral waiting. The
-  viewing intent stays open while the channel planner seeks a route. A failed
-  physical pair retires its path. A current picture preparation or playback
-  failure has its own recovery action.
+- The tab title follows room navigation. It shows Piik, the current room name
+  when available, and any configured site name distinct from Piik.
 - Recovery: every projection is recomputed from current facts. A warning requires
   current evidence; an expired or mismatched sample becomes unknown, not healthy
   or disconnected. In 2.x, a ready participant can return to a green readiness

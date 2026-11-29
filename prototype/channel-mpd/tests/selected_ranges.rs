@@ -24,7 +24,7 @@ fn selected_segment_base_ranges_match_actual_shaka_reads_and_retired_choices_do_
     let flag = stopped.clone();
     let cancelled: Cancelled = Arc::new(move || flag.load(Ordering::Relaxed));
     let old_root = Uuid::new_v4();
-    let old = MpdSnapshot::inspect(old_root, xml.into(), base.clone(), limits, cancelled)?;
+    let old = MpdSnapshot::inspect(old_root, xml.into(), base.clone(), limits, cancelled.clone())?;
     let ids = ["11", "5"].map(|label| {
         old.choices()
             .iter()
@@ -32,7 +32,7 @@ fn selected_segment_base_ranges_match_actual_shaka_reads_and_retired_choices_do_
             .unwrap()
             .id
     });
-    let tracks = old.resolve_selected(&ids)?;
+    let tracks = old.resolve_selected(&ids, cancelled.clone())?;
     assert_eq!(tracks.len(), 2);
     let expected = [
         ("video_144p_96k_vp9.webm", 310, 243, 0, 310),
@@ -70,12 +70,12 @@ fn selected_segment_base_ranges_match_actual_shaka_reads_and_retired_choices_do_
     assert_eq!(reads.iter().map(|r| r.2).sum::<u64>(), 1551);
     stopped.store(true, Ordering::Relaxed);
     assert!(
-        matches!(old.resolve_selected(&ids), Err(error) if error.to_string() == "watch_source_retired")
+        matches!(old.resolve_selected(&ids, cancelled.clone()), Err(error) if error.to_string() == "watch_source_retired")
     );
     let next = MpdSnapshot::inspect(Uuid::new_v4(), xml.into(), base, limits, Arc::new(|| false))?;
     assert_ne!(next.source_id, old_root);
     assert!(
-        matches!(next.resolve_selected(&ids), Err(error) if error.to_string() == "watch_source_changed")
+        matches!(next.resolve_selected(&ids, Arc::new(|| false)), Err(error) if error.to_string() == "watch_source_changed")
     );
     Ok(())
 }

@@ -63,7 +63,8 @@ if (option === "--dry-run") {
       }
       // A legacy published release never acquires an update promise on a retry.
       if ([...artifacts.packagesByTarget.values()].some((file) => !existing.assets.some((uploaded) =>
-        uploaded.name === file.name && uploaded.state === "uploaded")) || updates.some(asset => asset.state !== "uploaded")) {
+        uploaded.name === file.name && uploaded.state === "uploaded" &&
+        uploaded.size === file.size && uploaded.digest === `sha256:${file.sha256}`)) || updates.some(asset => asset.state !== "uploaded")) {
         throw new Error("Published release is incomplete; publish a new version instead of modifying it");
       }
       process.stdout.write(`Release ${version} is already published; left unchanged.\n`);

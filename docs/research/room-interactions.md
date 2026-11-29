@@ -17,7 +17,7 @@ owning room/publication lifetime. The 3.0 section links to its current owners.
 | Screen/camera and source sound | Existing capture and media owners | Current share and source |
 | Room microphone and listening | `RoomVoiceSession`, Browser input and room-route adapters | Explicit voice membership, independent of picture sharing |
 | Text and reactions | `signal/interactions.go`, shared protocol and `RoomInteractionSession` | Current authenticated room session; bounded page-local presentation |
-| Chat panel, optional chat overlay and reaction placement | Shared `RoomInteractions` and `RoomChatOverlay`; `RoomInteractionSession` owns bounded events | Current room UI |
+| Chat panel, optional chat overlay and reaction placement | Published 2.x [`RoomInteractions`](https://github.com/TNTcraftHIM/Piik/blob/v2.8.0/src/client/components/living/RoomInteractions.tsx) and `RoomChatOverlay`; `RoomInteractionSession` owns bounded events | Current room UI |
 
 The existing authenticated room WebSocket admits interactions independently of
 media routes, decoded frames and SFU readiness. Pause, source replacement and

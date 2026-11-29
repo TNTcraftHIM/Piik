@@ -39,6 +39,8 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const [presentation, setPresentation] = useState<"playing" | "paused" | "external">("paused");
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [password, setPassword] = useState("");
+  const passwordForm = useRef<HTMLFormElement>(null);
+  const requestButton = useRef<HTMLButtonElement>(null);
   const gamepad = useRef<RemoteGamepad | null>(null);
   const leftStick = useCallback((x: number, y: number) => gamepad.current?.setLeftStick(x, y), []);
   const rightStick = useCallback((x: number, y: number) => gamepad.current?.setRightStick(x, y), []);
@@ -90,7 +92,11 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     if (document.pointerLockElement === surface.current && surface.current) document.exitPointerLock();
     session.current?.release();
   }, [reset]);
-  const closePassword = () => { setPasswordOpen(false); setPassword(""); release(); };
+  const closePassword = () => {
+    const form = passwordForm.current;
+    if (form?.contains(form.ownerDocument.activeElement)) requestButton.current?.focus({ preventScroll: true });
+    setPasswordOpen(false); setPassword(""); release();
+  };
   const parent = videoRef.current?.parentElement;
   useLayer(passwordOpen && !!parent && channel?.readyState === "open" && state?.mode === "password", closePassword);
 
@@ -296,7 +302,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           hint={holding ? "hint-remote-stop" : "hint-remote-control"}
           hintText={feedback} hintTone={state.state === "failed" || state.inputFailed ? "warn" : undefined}
           busy={requesting} pressed={controlled} disabled={!canControl || state.state === "unavailable"}
-          onClick={() => requestControl()} />
+          onClick={event => { requestButton.current = event?.currentTarget ?? null; requestControl(); }} />
         {feedback && !passwordOpen && <span className="lr-remote-feedback" role="status">
           <Glyph name={statusIcon} size={15} />
           <span>{t(feedback)}</span>
@@ -311,7 +317,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         }} />
     </span>
     {parent && (controlled || state.state === "pending" || state.state === "failed" || state.reason || passwordOpen) && createPortal(<>
-      {passwordOpen && <form className="lr-remote-password" onSubmit={event => {
+      {passwordOpen && <form ref={passwordForm} className="lr-remote-password" onSubmit={event => {
         event.preventDefault(); session.current?.request(password); setPassword("");
       }} onKeyDown={event => {
         event.stopPropagation();

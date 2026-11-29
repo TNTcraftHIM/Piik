@@ -11,7 +11,7 @@ import type { ChannelMessage, ChannelUser, ChannelRoom, RoomCreationPolicy } fro
 import { MAX_RELAY_CAPACITY, MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { RoomCreationInterrupted, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch, type RoomDraft } from "../room-creation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
-import { channelErrorPresentation } from "../../components/error-presentation";
+import { channelErrorPresentation } from "../../ui/error-presentation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";

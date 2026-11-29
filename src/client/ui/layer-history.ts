@@ -20,7 +20,9 @@ export function* openLayers(owner: Document, historyOnly = false) {
 export function closeLayer(layer: Layer) {
   if (typeof layer === "function") layer();
   else if (layer.localName === "dialog") {
-    if (layer.dispatchEvent(new Event("cancel", { cancelable: true }))) (layer as HTMLDialogElement).close();
+    const dialog = layer as HTMLDialogElement;
+    if (typeof dialog.requestClose === "function") dialog.requestClose();
+    else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
   } else layer.hidePopover();
 }
 

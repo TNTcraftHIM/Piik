@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import type { NativeCaptureTarget } from "../../native/wire";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
-import { channelErrorCopy, channelErrorPresentation } from "../error-presentation";
+import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { audioApplicationKey, audioApplications, nativeCaptureTargetKey } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
 import { useLayer } from "../../ui/layer-history";

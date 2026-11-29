@@ -3,7 +3,7 @@ import type { CopyKey } from "../locales";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 import type { NativeRoomOpenReason } from "../channel/hosting-api";
 import type { RoomOpenFailure } from "../channel/types";
-import { channelErrorCopy } from "../components/error-presentation";
+import { channelErrorCopy } from "./error-presentation";
 
 const guideSections = {
   troubleshooting: ["troubleshooting", "", ""],

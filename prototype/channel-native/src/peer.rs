@@ -217,6 +217,7 @@ impl PeerState {
 }
 
 pub struct NativePeers {
+    watches: crate::watch::Receiver,
     cancel: watch::Sender<bool>,
     input: mpsc::Sender<Input>,
     task: JoinHandle<Result<()>>,
@@ -591,12 +592,6 @@ enum Input {
     BlockOutput(Command, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture"))]
     InstallCaptureFixture(CaptureScope, bool, oneshot::Sender<()>),
-    RegisterWatchReader(
-        Uuid,
-        Arc<dyn crate::watch::Reader>,
-        oneshot::Sender<Result<()>>,
-    ),
-    RevokeWatchReader(Uuid),
     Registrations(Vec<piik_channel_core::input::InputRegistration>),
     Update(
         Vec<PairInfo>,
@@ -841,6 +836,8 @@ impl NativePeers {
         let (events, mut event_rx) = mpsc::channel(1024);
         let (ready_sources, mut ready_rx) = mpsc::channel(256);
         let bandwidth_changed = Arc::new(Notify::new());
+        let watches = Watches::new(session_id);
+        let watch_input = watches.receiver();
         let (retirement_failed, mut failure) = mpsc::channel(1);
         let task = tokio::spawn(async move {
             let transport = transport::Runtime::new(server_udp.clone());
@@ -874,7 +871,7 @@ impl NativePeers {
                 snapshot: snapshot.clone(),
                 relay: Relay::default(),
                 files: Files::new(session_id),
-                watches: Watches::new(session_id),
+                watches,
                 inputs: input::Inputs::new(session_id, snapshot, desktop),
             };
             let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -918,12 +915,6 @@ impl NativePeers {
                             if let Some(outgoing) = d.inputs.reply(video, reply) {
                                 d.send_input(outgoing).await;
                             }
-                        }
-                        Turn::Input(Input::RegisterWatchReader(resource, reader, done)) => {
-                            let _ = done.send(d.watches.register(resource, reader).await);
-                        }
-                        Turn::Input(Input::RevokeWatchReader(resource)) => {
-                            d.watches.revoke(resource).await;
                         }
                         Turn::Input(Input::Registrations(registrations)) => {
                             for outgoing in d.inputs.registrations(registrations) {
@@ -1070,6 +1061,7 @@ impl NativePeers {
             result.and(closed)
         });
         Self {
+            watches: watch_input,
             cancel,
             input,
             task,
@@ -1093,18 +1085,13 @@ impl NativePeers {
         resource: Uuid,
         reader: Arc<dyn crate::watch::Reader>,
     ) -> Result<watch::Receiver<bool>> {
-        let (done, completed) = oneshot::channel();
-        self.input
-            .send(Input::RegisterWatchReader(resource, reader, done))
-            .await?;
-        completed.await??;
+        self.watches.register(resource, reader).await?;
         let retired = self.cancel.subscribe();
         anyhow::ensure!(!*retired.borrow(), "watch_source_retired");
         Ok(retired)
     }
     pub async fn revoke_watch_reader(&self, resource: Uuid) -> Result<()> {
-        self.input.send(Input::RevokeWatchReader(resource)).await?;
-        Ok(())
+        self.watches.revoke(resource).await
     }
     pub async fn input_registrations(
         &self,

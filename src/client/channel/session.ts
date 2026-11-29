@@ -2028,6 +2028,7 @@ export class ChannelSession {
     } catch {
       throw new Error("domain_restored_connection_failed");
     }
+    if (stored(credentialKey) !== this.credential) this.patch({ error: "backup_identity_not_saved" });
     const { name, icon, askUnnamedMemberName } = this.view.state!.channel;
     return { name, icon, askUnnamedMemberName };
   }, false);

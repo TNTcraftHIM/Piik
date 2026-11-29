@@ -9,7 +9,7 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { ChannelAction } from "./ChannelAction";
-import { channelErrorPresentation, type ChannelErrorInput } from "../../components/error-presentation";
+import { channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
 import { useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { reloadFromRoomLayer } from "../use-room-pane";

@@ -265,6 +265,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   box-shadow: var(--tv-frame-shadow);
   transition: width var(--motion-surface) ease-out;
 }
+.lr-tv-screen, .lr-tv-overlay { color: #dfe8f2; }
 .lr-tv-screen {
   position: relative;
   container: media-stage / inline-size;
@@ -304,7 +305,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   padding: 18px;
   border: 0;
   background: transparent;
-  color: #dfe8f2;
   text-align: center;
 }
 .lr-tv-overlay.is-passive { pointer-events: none; }
@@ -380,7 +380,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-tv-msg {
   font-size: 14.5px;
   font-weight: 600;
-  color: #dfe8f2;
   text-shadow: 0 1px 8px rgba(0, 0, 0, .65);
 }
 

@@ -33,7 +33,7 @@ fn opaque_selected_resources_and_static_input_remain_source_owned() {
         })
         .map(|c| c.id)
         .collect();
-    let tracks = doc.resolve_selected(&selected).unwrap();
+    let tracks = doc.resolve_selected(&selected, Arc::new(|| false)).unwrap();
     assert_eq!(tracks.len(), 2);
     assert_eq!(tracks.iter().map(|t| t.segments.len()).sum::<usize>(), 318);
     assert!(tracks
@@ -43,7 +43,7 @@ fn opaque_selected_resources_and_static_input_remain_source_owned() {
     let replacement =
         MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false)).unwrap();
     assert!(replacement
-        .resolve_selected(&selected)
+        .resolve_selected(&selected, Arc::new(|| false))
         .err()
         .unwrap()
         .to_string()
@@ -122,13 +122,13 @@ fn logical_tracks_cover_all_periods_and_serialize_selected_closure() {
             .unwrap()
             .id
     });
-    let tracks = doc.resolve_selected(&ids).unwrap();
+    let tracks = doc.resolve_selected(&ids, Arc::new(|| false)).unwrap();
     assert_eq!(tracks.len(), 10);
     let mut mapping = std::collections::BTreeMap::new();
     for r in tracks.iter().flat_map(ResolvedTrack::resources) {
         mapping.entry(r.url.clone()).or_insert_with(Uuid::new_v4);
     }
-    let xml = doc.serialize_selected(&ids, &mapping).unwrap();
+    let xml = doc.serialize_selected(&ids, &mapping, Arc::new(|| false)).unwrap();
     assert_eq!(xml.matches("<Period ").count(), 5);
     assert_eq!(xml.matches("<Representation ").count(), 10);
     assert!(!xml.contains("default_video2000"));
@@ -179,13 +179,13 @@ fn viewer_manifest_projects_playback_metadata() {
         assert_ne!(xml, fixture);
         let doc = MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false))?;
         let ids = [doc.choices()[0].id];
-        let tracks = doc.resolve_selected(&ids)?;
+        let tracks = doc.resolve_selected(&ids, Arc::new(|| false))?;
         let mapping = tracks
             .iter()
             .flat_map(ResolvedTrack::resources)
             .map(|r| (r.url.clone(), Uuid::new_v4()))
             .collect();
-        doc.serialize_selected(&ids, &mapping)
+        doc.serialize_selected(&ids, &mapping, Arc::new(|| false))
     };
     let output = serialize(r#"<!--fixture-note--><ProgramInformation><Title>fixture-title</Title></ProgramInformation><EventStream schemeIdUri="urn:fixture:event"/><ext:Annotation xmlns:ext="urn:fixture:ext">fixture-extension</ext:Annotation>"#).unwrap();
     for marker in [

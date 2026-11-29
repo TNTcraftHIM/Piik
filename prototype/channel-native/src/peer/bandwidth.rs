@@ -720,7 +720,7 @@ mod tests {
     use rtc_shared::time::SystemInstant;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn optional_known_picture_and_sound_wait_then_admit_without_replacing_selected() -> Result<()> {
+    async fn optional_original_picture_and_sound_wait_then_admit_without_replacing_selected() -> Result<()> {
         use anyhow::ensure;
         use crate::peer::tests::support::{Fixture, vp8};
 
@@ -751,6 +751,14 @@ mod tests {
                 f.driver.pairs[&sink].outputs.get(&(selected, *kind))
                     .is_some_and(|output| f.observed(&output.stream, *kind).is_some())
             })).await?;
+            // These packetized inputs exercise admission at the original video floor.
+            #[cfg(all(feature = "capture", target_os = "windows"))]
+            {
+                f.until(|f| f.driver.derived.len() == 2).await?;
+                for (_, mut producer) in f.driver.derived.drain() {
+                    producer.stop().await;
+                }
+            }
             let selected_video = f.output(selected, MediaKind::Video);
             let selected_audio = f.output(selected, MediaKind::Audio);
             let before_video = f.observed(&selected_video.1, MediaKind::Video).unwrap();

@@ -43,7 +43,7 @@ personal content. You can send a suggestion without setting up development tools
 | Surface | Editable source |
 | --- | --- |
 | App launcher, shared Browser/App UI and 3.0 site/room UI, including tooltips and accessible labels | [Locale registry](../../src/client/locales/index.ts): [English](../../src/client/locales/en.ts), [Simplified Chinese](../../src/client/locales/zh.ts), [Traditional Chinese](../../src/client/locales/zh-Hant.ts), [Japanese](../../src/client/locales/ja.ts), [Korean](../../src/client/locales/ko.ts) |
-| Welcome lines, waiting captions and changing browser-tab titles | Playful pools and title-frame catalogs in each locale file; website welcome lines reuse the English and Simplified Chinese pools |
+| Welcome lines and waiting captions | Playful pools in each locale file; website welcome lines reuse the English and Simplified Chinese pools |
 | Website | [Page markup](../../site/index.html) and [interactive labels](../../site/main.js); text is paired by `en` and `zh-CN` |
 | Introduction film | [Film sources](../../site/film/README.md); captions, artwork and playback labels have their own bilingual text |
 | README and entry guides | [README pair](../../README.md), [documentation home](./README.md), [getting started](./getting-started.md) and [troubleshooting](./troubleshooting.md), each with a `.zh-CN.md` counterpart |
@@ -98,10 +98,9 @@ start an issue with its language tag, intended coverage and any terminology or
 layout questions, so contributors can coordinate work and review.
 
 1. Copy `src/client/locales/en.ts` to a file such as `fr.ts`. Translate the
-   messages and title labels, write natural [playful entries](#playful-copy), and
-   rename the three exports. Use `satisfies Partial<Record<CopyKey, string>>` for
-   the message object, and retain `TitleFrameCatalog`
-   and `PlayfulCatalog` from `zh.ts`.
+   messages, write natural [playful entries](#playful-copy), and
+   rename the two exports. Use `satisfies Partial<Record<CopyKey, string>>` for
+   the message object, and retain `PlayfulCatalog` from `zh.ts`.
    See the [contribution criteria](../../CONTRIBUTING.md#ways-to-help).
    Chinese currently defines the key set; either existing language can provide
    context. English fallback covers keys added in later updates. Keep supplied
@@ -110,8 +109,7 @@ layout questions, so contributors can coordinate work and review.
    and add one registry entry. For example, **after translating** the catalogs:
 
    ```ts
-   fr: { name: "Français", short: "FR", tag: "fr", copy: fr,
-     titleFrames: frTitleFrames, playful: frPlayful },
+   fr: { name: "Français", short: "FR", tag: "fr", copy: fr, playful: frPlayful },
    ```
 
    Use an ASCII filename/key, the language's native name in `name`, a recognizable
@@ -138,12 +136,9 @@ their shared labels live in [window-controls.json](../../src/client/ui/window-co
 
 ## Playful copy
 
-Each language owns its welcome and waiting arrays, and each playful title has a
-fixed `label` plus a `variations` array. Add or remove entries in that language
-without matching another language's count, order or references. An empty array
-omits the decoration; one entry stays static. Operational keys and title labels
-remain literal and complete in English/Simplified Chinese. Errors, pauses, endings, required actions
-and slogans stay fixed.
+Each language owns its welcome and waiting arrays. Add or remove entries
+independently in each language. An empty array omits the decoration and one
+entry stays static. Keep operational copy literal and complete.
 
 Welcome entries carry `text`. For example:
 
@@ -157,7 +152,7 @@ and statements that invent progress, success or remaining time.
 
 Timing follows the [playful-copy lifecycle](../standards/visual-language.md#playful-copy-lifecycle).
 Preview welcome text at
-`/__tooltip-preview`; use `/__status-preview` for waiting captions and titles.
+`/__tooltip-preview`; use `/__status-preview` for waiting captions.
 Check both narrow windows and language changes. The website's build picks up
 welcome edits automatically; its other copy remains separate.
 

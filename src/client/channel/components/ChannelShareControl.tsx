@@ -21,7 +21,7 @@ import type { ChannelController } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
 import { screenTitle } from "../presentation";
 import { formatMediaTime } from "../../media/media-time";
-import { channelErrorCopy, channelErrorPresentation } from "../../components/error-presentation";
+import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";

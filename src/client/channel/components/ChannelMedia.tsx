@@ -36,7 +36,7 @@ import { ChannelAction } from "./ChannelAction";
 import "./channel-media.css";
 import type { WatchPlayer } from "../watch-playback";
 import type { WatchPlayback } from "../protocol";
-import { channelErrorCopy, channelErrorPresentation } from "../../components/error-presentation";
+import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import type { VoiceRendering } from "../use-voice-playback";

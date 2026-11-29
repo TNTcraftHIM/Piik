@@ -73,6 +73,17 @@ test("Back closes the language menu, Header More and theater in turn above the s
     view.dispatchEvent(new Event("popstate"));
     expect(display).toHaveBeenLastCalledWith("people");
   }
+  const dialog = Object.assign(new EventTarget(), {
+    localName: "dialog", ownerDocument: doc, isConnected: true, matches: () => true, close: vi.fn(),
+  });
+  dialog.addEventListener("cancel", event => event.preventDefault(), { once: true });
+  useLayerHistory({ current: dialog as unknown as HTMLElement }, true);
+  const removeDialog = cleanups.pop()!;
+  back();
+  expect(dialog.close).not.toHaveBeenCalled();
+  expect(language).not.toHaveBeenCalled();
+  expect(history.state).toEqual({ ...page, piikRoomLayer: true });
+  removeDialog();
   back();
   expect(language).toHaveBeenCalledOnce();
   expect(header).not.toHaveBeenCalled();

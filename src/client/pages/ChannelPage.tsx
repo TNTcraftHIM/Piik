@@ -12,7 +12,7 @@ import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
 import { joinItems, useCopy } from "../ui/copy";
 import { useChannel } from "../channel/use-channel";
-import { channelErrorPresentation } from "../components/error-presentation";
+import { channelErrorPresentation } from "../ui/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
 import { selectedRoom } from "../channel/navigation";
 import { useRoomPane } from "../channel/use-room-pane";

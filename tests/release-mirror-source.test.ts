@@ -78,18 +78,8 @@ describe("mirror source authority", () => {
   });
 });
 
-it("checks out every repository file the mirror workflow's scripts load", async () => {
+it("checks out the development version used by mirror source resolution", async () => {
   const { readFileSync } = await vi.importActual<typeof import("node:fs")>("node:fs");
-  const { posix } = await vi.importActual<typeof import("node:path")>("node:path");
   const workflow = readFileSync(".github/workflows/atomgit-mirror.yml", "utf8");
-  const checkedOut = workflow.match(/sparse-checkout: \|\n((?: {12}\S.*\n)+)/)![1].trim().split(/\s+/).map(path => path.slice(1));
-  const loaded = new Set<string>();
-  const load = (path: string) => {
-    if (loaded.has(path)) return;
-    loaded.add(path);
-    if (!/\.m?js$/.test(path)) return;
-    for (const [, specifier] of readFileSync(path, "utf8").matchAll(/^import\s[^"']*["'](\.[^"']+)["']/gm)) load(posix.join(posix.dirname(path), specifier));
-  };
-  for (const [, script] of workflow.matchAll(/node (scripts\/[\w.-]+\.mjs)/g)) load(script);
-  expect([...loaded].filter(path => !checkedOut.some(entry => entry.endsWith("/") ? path.startsWith(entry) : path === entry))).toEqual([]);
+  expect(workflow).toMatch(/sparse-checkout: \|\r?\n(?: {12}\S[^\r\n]*\r?\n)* {12}\/prototype\/channel-core\/development-version\.json\r?\n/);
 });

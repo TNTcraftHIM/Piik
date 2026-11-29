@@ -115,16 +115,18 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     let revoked = revocations.clone();
     let session = Uuid::new_v4();
     let (_provider_lifetime, provider_retired) = watch::channel(false);
+    let (failed_root_tx, mut failed_root_rx) = mpsc::channel(1);
     let host_task = tokio::spawn(async move {
         while let Some(command) = commands.recv().await {
             match command {
-                HostCommand::RegisterWatchReader { result, .. } => {
+                HostCommand::RegisterWatchReader { result, resource_id, .. } => {
                     let reply = if registered.fetch_add(1, Ordering::SeqCst) != 1 {
                         Ok(piik_channel_native::session::WatchReaderRegistration {
                             session_id: session,
                             retired: provider_retired.clone(),
                         })
                     } else {
+                        failed_root_tx.send(resource_id).await.unwrap();
                         Err("hosting_unavailable".to_owned())
                     };
                     let _ = result.send(reply);
@@ -146,9 +148,10 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     connection
         .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), host.clone())?
         .await?;
-    assert_eq!(connection.media_source(page).unwrap().resource_id, source_a);
+    let root_a = connection.media_source(page).unwrap().resource_id;
+    assert_ne!(root_a, source_a);
     let before = connection
-        .read_resource(page, source_a, source_a, Uuid::new_v4(), 0, 65536)?
+        .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
         .await?;
     let manifest = Base64::decode_vec(before["bytesBase64"].as_str().unwrap()).unwrap();
     assert!(!manifest.is_empty());
@@ -166,13 +169,13 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     );
     assert_eq!(registrations.load(Ordering::SeqCst), 1);
     let still_a = connection
-        .read_resource(page, source_a, source_a, Uuid::new_v4(), 0, 65536)?
+        .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
         .await?;
     assert_eq!(still_a["bytesBase64"], before["bytesBase64"]);
     assert!(
         matches!(connection.prepare_mpd_media(page, None, source_b, video_b, Some(audio_b), host.clone()), Err(e) if e.to_string() == "watch_source_busy")
     );
-    assert_eq!(connection.media_source(page).unwrap().resource_id, source_a);
+    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
     // Both players live inside the same document.
     let candidate = connection
         .inspect_mpd(page, Some(candidate_page), choice_b, Uuid::new_v4())?
@@ -194,36 +197,17 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
         .unwrap_err();
     assert_eq!(failed.to_string(), "hosting_unavailable");
     assert!(connection.scoped_source(page, Some(candidate_page)).is_none());
-    assert_eq!(connection.media_source(page).unwrap().resource_id, source_a);
+    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
     let after_failure = connection
-        .read_resource(page, source_a, source_a, Uuid::new_v4(), 0, 65536)?
+        .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
         .await?;
     assert_eq!(after_failure["bytesBase64"], before["bytesBase64"]);
-    assert!(!revocations.lock().unwrap().contains(&source_a));
+    assert!(!revocations.lock().unwrap().contains(&root_a));
     assert_eq!(
         *paths.lock().unwrap(),
         vec!["/a/manifest.mpd", "/b/manifest.mpd", "/b/manifest.mpd"]
     );
-    // The failed selection included audio. Retrying with video alone retires its omitted child.
-    use piik_channel_native::watch::Reader;
-    let candidate_reader = connection.media.lock().unwrap()[&(page, Some(candidate_page))]
-        .mpd
-        .as_ref()
-        .unwrap()
-        .reader
-        .clone();
-    let manifest = String::from_utf8(
-        candidate_reader
-            .read(candidate_source, 0, 65536)
-            .await?
-            .bytes,
-    )?;
-    let failed_children: Vec<Uuid> = manifest
-        .split("<BaseURL>")
-        .skip(1)
-        .map(|part| Uuid::parse_str(part.split("</BaseURL>").next().unwrap()).unwrap())
-        .collect();
-    assert_eq!(failed_children.len(), 2);
+    let failed_root = failed_root_rx.recv().await.unwrap();
     connection
         .prepare_mpd_media(
             page, Some(candidate_page),
@@ -233,41 +217,20 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
             host.clone(),
         )?
         .await?;
-    let manifest = String::from_utf8(
-        candidate_reader
-            .read(candidate_source, 0, 65536)
-            .await?
-            .bytes,
-    )?;
+    let root_b = connection.scoped_source(page, Some(candidate_page)).unwrap().resource_id;
+    assert_ne!(root_b, failed_root);
+    connection.retire_media(page, failed_root);
+    let bytes = connection.read_resource(page, root_b, root_b, Uuid::new_v4(), 0, 65536)?.await?;
+    let manifest = String::from_utf8(Base64::decode_vec(bytes["bytesBase64"].as_str().unwrap()).unwrap())?;
     assert_eq!(manifest.matches("<BaseURL>").count(), 1);
-    for child in failed_children
-        .iter()
-        .filter(|id| !manifest.contains(&id.to_string()))
-    {
-        assert_eq!(
-            connection
-                .read_resource(
-                    page,
-                    candidate_source,
-                    *child,
-                    Uuid::new_v4(),
-                    0,
-                    1
-                )?
-                .await
-                .unwrap_err()
-                .to_string(),
-            "watch_resource_unavailable"
-        );
-    }
     assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
     assert!(connection.resource_reads.lock().unwrap().is_empty());
     connection.cancel_candidate(page, candidate_page);
-    assert_eq!(connection.media_source(page).unwrap().resource_id, source_a);
+    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
     connection.stop_media(page);
     assert!(connection.media_source(page).is_none());
     assert!(
-        matches!(connection.read_resource(page, source_a, source_a, Uuid::new_v4(), 0, 16), Err(e) if e.to_string() == "watch_source_retired")
+        matches!(connection.read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 16), Err(e) if e.to_string() == "watch_source_retired")
     );
     drop(connection);
     drop(host);

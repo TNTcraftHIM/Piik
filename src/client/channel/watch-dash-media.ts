@@ -1,4 +1,4 @@
-﻿import type shaka from "shaka-player";
+import type shaka from "shaka-player";
 import { attachWatchDashReader } from "./watch-dash-loader";
 import { watchReaderFailures, type WatchByteReader } from "./watch-resource";
 
