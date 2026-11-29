@@ -2,22 +2,29 @@ import { expect, test, vi } from "vitest";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DOMImplementation } from "@xmldom/xmldom";
+import { ChannelAttachments } from "../src/client/channel/attachments";
 import { ChannelConversation as ConversationView } from "../src/client/channel/components/ChannelConversation";
+import * as hosting from "../src/client/channel/hosting";
 import type { ChannelMessage, ProfilePage } from "../src/client/channel/protocol";
 import { useProfileDirectory } from "../src/client/channel/use-channel";
 import { setCopy } from "../src/client/ui/copy";
 
-function historyMarkup(times: number[]) {
+function conversationProps(times: number[]) {
   setCopy({ lang: "en" });
   const messages: ChannelMessage[] = times.map((time, index) => ({ id: `message-${index}`, seq: index + 1,
     userId: "author", text: `Message ${index + 1}`, time, attachments: [] }));
-  return renderToStaticMarkup(createElement(ConversationView, {
+  return {
     domainId: "site", roomId: "room", roomName: "Room", messages, users: [], profiles: new Map(),
     queryProfiles: async () => ({ profiles: [], total: 0, nextCursor: null }), selfUserId: "self", authorized: true, canSend: true,
     sending: false, hidden: false, available: true, attachments: {} as never, attachmentsAvailable: false,
     history: { hasMore: false, atLatest: true }, loadingHistory: false, onHistory: async () => {},
     onLatest: async () => {}, onSend: async () => {}, interaction: null,
-  }));
+  };
+}
+
+function historyMarkup(times: number[]) {
+  return renderToStaticMarkup(createElement(ConversationView, conversationProps(times)));
 }
 
 test("the first loaded day has an absolute date and message metadata exposes the full timestamp", () => {
@@ -53,6 +60,51 @@ test("prepending history keeps one divider per local day", () => {
   expect(historyMarkup([first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(1);
   expect(historyMarkup([first - 30_000, first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(1);
   expect(historyMarkup([earlier, first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(2);
+});
+
+test.each(["mentions", "attachments", "mentions without files"])("the composer reports and retries a failed limits read: %s", async failure => {
+  const attachmentsAvailable = failure !== "mentions without files";
+  const mentions = vi.fn(() => 2);
+  const files = vi.fn(() => JSON.stringify({ maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,
+    maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 }));
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {},
+    message_mention_limit: mentions, attachment_limits: files } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const props = { ...conversationProps([1]), attachmentsAvailable, attachments: new ChannelAttachments(vi.fn(), vi.fn()),
+    users: [{ id: "author", name: "Ada", version: "a".repeat(64) }] };
+  const page = new DOMImplementation().createDocument("http://www.w3.org/1999/xhtml", "div");
+  Object.assign(page, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const create = page.createElement.bind(page);
+  const createNS = page.createElementNS.bind(page);
+  const element = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, matches: () => false, style: { setProperty() {} } };
+  vi.spyOn(page, "createElement").mockImplementation(name => Object.assign(create(name), element));
+  vi.spyOn(page, "createElementNS").mockImplementation((ns, name) => Object.assign(createNS(ns, name), element));
+  const listen = vi.fn(), container = Object.assign(page.documentElement!, { addEventListener: listen });
+  vi.stubGlobal("window", { document: page, HTMLIFrameElement: class {} });
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(container as unknown as HTMLElement);
+  const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === label);
+  try {
+    if (failure === "attachments") {
+      const previous = new ChannelAttachments(vi.fn(), vi.fn());
+      await act(() => root.render(createElement(ConversationView, { ...props, attachments: previous })));
+      expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(false);
+    }
+    (failure === "attachments" ? files : mentions).mockImplementationOnce(() => { throw new Error("unavailable"); });
+    await act(() => root.render(createElement(ConversationView, props)));
+    expect(container.textContent).toContain("Mentions and files are unavailable");
+    expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(true);
+    expect(button("Add files")?.getAttribute("aria-disabled")).toBe(attachmentsAvailable ? "true" : undefined);
+    const retry = button("Retry");
+    expect(retry).toBeDefined();
+    const click = listen.mock.calls.find(([type, , capture]) => type === "click" && !capture)![1];
+    await act(() => click({ type: "click", target: retry, button: 0 }));
+    expect(button("Retry")).toBeUndefined();
+    expect(container.textContent).not.toContain("Mentions and files are unavailable");
+    expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(false);
+    expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(attachmentsAvailable ? false : undefined);
+    if (!attachmentsAvailable) expect(files).not.toHaveBeenCalled();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
 test("profile pages retry the failed cursor and retire a pending read when the query changes", async () => {

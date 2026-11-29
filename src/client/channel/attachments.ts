@@ -10,9 +10,11 @@ import { openTransferStorage, type TransferStorage } from "./transfer-storage";
 
 export const attachmentLimitsSchema = z.object({ maxFileBytes: z.number().positive(), maxAttachmentsPerMessage: z.number().positive(), maxRetainedBytes: z.number().positive(), maxRetainedFiles: z.number().positive(), maxInlineImageBytes: z.number().int().positive(), maxInlineImageEdge: z.number().int().positive() });
 export type AttachmentLimits = z.infer<typeof attachmentLimitsSchema>;
+export interface MessageLimits { mentionLimit: number; attachments: AttachmentLimits | null }
 export interface DraftFile { id: string; file: File }
 export interface PreparedFile extends DraftFile { attachment: ChannelAttachment; inlineImage?: ImageRendition }
 type Hosting = Awaited<ReturnType<typeof loadRoomHosting>>;
+const readAttachmentLimits = (module: Hosting) => attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
 type Effect =
   | { type: "send_control"; peer: string; control: { type: string; key: ChannelFileKey; requestId: string } }
   | { type: "send_chunk"; peer: string; key: ChannelFileKey; requestId: string; offset: number; frame: Uint8Array<ArrayBuffer> }
@@ -133,8 +135,12 @@ export class ChannelAttachments {
   private async module(): Promise<Hosting> { const module = await loadRoomHosting(); await module.initializeRuntime(); return module; }
   limits = async (signal?: AbortSignal): Promise<AttachmentLimits> => {
     const module = await this.module(); signal?.throwIfAborted();
-    return attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
+    return readAttachmentLimits(module);
   };
+  async messageLimits(attachmentsAvailable: boolean, signal: AbortSignal): Promise<MessageLimits> {
+    const module = await this.module(); signal.throwIfAborted();
+    return { mentionLimit: module.message_mention_limit(), attachments: attachmentsAvailable ? readAttachmentLimits(module) : null };
+  }
   private ensure(): Promise<Runtime> {
     if (!this.sessionId) return Promise.reject(new Error("disconnected"));
     if (this.runtime) return this.runtime;
@@ -485,7 +491,7 @@ export class ChannelAttachments {
   async describe(files: DraftFile[], signal?: AbortSignal, onProgress?: (percent: number) => void): Promise<PreparedFile[]> {
     const lifetime = this.lifetime;
     const preparation = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
-    const module = await this.module(), limits = attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
+    const module = await this.module(), limits = readAttachmentLimits(module);
     preparation.throwIfAborted();
     if (files.length > limits.maxAttachmentsPerMessage || files.some(entry => entry.file.size > limits.maxFileBytes)) throw new Error("invalid_attachments");
     const prepared: PreparedFile[] = [];

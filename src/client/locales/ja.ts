@@ -200,7 +200,7 @@ export const ja = {
   "conversation.load": "メッセージを読み込む",
   "conversation.removeFile": "ファイルを削除",
   "conversation.textTooLong": "メッセージは {max} 文字までです（現在 {count} 文字）。短くしてから送信してください。",
-  "conversation.filesUnavailable": "ファイルを準備できません",
+  "conversation.filesUnavailable": "メンションとファイルを利用できません",
   "conversation.retry": "再試行",
   "conversation.replyingTo": "{name}に返信",
   "conversation.replyNotifyOn": "投稿者に通知します。オフにすると通知せずに引用します",

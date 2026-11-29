@@ -201,7 +201,7 @@ export const ko = {
   "conversation.load": "메시지 불러오기",
   "conversation.removeFile": "파일 제거",
   "conversation.textTooLong": "메시지는 최대 {max}자까지 입력할 수 있어요(현재 {count}자). 내용을 줄여서 보내 주세요.",
-  "conversation.filesUnavailable": "파일을 준비할 수 없음",
+  "conversation.filesUnavailable": "멘션과 파일을 사용할 수 없음",
   "conversation.retry": "다시 시도",
   "conversation.replyingTo": "{name}에게 답장",
   "conversation.replyNotifyOn": "작성자에게 알림을 보내요. 끄면 알림 없이 인용해요",

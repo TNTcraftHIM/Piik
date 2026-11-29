@@ -200,7 +200,7 @@ export const zhHant = {
   "conversation.load": "載入訊息",
   "conversation.removeFile": "移除檔案",
   "conversation.textTooLong": "訊息最多可輸入 {max} 個字元，目前有 {count} 個。請縮短後再傳送。",
-  "conversation.filesUnavailable": "檔案處理暫不可用",
+  "conversation.filesUnavailable": "提及和檔案暫不可用",
   "conversation.retry": "重試",
   "conversation.replyingTo": "回覆 {name}",
   "conversation.replyNotifyOn": "會提醒對方；關閉後只引用原訊息",

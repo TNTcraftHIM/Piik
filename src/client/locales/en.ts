@@ -248,7 +248,7 @@ export const en: Record<CopyKey, string> = {
   "conversation.load": "Load messages",
   "conversation.removeFile": "Remove file",
   "conversation.textTooLong": "Messages can contain up to {max} characters (currently {count}). Shorten your draft to send.",
-  "conversation.filesUnavailable": "File preparation unavailable",
+  "conversation.filesUnavailable": "Mentions and files are unavailable",
   "conversation.retry": "Retry",
   "conversation.replyingTo": "Replying to {name}",
   "conversation.replyNotifyOn": "Notifies the author; turn off to quote without notifying",

@@ -246,7 +246,7 @@ export const zh = {
   "conversation.load": "加载消息",
   "conversation.removeFile": "移除文件",
   "conversation.textTooLong": "消息最多 {max} 个字符，当前 {count} 个。请缩短后发送。",
-  "conversation.filesUnavailable": "文件处理暂不可用",
+  "conversation.filesUnavailable": "提及和文件暂不可用",
   "conversation.retry": "重试",
   "conversation.replyingTo": "回复 {name}",
   "conversation.replyNotifyOn": "会提醒对方；关闭后只引用原消息",
