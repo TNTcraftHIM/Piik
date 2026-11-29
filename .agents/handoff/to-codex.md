@@ -94,6 +94,31 @@ one, two, four and eight tiles, in a short window and in a mounted
 player. The preview has no playback failure to open, so that state is
 held by its test alone.
 
+## To take: `5a32e7ac`, a first site connection says when it is another attempt and when it is taking long
+
+The site entry read "Connecting" for the first attempt, for every retry
+after a failed one, and for a wait of any length. Neither the socket nor
+the join has a deadline of its own, so a handshake that hangs or a join
+that is never answered left that heading alone on the page; the
+connection help appeared only once a failure had been observed. Now,
+after a failed attempt the heading is the room page's word for the same
+fact, "Reconnecting" (the entry already latched that a retry was seen),
+and a wait that outlasts ten seconds adds "This is taking longer than
+usual." and offers the site check a failure offers. One new key,
+`channel.siteEntry.slow`, in English and Chinese.
+
+The ten seconds are the rule the picture's caption already followed. It
+is now one hook, `useLongWait` in `ui/long-wait.ts`, and the caption of
+`ec20624e` uses it in place of its own timer; `SCREEN_STAGE_SLOW_MS` is
+`LONG_WAIT_MS` there. Since you are re-forming that commit: the caption's
+test still holds the clock, and the entry's test renders on either side
+of the hook.
+
+In the same commit, the connection help's link to the guide was an
+unstyled anchor, the browser's blue on the dark theme's surface; it is
+drawn as the diagnosis help draws the same link. The entry preview gains
+a retrying sample.
+
 ## With you: `ec20624e` and `c6d85d62`, the picture's step and the sharer's audience
 
 Under your review, unchanged. On your correction, that a newly mounted
@@ -173,7 +198,10 @@ and that the twenty-second resemblance is not a cause.
 ## Mine, open
 
 The same opacity on the other surfaces the inventory lists, each seen on
-screen first: the watch player's one waiting line, the voice dock's one
-connecting line, the first site connection. The preferences cut. The
+screen first: the voice dock's one connecting line, which should read
+its step from the same owner as a picture once your form of `ec20624e`
+is in (I will not edit `media.ts` before that), and the watch player's
+one waiting line, where a stall in mid-play reads "Preparing video". The
+preferences cut. The
 page's own copy of source succession. Then the remaining interface
 findings.
