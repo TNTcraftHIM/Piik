@@ -6,12 +6,15 @@ export function assertCleanRevision(repositoryRoot, expectedRevision) {
   const git = (...args) => execFileSync("git", args, {
     cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   }).trim();
+  if (realpathSync(git("rev-parse", "--show-toplevel")) !== realpathSync(repositoryRoot)) {
+    throw new Error("Packaging requires the Git checkout root");
+  }
   const revision = git("rev-parse", "HEAD").toLowerCase();
   if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Git did not return a full revision");
   if (expectedRevision && revision !== expectedRevision) {
     throw new Error("Repository revision does not match the package source");
   }
-  if (git("status", "--porcelain") !== "") {
+  if (git("status", "--porcelain", "--untracked-files=normal") !== "") {
     throw new Error("Packaging requires a clean Git checkout");
   }
   return revision;
