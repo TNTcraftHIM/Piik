@@ -1962,8 +1962,8 @@ impl Channel {
             binding.routes_current() && binding.scope_current() && binding.read_policy_current();
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);
-        let same_projection = room.apply_output(output.revision, output.projection);
-        let unchanged_projection = current_projection && same_projection;
+        let unchanged_projection =
+            room.apply_output(output.revision, output.projection, current_projection);
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
         for (first, second) in retired {

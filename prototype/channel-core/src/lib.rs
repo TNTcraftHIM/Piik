@@ -216,7 +216,7 @@ impl Authority {
             .channel
             .remote
             .get(room_id)
-            .is_some_and(|room| room.reserved_by(session) && !room.is_bound())
+            .is_some_and(|room| room.reserved_by(session))
         {
             self.channel.remote.remove(room_id);
             self.broadcast(None, effects);
