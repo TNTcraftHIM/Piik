@@ -547,7 +547,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     roomTopology: async (roomId, publicationId) => sampleRoomTopology(state, roomId, publicationId),
     screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }), screenCodec: () => ({ mode: sample.channel.videoCodecMode }),
     sourceAudio: id => ownedScreens.has(id) ? { level: 1, muted: false, bitrate: sample.channel.quality.maxAudioBitrate ?? 128_000,
-      ...sourceSounds[id], sourceAudioAvailable: true, hasAudio: true, available: true, canMute: true } : undefined,
+      ...sourceSounds[id], sourceAudioAvailable: true, hasAudio: true, available: true, canMute: true, busy: query.has("quality-pending") } : undefined,
     sourceMicrophone: () => undefined,
     setSourceAudio: async (id, settings) => {
       setSourceSounds(previous => ({ ...previous, [id]: { level: 1, muted: false, ...previous[id], ...settings } }));
