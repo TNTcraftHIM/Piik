@@ -1,3 +1,4 @@
+import { udpPreparationCopy } from "../presentation";
 import { playbackOutput } from "../../media/playback-output";
 import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { useWatchPageSlot } from "./use-watch-page-slot";
@@ -445,7 +446,7 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer };
+export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer; udpPreparation?: keyof typeof udpPreparationCopy };
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
 export function PictureComic({ kind }: { kind: ComicKind }) {
@@ -481,7 +482,7 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
       break;
     case "ready": return null;
   }
-  return <span key={stage.step} className="c3-screen-stage-caption">{label}{slow && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
+  return <span key={stage.step} className="c3-screen-stage-caption">{label}{stage.udpPreparation && <><br /><small>{t(udpPreparationCopy[stage.udpPreparation])}</small></>}{slow && !stage.udpPreparation && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
 
 export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {

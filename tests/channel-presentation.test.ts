@@ -8,7 +8,7 @@ import { ChannelRoomListItem } from "../src/client/channel/components/ChannelRoo
 import { ChannelPeople } from "../src/client/channel/components/ChannelPeople";
 import { ChannelActivityIndicators } from "../src/client/channel/components/ChannelUser";
 import type { ChannelController } from "../src/client/channel/types";
-import { firstUnreadMessageId, messageDateFormats, roomActivityPeople, roomPeople, roomSessionViewing, screenTitle, watchAudience } from "../src/client/channel/presentation";
+import { firstUnreadMessageId, messageDateFormats, roomActivityPeople, roomPeople, roomSessionViewing, receivingUdpPreparation, screenAudience, screenTitle, watchAudience } from "../src/client/channel/presentation";
 import { messageSchema, snapshotSchema, watchActivitySchema } from "../src/client/channel/protocol";
 import { say, t, type CopyKey } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
@@ -181,6 +181,34 @@ it("shows each person's room activity across endpoints and keeps chat presence i
     }], voice: [{ roomId: "room", sessionId: "self-page", muted: true, deafened: true }],
     subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
   });
+  const share = state.publications[0];
+  share.audience = [{ sessionId: "chat-page", state: "active" }, { sessionId: "chat-helper", state: "failed" }];
+  state.sessions.push({ ...state.sessions.find(session => session.id === "chat-page")!, id: "chat-helper" });
+  const preparation = { roomId: "room", bindingId: "binding", publicationId: share.id,
+    pairId: "pair", flowId: "upstream", connectionId: "connection", peerId: "chat-helper", direction: "send", state: "unsuccessful" } as const;
+  const incoming = { id: "browser", publicationId: share.id, inputFlowId: "upstream", selected: true };
+  state.pairs = [{ id: "browser-pair", peerId: "chat-helper", canReceiveVideoLayers: false, rooms: ["room"], outgoing: [], incoming: [incoming] }];
+  const receive = { ...preparation, direction: "receive" } as const;
+  expect(receivingUdpPreparation(state, share, [{ ...receive, flowId: "other-viewer" }])).toBeUndefined();
+  expect(receivingUdpPreparation(state, share, [receive])).toBe("unsuccessful");
+  incoming.selected = false;
+  expect(receivingUdpPreparation(state, share, [receive])).toBeUndefined();
+  state.pairs = [];
+  const viewer = () => screenAudience(state, share, new Map(), [preparation]).find(person => person.userId === "chat");
+  expect(viewer()).toMatchObject({ state: "active" });
+  expect(viewer()?.udpPreparation).toBeUndefined();
+  share.audience.reverse();
+  expect(viewer()?.udpPreparation).toBeUndefined();
+  share.audience = [{ sessionId: "chat-helper", state: "failed" }];
+  expect(viewer()).toMatchObject({ state: "failed", udpPreparation: "unsuccessful" });
+  share.audience = [{ sessionId: "chat-page", state: "active", helperSessionId: "chat-helper" }];
+  expect(viewer()).toMatchObject({ state: "active", udpPreparation: "unsuccessful" });
+  share.audience[0].helperSessionId = "replacement-helper";
+  expect(viewer()?.udpPreparation).toBeUndefined();
+  delete share.audience[0].helperSessionId;
+  expect(viewer()?.udpPreparation).toBeUndefined();
+  share.audience = [{ sessionId: "self-page", state: "active" }];
+  state.sessions.pop();
   expect(roomPeople(state, "room").map(person => person.userId)).toEqual(["self", "chat"]);
   const activities = () => roomActivityPeople(state, "room");
   expect(activities().map(({ id, voice, sharing, viewing, sendingFiles, receivingFiles }) => ({ id, voice, sharing, viewing, sendingFiles, receivingFiles }))).toEqual([

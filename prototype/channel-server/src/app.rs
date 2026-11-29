@@ -123,7 +123,9 @@ impl Permission {
         }
     }
 }
+type PreparationView = watch::Receiver<Vec<piik_channel_native::peer::PreparationAttempt>>;
 struct Host {
+    preparation: PreparationView,
     credential: String,
     commands: mpsc::Sender<HostCommand>,
     ready: watch::Receiver<Option<Result<(), String>>>,
@@ -260,14 +262,14 @@ impl App {
         user: Uuid,
         credential: String,
         name: String,
-    ) -> Result<mpsc::Sender<HostCommand>> {
-        let (commands, mut ready) = self
+    ) -> Result<(mpsc::Sender<HostCommand>, PreparationView)> {
+        let (commands, mut ready, preparation) = self
             .ensure_host(site, permission, channel, user, credential, name)
             .await?;
         loop {
             if let Some(result) = ready.borrow().clone() {
                 result.map_err(anyhow::Error::msg)?;
-                return Ok(commands);
+                return Ok((commands, preparation));
             }
             ready
                 .changed()
@@ -287,6 +289,7 @@ impl App {
     ) -> Result<(
         mpsc::Sender<HostCommand>,
         watch::Receiver<Option<Result<(), String>>>,
+        PreparationView,
     )> {
         let key = (site.to_owned(), channel, user);
         let (_creation, mut registry) = loop {
@@ -322,7 +325,9 @@ impl App {
                 server_udp: None,
                 owner_key: None,
             };
+            let (preparation, observation) = watch::channel(Vec::new());
             let management = Hosting {
+                preparation: Some(preparation),
                 desktop: Some(self.desktop.clone()),
                 // An approved origin owns this namespace. Remote UUIDs only select
                 // data inside it, after run_host verifies the real Domain Welcome.
@@ -349,6 +354,7 @@ impl App {
             registry.hosts.insert(
                 key.clone(),
                 Host {
+                    preparation: observation,
                     credential,
                     commands,
                     ready: admitted,
@@ -358,7 +364,7 @@ impl App {
             );
         }
         let host = registry.hosts.get(&key).unwrap();
-        Ok((host.commands.clone(), host.ready.clone()))
+        Ok((host.commands.clone(), host.ready.clone(), host.preparation.clone()))
     }
     async fn join_host(&self, key: &HostKey, task: HostTask) {
         // The registry keeps its join owner if this HTTP request disconnects.
@@ -1735,7 +1741,7 @@ async fn connection(
             site.to_owned(),
         ));
         let processing = async {
-            let (host, creator_id) = loop {
+            let ((host, mut preparation), creator_id) = loop {
                 let text = match timeout(IO_TIMEOUT, queue.recv()).await {
                     Ok(Some(text)) => text,
                     Ok(None) => return Ok("request_queue_closed"),
@@ -1763,6 +1769,8 @@ async fn connection(
                     Err(error) => send_control(&mut writer, control_reply(request.id, Err(error))).await?,
                 }
             };
+            let initial = json!({"type":"native_preparation", "attempts": &*preparation.borrow_and_update()});
+            send_control(&mut writer, initial).await?;
             let mut voice_shortcuts = app.voice_shortcuts.connect();
             let mut captures: BTreeMap<Uuid, Capture> = BTreeMap::new();
             let mut capture_starts: FuturesUnordered<
@@ -1819,6 +1827,11 @@ async fn connection(
                 captures.retain(|_, capture| capture.pending.is_some() || capture.active.is_some());
                 let message = tokio::select! {
                     _ = pages.overflowed() => return Ok::<_, anyhow::Error>("page_event_queue_full"),
+                    Ok(()) = preparation.changed() => {
+                        let event = json!({"type":"native_preparation", "attempts": &*preparation.borrow_and_update()});
+                        send_control(&mut writer, event).await?;
+                        continue;
+                    }
                     event = voice_shortcuts.next() => {
                         timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
                         continue;
@@ -3108,6 +3121,7 @@ mod lifecycle_tests {
         let release_microphones = Arc::new(tokio::sync::Semaphore::new(0));
         let microphone_gate = release_microphones.clone();
         let host = Host {
+            preparation: watch::channel(Vec::new()).1,
             credential: "owned".into(),
             commands: commands.clone(),
             ready: admitted,
@@ -3119,6 +3133,7 @@ mod lifecycle_tests {
         };
         let mut other_stopped = stop.subscribe();
         let other_host = Host {
+            preparation: watch::channel(Vec::new()).1,
             credential: "owned".into(),
             commands: commands.clone(),
             ready: watch::channel(Some(Ok(()))).1,
@@ -3184,7 +3199,7 @@ mod lifecycle_tests {
         });
         // The Native readiness producer is held before Welcome/bindings. Restoring
         // a retained runtime must not wait for that remote fact in the Domain loop.
-        let (restored, pending) = app
+        let (restored, pending, _) = app
             .ensure_host(
                 &site,
                 &permission,
@@ -3288,7 +3303,7 @@ mod lifecycle_tests {
             )
             .await
             .unwrap();
-        assert!(connected.same_channel(&commands));
+        assert!(connected.0.same_channel(&commands));
         for revoke in [false, true] {
             ready.send_replace(Some(Ok(())));
             let (mut socket, _) = connect_async(request.clone()).await.unwrap();
@@ -3304,6 +3319,8 @@ mod lifecycle_tests {
                 exchange(&mut socket, hello.clone()).await,
                 json!({"id":"hello","result":null})
             );
+            let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
             assert_eq!(
                 exchange(&mut socket, json!({"id":"future","type":"future_control"})).await,
                 json!({"id":"future","error":"unsupported"})
@@ -3350,6 +3367,8 @@ mod lifecycle_tests {
                     })).await,
                     json!({"id":"hello","result":null})
                 );
+                let initial: Value = serde_json::from_str(other.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+                assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
                 let mut disable = enable.clone();
                 disable["enabled"] = json!(false);
                 assert_eq!(exchange(&mut other, disable).await, result);
@@ -3574,7 +3593,14 @@ mod lifecycle_tests {
             }
             Ok(())
         });
+        let (updates, preparation) = watch::channel(vec![piik_channel_native::peer::PreparationAttempt {
+            flow_id: Uuid::new_v4(),
+            room_id: "room".into(), binding_id: Uuid::new_v4(), publication_id: Uuid::new_v4(),
+            pair_id: Uuid::new_v4(), connection_id: Uuid::new_v4(), peer_id: Uuid::new_v4(),
+            direction: "receive", state: piik_channel_native::peer::PreparationState::Prepared,
+        }]);
         let host = Host {
+            preparation,
             credential: "owned".into(),
             commands,
             ready: watch::channel(Some(Ok(()))).1,
@@ -3649,7 +3675,7 @@ mod lifecycle_tests {
             "Sec-WebSocket-Protocol",
             "piik-channel-rooms.owned".parse().unwrap(),
         );
-        let (mut socket, _) = connect_async(request).await.unwrap();
+        let (mut socket, _) = connect_async(request.clone()).await.unwrap();
         macro_rules! send {
             ($v:expr) => {
                 socket
@@ -3676,6 +3702,14 @@ mod lifecycle_tests {
             json!({"id":"hello","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"})
         );
         assert!(receive!()["error"].is_null());
+        assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
+        socket.close(None).await.unwrap();
+        (socket, _) = connect_async(request).await.unwrap();
+        send!(json!({"id":"resume","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"}));
+        assert_eq!(receive!(), json!({"id":"resume","result":null}));
+        assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
+        updates.send_replace(vec![]);
+        assert_eq!(receive!(), json!({"type":"native_preparation","attempts":[]}));
         let page = Uuid::new_v4();
         let metadata = |id: Uuid, offset: u64| json!({"id":id,"type":"page_media_resource","action":"read_metadata","pageId":page,"choiceId":Uuid::new_v4(),"readId":id,"offset":offset,"length":16});
         let pending_metadata = Uuid::new_v4();
@@ -4418,6 +4452,7 @@ mod lifecycle_tests {
                 registry.hosts.insert(
                     key.clone(),
                     Host {
+                        preparation: tokio::sync::watch::channel(Vec::new()).1,
                         credential: "test".into(),
                         commands,
                         ready: watch::channel(Some(Ok(()))).1,
@@ -4767,6 +4802,7 @@ mod lifecycle_tests {
         let (first_stop, mut first_stopped) = watch::channel(false);
         let (second_stop, mut second_stopped) = watch::channel(false);
         let first = Host {
+            preparation: watch::channel(Vec::new()).1,
             credential: "credential".into(),
             commands: first_commands,
             ready: watch::channel(Some(Ok(()))).1,
@@ -4777,6 +4813,7 @@ mod lifecycle_tests {
             })),
         };
         let second = Host {
+            preparation: watch::channel(Vec::new()).1,
             credential: "credential".into(),
             commands: second_commands,
             ready: watch::channel(Some(Ok(()))).1,

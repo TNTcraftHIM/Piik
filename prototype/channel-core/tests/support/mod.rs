@@ -250,6 +250,7 @@ impl RoomNetwork {
     pub fn failed_screens(&self, connection: Uuid) -> Vec<Uuid> {
         let failed = PublicationAudience {
             session_id: self.sessions[&connection],
+            helper_session_id: None,
             state: AudienceState::Failed,
         };
         self.state(connection)

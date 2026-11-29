@@ -281,6 +281,7 @@ async fn stalled_handshake_releases_expired_session_before_late_join() {
     let directory = tempfile::tempdir().unwrap();
     let (host_commands, requests) = mpsc::channel(4);
     session.hosting = Some(Hosting {
+        preparation: None,
         directory: directory.path().into(),
         identity: (Uuid::new_v4(), Uuid::new_v4()),
         commands: requests,

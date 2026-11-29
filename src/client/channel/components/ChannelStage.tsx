@@ -1,3 +1,4 @@
+import { udpPreparationCopy } from "../presentation";
 import { memberName, duplicateMemberNames } from "../member-name";
 import { createPortal } from "react-dom";
 import { useStagePicture, type StagePictureSource } from "./use-stage-picture";
@@ -226,7 +227,8 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
         return <section key={state} aria-labelledby={headingId}>
           <h3 id={headingId} className="c3-section-label"><span data-viewing={state}><ViewingGlyph state={state} size={14} />{t(heading)}</span> <span>{members.length}</span></h3>
           {members.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))}
-            avatar={person.avatar} self={false} owner={false} online />)}
+            avatar={person.avatar} self={false} owner={false} online
+            description={person.udpPreparation && t("connection.localUdpStatus", { status: t(udpPreparationCopy[person.udpPreparation]) })} />)}
         </section>;
       }) : <><h3>{label}</h3><p>{t(joined ? "watch.noViewers" : "screen.noViewers")}</p></>}
     </div>

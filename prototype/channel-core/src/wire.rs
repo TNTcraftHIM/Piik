@@ -1005,6 +1005,8 @@ pub struct PublicationInfo {
 #[serde(rename_all = "camelCase")]
 pub struct PublicationAudience {
     pub session_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub helper_session_id: Option<Uuid>,
     pub state: AudienceState,
 }
 

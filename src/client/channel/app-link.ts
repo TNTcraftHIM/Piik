@@ -55,7 +55,7 @@ const nativeMetricStreamsSchema = z.array(z.union([
 ])).transform(streams => streams.filter(stream => stream !== null));
 export const nativeConnectionMetricsSchema = z.object({
   sessionId: z.uuid(), bindingId: z.uuid(), connections: z.array(z.object({
-    pairId: z.uuid(), connectionId: z.uuid(), peerId: z.uuid(), preparingUdp: z.boolean().optional(),
+    pairId: z.uuid(), connectionId: z.uuid(), peerId: z.uuid(),
     sampleTimestampMs: measured.nullable(), ageMs: measured.nullable(),
     rttMs: measured.nullable(), bweBps: measured.nullable(), streams: nativeMetricStreamsSchema,
   })),
@@ -354,8 +354,19 @@ export interface BackgroundVoiceShortcuts {
   subscribe(listener: (action: VoiceToggleAction) => void): () => void;
 }
 
+const preparationAttemptSchema = z.object({
+  roomId: z.string(), bindingId: z.uuid(), publicationId: z.uuid(), pairId: z.uuid(), flowId: z.uuid(),
+  connectionId: z.uuid(), peerId: z.uuid(), direction: z.enum(["send", "receive"]),
+  state: z.enum(["running", "prepared", "selected", "unsuccessful"]),
+});
+export type NativePreparation = z.infer<typeof preparationAttemptSchema>;
+
 /** Hosting survives this link; captures selected through it belong to this page. */
 export class ChannelApp {
+  private preparation: NativePreparation[] = [];
+  get nativePreparation(): readonly NativePreparation[] {
+    return this.connected ? this.preparation : [];
+  }
   private socket: WebSocket;
   private requests = new Map<string, { command: AppCommand; pickerURL?: string | null; resolve(value: unknown): void; reject(error: Error): void }>();
   readonly ready: Promise<void>;
@@ -414,7 +425,7 @@ export class ChannelApp {
     onInputState: (publicationId: string, state: ChannelRemoteControlState) => void = () => {},
     private readonly onCaptureControlsChanged: (publicationId: string) => void = () => {},
     onExternalInput: (event: NativeExternalInputState) => void = () => {},
-    canReceiveVoiceShortcut: () => boolean = () => false) {
+    canReceiveVoiceShortcut: () => boolean = () => false, onPreparationChanged: () => void = () => {}) {
     const identity = identitySchema.parse(verifiedHealth);
     checkAppVersion(identity.major);
     const health = healthSchema.parse(verifiedHealth);
@@ -463,6 +474,17 @@ export class ChannelApp {
           const event = nativePageEventSchema.parse(reply);
           failure = "consumer";
           this.pages.get(event.pageId)?.receive(event);
+          return;
+        }
+        if (reply.type === "native_preparation") {
+          if (this.lifetime.signal.aborted) return;
+          const attempts = z.object({ attempts: z.array(z.unknown()) }).safeParse(reply);
+          this.preparation = (attempts.data?.attempts ?? []).flatMap(attempt => {
+            const result = preparationAttemptSchema.safeParse(attempt);
+            return result.success ? [result.data] : [];
+          });
+          failure = "consumer";
+          onPreparationChanged();
           return;
         }
         if (reply.type === "picker_ready") {
@@ -912,6 +934,7 @@ export class ChannelApp {
   }
 
   close(error = new Error("app_disconnected")): void {
+    this.preparation = [];
     this.lifetime.abort(error);
     this.authenticated = false;
     this.captures.clear();

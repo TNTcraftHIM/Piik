@@ -48,6 +48,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
         },
         vec![],
         Some(Hosting {
+            preparation: None,
             directory: directory.path().into(),
             identity,
             commands: requests,

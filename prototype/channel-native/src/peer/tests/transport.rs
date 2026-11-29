@@ -127,6 +127,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
     driver.pairs.insert(
         pair,
         Pair {
+            preparation_result: None,
             plan: piik_channel_core::wire::PairInfo {
                 id: pair,
                 peer_id: Uuid::new_v4(),
@@ -368,6 +369,7 @@ async fn install_retirement_pair(
     driver.pairs.insert(
         id,
         Pair {
+            preparation_result: None,
             plan: piik_channel_core::wire::PairInfo {
                 id,
                 peer_id: Uuid::new_v4(),
@@ -1941,7 +1943,7 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
     }
 
     for ordinary_first in [false, true] {
-        let (mut l, _le, _lc, _ls) = driver();
+        let (mut l, mut local_events, _lc, _ls) = driver();
         let (mut r, mut events, _rc, _rs) = driver();
         l.transport.test_binds = Some(&["[::1]:0"]);
         r.transport.test_binds = Some(&["[::1]:0"]);
@@ -1989,6 +1991,15 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
             let _released = (std::net::UdpSocket::bind(la)?, std::net::UdpSocket::bind(lb)?);
         } else {
             selected(&a,la,lb).await?;
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(event) = local_events.recv().await {
+                    if let Event::PreparedPath(pair, instance, true) = event {
+                        ensure!(pair == id && instance == a.instance);
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }
+                anyhow::bail!("missing selected prepared path")
+            }).await??;
             selected(&b,lb,la).await?;
         }
         ensure!(identities == (identity(&a).await?, identity(&b).await?));
@@ -2072,8 +2083,6 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
         let rtc = driver.pairs[&id].pc.clone();
         let job = driver.preparings[&id].task.abort_handle();
 
-        ensure!(driver.connection_metrics("metrics-room", None).await?[0].preparing_udp == Some(true));
-        ensure!(driver.connection_metrics("other-room", Some(screen.id)).await?[0].preparing_udp == Some(true));
         ensure!(driver.connection_metrics("metrics-room", Some(screen.id)).await?.is_empty());
 
         let remote = Runtime::new(Some(ServerUdp::bind(&[("[::1]:0".parse()?, None)])?));
@@ -2093,7 +2102,6 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
         ensure!(driver.preparings.contains_key(&id) == turn && refused != turn, "configured TURN={turn}, pending={}, sent refusal={refused}, job ended={}", driver.preparings.contains_key(&id), job.is_finished());
         if !turn {
             ensure!(job.is_finished());
-            ensure!(driver.connection_metrics("metrics-room", None).await?[0].preparing_udp.is_none());
         }
         exchange(&left, &right, "ordinary").await?;
         if turn {

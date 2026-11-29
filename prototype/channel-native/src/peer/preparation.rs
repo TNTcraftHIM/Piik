@@ -137,12 +137,13 @@ impl Pending {
         Ok(())
     }
 
-    pub async fn close(mut self, outcome: PreparationOutcome) {
+    pub async fn close(mut self, outcome: PreparationOutcome) -> PreparationOutcome {
         if !matches!(self.outcome, PreparationOutcome::PeerRefused) {
             self.outcome = outcome;
         }
         self.task.abort();
         let _ = (&mut self.task).await;
+        self.outcome
     }
 }
 
@@ -1626,10 +1627,13 @@ mod tests {
                 task,
             },
         );
+        assert!(driver.preparings[&pair].task.is_finished());
+        assert_eq!(driver.preparation_state(&driver.pairs[&pair]), Some(PreparationState::Running));
         driver.signal(pair, payload).await?;
         let (id, result) = next(&mut driver.preparings).await.unwrap();
         let pending = driver.preparings.remove(&id).unwrap();
         driver.prepared(pending, result).await;
+        assert_eq!(driver.preparation_state(&driver.pairs[&pair]), Some(PreparationState::Unsuccessful));
         driver.pairs.get(&pair).context("refusal retired the live pair")?
             .pc.connection_metrics().await?;
         let rebound = UdpSocket::bind(first_address)

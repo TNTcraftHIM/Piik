@@ -8322,8 +8322,8 @@ test("screen peer names distinguish a person's other endpoint, the hosted writer
     const state = structuredClone(session.getSnapshot().state!);
     const publication = { roomId: "first", sessionId: "sharer", userId: "self" };
     state.sessions.push({ ...state.sessions[0], id: "host" }, { ...state.sessions[0], id: "owner-endpoint" });
-    expect(stagePeer(state, publication, "endpoint")).toEqual({ name: state.users[0].name, sharer: true });
-    expect(stagePeer(state, publication, "host")).toEqual({ name: state.users[0].name, sharer: true });
+    expect(stagePeer(state, publication, "endpoint")).toEqual({ name: state.users[0].name, sharer: false });
+    expect(stagePeer(state, publication, "host")).toEqual({ name: state.users[0].name, sharer: false });
     expect(stagePeer(state, publication, "owner-endpoint")).toBeUndefined();
     expect(stagePeer(state, publication, "unknown")).toBeUndefined();
     state.channel.hostingMode = "hosted";

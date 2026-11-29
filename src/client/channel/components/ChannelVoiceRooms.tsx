@@ -11,7 +11,7 @@ import { resolveRoomVoiceControls } from "../voice-dock-controls";
 import { voiceShortcutAria, voiceShortcutLabel } from "../voice-shortcut-binding";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { roomVoiceStatus, waitingVoicePublication, type VoiceRendering } from "../use-voice-playback";
-import { stagePeer } from "../presentation";
+import { stagePeer, receivingUdpPreparation, udpPreparationCopy } from "../presentation";
 import "./channel-voice-rooms.css";
 
 type VoiceActivity = ChannelSnapshot["voice"][number];
@@ -49,12 +49,13 @@ export function ChannelVoiceRooms({ channel, state, joined, browsingRoomId, onBr
     const waiting = status === "joining" ? waitingVoicePublication(state, channel.sessionId, roomId, renderingBySpeaker) : undefined;
     const stage = waiting && channel.receiveStage(waiting.id);
     const peer = waiting && stage?.peerId ? stagePeer(state, waiting, stage.peerId) : undefined;
-    const statusLabel = stage?.step === "routing" ? t("channel.voiceDock.voiceRouting")
+    const udpPreparation = waiting && receivingUdpPreparation(state, waiting, channel.nativePreparation);
+    const routeLabel = stage?.step === "routing" ? t("channel.voiceDock.voiceRouting")
       : stage?.step !== "connecting" || !peer ? t(VOICE_STATUS_LABEL[status])
       : peer === "site" ? t("screen.stage.connectingSite")
       : t(peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: peer.name });
     return <ChannelVoiceRoomRow key={roomId} channel={channel} activity={activity} name={name}
-      current={current} visible={visible} direct={direct} labelled={direct && density === "bar"} status={status} statusLabel={statusLabel} showRoomInfo={showRoomInfo}
+      current={current} visible={visible} direct={direct} labelled={direct && density === "bar"} status={status} statusLabel={routeLabel} preparationLabel={udpPreparation && !(direct && density !== "rows") ? t(udpPreparationCopy[udpPreparation]) : undefined} showRoomInfo={showRoomInfo}
       shortcuts={roomId === shortcutRoomId ? shortcuts : undefined} toolsHome={direct ? toolsHome : undefined} others={others}
       onBrowse={() => { dismiss?.(); onBrowse(roomId); }} />;
   };
@@ -93,9 +94,9 @@ function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
   </div>;
 }
 
-function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct, labelled, status, statusLabel, showRoomInfo, shortcuts, toolsHome, others, onBrowse }: {
+function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct, labelled, status, statusLabel, preparationLabel, showRoomInfo, shortcuts, toolsHome, others, onBrowse }: {
   channel: ChannelController; activity: VoiceActivity; name: string; current: boolean; visible: boolean;
-  direct: boolean; labelled: boolean; showRoomInfo: boolean; status: keyof typeof VOICE_STATUS_LABEL; statusLabel: string; shortcuts?: Shortcuts; onBrowse: () => void;
+  direct: boolean; labelled: boolean; showRoomInfo: boolean; status: keyof typeof VOICE_STATUS_LABEL; statusLabel: string; preparationLabel?: string; shortcuts?: Shortcuts; onBrowse: () => void;
   toolsHome?: (element: HTMLElement | null) => void; others?: ReactNode;
 }) {
   const id = useId();
@@ -112,6 +113,7 @@ function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct
         <button id={id} type="button" className="lr-btn" aria-current={current ? "true" : undefined} onClick={onBrowse}>{name}</button>
       </Tooltip>
       {(direct || status !== "joined") && <small role="status" data-status={status}>{statusLabel}</small>}
+      {preparationLabel && <small>{preparationLabel}</small>}
     </div>}
     {others}
     <div className="c3-voice-room-actions">

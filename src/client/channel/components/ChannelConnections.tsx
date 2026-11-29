@@ -1,3 +1,4 @@
+import { udpPreparationCopy } from "../presentation";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelSnapshot, ChannelTopology } from "../protocol";
@@ -18,7 +19,6 @@ import "./channel-room-controls.css";
 
 interface Observations {
   scope: string;
-  preparingUdp: boolean;
   topology: ChannelTopology | null;
   metrics: ChannelConnectionSample[];
   unavailable: Array<"connection.topologyUnavailable" | "connection.browserMetricsUnavailable" | "connection.appMetricsUnavailable">;
@@ -104,9 +104,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
         if (topology.status === "rejected") unavailable.push("connection.topologyUnavailable");
         if (metrics.status === "rejected" || metrics.value.unavailable) unavailable.push("connection.browserMetricsUnavailable");
         if (native.status === "rejected" || appExpected && !owner.appConnected) unavailable.push("connection.appMetricsUnavailable");
-        const preparingUdp = !denied && current.current.appConnected && native.status === "fulfilled"
-          && !!native.value?.connections.some(connection => connection.preparingUdp);
-        setResult({ scope, preparingUdp, topology: graph, metrics: samples, unavailable });
+        setResult({ scope, topology: graph, metrics: samples, unavailable });
         timer = setTimeout(read, 1000);
       };
       void read();
@@ -116,6 +114,14 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
     refresh();
     return () => { stop(); ownerDocument.removeEventListener("visibilitychange", refresh); };
   }, [active, scope, room?.authorized, room?.available, ownerDocument]);
+  const preparation = [...new Map((channel.nativePreparation ?? [])
+    .filter(attempt => attempt.roomId === roomId && (!selected || attempt.publicationId === selected))
+    .map(attempt => [attempt.connectionId, attempt])).values()];
+  const peerUsers = new Map(state?.sessions.map(session => [session.id, session.userId]));
+  const peerNames = connectionMemberNames(state?.users ?? [], [...new Set(preparation.flatMap(attempt => {
+    const userId = peerUsers.get(attempt.peerId);
+    return userId ? [userId] : [];
+  }))]);
   const observation = result?.scope === scope ? result : null;
   return <>
     <label className="c3-connection-scope"><span>{t("connection.scope")}</span>
@@ -130,8 +136,12 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
       ? <p className="c3-connection-note" role="status"><Glyph name="alert" size={16} />
         <span>{t("connection.unavailable")}</span></p>
       : !observation && <LoadingStatus label="connection.loading" />}
-    {room?.authorized && room.available && room.delivery && observation?.preparingUdp &&
-      <p className="c3-connection-note" role="status">{t("connection.preparingUdp")}</p>}
+    {room?.authorized && room.available && room.delivery && preparation.map(attempt => {
+      const userId = peerUsers.get(attempt.peerId);
+      return <p className="c3-connection-note" key={attempt.connectionId}>
+        {userId && peerNames.get(userId) || t("voice.participant")} · {t(udpPreparationCopy[attempt.state])}
+      </p>;
+    })}
     {observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
     {room?.authorized && room.available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}

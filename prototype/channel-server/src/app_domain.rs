@@ -712,6 +712,7 @@ mod tests {
             let (release, release_join) = oneshot::channel();
             let (commands, _receiver) = mpsc::channel(1);
             let previous = Host {
+                preparation: tokio::sync::watch::channel(Vec::new()).1,
                 credential: credential.clone(),
                 commands,
                 ready: watch::channel(Some(Ok(()))).1,

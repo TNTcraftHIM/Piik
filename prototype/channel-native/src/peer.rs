@@ -588,6 +588,7 @@ impl Drop for CaptureLease {
     }
 }
 enum Input {
+    ObservePreparation(PreparationUpdates),
     #[cfg(test)]
     BlockOutput(Command, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture"))]
@@ -635,6 +636,7 @@ pub(crate) enum Event {
         Option<piik_channel_core::wire::CandidateOrigin>,
     ),
     State(Uuid, PeerState),
+    PreparedPath(Uuid, Uuid, bool),
     Track(Uuid, Track),
     Channel(Uuid, Arc<Channel>),
     Dc(Uuid, Uuid, bool),
@@ -687,7 +689,36 @@ pub(crate) enum InitialMedia {
     Rtp(Vec<rtp::Packet>),
     Video(crate::EncodedFrame),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparationState { Running, Prepared, Selected, Unsuccessful }
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparationAttempt {
+    pub flow_id: Uuid,
+    pub room_id: String,
+    pub binding_id: Uuid,
+    pub publication_id: Uuid,
+    pub pair_id: Uuid,
+    pub connection_id: Uuid,
+    pub peer_id: Uuid,
+    pub direction: &'static str,
+    pub state: PreparationState,
+}
+pub type PreparationUpdates = watch::Sender<Vec<PreparationAttempt>>;
+
+fn preparation_result(outcome: PreparationOutcome) -> Option<PreparationState> {
+    match outcome {
+        PreparationOutcome::Succeeded => Some(PreparationState::Prepared),
+        PreparationOutcome::Superseded => None,
+        PreparationOutcome::Failed | PreparationOutcome::TimedOut | PreparationOutcome::PeerRefused
+        | PreparationOutcome::TaskFailed | PreparationOutcome::CommitFailed => Some(PreparationState::Unsuccessful),
+    }
+}
+
 struct Pair {
+    preparation_result: Option<PreparationState>,
     plan: PairInfo,
     pc: Transport,
     mapping: Option<mapping::Mapping>,
@@ -794,7 +825,7 @@ struct Driver {
     local_producers: HashMap<Uuid, PreparedSource>,
     #[cfg(feature = "capture")]
     capture_audio: HashMap<Uuid, (CaptureScope, crate::media::local::AudioProducer)>,
-    #[cfg(feature = "capture")]
+    preparation_updates: Option<PreparationUpdates>,
     snapshot: watch::Receiver<Option<Snapshot>>,
     #[cfg(all(
         feature = "capture",
@@ -867,7 +898,7 @@ impl NativePeers {
                     any(target_os = "windows", target_os = "linux", target_os = "macos")
                 ))]
                 derived: HashMap::new(),
-                #[cfg(feature = "capture")]
+                preparation_updates: None,
                 snapshot: snapshot.clone(),
                 relay: Relay::default(),
                 files: Files::new(session_id),
@@ -876,6 +907,7 @@ impl NativePeers {
             };
             let mut tick = tokio::time::interval(Duration::from_secs(1));
             enum Turn {
+                Authority,
                 Input(Input),
                 Reply(Uuid, crate::input::Reply),
                 Event(Event),
@@ -889,6 +921,7 @@ impl NativePeers {
             }
             let result = loop {
                 let turn = tokio::select! {
+                    Ok(()) = d.snapshot.changed(), if d.preparation_updates.is_some() => Turn::Authority,
                     _=cancelled.changed()=>break Ok(()),
                     // A clean exit stops the runtime only in close(), after this loop.
                     _=d.transport.stopped()=>break Err(anyhow!("native transport runtime stopped")),
@@ -900,6 +933,9 @@ impl NativePeers {
                     _=bandwidth_changed.notified()=>Turn::Bandwidth,
                     _=tick.tick()=>Turn::Tick,
                 };
+                let refresh_preparation = matches!(&turn,
+                    Turn::Input(Input::Update(..) | Input::ObservePreparation(_) | Input::Signal(..))
+                    | Turn::Event(Event::PreparedPath(..) | Event::State(..)) | Turn::Prepared(..) | Turn::Authority);
                 let refresh_keyframes = matches!(turn, Turn::Tick);
                 let work = async {
                     #[cfg(feature = "capture")]
@@ -916,6 +952,8 @@ impl NativePeers {
                                 d.send_input(outgoing).await;
                             }
                         }
+                        Turn::Authority => {},
+                        Turn::Input(Input::ObservePreparation(updates)) => d.preparation_updates = Some(updates),
                         Turn::Input(Input::Registrations(registrations)) => {
                             for outgoing in d.inputs.registrations(registrations) {
                                 d.send_input(outgoing).await;
@@ -1016,6 +1054,7 @@ impl NativePeers {
                                 Event::DataWriteFailed { pair, .. } => Some(*pair),
                                 Event::Negotiate(id)
                                 | Event::Candidate(id, _, _)
+                                | Event::PreparedPath(id, _, _)
                                 | Event::State(id, _)
                                 | Event::Track(id, _)
                                 | Event::Channel(id, _)
@@ -1042,6 +1081,7 @@ impl NativePeers {
                             d.refresh_outputs().await;
                         }
                     }
+                    if refresh_preparation { d.publish_preparation(); }
                     d.reconcile_encodings().await;
                     #[cfg(feature = "capture")]
                     d.cancelled_audio().await;
@@ -1067,6 +1107,10 @@ impl NativePeers {
             task,
         }
     }
+    pub(crate) async fn observe_preparation(&self, updates: PreparationUpdates) -> Result<()> {
+        self.input.send(Input::ObservePreparation(updates)).await.map_err(|_| anyhow!("peers closed"))
+    }
+
     pub async fn update(
         &self,
         pairs: Vec<PairInfo>,
@@ -1209,7 +1253,45 @@ pub(crate) fn codec() -> RtpCodec {
 }
 
 impl Driver {
+    fn preparation_state(&self, pair: &Pair) -> Option<PreparationState> {
+        if self.preparings.get(&pair.plan.id).is_some_and(|pending| pending.instance == pair.pc.instance) {
+            Some(PreparationState::Running)
+        } else {
+            pair.preparation_result
+        }
+    }
+
+    fn publish_preparation(&self) {
+        let Some(updates) = &self.preparation_updates else { return };
+        let snapshot = self.snapshot.borrow();
+        let mut rows = Vec::new();
+        if let Some(view) = snapshot.as_ref() {
+            for plan in &view.pairs {
+                let Some(pair) = self.pairs.get(&plan.id).filter(|p| p.plan.peer_id == plan.peer_id && plan.udp_preparation.is_some()) else { continue };
+                let Some(state) = self.preparation_state(pair) else { continue };
+                for (direction, flows) in [("send", &plan.outgoing), ("receive", &plan.incoming)] {
+                    for flow in flows.iter().filter(|flow| flow.selected) {
+                        let Some(publication) = view.publications.iter().find(|p| p.id == flow.publication_id) else { continue };
+                        let Some(delivery) = view.channel.rooms.iter().find(|r| r.id == publication.room_id && r.authorized && r.available)
+                            .and_then(|r| r.delivery.as_ref()) else { continue };
+                        rows.push(PreparationAttempt { flow_id: flow.id, room_id: publication.room_id.clone(), binding_id: delivery.binding_id,
+                            publication_id: publication.id, pair_id: plan.id, connection_id: pair.pc.instance,
+                            peer_id: plan.peer_id, direction, state });
+                    }
+                }
+            }
+        }
+        rows.sort_by_key(|r| (r.pair_id, r.flow_id));
+        rows.dedup();
+        updates.send_if_modified(|prior| {
+            if *prior == rows { return false }
+            *prior = rows;
+            true
+        });
+    }
+
     async fn close(mut self) -> Result<(), tokio::task::JoinError> {
+        if let Some(updates) = self.preparation_updates.take() { updates.send_replace(Vec::new()); }
         self.inputs.close();
         for (_, pending) in self.preparings.drain() {
             pending.close(PreparationOutcome::Superseded).await;
@@ -1310,9 +1392,6 @@ impl Driver {
                 pair_id: id,
                 connection_id: measured.connection_id,
                 peer_id: pair.plan.peer_id,
-                preparing_udp: self.preparings.get(&id).is_some_and(|pending| {
-                    pending.instance == measured.connection_id && !pending.task.is_finished()
-                }).then_some(true),
                 sample_timestamp_ms: measured.sample_timestamp_ms,
                 age_ms: measured.age_ms,
                 rtt_ms: measured.rtt_ms,
@@ -1993,6 +2072,7 @@ impl Driver {
                         }
                     }
                 } else if plan.udp_preparation.is_none() {
+                    self.pairs.get_mut(&id).unwrap().preparation_result = None;
                     if let Some(pending) = self.preparings.remove(&id) { pending.close(PreparationOutcome::Superseded).await; }
                 }
                 self.apply_pair(plan).await
@@ -2032,6 +2112,7 @@ impl Driver {
         self.pairs.insert(
             plan.id,
             Pair {
+                preparation_result: None,
                 polite: self.session > plan.peer_id,
                 plan: plan.clone(),
                 pc,
@@ -2136,7 +2217,11 @@ impl Driver {
 
     async fn stop_preparation(&mut self, id: Uuid, outcome: PreparationOutcome) {
         if let Some(pending) = self.preparings.remove(&id) {
-            pending.close(outcome).await;
+            let instance = pending.instance;
+            let outcome = pending.close(outcome).await;
+            if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance) {
+                pair.preparation_result = preparation_result(outcome);
+            }
             let _ = self.commands.try_send(preparation::signal(id, UdpSignal::Unavailable {}));
         }
     }
@@ -2147,10 +2232,13 @@ impl Driver {
         result: std::result::Result<Result<preparation::Prepared>, tokio::task::JoinError>,
     ) {
         let id = pending.pair;
-        let Some(pair) = self.pairs.get(&id).filter(|pair| pair.pc.instance == pending.instance) else {
+        let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == pending.instance) else {
             return;
         };
-        if matches!(pending.outcome, PreparationOutcome::PeerRefused) { return }
+        if matches!(pending.outcome, PreparationOutcome::PeerRefused) {
+            pair.preparation_result = preparation_result(pending.outcome);
+            return;
+        }
         pending.outcome = match result {
             Err(_) => PreparationOutcome::TaskFailed,
             Ok(Err(error)) if error.is::<tokio::time::error::Elapsed>() => PreparationOutcome::TimedOut,
@@ -2161,6 +2249,7 @@ impl Driver {
                 Err(_) => PreparationOutcome::CommitFailed,
             },
         };
+        pair.preparation_result = preparation_result(pending.outcome);
     }
 
     fn local_signal(p: &Pair, exchange: Uuid, description: Description) -> Signal {
@@ -2583,6 +2672,7 @@ impl Driver {
         let Some(pair) = self.pairs.remove(&id) else {
             return;
         };
+        self.publish_preparation();
         let peer = pair.plan.peer_id;
         // Cleanup progresses even when a detach queue is full. Shutdown joins the same task.
         self.retiring_pair = Some(tokio::spawn(close_pair(pair, reason)));
@@ -2855,6 +2945,12 @@ impl Driver {
                         })
                         .await;
                     }
+                }
+            }
+            Event::PreparedPath(id, instance, selected) => {
+                if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance
+                    && matches!(pair.preparation_result, Some(PreparationState::Prepared | PreparationState::Selected))) {
+                    pair.preparation_result = Some(if selected { PreparationState::Selected } else { PreparationState::Prepared });
                 }
             }
             Event::State(id, state) => {

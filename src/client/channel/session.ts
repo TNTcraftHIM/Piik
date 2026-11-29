@@ -434,7 +434,12 @@ export class ChannelSession {
     }
     const remoteControls = new Map([...(patch.remoteControls ?? this.view.remoteControls)].filter(([id]) => ownedScreens.has(id)));
     const errorRoomId = "error" in patch ? patch.errorRoomId : this.view.errorRoomId;
-    this.view = { ...this.view, ...patch, hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
+    const state = "state" in patch ? patch.state : this.view.state;
+    this.view = { ...this.view, ...patch,
+        nativePreparation: this.app?.nativePreparation?.filter(attempt => state?.channel.rooms.some(room =>
+          room.id === attempt.roomId && room.authorized && room.available && room.delivery?.bindingId === attempt.bindingId)
+          && state?.publications.some(publication => publication.roomId === attempt.roomId && publication.id === attempt.publicationId)),
+      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
       externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable, ownedScreens, localScreens, remoteControls };
@@ -1201,7 +1206,9 @@ export class ChannelSession {
           if (event.state === "prepared") void this.commitExternalScreen(app, event).catch(() => {});
           if (event.state === "closed") this.forgetInactiveScreen(event.publicationId);
           this.patch({});
-        }, () => this.app === app && this.view.connection === "connected" && this.voice.joined());
+        }, () => this.app === app && this.view.connection === "connected" && this.voice.joined(), () => {
+          if (this.app === app) this.patch({});
+        });
         this.app = app;
       }
     }

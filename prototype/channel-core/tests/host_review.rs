@@ -319,7 +319,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
             user_id: publisher_user, kind: Kind::Screen, paused: false,
             screen: Some(piik_channel_core::wire::ScreenInfo { predecessor: None, direct_limit: None, source: Default::default(), title: None }),
             video_settings: Some(serde_json::from_value(serde_json::json!({"ceiling":{"resolution":{"width":640,"height":360},"maxFramerate":30,"maxBitrate":1000000},"degradationPreference":"balanced"})).unwrap()),
-            audience: vec![piik_channel_core::wire::PublicationAudience { session_id: reader_session, state: piik_channel_core::wire::AudienceState::Failed }],
+            audience: vec![piik_channel_core::wire::PublicationAudience { session_id: reader_session, helper_session_id: None, state: piik_channel_core::wire::AudienceState::Failed }],
         });
         let recipient = initial.projection.views.get_mut(&reader_session).unwrap();
         recipient.subscriptions.push(publication);
@@ -419,6 +419,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                 assert_eq!(state.files.len(), 1);
                 let failed = piik_channel_core::wire::PublicationAudience {
                     session_id: reader_session,
+                    helper_session_id: None,
                     state: piik_channel_core::wire::AudienceState::Failed,
                 };
                 assert!(state
@@ -1209,6 +1210,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                                     audience,
                                     &vec![piik_channel_core::wire::PublicationAudience {
                                         session_id: viewer_session,
+                                        helper_session_id: None,
                                         state: piik_channel_core::wire::AudienceState::Preparing,
                                     }]
                                 );

@@ -1439,6 +1439,13 @@ fn voice_uses_only_mutually_confirmed_paths_and_non_listeners_can_forward_both_d
         !network.state(c).voice.iter().any(|v| v.session_id == cs),
         "transit does not join local microphone or listening"
     );
+    let input = cb.incoming.iter().find(|f| f.publication_id == from_b).unwrap();
+    let output = cd.outgoing.iter().find(|f| f.publication_id == from_b).unwrap();
+    let browser = flow_pair(&network, d, cs);
+    let delivered = browser.incoming.iter().find(|f| f.publication_id == from_b).unwrap();
+    assert!(input.selected && output.selected && delivered.selected);
+    assert_eq!(delivered.id, output.id);
+    assert_eq!(delivered.input_flow_id, Some(input.id));
     let before_mute = serde_json::to_value(&network.state(d).publications).unwrap();
     let before_flows = serde_json::to_value(&network.state(d).pairs).unwrap();
     command(

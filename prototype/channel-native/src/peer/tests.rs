@@ -509,7 +509,7 @@ pub(super) fn driver() -> (
                 any(target_os = "windows", target_os = "linux", target_os = "macos")
             ))]
             derived: HashMap::new(),
-            #[cfg(feature = "capture")]
+            preparation_updates: None,
             snapshot: watch::channel(None).1,
             relay: Relay::default(),
             files: Files::new(Uuid::nil()),

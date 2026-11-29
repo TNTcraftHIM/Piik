@@ -18,10 +18,9 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Unified diagnostic export.** Verify actual combined-archive saving in
   the Windows App, a linked Browser and Android's system Downloads. Preserve
   a usable page-only export when the App cannot confirm saving.
-- [ ] **App path-preparation feedback.** Extend the local running observation
-  with explicit current-connection outcomes. Preserve room/publication scope;
-  distinguish a prepared candidate from an ICE-selected direct path before
-  presenting the result in receiving and audience views.
+- [ ] **App path-preparation field acceptance.** On independent networks, verify
+  preparation feedback through App-assisted viewing and Native voice relay paths.
+  Correlate the displayed result with the selected path and actual playback.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand before changing budgets or deadlines. Identify proxies

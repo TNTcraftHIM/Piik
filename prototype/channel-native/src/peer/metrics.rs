@@ -16,8 +16,6 @@ pub struct PeerConnectionMetrics {
     pub pair_id: Uuid,
     pub connection_id: Uuid,
     pub peer_id: Uuid,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preparing_udp: Option<bool>,
     pub sample_timestamp_ms: Option<f64>,
     pub age_ms: Option<f64>,
     pub rtt_ms: Option<f64>,

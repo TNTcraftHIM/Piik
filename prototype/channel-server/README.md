@@ -573,6 +573,14 @@ Cancellation exports the counts reached so far. Pair aliases correlate the two
 reports without recording addresses, ports or credentials. These preparation
 facts do not establish which path ICE ultimately selected.
 
+The linked page receives current preparation observations over its authenticated
+local App connection. Waiting views and connection details share these observations:
+attempting, prepared, selected by ICE, or unsuccessful. ICE selection comes from
+the transport engine's observed candidate pair. Room bindings and media-flow
+references determine which picture or voice the observation belongs to; retiring
+the connection or its authority clears it. Playback retains its own receive,
+decode and presentation evidence.
+
 ## UI previews
 
 The full room layout is the default. An empty site without a saved interface choice

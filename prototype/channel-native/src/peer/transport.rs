@@ -447,6 +447,7 @@ pub(crate) struct Engine {
     udp_send_failures: udp_diagnostics::UdpSendFailures,
     source_error: Option<SocketAddr>,
     stats_origin: Instant,
+    prepared_path: Option<(SocketAddr, SocketAddr)>,
     peer_stats: Option<PeerStats>,
     ingress_stats: HashMap<(Mid, Option<Rid>), MediaIngressStats>,
     egress_stats: HashMap<(Mid, Option<Rid>), MediaEgressStats>,
@@ -640,13 +641,15 @@ impl Runtime {
                                 let (socket, target) = prepared.commit(id)?;
                                 socket.set_nonblocking(true)?;
                                 let socket = Arc::new(UdpIo::new(UdpSocket::from_std(socket)?)?);
-                                let local = Candidate::host(socket.local_addr()?, "udp")?;
+                                let local_addr = socket.local_addr()?;
+                                let local = Candidate::host(local_addr, "udp")?;
                                 let remote = Candidate::host(target.into(), "udp")?;
                                 // The pump cannot poll ICE between admission and reader installation.
                                 if engine.rtc.add_local_candidate(local).is_none() { return Ok(false); }
                                 engine.sockets.push(socket.clone());
                                 add_reader(&mut sockets, socket, Some((id, instance)), network.clone());
                                 engine.rtc.add_remote_candidate(remote);
+                                engine.prepared_path = Some((local_addr, target.into()));
                                 engine.drain();
                                 Ok(true)
                             })();
@@ -1051,6 +1054,7 @@ impl Runtime {
             udp_send_failures: udp_diagnostics::UdpSendFailures::default(),
             source_error: None,
             stats_origin,
+            prepared_path: None,
             peer_stats: None,
             ingress_stats: HashMap::new(),
             egress_stats: HashMap::new(),
@@ -2357,6 +2361,13 @@ impl Engine {
                         self.trace_pair(RtcPairEvent::SelectedPair {
                             ipv6: local.is_ipv6(),
                         });
+                    }
+                }
+                if let Some((local, remote)) = self.prepared_path {
+                    let matches = |stats: &PeerStats| path(stats) == Some((Protocol::Udp, local, remote));
+                    let current = matches(&stats);
+                    if self.peer_stats.as_ref().is_some_and(matches) != current {
+                        self.emit(Event::PreparedPath(self.handle.pair, self.handle.instance, current));
                     }
                 }
                 self.peer_stats = Some(stats.clone());

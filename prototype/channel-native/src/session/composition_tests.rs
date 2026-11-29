@@ -388,6 +388,22 @@ async fn cancelled_release_keeps_snapshot_join_without_repolling_closed_peers() 
         })
         .context("missing current Welcome")?;
     let mut native = session(&mut core, state);
+    let live = native.live.as_mut().unwrap();
+    let authority = live.room.snapshot.subscribe();
+    let (hold, worker) = std::sync::mpsc::channel();
+    let (entered_room, started_room) = oneshot::channel();
+    live.room.rooms.post(&core.room_ids[0], true, true, move |_| {
+        let _ = entered_room.send(());
+        worker.recv_timeout(Duration::from_secs(3))?;
+        Ok(Box::new(|_, _| Ok(vec![])))
+    })?;
+    time::timeout(Duration::from_secs(2), started_room).await??;
+    {
+        let mut releasing = std::pin::pin!(native.release());
+        ensure!(futures_util::poll!(&mut releasing).is_pending());
+        ensure!(authority.borrow().is_none(), "room authority survived release while a room worker is held");
+    }
+    hold.send(())?;
     let cancel = Arc::new(AtomicBool::new(false));
     let (release, blocked) = std::sync::mpsc::channel();
     let (entered, started) = oneshot::channel();
@@ -661,6 +677,7 @@ fn room_review_session() -> Result<(
     let (ready, status) = watch::channel(None);
     let (_sender, commands) = mpsc::channel(4);
     native.hosting = Some(Hosting {
+        preparation: None,
         directory: dir.path().into(),
         identity,
         ready,
@@ -1051,7 +1068,7 @@ async fn confirmed_registration_replies_locally_after_its_carrier_disconnects() 
 }
 
 #[tokio::test]
-async fn streamless_preparation_metrics_follow_room_publication_and_binding() -> Result<()> {
+async fn streamless_preparation_snapshot_follows_room_publication_and_binding() -> Result<()> {
     use piik_channel_core::wire::{FlowBinding, PairInfo, PublicationInfo, UdpPreparation};
     let (core, mut native, _directory, _ready, _welcome) = room_review_session()?;
     let a = &core.room_ids[0];
@@ -1067,7 +1084,7 @@ async fn streamless_preparation_metrics_follow_room_publication_and_binding() ->
     let peer = Uuid::new_v4();
     let screen = PublicationInfo {
         id: Uuid::new_v4(), room_id: a.clone(), session_id: peer, user_id: core.user,
-        kind: Kind::Screen, screen: None, paused: false, audience: vec![], video_settings: None,
+        kind: Kind::Voice, screen: None, paused: false, audience: vec![], video_settings: None,
     };
     let other = PublicationInfo { id: Uuid::new_v4(), room_id: b.clone(), ..screen.clone() };
     let pair = PairInfo {
@@ -1078,6 +1095,7 @@ async fn streamless_preparation_metrics_follow_room_publication_and_binding() ->
             presentation: false, selected: true,
         }).into(), outgoing: vec![],
     };
+    view.channel.rooms.iter_mut().find(|room| &room.id == b).unwrap().authorized = false;
     view.pairs = vec![pair];
     view.publications = vec![screen.clone(), other.clone()];
     snapshot.send_replace(Some(view.clone()));
@@ -1089,26 +1107,39 @@ async fn streamless_preparation_metrics_follow_room_publication_and_binding() ->
     };
     live.peers.close().await?;
     let (commands, events) = mpsc::channel(64);
-    live.peers = NativePeers::new(core.session, vec![ice], commands);
+    live.peers = NativePeers::with_input(core.session, vec![ice], commands, snapshot.subscribe(), None, None);
+    let (updates, mut attempts) = watch::channel(Vec::new());
+    live.peers.observe_preparation(updates).await?;
     live.commands = events;
     live.pairs.insert(view.pairs[0].id);
     live.peers.update(view.pairs.clone(), view.publications.clone(), vec![], vec![]).await?;
-    let mut sink = RecordedSink::default();
-    let measured = native.connection_metrics(a, Some(screen.id), &mut sink).await?;
-    let [connection] = measured.connections.as_slice() else { bail!("expected one preparing connection") };
-    ensure!(connection.streams.is_empty() && connection.preparing_udp == Some(true));
-    let denied = native.connection_metrics(a, Some(other.id), &mut sink).await.unwrap_err();
-    ensure!(denied.to_string() == "publication_unavailable");
-
+    let attempts_json = serde_json::to_value(&*attempts.wait_for(|rows| !rows.is_empty()).await?)?;
+    ensure!(attempts_json.as_array().unwrap().len() == 1);
+    ensure!(attempts_json[0]["flowId"] == view.pairs[0].incoming[0].id.to_string());
+    ensure!(attempts_json[0]["publicationId"] == screen.id.to_string() && attempts_json[0]["state"] == "running");
+    let signal = piik_channel_core::wire::Signal {
+        udp: Some(piik_channel_core::wire::UdpSignal::Unavailable {}), candidate: None, description: None,
+        tracks: None, resync: None, exchange_id: None,
+    };
+    native.live.as_ref().unwrap().peers.signal(view.pairs[0].id, signal).await?;
+    time::timeout(Duration::from_secs(2), attempts.wait_for(|rows| {
+        serde_json::to_value(rows).is_ok_and(|rows| rows[0]["state"] == "unsuccessful")
+    })).await??;
+    let replacement = Uuid::new_v4();
+    snapshot.send_modify(|view| {
+        let room = view.as_mut().unwrap().channel.rooms.iter_mut().find(|room| &room.id == a).unwrap();
+        room.delivery.as_mut().unwrap().binding_id = replacement;
+    });
     {
-        let mut read = std::pin::pin!(native.connection_metrics(a, Some(screen.id), &mut sink));
-        ensure!(futures_util::poll!(&mut read).is_pending());
-        snapshot.send_modify(|view| {
-            let room = view.as_mut().unwrap().channel.rooms.iter_mut().find(|room| &room.id == a).unwrap();
-            room.delivery.as_mut().unwrap().binding_id = Uuid::new_v4();
-        });
-        ensure!(read.await.unwrap_err().to_string() == "room_context_changed");
+        let latest = time::timeout(Duration::from_secs(2), attempts.wait_for(|rows| {
+            rows.iter().any(|row| row.binding_id == replacement)
+        })).await??;
+        ensure!(latest.len() == 1 && latest[0].room_id == *a && latest[0].publication_id == screen.id);
     }
+    snapshot.send_modify(|view| {
+        view.as_mut().unwrap().channel.rooms.iter_mut().find(|room| &room.id == a).unwrap().authorized = false;
+    });
+    time::timeout(Duration::from_secs(2), attempts.wait_for(|rows| rows.is_empty())).await??;
     native.live.as_mut().unwrap().peers.close().await?;
     Ok(())
 }

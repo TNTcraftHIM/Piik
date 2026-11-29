@@ -13,6 +13,7 @@ async fn hosted_creation_reports_its_installed_file_after_registration_failure()
         let directory = tempfile::tempdir()?;
         let (_commands, received) = mpsc::channel(1);
         session.hosting = Some(Hosting {
+            preparation: None,
             directory: directory.path().into(),
             identity: (state.channel.id, Uuid::new_v4()),
             commands: received,
@@ -380,6 +381,7 @@ async fn backup_controls_only_expose_rooms_created_by_the_hosting_identity() {
     let owner = Uuid::new_v4();
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
+        preparation: None,
         directory: directory.path().into(),
         identity: (state.channel.id, owner),
         commands: received,
@@ -419,6 +421,7 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
         .user_id;
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
+        preparation: None,
         directory: directory.path().into(),
         identity: (state.channel.id, user),
         commands: received,
@@ -514,6 +517,7 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
     let binding = Uuid::new_v4();
     let (_send, commands) = mpsc::channel(1);
     session.hosting = Some(Hosting {
+        preparation: None,
         directory: directory.path().into(),
         identity: (state.channel.id, owner),
         commands,
@@ -710,6 +714,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
         let directory = tempfile::tempdir().unwrap();
         let (_commands, received) = mpsc::channel(1);
         session.hosting = Some(Hosting {
+            preparation: None,
             directory: directory.path().into(),
             identity: (state.channel.id, user),
             commands: received,
@@ -1722,6 +1727,7 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
     session.state(state.clone(), &mut socket, BTreeSet::new()).await.unwrap();
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
+        preparation: None,
         directory: directory.path().into(), identity: (state.channel.id, state.sessions[0].user_id),
         commands: received, ready: watch::channel(None).0, desktop: None,
     });
@@ -1808,6 +1814,7 @@ async fn check_hosting_description_file_failures(hosted_service: bool) -> Result
     let directory = tempfile::tempdir()?;
     let (_, commands) = mpsc::channel(1);
     session.hosting = Some(Hosting {
+        preparation: None,
         directory: directory.path().into(),
         identity: (state.channel.id, profile.id),
         commands,
