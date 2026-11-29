@@ -471,10 +471,12 @@ impl Source {
             .source_replacing(self.0.publication, video, target, Some(self.0.video))
     }
 
-    pub fn set_mode(&self, mode: Mode) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn set_mode(&self, mode: Mode) -> Result<()> {
         self.set_policy(mode, "")
     }
-    pub fn set_policy(&self, mode: Mode, password: &str) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn set_policy(&self, mode: Mode, password: &str) -> Result<()> {
         let password = policy_password(mode, password)?;
         self.run(|e, source| {
             source.cancel_permission();
@@ -572,7 +574,8 @@ impl Source {
         })
     }
 
-    pub fn set_simultaneous(&self, enabled: bool) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn set_simultaneous(&self, enabled: bool) -> Result<()> {
         self.run(|e, source| {
             source.cancel_permission();
             e.set_simultaneous(source, enabled);
