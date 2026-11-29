@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
+
 const { command, notes } = vi.hoisted(() => ({
   command: vi.fn<(program: string, args: string[]) => string>(), notes: vi.fn<() => string>(),
 }));
@@ -15,10 +17,10 @@ const directory = mkdtempSync(join(tmpdir(), "piik-publisher-"));
 const version = "v1.0.1", revision = "a".repeat(40);
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "windows-amd64", "linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "android-universal"]) {
-  const server = target.startsWith("server");
-  // The Windows Server package ships a ZIP; the Linux Server packages keep tar.gz.
-  const archive = target === "android-universal" ? "apk" : target === "server-windows-amd64" ? "zip" : server ? "tar.gz" : "zip";
-  const artifact = `${target}.${archive}`;
+  const server = SERVER_PACKAGE_TARGETS.find(value => value.id === target);
+  const stem = server ? `piik-${revision.slice(0, 7)}${server.suffix}` : `piik-app-${target}`;
+  const archive = target === "android-universal" ? "apk" : server && server.goos !== "windows" ? "tar.gz" : "zip";
+  const artifact = `${stem}${server ? "-runtime" : ""}.${archive}`;
   const mirrorArtifact = target === "android-universal" ? "piik-app-android-universal.zip" : undefined;
   if (mirrorArtifact) {
     writeFileSync(join(directory, mirrorArtifact), "wrapped APK");
@@ -27,10 +29,10 @@ for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "w
   writeFileSync(join(directory, artifact), target);
   writeFileSync(join(directory, `${target}.release.json`), JSON.stringify({
     schema: 2, version, revision, artifact, artifactSha256: hash(target),
-    target, ...(server ? { manifest: `${target}.manifest.tsv`, manifestSha256: hash("manifest") } : {}),
+    target, ...(server ? { manifest: `${stem}.manifest.tsv`, manifestSha256: hash("manifest") } : {}),
     ...(mirrorArtifact ? { mirrorArtifact, mirrorArtifactSha256: hash("wrapped APK") } : {}),
   }));
-  if (server) writeFileSync(join(directory, `${target}.manifest.tsv`), "manifest");
+  if (server) writeFileSync(join(directory, `${stem}.manifest.tsv`), "manifest");
   else writeFileSync(join(directory, `${artifact}.sha256`), `${hash(target)}  ${artifact}\n`);
 }
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -336,7 +338,7 @@ describe("publisher recovery", () => {
     let draftBody = "";
     const initial = await publish([], "absent", "upload", body => { draftBody = body; });
     expect(initial.failure).toBe("GitHub upload failed");
-    const names = ["windows-amd64.zip", "windows-amd64.release.json", "windows-amd64.zip.sha256"];
+    const names = ["piik-app-windows-amd64.zip", "windows-amd64.release.json", "piik-app-windows-amd64.zip.sha256"];
     const original = names.map(name => readFileSync(join(directory, name)));
     const oldDigest = hash(original[0]!);
     const newBytes = Buffer.from("rebuilt Windows archive at the same source SHA");

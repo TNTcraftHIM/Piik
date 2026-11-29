@@ -26,14 +26,15 @@ describe("Android signed package distributions", () => {
       expect(hash(readFileSync(join(extracted, descriptor.artifact)))).toBe(hash(readFileSync(apk)));
       expect(descriptor.artifactSha256).toBe(hash(readFileSync(apk)));
       for (const target of [...SERVER_PACKAGE_TARGETS, ...APP_PACKAGE_TARGETS]) {
-        const server = SERVER_PACKAGE_TARGETS.some(value => value.id === target.id);
-        const artifact = `${target.id}.zip`;
+        const server = SERVER_PACKAGE_TARGETS.find(value => value.id === target.id);
+        const stem = server ? `piik-${revision.slice(0, 7)}${server.suffix}` : `piik-app-${target.id}`;
+        const artifact = server ? `${stem}-runtime.${server.goos === "windows" ? "zip" : "tar.gz"}` : `${stem}.zip`;
         writeFileSync(join(output, artifact), target.id);
         writeFileSync(join(output, `${artifact}.sha256`), `${hash(target.id)}  ${artifact}\n`);
-        writeFileSync(join(output, `${target.id}.manifest.tsv`), "manifest");
+        writeFileSync(join(output, `${stem}.manifest.tsv`), "manifest");
         writeFileSync(join(output, `${target.id}.release.json`), JSON.stringify({ schema: 2, version, revision,
           target: target.id, artifact, artifactSha256: hash(target.id),
-          ...(server ? { manifest: `${target.id}.manifest.tsv`, manifestSha256: hash("manifest") } : {}) }));
+          ...(server ? { manifest: `${stem}.manifest.tsv`, manifestSha256: hash("manifest") } : {}) }));
       }
       const current = readReleaseArtifacts(output, version, revision);
       expect(current.targets).toHaveLength(9);

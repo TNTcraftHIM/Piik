@@ -9,6 +9,8 @@ import { pullRequestNotes, releaseNotes, releaseNotesSection } from "../scripts/
 import { releaseCommits } from "../scripts/release-version.mjs";
 import { splitReleaseHeadline } from "../scripts/release-headline.mjs";
 
+import { SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
+
 const planner = fileURLToPath(new URL("../scripts/release-version.mjs", import.meta.url));
 const publisher = fileURLToPath(new URL("../scripts/publish-release.mjs", import.meta.url));
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -255,17 +257,34 @@ describe("release automation", () => {
     const run = () => spawnSync(process.execPath, [publisher, root, version, revision, "--dry-run"], { encoding: "utf8" });
     try {
       for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "windows-amd64", "linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "android-universal"]) {
-        const server = target.startsWith("server");
-        const archive = target === "android-universal" ? "apk" : target === "server-windows-amd64" ? "zip" : server ? "tar.gz" : "zip";
-        const artifact = `${target}.${archive}`;
+        const server = SERVER_PACKAGE_TARGETS.find(value => value.id === target);
+        const stem = server ? `piik-${revision.slice(0, 7)}${server.suffix}` : `piik-app-${target}`;
+        const archive = target === "android-universal" ? "apk" : server && server.goos !== "windows" ? "tar.gz" : "zip";
+        const artifact = `${stem}${server ? "-runtime" : ""}.${archive}`;
         writeFileSync(join(root, artifact), target);
         const descriptor = { schema: 2, version, revision, artifact, artifactSha256: sha(target),
-          target, ...(server ? { manifest: `${target}.manifest.tsv`, manifestSha256: sha("manifest") } : {}) };
+          target, ...(server ? { manifest: `${stem}.manifest.tsv`, manifestSha256: sha("manifest") } : {}) };
         writeFileSync(join(root, `${target}.release.json`), JSON.stringify(descriptor));
-        if (server) writeFileSync(join(root, `${target}.manifest.tsv`), "manifest");
+        if (server) writeFileSync(join(root, `${stem}.manifest.tsv`), "manifest");
         else writeFileSync(join(root, `${artifact}.sha256`), `${sha(target)}  ${artifact}\n`);
       }
       const complete = run();
+      const swaps = [["windows-amd64", "linux-amd64"], ["server", "server-linux-arm64"]].map(([first, second]) => {
+        const firstPath = join(root, first + ".release.json");
+        const secondPath = join(root, second + ".release.json");
+        const firstMetadata = readFileSync(firstPath, "utf8");
+        const secondMetadata = readFileSync(secondPath, "utf8");
+        writeFileSync(firstPath, JSON.stringify({ ...JSON.parse(firstMetadata), target: second }));
+        writeFileSync(secondPath, JSON.stringify({ ...JSON.parse(secondMetadata), target: first }));
+        const swapped = run();
+        writeFileSync(firstPath, firstMetadata);
+        writeFileSync(secondPath, secondMetadata);
+        return { first, second, status: swapped.status, rejected: swapped.stderr.includes("Release artifact name mismatch") };
+      });
+      expect(swaps).toEqual([
+        { first: "windows-amd64", second: "linux-amd64", status: 1, rejected: true },
+        { first: "server", second: "server-linux-arm64", status: 1, rejected: true },
+      ]);
       expect(complete.status, complete.stderr).toBe(0);
       expect(JSON.parse(complete.stdout).targets).toHaveLength(9);
       expect(JSON.parse(complete.stdout).files).toBe(9);
@@ -274,7 +293,7 @@ describe("release automation", () => {
       rmSync(androidDescriptor);
       expect(run().stderr).toContain("every registered Server and App target");
       writeFileSync(androidDescriptor, androidMetadata);
-      const checksum = join(root, "windows-amd64.zip.sha256");
+      const checksum = join(root, "piik-app-windows-amd64.zip.sha256");
       const originalChecksum = readFileSync(checksum, "utf8");
       writeFileSync(checksum, "wrong checksum");
       expect(run().stderr).toContain("App checksum file mismatch");
@@ -284,7 +303,7 @@ describe("release automation", () => {
       writeFileSync(path, JSON.stringify({ ...JSON.parse(original), revision: "b".repeat(40) }));
       expect(run().stderr).toContain("Release identity mismatch");
       writeFileSync(path, original);
-      writeFileSync(join(root, "windows-amd64.zip"), "changed bytes");
+      writeFileSync(join(root, "piik-app-windows-amd64.zip"), "changed bytes");
       expect(run().stderr).toContain("checksum mismatch");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
