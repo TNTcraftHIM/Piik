@@ -31,6 +31,7 @@ impl AudioControl {
     }
 }
 pub struct AudioCapture {
+    pub(crate) picker_id: Option<uuid::Uuid>,
     control: AudioControl,
     ready: Option<oneshot::Receiver<Result<()>>>,
     frames: mpsc::Receiver<AudioFrame>,
@@ -67,6 +68,7 @@ impl AudioCapture {
                 let _ = complete.send(result.and(released));
             })?;
         Ok(Self {
+            picker_id: None,
             control,
             ready: Some(started),
             frames: receiver,
@@ -75,7 +77,16 @@ impl AudioCapture {
         })
     }
     pub fn microphone(device_id: String) -> Result<Self> {
-        Self::start(Platform::microphone(device_id)?, Clock::new()?)
+        let platform = Platform::microphone(device_id)?;
+        let mut capture = Self::start(platform.clone(), Clock::new()?)?;
+        let id = uuid::Uuid::new_v4();
+        platform.with(|env, object| {
+            let key = jni::objects::JString::from_str(env, id.to_string())?;
+            env.call_method(object, jni_str!("queue"), jni_sig!((java.lang.String) -> void), &[(&key).into()])?;
+            Ok(())
+        })?;
+        capture.picker_id = Some(id);
+        Ok(capture)
     }
     pub fn control(&self) -> AudioControl {
         self.control.clone()

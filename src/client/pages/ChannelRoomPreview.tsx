@@ -225,10 +225,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       : "data:video/webm;base64,");
     if (!prepared) media.video.muted = true;
     if (!recorded) { media.video.removeAttribute("src"); media.video.srcObject = stream; }
-    let pageState = { position: 42, paused: true, rate: 1, duration: 240, readyState: 4, ended: false, buffered: [[0, 60]] as [number, number][] };
+    let pageState = { position: 42, volume: 0.35, muted: true, paused: true, rate: 1, duration: 240, readyState: 4, ended: false, buffered: [[0, 60]] as [number, number][] };
     const listeners = new Set<(event: WatchMediaEvent) => void>();
     const page = new AppPageMedia({ id: "sample-watch-page", selectedCandidateId: "sample-watch-video", read: async () => pageState, patch: async patch => {
-      pageState = { ...pageState, ...patch }; for (const listener of listeners) listener("pause");
+      pageState = { ...pageState, ...patch };
+      for (const listener of listeners) listener("volume" in patch || "muted" in patch ? "volumechange" : "pause");
     }, listen: changed => { listeners.add(changed); return () => listeners.delete(changed); }, focus: async () => {}, close: () => {} });
     let liveMedia: WatchMedia | undefined;
     if (watchMode.startsWith("live-")) {

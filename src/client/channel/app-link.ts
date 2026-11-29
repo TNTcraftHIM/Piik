@@ -8,7 +8,7 @@ import { unsupportedVideoFormatSchema, type UnsupportedVideoFormat, nativePageEv
   nativePageMpdCandidateSchema, nativePageMpdCatalogSchema, nativePageMpdSelectionSchema,
   type NativePageMpdCandidate, type NativePageMpdCatalog, type NativePageMpdSelection,
   type NativePageCandidate, type NativePageMediaChoice, type NativePageIndexedCandidate, type NativePageIndexedSelection } from "../native/wire";
-import type { AppPagePort, WatchMediaEvent, WatchMediaPatch, WatchMediaState } from "./watch-media";
+import type { AppPagePort, WatchListening, WatchMediaEvent, WatchMediaPatch, WatchMediaState } from "./watch-media";
 import type { WatchByteResult } from "./watch-resource";
 import { z } from "zod";
 import { discoverLocalApp, type AppCompatibilityIssue, type AppDiscovery, type AppDiscoveryOptions } from "../native/discovery";
@@ -131,7 +131,7 @@ function checkAppVersion(major: number): void {
 type AppCommand = { type: string; publicationId?: string; roomId?: string; [key: string]: unknown };
 
 const nullResultCommands = new Set([
-  "hello", "page_patch", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
+  "hello", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
   "capture_audio_settings", "capture_video_settings", "capture_paused", "capture_direct_limit", "capture_title",
   "commit_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "input_policy", "input_decide",
 ]);
@@ -181,8 +181,14 @@ export class AppPage implements AppPagePort {
     this.selectedCandidateId = candidateId;
     this.changed();
   }
-  async read(candidateId?: string): Promise<WatchMediaState> { return nativePageStateSchema.parse(await this.command("page_read", candidateId ? { candidateId } : {})); }
-  async patch(patch: WatchMediaPatch): Promise<void> { await this.command("page_patch", { patch }); }
+  async read(candidateId?: string, originalPage = false): Promise<WatchMediaState> {
+    if (originalPage && !candidateId) throw new Error("page_candidate_unavailable");
+    return nativePageStateSchema.parse(await this.command(originalPage ? "page_read_element" : "page_read", { candidateId }));
+  }
+  async patch(patch: WatchMediaPatch | Partial<WatchListening>, candidateId?: string, originalPage = false): Promise<void> {
+    if (!candidateId) throw new Error("page_candidate_unavailable");
+    await this.command("page_patch_candidate", { candidateId, originalPage, patch });
+  }
   async focus(): Promise<void> { await this.command("page_focus"); }
   async hide(): Promise<void> { await this.command("page_hide"); }
   async mediaSources(candidateId?: string, signal?: AbortSignal): Promise<{ choices: NativePageMediaChoice[]; indexedCandidates: NativePageIndexedCandidate[]; mpdCandidates: NativePageMpdCandidate[]; byteSource: WatchByteSource | null }> {
@@ -351,7 +357,7 @@ export interface BackgroundVoiceShortcuts {
 /** Hosting survives this link; captures selected through it belong to this page. */
 export class ChannelApp {
   private socket: WebSocket;
-  private requests = new Map<string, { command: AppCommand; pickerURL?: string; resolve(value: unknown): void; reject(error: Error): void }>();
+  private requests = new Map<string, { command: AppCommand; pickerURL?: string | null; resolve(value: unknown): void; reject(error: Error): void }>();
   readonly ready: Promise<void>;
   private rejectReady!: (error: Error) => void;
   private readyWaiters = 0;
@@ -397,8 +403,7 @@ export class ChannelApp {
       }
       if (command.type === "capture_microphone" && this.captures.get(publicationId)?.id === command.captureId) {
         // An off command can supersede a device change before its reply arrives.
-        microphone = this.needsMicrophonePicker(publicationId, command.settings as NativeSourceMicrophone)
-          ? { publicationId, activationURL: this.activationURL } : undefined;
+        microphone = pickerURL ? { publicationId, activationURL: pickerURL } : undefined;
       }
     }
     return microphone;
@@ -464,11 +469,15 @@ export class ChannelApp {
           const { requestId, captureId } = pickerReadySchema.parse(reply);
           const request = this.requests.get(requestId);
           const publication = request?.command.publicationId;
-          if (request?.command.type === "prepare_capture" && publication && this.screenPreparation(publication)?.requestId === requestId) {
+          if (!request || !publication || request.pickerURL !== undefined) return;
+          const microphone = request.command.type === "capture_microphone"
+            && this.captures.get(publication)?.id === request.command.captureId;
+          if (microphone || request.command.type === "prepare_capture" && this.screenPreparation(publication)?.requestId === requestId) {
             const intent = androidAppIntent(this.activationURL);
             if (intent?.startsWith("intent://media#Intent")) {
               request.pickerURL = intent.replace("media#Intent", `media/${captureId}#Intent`);
               this.onCaptureControlsChanged(publication);
+              if (microphone) activateNativePicker(request.pickerURL);
             }
           }
           return;
@@ -683,7 +692,7 @@ export class ChannelApp {
   private async readSources(reading: AbortController): Promise<NativeCaptureSources> {
     await this.ready;
     // Bound this Web read; the system's capture permission prompt belongs to the App.
-    const timer = setTimeout(() => reading.abort(new Error("app_request_timeout")), SOURCE_LIST_TIMEOUT_MS);
+    const timer = setTimeout(() => reading.abort(new Error("capture_targets_timeout")), SOURCE_LIST_TIMEOUT_MS);
     const complete = debugOperation("native", "capture-targets");
     try {
       const result = await this.request({ type: "targets" }, undefined, reading.signal);
@@ -698,7 +707,7 @@ export class ChannelApp {
     } catch (error) {
       // OS errors and schema exceptions can contain local source descriptions.
       const code = error instanceof z.ZodError ? "invalid_response" : error instanceof Error ? error.message : "";
-      const known = ["invalid_response", "app_request_timeout", "app_disconnected", "request_cancelled", "capture_targets_failed", "permission_denied"];
+      const known = ["invalid_response", "capture_targets_timeout", "app_disconnected", "request_cancelled", "capture_targets_failed", "permission_denied"];
       complete(known.includes(code) ? code : "native_error");
       throw error;
     } finally {
@@ -774,11 +783,6 @@ export class ChannelApp {
     return this.captures.has(publicationId) ? this.audioStates.get(publicationId)?.microphone : undefined;
   }
 
-  private needsMicrophonePicker(publicationId: string, next: NativeSourceMicrophone): boolean {
-    const current = this.sourceMicrophone(publicationId);
-    return next.enabled && (!current?.enabled || current.deviceId !== next.deviceId);
-  }
-
   hasSourceAudio(publicationId: string): boolean {
     return this.captures.has(publicationId) && !!this.audioStates.get(publicationId)?.sourceAudio;
   }
@@ -791,9 +795,11 @@ export class ChannelApp {
   async setSourceMicrophone(publicationId: string, roomId: string, settings: NativeSourceMicrophone): Promise<void> {
     const captureId = this.captures.get(publicationId)?.id;
     if (!captureId) throw new Error("capture_unavailable");
-    const pending = this.request({ type: "capture_microphone", publicationId, captureId, roomId, settings });
-    if (this.needsMicrophonePicker(publicationId, settings)) activateNativePicker(this.activationURL);
-    const applied = microphoneSchema.parse(await pending);
+    for (const request of this.requests.values()) {
+      if (request.command.type === "capture_microphone" && request.command.publicationId === publicationId)
+        request.pickerURL = null;
+    }
+    const applied = microphoneSchema.parse(await this.request({ type: "capture_microphone", publicationId, captureId, roomId, settings }));
     if (this.captures.get(publicationId)?.id !== captureId) throw new DOMException("Capture cancelled", "AbortError");
     this.audioStates.set(publicationId, { sourceAudio: this.audioStates.get(publicationId)?.sourceAudio ?? false, microphone: applied });
     this.onCaptureControlsChanged(publicationId);

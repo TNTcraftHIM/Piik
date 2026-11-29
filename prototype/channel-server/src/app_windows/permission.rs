@@ -15,12 +15,13 @@ use tao::{
 use tokio::sync::oneshot;
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Deferral, ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2Profile4,
+        ICoreWebView2Deferral, ICoreWebView2PermissionSettingCollectionView, COREWEBVIEW2_PERMISSION_STATE,
+        ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2Profile4,
         ICoreWebView2_13, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
         COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY,
     },
-    PermissionRequestedEventHandler, SetPermissionStateCompletedHandler,
+    GetNonDefaultPermissionSettingsCompletedHandler, PermissionRequestedEventHandler, SetPermissionStateCompletedHandler,
 };
 use windows_core::{Interface, PCWSTR};
 use wry::{
@@ -48,6 +49,8 @@ pub(super) fn profile(view: &WebView) -> Result<ICoreWebView2Profile4> {
 pub(super) fn reset(
     profile: &ICoreWebView2Profile4,
     origin: &str,
+    pending: PendingPermissions,
+    events: EventLoopProxy<ServiceEvent>,
     reply: oneshot::Sender<std::result::Result<(), String>>,
 ) {
     let kinds = [
@@ -56,6 +59,7 @@ pub(super) fn reset(
     ];
     let remaining = Rc::new(Cell::new(kinds.len()));
     let result = Rc::new(RefCell::new((None::<String>, Some(reply))));
+    let reset_origin = origin.to_owned();
     let complete = Rc::new(move |error: Option<String>| {
         let mut result = result.borrow_mut();
         if result.0.is_none() {
@@ -63,6 +67,11 @@ pub(super) fn reset(
         }
         remaining.set(remaining.get() - 1);
         if remaining.get() == 0 {
+            // A read started before either write may still hold the previous grant.
+            for request in pending.borrow_mut().iter_mut().filter(|request| request.origin == reset_origin) {
+                request.profile_read = None;
+            }
+            let _ = events.send_event(ServiceEvent::Permission);
             let value = result.0.take().map_or(Ok(()), Err);
             if let Some(reply) = result.1.take() {
                 let _ = reply.send(value);
@@ -98,20 +107,67 @@ pub(super) struct Permission {
     deferral: Option<ICoreWebView2Deferral>,
     origin: String,
     camera: bool,
+    profile_read: Option<Rc<Cell<Option<COREWEBVIEW2_PERMISSION_STATE>>>>,
 }
 impl Permission {
     pub(super) fn is_current(&self) -> bool {
         self.document.get() == self.generation
     }
 
-    fn complete(&mut self, allowed: bool) {
+    // A grant may have been saved by another window while this deferral was queued.
+    pub(super) fn saved_state(
+        &mut self,
+        profile: Option<&ICoreWebView2Profile4>,
+        events: &EventLoopProxy<ServiceEvent>,
+    ) -> Option<COREWEBVIEW2_PERMISSION_STATE> {
+        let Some(profile) = profile else { return Some(COREWEBVIEW2_PERMISSION_STATE_DEFAULT) };
+        if let Some(read) = &self.profile_read { return read.get(); }
+        let read = Rc::new(Cell::new(None));
+        self.profile_read = Some(read.clone());
+        let origin = self.origin.clone();
+        let kind = if self.camera { COREWEBVIEW2_PERMISSION_KIND_CAMERA } else { COREWEBVIEW2_PERMISSION_KIND_MICROPHONE };
+        let events = events.clone();
+        let handler = GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |status, settings| {
+            let lookup = |settings: ICoreWebView2PermissionSettingCollectionView| -> windows_core::Result<_> {
+                unsafe {
+                    let mut count = 0;
+                    settings.Count(&mut count)?;
+                    for index in 0..count {
+                        let item = settings.GetValueAtIndex(index)?;
+                        let mut item_kind = Default::default();
+                        item.PermissionKind(&mut item_kind)?;
+                        if item_kind != kind { continue; }
+                        let mut uri = windows_core::PWSTR::null();
+                        item.PermissionOrigin(&mut uri)?;
+                        if !url::Url::parse(&webview2_com::take_pwstr(uri)).is_ok_and(|url| url.origin().ascii_serialization() == origin) {
+                            continue;
+                        }
+                        let mut state = COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
+                        item.PermissionState(&mut state)?;
+                        return Ok(state);
+                    }
+                }
+                Ok(COREWEBVIEW2_PERMISSION_STATE_DEFAULT)
+            };
+            let state = status.ok().and(settings).and_then(|settings| lookup(settings).ok());
+            read.set(Some(state.unwrap_or(COREWEBVIEW2_PERMISSION_STATE_DEFAULT)));
+            let _ = events.send_event(ServiceEvent::Permission);
+            Ok(())
+        }));
+        if unsafe { profile.GetNonDefaultPermissionSettings(&handler) }.is_err() {
+            return Some(COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
+        }
+        None
+    }
+
+    pub(super) fn complete(&mut self, allowed: bool, persist: bool) {
         if let Some(deferral) = self.deferral.take() {
             let allowed = allowed && self.is_current();
             // SAFETY: Requests and decisions remain on the WebView UI thread.
             unsafe {
                 // Only an explicit Allow becomes an origin/kind grant. Cancellation and
                 // owner retirement keep denying this request without persisting a denial.
-                let _ = self.args.SetSavesInProfile(allowed);
+                let _ = self.args.SetSavesInProfile(allowed && persist);
                 let _ = self.args.SetState(if allowed {
                     COREWEBVIEW2_PERMISSION_STATE_ALLOW
                 } else {
@@ -124,7 +180,7 @@ impl Permission {
 }
 impl Drop for Permission {
     fn drop(&mut self) {
-        self.complete(false);
+        self.complete(false, false);
     }
 }
 fn take_matching<T>(pending: &mut VecDeque<T>, matches: impl Fn(&T) -> bool) -> VecDeque<T> {
@@ -142,9 +198,9 @@ impl Permission {
                 && next.origin == self.origin
                 && next.camera == self.camera
         });
-        self.complete(allowed);
+        self.complete(allowed, true);
         for mut request in batch {
-            request.complete(allowed);
+            request.complete(allowed, true);
         }
     }
 }
@@ -199,6 +255,7 @@ pub(super) fn permissions(
                     args: args.clone(),
                     deferral: Some(args.GetDeferral()?),
                     origin,
+                    profile_read: None,
                     camera: kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA,
                 });
                 let _ = events.send_event(ServiceEvent::Permission);

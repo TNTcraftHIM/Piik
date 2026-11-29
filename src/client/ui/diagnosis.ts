@@ -93,6 +93,7 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
     case "room_host_offline": return { message: "channel.error.roomHostOffline", topic: "offline" };
     case "room_access_required":
     case "room_forbidden": return { message: "channel.error.roomAccessDenied", topic: "room" };
+    case "capture_targets_timeout":
     case "capture_targets_failed": return { message: "host.sourcePicker.failed", topic: "capture" };
     case "watch_media_access_denied": return { message: "watch.mediaAccessDenied", topic: "webpage" };
     case "watch_source_inspection_unavailable": return { message: "watch.sourceAccessRequired", topic: "webpage" };

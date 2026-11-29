@@ -2716,6 +2716,8 @@ impl Session {
             }
         };
         let copied = matches!(install, RoomInstall::Copy(..));
+        let committed_error = (copied || self.service_admission.is_some())
+            .then_some("room_created_connection_failed");
         let Some(hosting) = &self.hosting else {
             let _ = result.send(Err("hosting_control_closed".into()));
             return Ok(());
@@ -2737,7 +2739,7 @@ impl Session {
         live.room.rooms.reserve(&id, creator);
         let target = id.clone();
         let local = self.turn.clone();
-        let answer = LocalAnswer::new(result, Err("room_unavailable".into()));
+        let mut answer = LocalAnswer::new(result, Err("room_unavailable".into()));
         live.room.rooms.post(&id, true, false, move |host| {
             let opening = (|| -> Result<(RoomSummary, bool, PathBuf)> {
                 if host.is_none() {
@@ -2785,6 +2787,9 @@ impl Session {
                     host.snapshot_source().0,
                 ))
             })();
+            if let (Ok(_), Some(code)) = (&opening, committed_error) {
+                answer.unavailable = Some(Err(code.into()));
+            }
             let empty = host.is_none();
             Ok(Box::new(move |s, ctx| match opening {
                 Err(e) => {
@@ -2805,7 +2810,7 @@ impl Session {
                     let reply = OpeningReply::new(
                         local,
                         answer.take(),
-                        copied.then_some("room_created_connection_failed"),
+                        committed_error,
                     );
                     if !ctx.connected {
                         reply.finish(Err("hosting_unavailable".into()));

@@ -619,6 +619,11 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       })}
     </div>
   </details>;
+  const changeAddress = !activityId && <Btn icon="arrowLeft" quiet size="compact" title="watch.changeAddress" cap="watch.changeAddress" disabled={busy}
+    onClick={() => { void run(async () => {
+      setURL(page?.url || url);
+      await channel.cancelScreenSelection(roomId);
+    }); }} />;
   const failure = error ?? pageSources?.error ?? null;
   const help = diagnoseChannelFact({ area: "error", code: failure });
   const close = () => {
@@ -637,7 +642,8 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }}
       discardLabel={pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
       onDiscard={() => { void run(() => channel.discardWatchPreview(roomId, preview)); }}>
-      {otherVideos}</PrivateWatchPreview>
+      {otherVideos}
+      {changeAddress}</PrivateWatchPreview>
       : page ? <div className="c3-settings-panels c3-external-input">
       <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{page.url}</span></p>
       {pageSources ? <>
@@ -695,6 +701,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
         </details>}
       </>}
       <div className="c3-share-title-actions">
+        {changeAddress}
         <Btn icon="window" quiet size="compact" title="watch.openedPage" cap="watch.openedPage" onClick={() => { void windowAction.run(() => channel.focusWatchPage(roomId, activityId)); }} />
         <Btn icon="x" quiet size="compact" title="common.cancel" cap="common.cancel" disabled={committing} onClick={close} />
       </div>
@@ -710,7 +717,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
       <p>{t("watch.urlHelp")}</p>
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
-        <input type="url" required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
+        <input type="url" autoFocus required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
           onChange={event => setURL(event.target.value)} autoComplete="off" />
       </span></label>
       {!channel.pagePlayer && !portableEmbed && !directFile && <p>{t(channel.appConnected ? "watch.pageUnsupported" : "watch.connectApp")}</p>}

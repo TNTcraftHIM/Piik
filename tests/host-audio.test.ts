@@ -225,3 +225,22 @@ test("camera selection requests one exact device without microphone permission",
   expect(getUserMedia.mock.calls[0][0].video).toHaveProperty("resizeMode", { exact: "none" });
   expect(getUserMedia.mock.calls[0][0].video).not.toHaveProperty("facingMode");
 });
+
+test("reports a live microphone device AbortError and preserves caller cancellation reasons", async () => {
+  const { acquireUserMedia } = await import("../src/client/media/capture-stream");
+  const failure = new DOMException("Device could not start", "AbortError");
+  const getUserMedia = vi.fn(async () => { throw failure; });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  try {
+    await expect(acquireUserMedia({ audio: true }, new AbortController().signal))
+      .rejects.toMatchObject({ message: "microphone_unavailable", cause: failure });
+    await expect(acquireUserMedia({ video: true })).rejects.toMatchObject({ message: "capture_unavailable", cause: failure });
+    for (const name of ["AbortError", "TimeoutError"]) {
+      const reason = new DOMException("Retired request", name);
+      const controller = new AbortController();
+      const pending = acquireUserMedia({ audio: true }, controller.signal);
+      controller.abort(reason);
+      await expect(pending).rejects.toBe(reason);
+    }
+  } finally { vi.unstubAllGlobals(); }
+});

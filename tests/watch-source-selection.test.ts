@@ -49,7 +49,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
   const page = new AppPage(crypto.randomUUID(), "https://source.test/watch", async command => {
     if (command.type === "page_media_sources") return catalog();
     if (command.type === "page_media_prepare") return prepare(command.choiceId);
-    if (command.type === "page_select" || command.type === "page_read")
+    if (command.type === "page_select" || command.type === "page_read" || command.type === "page_read_element")
       return { position: 0, rate: 1, readyState: 4, paused: false, duration: 20, ended: false, buffered: [] };
     throw Error("unexpected " + command.type);
   }, dispose, () => {});
@@ -124,7 +124,7 @@ function pageSession(pageURL: string | null, respond?: (command: { type: string;
     if (response !== undefined) return response;
     if (command.type === "page_media_sources") return { choices: [choice], indexedCandidates: [], mpdCandidates: [], byteSource: null };
     if (command.type === "page_media_prepare") return prepare(command.choiceId);
-    if (command.type === "page_select" || command.type === "page_read")
+    if (command.type === "page_select" || command.type === "page_read" || command.type === "page_read_element")
       return { position: 0, rate: 1, readyState: 4, paused: false, duration: 20, ended: false, buffered: [] };
     throw Error("unexpected " + command.type);
   }, dispose, () => {});
@@ -197,7 +197,7 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
         language: "", role: "", width: 1280, height: 720, bandwidth: null, frameRate: null }] };
     if (command.type === "page_media_prepare_mpd" && command.sourceId === sourceId && command.videoId === videoId) return dashBytes;
     if (command.type === "page_media_prepare" && command.choiceId === hls) return hlsBytes;
-    if (command.type === "page_patch" || command.type === "page_media_stop") return null;
+    if (command.type === "page_patch_candidate" || command.type === "page_media_stop") return null;
   });
   const { session, page, candidateId, open, request } = pageSession("https://source.test/watch", respond);
   // Supply ready playback in Node while exercising the actual page commands and room commit.

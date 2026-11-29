@@ -30,7 +30,8 @@ public final class CapturePlatform implements CaptureRequest {
     public void onDisplayChanged(int id) { screenSize(); }
   };
 
-  final String captureId;
+  private final String captureId;
+  public String pickerId() { return captureId; }
 
   public CapturePlatform(Context context, String captureId, boolean audioRequested) {
     this.captureId = captureId;

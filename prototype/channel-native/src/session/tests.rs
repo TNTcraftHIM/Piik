@@ -3,6 +3,49 @@ use crate::capture::{Settings, Target};
 use piik_channel_core::wire::SessionInfo;
 use serde_json::json;
 
+#[tokio::test]
+async fn hosted_creation_reports_its_installed_file_after_registration_failure() -> Result<()> {
+    use piik_channel_core::wire::Request;
+    for lose_completion in [false, true] {
+        let (mut session, mut socket, mut remote, state) = capture_projection_session().await;
+        let creator = Uuid::new_v4();
+        let id = Uuid::new_v4().to_string();
+        let directory = tempfile::tempdir()?;
+        let (_commands, received) = mpsc::channel(1);
+        session.hosting = Some(Hosting {
+            directory: directory.path().into(),
+            identity: (state.channel.id, Uuid::new_v4()),
+            commands: received,
+            ready: watch::channel(None).0,
+            desktop: None,
+        });
+        session.service_admission = Some(mpsc::channel(1).0);
+        let policy = RoomState::new(id.clone(), "Hosted".into(), Default::default(), creator, RoomAccess::Public, false, None).unwrap();
+        let install = super::composition_tests::create_from_fixture(&policy);
+        let (result, response) = oneshot::channel();
+        session.open_room(install, result)?;
+        if lose_completion {
+            let rooms = &mut session.live.as_mut().unwrap().room.rooms;
+            drop(rooms.finished.recv().await.unwrap());
+        } else {
+            session.flush_tests(&mut socket).await?;
+            let registration = Request::parse(remote.next().await.unwrap()?.to_text()?).unwrap();
+            assert!(matches!(registration.command, Command::HostRegister { .. }));
+            session.event(Event::Reply {
+                request_id: registration.request_id.unwrap(),
+                room_id: None,
+                result: ReplyResult::Error { code: "forbidden".into() },
+            }, &mut socket).await?;
+        }
+        let error = response.await?.err().unwrap();
+        session.release().await?;
+        let file = directory.path().join(format!("{id}.sqlite"));
+        assert_eq!(HostedRoom::open(&file, &id, creator)?.summary().id, id);
+        assert_eq!(error.reason(), "room_created_connection_failed");
+    }
+    Ok(())
+}
+
 #[test]
 fn discovery_reclaims_only_abandoned_room_installations() -> Result<()> {
     let folder = tempfile::tempdir()?;

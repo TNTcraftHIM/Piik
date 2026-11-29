@@ -31,18 +31,32 @@ export class RemoteGamepad {
   private touchReport: RemoteGamepadReport | null = null;
   private touchAxes = [0, 0, 0, 0];
   private disposed = false;
+  private suspended = false;
 
   constructor(private readonly input: (event: RemoteInputEvent) => void,
     private readonly changed: (connected: boolean) => void,
     private readonly owner: Window = window,
     private readonly page: Document = document,
-    private readonly physicalInput = true) {
+    private physicalInput = true) {
     owner.addEventListener("piik-window-activity", this.visibility);
     owner.addEventListener("blur", this.pause);
     owner.addEventListener("focus", this.resume);
-    if (physicalInput) owner.addEventListener("gamepaddisconnected", this.disconnected);
+    owner.addEventListener("gamepaddisconnected", this.disconnected);
     page.addEventListener("visibilitychange", this.visibility);
     this.resume();
+  }
+
+  // A suspended grant retains the native player slot and still observes unplug.
+  setCapture(active: boolean, physicalInput: boolean): void {
+    this.suspended = !active;
+    if (!active) this.pause();
+    if (!physicalInput && this.index !== null) {
+      this.index = null;
+      this.input({ type: "gamepad-stop" });
+      this.setConnected(false);
+    }
+    this.physicalInput = physicalInput;
+    if (active) this.resume();
   }
 
   setLeftStick(x: number, y: number): void {
@@ -59,7 +73,7 @@ export class RemoteGamepad {
   }
 
   private setStick(index: 0 | 2, x: number, y: number): void {
-    if (this.disposed || this.connected || !isDocumentActive(this.page)) return;
+    if (this.disposed || this.suspended || this.connected || !isDocumentActive(this.page)) return;
     this.touchAxes[index] = x;
     this.touchAxes[index + 1] = y;
     if (this.touchAxes.every(axis => axis === 0)) {
@@ -80,7 +94,7 @@ export class RemoteGamepad {
     this.input({ type: "gamepad-reset" }); this.setConnected(false);
   };
   private readonly resume = (): void => {
-    if (!this.disposed && isDocumentActive(this.page) && this.frame === null)
+    if (!this.disposed && !this.suspended && isDocumentActive(this.page) && this.frame === null)
       this.frame = this.owner.requestAnimationFrame(this.poll);
   };
   private readonly visibility = (): void => { if (!isDocumentActive(this.page)) this.pause(); else this.resume(); };
@@ -121,7 +135,7 @@ export class RemoteGamepad {
     this.owner.removeEventListener("piik-window-activity", this.visibility);
     this.owner.removeEventListener("blur", this.pause);
     this.owner.removeEventListener("focus", this.resume);
-    if (this.physicalInput) this.owner.removeEventListener("gamepaddisconnected", this.disconnected);
+    this.owner.removeEventListener("gamepaddisconnected", this.disconnected);
     this.page.removeEventListener("visibilitychange", this.visibility);
   }
 }

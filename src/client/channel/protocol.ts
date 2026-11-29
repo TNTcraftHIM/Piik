@@ -163,7 +163,7 @@ export const channelTopologySchema = z.object({
   pairs: z.array(z.object({ first: id, second: id, confirmed: z.boolean() })
     .refine(pair => pair.first < pair.second)),
   screen: z.object({ publicationId: id, sourceSessionId: id, edges: z.array(z.object({
-    sender: id, receiver: id, selected: z.boolean(), proof: z.enum(["forwardable", "decoded"]).nullable(),
+    sender: id, receiver: id, selected: z.boolean(), proof: shortWireKey.nullable(),
     presented: z.boolean().nullable(), presentation: z.boolean(),
   })) }).nullable(),
 });

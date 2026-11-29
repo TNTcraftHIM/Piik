@@ -15,7 +15,7 @@ test("only a known silent source hides local volume for either role; unknown pag
   const video = { ownerDocument: document, readyState: 4, videoWidth: 320, parentElement: null };
   const render = (availability: boolean | undefined, owned: boolean) => {
     const player = { video, presentation: { kind: "video", element: video }, media: { audioAvailable: () => availability },
-      mediaState: { readyState: 4 }, waitingForPicture: false, error: null } as unknown as WatchPlayer;
+      mediaState: { readyState: 4 }, localListening: { volume: 0.75, muted: false }, waitingForPicture: false, error: null } as unknown as WatchPlayer;
     return renderToStaticMarkup(createElement(ChannelWatchVideo, { player, owned, paused: true, label: "Owned", presentation: "full",
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), disabled: false, website: true,
       originalPageAvailable: false, onFocusWindow: vi.fn() }));

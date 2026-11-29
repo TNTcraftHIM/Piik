@@ -3513,7 +3513,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
     }).to_string()).unwrap();
 
     for (outcome, correlated) in [
-        ("room_busy", true), ("room_creation_unconfirmed", true), ("success", true),
+        ("room_busy", true), ("room_created_connection_failed", true), ("room_creation_unconfirmed", true), ("success", true),
         ("room_busy", false), ("success", false),
     ] {
         let mut create = request();
@@ -3532,6 +3532,8 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
                 let room = HostedRoom::create(&path, open.room.into_policy(open.creator_id).unwrap()).unwrap();
                 if outcome == "success" {
                     assert!(open.result.send(Ok(room.summary())).is_ok());
+                } else if outcome == "room_created_connection_failed" {
+                    assert!(open.result.send(Err(outcome.into())).is_ok());
                 } else {
                     drop(open.result);
                 }

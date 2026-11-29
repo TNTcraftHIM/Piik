@@ -134,7 +134,7 @@ pub(crate) async fn restore(
     body: Body,
 ) -> ApiResult {
     let (staged, directory, scratch) =
-        stage_upload(headers, body, existing.is_some(), scratch).await?;
+        stage_upload(headers, body, true, scratch).await?;
     let StagedBackup::Room { snapshot: room, .. } = staged else {
         return Err(error(StatusCode::BAD_REQUEST, "expected_room_backup"));
     };
@@ -203,14 +203,14 @@ type Upload = (
 async fn stage_upload(
     headers: &HeaderMap,
     body: Body,
-    existing: bool,
+    room_writer: bool,
     scratch: Option<OwnedSemaphorePermit>,
 ) -> std::result::Result<Upload, ApiError> {
     require_zip(headers)?;
     let (mut reader, _request) = upload_reader(body);
     tokio::task::spawn_blocking(move || -> Result<Upload> {
         let (archive, directory) = receive_zip(&mut reader, scratch.is_some())?;
-        let staged = if existing {
+        let staged = if room_writer {
             backup::stage_hosted_room(archive, directory.path())?
         } else {
             backup::stage(archive, directory.path())?

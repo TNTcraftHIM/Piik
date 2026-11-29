@@ -9,7 +9,8 @@ import { WatchDashMedia, canReadWatchDash } from "./watch-dash-media";
 import { WatchHlsTimeline, type WatchLiveWindow } from "./watch-hls-timeline";
 
 export interface WatchAudioTrack { id: number; name: string; language?: string; channels?: string; selected: boolean }
-export interface WatchMediaState {
+export type WatchListening = Pick<HTMLMediaElement, "volume" | "muted">;
+export interface WatchMediaState extends Partial<WatchListening> {
   position: number;
   paused: boolean;
   rate: number;
@@ -20,16 +21,17 @@ export interface WatchMediaState {
   live?: WatchLiveWindow;
 }
 export type WatchMediaPatch = Partial<Pick<WatchMediaState, "position" | "paused" | "rate">>;
-export type WatchMediaEvent = "emptied" | "loadedmetadata" | "loadeddata" | "play" | "playing" | "pause" | "seeked" | "ratechange" | "ended" | "waiting" | "error" | "blocked" | "closed" | "audiotracks" | "visibility-resumed" | "source-unavailable";
+export type WatchMediaEvent = "emptied" | "loadedmetadata" | "loadeddata" | "play" | "playing" | "pause" | "seeked" | "ratechange" | "volumechange" | "ended" | "waiting" | "error" | "blocked" | "closed" | "audiotracks" | "visibility-resumed" | "source-unavailable";
 
 /** Local player access only. Domain clocks and shared playback belong to WatchPlayer. */
-export type WatchPresentation = { kind: "video"; element: HTMLVideoElement }
+export type WatchPresentation = { kind: "video"; element: HTMLVideoElement; audio?: { muted: boolean } }
   | { kind: "embed"; element: HTMLElement; setVisible(visible: boolean, automaticPlayback?: boolean): void; mounted(): void }
   | { kind: "external" };
 
 export interface WatchMedia {
   readonly page?: AppPagePort | null;
   readonly retainedByteSource?: WatchByteSource;
+  setListening?(value: Partial<WatchListening>): Promise<void>;
   audioAvailable?(): boolean | undefined;
   readonly presentation?: WatchPresentation;
   readonly seekTolerance?: number;
@@ -92,9 +94,40 @@ interface WatchResourceSource {
 
 export class HTMLVideoMedia implements WatchMedia {
   readonly video = document.createElement("video");
-  private pendingOutputPlay?: object;
+  private pendingOutputPlay = false;
   private readonly detachOutput = playbackOutput.attach(this.video);
-  readonly presentation = { kind: "video" as const, element: this.video };
+  readonly presentation = { kind: "video" as const, element: this.video, audio: this };
+  // Keep the user's listening preference while the selected output cannot render.
+  private mutedWhileOutputFailed?: boolean;
+  get muted(): boolean { return this.mutedWhileOutputFailed ?? this.video.muted; }
+  set muted(value: boolean) {
+    if (this.mutedWhileOutputFailed === undefined) this.video.muted = value;
+    else if (this.mutedWhileOutputFailed !== value) {
+      this.mutedWhileOutputFailed = value;
+      this.video.dispatchEvent(new Event("volumechange"));
+    }
+  }
+  private readonly syncOutput = () => {
+    const failed = playbackOutput.failedFor(this.video);
+    if (failed) {
+      this.mutedWhileOutputFailed ??= this.video.muted;
+      this.video.muted = true;
+    } else if (this.mutedWhileOutputFailed !== undefined) {
+      this.video.muted = this.mutedWhileOutputFailed;
+      this.mutedWhileOutputFailed = undefined;
+    }
+    if (this.pendingOutputPlay && (failed || !this.detachOutput.getWaiting())) {
+      this.pendingOutputPlay = false;
+      this.playVideo();
+    }
+  };
+  private readonly releaseOutput = playbackOutput.subscribe(this.syncOutput);
+  private readonly nativeVolumeChanged = () => {
+    if (this.mutedWhileOutputFailed !== undefined && !this.video.muted) {
+      this.mutedWhileOutputFailed = false;
+      this.video.muted = true;
+    }
+  };
   private lifetime = new AbortController();
   private setup: Promise<void>;
   // The same media lease proves initial data once; seeking does not revoke that proof.
@@ -106,6 +139,11 @@ export class HTMLVideoMedia implements WatchMedia {
   private dash?: WatchDashMedia;
   private failure: Error | null = null;
   constructor(url: string | ((signal: AbortSignal) => Promise<WatchResourceLease>) | WatchResourceSource, format?: WatchFormat, private timeline?: WatchTimeline) {
+    this.video.addEventListener("volumechange", this.nativeVolumeChanged);
+    this.syncOutput();
+    if (this.detachOutput.getWaiting()) void this.detachOutput.ready.then(() => {
+      if (!this.lifetime.signal.aborted) this.syncOutput();
+    });
     this.video.playsInline = true;
     this.video.preload = "auto";
     this.setup = this.load(url, format).catch(error => {
@@ -206,16 +244,10 @@ export class HTMLVideoMedia implements WatchMedia {
     this.lifetime.signal.throwIfAborted();
     if (value.position !== undefined) this.video.currentTime = this.hlsTimeline?.localPosition(value.position) ?? value.position;
     if (value.rate !== undefined) this.video.playbackRate = value.rate;
-    if (value.paused !== undefined) this.pendingOutputPlay = undefined;
-    if (value.paused === true) this.video.pause();
-    // An unresolved play must not block a later seek or pause in the control owner.
-    else if (value.paused === false) {
-      if (this.detachOutput.getWaiting()) {
-        const request = this.pendingOutputPlay = {};
-        void this.detachOutput.ready.then(() => {
-          if (this.pendingOutputPlay === request && !this.lifetime.signal.aborted) this.playVideo();
-        });
-      } else this.playVideo();
+    if (value.paused !== undefined) {
+      this.pendingOutputPlay = !value.paused;
+      if (value.paused) this.video.pause();
+      else this.syncOutput();
     }
   }
   private playVideo(): void {
@@ -266,6 +298,8 @@ export class HTMLVideoMedia implements WatchMedia {
   }
   private dispose(): void {
     if (this.lifetime.signal.aborted) return;
+    this.releaseOutput();
+    this.video.removeEventListener("volumechange", this.nativeVolumeChanged);
     this.detachOutput();
     this.lifetime.abort(); this.hls?.destroy(); this.mp4?.close(); this.dash?.close(); this.resource?.close();
     this.video.pause(); this.video.removeAttribute("src"); this.video.load(); this.video.remove();
@@ -337,8 +371,8 @@ async function requireNativeHlsVod(url: string, signal: AbortSignal): Promise<vo
 export interface AppPagePort {
   readonly id?: string;
   readonly selectedCandidateId?: string;
-  read(candidateId?: string): Promise<WatchMediaState>;
-  patch(value: WatchMediaPatch): Promise<void>;
+  read(candidateId?: string, originalPage?: boolean): Promise<WatchMediaState>;
+  patch(value: WatchMediaPatch | Partial<WatchListening>, candidateId?: string, originalPage?: boolean): Promise<void>;
   listen(changed: (event: WatchMediaEvent) => void, candidateId?: string): () => void;
   focus(): Promise<void>;
   close(): void;
@@ -351,17 +385,28 @@ export class AppPageMedia implements WatchMedia {
   private listeners = new Set<(event: WatchMediaEvent) => void>();
   private unlisten?: () => void;
   constructor(page: AppPagePort | ((signal: AbortSignal) => Promise<AppPagePort>), private candidateId?: string, private release?: () => void) {
+    if (typeof page !== "function") this.candidateId ??= page.selectedCandidateId;
     this.opening = Promise.resolve().then(() => typeof page === "function" ? page(this.lifetime.signal) : page).then(value => {
       if (this.lifetime.signal.aborted) { if (this.release) this.release(); else value.close(); throw new DOMException("Cancelled", "AbortError"); }
       this.page = value;
-      this.candidateId ??= value.selectedCandidateId;
-      this.unlisten = value.listen(event => { for (const listener of this.listeners) listener(event); }, this.candidateId);
+      this.bindCandidate(this.candidateId ?? value.selectedCandidateId);
       return value;
     });
     void this.opening.catch(() => {});
   }
-  async read(): Promise<WatchMediaState> { return (await this.opening).read(this.candidateId); }
-  async patch(value: WatchMediaPatch): Promise<void> { await (await this.opening).patch(value); }
+  bindCandidate(candidateId?: string): void {
+    if (this.candidateId && candidateId !== this.candidateId) throw new Error("page_candidate_unavailable");
+    this.unlisten?.();
+    this.candidateId = candidateId;
+    this.unlisten = this.page?.listen(event => { for (const listener of this.listeners) listener(event); }, candidateId);
+  }
+  async read(): Promise<WatchMediaState> { return (await this.opening).read(this.candidateId, true); }
+  setListening(value: Partial<WatchListening>): Promise<void> { return this.patch(value); }
+  async patch(value: WatchMediaPatch | Partial<WatchListening>): Promise<void> {
+    const page = await this.opening;
+    this.lifetime.signal.throwIfAborted();
+    await page.patch(value, this.candidateId, true);
+  }
   ready(signal: AbortSignal): Promise<void> { return waitForWatchMedia(this, signal); }
   listen(changed: (event: WatchMediaEvent) => void): () => void { this.listeners.add(changed); return () => this.listeners.delete(changed); }
   close(): void { if (this.lifetime.signal.aborted) return; this.lifetime.abort(); this.unlisten?.(); this.listeners.clear(); if (this.release) this.release(); else this.page?.close(); }

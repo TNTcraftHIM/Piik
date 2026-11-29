@@ -144,10 +144,6 @@ public final class AppRuntimeService extends Service {
     if (activity != null && activity.visible) activity.runtimeAvailable(this);
   }
 
-  static void stop() {
-    if (instance != null) instance.stopSelf();
-  }
-
   @Override
   public void onDestroy() {
     if (instance == this) {

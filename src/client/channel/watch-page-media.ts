@@ -96,9 +96,10 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
 
 /** Prepare the main player without transferring the selected page's lifetime. */
 async function prepareMainPlayback(page: AppPage, media: WatchMedia, signal: AbortSignal, candidateId?: string): Promise<void> {
+  const target = candidateId ?? page.selectedCandidateId;
   await media.ready(signal);
   const main = await media.read();
-  const state = main.live ? undefined : await page.read(candidateId);
+  const state = main.live ? undefined : await page.read(target);
   signal.throwIfAborted();
   const forwarded = media.retainedByteSource;
   debugEvent("channel", "watch-offer-lengths", { player: state?.duration ?? null, prepared: main.duration,
@@ -106,7 +107,7 @@ async function prepareMainPlayback(page: AppPage, media: WatchMedia, signal: Abo
   await media.patch({ ...(state && { position: state.position, rate: state.rate }), paused: true });
   signal.throwIfAborted();
   // The main player starts after room confirmation; avoid overlapping original-page sound.
-  if (!candidateId) await page.patch({ paused: true });
+  if (!candidateId) await page.patch({ paused: true }, target);
   signal.throwIfAborted();
 }
 

@@ -444,10 +444,13 @@ test("App playback samples require actual valid buffered ranges", () => {
 });
 test.each(["caller", "unsubscribe"])("%s cancellation stops source enumeration without retiring playback", async retirement => {
   const { app, socket } = await setup();
-  const page = await openPage(app, socket), media = new AppPageMedia(page);
+  const page = await openPage(app, socket), candidateId = crypto.randomUUID();
+  socket.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [{ id: candidateId, title: "Video", url: null, pageURL: page.url, duration: 60 }] });
+  const selecting = page.select(candidateId, true); socket.reply(state); await selecting;
+  const media = new AppPageMedia(page);
   await media.opening;
   const reading = media.read();
-  await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "page_read", pageId: page.id }));
+  await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "page_read_element", pageId: page.id, candidateId }));
   const readRequest = socket.sent.at(-1)!;
   const lifetime = new AbortController(), publish = vi.fn();
   const observer = observeWatchSources(page, lifetime.signal, publish);
@@ -466,7 +469,7 @@ test.each(["caller", "unsubscribe"])("%s cancellation stops source enumeration w
     socket.receive({ id: readRequest.id, result: state });
     await expect(reading).resolves.toEqual(state);
     const seek = media.patch({ position: 20 });
-    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "page_patch", pageId: page.id, patch: { position: 20 } }));
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "page_patch_candidate", pageId: page.id, patch: { position: 20 } }));
     socket.reply(null); await seek;
     fresh = observeWatchSources(page, new AbortController().signal, publish);
     expect(socket.sent.at(-1)).toMatchObject({ type: "page_media_sources", pageId: page.id });
@@ -873,6 +876,29 @@ test('original-page selection retirement keeps the App and a newer pending candi
     expect(page.selectedCandidateId).toBe(next);
     expect(nextEvents).not.toHaveBeenCalled();
     candidate.close(); current.close();
+  } finally { app.close(); }
+});
+
+test("a late original-page playback command keeps its candidate across another selection", async () => {
+  const { app, socket } = await setup();
+  try {
+    const page = await openPage(app, socket), a = crypto.randomUUID(), b = crypto.randomUUID();
+    socket.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [a, b].map(id => ({ pageURL: page.url, id, title: "Video", url: null, duration: 60 })) });
+    const first = page.select(a, true); socket.reply(state); await first;
+    const incumbent = new AppPageMedia(page);
+    await incumbent.opening;
+    const next = new AppPageMedia(page, b, page.hold());
+    await next.opening;
+    const read = next.read();
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "page_read_element", pageId: page.id, candidateId: b }));
+    expect(page.selectedCandidateId).toBe(a);
+    socket.reply(state); await read;
+    const replacement = page.select(b, true); socket.reply(state); await replacement;
+    const patch = { paused: false, position: 18, rate: 1.25 };
+    const applying = incumbent.patch(patch);
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "page_patch_candidate", pageId: page.id, candidateId: a, originalPage: true, patch }));
+    socket.reply(null); await applying;
+    next.close(); incumbent.close();
   } finally { app.close(); }
 });
 

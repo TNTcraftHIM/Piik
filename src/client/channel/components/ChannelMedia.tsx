@@ -136,7 +136,9 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const ended = live ? !live.active : player.video?.ended ?? mediaState?.ended;
   const media = player.video && !live ? htmlMedia : { position: mediaState?.position ?? 0, duration: mediaState?.duration ?? 0,
     rate: mediaState?.rate ?? 1, volume: htmlMedia.volume, muted: htmlMedia.muted };
-  const silent = media.muted || media.volume === 0;
+  const listening = player.localListening;
+  const silent = !!listening && (listening.muted || listening.volume === 0);
+  const [soundFailure, setSoundFailure] = useState<WatchPlayer | null>(null);
   const seekStart = live?.seekable[0]?.[0] ?? 0, seekEnd = live?.seekable.at(-1)?.[1] ?? media.duration;
   const seekAvailable = seekEnd > seekStart && (!live || live.seekable.length > 0);
   const livePosition = live?.active ? live.syncPosition : null;
@@ -155,7 +157,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const receivingSettings = receiving && (receiving.peerAvailable || receiving.mode === "peer" || surface.kind === "external" && receiving.browserSource) ? receiving : undefined;
   const openOriginal = !owned && website && originalPageAvailable ? onAppWatch : undefined;
   const settingsOriginal = !player.error && surface.kind !== "external" && openOriginal;
-  const localControls = !!player.video || !!receivingSettings || !!settingsOriginal || owned && !embedded;
+  const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || owned && !embedded;
   const hasControls = nativeWaiting || localControls || !embedded && !thumbnail && !!mediaState;
   const failure = channelErrorPresentation(player.error, t,
     receiving?.mode === "peer" ? "watch.forward.failed" : website && player.video ? "watch.browserFailed" : "watch.failed").message;
@@ -173,11 +175,14 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     picture, canPlay: player.video.readyState >= 2, quiet: true, theaterMode, onToggleTheater, fullscreen, fullscreenFailed,
     toggleFullscreen,
   };
-  const localVolume = player.video && audioAvailable ? {
-    volume: media.muted ? 0 : media.volume, label: "playback.volumeBasic" as const, max: 1,
-    onVolume: (volume: number) => {
-      if (player.video) { player.video.volume = volume; player.video.muted = false; }
-    },
+  const localAudio = surface.kind === "video" ? surface.audio ?? surface.element : null;
+  const setSound = (value: Partial<Pick<HTMLMediaElement, "volume" | "muted">>) => {
+    setSoundFailure(null);
+    void player.setListening(value).catch(() => { if (!player.signal.aborted) setSoundFailure(player); });
+  };
+  const localVolume = listening && audioAvailable ? {
+    volume: silent ? 0 : listening.volume, label: "playback.volumeBasic" as const, max: 1,
+    onVolume: (volume: number) => setSound({ volume, muted: false }),
   } : undefined;
   const visibility = usePlaybackControlsVisibility(videoRef, controls, thumbnail || player.blocked || !!player.error || !!actionFeedback);
   useLayoutEffect(() => {
@@ -229,17 +234,17 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   useEffect(() => { player.video?.setAttribute("aria-label", label); }, [player, label]);
   useEffect(() => {
     const video = player.video;
-    if (!video) return;
+    if (!video || !localAudio) return;
     const sync = () => {
       setMedia({ position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0,
-        volume: video.volume, muted: video.muted, rate: video.playbackRate });
+        volume: video.volume, muted: localAudio.muted, rate: video.playbackRate });
       setFullscreen(videoFullscreenState(video));
     };
     const events = ["timeupdate", "durationchange", "volumechange", "ratechange", "loadedmetadata", "loadeddata", "waiting", "webkitbeginfullscreen", "webkitendfullscreen"];
     for (const name of events) video.addEventListener(name, sync);
     document.addEventListener("fullscreenchange", sync); sync();
     return () => { for (const name of events) video.removeEventListener(name, sync); document.removeEventListener("fullscreenchange", sync); };
-  }, [player]);
+  }, [player, localAudio]);
   return <div ref={slot} className="c3-video c3-mini-player c3-watch-player" data-tooltip-player data-native-page={pageId ? true : undefined} data-native-mounted={native.mounted || undefined} data-external={surface.kind === "external" || undefined} data-embed={embedded || undefined} data-failed={!!player.error || undefined}
     data-diagnosis={showDiagnosis || showOutputRecovery && !thumbnail ? true : undefined}
     data-standalone={!embedded && (!player.video || !!player.error && player.error !== "watch_update_failed") || undefined} data-thumbnail={!embedded && presentation === "thumbnail" || undefined}
@@ -316,10 +321,11 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
           {owned && livePosition !== null && <Btn icon="arrowRight" quiet size="dense" title="watch.goLive" textTooltip
             disabled={disabled} onClick={() => onPlayback({ position: livePosition, paused: false })} />}
         </div>}
+        {soundFailure === player && <small role="alert">{t("playback.volumeFailed")}</small>}
         {localControls && <div className="c3-watch-local">
           {localVolume &&
             <Btn icon={silent ? "speakerOff" : "speaker"} quiet size="dense" title={silent ? "playback.unmute" : "playback.mute"}
-              onClick={() => { const video = player.video; if (!video) return; if (video.volume === 0) video.volume = 1; video.muted = !silent; }} />}
+              onClick={() => setSound({ ...(listening?.volume === 0 && { volume: 1 }), muted: !silent })} />}
           {localVolume && !thumbnail && <span className="c3-watch-inline-volume">
             <AudioVolumeControl {...localVolume} compact />
           </span>}

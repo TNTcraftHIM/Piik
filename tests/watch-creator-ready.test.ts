@@ -29,11 +29,23 @@ test("Creator reuses this media's proven initial data after the original page po
   vi.useFakeTimers();
   const video = new Video();
   vi.stubGlobal("document", { createElement: () => video });
-  const page = new AppPage(crypto.randomUUID(), "https://owned.test/page", async command => command.type === "page_read"
-    ? { position: 6.021333, duration: 6.021333, paused: true, rate: 1, readyState: 4, ended: true, buffered: [[0, 6.021333]] } : null,
-    () => {}, () => {});
+  const pageId = crypto.randomUUID(), candidateId = crypto.randomUUID();
+  const pageURL = "https://owned.test/page", mediaURL = "https://owned.test/clip.mp4";
+  const eof = { position: 6.021333, duration: 6.021333, paused: true, rate: 1, readyState: 4, ended: true, buffered: [[0, 6.021333]] };
+  const page = new AppPage(pageId, pageURL, async command => {
+    expect(command.candidateId).toBe(candidateId);
+    if (command.type === "page_select" || command.type === "page_read") return eof;
+    if (command.type === "page_patch_candidate") {
+      expect(command).toMatchObject({ originalPage: false, patch: { paused: true } });
+      return null;
+    }
+    throw new Error("Unexpected page command: " + command.type);
+  }, () => {}, () => {});
+  page.receive({ type: "page_candidates", pageId, url: pageURL,
+    candidates: [{ id: candidateId, pageURL, title: "Clip", url: mediaURL, duration: eof.duration }] });
+  await page.select(candidateId);
   const lifetime = new AbortController();
-  const media = await preparePortableWatchMedia(page, "https://owned.test/clip.mp4", lifetime.signal, "file");
+  const media = await preparePortableWatchMedia(page, mediaURL, lifetime.signal, "file");
   const player = new WatchPlayer("owned", true, media, () => {});
   let admitted = false;
   const admitting = player.ready(lifetime.signal).then(() => { admitted = true; });

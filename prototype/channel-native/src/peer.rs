@@ -267,6 +267,7 @@ impl CaptureAudio {
         capture_id: Uuid,
         current_capture: Option<Uuid>,
         settings: SourceMicrophoneSettings,
+        _picker: oneshot::Sender<Uuid>,
     ) -> Result<impl std::future::Future<Output = Result<SourceMicrophoneSettings>> + Send + 'static> {
         settings.validate()?;
         // Picture replacement retains this publication's live commentary mixer.
@@ -281,7 +282,7 @@ impl CaptureAudio {
             #[cfg(feature = "capture")]
             {
                 let settings = (current_capture == Some(capture_id)).then_some(settings);
-                control.configure_microphone(settings).await?;
+                control.configure_microphone_with_picker(settings, Some(_picker)).await?;
                 let microphone = control.state.borrow().microphone.clone();
                 Ok(microphone)
             }
