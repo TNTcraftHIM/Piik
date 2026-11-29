@@ -208,8 +208,8 @@ describe("Screen delivery result", () => {
     expect(pausedWithStream).toContain(en["host.pauseNotice"]);
     expect(pausedWithStream).not.toContain(en["screen.waitingPicture"]);
     expect(pausedWithStream).toContain("<video");
-    // Over a picture the pause stays a line: the drawing belongs to a box with no picture.
-    expect(pausedWithStream).not.toContain("c3-picture-comic");
+    // A mounted stream still needs its first presented frame.
+    expect(pausedWithStream).toContain(comicOf("host-paused"));
     expect(retained).not.toContain(en["host.pauseNotice"]);
 
     const reconnecting = renderToStaticMarkup(createElement(ChannelStage, { ...props, canSubscribe: false }));
@@ -249,14 +249,14 @@ describe("Picture surface between flows", () => {
     expect(unselected).toMatch(/<video[^>]*data-selected="false"/);
     expect(unselected).not.toMatch(/<video[^>]*data-selected="true"/);
     expect(unselected).toContain(en["screen.stage.routing"]);
-    expect(unselected).toContain(comicOf("waiting-for-host"));
+    expect(unselected).not.toContain("c3-picture-comic");
     const selected = render(steps[2]);
     expect(selected).toContain(en["screen.stage.connected"]);
     expect(selected).not.toContain(en["screen.stage.routing"]);
-    expect(selected).toContain(comicOf("connecting-p2p"));
+    expect(selected).not.toContain("c3-picture-comic");
     const decoded = render({ ...steps[2], stage: { step: "decoded" } });
     expect(decoded).toContain("<video");
-    expect(decoded).not.toContain("c3-frame-wait");
+    expect(decoded).toContain(en["screen.waitingPicture"]);
     expect(decoded).not.toContain("c3-picture-comic");
   });
 
@@ -277,7 +277,7 @@ describe("Picture surface between flows", () => {
 
   it("keeps the glyph alone where the picture box is a thumbnail", () => {
     setCopy({ lang: "en" });
-    const other = { ...source, id: "other", stage: { step: "connecting" as const } };
+    const other = { ...source, id: "other", stage: { step: "connecting" as const, peer: { name: "Friend", sharer: true } } };
     const html = renderToStaticMarkup(createElement(ChannelStage, {
       companion: "none", theaterMode: [false, vi.fn()], sources: [source, other] as ChannelStageProps["sources"], focusedId: "other", canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onRetryPicture: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),

@@ -174,6 +174,25 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         let result = serde_json::to_value(reader_view.verify(&delivered, reader_session).unwrap()).unwrap();
         assert_eq!(result["role"], field);
         assert_eq!(result[field]["event"]["reaction"], "heart");
+        for (choice, future) in [("event", "future_target"), ("snapshot", "future_snapshot")] {
+            let mut unknown = reply.clone();
+            if choice == "event" {
+                unknown[field]["event"]["target"]["type"] = json!(future);
+            } else {
+                unknown[field]["snapshot"] = json!({"type": future});
+            }
+            let packet = signer.sign(owner_session, &unknown).unwrap();
+            let result = serde_json::to_value(reader_view.verify(&packet, reader_session).unwrap()).unwrap();
+            if field == "record" {
+                assert_eq!(result["role"], "unknown_record");
+                assert_eq!(result["requestId"], address.request_id);
+            } else {
+                assert_eq!(result, json!({"role":"ignored"}));
+            }
+        }
+        reply[field]["event"]["target"] = json!({"type":"person"});
+        let malformed = signer.sign(owner_session, &reply).unwrap();
+        assert!(matches!(reader_view.verify(&malformed, reader_session), Err("invalid_conversation")));
     }
     for field in ["record", "notice"] {
         let mut reply = serde_json::to_value(address.reply()).unwrap();

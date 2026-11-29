@@ -133,7 +133,7 @@ reset_release() {
 run_recover() {
   local expected="$1" code
   set +e
-  (recover 37) >/dev/null 2>&1
+  (trap 'recover $?' EXIT; exit 37) >/dev/null 2>&1
   code=$?
   set -e
   test "$code" -eq "$expected"
@@ -212,3 +212,9 @@ for failure in start digest; do
     grep -Fq "asset_mismatch=assets/index-test.js" "$test_root/result"
   fi
 done
+
+reset_release
+release_owned=0
+stage="$old_release"
+run_recover 90
+test -d "$stage"

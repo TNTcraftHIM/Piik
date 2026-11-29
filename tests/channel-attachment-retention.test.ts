@@ -313,20 +313,20 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
 
     await files.clearLocalCache(key.roomId);
     expect(remove).toHaveBeenCalledWith(key.roomId);
-    expect(command.mock.calls).toEqual([[{ type: "file_offer", ...key, sha256: attachment.sha256, available: false }]]);
+    expect(command).not.toHaveBeenCalled();
     expect(retain.mock.calls[1][2]?.()).toBe(false);
     finishRetain({ file, evicted: [] });
     readOlderSnapshot([entry, stale, other]);
     loadOlderSnapshot([entry, stale, other]);
-    expect(await staleInventory).toEqual([selected]);
+    expect(await staleInventory).toEqual([entry, selected]);
     expect(command.mock.calls.filter(([event]) => event.type === "file_offer" && event.available)
       .map(([event]) => event)).toEqual([{ type: "file_offer", ...other.key, sha256: attachment.sha256, available: true }]);
     expect(await files.retained(other.key.roomId)).toEqual([other]);
     command.mockClear();
     files.resume();
-    expect(command).toHaveBeenCalledTimes(2);
-    for (const entry of [other, selected]) expect(command).toHaveBeenCalledWith({
-      type: "file_offer", ...entry.key, sha256: attachment.sha256, available: true,
+    expect(command).toHaveBeenCalledTimes(3);
+    for (const offered of [entry, other, selected]) expect(command).toHaveBeenCalledWith({
+      type: "file_offer", ...offered.key, sha256: attachment.sha256, available: true,
     });
 
     files.reset();

@@ -61,8 +61,6 @@ artifact="${upload_root}/${artifact_name}"
 manifest="${upload_root}/${manifest_name}"
 release="${release_root}/${release_id}"
 
-# Recovery calls these from a trap, where a bare return gives the status of the
-# command that failed before the trap. Every early exit states its own.
 cleanup_stage() {
   if [ -z "$stage" ] || [ ! -e "$stage" ]; then
     return 0
@@ -73,7 +71,7 @@ cleanup_stage() {
   base="$(basename -- "$resolved")"
   if [ "$parent" != "$release_root" ] || [[ "$base" != ".${release_id}."* ]]; then
     printf 'refusing to remove unexpected stage: %s\n' "$resolved" >&2
-    return 0
+    return 1
   fi
   rm -rf --one-file-system -- "$resolved"
 }
@@ -135,7 +133,7 @@ recover() {
   if [ "$ok" -eq 1 ]; then
     cleanup_release || ok=0
   fi
-  cleanup_stage
+  cleanup_stage || ok=0
   printf 'deployment_failed=%s phase=%s cleanup_ok=%s current=%s active=%s\n' \
     "$code" "$cutover_phase" "$ok" \
     "$(readlink -f -- "$current" 2>/dev/null || true)" \

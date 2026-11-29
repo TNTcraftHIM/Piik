@@ -450,8 +450,8 @@ export function PictureComic({ kind }: { kind: ComicKind }) {
 export function screenStageComic(stage: ScreenStageStatus): ComicKind | undefined {
   switch (stage.step) {
     case "requesting": return "signal-connecting";
-    case "routing": return "waiting-for-host";
-    case "connecting": case "connected": return stage.peer === "site" ? "connecting-sfu" : "connecting-p2p";
+    case "routing": return undefined;
+    case "connecting": case "connected": return stage.peer === "site" ? "connecting-sfu" : stage.peer ? "connecting-p2p" : undefined;
     case "decoded": return undefined;
   }
 }
@@ -682,9 +682,10 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     fullscreen: { ...fullscreen, ready: fullscreen.ready && !nativeEntryBlocked },
     fullscreenFailed, toggleFullscreen: fullscreenToggle, quiet: true,
   };
-  const waitingForFrame = held || !ready && stage?.step !== "decoded";
+  const waitingForFrame = held || !ready;
   // A held frame is a picture: its status stays a line over it.
-  const comic = interactive && !held && !sourcePaused && stage ? screenStageComic(stage) : undefined;
+  const comic = !interactive || ready || held || failure ? undefined
+    : sourcePaused ? "host-paused" : stage && screenStageComic(stage);
   return <div className="c3-video c3-mini-player" data-tooltip-player data-controls-hidden={visibility.hidden} data-thumbnail={thumbnail || undefined} inert={presentation === "background"}>
     {rendered.map(input => <ChannelVideoInput key={`${input.flowId}:${input.stream.id}`} input={input} visible={shown(input)} held={held && shown(input)}
       negotiatedFlowId={"localDisplayKey" in input ? undefined : input.flowId}

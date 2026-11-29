@@ -658,7 +658,7 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
   try {
     for (const [sample, english, chinese, comic] of [
       ["requesting", "Asking the room for the picture", "正在向房间请求画面", "signal-connecting"],
-      ["no-route", "Waiting for a route to the picture", "正在等待画面线路", "waiting-for-host"],
+      ["no-route", "Waiting for a route to the picture", "正在等待画面线路", undefined],
       ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
       ["connecting&picture-peer=friend", "Connecting through Dora", "正在经 Dora 连接", "connecting-p2p"],
       ["connecting&picture-peer=site", "Connecting through the site", "正在经站点转发连接", "connecting-sfu"],
@@ -676,15 +676,15 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       expect(status!.includes(t(lang, "screen.stage.slow"))).toBe(sample === "slow");
       expect(status).not.toContain("-session");
       // One drawing, of this state, before the glyph it stands in for.
-      expect(comicsIn(tile!), sample).toBe(1);
-      expect(tile, sample).toContain(comicOf(comic) + "<s");
+      expect(comicsIn(tile!), sample).toBe(comic ? 1 : 0);
+      if (comic) expect(tile, sample).toContain(comicOf(comic) + "<s");
     }
   } finally { vi.unstubAllGlobals(); }
 });
 
 it.each([
-  { step: "routing", deliveryFailed: false, paused: false, label: "screen.stage.routing", comic: "waiting-for-host" },
-  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.stage.connectingUnknown", comic: "connecting-p2p" },
+  { step: "routing", deliveryFailed: false, paused: false, label: "screen.stage.routing", comic: undefined },
+  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.stage.connectingUnknown", comic: undefined },
   { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering" },
   { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused" },
 ] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic }) => {
@@ -699,8 +699,8 @@ it.each([
   expect(html).toContain('data-publication-id="picture"');
   expect(html.includes('data-failed="true"')).toBe(deliveryFailed && !paused);
   expect(html).toContain(t("en", label));
-  expect(comicsIn(html)).toBe(1);
-  expect(html).toContain(comicOf(comic));
+  expect(comicsIn(html)).toBe(comic ? 1 : 0);
+  if (comic) expect(html).toContain(comicOf(comic));
   expect(html.includes('aria-label="' + t("en", "screen.retryPicture") + '"')).toBe(!paused && (deliveryFailed || step !== "routing"));
   expect(html).not.toContain(t("en", "channel.previewPage.reconnecting"));
 });

@@ -284,10 +284,7 @@ export class ChannelAttachments {
       if (!current()) throw new Error("room_unavailable");
       for (const source of this.sources.values()) {
         if (!matches(source.key)) continue;
-        if (source.selectedFile) {
-          source.file = source.selectedFile;
-          source.storage = "original";
-        } else if (source.storage !== "original") this.withdraw(source, false);
+        this.releaseCachedSource(source);
       }
       await this.clearSinks(entry => matches(entry.key));
     }, error => {
@@ -310,7 +307,7 @@ export class ChannelAttachments {
     clear.pending = store.clearRetained(roomId).then(async () => {
       if (!this.scope || cacheRoom(this.scope, roomId) !== id) return;
       for (const source of this.sources.values()) {
-        if (source.key.roomId === roomId && source.storage !== "original" && source.storage !== "restored") this.withdraw(source, false);
+        if (source.key.roomId === roomId && source.storage !== "restored") this.releaseCachedSource(source);
       }
       await this.clearSinks(entry => entry.key.roomId === roomId && !entry.progress);
     }, error => {
@@ -346,6 +343,12 @@ export class ChannelAttachments {
     if (this.runtime) void this.runtime.then(runtime => this.invoke(runtime, () => this.project(runtime))).catch(() => {});
     void this.store?.removeMessages(roomId, removed).catch(() => {});
     this.changed();
+  }
+  private releaseCachedSource(source: Source): void {
+    if (source.selectedFile) {
+      source.file = source.selectedFile;
+      source.storage = "original";
+    } else if (source.storage !== "original") this.withdraw(source, false);
   }
   private withdraw(source: Source, removeStored = source.storage === "retained"): void {
     const key = source.key;

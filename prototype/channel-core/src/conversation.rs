@@ -369,8 +369,13 @@ impl ConversationView {
         match body.role {
             ConversationRole::Command => Ok(ReceivedConversation::Command(address)),
             ConversationRole::Record | ConversationRole::Notice => {
-                let record =
-                    serde_json::from_str(body.raw.get()).map_err(|_| "invalid_conversation")?;
+                let record = match serde_json::from_str(body.raw.get()) {
+                    Ok(record) => record,
+                    Err(_) if body.kind == "reaction" && unfamiliar_reaction_choice(body.raw) => {
+                        ConversationRecord::Unknown
+                    }
+                    Err(_) => return Err("invalid_conversation"),
+                };
                 Ok(match (body.role, record) {
                     (ConversationRole::Record, ConversationRecord::Unknown) => {
                         ReceivedConversation::UnknownRecord(address)
@@ -386,6 +391,18 @@ impl ConversationView {
             }
         }
     }
+}
+
+// Commands and stored reactions keep their strict readers. Only the signed
+// reply reader can retire an unfamiliar effect without applying it.
+fn unfamiliar_reaction_choice(raw: &RawValue) -> bool {
+    let Ok(record) = serde_json::from_str::<serde_json::Value>(raw.get()) else {
+        return false;
+    };
+    let target = record.pointer("/event/target/type").and_then(|kind| kind.as_str());
+    let snapshot = record.pointer("/snapshot/type").and_then(|kind| kind.as_str());
+    target.is_some_and(|kind| !matches!(kind, "person" | "message" | "publication"))
+        || snapshot.is_some_and(|kind| !matches!(kind, "message" | "publication"))
 }
 
 fn verify_delivery_with(

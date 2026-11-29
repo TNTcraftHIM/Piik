@@ -300,7 +300,7 @@ export const en: Record<CopyKey, string> = {
   "screen.stage.connectingSite": "Connecting through the site",
   "screen.stage.connectingUnknown": "Connecting the picture",
   "screen.stage.connected": "Connected, waiting for the first frame",
-  "screen.stage.slow": "This is taking longer than usual. You can keep waiting, or reconnect the picture.",
+  "screen.stage.slow": "This is taking longer than usual.",
   "screen.stage.through": "Through {name}",
   "screen.focusNamed": "Focus {title}",
   "screen.sharingControls": "Sharing controls: {title}",
