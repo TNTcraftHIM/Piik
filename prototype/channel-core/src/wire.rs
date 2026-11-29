@@ -283,29 +283,9 @@ pub enum Command {
     Unknown,
 }
 
-/// The owner that applies a command. Consumers derive their class from this
-/// one exhaustive match, so a new command is classified where it is declared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Route<'a> {
-    /// Opens or ends the session.
-    Session,
-    /// The domain applies it to its own records: profiles, settings and the room directory.
-    Domain,
-    /// The writer of the addressed room applies it.
-    Room(RoomAddress<'a>),
-    /// A room's host reports to the domain that registered it.
-    Host,
-    /// Signalling and input routes between two sessions, relayed by the domain.
-    Transport,
-    /// An end-to-end conversation packet the domain relays.
-    Conversation,
-    /// A command this build cannot read; `Request::parse` refuses it.
-    Unknown,
-}
-
 /// How a room command names its room.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RoomAddress<'a> {
+#[derive(Clone, Copy)]
+pub(crate) enum RoomAddress<'a> {
     Id(&'a str),
     /// The room that holds this publication.
     Publication(Uuid),
@@ -322,21 +302,10 @@ pub(crate) enum PairReport<'a> {
 }
 
 impl Command {
-    /// The owner that applies this command. The match has no catch-all, so a
-    /// new command cannot be added without naming its owner here.
-    pub fn route(&self) -> Route<'_> {
+    /// The room a command addresses, for the commands that the room's writer applies.
+    pub(crate) fn room_address(&self) -> Option<RoomAddress<'_>> {
         use RoomAddress::{Flow, Id, Publication};
-        match self {
-            Self::Join { .. } | Self::Leave => Route::Session,
-            Self::SetProfile { .. }
-            | Self::Profiles { .. }
-            | Self::UpdateDomain { .. }
-            | Self::SetRoomCreationPolicy { .. }
-            | Self::CancelRoomCreation { .. }
-            | Self::CreateRoom { .. }
-            | Self::AdmitRoom { .. }
-            | Self::DeleteRoom { .. }
-            | Self::RoomTopology { .. } => Route::Domain,
+        Some(match self {
             Self::Browse { room_id, .. }
             | Self::FileOffer { room_id, .. }
             | Self::ByteBranchRefused { room_id, .. }
@@ -355,28 +324,20 @@ impl Command {
             | Self::JoinWatch { room_id, .. }
             | Self::StopWatch { room_id, .. }
             | Self::Voice { room_id, .. }
-            | Self::RoomDataState { room_id, .. } => Route::Room(Id(room_id)),
-            Self::Publish { publication } => Route::Room(Id(&publication.room_id)),
+            | Self::RoomDataState { room_id, .. } => Id(room_id),
+            Self::Publish { publication } => Id(&publication.room_id),
             Self::Unpublish { publication_id, .. }
             | Self::SetScreenDirectLimit { publication_id, .. }
             | Self::SetTitle { publication_id, .. }
             | Self::SetPaused { publication_id, .. }
             | Self::TransferSource { publication_id, .. }
-            | Self::Subscribe { publication_id, .. } => Route::Room(Publication(*publication_id)),
-            Self::FlowState { flow_id, pair_id, .. } => Route::Room(Flow {
+            | Self::Subscribe { publication_id, .. } => Publication(*publication_id),
+            Self::FlowState { flow_id, pair_id, .. } => Flow {
                 pair_id: *pair_id,
                 flow_id: *flow_id,
-            }),
-            Self::HostRegister { .. }
-            | Self::HostUnsupported { .. }
-            | Self::HostOutput { .. }
-            | Self::HostStop { .. } => Route::Host,
-            Self::Signal { .. } | Self::LinkState { .. } | Self::InputRegister { .. } => {
-                Route::Transport
-            }
-            Self::Conversation { .. } => Route::Conversation,
-            Self::Unknown => Route::Unknown,
-        }
+            },
+            _ => return None,
+        })
     }
 
     pub(crate) fn pair_report(&self) -> Option<PairReport<'_>> {

@@ -778,10 +778,7 @@ impl Channel {
     }
 
     pub(crate) fn command_room(&self, session: Uuid, command: &Command) -> Option<String> {
-        let Route::Room(address) = command.route() else {
-            return None;
-        };
-        match address {
+        match command.room_address()? {
             RoomAddress::Id(room_id) => Some(room_id.to_owned()),
             RoomAddress::Publication(publication_id) => {
                 self.publication_room_id(publication_id).or_else(|| {
