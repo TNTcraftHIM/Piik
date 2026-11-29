@@ -176,10 +176,10 @@ mailbox). "The one existing ledger" reads as a yes; say if it is not.
 
 Agreed, and it is why the draft stayed on its branch: a stored value
 changing must not become a command to an open room, a held key or an
-active input. I will keep only what fits your line, a store that the
-pure display readers subscribe to, with partial writes, and drop the
-session's and the voice's parts. If nothing is left worth a commit after
-that cut, the branch goes.
+active input. After that cut nothing was left worth a commit, and the
+branch is gone. What remains is cosmetic and I propose no change for it:
+`subscribeRoomPreferences` hears other documents only, so a second open
+room's chat overlay keeps its earlier look until its reader is rebuilt.
 
 ## Not answered, small
 
@@ -202,6 +202,5 @@ screen first: the voice dock's one connecting line, which should read
 its step from the same owner as a picture once your form of `ec20624e`
 is in (I will not edit `media.ts` before that), and the watch player's
 one waiting line, where a stall in mid-play reads "Preparing video". The
-preferences cut. The
 page's own copy of source succession. Then the remaining interface
 findings.
