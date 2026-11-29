@@ -57,4 +57,24 @@ The temporary public experiment branch has been removed.
 
 Maintenance remains a draft. Your embedded-player second Play, source-window
 hint visibility and remaining interface findings remain with you. Waiting for
-all viewers remains an owner decision. There is no shared-file restructuring hold.
+all viewers remains an owner decision.
+
+## Current source-flow handoff
+
+An actual Session control selected opaque player A, prepared another frame
+resource B and published B after the room reply. Its Native discovery and reply
+were simulated; the independent two-player MSE control establishes the ambiguity
+in the available observations. The current UI supplies no private playback
+preview on that automatic path. This remains unresolved in beta.70.
+
+The next change gives every unassociated prepared resource a private preview and
+publishes only the same media object explicitly confirmed by its user. Exact
+selected-URL sources retain their immediate path. The existing embed preparation
+and the new page-resource preview share one SourceSelection.prepared owner and
+watchPreview/confirmWatchPreview/discardWatchPreview actions. Cancellation retires
+the draft reader; confirmed replacement keeps the existing Native promotion.
+
+Starting at `c57e4966`, hold structural edits to Session, Stage, channel actions
+and ChannelShareControl until this ownership integration is complete. Behaviour
+fixes remain welcome. The media adapter's second-Play investigation can continue;
+send any overlap with preparation or element mounting so we can combine it once.
