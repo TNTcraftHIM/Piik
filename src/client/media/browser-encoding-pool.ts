@@ -450,6 +450,7 @@ export class BrowserEncodingPool {
     member.carrier = false;
     member.current = undefined; member.pending = undefined;
     this.prune();
+    this.updatePauses();
   }
 
   private prune(): void {
