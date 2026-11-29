@@ -108,13 +108,18 @@ struct Candidate {
     ancestors: Vec<Uuid>,
     source: ReportedCandidate,
 }
+enum PendingSelection {
+    None,
+    Selected,
+    Promote(tokio::sync::watch::Receiver<bool>),
+}
+
 struct Pending {
     view: Uuid,
     candidate_id: Uuid,
     reply: Reply,
     frame: Uuid,
-    selecting: bool,
-    promote: Option<(Uuid, tokio::sync::watch::Receiver<bool>)>,
+    selection: PendingSelection,
     patch: bool,
 }
 impl Pending {
@@ -260,7 +265,7 @@ impl Page {
             self.emit(catalog);
         }
     }
-    fn request(&mut self, candidate_id: Option<Uuid>, original_page: bool, selecting: bool, patch: Option<page::Patch>, reply: Reply) {
+    fn request(&mut self, candidate_id: Option<Uuid>, original_page: bool, selection: PendingSelection, patch: Option<page::Patch>, reply: Reply) {
         self.pending.retain(|_, pending| !pending.reply.is_closed());
         let Some((id, candidate)) = candidate_id.or(self.selected)
             .and_then(|id| self.candidates.get(&id).map(|candidate| (id, candidate))) else {
@@ -271,15 +276,6 @@ impl Page {
             let _ = reply.send(Err("page_player_busy".into()));
             return;
         }
-        let promote = if let Some(id) = candidate_id.filter(|_| selecting) {
-            let Some(lifetime) = self.views.borrow()[&candidate.view].media.borrow().candidate_lifetime(id) else {
-                let _ = reply.send(Err("watch_source_retired".into()));
-                return;
-            };
-            Some((id, lifetime))
-        } else {
-            None
-        };
         let request = Uuid::new_v4();
         let command = json!({"bridge":"piik-page-command","kind":if patch.is_some(){"patch"}else{"read"},
             "originalPage":original_page,"frame":candidate.frame,"media":candidate.source.media,"revision":candidate.source.revision,"request":request,"patch":patch});
@@ -299,8 +295,7 @@ impl Page {
                         candidate_id: id,
                         reply,
                         frame: candidate.frame,
-                        selecting,
-                        promote,
+                        selection,
                         patch: patch.is_some(),
                     },
                 );
@@ -761,12 +756,16 @@ impl Pages {
                 let _ = reply.send(result);
             }
             Operation::PageSelect { candidate_id, original_page, resource_id, .. } => {
-                if !page.candidates.contains_key(&candidate_id) {
+                let Some(candidate) = page.candidates.get(&candidate_id) else {
                     let _ = reply.send(Err("page_candidate_unavailable".into()));
                     return;
-                }
+                };
                 if resource_id.is_some() {
-                    page.request(Some(candidate_id), false, true, None, reply);
+                    let Some(lifetime) = page.views.borrow()[&candidate.view].media.borrow().candidate_lifetime(candidate_id) else {
+                        let _ = reply.send(Err("watch_source_retired".into()));
+                        return;
+                    };
+                    page.request(Some(candidate_id), false, PendingSelection::Promote(lifetime), None, reply);
                     return;
                 }
                 if page.selected.is_some_and(|id| id != candidate_id) {
@@ -788,12 +787,12 @@ impl Pages {
                 page.selected = Some(candidate_id);
                 page.original_page = original_page;
                 page.candidates();
-                page.request(None, original_page, true, None, reply);
+                page.request(Some(candidate_id), original_page, PendingSelection::Selected, None, reply);
             }
-            Operation::PageRead { candidate_id, .. } => page.request(candidate_id, false, false, None, reply),
-            Operation::PageReadElement { candidate_id, .. } => page.request(Some(candidate_id), true, false, None, reply),
+            Operation::PageRead { candidate_id, .. } => page.request(candidate_id, false, PendingSelection::None, None, reply),
+            Operation::PageReadElement { candidate_id, .. } => page.request(Some(candidate_id), true, PendingSelection::None, None, reply),
             Operation::PagePatchCandidate { candidate_id, original_page, patch, .. } =>
-                page.request(Some(candidate_id), original_page, false, Some(patch), reply),
+                page.request(Some(candidate_id), original_page, PendingSelection::None, Some(patch), reply),
             Operation::PageHide { .. } => {
                 let views = page.views.borrow();
                 let view = page
@@ -1034,9 +1033,9 @@ impl Pages {
                         })
                 };
                 let result = result.and_then(|value| {
-                    if let Some((id, lifetime)) = &pending.promote {
+                    if let PendingSelection::Promote(lifetime) = &pending.selection {
                         if *lifetime.borrow() { bail!("watch_source_retired"); }
-                        let id = *id;
+                        let id = pending.candidate_id;
                         let candidate = page.candidates.get(&id).ok_or_else(|| anyhow!("page_candidate_unavailable"))?;
                         let new_view = candidate.view;
                         let old_view = page.selected_view();
@@ -1053,7 +1052,7 @@ impl Pages {
                     }
                     Ok(value)
                 });
-                if result.is_err() && pending.selecting && pending.promote.is_none() {
+                if result.is_err() && matches!(pending.selection, PendingSelection::Selected) {
                     page.selected = None;
                 }
                 let _ = pending
@@ -2041,7 +2040,7 @@ mod candidate_tests {
             let request = Uuid::new_v4();
             let (reply, receiver) = oneshot::channel();
             requests.insert(request, Pending {
-                view, frame, candidate_id, reply, selecting: true, promote: None, patch: false,
+                view, frame, candidate_id, reply, selection: PendingSelection::Selected, patch: false,
             });
             (request, receiver)
         };
@@ -2076,11 +2075,11 @@ mod candidate_tests {
             let (reply, receiver) = oneshot::channel();
             let mut receiver = Some(receiver);
             requests.insert(request, Pending {
-                view, candidate_id: candidate, frame, reply, selecting: true, promote: Some((candidate, staged.clone())), patch: false,
+                view, candidate_id: candidate, frame, reply, selection: PendingSelection::Promote(staged.clone()), patch: false,
             });
             if cancelled { drop(receiver.take()); }
             if let Some(pending) = Pending::take_reply(&mut requests, request, view, frame) {
-                media.commit_candidate(pending.promote.unwrap().0);
+                media.commit_candidate(pending.candidate_id);
                 pending.reply.send(Ok(Value::Null)).unwrap();
             }
             assert!(requests.is_empty());
