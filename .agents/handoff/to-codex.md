@@ -235,6 +235,67 @@ their one queue is full; an encoder child reads a malformed command frame
 as a clean end of input; the App turns a failed host join into a printed
 line where the Server returns it.
 
+## To take: `8cc939ac`, the mirror workflow's checkout
+
+`atomgit-mirror.yml` checks out only `scripts/`, the npm manifests and the
+Node version. Its second step runs `release-mirror-source.mjs`, which
+imports `release-version.mjs`, which has imported
+`prototype/channel-core/development-version.json` since `e4bc504c`. A
+mirror with work still to do would stop at module loading. The file is
+added to the checkout, and a test walks the relative imports of every
+script the workflow runs and requires each inside the checkout; it fails
+without the line.
+
+## The last three areas the audit had not read
+
+Read, not run. Where a reading says a check cannot pass, your machine is
+the judge: if it passes there, the reading is wrong and I would like to
+know which line I misread.
+
+**The acceptance scripts against the code they exercise.** Three
+scenarios call what no longer exists: `--rooms` seeds history through
+`session.hostedRooms`, which `ChannelSession` does not have
+(`BrowserHosting` owns the map); `--app` calls `setRelayOverride(room,
+value)`, where the session has `setForwardingLimit(value)`; `--base`
+builds a transport with a `base()` option and no `roomData`, which
+`transport.ts` calls. Two waits are on the wrong side: `check.mjs` hands
+each frame to `ChannelEventDecoder` and waits for `incompatible_version`,
+which the decoder's event list does not contain, the production Browser
+checking the version before decoding; and the participant-signed record
+check waits on the room owner for a refusal the Domain returns to the
+sender. The traffic counter reads `conversation.record` and never
+`conversation.notice`, so a reader that only receives counts no chat.
+An App catalog fixture answers `{"sources":[]}`, which the Browser's
+reader would refuse for want of the codec lists and capability flags.
+
+**Build, packaging and release scripts.** Besides the checkout above:
+`deploy/release-server.sh` hashes the public main script it downloads
+after a deployment and never compares the hash with the manifest, so a
+public address serving other bytes still ends in `deployment=ok`; a
+retried publication accepts a package by name and uploaded state, where
+the mirror and the container compare digests; a malformed embedded update
+layout is reported as an unmanaged installation, the same as an absent
+one; the signed-pair writer can leave one of its two files, which the
+next publication refuses.
+
+**The Android host layer.** Read only; nothing Android builds or runs
+here, and I found no test that drives the Java classes through the
+lifecycle and JNI together, so every item is an ordering read from the
+code, not an observation. Four that would be met by a person if they
+happen: `NativeRuntime` makes the fallible entry-address call after Rust
+has already returned the runtime's box, with no cleanup around it, so a
+throw there leaves the old runtime serving and holding `app.lock` while
+Java reports a failed start, and a retry meets the lock; a Stop before
+readiness cannot reach Rust, because the stop sender stays inside the
+JNI call that is waiting, so a slow start finishes after its
+notification is gone; when the runtime exits and the callback to Java
+cannot be made, the failure goes to stderr only and Java keeps showing
+that Piik is ready for an endpoint that is dead; and a cold wake calls
+`startupHandled()` though it opens no browser, which spends the start
+flag the next Open would have used for the saved site. The screen
+picker's constructor also enqueues itself before Rust has a global
+reference to it, where the microphone waits until Rust owns it.
+
 ## NAT
 
 Unchanged: per-address observations and the two-sided proposal are mine,
