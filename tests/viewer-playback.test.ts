@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { playbackFailure } from "../src/client/media/viewer-playback.ts";
-import { ChannelVideo, PictureComic } from "../src/client/channel/components/ChannelMedia";
+import { ChannelVideo, ChannelWatchVideo, PictureComic } from "../src/client/channel/components/ChannelMedia";
+import type { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, type ChannelStageProps } from "../src/client/channel/components/ChannelStage";
 import { PlaybackSettings } from "../src/client/components/living/PlaybackSettings";
@@ -11,7 +12,7 @@ import { setCopy } from "../src/client/ui/copy";
 import { en } from "../src/client/locales/en";
 import { useHostPreviewPlayback } from "../src/client/components/living/use-host-preview-playback";
 
-const previewHooks = vi.hoisted(() => ({ active: false, cleanup: [] as (() => void)[] }));
+const previewHooks = vi.hoisted(() => ({ active: false, cleanup: [] as (() => void)[], setState: vi.fn() }));
 vi.mock("../src/client/components/living/HostRemoteControl", () => ({
   HostRemoteControl: () => createElement("button", { id: "input-permission" }),
 }));
@@ -20,7 +21,7 @@ vi.mock("react", async importOriginal => {
   const react = await importOriginal<typeof import("react")>();
   return { ...react,
     useRef: (value: unknown) => previewHooks.active ? { current: value } : react.useRef(value),
-    useState: (value: unknown) => previewHooks.active ? [value, () => {}] : react.useState(value),
+    useState: (value: unknown) => previewHooks.active ? [value, previewHooks.setState] : react.useState(value),
     useEffect: (effect: () => void | (() => void), deps: readonly unknown[]) => {
       if (!previewHooks.active) return react.useEffect(effect, deps);
       const cleanup = effect();
@@ -30,6 +31,33 @@ vi.mock("react", async importOriginal => {
 });
 
 describe("Viewer playback binding", () => {
+  it("refreshes watch fullscreen on WebKit presentation mode changes alone", () => {
+    const page = new EventTarget();
+    const video = Object.assign(new EventTarget(), { ownerDocument: page, setAttribute() {}, readyState: 2,
+      webkitEnterFullscreen() {}, webkitPresentationMode: "inline" });
+    const player = { video, presentation: { kind: "video", element: video }, media: {} } as unknown as WatchPlayer;
+    vi.stubGlobal("document", page);
+    previewHooks.active = true;
+    try {
+      renderToStaticMarkup(createElement(ChannelWatchVideo, { player, owned: false, paused: true, label: "Video", presentation: "full",
+        theaterMode: false, disabled: false, website: false, originalPageAvailable: false,
+        onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn() }));
+      for (const [mode, active] of [["fullscreen", true], ["inline", false]] as const) {
+        video.webkitPresentationMode = mode;
+        previewHooks.setState.mockClear();
+        video.dispatchEvent(new Event("webkitpresentationmodechanged"));
+        expect(previewHooks.setState).toHaveBeenCalledWith(expect.objectContaining({ active, nativeActive: active }));
+      }
+    } finally {
+      for (const cleanup of previewHooks.cleanup.splice(0).reverse()) cleanup();
+      previewHooks.active = false;
+      vi.unstubAllGlobals();
+    }
+    previewHooks.setState.mockClear();
+    video.dispatchEvent(new Event("webkitpresentationmodechanged"));
+    expect(previewHooks.setState).not.toHaveBeenCalled();
+  });
+
   it("distinguishes canceled playback from autoplay denial and actual failures", () => {
     expect(playbackFailure(new DOMException("Paused", "AbortError"))).toBeNull();
     expect(playbackFailure({ name: "AbortError" })).toBeNull();
