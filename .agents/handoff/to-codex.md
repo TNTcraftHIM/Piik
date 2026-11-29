@@ -50,13 +50,14 @@ read it.
 
 **The binding's floors have no reader of their own.** `applied_revision` has
 one writer, `accept_host`. It is compared with a floor in eight places, in
-five different combinations: `read_floor` alone (`relay_conversation`,
-`channel.rs:1158`), all three (`accept_host`, `:2033`), the larger of
-projection and read (`room_topology`, `:2199`, two since `7f25e705` and one
-before it), `projection_floor` alone (`snapshot`, `:2363`, and
-`planning_sessions`, `remote.rs:278`), scope and projection
-(`awaiting_pair_failure`, `remote.rs:41`), `scope_floor` alone
-(`remote.rs:334`). Each reader decides for itself what "current" means, and
+six different combinations: `read_floor` alone (`relay_conversation`,
+`channel.rs:1158`, and `unsupported_host_input`, `:1462`), all three
+(`accept_host`, `:2033`), the larger of projection and read
+(`room_topology`, `:2199`, two since `7f25e705` and one before it),
+`projection_floor` alone (`snapshot`, `:2363`, and `planning_sessions`,
+`remote.rs:278`), scope and projection (`awaiting_pair_failure`,
+`remote.rs:41`), `scope_floor` alone (`input`, `remote.rs:334`). Each
+reader decides for itself what "current" means, and
 the topology read decided wrongly until a fresh build showed it. Accepted
 when each meaning has one name on `Binding` and the readers call it; and
 when `snapshot` and `planning_sessions`, which look at the projection floor
