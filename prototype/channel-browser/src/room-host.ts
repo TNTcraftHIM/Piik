@@ -385,8 +385,8 @@ export class BrowserRoomHost implements HostedRoom {
       }
       const work: HostWork | HostUnsupported = JSON.parse(this.room.dispatch(JSON.stringify(input)));
       if ("type" in work) return work;
+      let result: HistoryResult | undefined;
       try {
-        let result: HistoryResult | undefined;
         if (work.delete) {
           await this.roomTransaction(["rooms", "messages"], "readwrite", tx => {
             tx.objectStore("rooms").delete(this.roomId);
@@ -397,10 +397,10 @@ export class BrowserRoomHost implements HostedRoom {
         else await this.roomTransaction(["rooms"], work.policy ? "readwrite" : "readonly", (tx, _abort, record) => {
           this.savePolicy(tx, record, work.policy);
         }, () => {}, signal);
-        return JSON.parse(this.room.finish(result && JSON.stringify(result)));
       } catch (error) {
         return JSON.parse(this.room.abort(roomErrorCode(error)));
       }
+      return JSON.parse(this.room.finish(result && JSON.stringify(result)));
     });
   }
 
