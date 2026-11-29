@@ -251,7 +251,7 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
             })
             .expect("actual room-host work");
         host.dispatch(input).unwrap();
-        let output = host.finish(None).unwrap();
+        let output = host.finish(None, now).unwrap();
         send(
             core,
             connection,

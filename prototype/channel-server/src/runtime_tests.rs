@@ -421,6 +421,7 @@ fn complete_host_turn(
             _ => None,
         })
         .unwrap();
+    let now = input.now;
     let work = host.dispatch(input).unwrap();
     if let Some(policy) = work.policy {
         room_store
@@ -431,7 +432,7 @@ fn complete_host_turn(
         .history
         .as_ref()
         .map(|request| room_store.history(request).unwrap());
-    let output = host.finish(history).unwrap();
+    let output = host.finish(history, now).unwrap();
     endpoint.request(
         hub,
         json!({"type":"host_output", "roomId":host.policy().id, "output":output}),

@@ -24,7 +24,6 @@ use discovery::Repairs;
 #[derive(Clone)]
 pub struct Channel {
     pub identity: Identity,
-    pub(crate) now: u64,
     id: Uuid,
     name: String,
     icon: IdentityIcon,
@@ -194,7 +193,6 @@ impl Channel {
         let identity = Identity::new(owner_key);
         Self {
             identity,
-            now: 0,
             id: Uuid::new_v4(),
             name: "Piik friends".into(),
             icon: IdentityIcon::default(),
@@ -220,9 +218,8 @@ impl Channel {
         connection: Uuid,
         now: u64,
     ) -> Result<Admitted, &'static str> {
-        self.now = now;
         let admitted = self.identity.admit(input, connection, now)?;
-        self.reconcile();
+        self.reconcile(now);
         Ok(admitted)
     }
 
@@ -232,7 +229,6 @@ impl Channel {
         command: Command,
         now: u64,
     ) -> Result<Outcome, &'static str> {
-        self.now = now;
         let user_id = self
             .identity
             .sessions
@@ -389,7 +385,7 @@ impl Channel {
                         })
                         .collect();
                     for id in affected {
-                        if let Ok(event) = self.host_input(&id, HostAction::Sync) {
+                        if let Ok(event) = self.host_input(&id, HostAction::Sync, now) {
                             events.push(event);
                         }
                     }
@@ -411,7 +407,7 @@ impl Channel {
             _ => return Err("room_unavailable"),
         }
         if broadcast {
-            self.reconcile();
+            self.reconcile(now);
         }
         if let Some(peer) = confirmed_peer.or(observed_peer) {
             let rooms: Vec<_> = self
@@ -434,7 +430,7 @@ impl Channel {
                 .map(|(id, _)| id.clone())
                 .collect();
             for room in rooms {
-                if let Ok(event) = self.host_input(&room, HostAction::Sync) {
+                if let Ok(event) = self.host_input(&room, HostAction::Sync, now) {
                     events.push(event);
                 }
             }
@@ -467,7 +463,7 @@ impl Channel {
 
     pub(crate) fn expire_discovery(&mut self, now: u64) -> bool {
         if self.transports.expire_discovery(now) {
-            self.reconcile();
+            self.reconcile(now);
             return true;
         }
         false
@@ -482,11 +478,11 @@ impl Channel {
         for session_id in expired {
             replies.extend(self.retire_session(session_id));
         }
-        self.reconcile();
+        self.reconcile(now);
         (true, replies)
     }
 
-    pub(crate) fn reconcile(&mut self) {
+    pub(crate) fn reconcile(&mut self, now: u64) {
         let endpoints = self.identity.endpoints();
         self.service_endpoint = self.service_endpoint.filter(|service| {
             self.identity
@@ -648,7 +644,7 @@ impl Channel {
                 });
             }
         }
-        self.reconcile_transports(&endpoints);
+        self.reconcile_transports(&endpoints, now);
     }
 
     pub fn export_state(&self) -> DurableState {
@@ -847,6 +843,7 @@ impl Channel {
         connection: Uuid,
         summary: RoomSummary,
         resume: Option<Uuid>,
+        now: u64,
     ) -> Result<(Vec<(Uuid, Event)>, Vec<RetiredRoomReply>), &'static str> {
         let member = self
             .identity
@@ -924,7 +921,7 @@ impl Channel {
                 binding_id: id,
             },
         )];
-        events.push(self.host_input(&room_id, HostAction::Sync)?);
+        events.push(self.host_input(&room_id, HostAction::Sync, now)?);
         let binding = self
             .remote
             .get_mut(&room_id)
@@ -934,7 +931,7 @@ impl Channel {
             .unwrap();
         binding.invalidate_scope();
         binding.read_floor = binding.revision;
-        self.reconcile();
+        self.reconcile(now);
         Ok((events, replies))
     }
 
@@ -1211,7 +1208,7 @@ impl Channel {
         )))
     }
 
-    pub(crate) fn remove_room(&mut self, id: &str, actor: Uuid) -> Vec<RetiredRoomReply> {
+    pub(crate) fn remove_room(&mut self, id: &str, actor: Uuid, now: u64) -> Vec<RetiredRoomReply> {
         self.restorable_rooms.remove(id);
         let replies = self.remote.remove(id).map_or_else(Vec::new, |mut room| {
             if self.hosting_mode == HostingMode::Lightweight
@@ -1223,7 +1220,7 @@ impl Channel {
             }
             room.drain_replies()
         });
-        self.reconcile();
+        self.reconcile(now);
         replies
     }
 
@@ -1231,6 +1228,7 @@ impl Channel {
         &mut self,
         id: &str,
         action: HostAction,
+        now: u64,
     ) -> Result<(Uuid, Event), &'static str> {
         let endpoints = self.identity.endpoints();
         let remote = self.remote.get_mut(id).ok_or("room_unavailable")?;
@@ -1248,7 +1246,7 @@ impl Channel {
             self.transports.confirmed_pairs(&self.identity),
             self.transports.disconnected_pairs(&self.identity),
             action,
-            self.now,
+            now,
         )?;
         Ok((
             session,
@@ -1264,6 +1262,7 @@ impl Channel {
         id: &str,
         context: RequestContext,
         command: Command,
+        now: u64,
     ) -> Result<(Uuid, Event), &'static str> {
         if let Command::UpdateRoom {
             access,
@@ -1330,7 +1329,7 @@ impl Channel {
             }
             command => HostAction::Command { context, command },
         };
-        self.host_input(id, action)
+        self.host_input(id, action, now)
     }
 
     fn flow_direction(
@@ -1368,7 +1367,6 @@ impl Channel {
     }
 
     pub(crate) fn wake_hosts(&mut self, now: u64) -> Vec<(Uuid, Event)> {
-        self.now = now;
         let due: Vec<_> = self
             .remote
             .iter()
@@ -1390,7 +1388,7 @@ impl Channel {
             }) {
                 continue;
             }
-            if let Ok(event) = self.host_input(&id, HostAction::RouteWake) {
+            if let Ok(event) = self.host_input(&id, HostAction::RouteWake, now) {
                 self.remote
                     .get_mut(&id)
                     .unwrap()
@@ -1404,11 +1402,11 @@ impl Channel {
         events
     }
 
-    pub(crate) fn sync_hosts(&mut self, invalidate_projection: bool) -> Vec<(Uuid, Event)> {
+    pub(crate) fn sync_hosts(&mut self, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
         let ids: Vec<_> = self.remote.keys().cloned().collect();
         ids.into_iter()
             .filter_map(|id| {
-                let event = self.host_input(&id, HostAction::Sync).ok()?;
+                let event = self.host_input(&id, HostAction::Sync, now).ok()?;
                 if invalidate_projection {
                     let binding = self.remote.get_mut(&id).unwrap().binding.as_mut().unwrap();
                     binding.invalidate_scope();
@@ -1423,6 +1421,7 @@ impl Channel {
         id: &str,
         session: Uuid,
         binding: Uuid,
+        now: u64,
     ) -> Result<Vec<RetiredRoomReply>, &'static str> {
         let room = self.remote.get_mut(id).ok_or("room_unavailable")?;
         if !room
@@ -1433,7 +1432,7 @@ impl Channel {
             return Err("stale_room_host");
         }
         let replies = room.pause();
-        self.reconcile();
+        self.reconcile(now);
         Ok(replies)
     }
 
@@ -1449,6 +1448,7 @@ impl Channel {
 
     pub(crate) fn unsupported_host_input(
         &mut self, id: &str, session: Uuid, connection: Uuid, binding_id: Uuid, revision: u64,
+        now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, binding_id, revision)?;
         let reply = match binding.replies.get(&revision) {
@@ -1462,7 +1462,7 @@ impl Channel {
         let needs_read_policy = revision == binding.read_floor && !binding.read_policy_current();
         let mut accepted = self.finish_host_output(id, revision, reply, false);
         if needs_read_policy {
-            accepted.repair_input = Some(self.host_input(id, HostAction::Sync)?);
+            accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)?);
         }
         Ok(accepted)
     }
@@ -1473,6 +1473,7 @@ impl Channel {
         session: Uuid,
         connection: Uuid,
         output: HostOutput,
+        now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
         let reply_valid = match binding.replies.get(&output.revision) {
@@ -2073,7 +2074,7 @@ impl Channel {
             self.transports.clone(),
             self.remote.values().map(|room| room.projection.clone()).collect::<Vec<_>>(),
         ));
-        self.reconcile();
+        self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
         accepted.state_changed = unchanged.as_ref().is_none_or(|(transports, projections)| {
             transports != &self.transports
@@ -2088,7 +2089,7 @@ impl Channel {
             .filter(|(a, b)| current_scope.contains(a) && current_scope.contains(b));
         let graph_changed = previous_pairs.ne(current_pairs);
         if invalidated || graph_changed {
-            accepted.repair_input = Some(self.host_input(id, HostAction::Sync)?);
+            accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)?);
         }
         Ok(accepted)
     }

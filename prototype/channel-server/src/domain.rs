@@ -150,7 +150,7 @@ impl Hub {
                 }
                 self.authority = before.expect("metadata request checkpoint");
                 if let Some((room, context)) = deleted {
-                    let effects = self.authority.failed_room_delete(&room, &context);
+                    let effects = self.authority.failed_room_delete(&room, &context, now());
                     self.apply(effects);
                 }
                 self.send(
@@ -698,7 +698,7 @@ impl Domain {
         }
         if let Some(kinds) = transit {
             let service = piik_channel_core::host::ServiceTransit { endpoint, kinds };
-            if let Ok(effects) = hub.authority.set_service_endpoint(Some(service)) {
+            if let Ok(effects) = hub.authority.set_service_endpoint(Some(service), now()) {
                 hub.apply(effects);
             }
         }

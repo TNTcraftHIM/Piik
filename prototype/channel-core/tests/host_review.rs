@@ -94,7 +94,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
         },
     })
     .unwrap();
-    assert_eq!(host.finish(None).unwrap().projection.publications.len(), 1);
+    assert_eq!(host.finish(None, 0).unwrap().projection.publications.len(), 1);
     endpoints.remove(&publisher);
     let work = host
         .dispatch(HostInput {
@@ -225,7 +225,7 @@ fn unchanged_host_projection_keeps_replies_without_rebroadcasting_room_state() {
     ).unwrap());
     let input = review_register(&mut core, owner, &host);
     host.dispatch(input).unwrap();
-    let first = review_host_turn(&mut core, owner, "emission-review", host.finish(None).unwrap());
+    let first = review_host_turn(&mut core, owner, "emission-review", host.finish(None, 0).unwrap());
     assert!(first.events.iter().any(|(_, event)| matches!(event, Event::State { state }
         if state.channel.rooms.iter().any(|room| room.id == "emission-review" && room.available))),
         "first available projection must reach the client");
@@ -239,7 +239,7 @@ fn unchanged_host_projection_keeps_replies_without_rebroadcasting_room_state() {
         Event::HostInput { input, .. } => Some(input), _ => None,
     }).unwrap();
     host.dispatch(input).unwrap();
-    let unchanged = review_host_turn(&mut core, owner, "emission-review", host.finish(None).unwrap());
+    let unchanged = review_host_turn(&mut core, owner, "emission-review", host.finish(None, 0).unwrap());
     assert!(unchanged.events.iter().any(|(_, event)| matches!(event,
         Event::Reply { room_id: Some(_), request_id: id, result: ReplyResult::Done } if id == "enter")));
     assert!(!unchanged.events.iter().any(|(_, event)| matches!(event, Event::State { .. })));
@@ -252,7 +252,7 @@ fn unchanged_host_projection_keeps_replies_without_rebroadcasting_room_state() {
         Event::HostInput { input, .. } => Some(input), _ => None,
     }).unwrap();
     host.dispatch(input).unwrap();
-    let changed = review_host_turn(&mut core, owner, "emission-review", host.finish(None).unwrap());
+    let changed = review_host_turn(&mut core, owner, "emission-review", host.finish(None, 0).unwrap());
     assert!(changed.events.iter().any(|(_, event)| matches!(event, Event::State { state }
         if state.channel.rooms.iter().any(|room| room.id == "emission-review" && room.reading))));
     assert!(changed.events.iter().any(|(_, event)| matches!(event,
@@ -312,7 +312,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
         let binding = input.binding_id;
         let publisher_user = input.endpoints[&publisher_session].member.user_id;
         host.dispatch(input).unwrap();
-        let mut initial = host.finish(None).unwrap();
+        let mut initial = host.finish(None, 0).unwrap();
         let publication = Uuid::new_v4();
         initial.projection.publications.push(piik_channel_core::wire::PublicationInfo {
             id: publication, room_id: room_id.into(), session_id: publisher_session,
@@ -388,7 +388,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
             })
             .unwrap();
         host.dispatch(input).unwrap();
-        let delayed = host.finish(None).unwrap();
+        let delayed = host.finish(None, 0).unwrap();
 
         let replacement = Uuid::new_v4();
         if case == "requester-replaced" {
@@ -546,7 +546,7 @@ fn room_host_cannot_complete_an_unissued_other_room_request() {
     );
     let input = review_register(&mut core, b, &host);
     host.dispatch(input).unwrap();
-    let mut output = host.finish(None).unwrap();
+    let mut output = host.finish(None, 0).unwrap();
     output.reply = Some(RoomReply {
         context: RequestContext {
             connection: c,
@@ -616,7 +616,7 @@ fn room_entry_waits_for_commit_without_blocking_site_identity() {
     let input = review_register(&mut core, b, &host);
     let binding = input.binding_id;
     host.dispatch(input).unwrap();
-    review_host_turn(&mut core, b, "private-review", host.finish(None).unwrap());
+    review_host_turn(&mut core, b, "private-review", host.finish(None, 0).unwrap());
     review_admit(&mut core, c, "invite");
     let effects = core.handle(
         c,
@@ -726,7 +726,7 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
         &mut core,
         b,
         "concurrent-review",
-        host.finish(None).unwrap(),
+        host.finish(None, 0).unwrap(),
     );
     let publication = Uuid::new_v4();
     let effects = core.handle(
@@ -781,7 +781,7 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
         .iter()
         .any(|(_, e)| matches!(e, Event::HostInput { .. })));
     host.dispatch(input).unwrap();
-    let output = host.finish(None).unwrap();
+    let output = host.finish(None, 0).unwrap();
     let mut forged_delete = output.clone();
     forged_delete.reply.as_mut().unwrap().result =
         piik_channel_core::host::RoomResult::Deleted { data_removed: true };
@@ -857,7 +857,7 @@ fn review_confirm_pairs(
         );
         host.dispatch(review_register(core, endpoints[0].0, &host))
             .unwrap();
-        let mut output = host.finish(None).unwrap();
+        let mut output = host.finish(None, 0).unwrap();
         output.projection.participant_session_ids = vec![endpoints[a].1, endpoints[b].1];
         for reader in [a, b] {
             output
@@ -985,7 +985,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
             );
             let input = review_register(&mut core, source, &host);
             host.dispatch(input).unwrap();
-            review_host_turn(&mut core, source, room, host.finish(None).unwrap());
+            review_host_turn(&mut core, source, room, host.finish(None, 0).unwrap());
             let publication = Uuid::new_v4();
             for (connection, command) in [
                 (
@@ -1040,7 +1040,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                     })
                     .unwrap();
                 host.dispatch(input).unwrap();
-                let mut output = host.finish(None).unwrap();
+                let mut output = host.finish(None, 0).unwrap();
                 if room == "second-review" && !output.projection.flows.is_empty() {
                     checked_conflict = true;
                     let flows = &mut output.projection.flows;
@@ -1281,7 +1281,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
             })
             .unwrap();
         host.dispatch(input).unwrap();
-        host.finish(None).unwrap()
+        host.finish(None, 0).unwrap()
     }
 
     for case in [
@@ -1343,7 +1343,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
         let input = review_register(&mut core, connections[0], &host);
         let relay_user = input.endpoints[&relay].member.user_id;
         host.dispatch(input).unwrap();
-        let mut initial = host.finish(None).unwrap();
+        let mut initial = host.finish(None, 0).unwrap();
         if case == "retired_input" {
             initial.projection.participant_session_ids = sessions.to_vec();
         }
@@ -1701,7 +1701,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
     );
     let input = review_register(&mut core, writer, &host);
     host.dispatch(input).unwrap();
-    let mut output = host.finish(None).unwrap();
+    let mut output = host.finish(None, 0).unwrap();
     let publication = Uuid::new_v4();
     output.projection.publications = serde_json::from_value(json!([{
         "id":publication,"roomId":room,"sessionId":source,"userId":core.identity().1,
@@ -1855,7 +1855,7 @@ fn room_topology_exposes_only_admitted_pairs_inside_the_current_room_scope() {
     );
     host.dispatch(review_register(&mut core, writer, &host))
         .unwrap();
-    let mut output = host.finish(None).unwrap();
+    let mut output = host.finish(None, 0).unwrap();
     let initial = review_host_turn(&mut core, writer, room, output.clone());
     let carrier = initial
         .events
@@ -1944,7 +1944,7 @@ fn relay_candidates_admit_the_writer_and_voice_member_within_the_room_grant() {
     );
     host.dispatch(review_register(&mut core, writer_socket, &host))
         .unwrap();
-    let initial = host.finish(None).unwrap();
+    let initial = host.finish(None, 0).unwrap();
     assert!(initial.projection.relay_session_ids.contains(&writer));
     assert!(!initial.projection.views[&writer].reading);
     review_host_turn(&mut core, writer_socket, room, initial);
@@ -1970,7 +1970,7 @@ fn relay_candidates_admit_the_writer_and_voice_member_within_the_room_grant() {
         })
         .unwrap();
     host.dispatch(input).unwrap();
-    let actual = host.finish(None).unwrap();
+    let actual = host.finish(None, 0).unwrap();
     assert!(!actual.projection.views[&speaker].reading);
     assert_eq!(
         actual.projection.relay_session_ids,
@@ -2159,7 +2159,7 @@ fn new_host_action_uses_the_pending_revision_and_a_later_projection_remains_usab
         Default::default(), core.identity().1, RoomAccess::Public, false, None).unwrap());
     let sync = review_register(&mut core, owner, &host);
     host.dispatch(sync).unwrap();
-    review_host_turn(&mut core, owner, room_id, host.finish(None).unwrap());
+    review_host_turn(&mut core, owner, room_id, host.finish(None, 0).unwrap());
     let enter = |core: &mut Authority, id: &str| {
         core.handle(owner, Request {
             request_id: Some(id.into()),
@@ -2202,7 +2202,7 @@ fn new_host_action_uses_the_pending_revision_and_a_later_projection_remains_usab
     assert!(unsupported(&mut core, first.binding_id).events.is_empty());
 
     host.dispatch(next).unwrap();
-    let mut output = serde_json::to_value(host.finish(None).unwrap()).unwrap();
+    let mut output = serde_json::to_value(host.finish(None, 0).unwrap()).unwrap();
     output["reply"]["result"] = json!({"type":"later_result","value":2});
     let received = review_host_turn(&mut core, owner, room_id, serde_json::from_value(output).unwrap());
     assert!(received.events.iter().any(|(_, event)| matches!(event,

@@ -18,7 +18,7 @@ test("Browser WASM saves room consent, keeps Read separate and derives fresh ser
     const offer = serviceEndpoint && { ...serviceEndpoint, kinds: { screen: true, voice: true, files: true } };
     const work = JSON.parse(host.dispatch(JSON.stringify({ now: 100, bindingId: binding, hostingMode: "lightweight", channelOwnerId: ownerUser, hostSessionId: owner, revision: ++revision, endpoints, confirmedPairs, serviceEndpoint: offer, failedPairs, action })));
     expect(work.history).toBeNull();
-    return JSON.parse(commit ? host.finish() : host.abort("storage_failed"));
+    return JSON.parse(commit ? host.finish(undefined, 100n) : host.abort("storage_failed"));
   };
   const context = { connection: ownerSocket, sessionId: owner, requestId: "preference", now: 100 };
   const preference = (allowed: boolean) => ({ type: "command", context, command: { type: "update_room", roomId: policy.id, ...settings, allowServiceRelay: allowed } });
@@ -74,7 +74,7 @@ test("public Read does not retain pure site forwarding after the saved preferenc
   const turn = (action: object, failedPairs: object[] = []) => {
     host.dispatch(JSON.stringify({ now: 100, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: owner, revision: ++revision,
       endpoints, confirmedPairs, serviceEndpoint: { sessionId: service, connectionId: service, kinds: { screen: true, voice: true, files: true } }, failedPairs, action }));
-    return JSON.parse(host.finish());
+    return JSON.parse(host.finish(undefined, 100n));
   };
   const preference = (allowed: boolean) => ({ type: "command", context: context(owner),
     command: { type: "update_room", roomId: policy.id, ...settings, allowServiceRelay: allowed } });

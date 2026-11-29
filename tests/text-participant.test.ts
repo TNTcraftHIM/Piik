@@ -242,7 +242,7 @@ test('text pagination, replies and mentions use signed Core commands and host co
       if (command.type === 'join') {
         room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: 1,
           endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
-        room.finish();
+        room.finish(undefined, 1n);
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
           selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
             delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] } }));
@@ -266,7 +266,7 @@ test('text pagination, replies and mentions use signed Core commands and host co
             } catch (error) { result = { Err: String(error) }; }
           }
         }
-        const { replies } = JSON.parse(room.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result)));
+        const { replies } = JSON.parse(room.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result), 10n));
         for (const reply of replies) {
           if (reply.record.type === 'history_page' && malformedPage === 'empty-more') reply.record.hasMore = true;
           socket.send(JSON.stringify({ type: 'conversation', packet: JSON.parse(signer.sign(host, JSON.stringify(reply))) }));
@@ -347,7 +347,7 @@ test('text retries keep one nonce across a lost confirmation and sign the curren
         room?.free(); room = new rust.RoomHost(policy); binding = randomUUID();
         room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: 1,
           endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
-        room.finish();
+        room.finish(undefined, 1n);
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
           selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
             delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] } }));
@@ -364,7 +364,7 @@ test('text retries keep one nonce across a lost confirmation and sign the curren
           if (confirmation.inserted) stored.set(key, confirmation.message);
           result = { Ok: { type: 'history', value: confirmation } };
         }
-        const { replies, broadcast } = JSON.parse(room!.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result)));
+        const { replies, broadcast } = JSON.parse(room!.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result), 10n));
         if (broadcast?.notice.type === 'live_message') broadcasts.push(broadcast.notice.message);
         directReplies.push(replies.length);
         for (const reply of replies) if (reply.record.type === 'confirmed') original ??= reply.record.message;
@@ -439,7 +439,7 @@ test('text message reactions use advertised support and Core counted-history non
         result = { Ok: { type: 'history', value: JSON.parse(page.finish(1n)) } };
       }
     }
-    const { replies } = JSON.parse(room.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result)));
+    const { replies } = JSON.parse(room.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result), BigInt(now)));
     return replies as Array<{ record: Record<string, any> }>;
   };
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -453,7 +453,7 @@ test('text message reactions use advertised support and Core counted-history non
       if (command.type === 'join') {
         room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: ++revision,
           endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
-        room.finish();
+        room.finish(undefined, 1n);
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
           selfProfile: { id: user }, state: state() }));
       } else if (command.type === 'conversation') {

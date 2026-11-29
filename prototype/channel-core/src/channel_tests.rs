@@ -154,7 +154,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
         action: HostAction::Sync,
     })
     .unwrap();
-    let mut output = host.finish(None).unwrap();
+    let mut output = host.finish(None, 0).unwrap();
     // Full directory, three active rooms, both publication kinds, voice and one
     // attachment selection per active room. This is not a total catalog limit.
     output.projection.participant_session_ids = sessions.clone();

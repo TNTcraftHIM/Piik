@@ -257,6 +257,7 @@ impl Authority {
     pub fn set_service_endpoint(
         &mut self,
         service: Option<host::ServiceTransit>,
+        now: u64,
     ) -> Result<Effects, &'static str> {
         if service.is_some_and(|service| {
             self.channel.identity.sessions.get(&service.endpoint.session_id).is_none_or(|session| {
@@ -269,9 +270,9 @@ impl Authority {
         let service = service.filter(|offer| offer.kinds != host::TransitKinds::default());
         self.channel.service_endpoint = service.map(|service| service.endpoint);
         self.channel.service_kinds = service.map(|service| service.kinds).unwrap_or_default();
-        self.channel.reconcile();
+        self.channel.reconcile(now);
         let mut effects = Effects::default();
-        self.sync_hosts(&mut effects, true);
+        self.sync_hosts(&mut effects, true, now);
         self.broadcast(None, &mut effects);
         Ok(effects)
     }
@@ -427,6 +428,7 @@ impl Authority {
                             room_id: room_id.clone(),
                             delete_data: true,
                         },
+                        now,
                     ) {
                         Ok((session, event)) => self.deliver(session, event, &mut effects),
                         Err(code) => {
@@ -439,7 +441,7 @@ impl Authority {
                             .pending_room_deletions
                             .insert(room_id.clone(), room.unwrap().summary.creator_id);
                     }
-                    for (room, reply) in self.channel.remove_room(room_id, actor) {
+                    for (room, reply) in self.channel.remove_room(room_id, actor, now) {
                         self.room_reply(&room, reply, &mut effects);
                     }
                     self.broadcast(None, &mut effects);
@@ -479,6 +481,7 @@ impl Authority {
                     connection,
                     room.clone(),
                     *resume_binding,
+                    now,
                 );
                 match result {
                     Ok((events, replies)) => {
@@ -496,15 +499,15 @@ impl Authority {
                 return effects;
             }
             Command::HostUnsupported { room_id, binding_id, revision } => {
-                match self.channel.unsupported_host_input(room_id, session_id, connection, *binding_id, *revision) {
-                    Ok(accepted) => self.finish_host_turn(room_id, accepted, &mut effects),
+                match self.channel.unsupported_host_input(room_id, session_id, connection, *binding_id, *revision, now) {
+                    Ok(accepted) => self.finish_host_turn(room_id, accepted, now, &mut effects),
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
                 }
                 return effects;
             }
             Command::HostOutput { room_id, output } => {
-                match self.channel.accept_host(room_id, session_id, connection, output.clone()) {
-                    Ok(accepted) => self.finish_host_turn(room_id, accepted, &mut effects),
+                match self.channel.accept_host(room_id, session_id, connection, output.clone(), now) {
+                    Ok(accepted) => self.finish_host_turn(room_id, accepted, now, &mut effects),
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
                 }
                 return effects;
@@ -515,7 +518,7 @@ impl Authority {
             } => {
                 match self
                     .channel
-                    .stop_host(room_id, session_id, *binding_id)
+                    .stop_host(room_id, session_id, *binding_id, now)
                 {
                     Ok(replies) => {
                         for (room, reply) in replies {
@@ -531,7 +534,7 @@ impl Authority {
             _ => {}
         }
         if let Some(room) = self.channel.command_room(session_id, &request.command) {
-            match self.channel.forward_room(&room, context, request.command) {
+            match self.channel.forward_room(&room, context, request.command, now) {
                 Ok((session, event)) => self.deliver(session, event, &mut effects),
                 Err(code) => effects.room_error(connection, request.request_id, &room, code),
             }
@@ -548,7 +551,7 @@ impl Authority {
                     self.deliver(recipient, event, &mut effects);
                 }
                 if sync_hosts {
-                    self.sync_hosts(&mut effects, true);
+                    self.sync_hosts(&mut effects, true, now);
                 }
                 if outcome.broadcast {
                     self.broadcast(None, &mut effects);
@@ -570,14 +573,13 @@ impl Authority {
     }
 
     pub fn disconnect(&mut self, connection: Uuid, now: u64) -> Effects {
-        self.channel.now = now;
         let mut effects = Effects::default();
         if let Some(session_id) = self.channel.identity.session_for_connection(connection) {
             self.channel
                 .identity
                 .disconnect(session_id, connection, now);
-            self.channel.reconcile();
-            self.sync_hosts(&mut effects, false);
+            self.channel.reconcile(now);
+            self.sync_hosts(&mut effects, false, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -585,7 +587,7 @@ impl Authority {
 
     /// Room data is already deleted, but the directory checkpoint failed.
     /// Preserve its prior summary as unavailable so removal can be retried.
-    pub fn failed_room_delete(&mut self, id: &str, request: &RequestContext) -> Effects {
+    pub fn failed_room_delete(&mut self, id: &str, request: &RequestContext, now: u64) -> Effects {
         let mut effects = Effects::default();
         if let Some(room) = self.channel.remote.get_mut(id) {
             for (room, reply) in room.pause() {
@@ -594,21 +596,20 @@ impl Authority {
                 }
             }
         }
-        self.channel.reconcile();
+        self.channel.reconcile(now);
         self.broadcast(None, &mut effects);
         effects
     }
 
     /// Expire endpoint activities together, keeping unrelated publications alive.
     pub fn expire(&mut self, now: u64) -> Effects {
-        self.channel.now = now;
         let mut effects = Effects::default();
         let (expired, replies) = self.channel.expire_sessions(now);
         for (room, reply) in replies {
             self.room_reply(&room, reply, &mut effects);
         }
         if expired {
-            self.sync_hosts(&mut effects, true);
+            self.sync_hosts(&mut effects, true, now);
         }
         if self.channel.expire_discovery(now) || expired {
             self.broadcast(None, &mut effects);
@@ -696,7 +697,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, admitted.peer_transport_withdrawn);
+                self.sync_hosts(effects, admitted.peer_transport_withdrawn, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {
@@ -731,15 +732,21 @@ impl Authority {
         ));
     }
 
-    fn sync_hosts(&mut self, effects: &mut Effects, invalidate_projection: bool) {
-        for (session, event) in self.channel.sync_hosts(invalidate_projection) {
+    fn sync_hosts(&mut self, effects: &mut Effects, invalidate_projection: bool, now: u64) {
+        for (session, event) in self.channel.sync_hosts(invalidate_projection, now) {
             self.deliver(session, event, effects);
         }
     }
 
-    fn finish_host_turn(&mut self, room_id: &str, accepted: channel::HostAcceptance, effects: &mut Effects) {
+    fn finish_host_turn(
+        &mut self,
+        room_id: &str,
+        accepted: channel::HostAcceptance,
+        now: u64,
+        effects: &mut Effects,
+    ) {
         if let Some(actor) = accepted.deleted_by {
-            for (room, reply) in self.channel.remove_room(room_id, actor) {
+            for (room, reply) in self.channel.remove_room(room_id, actor, now) {
                 self.room_reply(&room, reply, effects);
             }
             self.broadcast(None, effects);

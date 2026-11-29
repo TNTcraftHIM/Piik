@@ -950,7 +950,6 @@ struct Pending {
 }
 
 struct RoomAuthority {
-    now: u64,
     confirmed_pairs: BTreeSet<(Uuid, Uuid)>,
     channel_owner_id: Uuid,
     binding_id: Uuid,
@@ -1056,7 +1055,7 @@ mod tests {
             };
             host.dispatch(input.clone()).unwrap();
             assert!(
-                host.finish(None)
+                host.finish(None, 0)
                     .unwrap()
                     .projection
                     .capabilities
@@ -1096,7 +1095,7 @@ mod tests {
             }
             input.revision += 1;
             host.dispatch(input.clone()).unwrap();
-            let waiting = host.finish(None).unwrap().projection;
+            let waiting = host.finish(None, 0).unwrap().projection;
             assert_eq!(waiting.requested_pairs().get(&(source, receiver)), Some(&true));
             assert!(waiting.flows.is_empty());
             if !voice {
@@ -1105,7 +1104,7 @@ mod tests {
             input.revision += 1;
             input.confirmed_pairs.insert((source, receiver));
             host.dispatch(input.clone()).unwrap();
-            let projection = host.finish(None).unwrap().projection;
+            let projection = host.finish(None, 0).unwrap().projection;
             if voice {
                 assert!(projection
                     .flows
@@ -1122,7 +1121,7 @@ mod tests {
                 });
                 input.confirmed_pairs = [(source, id(6)), (receiver, id(6))].into();
                 host.dispatch(input).unwrap();
-                let projection = host.finish(None).unwrap().projection;
+                let projection = host.finish(None, 0).unwrap().projection;
                 assert_eq!(projection.views[&receiver].files[0].upstream, Some(id(6)));
                 assert_eq!(projection.views[&id(6)].files[0].upstream, Some(source));
             }
@@ -1190,7 +1189,7 @@ mod tests {
             action: HostAction::Sync,
         })
         .unwrap();
-        host.finish(None).unwrap();
+        host.finish(None, 0).unwrap();
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let settings = serde_json::from_value(serde_json::json!({"ceiling":{"resolution":{"width":640,"height":360},"maxFramerate":30,"maxBitrate":1000000},"degradationPreference":"balanced"})).unwrap();
         host.room
@@ -1239,7 +1238,7 @@ mod tests {
                     _ => panic!("live reaction needs no history write"),
                 })
             };
-            host.finish_peer(prepared.address, result)
+            host.finish_peer(prepared.address, result, now)
                 .unwrap()
                 .replies()
                 .unwrap()
@@ -1442,7 +1441,7 @@ mod tests {
                 host.dispatch(input).unwrap().policy.is_some(),
                 session == browser
             );
-            let output = host.finish(None).unwrap();
+            let output = host.finish(None, 0).unwrap();
             let room = output.projection.snapshot(session, true).unwrap().room;
             assert!(room.authorized && room.hidden);
             assert!(!room.reading);
@@ -1521,7 +1520,7 @@ mod tests {
             // This is the actual domain -> WebSocket -> Browser Rust boundary.
             let input = serde_json::from_str(&serde_json::to_string(&input).unwrap()).unwrap();
             assert!(host.dispatch(input).unwrap().policy.is_some());
-            let output = host.finish(None).unwrap();
+            let output = host.finish(None, 0).unwrap();
             assert_eq!(output.projection.summary.has_password, has_password);
             assert_eq!(output.projection.summary.voice_bitrate, 96_000);
             let restored: RoomState =
@@ -1808,6 +1807,7 @@ impl RoomHost {
         &mut self,
         address: crate::conversation::ConversationAddress,
         mut result: Result<crate::conversation::ConversationResult, &'static str>,
+        now: u64,
     ) -> Result<crate::conversation::ConversationOutcome, &'static str> {
         use crate::conversation::{ConversationRecord, ConversationResult};
         let authority = self.authority.as_mut().ok_or("room_host_offline")?;
@@ -1837,7 +1837,7 @@ impl RoomHost {
         if update_projection {
             self.room.reconcile_with_pairs(
                 &authority.endpoints,
-                authority.now,
+                now,
                 &authority.confirmed_pairs,
             );
         }
@@ -2115,7 +2115,6 @@ impl RoomHost {
         self.room
             .reconcile_with_pairs(&input.endpoints, input.now, &input.confirmed_pairs);
         self.authority = Some(RoomAuthority {
-            now: input.now,
             confirmed_pairs: input.confirmed_pairs,
             channel_owner_id: input.channel_owner_id,
             binding_id: input.binding_id,
@@ -2133,7 +2132,11 @@ impl RoomHost {
         Ok(work)
     }
 
-    pub fn finish(&mut self, history: Option<HistoryResult>) -> Result<HostOutput, &'static str> {
+    pub fn finish(
+        &mut self,
+        history: Option<HistoryResult>,
+        now: u64,
+    ) -> Result<HostOutput, &'static str> {
         let pending = self.pending.as_ref().ok_or("no_room_operation")?;
         if pending.history != history.is_some() {
             return Err("history_result_required");
@@ -2181,7 +2184,7 @@ impl RoomHost {
             let authority = self.authority.as_ref().expect("dispatched room input");
             self.room.reconcile_with_pairs(
                 &authority.endpoints,
-                authority.now,
+                now,
                 &authority.confirmed_pairs,
             );
         }

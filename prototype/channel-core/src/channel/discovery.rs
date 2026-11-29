@@ -672,7 +672,7 @@ impl Discovery<'_> {
     }
 }
 impl Channel {
-    pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>) {
+    pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) {
         let discovery = Discovery {
             identity: &self.identity,
             transports: &self.transports,
@@ -779,7 +779,7 @@ impl Channel {
             &plan.completions,
             &plan.required_retries,
             &self.transports.recovering_pairs(&self.identity),
-            self.now,
+            now,
             limit,
             |book, protected| {
                 plan.finish_admission(
@@ -787,7 +787,7 @@ impl Channel {
                     &self.identity,
                     &mut self.repairs,
                     protected,
-                    self.now,
+                    now,
                     limit,
                     |id| {
                         let room = self.remote.get(id)?;
@@ -808,7 +808,7 @@ impl Channel {
                         &missing,
                         &segments,
                         &mut occupied,
-                        self.now,
+                        now,
                         &limit,
                     );
                 }
@@ -916,8 +916,7 @@ mod tests {
             let turn = |ch: &mut Channel, room: &mut RoomRuntime, now| {
                 room.reconcile_with_pairs(&ep, now, &ch.transports.confirmed_pairs(&ch.identity).collect());
                 ch.remote.get_mut("r").unwrap().projection = Some(room.projection(&ep));
-                ch.now = now;
-                ch.reconcile_transports(&ep);
+                ch.reconcile_transports(&ep, now);
             };
             turn(&mut ch, &mut room, 1);
             let direct_id = row(&ch, direct).unwrap();
@@ -1460,8 +1459,7 @@ mod tests {
         let occupied = stable_ids(&channel.transports);
         let mut attempt = None;
         for now in [3, 4, 5] {
-            channel.now = now;
-            channel.reconcile_transports(&endpoints);
+            channel.reconcile_transports(&endpoints, now);
             assert!(!channel.transports.has_pair(failed.endpoints));
             assert!(!channel.transports.rejected(&failed));
             assert!(
@@ -1495,7 +1493,7 @@ mod tests {
         let (sa, sb) = alternative.sockets;
         assert!(!channel.transports.connected(a, sa, Some(sb), id));
         assert!(channel.transports.connected(b, sb, Some(sa), id));
-        channel.reconcile_transports(&endpoints);
+        channel.reconcile_transports(&endpoints, 5);
         room.reconcile_with_pairs(
             &endpoints,
             6,
@@ -1504,7 +1502,7 @@ mod tests {
         let delivered = room.projection(&endpoints);
         assert_eq!(delivered.views[&dst].files[0].upstream, Some(alternate));
         channel.remote.get_mut("room").unwrap().projection = Some(delivered);
-        channel.reconcile_transports(&endpoints);
+        channel.reconcile_transports(&endpoints, 5);
         assert!(!channel.repairs.contains_key(&("room".into(), edge(direct))));
     }
 

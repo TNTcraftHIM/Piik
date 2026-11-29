@@ -334,13 +334,13 @@ impl RoomHost {
                 .map_err(error)?,
         )
     }
-    pub fn finish_peer(&mut self, address: &str, result: &str) -> Result<String, JsValue> {
+    pub fn finish_peer(&mut self, address: &str, result: &str, now: u64) -> Result<String, JsValue> {
         let address: ConversationAddress = parse(address)?;
         let result: Result<piik_channel_core::conversation::ConversationResult, String> =
             parse(result)?;
         let (replies, broadcast, projection_update) = match result {
             Ok(result) => {
-                let mut outcome = self.room.finish_peer(address, Ok(result)).map_err(error)?;
+                let mut outcome = self.room.finish_peer(address, Ok(result), now).map_err(error)?;
                 let projection_update = outcome.projection_update.take();
                 let (replies, broadcast) = outcome.delivery().map_err(error)?;
                 (replies, broadcast, projection_update)
@@ -386,11 +386,11 @@ impl RoomHost {
         encode(&self.room.dispatch(input).map_err(error)?)
     }
     /// Called only after requested storage completes; this binding sends no network ack.
-    pub fn finish(&mut self, history: Option<String>) -> Result<String, JsValue> {
+    pub fn finish(&mut self, history: Option<String>, now: u64) -> Result<String, JsValue> {
         let result = history
             .map(|value| parse::<HistoryResult>(&value))
             .transpose()?;
-        encode(&self.room.finish(result).map_err(error)?)
+        encode(&self.room.finish(result, now).map_err(error)?)
     }
     pub fn abort(&mut self, code: String) -> Result<String, JsValue> {
         encode(&self.room.abort(code).map_err(error)?)
