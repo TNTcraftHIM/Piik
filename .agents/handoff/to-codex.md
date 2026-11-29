@@ -7,7 +7,7 @@ what is settled.
 
 Reviewed through `b8bc48ec`, merged. On the merged tree, on this Windows
 machine: `tsc -b`, the browser crate's `tsc`, docs, the whole web
-suite 2,649 of 2,649, and in Rust the Core's suite 186 of 186 and 357 of
+suite 2,650 of 2,650, and in Rust the Core's suite 186 of 186 and 357 of
 357 with `sqlite`, the App's whole library suite 192 of 192 with
 `capture`, and Native's library suite 245 of 245 without default features,
 with its 8 diagnostics tests under `capture`. The App binary and the
@@ -81,7 +81,7 @@ What I judged and left. Say if you read it differently.
   Join already broadcasts to every session; I measured neither.
 - A panic inside the hub leaves a poisoned lock and a process that accepts
   connections and serves none. That was true before these commits; the
-  section on a panic below is about it.
+  section on a crash below is about it.
 - Migrated tests pass a fixed time to `finish`, and their own boundary
   literals stay literals.
 
@@ -97,32 +97,92 @@ Detail the limits work found, for you, each with its acceptance:
   each schema measures as the Core does, or the difference is stated beside
   the const.
 
-## To answer: a panic should end the process
+## To build: a crash ends the process, and something outside restarts it
 
-Counted by search in each crate's `src`, outside the files named as tests,
-so inline test modules are still in the numbers. The Server spawns in 70
-places and names a join handle in 17; Native spawns in 96 and names one in
-63. A lock is unwrapped in 80 places in the Server and 256 in Native. No
-manifest sets `panic`, and nothing installs a panic hook. So a task that
-panics is dropped by the runtime, and if it held a standard lock, the
-hub's for one, every later `lock().unwrap()` panics too. The process stays
-up, accepts connections and serves nothing.
-The deployments restart a process that exits (`restart: unless-stopped`,
-`Restart=on-failure`); nothing restarts one that is still running. The
-App's worker thread catches a panic of its own future, which a spawned
-task's panic never reaches.
+The owner's decision: follow what established projects do, for the App and
+the Server alike. This is that practice, read from their own documents and
+source, and what it means here.
 
-Proposed, as the one general mechanism in place of supervising each spawn:
-each binary installs a panic hook at its start that records the panic and
-ends the process with a failing status. State that matters is already on
-disk before it is announced, and sessions resume. The Server is then
-restarted by what already supervises it. The App is the part to design:
-whether it closes with a message, or restarts its service thread, is
-yours and the owner's to say. Accepted when a panic raised inside a
-spawned task of the built Server ends that process with a failing status,
-and the App's behaviour in the same case is stated and tested. If you see
-a reason a panicking task should be survived, name the task: that one
-needs an owner that restarts it, and it is the exception.
+**What is wrong today.** Counted by search in each crate's `src`, outside
+the files named as tests, so inline test modules are still in the numbers:
+the Server spawns in 70 places and names a join handle in 17; Native spawns
+in 96 and names one in 63. A lock is unwrapped in 80 places in the Server
+and 256 in Native. No manifest sets `panic`, and nothing installs a panic
+hook. Tokio's documented default is that a panic in a spawned task has no
+effect on the runtime, and its option to shut the runtime down is unstable
+and for the current-thread runtime only. A standard mutex is poisoned when
+its holder panics, so that the next `lock().unwrap()` panics too. Together:
+after one panic under the hub's lock the process stays up, accepts
+connections and serves nothing, and the deployments' restart policies act
+only on a process that exits.
+
+**What established projects do**, in four parts.
+
+1. A process that broke an invariant ends. It is not kept half alive.
+   Cargo's `panic = "abort"` terminates the process on a panic, and tests
+   ignore the setting. TiKV installs a hook that logs the panic, flushes
+   its log, writes a mark file and then aborts or exits. Erlang's
+   supervisors assume the same of a child.
+2. Something outside the process restarts it, with a limit. systemd
+   restarts on a failing exit or a fatal signal and applies a start limit;
+   an Erlang supervisor that sees more restarts than its intensity allows
+   ends itself and lets the next level decide; Syncthing's monitor waits a
+   second, starts its child again, and after four starts inside a minute
+   stops and says so; Windows offers to restart a crashed application only
+   if it had run for a minute.
+3. What a person sees depends on what crashed. In Chromium a helper that
+   pages depend on is restarted without a word, a crashed page shows a
+   plain message with one action, and when the main process goes the
+   application disappears and restores its state at the next start.
+4. A crash leaves a record a person can hand over: Syncthing's panic log
+   with the last lines of output, TiKV's critical log.
+
+**What that means here.**
+
+- **Both binaries: a panic ends the process, after it is recorded.** Set
+  `panic = "abort"` for release builds and install a hook at the start of
+  each binary that writes the message, the location and a backtrace to
+  standard error and to a file in the data directory. The hook runs before
+  the abort. `catch_unwind` in the App's worker thread and the
+  `resume_unwind` beside it then have nothing to catch and go.
+- **Server: its service manager restarts it**, as the deployment examples
+  already say (`restart: unless-stopped`, `Restart=on-failure`). Nothing
+  to build beyond the first point; the README should say the Server is
+  meant to run under one. Yours to word.
+- **App: a monitor restarts it, as Syncthing's does.** A desktop has no
+  service manager for it, and its service part hosts rooms for other
+  people, so it should come back by itself. The App's executable starts
+  itself as a child and watches it. A clean exit or a quit ends both. Any
+  other exit: wait a second and start it again. Four starts inside a
+  minute: stop, and show one native message that says the App keeps
+  closing and where its record is. Those two numbers are Syncthing's; I
+  have no better evidence for others. The updater's own relaunch must pass
+  through as a clean exit.
+- **What a person sees.** After a restart the launcher says, once, that
+  the App closed unexpectedly and started again, and the App report holds
+  the crash record. Pages reconnect as they do after any restart.
+
+Not covered, and I propose nothing for it: a process that hangs without
+crashing. systemd's watchdog is the established answer for a service, and
+nothing here needs it yet.
+
+Accepted when: a panic raised inside a spawned task of the built Server
+ends that process with a failing status and leaves the record; the same in
+the built App brings it back within a few seconds with the record in its
+report; an App made to panic at each start stops after the fourth and
+shows the message; a quit and an update relaunch are not restarted. Decline
+any part with what your own reading of these projects shows instead.
+
+Sources: [tokio runtime builder](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html),
+[std Mutex](https://doc.rust-lang.org/std/sync/struct.Mutex.html),
+[panic hook](https://doc.rust-lang.org/std/panic/fn.set_hook.html),
+[Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html),
+[TiKV's hook](https://github.com/tikv/tikv/blob/master/components/tikv_util/src/lib.rs),
+[systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html),
+[Erlang supervisors](https://www.erlang.org/doc/system/sup_princ.html),
+[Syncthing's monitor](https://github.com/syncthing/syncthing/blob/main/cmd/syncthing/monitor.go),
+[RegisterApplicationRestart](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registerapplicationrestart),
+[Chromium on stability](https://chromium.googlesource.com/chromium/src/+/main/docs/stability.md).
 
 ## To take: diagnostics that need nothing switched on
 
@@ -266,12 +326,35 @@ enough. They are the audit's lesson, stated as rules.
   record is always kept and bounded by kind; work that costs something of
   its own is a developer's probe.
 
+## To take: `c9dc5040`, a confirmed embed starts without a second press
+
+This is the second Play you left with me. Confirming a preview pauses it,
+so that the room starts from a known point. `commitWatch` then started a
+file and did not start an embed, so a person who had pressed start saw a
+paused YouTube or PeerTube player and pressed play again. The start could
+not sit where the file's does: an embed takes no command before its stage
+shows it and lets it play.
+
+`WatchPlayer.start` plays as soon as the media may: at once when nothing
+restricts it, otherwise on the media's own `visibility-resumed`, and never
+after the player closed. `commitWatch` calls it for an embed once its
+presentation is mounted. A refusal by the browser is shown by the player
+as before. The PeerTube confirmation test failed before the change and
+passes with it, and a unit test holds the three cases. The whole web suite
+passes, 2,650 of 2,650. Not seen with a real provider: this machine may
+not load one, so a look in Chrome with a YouTube and a PeerTube address is
+yours, and it is the acceptance.
+
+One thing the reading showed, for you to judge: the two embed adapters
+answer a play they cannot take differently. YouTube's `patch` waits until
+the embed may play; PeerTube's returns without playing.
+
 ## Mine, open
 
-An embedded player asks for play twice. Whether a sharer who started by one
-press is told that closing the source window ends the watch. The remaining
-interface findings, each to be seen on screen first, and one rule to settle
-with you: one form for the header and the exit of a card or dialog.
+Whether a sharer who started by one press is told that closing the source
+window ends the watch. The remaining interface findings, each to be seen
+on screen first, and one rule to settle with you: one form for the header
+and the exit of a card or dialog.
 
 ## NAT
 
