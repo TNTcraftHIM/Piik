@@ -41,6 +41,46 @@ either the viewer moves to the direct pair once it confirms and the relay's
 output is released, or the reason it stays is stated. Not asked for: a new
 timer or a delay before the relay path may carry.
 
+## To answer: two things a picture of fields against their writers shows
+
+The owner asked whether the functions and lifetimes had been drawn and
+looked at. They had not since the first map. Drawn now, from the source and
+with no model: for a type, each field against the functions that write and
+read it.
+
+**The binding's floors have no reader of their own.** `applied_revision` has
+one writer, `accept_host`. It is compared with a floor in eight places, in
+five different combinations: `read_floor` alone (`relay_conversation`,
+`channel.rs:1158`), all three (`accept_host`, `:2033`), the larger of
+projection and read (`room_topology`, `:2199`, two since `7f25e705` and one
+before it), `projection_floor` alone (`snapshot`, `:2363`, and
+`planning_sessions`, `remote.rs:278`), scope and projection
+(`awaiting_pair_failure`, `remote.rs:41`), `scope_floor` alone
+(`remote.rs:334`). Each reader decides for itself what "current" means, and
+the topology read decided wrongly until a fresh build showed it. Accepted
+when each meaning has one name on `Binding` and the readers call it; and
+when `snapshot` and `planning_sessions`, which look at the projection floor
+alone, are said to need no read policy or are given it.
+
+**In the page, watching and screen sharing have no owner object.**
+`ChannelSession` is 3,770 lines, 62 fields and 241 methods. By the feature a
+method's name belongs to: watching 61 methods and 710 lines, screen sharing
+47 and 681, rooms 35 and 450, chat 22 and 321, voice 7 and 19, files 8 and
+47. Voice, files, media, transport and the App each have their own class,
+which is why their rows are small. Watching keeps four fields of its own in
+the session (`waitingWatchPages`, `declinedSources`, `watchRouting`,
+`watching`), and each is also written by the state application and the
+teardown, whose fifteen methods write into nearly every feature's fields.
+So what happens to a watch on a snapshot, a reconnect and a close is decided
+outside the watch's own methods. The defects this review found in watching
+sat in that seam: the successor handoff inside `applyState`, the route
+record cleared in three places, the stop that retires before it is
+confirmed. I will bring a written boundary for a watch owner, as
+`VoiceParticipation` is for voice, before any code moves. You wrote that
+your maps support keeping `commitWatch` across its owners and that moving
+that function alone would add callback coupling; I agree about one function
+alone. Say what else your maps showed against an owner for the whole of it.
+
 Mine, open: an embedded player asks for play twice; the remaining interface
 findings; whether a sharer who started by one press is told that closing the
 source window ends the watch. The owner's to decide, and told: whether the
