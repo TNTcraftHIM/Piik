@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET } from "../scripts/app-package-targets.mjs";
-import { SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
+import { serverReleaseNames, SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
 import { readReleaseArtifacts } from "../scripts/release-artifacts.mjs";
 import { signUpdateIndex } from "../scripts/release-update-index.mjs";
 
@@ -24,14 +24,15 @@ beforeEach(() => {
   vi.stubEnv("PIIK_UPDATE_PUBLIC_KEY", publicHex);
   root = mkdtempSync(join(tmpdir(), "piik-update-index-"));
   for (const target of [...SERVER_PACKAGE_TARGETS, ...APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET]) {
-    const server = SERVER_PACKAGE_TARGETS.some(candidate => candidate.id === target.id);
-    const artifact = `${target.id}.${target.id === "android-universal" ? "apk" : "zip"}`;
+    const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target.id);
+    const server = serverTarget && serverReleaseNames(serverTarget, revision);
+    const artifact = server?.artifact ?? `piik-app-${target.id}.${target.id === "android-universal" ? "apk" : "zip"}`;
     writeFileSync(join(root, artifact), target.id);
     writeFileSync(join(root, `${target.id}.release.json`), JSON.stringify({
       schema: 2, version, revision, target: target.id, artifact, artifactSha256: sha(target.id),
-      ...(server ? { manifest: `${target.id}.manifest.tsv`, manifestSha256: sha("manifest") } : {}),
+      ...(server ? { manifest: server.manifest, manifestSha256: sha("manifest") } : {}),
     }));
-    if (server) writeFileSync(join(root, `${target.id}.manifest.tsv`), "manifest");
+    if (server) writeFileSync(join(root, server.manifest), "manifest");
     else writeFileSync(join(root, `${artifact}.sha256`), `${sha(target.id)}  ${artifact}\n`);
   }
 });
@@ -71,6 +72,18 @@ describe("signed update index", () => {
     rmSync(join(root, "update.json.sig"));
     expect(() => readReleaseArtifacts(root, version, revision, options)).toThrow("must both be present");
   });
+
+  it.each([["windows-amd64", "linux-amd64"], ["server", "server-linux-arm64"]])(
+    "refuses to sign a %s descriptor relabelled as %s", (first, second) => {
+      for (const [actual, claimed] of [[first, second], [second, first]] as const) {
+        const path = join(root, `${actual}.release.json`);
+        const descriptor = JSON.parse(readFileSync(path, "utf8"));
+        writeFileSync(path, JSON.stringify({ ...descriptor, target: claimed }));
+      }
+      expect(() => run()).toThrow("Release artifact name mismatch");
+      expect(existsSync(join(root, "signed"))).toBe(false);
+    },
+  );
 
   it("refuses unsigned updater publication", () => {
     const result = dryRun("");
@@ -135,7 +148,7 @@ describe("signed update index", () => {
     rmSync(descriptor);
     expect(() => run()).toThrow("every registered Server and App target");
     writeFileSync(descriptor, original);
-    writeFileSync(join(root, "windows-amd64.zip"), "changed bytes");
+    writeFileSync(join(root, "piik-app-windows-amd64.zip"), "changed bytes");
     expect(() => run()).toThrow("checksum mismatch");
     expect(existsSync(join(root, "signed"))).toBe(false);
   });

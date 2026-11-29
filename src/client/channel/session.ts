@@ -83,6 +83,27 @@ interface ScreenWatch {
   operation?: Promise<void>;
 }
 
+/**
+ * What this page intends toward one watch source or screen publication: to follow it once it can, to follow it, or
+ * to stay away. The confirmed subscription stays the room's, read from its snapshot, and player readiness stays Stage's.
+ *
+ * A change of state replaces the record's object and a change of a field writes in place. Code that awaits and then
+ * asks whether the record it started from is still the current one compares objects, and relies on this.
+ */
+interface SourceIntent {
+  roomId: string;
+  /** The route this page's person chose by a switch that succeeded. A named successor starts with its predecessor's. */
+  preference?: WatchMode;
+  /** The routes this page took by itself for the source. While it has any, the page chooses, not the person. */
+  routes?: Set<WatchMode>;
+}
+/**
+ * A successor the room named waits until this page follows it, carrying the source it replaces and the mode this page
+ * received that one by. A source this page left stays left until the room no longer names it or a successor of it.
+ */
+type WaitingSource = SourceIntent & { state: "waiting"; predecessor: { kind: "watch" | "screen"; id: string }; priorMode: WatchMode; browser: boolean };
+type Intent = WaitingSource | SourceIntent & { state: "followed" | "left" };
+
 async function waitForDisplaySurface(track: MediaStreamTrack, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   if (track.readyState !== "live") throw new Error("capture_unavailable");
@@ -253,15 +274,8 @@ export class ChannelSession {
   private captureLifetime = new AbortController();
   private readonly pendingActions = new Set<string>();
   private readonly stages = new Map<string, Stage>();
-  private waitingWatchPages = new Map<string, {
-    roomId: string;
-    priorMode: WatchMode;
-    explicitMode?: WatchMode;
-    predecessor: { kind: "watch" | "screen"; id: string };
-    browser: boolean;
-  }>();
-  // Sources this page left, by room: until the room sees the leave it can still name them on a successor.
-  private declinedSources = new Map<string, string>();
+  /** How this page follows each watch source or screen it follows, waits to follow or left, by the source's id. */
+  private readonly intents = new Map<string, Intent>();
   private local = new Map<string, { admitted: boolean; roomId: string; kind: "screen" | "voice"; stream: MediaStream; microphone?: MicrophoneInput; audio?: HostAudio; camera?: boolean }>();
   private readonly voice = new VoiceParticipation({
     local: this.local,
@@ -418,7 +432,7 @@ export class ChannelSession {
     }
     const remoteControls = new Map([...(patch.remoteControls ?? this.view.remoteControls)].filter(([id]) => ownedScreens.has(id)));
     const errorRoomId = "error" in patch ? patch.errorRoomId : this.view.errorRoomId;
-    this.view = { ...this.view, ...patch, hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set(this.waitingWatchPages.keys()), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
+    this.view = { ...this.view, ...patch, hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
       externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable, ownedScreens, localScreens, remoteControls };
@@ -687,7 +701,7 @@ export class ChannelSession {
     const previousRooms = this.view.state?.channel.rooms;
     // A room writer can resume while this endpoint's channel socket stays connected.
     for (const activity of state.watchActivities) {
-      if (this.watchPlayer(activity.id) || this.waitingWatchPages.has(activity.id)) continue;
+      if (this.watchPlayer(activity.id) || this.waitingFor(activity.id)) continue;
       const room = state.channel.rooms.find(room => room.id === activity.roomId);
       if (!room?.available || !room.authorized || (!restoring && !previousRooms?.some(previous =>
         previous.id === room.id && !previous.available))) continue;
@@ -723,23 +737,27 @@ export class ChannelSession {
     // A room names a predecessor only in the snapshot of a viewer that watched it, until that viewer joins or
     // declines the successor, so a named successor is followed unless this page holds, opens or declined it.
     // A named predecessor never returns: a declined source that is neither present nor named is settled.
-    for (const [id, roomId] of this.declinedSources) {
-      if (canFollow(roomId) && !state.watchActivities.some(next => next.id === id || next.predecessor?.id === id)
-        && !state.publications.some(next => next.id === id || next.kind === "screen" && next.predecessor?.id === id)) this.declinedSources.delete(id);
+    for (const [id, { roomId, state: kind }] of this.intents) {
+      if (kind === "left" && canFollow(roomId) && !state.watchActivities.some(next => next.id === id || next.predecessor?.id === id)
+        && !state.publications.some(next => next.id === id || next.kind === "screen" && next.predecessor?.id === id)) this.unleave(id);
     }
-    const declined = (next: { id: string; predecessor?: { id: string } }) => this.declinedSources.has(next.id) || !!next.predecessor && this.declinedSources.has(next.predecessor.id);
+    const left = (id: string) => this.intents.get(id)?.state === "left";
+    const declined = (next: { id: string; predecessor?: { id: string } }) => left(next.id) || !!next.predecessor && left(next.predecessor.id);
     const nextScreens = state.publications.filter(next => next.kind === "screen" && next.predecessor && canFollow(next.roomId) && !declined(next)
       && !this.watching.has(next.id) && !state.subscriptions.includes(next.id));
     const nextWatches = state.watchActivities.filter(next => next.predecessor && canFollow(next.roomId) && !declined(next)
-      && !this.watchPlayer(next.id) && !this.pendingWatchPlayer(next.id) && !this.waitingWatchPages.has(next.id)
+      && !this.watchPlayer(next.id) && !this.pendingWatchPlayer(next.id) && !this.waitingFor(next.id)
       && !state.watchSubscriptions.some(sub => sub.id === next.id));
     for (const next of nextWatches) {
       const predecessor = next.predecessor!;
-      // The receiving method is this page's choice: carry it from the source it watched, through any successor still pending.
-      const prior = [...this.waitingWatchPages].find(([id, waiting]) => id === predecessor.id || waiting.predecessor.id === predecessor.id)?.[1];
-      const explicitMode = prior ? prior.explicitMode : this.watchRouting.has(predecessor.id) ? undefined : this.watchPlayer(predecessor.id)?.mode ?? undefined;
+      // The receiving method is the person's choice: carry it from the source this page watched, through any successor still pending.
+      const prior = [...this.waitingSources()].find(([id, waiting]) => id === predecessor.id || waiting.predecessor.id === predecessor.id)?.[1];
+      const source = this.intents.get(predecessor.id);
+      const preference = prior ? prior.preference : source?.routes ? undefined : source?.preference;
       const priorMode = prior?.priorMode ?? previous?.watchSubscriptions.find(sub => sub.id === predecessor.id)?.mode ?? "direct";
-      this.waitingWatchPages.set(next.id, { roomId: next.roomId, priorMode, explicitMode, predecessor, browser: canWatchInBrowser(next.source) });
+      // A successor starts with no routes of its own, after the sources already waiting.
+      this.intents.delete(next.id);
+      this.intents.set(next.id, { roomId: next.roomId, state: "waiting", preference, predecessor, priorMode, browser: canWatchInBrowser(next.source) });
     }
     if (restoring) {
       // A leave made offline never reached the room, which still names the successor.
@@ -800,24 +818,23 @@ export class ChannelSession {
       publicationReactions: new Map([...this.view.publicationReactions].filter(([id]) => state.publications.some(publication => publication.id === id
         && canRead(publication.roomId) && !freshBindings.has(publication.roomId)))),
     });
-    for (const [id, waiting] of this.waitingWatchPages) {
+    for (const [id, waiting] of this.waitingSources()) {
       const next = state.watchActivities.find(activity => activity.id === id);
       const joined = state.watchSubscriptions.some(sub => sub.id === id);
       const player = this.watchPlayer(id);
       if (!next || !canFollow(waiting.roomId) || (!joined && previous?.watchSubscriptions.some(sub => sub.id === id))
         || waiting.browser && joined && player) {
-        this.waitingWatchPages.delete(id);
+        this.stopWaiting(id, waiting);
         this.patch({});
         continue;
       }
       if (nextWatches.includes(next) || restoring && !player && (waiting.browser || !joined)) {
         const socket = this.socket;
-        const opening = waiting.browser ? this.joinWatch(id, waiting.explicitMode) : this.request({ type: "join_watch", roomId: waiting.roomId, id, mode: "direct" }, undefined, waiting.roomId);
+        const opening = waiting.browser ? this.joinWatch(id, waiting.preference) : this.request({ type: "join_watch", roomId: waiting.roomId, id, mode: "direct" }, undefined, waiting.roomId);
         void opening.catch(error => {
-          // The activity is gone: nothing to decline, and this entry keeps the receiving method for the successor the room names next.
+          // The activity is gone: nothing to decline, and this record keeps the receiving method for the successor the room names next.
           if (error instanceof Error && error.message === "watch_unavailable") return;
-          if (this.socket === socket && this.waitingWatchPages.get(id) === waiting) {
-            this.waitingWatchPages.delete(id);
+          if (this.socket === socket && this.intents.get(id) === waiting) {
             this.declineSuccessor(waiting.roomId, { kind: "watch", id });
             this.patch({});
           }
@@ -827,17 +844,22 @@ export class ChannelSession {
       const before = previous?.watchActivities.find(activity => activity.id === id);
       if (before?.byteSource && previous?.watchSubscriptions.some(sub => sub.id === id)) continue;
       if (waiting.priorMode === "peer" || !(this.view.pagePlayer && originalWatchURL(next.source)) || next.playback.timeline === "program") {
-        if (waiting.explicitMode === "peer") void this.joinWatch(id, "peer").catch(() => {});
+        if (waiting.preference === "peer") void this.joinWatch(id, "peer").catch(() => {});
         else {
-          this.watchRouting.set(id, new Set(["peer"]));
+          this.takeRoute(id, waiting.roomId, "peer");
           void this.action(`watch-video:${id}`, () => this.joinWatchRoute(id, "peer")).catch(() => {});
         }
       }
     }
-    for (const id of [...this.watchRouting.keys()]) {
+    for (const [id, follow] of this.intents) {
       const player = this.watchPlayer(id);
-      if (player) void this.followWatchFailure(id, player);
-      else if (!state.watchActivities.some(activity => activity.id === id)) this.watchRouting.delete(id);
+      if (player) { if (follow.routes) void this.followWatchFailure(id, player); }
+      else if (!state.watchActivities.some(activity => activity.id === id)) {
+        // The source is gone and nothing plays it: a followed record ends. One the page left stays until the room
+        // names neither it nor a successor, and takes no routes further.
+        if (follow.state === "followed") this.intents.delete(id);
+        else delete follow.routes;
+      }
     }
     for (const next of nextScreens) {
       const socket = this.socket;
@@ -1309,7 +1331,7 @@ export class ChannelSession {
     for (const member of state?.voice ?? []) {
       if (member.sessionId === this.view.sessionId) rooms.add(member.roomId);
     }
-    for (const waiting of this.waitingWatchPages.values()) rooms.add(waiting.roomId);
+    for (const [, waiting] of this.waitingSources()) rooms.add(waiting.roomId);
     for (const [, player] of this.watchPlayers()) rooms.add(player.roomId);
     return rooms;
   }
@@ -2290,7 +2312,7 @@ export class ChannelSession {
       if (signal?.aborted) throw new DOMException("Capture cancelled", "AbortError");
       this.watching.get(publicationId)?.retry?.controller.abort();
       this.watching.set(publicationId, watch);
-      this.declinedSources.delete(publicationId);
+      this.unleave(publicationId);
       try {
         const app = this.app;
         const publication = this.view.state?.publications.find(value => value.id === publicationId);
@@ -2338,7 +2360,7 @@ export class ChannelSession {
     return this.action(`watch:${publicationId}`, async () => {
       this.retireWatch(publicationId);
       const roomId = this.view.state?.publications.find(value => value.id === publicationId)?.roomId;
-      if (roomId) this.declinedSources.set(publicationId, roomId);
+      if (roomId) this.leave(publicationId, roomId);
       this.refreshActivity();
       if (this.view.connection === "connected") await this.request({ type: "subscribe", publicationId, enabled: false });
     }, false);
@@ -2648,7 +2670,7 @@ export class ChannelSession {
   private retireWatchPlayer(id: string, reason?: string): void { this.watchStage(id)?.retireWatch(id, reason); }
   private async joinWatchAndSyncClock(id: string, player: WatchPlayer, mode: WatchMode): Promise<void> {
     player.mode = mode;
-    this.declinedSources.delete(id);
+    this.unleave(id);
     const start = performance.now();
     await this.request({ type: "join_watch", roomId: player.roomId, id, mode }, event => {
       if (!player.signal.aborted && event.type === "watch_ready"
@@ -2665,7 +2687,7 @@ export class ChannelSession {
     await Promise.all([...this.watchPlayers()].map(async ([id, player]) => {
       // Once the candidate requests its mode, it owns the subscription until commit or cancellation.
       if (player.mode === null || player.signal.aborted || this.hasJoiningWatchCandidate(id)
-        || this.waitingWatchPages.get(id)?.browser && this.pendingActions.has(`watch-video:${id}`)) return;
+        || this.waitingFor(id)?.browser && this.pendingActions.has(`watch-video:${id}`)) return;
       try {
         await this.joinWatchAndSyncClock(id, player, player.mode);
         if (player.owner && this.watchPlayer(id) === player) await this.reconcileWatchBytes(id, player);
@@ -3047,8 +3069,9 @@ export class ChannelSession {
         await player.inheritListening(this.watchPlayer(id));
         const activity = this.view.state?.watchActivities.find(activity => activity.id === id);
         if (!activity || this.pendingWatchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
-        this.watchRouting.delete(id);
-        this.waitingWatchPages.delete(id);
+        this.preferRoute(id, "direct");
+        const waiting = this.waitingFor(id);
+        if (waiting) this.stopWaiting(id, waiting);
         this.stage(player.roomId).confirmWatch(id, player);
         player.update(activity.playback);
         const state = this.view.state;
@@ -3150,17 +3173,15 @@ export class ChannelSession {
       } else this.finishSourceSelection(roomId, selection);
     }
   }
-  /** The routes this endpoint has taken for an activity it joined without naming one. A named route is its person's choice and is not left alone. */
-  private readonly watchRouting = new Map<string, Set<WatchMode>>();
   private async watchRoutesOf(activity: WatchActivity): Promise<WatchMode[]> {
     const hls = activity.byteSource?.format === "hls" && !canReceivePeerWatch("hls") && (await import("./watch-hls")).Hls.isSupported();
     return watchRoutes(activity, format => canReceivePeerWatch(format, hls), this.watchPlayer(activity.id));
   }
   /** A route that failed gives its place to the next one this endpoint has not taken for the activity. */
   private async followWatchFailure(id: string, player: WatchPlayer): Promise<void> {
-    const taken = this.watchRouting.get(id), key = `watch-video:${id}`;
+    const taken = this.intents.get(id)?.routes, key = `watch-video:${id}`;
     const failed = () => !!player.error && player.error !== "watch_update_failed" && player.error !== "watch_live_position_unavailable"
-      && this.watchRouting.get(id) === taken && this.watchPlayer(id) === player && !this.pendingActions.has(key);
+      && this.intents.get(id)?.routes === taken && this.watchPlayer(id) === player && !this.pendingActions.has(key);
     if (!taken || player.owner || !failed()) return;
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     const next = activity && (await this.watchRoutesOf(activity).catch(() => [])).find(route => !taken.has(route));
@@ -3173,12 +3194,11 @@ export class ChannelSession {
   }
   joinWatch = (id: string, mode?: WatchMode, reportError: ReportError = true): Promise<void> => this.action(`watch-video:${id}`, async () => {
     if (mode) {
-      if (mode === "peer" && this.waitingWatchPages.get(id)?.browser) {
+      if (mode === "peer" && this.waitingFor(id)?.browser) {
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
         if (!activity || !(await this.watchRoutesOf(activity)).includes(mode)) throw new Error("watch_source_unavailable");
       }
-      await this.joinWatchRoute(id, mode);
-      this.watchRouting.delete(id);
+      await this.joinWatchRoute(id, mode, true);
       return;
     }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
@@ -3186,15 +3206,21 @@ export class ChannelSession {
     // The site's route asks nothing; only without it does what this browser can receive matter.
     // With no route at all, the direct one names what is missing.
     const route = watchRoutes(activity, () => false, this.watchPlayer(id))[0] ?? (await this.watchRoutesOf(activity))[0] ?? "direct";
-    this.watchRouting.set(id, new Set([route]));
+    this.takeRoute(id, activity.roomId, route);
     await this.joinWatchRoute(id, route);
   }, reportError).finally(() => {
     const player = this.watchPlayer(id);
     if (player) void this.followWatchFailure(id, player);
   });
-  private async joinWatchRoute(id: string, mode: WatchMode): Promise<void> {
+  private async joinWatchRoute(id: string, mode: WatchMode, manual = false): Promise<void> {
     const current = this.watchPlayer(id);
-    if (current?.mode === mode && !current.error && current.presentation.kind !== "external") return;
+    if (current?.mode === mode && !current.error && current.presentation.kind !== "external") {
+      if (manual) {
+        await current.ready();
+        if (this.watchPlayer(id) === current) this.preferRoute(id, mode);
+      }
+      return;
+    }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
     if (mode === "peer") {
@@ -3202,21 +3228,21 @@ export class ChannelSession {
       if (!source) throw new Error("watch_source_unavailable");
       await this.joinWatchMedia(id, createResourceWatchMedia(source, (resourceId, offset, length, signal) =>
         this.watchBytes.read(activity.roomId, id, source, resourceId, offset, length, signal),
-      { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode);
+      { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode, manual);
       return;
     }
     const url = activity.source.kind === "media" ? activity.source.url : activity.source.mediaUrl;
     if (url) {
-      await this.joinWatchMedia(id, new HTMLVideoMedia(url, activity.source.kind === "media" ? directWatchFormat(new URL(url)) : undefined, activity.playback.timeline));
+      await this.joinWatchMedia(id, new HTMLVideoMedia(url, activity.source.kind === "media" ? directWatchFormat(new URL(url)) : undefined, activity.playback.timeline), mode, manual);
       return;
     }
     const embed = sharedWatchEmbed(activity.source);
     if (!embed) throw new Error(originalWatchURL(activity.source) ? "watch_page_required" : "watch_source_unavailable");
     if (!canWatchInBrowser(activity.source, current)) throw new Error("watch_media_unsupported");
     await this.joinWatchMedia(id, embed.provider === "youtube"
-      ? new YouTubeMedia(embed.id, undefined, true) : new PeerTubeMedia(embed.id, true));
+      ? new YouTubeMedia(embed.id, undefined, true) : new PeerTubeMedia(embed.id, true), mode, manual);
   }
-  private async joinWatchMedia(id: string, media: WatchMedia, mode: WatchMode = "direct"): Promise<void> {
+  private async joinWatchMedia(id: string, media: WatchMedia, mode: WatchMode, manual: boolean): Promise<void> {
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) { media.close(); throw new Error("watch_unavailable"); }
     const previous = this.watchPlayer(id);
@@ -3240,6 +3266,7 @@ export class ChannelSession {
         player.mode = mode;
         if (previous.mode === mode) player.inheritClock(previous);
         stage.useWatch(id, player);
+        if (manual) this.preferRoute(id, mode);
         player.update(current.playback);
         this.patch({});
         if (embedded) await media.waitForPresentation?.(player.signal).catch(() => {});
@@ -3256,7 +3283,8 @@ export class ChannelSession {
     this.stage(player.roomId).useWatch(id, player);
     player.update(activity.playback);
     this.patch({});
-    void player.ready().catch(error => {
+    const ready = player.ready();
+    void ready.catch(error => {
       if (!player.signal.aborted && this.watchPlayer(id) === player) {
         player.error = error instanceof Error ? error.message : "watch_media_failed";
         this.patch({});
@@ -3265,8 +3293,20 @@ export class ChannelSession {
     });
     try {
       await this.joinWatchAndSyncClock(id, player, mode);
-      if (!this.waitingWatchPages.get(id)?.browser && this.waitingWatchPages.delete(id)) this.patch({});
+      const waiting = this.waitingFor(id);
+      if (waiting && !waiting.browser) {
+        this.stopWaiting(id, waiting);
+        this.patch({});
+      }
       this.browseRooms();
+      if (manual) {
+        const intent = this.intents.get(id);
+        const selected = ready.then(() => {
+          if (this.intents.get(id) === intent && this.watchPlayer(id) === player && !player.error) this.preferRoute(id, mode);
+        });
+        if (previous) await selected;
+        else void selected.catch(() => {});
+      }
     }
     catch (error) {
       if (!player.signal.aborted && this.watchPlayer(id) === player) this.retireWatchPlayer(id);
@@ -3278,13 +3318,11 @@ export class ChannelSession {
   private async leaveWatchResource(id: string): Promise<void> {
     const candidate = this.retirePendingWatchPlayer(id);
     const player = this.watchPlayer(id);
-    const waiting = this.waitingWatchPages.get(id);
+    const waiting = this.waitingFor(id);
     if (player?.owner || (!waiting && !player && !candidate?.mode)) return;
-    this.watchRouting.delete(id);
-    this.waitingWatchPages.delete(id);
     const roomId = player?.roomId ?? waiting?.roomId ?? candidate!.roomId;
-    this.declinedSources.set(id, roomId);
-    if (waiting) this.declinedSources.set(waiting.predecessor.id, roomId);
+    this.leave(id, roomId);
+    if (waiting) this.leave(waiting.predecessor.id, roomId);
     this.retireWatchPlayer(id);
     this.refreshActivity();
     this.browseRooms();
@@ -3300,10 +3338,44 @@ export class ChannelSession {
   }
   /** Tells the room this page will not follow a successor it named, so the room stops naming it. */
   private declineSuccessor(roomId: string, source: { kind: "watch" | "screen"; id: string }): void {
-    if (this.declinedSources.has(source.id)) return;
-    this.declinedSources.set(source.id, roomId);
+    if (this.intents.get(source.id)?.state === "left") return;
+    this.leave(source.id, roomId);
     void this.request(source.kind === "watch" ? { type: "join_watch", roomId, id: source.id, mode: null }
       : { type: "subscribe", publicationId: source.id, enabled: false }, undefined, roomId).catch(() => {});
+  }
+  private *waitingSources(): Generator<[string, WaitingSource]> {
+    for (const [id, value] of this.intents) if (value.state === "waiting") yield [id, value];
+  }
+  private waitingFor(id: string): WaitingSource | undefined {
+    const value = this.intents.get(id);
+    return value?.state === "waiting" ? value : undefined;
+  }
+  /** The page chooses a route for the source by itself, which sets aside the person's choice until they switch. */
+  private takeRoute(id: string, roomId: string, route: WatchMode): void {
+    const value = this.intents.get(id);
+    if (value) value.routes = new Set([route]);
+    else this.intents.set(id, { roomId, state: "followed", routes: new Set([route]) });
+  }
+  /** A switch the person made succeeded: the route is theirs, and the page stops choosing for the source. */
+  private preferRoute(id: string, mode: WatchMode): void {
+    const value = this.intents.get(id), roomId = value?.roomId ?? this.watchPlayer(id)?.roomId;
+    if (value) {
+      value.preference = mode;
+      delete value.routes;
+    } else if (roomId) this.intents.set(id, { roomId, state: "followed", preference: mode });
+  }
+  /** A successor no longer waits: what the page or the person chose for it stays while it is followed. */
+  private stopWaiting(id: string, { roomId, preference, routes }: WaitingSource): void {
+    if (preference || routes) this.intents.set(id, { roomId, state: "followed", preference, routes });
+    else this.intents.delete(id);
+  }
+  private leave(id: string, roomId: string): void { this.intents.set(id, { roomId, state: "left" }); }
+  /** This page follows a source it left again, or the room no longer names it. */
+  private unleave(id: string): void {
+    const value = this.intents.get(id);
+    if (value?.state !== "left") return;
+    if (value.routes) this.intents.set(id, { roomId: value.roomId, state: "followed", routes: value.routes });
+    else this.intents.delete(id);
   }
   stopWatch = (id: string): Promise<void> =>
     this.action(`stop:${id}`, () => this.stopWatchResource(id, "stop-requested"), false);
@@ -3874,8 +3946,7 @@ export class ChannelSession {
     this.captureLifetime = new AbortController();
     for (const stage of this.stages.values()) stage.close();
     this.stages.clear();
-    this.waitingWatchPages.clear();
-    this.declinedSources.clear();
+    this.intents.clear();
     this.app?.stopCaptures();
     this.input.reset();
     this.attachments.reset();
@@ -3933,7 +4004,7 @@ export class ChannelSession {
       watchSubscriptions: state.watchSubscriptions.filter(value => {
         const current = this.watchPlayer(value.id);
         return current && (current.mode === value.mode || this.pendingWatchPlayer(value.id)?.mode === value.mode)
-          || value.mode === "direct" && this.waitingWatchPages.has(value.id);
+          || value.mode === "direct" && !!this.waitingFor(value.id);
       }),
     };
   }

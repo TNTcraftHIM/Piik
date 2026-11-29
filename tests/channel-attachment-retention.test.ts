@@ -445,10 +445,14 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
         [{ id: key.roomId, available: true, authorized: true, historyLineage: lineage }] as ChannelRoom[], []);
     }
     const clear = () => kind === "host" ? files.clearRetainedFor(key.roomId, lineage, selected.messageSeq) : files.clearLocalCache(key.roomId);
+    command.mockClear();
     removeEntry.mockRejectedValueOnce(new DOMException("busy", "NoModificationAllowedError"));
     await expect(clear()).rejects.toThrow("busy");
+    expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: false });
+    const afterFailure = command.mock.calls.length;
     removeEntry.mockClear();
     await clear();
+    expect(command.mock.calls.slice(afterFailure)).toContainEqual([{ type: "file_receive", ...key, enabled: false }]);
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
     expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]);
     expect(files.originalAvailability(key, attachment, false)).toBeUndefined();
@@ -870,16 +874,18 @@ test.each(["before", "after"])("a new room writer completes a pending download w
   } finally { controller.abort(); rejectOldReceive(new Error("retired_writer")); files.reset(); vi.unstubAllGlobals(); }
 });
 
-test.each(["write", "peer"] as const)("a %s failure reports its cause and removes the partial download", async failure => {
+test.each(["write", "peer", "start"] as const)("a %s failure reports its cause and removes the partial download", async failure => {
   const command = vi.fn(async (_command: ChannelCommand) => {}), files = setup(command);
-  const abort = vi.fn(async () => {}), removeEntry = vi.fn(async () => {});
+  const abort = vi.fn(async () => {}), removeEntry = vi.fn(async () => {}), cancel = vi.fn(() => []);
+  if (failure === "start") cancel.mockImplementationOnce(() => { throw new Error("cancel_failed"); });
   const write = vi.fn(async () => { throw new DOMException("Local quota exhausted", "QuotaExceededError"); });
   const getFileHandle = vi.fn(async (_name: string) => ({ createWritable: async () => ({ write, abort }) }));
   stubTransferStorage({ getFileHandle, removeEntry });
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({
     ...await hosting.loadRoomHosting(),
     FileDelivery: class {
-      start() { return []; } update() { return []; } cancel() { return []; } next_deadline() {} free() {}
+      start() { if (failure === "start") throw new Error("file_transfer_interrupted"); return []; }
+      update() { return []; } cancel = cancel; next_deadline() {} free() {}
       control() { return [failure === "write" ? { type: "write", key, offset: 0, bytes: Uint8Array.of(1) }
         : { type: "failed", key, code: "file_transfer_interrupted" }]; }
     },
@@ -887,9 +893,13 @@ test.each(["write", "peer"] as const)("a %s failure reports its cause and remove
   try {
     const code = failure === "write" ? "file_storage_full" : "file_transfer_interrupted";
     const rejected = expect(files.download(key, attachment)).rejects.toThrow(code);
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
-    files.data("source", "control", "result");
+    if (failure !== "start") {
+      await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
+      files.data("source", "control", "result");
+    }
     await rejected;
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(JSON.stringify(key));
+    expect(command.mock.calls.flatMap(([cmd]) => cmd.type === "file_receive" ? [cmd.enabled] : [])).toEqual(failure === "start" ? [] : [true, false]);
     expect(files.status(key)).toMatchObject({ busy: false, error: code });
     const message = failure === "write" ? "channel.attachment.storageFull" : "channel.attachment.transferInterrupted";
     for (const fallback of ["channel.attachment.downloadFailed", "channel.attachment.previewFailed"] as const)
@@ -900,7 +910,7 @@ test.each(["write", "peer"] as const)("a %s failure reports its cause and remove
   } finally { files.reset(); vi.unstubAllGlobals(); }
 });
 
-test("cancel while waiting for a source permits retry before the old receive command settles", async () => {
+test.each([false, true])("cancel while waiting for a source permits retry before the old receive command settles (delivery cancel throws=%s)", async throws => {
   let rejectOldReceive!: (reason: Error) => void;
   const oldReceive = new Promise<void>((_, reject) => { rejectOldReceive = reject; });
   let starts = 0;
@@ -909,6 +919,7 @@ test("cancel while waiting for a source permits retry before the old receive com
   });
   const files = setup(command);
   const cancel = vi.fn(() => []), removeEntry = vi.fn(async (_name: string) => {});
+  if (throws) cancel.mockImplementationOnce(() => { throw new Error("cancel_failed"); });
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ initializeRuntime: async () => {},
     FileDelivery: class {
       start() { return []; } update() { return []; } next_deadline() { return undefined; }
@@ -931,6 +942,8 @@ test("cancel while waiting for a source permits retry before the old receive com
     files.update("endpoint", scope, [plan], [room], []);
     expect(files.progress(key)).toMatchObject({ received: 0, state: "waiting-source" });
     files.cancelDownload(key);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(JSON.stringify(key));
+    expect(command).toHaveBeenLastCalledWith({ type: "file_receive", ...key, enabled: false });
     expect(files.progress(key)).toBeNull();
     const retry = files.download(key, attachment);
     void retry.catch(() => {});
@@ -998,6 +1011,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     await vi.waitFor(() => expect(finishWrite).not.toBe(firstWrite));
     first.abort(); await expect(a).rejects.toMatchObject({ name: "AbortError" });
     expect(files.progress(key)?.received).toBe(3); expect(cancel).not.toHaveBeenCalled();
+    expect(command).not.toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: false });
     const otherRoom = { ...room, id: "second", reading: true };
     files.update("endpoint", scope, [sourceGone], [{ ...room, reading: false }, otherRoom], []);
     expect(files.progress(key)).toMatchObject({ received: 3, state: "waiting-source" });
@@ -1041,7 +1055,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
       else files.update("new-endpoint", { ...scope, userId: "successor" }, [alternate], [room], []);
     } finally { unsubscribe(); }
     const retiredCancels = retirement === "identity switch" ? 0 : 1;
-    if (retirement === "identity switch") {
+    if (retirement !== "cancel") {
       expect(command).not.toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: false });
     }
     expect(cancellationSnapshots).toContain(false);

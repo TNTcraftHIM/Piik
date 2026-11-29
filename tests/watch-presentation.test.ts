@@ -578,6 +578,20 @@ it.each([
   expect(html).not.toContain(t("en", "channel.previewPage.reconnecting"));
 });
 
+it.each([true, false])("a picture retry is offered only while its room can be reached (available=%s)", available => {
+  setCopy({ lang: "en" });
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+    sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
+      source: { kind: "screen", name: "Owned picture" }, title: null, owned: false, localSource: false,
+      subscribed: true, paused: false, audience: [], waitingForInput: false, deliveryFailed: true, available }],
+    focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
+    onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+  }));
+  const retry = html.match(new RegExp("<button[^>]*aria-label=\"" + t("en", "screen.retryPicture") + "\"[^>]*>"))?.[0];
+  expect(retry).toBeDefined();
+  expect(/\sdisabled(=|\s|>)|aria-disabled="true"/.test(retry!)).toBe(!available);
+});
+
 it("offers picture help and stopping, but no retry, while a watched screen waits for an input", () => {
   setCopy({ lang: "en" });
   const render = (waitingForInput: boolean) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],

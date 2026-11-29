@@ -125,11 +125,11 @@ test("actual Session explicit peer command retains the admitted root and reader 
   stage.useWatch(activity.id, old);
   Object.assign(session, { view: { ...view, state: { watchActivities: [activity], publications: [], channel: { rooms: [] } } }, watchBytes: { read }, request });
   try {
-    await session.joinWatch(activity.id, "peer");
-    expect(commands).toEqual([{ type: "join_watch", roomId: activity.roomId, id: activity.id, mode: "peer" }]);
+    const joining = expect(session.joinWatch(activity.id, "peer")).rejects.toThrow("watch_source_unavailable");
+    const hls = await attached;
+    await expect.poll(() => commands).toEqual([{ type: "join_watch", roomId: activity.roomId, id: activity.id, mode: "peer" }]);
     const player = session.getSnapshot().watchPlayers.get(activity.id)!;
     expect(player.mode).toBe("peer");expect(player).not.toBe(old);
-    const hls = await attached;
     const Loader = hls.config.loader,loader = new Loader(hls.config),failed=vi.fn();
     loader.load({ url: `https://watch-media.invalid/${root.resourceId}`, responseType: "arraybuffer", type: LoaderContextType.MANIFEST }, { loadPolicy: { maxTimeToFirstByteMs: 1000, maxLoadTimeMs: 1000 } } as never,
       { onError: failed, onSuccess: vi.fn(), onTimeout: vi.fn() } as never);
@@ -140,6 +140,7 @@ test("actual Session explicit peer command retains the admitted root and reader 
     hls.trigger(Hls.Events.ERROR, { fatal: true, type: Hls.ErrorTypes.NETWORK_ERROR,
       details: Hls.ErrorDetails.FRAG_LOAD_ERROR, response: failed.mock.calls[0][0] } as never);
     await expect.poll(() => player.error).toBe("watch_source_unavailable");
+    await joining;
     loader.destroy();
     expect(activity.byteSource).toBe(root);
     expect(old.error).toBe("watch_media_unavailable");

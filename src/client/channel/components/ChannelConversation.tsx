@@ -21,6 +21,7 @@ import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { Tooltip } from "../../components/living/Tooltip";
 import { messageRemoved, type ChatOptions, type ChannelController } from "../types";
+import { useProfileDirectory } from "../use-channel";
 import { loadRoomHosting } from "../hosting";
 import { ChannelMentionSuggestions, editMentions, matchingMentionUsers, mentionQuery } from "./ChannelMentionSuggestions";
 import "./channel-conversation.css";
@@ -192,41 +193,22 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     && !draft.mentions.some(mention => selection.start > mention.start && selection.start <= mention.end)
     ? mentionQuery(draft.text, selection.start, selection.end) : null;
   const queryText = query && !hidden ? query.query : null;
-  const [mentionPage, setMentionPage] = useState<{ query: string; ids: string[]; next: string | null }>({ query: "", ids: [], next: null });
-  const [mentionLoading, setMentionLoading] = useState(false), [mentionFailed, setMentionFailed] = useState(false);
-  const mentionRequest = useRef<AbortController | null>(null);
-  const [mentionRetry, setMentionRetry] = useState(0);
+  const search = useMemo(() => ({ query: queryText ?? "" }), [queryText, queryProfiles, available, conversationScope]);
+  const mentionPage = useProfileDirectory(queryProfiles, queryText !== null && available ? search : null);
+  useEffect(() => {
+    setMentionIndex(0);
+    void mentionPage.load();
+  }, [search]);
   const candidates = useMemo(() => {
     if (queryText === null) return [];
     const localCandidates = matchingMentionUsers(users, queryText);
-    const matchingIds = new Set(localCandidates.map(user => user.id));
-    if (mentionPage.query === queryText) {
-      for (const id of mentionPage.ids) matchingIds.add(id);
-    }
+    const matchingIds = new Set([...localCandidates.map(user => user.id), ...mentionPage.ids]);
     return matchingMentionUsers([...matchingIds].flatMap(id => {
       const summary = users.find(user => user.id === id), profile = profiles.get(id);
       return summary ? [{ ...summary, avatar: summary.version === profile?.version ? profile.avatar : null }]
         : profile ? [profile] : [];
     }), queryText);
-  }, [users, profiles, queryText, mentionPage, lang]);
-  const moreMentions = mentionPage.query === queryText && mentionPage.next !== null;
-  async function loadMentions(after?: string) {
-    if (queryText === null) return;
-    mentionRequest.current?.abort();
-    const current = mentionRequest.current = new AbortController(), search = queryText;
-    setMentionLoading(true); setMentionFailed(false);
-    try {
-      const page = await queryProfiles({ query: search, ...(after ? { after } : {}) }, current.signal);
-      if (!current.signal.aborted) setMentionPage(previous => ({ query: search,
-        ids: [...new Set([...(after && previous.query === search ? previous.ids : []), ...page.profiles.map(user => user.id)])], next: page.nextCursor }));
-    } catch { if (!current.signal.aborted) setMentionFailed(true); }
-    finally { if (!current.signal.aborted) setMentionLoading(false); }
-  }
-  useEffect(() => {
-    setMentionPage({ query: queryText ?? "", ids: [], next: null }); setMentionIndex(0); setMentionFailed(false); setMentionLoading(false);
-    if (queryText !== null && available) void loadMentions();
-    return () => { mentionRequest.current?.abort(); };
-  }, [queryText, queryProfiles, available, conversationScope, mentionRetry]);
+  }, [users, profiles, queryText, mentionPage.ids, lang]);
   const activeMention = Math.min(mentionIndex, candidates.length - 1);
   const textLength = Array.from(text).length;
   const textTooLong = textLength > MAX_MESSAGE_CODE_POINTS;
@@ -609,9 +591,9 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         }} />
       </div>}
       {query && <ChannelMentionSuggestions id={mentionId} anchor={input} users={candidates} activeIndex={activeMention} onActiveIndex={setMentionIndex} onSelect={user => selectMention(user, query)}
-        loading={mentionLoading} error={mentionFailed} hasMore={moreMentions} onMore={() => {
-          if (mentionFailed && !mentionPage.ids.length) setMentionRetry(value => value + 1);
-          else void loadMentions(mentionPage.next ?? undefined);
+        loading={mentionPage.loading} error={mentionPage.failed} hasMore={!!mentionPage.next} onMore={() => {
+          if (mentionPage.failed && mentionPage.next === undefined) setMentionIndex(0);
+          void mentionPage.load();
         }} />}
       <div className="c3-compose-input">
       {attachmentsAvailable && <><input key={conversationScope} ref={chooser} type="file" multiple hidden onChange={event => { addFiles([...event.currentTarget.files ?? []]); event.currentTarget.value = ""; }} />
@@ -641,8 +623,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
           if (query && event.key === "Escape") { event.preventDefault(); setSelection(null); return; }
           if (query && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
-            if (event.key === "ArrowDown" && activeMention === candidates.length - 1 && (moreMentions || mentionFailed) && !mentionLoading) {
-              void loadMentions(mentionPage.next ?? undefined); setMentionIndex(candidates.length);
+            if (event.key === "ArrowDown" && activeMention === candidates.length - 1 && (mentionPage.next || mentionPage.failed) && !mentionPage.loading) {
+              void mentionPage.load(); setMentionIndex(candidates.length);
             } else if (candidates.length) setMentionIndex((activeMention + (event.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length);
             return;
           }

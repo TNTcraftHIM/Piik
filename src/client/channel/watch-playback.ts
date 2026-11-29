@@ -4,10 +4,12 @@ import { watchSeekPosition, type WatchListening, type WatchMedia, type WatchMedi
 const mediaFailure = (error?: unknown): string => error instanceof Error && error.message ? error.message : "watch_media_failed";
 const HAVE_CURRENT_DATA = 2;
 const HAVE_FUTURE_DATA = 3;
+const DRIFT_TOLERANCE_SECONDS = 0.35;
+const FORCED_SEEK_TOLERANCE_SECONDS = 0.12;
 const unsupportedRate = Symbol("unsupported playback rate");
 const retiredSource = Symbol("selected source retired");
 
-export function watchPosition(playback: WatchPlayback, now: number): number {
+export function watchPosition(playback: Omit<WatchPlayback, "timeline">, now: number): number {
   return playback.position + (playback.paused ? 0 : Math.max(0, now - playback.anchorTime) / 1000 * playback.rate);
 }
 
@@ -138,8 +140,8 @@ export class WatchPlayer {
     if (this.signal.aborted || (!committedPause && this.failure === retiredSource)) return;
     const state = committedPause ?? this.localState;
     if (state) {
-      const elapsed = state.paused || state.ended || this.ownerWaiting ? 0 : (performance.now() - this.observedAt) / 1000 * state.rate;
-      this.observe({ ...state, position: Math.min(state.position + elapsed, state.duration ?? Infinity), paused: true, readyState: 0, buffered: [] });
+      const position = state.ended || this.ownerWaiting ? state.position : watchPosition({ ...state, anchorTime: this.observedAt }, performance.now());
+      this.observe({ ...state, position: Math.min(position, state.duration ?? Infinity), paused: true, readyState: 0, buffered: [] });
     }
     this.failure = retiredSource;
     this.changed();
@@ -214,14 +216,14 @@ export class WatchPlayer {
     this.observe(state);
     return { timeline: state.live ? "program" : "media", position: state.position, paused: state.paused || this.ownerWaiting || state.ended, rate: state.rate, anchorTime: Math.round((start + end) / 2 + this.offset) };
   }
-  private observe(state: WatchMediaState): void {
+  private observe(state: WatchMediaState, now = performance.now()): void {
     if (this.signal.aborted) return;
     const previous = this.localState;
     const changed = !previous
       || Object.entries(state).some(([key, value]) => key !== "buffered" && previous[key as keyof WatchMediaState] !== value)
       || state.buffered?.length !== previous.buffered?.length
       || !!state.buffered?.some(([start, end], index) => start !== previous.buffered?.[index][0] || end !== previous.buffered?.[index][1]);
-    this.observedAt = performance.now();
+    this.observedAt = now;
     if (!changed) return;
     this.localState = state;
     for (const listener of this.mediaListeners) listener();
@@ -278,16 +280,14 @@ export class WatchPlayer {
   private async alignCurrent(force: boolean, explicit: boolean): Promise<boolean> {
     const state = await this.media.read(), now = performance.now();
     if (this.failure === retiredSource) return false;
-    const previous = this.localState, previousAt = this.observedAt;
-    this.observe(state); this.observedAt = now;
+    const previous = this.localState, ready = state.readyState >= HAVE_FUTURE_DATA;
+    const driftTolerance = this.media.seekTolerance ?? DRIFT_TOLERANCE_SECONDS;
+    const bothPaused = previous?.paused && state.paused;
+    const movedLocally = this.media.seekEvents === false && previous && (bothPaused ? state.position !== previous.position
+      : ready && Math.abs(state.position - watchPosition({ ...previous, anchorTime: this.observedAt }, now)) > driftTolerance);
+    this.observe(state, now);
     if (this.owner) {
-      // Some platform players expose time but no user-seek event. Reuse this observation turn.
-      if (this.media.seekEvents === false && previous) {
-        const expected = previous.position + (previous.paused ? 0 : (now - previousAt) / 1000 * previous.rate);
-        const moved = state.paused && previous.paused ? state.position !== previous.position
-          : state.readyState >= HAVE_FUTURE_DATA && Math.abs(state.position - expected) > (this.media.seekTolerance ?? 0.35);
-        if (moved) void this.publish(true).catch(error => this.failMedia(error));
-      }
+      if (movedLocally) void this.publish(true).catch(error => this.failMedia(error));
       return true;
     }
 
@@ -302,9 +302,8 @@ export class WatchPlayer {
     force = explicit || force && this.alignedPlayback !== playback;
     const buffered = state.buffered?.some(([start, end]) => start <= target && target < end);
     // A paused anchor identifies a fixed position, including one keyboard seek step.
-    const tolerance = force && playback.paused ? 0 : this.media.seekTolerance ?? (force ? 0.12 : 0.35);
+    const tolerance = !force ? driftTolerance : playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
     const displaced = Math.abs(state.position - target) > tolerance;
-    const ready = state.readyState >= HAVE_FUTURE_DATA;
     const resumed = this.stall === "waiting" && ready;
     if (playback.paused) this.stall = null;
     else if (this.stall && this.stall !== "waiting") {
@@ -320,8 +319,7 @@ export class WatchPlayer {
       this.blockedReason = null; this.changed();
     }
     // An iframe can report a shared seek one observation after dispatch.
-    if (!force && displaced && this.media.seekEvents === false && previous && (state.readyState >= HAVE_FUTURE_DATA && previous.readyState >= HAVE_FUTURE_DATA || state.paused && previous.paused)
-      && Math.abs(state.position - (previous.position + (previous.paused ? 0 : (now - previousAt) / 1000 * previous.rate))) > (this.media.seekTolerance ?? 0.35)) {
+    if (!force && displaced && movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA)) {
       this.blockedReason = "local-seek"; this.changed();
     }
     const rejoin = resumed && displaced && !playback.paused && this.blockedReason !== "local-seek";
@@ -337,7 +335,7 @@ export class WatchPlayer {
     }
     if (this.error === "watch_live_position_unavailable") { this.error = null; this.changed(); }
     // A look that is neither a command nor a rejoin moves a viewer only inside its known buffer.
-    if (seekChanged || displaced && (force || rejoin || state.readyState >= HAVE_FUTURE_DATA && buffered)) patch.position = target;
+    if (seekChanged || displaced && (force || rejoin || ready && buffered)) patch.position = target;
     if (playback.paused && (!state.paused || pauseChanged)) patch.paused = true;
     const needsRate = state.rate !== playback.rate || force && prior && prior.rate !== playback.rate;
     if (needsRate && this.media.playbackRates && !this.media.playbackRates().includes(playback.rate)) {

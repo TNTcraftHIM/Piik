@@ -479,7 +479,7 @@ export class ChannelTransport {
       }
       if (output.rejectedTracks?.length === tracks.length && tracks.every(track => output.rejectedTracks!.includes(track))) continue;
       output.rejectedTracks = undefined;
-      const previous = [...output.senders];
+      const previousCount = output.senders.length;
       let attached = true;
       for (const track of tracks) {
         if (!output.senders.some(sender => sender.source === track)) {
@@ -502,17 +502,8 @@ export class ChannelTransport {
             }
           } catch (error) {
             attached = false;
-            const live = previous.filter(sender => sender.sender.track?.readyState === "live");
-            const retained = live.some(sender => sender.source.kind === (kind === "screen" ? "video" : "audio")) ? live : [];
-            for (const sender of output.senders) if (!retained.includes(sender)) this.removeSender(sender);
-            output.senders = retained;
-            for (const track of output.stream.getTracks()) {
-              if (!retained.some(sender => sender.source === track)) output.stream.removeTrack(track);
-            }
             console.warn("Channel media sender attach failed", { flowId: id, kind: track.kind }, error);
-            output.rejectedTracks = [...tracks];
-            output.failed = retained.length === 0;
-            if (output.failed) this.options.outgoingFailed?.(id);
+            this.rejectSenders(id, output, output.senders.slice(previousCount), tracks);
             break;
           }
         }
@@ -530,6 +521,20 @@ export class ChannelTransport {
 
   private ownsSender(id: string, owner: OutgoingBinding, binding: SenderBinding): boolean {
     return !this.closed && this.sending.get(id) === owner && !owner.failed && owner.senders.includes(binding);
+  }
+
+  /** The connection refused these senders. Their flow goes on with the rest while its main kind is still live, and fails otherwise. */
+  private rejectSenders(id: string, output: OutgoingBinding, rejected: SenderBinding[], attempted = output.stream.getTracks()): void {
+    output.rejectedTracks = [...attempted];
+    const kept = output.senders.filter(binding => !rejected.includes(binding));
+    const main = output.kind === "screen" ? "video" : "audio";
+    if (!kept.some(binding => binding.source.kind === main && binding.sender.track?.readyState === "live")) {
+      this.failOutput(id, output);
+      return;
+    }
+    for (const binding of rejected) this.removeSender(binding);
+    output.senders = kept;
+    for (const track of output.stream.getTracks()) if (!kept.some(binding => binding.source === track)) output.stream.removeTrack(track);
   }
 
   private failOutput(id: string, owner: OutgoingBinding): void {
@@ -668,13 +673,7 @@ export class ChannelTransport {
             this.offer();
           } catch (error) {
             if (this.ownsSender(id, owner, active)) {
-              owner.rejectedTracks = owner.stream.getTracks();
-              const retained = owner.senders.filter(binding => binding !== active && binding.sender.track?.readyState === "live");
-              if (retained.some(binding => binding.source.kind === (owner.kind === "screen" ? "video" : "audio"))) {
-                for (const binding of owner.senders) if (!retained.includes(binding)) this.removeSender(binding);
-                owner.senders = retained;
-                for (const track of owner.stream.getTracks()) if (!retained.some(binding => binding.source === track)) owner.stream.removeTrack(track);
-              } else this.failOutput(id, owner);
+              this.rejectSenders(id, owner, [active]);
               console.warn("Channel media slot could not be rebound", { flowId: id }, error);
             }
           } finally {
@@ -859,25 +858,15 @@ export class ChannelTransport {
         if (!this.stableSenders || this.pendingOffer || this.pc.signalingState !== "stable"
           || this.closed || ["failed", "closed"].includes(this.pc.connectionState)) throw error;
         this.localOfferFailed = true;
-        const reverted: string[] = [], failed: string[] = [];
+        const reverted: string[] = [];
         for (const [id, output] of this.sending) {
           const rejected = output.senders.filter(({ sender }) => senders.has(sender) && senders.get(sender) === sender.track
             && this.stableSenders!.get(sender) !== sender.track);
           if (!rejected.length) continue;
           reverted.push(id);
-          output.rejectedTracks = output.stream.getTracks();
-          for (const sender of rejected) {
-            output.stream.removeTrack(sender.source);
-            this.removeSender(sender);
-          }
-          output.senders = output.senders.filter(sender => !rejected.includes(sender));
-          if (!output.senders.some(({ sender }) => sender.track?.readyState === "live" && sender.track.kind === (output.kind === "screen" ? "video" : "audio"))) {
-            output.failed = true;
-            failed.push(id);
-          }
+          this.rejectSenders(id, output, rejected);
         }
         console.warn("Channel local offer failed", { flows: reverted }, error);
-        for (const id of failed) this.options.outgoingFailed?.(id);
         if ((this.channel && this.channel !== channel) || (this.bulk && this.bulk !== bulk)
           || [...this.sending.values()].some(output => output.senders.some(({ sender }) => !senders.has(sender) || senders.get(sender) !== sender.track))) this.retryOffer();
         return;

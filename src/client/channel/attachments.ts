@@ -178,11 +178,9 @@ export class ChannelAttachments {
     this.rooms = rooms; this.plans = plans;
     this.roomPeers = pairs.map(pair => [pair.peerId, pair.rooms]);
     let changed = this.availability.update(scope, previous);
-    for (const [id, entry] of this.sinks) {
+    for (const entry of this.sinks.values()) {
       if (!authorized.has(entry.key.roomId)) {
-        this.sinks.delete(id);
-        if (this.runtime) void this.runtime.then(runtime => this.invoke(runtime, () => runtime.delivery.cancel(JSON.stringify(entry.key)))).catch(() => {});
-        void this.retireSink(entry.ready, new Error("room_unavailable"));
+        void this.stopSink(entry, new Error("room_unavailable"));
         changed = true;
         continue;
       }
@@ -325,7 +323,7 @@ export class ChannelAttachments {
   private async clearSinks(matches: (entry: PendingSink) => boolean): Promise<void> {
     const disposals = [];
     for (const entry of this.sinks.values()) {
-      if (matches(entry)) disposals.push(this.stopSink(entry, aborted(), true));
+      if (matches(entry)) disposals.push(this.stopSink(entry, "clear"));
     }
     this.changed();
     const results = await Promise.allSettled(disposals);
@@ -441,7 +439,7 @@ export class ChannelAttachments {
       if (!current()) return;
       try { await this.command({ type: "file_receive", ...key, enabled: true }); }
       catch (error) { if (current()) await this.stopSink(entry, errorOf(error)); }
-    }, () => {}); // Local storage errors are delivered to the sink's consumers.
+    }, () => this.stopSink(entry, "released")); // Local storage errors are delivered to the sink's consumers.
   }
   private installSource(source: Source): void {
     const id = fileKeyString(source.key), download = this.downloads.get(id);
@@ -664,8 +662,6 @@ export class ChannelAttachments {
         progress: { received: 0, total: attachment.size, state: plan ? this.transferState(plan) : "waiting" } };
       this.sinks.set(id, entry);
       this.requestReceive(entry);
-      const creating = entry;
-      void entry.ready.catch(() => { if (this.sinks.get(id) === creating) { this.sinks.delete(id); this.changed(); } });
     }
     const active = entry, consumer = Symbol();
     active.consumers.add(consumer); this.changed();
@@ -673,11 +669,7 @@ export class ChannelAttachments {
       const cleanup = () => { signal.removeEventListener("abort", cancel); active.consumers.delete(consumer); };
       const cancel = () => {
         cleanup(); reject(aborted());
-        if (!active.consumers.size && this.sinks.get(id) === active) {
-          this.sinks.delete(id); this.changed(); this.invoke(runtime, () => runtime.delivery.cancel(JSON.stringify(key)));
-          void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {});
-          void this.retireSink(active.ready, aborted());
-        }
+        if (!active.consumers.size) void this.stopSink(active, aborted(), runtime);
       };
       signal.addEventListener("abort", cancel, { once: true });
       active.ready.then(sink => sink.promise).then(file => { cleanup(); resolve(file); }, error => { cleanup(); reject(error); });
@@ -706,7 +698,7 @@ export class ChannelAttachments {
       this.invoke(runtime, () => runtime.delivery.start(JSON.stringify(key)));
       return sink;
     } catch (error) {
-      if (this.sinks.get(fileKeyString(key))?.consumers === consumers) this.invoke(runtime, () => runtime.delivery.cancel(JSON.stringify(key)));
+      if (this.sinks.get(fileKeyString(key))?.consumers === consumers) void this.cancelDelivery(key, runtime);
       await this.disposeSink(sink, errorOf(error)); throw error;
     }
   }
@@ -765,7 +757,7 @@ export class ChannelAttachments {
       } else {
         const entry = this.sinks.get(fileKeyString(key));
         if (!entry) continue;
-        const sinkFailed = (error: unknown) => { if (this.sinks.get(fileKeyString(key)) === entry) void this.stopSink(entry, errorOf(error)); };
+        const sinkFailed = (error: unknown) => { void this.stopSink(entry, errorOf(error)); };
         void entry.ready.then(sink => {
           if (entry.clearing) return;
           if (effect.type === "failed") { if (!sink.complete) return this.stopSink(entry, new Error(effect.code)); return; }
@@ -804,7 +796,7 @@ export class ChannelAttachments {
               if (retained) {
                 try {
                   await sink.directory.removeEntry(sink.name);
-                  if (this.sinks.get(fileKeyString(key)) === entry) { this.sinks.delete(fileKeyString(key)); this.changed(); }
+                  await this.stopSink(entry, "released");
                 }
                 catch { /* The existing temporary owner retries cleanup on reset. */ }
               }
@@ -814,25 +806,30 @@ export class ChannelAttachments {
       }
     }
   }
-  private async stopSink(entry: PendingSink, error: Error, clearFile = false): Promise<void> {
-    const { key } = entry;
-    if (this.sinks.get(fileKeyString(key)) !== entry) return;
+  private async cancelDelivery(key: ChannelFileKey, runtime?: Runtime): Promise<void> {
+    try {
+      const owner = runtime ?? await this.runtime;
+      if (owner) this.invoke(owner, () => owner.delivery.cancel(JSON.stringify(key)));
+    } catch { /* Local file cleanup still owns the writer and its pending writes. */ }
+  }
+  private async stopSink(entry: PendingSink, reason: Error | "clear" | "released", runtime?: Runtime): Promise<void> {
+    const { key } = entry, id = fileKeyString(key);
+    if (this.sinks.get(id) !== entry) return;
+    const clearFile = reason === "clear";
     if (clearFile) {
       entry.clearing = true;
       entry.progress = null;
-    } else this.sinks.delete(fileKeyString(key));
-    this.changed();
-    if (this.runtime) void this.runtime.then(runtime => this.invoke(runtime, () => runtime.delivery.cancel(JSON.stringify(key)))).catch(() => {});
-    void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {});
-    await this.retireSink(entry.ready, error, clearFile);
-    if (clearFile && this.sinks.get(fileKeyString(key)) === entry) this.sinks.delete(fileKeyString(key));
-  }
-  private retireSink(ready: Promise<Sink>, error: Error, clearFile = false): Promise<void> {
+    } else this.sinks.delete(id);
+    const authorized = this.rooms.some(room => room.id === key.roomId && room.authorized);
+    if (authorized) this.changed(); // Room loss and reset publish the whole update.
+    if (reason === "released") return;
+    void this.cancelDelivery(key, runtime);
+    if (authorized) void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {});
     const disposals = this.sinkDisposals;
-    const disposal = ready.then(sink => this.disposeSink(sink, error, clearFile), () => {});
+    const disposal = entry.ready.then(sink => this.disposeSink(sink, clearFile ? aborted() : reason, clearFile), () => {});
     disposals.add(disposal);
-    void disposal.finally(() => disposals.delete(disposal)).catch(() => {});
-    return disposal;
+    try { await disposal; } finally { disposals.delete(disposal); }
+    if (clearFile && this.sinks.get(id) === entry) this.sinks.delete(id);
   }
   private async disposeSink(sink: Sink, error: Error, clearFile = false): Promise<void> {
     sink.lifetime.abort(); sink.reject(error);
@@ -846,13 +843,13 @@ export class ChannelAttachments {
     clearTimeout(this.expiry); this.expiry = undefined;
     this.lifetime.abort();
     if (this.runtime) void this.runtime.then(runtime => runtime.delivery.free()).catch(() => {});
-    const downloads = [...this.downloads.values()], sinks = [...this.sinks.values()];
+    const downloads = [...this.downloads.values()];
     this.availability.disconnect();
     this.retainedClears.clear();
-    this.savedReceipts.clear(); this.sources.clear(); this.sinks.clear(); this.downloads.clear(); this.runtime = null; this.plans = []; this.rooms = []; this.roomPeers = []; this.sessionId = null; this.scope = null; this.store = null;
+    this.savedReceipts.clear(); this.sources.clear(); this.downloads.clear(); this.runtime = null; this.plans = []; this.rooms = []; this.roomPeers = []; this.sessionId = null; this.scope = null; this.store = null;
     // Abort handlers run synchronously and must not send cancellation for the retired session.
+    for (const entry of this.sinks.values()) void this.stopSink(entry, aborted());
     for (const download of downloads) download.controller.abort();
-    for (const entry of sinks) void this.retireSink(entry.ready, aborted());
     const storage = this.transferStorage, disposals = this.sinkDisposals;
     this.transferStorage = undefined;
     this.sinkDisposals = new Set();

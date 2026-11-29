@@ -1,9 +1,40 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChannelSession } from "./session";
 import type { ChannelController } from "./types";
 
 declare global {
   interface Window { __channelGate?: { session: ChannelSession; snapshot: () => ReturnType<ChannelSession["getSnapshot"]> } }
+}
+
+const emptyDirectory: { ids: string[]; next?: string | null; status?: "loading" | "failed" } = { ids: [] };
+
+/** Replace the query object when its scope changes. The cursor is undefined until the first page succeeds. */
+export function useProfileDirectory(queryProfiles: ChannelController["queryProfiles"], query: { query?: string } | null, known?: readonly { id: string }[]) {
+  const [directory, setDirectory] = useState({ query, ...emptyDirectory });
+  if (directory.query !== query) setDirectory({ query, ...emptyDirectory });
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+  }, [query]);
+  function merge(users: readonly { id: string }[], next?: string | null) {
+    setDirectory(previous => next === undefined && users.every(user => previous.ids.includes(user.id)) ? previous : {
+      ...previous, ids: [...new Set([...previous.ids, ...users.map(user => user.id)])],
+      ...(next !== undefined && { next, status: undefined }),
+    });
+  }
+  useEffect(() => { if (known?.length) merge(known); }, [query, known]);
+  async function load() {
+    if (!query || request.current) return;
+    const current = request.current = new AbortController();
+    setDirectory(previous => ({ ...previous, status: "loading" }));
+    try {
+      const page = await queryProfiles(directory.next ? { ...query, after: directory.next } : query, current.signal);
+      if (!current.signal.aborted) merge(page.profiles, page.nextCursor);
+    } catch { if (!current.signal.aborted) setDirectory(previous => ({ ...previous, status: "failed" })); }
+    finally { if (request.current === current) request.current = null; }
+  }
+  return { ids: directory.ids, next: directory.next, loading: directory.status === "loading", failed: directory.status === "failed", load };
 }
 
 export function useChannel(): ChannelController {

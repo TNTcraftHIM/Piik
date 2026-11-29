@@ -1,4 +1,3 @@
-.c3-invite-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .c3-settings-details { min-width: 0; }
 .c3-settings-details > summary { min-height: var(--control-size); padding-block: 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .c3-settings-details[open] > :not(summary) { margin-top: 12px; }

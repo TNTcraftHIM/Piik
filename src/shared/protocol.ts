@@ -2,7 +2,6 @@ import { z } from "zod";
 import { MAX_CHAT_CODE_POINTS, normalizeChatText, REACTION_IDS, isThrow } from "./room-interactions.js";
 import { MIN_AUDIO_BITRATE } from "./core-limits.js";
 
-export const MAX_VIEWERS_PER_ROOM_LIMIT = 20;
 export const VIEWER_QUALITY_EVIDENCE_INTERVAL_MS = 2_000;
 export const PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS = 3;
 
@@ -93,13 +92,6 @@ export type ParticipantPresenceEntry = ViewerPresenceEntry | {
   upstream: { kind: "none" };
 };
 
-export type RoomVoiceCommand =
-  | { action: "join" }
-  | { action: "leave" }
-  | { action: "publish" }
-  | { action: "unpublish"; publicationId: string }
-  | { action: "deafen"; deafened: boolean }
-  | { action: "bitrate"; bitrate: number };
 export interface RoomVoiceState {
   type: "room-voice-state";
   bitrate?: number;

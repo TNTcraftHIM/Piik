@@ -2,54 +2,23 @@ import { memberName, duplicateMemberNames } from "../member-name";
 import { BackButton, Btn } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
+import { useProfileDirectory } from "../use-channel";
 import type { ChannelUser as User } from "../protocol";
 import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople, userProfile } from "../presentation";
 import { ChannelUser } from "./ChannelUser";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo } from "react";
 
 export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, onBack }: { channel: ChannelController; roomId: string; active: boolean; onBack(): void }) {
   const { t } = useCopy();
   const { state, self } = channel;
-  const [directory, setDirectory] = useState<{ ids: string[]; next?: string | null }>({ ids: [] });
-  const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  const firstPageLoaded = useRef(false);
-  const load = async (after?: string) => {
-    if (request.current || channel.connection !== "connected") return;
-    const current = request.current = new AbortController();
-    setLoading(true); setFailed(false);
-    try {
-      const page = await channel.queryProfiles(after ? { after } : {}, current.signal);
-      if (!current.signal.aborted) {
-        const pageIds = page.profiles.map(user => user.id);
-        firstPageLoaded.current = true;
-        setDirectory(previous => ({ ids: [...new Set([...previous.ids, ...pageIds])], next: page.nextCursor }));
-      }
-    } catch { if (!current.signal.aborted) setFailed(true); }
-    finally {
-      if (request.current === current) {
-        request.current = null;
-        setLoading(false);
-      }
-    }
-  };
-  useEffect(() => {
-    firstPageLoaded.current = false;
-    setDirectory({ ids: [] }); setLoading(false); setFailed(false);
-    return () => {
-      request.current?.abort();
-      request.current = null;
-    };
-  }, [state?.channel.id, self?.id]);
+  const query = useMemo(() => ({}), [state?.channel.id, self?.id]);
+  const directory = useProfileDirectory(channel.queryProfiles, query, active ? state?.users : undefined);
+  const { loading, failed } = directory;
   useEffect(() => {
     if (!active || channel.connection !== "connected") return;
-    if (!firstPageLoaded.current) void load();
+    if (directory.next === undefined) void directory.load();
     else void channel.loadProfiles(directory.ids).catch(() => {});
-  }, [active, state?.channel.id, self?.id, channel.connection]);
-  useEffect(() => {
-    if (active) setDirectory(previous => state?.users.every(user => previous.ids.includes(user.id)) ? previous
-      : { ...previous, ids: [...new Set([...previous.ids, ...(state?.users.map(user => user.id) ?? [])])] });
-  }, [active, state?.users]);
+  }, [active, query, channel.connection]);
   const online = onlineUserIds(state);
   const inRoom = state ? roomPresentUserIds(state, roomId) : new Set<string>();
   const groups: { label: string; users: User[] }[] = [
@@ -86,7 +55,7 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
         disabled={channel.connection !== "connected"}
         title={{ text: failed ? t("channel.people.retry") : t("channel.people.morePeople") }}
         cap={{ text: failed ? t("channel.people.retry") : t("channel.people.morePeople") }}
-        onClick={() => { void load(directory.next ?? undefined); }} />}
+        onClick={directory.load} />}
     </div>
   </aside>;
 });

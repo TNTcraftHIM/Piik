@@ -1,3 +1,4 @@
+import { serverReleaseNames, SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -284,14 +285,14 @@ describe("release automation", () => {
     const run = () => spawnSync(process.execPath, [publisher, root, version, revision, "--dry-run"], { encoding: "utf8" });
     try {
       for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "windows-amd64", "linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "android-universal"]) {
-        const server = target.startsWith("server");
-        const archive = target === "android-universal" ? "apk" : target === "server-windows-amd64" ? "zip" : server ? "tar.gz" : "zip";
-        const artifact = `${target}.${archive}`;
+        const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
+        const server = serverTarget && serverReleaseNames(serverTarget, revision);
+        const artifact = server?.artifact ?? `piik-app-${target}.${target === "android-universal" ? "apk" : "zip"}`;
         writeFileSync(join(root, artifact), target);
         const descriptor = { schema: 2, version, revision, artifact, artifactSha256: sha(target),
-          target, ...(server ? { manifest: `${target}.manifest.tsv`, manifestSha256: sha("manifest") } : {}) };
+          target, ...(server ? { manifest: server.manifest, manifestSha256: sha("manifest") } : {}) };
         writeFileSync(join(root, `${target}.release.json`), JSON.stringify(descriptor));
-        if (server) writeFileSync(join(root, `${target}.manifest.tsv`), "manifest");
+        if (server) writeFileSync(join(root, server.manifest), "manifest");
         else writeFileSync(join(root, `${artifact}.sha256`), `${sha(target)}  ${artifact}\n`);
       }
       const complete = run();
@@ -303,7 +304,7 @@ describe("release automation", () => {
       rmSync(androidDescriptor);
       expect(run().stderr).toContain("every registered Server and App target");
       writeFileSync(androidDescriptor, androidMetadata);
-      const checksum = join(root, "windows-amd64.zip.sha256");
+      const checksum = join(root, "piik-app-windows-amd64.zip.sha256");
       const originalChecksum = readFileSync(checksum, "utf8");
       writeFileSync(checksum, "wrong checksum");
       expect(run().stderr).toContain("App checksum file mismatch");
@@ -313,7 +314,7 @@ describe("release automation", () => {
       writeFileSync(path, JSON.stringify({ ...JSON.parse(original), revision: "b".repeat(40) }));
       expect(run().stderr).toContain("Release identity mismatch");
       writeFileSync(path, original);
-      writeFileSync(join(root, "windows-amd64.zip"), "changed bytes");
+      writeFileSync(join(root, "piik-app-windows-amd64.zip"), "changed bytes");
       expect(run().stderr).toContain("checksum mismatch");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

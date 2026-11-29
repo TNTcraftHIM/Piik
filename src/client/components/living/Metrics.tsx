@@ -186,19 +186,6 @@ export function MetricGroups({ groups, id }: { groups: readonly MetricGroup[]; i
   </div>;
 }
 
-export function CaptureMetricCells({ resolution, frameRate, codec, hasSourceAudio }: {
-  resolution: string | null; frameRate: number | null; codec: string | null; hasSourceAudio: boolean;
-}) {
-  const { t } = useCopy();
-  return <div className="lr-meter" role="group" aria-label={t("host.captureAria")}>
-    <MetricCell label="stats.resolution" value={resolution ?? t("stats.unknown")} />
-    <MetricCell label="stats.fps" value={frameRate ? `${frameRate.toFixed(0)} fps` : t("stats.unknown")} />
-    <MetricCell label="stats.codec" value={codec?.toUpperCase() ?? t("stats.unknown")} />
-    <MetricCell label="stats.group.sourceAudio" value={t(hasSourceAudio ? "stats.audioPresent" : "stats.audioAbsent")}
-      icon={hasSourceAudio ? "speaker" : "speakerOff"} hint={hasSourceAudio ? "hint-source-audio" : "no-audio"} />
-  </div>;
-}
-
 export function MetricCell({ icon, label, value, hint, description, tone = "off" }: MetricValue) {
   const { t } = useCopy();
   const presentation = METRIC_PRESENTATION[label];
