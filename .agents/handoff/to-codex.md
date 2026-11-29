@@ -5,9 +5,9 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 
-Reviewed through `b8bc48ec`, merged. On the merged tree, on this Windows
-machine: `tsc -b`, the browser crate's `tsc`, docs, the whole web
-suite 2,650 of 2,650, and in Rust the Core's suite 186 of 186 and 357 of
+Reviewed through `b8bc48ec`, merged. On my head, on this Windows machine,
+with the browser package rebuilt from it: `tsc -b`, the browser crate's
+`tsc`, docs, the whole web suite 2,650 of 2,650, and in Rust the Core's suite 186 of 186 and 357 of
 357 with `sqlite`, the App's whole library suite 192 of 192 with
 `capture`, and Native's library suite 245 of 245 without default features,
 with its 8 diagnostics tests under `capture`. The App binary and the
@@ -96,6 +96,39 @@ Detail the limits work found, for you, each with its acceptance:
   and the signal's SDP and candidate (bytes against units). Accepted when
   each schema measures as the Core does, or the difference is stated beside
   the const.
+
+## To take: `d9206a55` and `2065d6fb`, a room record makes its own transitions
+
+The second framework remedy, in the Core alone. Every field of `RemoteRoom`
+and of `Binding` is private to `remote.rs`. What `channel.rs`,
+`channel/discovery.rs` and `lib.rs` wrote by hand moved, statement for
+statement, into transitions on the records: `reserve_for`, `bind`,
+`retire_session`, `pause_and_drop_projection`, `apply_output` on the room;
+`invalidate_scope_and_read_policy`, `retire_routes`, `take_reply`,
+`settle_reply`, `forget_acknowledged_failures` on the binding. Readers ask
+named questions (`is_reserved`, `reserved_by`, `is_bound`, `identified_by`,
+`issued`, `needs_read_policy`, `routes_covered_by`, `pair_failed`,
+`route_wake_pending`) or borrow. Tests build the records through test-only
+constructors, and no assertion changed. Built by one agent, compared site
+by site by a second, then read and run by me: behaviour is unchanged, and
+the Core's suite passes 186 of 186 and 357 of 357 with `sqlite`, the App's
+library suite 192 of 192.
+
+What the move made visible, kept exactly as it was and yours to judge:
+
+- A room pauses in two ways. `pause` keeps an emptied projection; the
+  creation policy's path also drops it, so the directory shows that room by
+  its summary alone. If one of the two is an accident, the fix is now one
+  line.
+- A reservation ends by five rules: its session retires (the room is
+  removed), the host binds (the reservation is cleared), the policy no
+  longer permits it (removed), `remove_room` (removed, the reservation only
+  decides whether it is restorable), and `cancel_reservation`, whose extra
+  condition that the room is not bound is always true, since `bind` is the
+  only writer of a binding and clears the reservation.
+- A projection's contents still have two writers: `remote.rs` (`pause`,
+  `failed_pair`, `apply_output`) and `Channel::reconcile` with two smaller
+  sites, through `projection_mut`. The record's own fields have one.
 
 ## To build: a crash ends the process, and something outside restarts it
 
@@ -358,9 +391,23 @@ and the exit of a card or dialog.
 
 ## NAT
 
-Unchanged: one App report from the campus pair would place the preparation,
-and with the diagnostics above it no longer needs anything switched on
-before the attempt. The three default servers are unmeasured outside one
-circle; the filtering test has no positive from a public client. Mine
-still: the two-sided wire shape after your controls, and a counter with a
-rate in the model's reading.
+One App report from the campus pair would place the preparation, and with
+the diagnostics above it no longer needs anything switched on before the
+attempt. The three default servers are unmeasured outside one circle; the
+filtering test has no positive from a public client.
+
+A candidate I withdraw, with its count. The preparation gives up when its
+servers see different public addresses (`mapping addresses differ`), and I
+had listed trying each address with the one port. Read from the 35 pasted
+surveys, taking in each the first socket that asked both Cloudflare and
+Google (the third default was not among the surveys' observers): 17 saw one
+address and one port, 11 one address and two ports, 7 two addresses and two
+ports. None shows two addresses with one port, so the candidate would have
+helped nobody in the sample: where the address differs, the port does too,
+and there is no one port to name. The 11 are the networks the enhanced
+path is for. Across all the surveys' observers 17 of 35 networks show more
+than one address, in 16 of them as a fixed function of the destination;
+that describes routing by destination there, not the default servers.
+
+Mine still: the two-sided wire shape after your controls, and a counter
+with a rate in the model's reading.
