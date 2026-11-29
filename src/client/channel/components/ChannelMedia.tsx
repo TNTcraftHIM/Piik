@@ -258,7 +258,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     {surface.kind === "external" && !thumbnail && !player.error && !player.blocked && !resync && !native.mounted &&
       <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
         {waiting && <BrandMark size={32} motion="loop" />}
-        <span role={waiting ? "status" : undefined}>{t(waiting ? "watch.waiting" : "watch.inWindow")}</span>
+        <span role={waiting ? "status" : undefined}>{t(waiting ? "watch.waiting" : owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
         <Btn icon="window" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
       </div></div>}
     {player.error ? <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">

@@ -458,7 +458,9 @@ describe("Webpage watch presentation", () => {
       player, owned, paused: true, label: "video.example/watch/evening", presentation: "full", disabled: false,
       website: true, originalPageAvailable: true, theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
     }));
-    expect(html).toContain("This video uses a separate webpage window");
+    // The window is the source of the sharer's watch, so the sharer is told what closing it does.
+    expect(html).toContain(owned ? "Closing it ends Watch together" : "This video uses a separate webpage window");
+    expect(html.includes("Closing it ends")).toBe(owned);
     expect(html).toContain('aria-label="Return to playback window"');
     expect(html).not.toContain("<video");
     expect(html).not.toContain('aria-label="Picture in picture"');

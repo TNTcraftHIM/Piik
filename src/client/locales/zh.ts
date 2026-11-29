@@ -583,6 +583,7 @@ export const zh = {
   "watch.openedPage": "返回已打开的网页",
   "watch.originalPage": "原网页",
   "watch.inWindow": "视频使用独立网页窗口播放，声音在原网页中调整。",
+  "watch.inWindowSource": "视频在独立网页窗口播放，关闭它会结束同步观看。",
   "watch.focusWindow": "返回播放窗口",
   "watch.inApp": "在 App 观看",
   "watch.browserFailed": "此网页的视频无法直接在当前浏览器播放。",
