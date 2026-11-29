@@ -1,6 +1,6 @@
 # ADR-0018: Quiet Topology Improvement
 
-- Status: proposed
+- Status: accepted for controlled lab work
 - Date: 2026-11-25
 
 ## Context
@@ -74,7 +74,7 @@ yet.
    recorded beside the receivers' frames, freezes and size. A reading is
    accepted when it tells the two apart, and it then takes the Browser's
    form, seconds accumulated per reason, so that one comparison serves both
-   runtimes. Until then no trial is admitted automatically. The rule the
+   runtimes. Use the controlled lab for initial trials. The rule the
    reading will serve stands: a trial fails when a flow that was not limited
    becomes limited, a sender whose flows are already limited is not tried,
    and a flow that cannot say is evidence for neither side. A trial that

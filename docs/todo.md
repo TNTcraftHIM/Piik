@@ -277,28 +277,14 @@ views follow during the feedback period; they do not delay that delivery.
   stop behavior through the existing launcher and listener owners before
   replacing the current exclusive launch choice.
 
-- [ ] **Quiet topology improvement.** Decide
-  [ADR-0018](./adr/0018-quiet-topology-improvement.md) after offline replay
-  finds recurring opportunities. Validate Native per-flow limits against
-  receiver playback before admitting automatic trials. Complete the
-  [remaining comparisons](./research/topology-improvement-design.md):
-  Native versus Browser forwarding costs within the voice limit, media-only
-  relay loss with signaling connected, and healthy paths during control
-  recovery. Reuse matching-runtime recovery and late-proof controls.
-  Calibrate candidate budgets and measured benefit on independent networks.
-- [ ] **The life of a message.** Decide
-  [ADR-0019](./adr/0019-the-life-of-a-message.md): author editing, quote
-  behavior and the merge rule for text and reaction changes. Search is not
-  built. Set stored fields and requests with their
-  consumers. Before publication, verify that supported archive round trips
-  preserve meaningful row data.
-- [ ] **One vocabulary for extension.** Decide
-  [ADR-0020](./adr/0020-one-vocabulary-for-extension.md). Before the first
-  release: settle message fields that a reader ignores and a writer leaves
-  out, and strict archive boundaries, through the actual Rust, Browser and
-  SDK consumers. Editing supplies the first concrete new request; no
-  extension interface or generic capability registry is built. A part interface is weighed only by a bounded
-  comparison with plain lifecycle-owner extraction.
+- [ ] **Quiet topology improvement.** Run the matched lab control for one additional
+  child on unmet demand. Compare admissions that preserve and impair receiver
+  playback. Measure forwarding cost, silent relay loss and control recovery.
+  Calibrate benefit and budgets on independent networks.
+  [ADR-0018](./adr/0018-quiet-topology-improvement.md)
+- [ ] **The life of a message.** Implement author editing and quote behavior with
+  the accepted text and reaction merge rule. Verify that supported archive round
+  trips preserve message data. [ADR-0019](./adr/0019-the-life-of-a-message.md)
 - [ ] **Remote-writer route continuity.** Measure writer round-trip time and
   cold repair on independent networks. The
   [local writer control](./research/topology-improvement-design.md#room-writer-turn-cost)
@@ -320,16 +306,6 @@ views follow during the feedback period; they do not delay that delivery.
   Keep style-only changes separate from behavior fixes and new lint gates.
 - [ ] **3.0 documentation ownership.** Review remaining research files that
   differ from their 2.x copies. Keep differences current readers or code still need.
-- [ ] **Whole-page collaboration.** Choose the intended co-browsing flow before
-  extending synchronized playback. Evaluate a shared page with explicitly
-  granted page-scoped input and each site's own collaborative links. Reuse the
-  existing media and input owners; verify viewport coordinates, focused text
-  entry and native dialogs before offering page-only control.
-- [ ] **App update distribution.** Configure the production signing identity and
-  decide the beta-feed policy before distributing updater-capable packages;
-  retain manual download. The
-  [delivery proposal](./research/cross-platform-client-runtime.md#30-app-update-delivery)
-  keeps authority, active sessions and data outside the download operation.
 - [ ] **Managed one-click deployment.** Validate an ordinary Piik room and data
   recovery on a persistent hosting target. The
   [deployment assessment](./deployment.md#managed-one-click-hosting) distinguishes

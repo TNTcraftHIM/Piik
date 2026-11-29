@@ -517,6 +517,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   const mediaURL = URL.canParse(url.trim()) ? new URL(url.trim()) : null;
   const validURL = mediaURL !== null && watchSourceSchema.safeParse({ kind: "media", url: mediaURL.href }).success;
   const directFile = validURL && directWatchFormat(mediaURL) !== undefined;
+  const addressAction = channel.pagePlayer && validURL && !portableEmbed && !directFile ? "watch.openPage" : confirmLabel;
   const appPageAvailable = channel.appConnected && channel.pagePlayer;
   const pageSources = !activityId ? page?.watchSources : undefined;
   const sourceCandidate = page?.candidates.find(candidate => candidate.id === pageSources?.candidateId);
@@ -718,7 +719,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       {!channel.pagePlayer && !portableEmbed && !directFile && <p>{t(channel.appConnected ? "watch.pageUnsupported" : "watch.connectApp")}</p>}
       <div className="c3-share-title-actions">
         <div className="c3-share-title-actions">
-          <Btn type="submit" icon="play" tone="primary" title={confirmLabel} cap={confirmLabel} busy={busy} disabled={busy || !validURL} />
+          <Btn type="submit" icon="play" tone="primary" title={addressAction} cap={addressAction} busy={busy} disabled={busy || !validURL} />
         </div>
         <div className="c3-share-title-actions">
           {onOtherSources && <Btn icon="cast" quiet title="watch.otherSources" cap="watch.otherSources" disabled={busy} onClick={() => {

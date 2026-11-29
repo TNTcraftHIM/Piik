@@ -50,8 +50,7 @@ export function ChannelVoiceRooms({ channel, state, joined, browsingRoomId, onBr
     const stage = waiting && channel.receiveStage(waiting.id);
     const peer = waiting && stage?.peerId ? stagePeer(state, waiting, stage.peerId) : undefined;
     const udpPreparation = waiting && receivingUdpPreparation(state, waiting, channel.nativePreparation);
-    const routeLabel = stage?.step === "routing" ? t("channel.voiceDock.voiceRouting")
-      : stage?.step !== "connecting" || !peer ? t(VOICE_STATUS_LABEL[status])
+    const routeLabel = stage?.step !== "connecting" || !peer ? t(VOICE_STATUS_LABEL[status])
       : peer === "site" ? t("screen.stage.connectingSite")
       : t(peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: peer.name });
     return <ChannelVoiceRoomRow key={roomId} channel={channel} activity={activity} name={name}

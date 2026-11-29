@@ -3109,6 +3109,7 @@ export class ChannelSession {
           player.calibrate(event.serverTime, start);
       }, roomId).catch(error => {
         canRetry = error instanceof ChannelCommandRejected;
+        if (canRetry) startSocket = null;
         throw error;
       });
       if (!current() || this.watchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");

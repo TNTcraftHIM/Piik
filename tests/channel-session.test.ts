@@ -19097,6 +19097,7 @@ test("confirming an automatically prepared preview stops at the room's refusal a
     await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first") && starts().length === 1).toBe(false));
     expect(starts()).toHaveLength(1);
     expect(await outcome).toMatchObject({message: "room_unavailable"});
+    expect(socket.sent).not.toContainEqual(expect.objectContaining({ type: "stop_watch", id: starts()[0].id }));
     expect(session.watchPage("first")?.pageId).toBe(page.id);
   } finally { session.close(); }
 });

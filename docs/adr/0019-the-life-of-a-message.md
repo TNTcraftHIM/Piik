@@ -1,6 +1,6 @@
 # ADR-0019: The Life Of A Message
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-25
 
 ## Context
@@ -35,7 +35,8 @@ signed, so a change to a row breaks no signature.
    that page. Nothing else synchronises. The rule that merges a change of text
    with a change of reactions is set when editing is built; a later change of
    reactions must never hide an earlier change of text.
-6. **Search is not built.** Nothing in a release depends on it. A page of
+6. **Search is deferred.** Use browser find for messages already loaded.
+   Nothing in a release depends on it. A page of
    history carries each message's pictures with its text, so a reader cannot
    search a long history cheaply through the read as it is. When search is
    wanted, the one read serves it: its request names the optional parts of a
