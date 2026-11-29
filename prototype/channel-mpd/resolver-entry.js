@@ -281,22 +281,85 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
       if (!children(adaptation, "Representation").length)
         period.removeChild(adaptation);
     }
-  for (const period of children(d.root, "Period"))
-    for (const name of [
-      "BaseURL",
-      "SegmentBase",
-      "SegmentTemplate",
-      "SegmentList",
-    ])
-      for (const n of children(period, name)) period.removeChild(n);
-  for (const name of [
-    "BaseURL",
-    "Location",
-    "UTCTiming",
-    "ContentSteering",
-    "PatchLocation",
-    "Metrics",
-  ])
-    for (const n of children(d.root, name)) d.root.removeChild(n);
-  return new XMLSerializer().serializeToString(d.root);
+  const ns = "urn:mpeg:dash:schema:mpd:2011";
+  const output = d.root.ownerDocument.implementation.createDocument(ns, "MPD", null);
+  const fields = {
+    MPD: "mediaPresentationDuration minBufferTime",
+    Period: "start duration",
+    AdaptationSet: "contentType mimeType codecs width height frameRate audioSamplingRate lang",
+    Representation: "mimeType codecs bandwidth width height frameRate audioSamplingRate",
+    SegmentBase: "indexRange indexRangeExact timescale presentationTimeOffset",
+    SegmentList: "timescale presentationTimeOffset startNumber duration",
+    Initialization: "sourceURL range",
+    SegmentURL: "media mediaRange",
+    S: "t d r",
+  };
+  const structure = {
+    MPD: ["Period"],
+    Period: ["AdaptationSet"],
+    AdaptationSet: ["Representation"],
+    Representation: ["BaseURL", "SegmentBase", "SegmentList"],
+    SegmentBase: ["Initialization"],
+    SegmentList: ["Initialization", "SegmentTimeline", "SegmentURL"],
+    SegmentTimeline: ["S"],
+  };
+  const logicalIds = new Map();
+  function project(source, dest) {
+    const name = dest.localName;
+    for (const prop of children(source, "EssentialProperty")) {
+      const scheme = prop.getAttribute("schemeIdUri");
+      const node = output.createElementNS(ns, "EssentialProperty");
+      node.setAttribute("schemeIdUri", scheme);
+      if (["urn:mpeg:mpegB:cicp:TransferCharacteristics",
+           "urn:mpeg:mpegB:cicp:ColourPrimaries",
+           "urn:mpeg:mpegB:cicp:MatrixCoefficients"].includes(scheme)) {
+        const value = Number(prop.getAttribute("value"));
+        if (!Number.isSafeInteger(value)) throw Error("unsupported_mpd");
+        node.setAttribute("value", String(value));
+      } else if (scheme !== "urn:mpeg:dash:ssr:2023") {
+        throw Error("unsupported_mpd");
+      }
+      dest.appendChild(node);
+    }
+    if (name === "AdaptationSet" || name === "Representation") {
+      for (const channel of children(source, "AudioChannelConfiguration")) {
+        const scheme = channel.getAttribute("schemeIdUri");
+        const value = channel.getAttribute("value");
+        let normalized;
+        if (scheme === "urn:mpeg:dash:outputChannelPositionList:2012") {
+          normalized = String(value.trim().split(/ +/).length);
+        } else if (["urn:mpeg:dash:23003:3:audio_channel_configuration:2011",
+                    "urn:dts:dash:audio_channel_configuration:2012",
+                    "urn:mpeg:mpegB:cicp:ChannelConfiguration"].includes(scheme)) {
+          normalized = parseInt(value, 10).toString(10);
+        } else if (["tag:dolby.com,2015:dash:audio_channel_configuration:2015",
+                    "tag:dolby.com,2014:dash:audio_channel_configuration:2011",
+                    "urn:dolby:dash:audio_channel_configuration:2011"].includes(scheme)) {
+          normalized = parseInt(value, 16).toString(16);
+        } else continue;
+        if (normalized === "NaN") continue;
+        const node = output.createElementNS(ns, "AudioChannelConfiguration");
+        node.setAttribute("schemeIdUri", scheme === "urn:mpeg:dash:outputChannelPositionList:2012"
+          ? "urn:mpeg:dash:23003:3:audio_channel_configuration:2011" : scheme);
+        node.setAttribute("value", normalized);
+        dest.appendChild(node);
+      }
+    }
+    for (const field of fields[name]?.split(" ") || [])
+      if (source.hasAttribute(field)) dest.setAttribute(field, source.getAttribute(field));
+    if (name === "Representation") {
+      const id = source.getAttribute("id");
+      if (!logicalIds.has(id)) logicalIds.set(id, String(logicalIds.size + 1));
+      dest.setAttribute("id", logicalIds.get(id));
+    }
+    if (name === "BaseURL") dest.textContent = source.textContent;
+    for (const childName of structure[name] || [])
+      for (const child of children(source, childName)) {
+        const node = output.createElementNS(ns, childName);
+        dest.appendChild(node);
+        project(child, node);
+      }
+  }
+  project(d.root, output.documentElement);
+  return new XMLSerializer().serializeToString(output.documentElement);
 };

@@ -21,9 +21,21 @@ removes 842 net lines, chiefly unused copy and duplicated presentation owners.
 correction, and the single HTML/bootstrap entry. It also fixes empty Markdown
 links and mention-marker collisions, and shares package names between packaging
 and release validation so a relabelled descriptor is refused before signing.
-The new shared Rust/Browser cipher fixture remains separate: production calls
-have agreed both ways, but the checked-in Rust fixture reader still needs its
-own compilation. MPD projection also remains unmerged.
+`214da1af` integrates the shared Rust/Browser cipher fixture. The new Rust reader
+was compiled and run, and production Browser send/receive passed with the shared
+packets and a state its parser accepts.
+
+The Native MPD projection is now integrated too. It generates only selected
+clear-VOD playback structure with opaque resource and representation references.
+Source comments, informational metadata and events do not reach the viewer.
+Required features outside the existing selected audio/video model are reported
+unsupported, rather than silently removed. Shaka 5.3.6 loaded all four original
+and projected fixtures in Chrome; selected resources, byte ranges, segment times
+and five-period continuity were compared. The canonical bundle check and all
+nine MPD Cargo tests pass with the actual library rebuilt. This establishes
+manifest parsing and resource equivalence; no new site-specific decode result
+is claimed. Generated bundles must retain the repository's LF policy when a
+temporary standalone test source has no `.gitattributes`.
 
 ## Latest Integration
 
