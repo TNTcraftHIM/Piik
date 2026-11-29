@@ -226,7 +226,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
     for query in [
         json!({"type":"profiles","requestId":"bad","ids":vec![owner_id;33]}),
         json!({"type":"profiles","requestId":"bad","ids":[owner_id],"query":"Friend"}),
-        json!({"type":"profiles","requestId":"bad","query":"x".repeat(41)}),
+        json!({"type":"profiles","requestId":"bad","query":"x".repeat(piik_channel_core::MEMBER_NAME_UTF16_LIMIT + 1)}),
     ] {
         assert!(apply(&mut core, owner, query, 0).events.iter().any(
             |(_, e)| matches!(e, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "invalid_profile_query")
@@ -304,7 +304,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
             );
         }
     }
-    let name = "\u{e9}".repeat(40);
+    let name = "\u{e9}".repeat(piik_channel_core::MEMBER_NAME_UTF16_LIMIT);
     apply(
         &mut restored,
         connection,
@@ -314,7 +314,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
     let found = apply(
         &mut restored,
         connection,
-        json!({"type":"profiles","requestId":"normalized-limit","query":"e\u{301}".repeat(40)}),
+        json!({"type":"profiles","requestId":"normalized-limit","query":"e\u{301}".repeat(piik_channel_core::MEMBER_NAME_UTF16_LIMIT)}),
         5,
     );
     assert!(found.events.iter().any(
@@ -705,6 +705,7 @@ fn admission_expires_old_endpoint_without_requiring_a_transport_timer() {
         json!({"type":"join", "credential":credential, "sessionId":old_session, "name":"Friend"}),
         20_100,
     );
+    assert!(renewed.checkpoint.is_none(), "a personal credential rejoin needs no rollback copy");
     let (new_session, _, state) = welcome(renewed, current);
     assert_ne!(old_session, new_session);
     assert_eq!(state.sessions.len(), piik_channel_core::MAX_SESSIONS);
@@ -712,6 +713,31 @@ fn admission_expires_old_endpoint_without_requiring_a_transport_timer() {
         .sessions
         .iter()
         .any(|session| session.id == old_session));
+}
+
+#[test]
+fn failed_profile_save_preserves_expiry_and_discards_the_unconfirmed_change() {
+    let mut core = Authority::new("owner".into(), vec![]).unwrap();
+    let owner = Uuid::new_v4();
+    join(&mut core, owner, true, 0);
+    let guest = Uuid::new_v4();
+    let (expired, _, _) = join(&mut core, guest, false, 0);
+    core.disconnect(guest, 0);
+
+    let mut effects = apply(&mut core, owner,
+        json!({"type":"set_profile","name":"Unconfirmed","requestId":"edit"}), 20_000);
+    let Some(piik_channel_core::Checkpoint::User(rollback)) = effects.checkpoint.take() else {
+        panic!("a profile change must be saved")
+    };
+    rollback.restore(&mut core, &mut effects, 20_000);
+    assert_eq!(core.owner_name(), Some("Friend"));
+    assert!(effects.events.iter().any(|(to, event)| *to == owner &&
+        matches!(event, Event::State { state } if !state.sessions.iter().any(|s| s.id == expired))));
+    let replies: Vec<_> = effects.events.iter().filter_map(|(to, event)| match event {
+        Event::Reply { request_id, result, .. } if *to == owner && request_id == "edit" => Some(result),
+        _ => None,
+    }).collect();
+    assert!(matches!(replies.as_slice(), [ReplyResult::Error { code }] if code == "storage_failed"));
 }
 
 #[test]

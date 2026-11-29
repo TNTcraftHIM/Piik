@@ -1,5 +1,6 @@
 import type { NativeCaptureSelection } from "../native/capture-selection";
-import { MAX_RELAY_CAPACITY, roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
+import { MAX_RELAY_CAPACITY } from "../../shared/core-limits";
+import { roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
 import { PRODUCT_VERSION, productVersionSchema } from "./product-version";
 import { unsupportedVideoFormatSchema, type UnsupportedVideoFormat, nativePageEventSchema, nativePageStateSchema, nativePageMediaChoiceSchema, nativePageIndexedCandidateSchema,
   nativePageMetadataReadSchema, nativePageMetadataResultSchema, nativePageIndexedSelectionSchema,

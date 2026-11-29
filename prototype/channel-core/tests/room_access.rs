@@ -60,6 +60,7 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
         .unwrap(),
         100,
     );
+    assert!(pending.checkpoint.is_none(), "forwarding deletion only queues a live host request");
     let input = pending
         .events
         .into_iter()

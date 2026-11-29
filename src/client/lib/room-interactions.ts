@@ -1,5 +1,6 @@
 import { interactionPayloadSchema, type InteractionPayload } from "../../shared/protocol";
-import { INTERACTION_INTERVAL_MS, REACTION_DURATION_MS, REACTION_IDS, type ReactionId } from "../../shared/room-interactions";
+import { REACTION_DURATION_MS, REACTION_IDS, type ReactionId } from "../../shared/room-interactions";
+import { INTERACTION_INTERVAL_MS } from "../../shared/core-limits";
 import { createOpaqueId } from "./opaque-id";
 import { identityHash } from "./identity-hash";
 import { CHAT_OVERLAY_DEFAULTS, CHAT_OVERLAY_LIMITS, readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "./room-preferences";

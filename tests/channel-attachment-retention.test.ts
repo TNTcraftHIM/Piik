@@ -439,16 +439,16 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
     files.data("source", "control", "verified");
     expect(await downloaded).toBe(file);
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true });
+    const lineage = crypto.randomUUID();
     if (kind === "host") {
-      const lineage = crypto.randomUUID();
       files.update("endpoint", { domainId: "domain", userId: "self" }, [],
         [{ id: key.roomId, available: true, authorized: true, historyLineage: lineage }] as ChannelRoom[], []);
-      vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
-      removeEntry.mockRejectedValueOnce(new Error("busy"));
-      await expect(files.clearRetainedFor(key.roomId, lineage, selected.messageSeq)).rejects.toThrow("busy");
-      removeEntry.mockClear();
-      await files.clearRetainedFor(key.roomId, lineage, selected.messageSeq);
-    } else await files.clearLocalCache(key.roomId);
+    }
+    const clear = () => kind === "host" ? files.clearRetainedFor(key.roomId, lineage, selected.messageSeq) : files.clearLocalCache(key.roomId);
+    removeEntry.mockRejectedValueOnce(new DOMException("busy", "NoModificationAllowedError"));
+    await expect(clear()).rejects.toThrow("busy");
+    removeEntry.mockClear();
+    await clear();
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
     expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]);
     expect(files.originalAvailability(key, attachment, false)).toBeUndefined();

@@ -4,23 +4,17 @@ use super::*;
 #[test]
 fn pair_repair_uses_only_an_acknowledged_room_scope() {
     for invalidate_scope in [false, true] {
-        let mut binding = crate::remote::Binding {
-            id: Uuid::from_u128(1),
-            session: Uuid::from_u128(2),
-            connection: Uuid::from_u128(3),
-            revision: 24,
-            applied_revision: 23,
-            projection_floor: 23,
-            scope_floor: 23,
-            read_floor: 23,
-            replies: Default::default(),
-            failed_pairs: Default::default(),
-        };
+        let mut binding = crate::remote::Binding::for_test(
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(3),
+            24,
+            23,
+        );
         if invalidate_scope {
             binding.invalidate_scope();
         }
-        binding.revision += 1;
-        binding.projection_floor = binding.revision;
+        binding.retire_routes();
         assert_eq!(binding.awaiting_pair_failure(), !invalidate_scope);
     }
 }
@@ -446,47 +440,54 @@ fn text_limits_match_browser_utf16_and_room_history() {
             0,
         )
         .unwrap();
+    let context = crate::host::RequestContext {
+        connection: channel.identity.sessions[&owner.session_id].connection.unwrap(),
+        session_id: owner.session_id,
+        request_id: None,
+        now: 0,
+    };
+    let prior = crate::Effects::default();
     assert!(channel
         .handle(
-            owner.session_id,
+            &context,
             Command::SetProfile {
                 avatar: Some(None),
                 name: Some("\u{1f600}".repeat(21))
             },
-            0
+            &prior
         )
         .is_err());
     assert!(channel
         .handle(
-            owner.session_id,
+            &context,
             Command::UpdateDomain {
                 ask_unnamed_member_name: None,
                 name: Some("\u{1f600}".repeat(33)),
                 icon: Default::default(),
             },
-            0
+            &prior
         )
         .is_err());
     assert!(channel
         .handle(
-            owner.session_id,
+            &context,
             Command::UpdateDomain {
                 ask_unnamed_member_name: None,
                 name: Some("   ".into()),
                 icon: Default::default(),
             },
-            0
+            &prior
         )
         .is_err());
     channel
         .handle(
-            owner.session_id,
+            &context,
             Command::UpdateDomain {
                 ask_unnamed_member_name: None,
                 name: Some(format!(" {} ", "\u{1f600}".repeat(32))),
                 icon: Default::default(),
             },
-            0,
+            &prior,
         )
         .unwrap();
     assert_eq!(
@@ -549,7 +550,14 @@ fn consecutive_profile_and_domain_patches_merge_before_projection() {
     let image = "data:image/png;base64,iVBORw0KGgo=";
     let session = owner.session_id;
     let user_id = channel.identity.owner_id;
-    let mut apply = |value| channel.handle(session, serde_json::from_value(value).unwrap(), 0);
+    let context = crate::host::RequestContext {
+        connection: channel.identity.sessions[&session].connection.unwrap(),
+        session_id: session,
+        request_id: None,
+        now: 0,
+    };
+    let prior = crate::Effects::default();
+    let mut apply = |value| channel.handle(&context, serde_json::from_value(value).unwrap(), &prior);
     apply(serde_json::json!({"type":"set_profile","avatar":image})).unwrap();
     apply(serde_json::json!({"type":"set_profile","name":"Renamed"})).unwrap();
     apply(serde_json::json!({"type":"update_domain","icon":"star"})).unwrap();
@@ -562,7 +570,7 @@ fn consecutive_profile_and_domain_patches_merge_before_projection() {
     assert_eq!(serde_json::to_value(domain.icon).unwrap(), "star");
     let clear =
         serde_json::from_value(serde_json::json!({"type":"set_profile","avatar":null})).unwrap();
-    channel.handle(session, clear, 0).unwrap();
+    channel.handle(&context, clear, &prior).unwrap();
     assert_eq!(channel.identity.users[&user_id].avatar, None);
     assert_eq!(channel.identity.users[&user_id].name, "Renamed");
     assert!(serde_json::from_value::<Command>(

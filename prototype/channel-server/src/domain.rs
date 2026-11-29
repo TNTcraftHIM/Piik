@@ -76,91 +76,23 @@ impl Hub {
         {
             return None;
         }
-        let metadata = self.authority.changes_metadata(connection, &request);
-        // A host has already committed its room policy. The domain's directory
-        // is a projection of that authority, not a second writer that may undo it.
-        let room_projection = matches!(&request.command,
-            Command::HostOutput { output, .. }
-            if !output.reply.as_ref().is_some_and(|reply| matches!(reply.result,
-                piik_channel_core::host::RoomResult::Deleted { .. })));
-        let deleted = match &request.command {
-            Command::HostOutput { room_id, output }
-                if output.reply.as_ref().is_some_and(|reply| {
-                    matches!(
-                        reply.result,
-                        piik_channel_core::host::RoomResult::Deleted { data_removed: true }
-                    )
-                }) =>
-            {
-                Some((
-                    room_id.clone(),
-                    output.reply.as_ref().unwrap().context.clone(),
-                ))
-            }
-            _ => None,
-        };
-        let (failure_target, request_id, room_scope) = match &request.command {
-            Command::HostOutput { room_id, output } => {
-                let (target, request_id) = output
-                    .reply
-                    .as_ref()
-                    .map(|reply| (reply.context.connection, reply.context.request_id.clone()))
-                    .unwrap_or((connection, request.request_id.clone()));
-                (target, request_id, Some(room_id.clone()))
-            }
-            Command::DeleteRoom { room_id, .. } => (connection, request.request_id.clone(), Some(room_id.clone())),
-            Command::Join { .. } => (connection, None, None),
-            _ => (connection, request.request_id.clone(), None),
-        };
-        let user_change = matches!(
-            request.command,
-            Command::Join { .. } | Command::SetProfile { .. }
-        );
-        let before = (metadata && !room_projection).then(|| self.authority.clone());
-        let deleting = matches!(request.command, Command::DeleteRoom { .. });
+        use piik_channel_core::Checkpoint;
         let mut effects = self.authority.handle(connection, request, now());
-        // Authority appends a command rejection after expiry and other effects.
-        // A HostOutput may itself complete a room request with a scoped error.
-        let failed = effects.events.last().is_some_and(|(target, event)| {
-            *target == connection
-                && matches!(
-                    event,
-                    Event::Error { room_id, .. }
-                        | Event::Reply { room_id, result: ReplyResult::Error { .. }, .. }
-                        if room_id.is_none() || deleting
-                )
-        });
-        if metadata && !failed {
-            let saved = if user_change {
-                self.storage.save_user(&self.authority, connection)
-            } else {
-                self.storage.save_header(&self.authority)
+        if let Some(checkpoint) = effects.checkpoint.take() {
+            let saved = match &checkpoint {
+                Checkpoint::User(_) => self.storage.save_user(&self.authority, connection),
+                Checkpoint::Header(_) | Checkpoint::HostedSummary => self.storage.save_header(&self.authority),
             };
             if saved.is_err() {
-                if room_projection {
-                    self.apply(effects);
-                    self.send(
-                        connection,
-                        Event::Error {
-                            code: "directory_storage_failed".into(),
-                            room_id: None,
-                        },
-                    );
-                    return None;
+                match checkpoint {
+                    Checkpoint::User(rollback) | Checkpoint::Header(rollback) => {
+                        rollback.restore(&mut self.authority, &mut effects, now());
+                    }
+                    Checkpoint::HostedSummary => effects.events.push((connection, Event::Error {
+                        code: "directory_storage_failed".into(), room_id: None,
+                    })),
                 }
-                self.authority = before.expect("metadata request checkpoint");
-                if let Some((room, context)) = deleted {
-                    let effects = self.authority.failed_room_delete(&room, &context);
-                    self.apply(effects);
-                }
-                self.send(
-                    failure_target,
-                    Event::completion(
-                        request_id,
-                        room_scope,
-                        ReplyResult::Error { code: "storage_failed".into() },
-                    ),
-                );
+                self.apply(effects);
                 return None;
             }
         }
@@ -698,7 +630,7 @@ impl Domain {
         }
         if let Some(kinds) = transit {
             let service = piik_channel_core::host::ServiceTransit { endpoint, kinds };
-            if let Ok(effects) = hub.authority.set_service_endpoint(Some(service)) {
+            if let Ok(effects) = hub.authority.set_service_endpoint(Some(service), now()) {
                 hub.apply(effects);
             }
         }

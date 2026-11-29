@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from "react";
+import { MAX_NAME_UNITS } from "../../../shared/core-limits";
 import { Chip } from "../../components/living/primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -101,7 +102,7 @@ export function ChannelIdentityFields({ name, icon, label, disabled, onName, onI
   const { t } = useCopy();
   return <>
     <label className="c3-identity-name" htmlFor={id}><span>{label}</span>
-      <input id={id} className="c3-input" required maxLength={64} autoComplete="off" value={name}
+      <input id={id} className="c3-input" required maxLength={MAX_NAME_UNITS} autoComplete="off" value={name}
         disabled={disabled} onChange={event => onName(event.target.value)} />
     </label>
     <details className="c3-identity-appearance">

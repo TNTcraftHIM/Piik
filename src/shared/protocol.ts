@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_CHAT_CODE_POINTS, normalizeChatText, REACTION_IDS, isThrow } from "./room-interactions.js";
+import { MIN_AUDIO_BITRATE } from "./core-limits.js";
 
 export const MAX_VIEWERS_PER_ROOM_LIMIT = 20;
 export const VIEWER_QUALITY_EVIDENCE_INTERVAL_MS = 2_000;
@@ -45,10 +46,7 @@ export type DegradationPreference = z.infer<
   typeof degradationPreferenceSchema
 >;
 
-export const MIN_AUDIO_BITRATE = 6_000;
 export const MAX_AUDIO_BITRATE = 510_000;
-// Current 20 ms output leaves room for RTP/SRTP overhead within a 1200-byte packet.
-export const MAX_AUDIO_SEND_BITRATE = 320_000;
 export const maxAudioBitrateSchema = z.number().int().min(MIN_AUDIO_BITRATE).max(MAX_AUDIO_BITRATE);
 
 export const videoCeilingSchema = z.object({

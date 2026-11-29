@@ -7,6 +7,14 @@ use uuid::Uuid;
 use crate::{ProductVersion, PRODUCT_VERSION};
 
 pub const CHANNEL_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const ID_BYTES: usize = 128;
+/// Channel, room and screen source names and publication titles.
+pub const NAME_UTF16_LIMIT: usize = 64;
+pub const SHORT_KEY_BYTES: usize = 64;
+pub const SIGNAL_SDP_BYTES: usize = 150_000;
+pub const SIGNAL_CANDIDATE_BYTES: usize = 4096;
+pub const WATCH_URL_BYTES: usize = 4096;
+pub const WATCH_RATE_LIMIT: f64 = 16.0;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(
@@ -360,12 +368,13 @@ pub enum HostingMode {
 }
 
 pub fn valid_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128
+    !value.is_empty() && value.len() <= ID_BYTES
 }
 
 pub(crate) fn title(value: &str) -> Option<String> {
     let value = value.trim();
-    (!value.is_empty() && value.encode_utf16().count() <= 64).then(|| value.to_owned())
+    (!value.is_empty() && value.encode_utf16().count() <= NAME_UTF16_LIMIT)
+        .then(|| value.to_owned())
 }
 
 pub const IDENTITY_IMAGE_URL_BYTES: usize = 24 * 1024;
@@ -401,7 +410,7 @@ pub(crate) fn avatar<'de, D: serde::Deserializer<'de>>(
 
 fn short_wire_key(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= 64
+        && value.len() <= SHORT_KEY_BYTES
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
@@ -655,13 +664,13 @@ impl Signal {
                     && description
                         .sdp
                         .as_ref()
-                        .is_none_or(|sdp| sdp.len() <= 150_000)
+                        .is_none_or(|sdp| sdp.len() <= SIGNAL_SDP_BYTES)
             })
             && self.candidate.as_ref().is_none_or(|candidate| {
                 candidate
                     .candidate
                     .as_ref()
-                    .is_none_or(|value| value.len() <= 4096)
+                    .is_none_or(|value| value.len() <= SIGNAL_CANDIDATE_BYTES)
                     && candidate
                         .sdp_mid
                         .as_ref()
@@ -1417,7 +1426,7 @@ impl WatchPlayback {
             || self.position < 0.0
             || !self.rate.is_finite()
             || self.rate <= 0.0
-            || self.rate > 16.0
+            || self.rate > WATCH_RATE_LIMIT
         {
             return Err("invalid_watch_playback");
         }
@@ -1535,7 +1544,7 @@ impl WatchSource {
     }
 }
 fn validate_watch_url(value: &str) -> Result<(), &'static str> {
-    if value.len() > 4096 || value.trim() != value {
+    if value.len() > WATCH_URL_BYTES || value.trim() != value {
         return Err("invalid_watch_url");
     }
     let url = url::Url::parse(value).map_err(|_| "invalid_watch_url")?;

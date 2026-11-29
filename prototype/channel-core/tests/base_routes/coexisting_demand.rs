@@ -33,7 +33,7 @@ fn future_screen_origin_stays_with_the_publication_and_its_selected_route() {
 
     for malformed in [
         request("screen", json!({"kind":"","name":null})),
-        request("screen", json!({"kind":"x".repeat(65),"name":null})),
+        request("screen", json!({"kind":"x".repeat(piik_channel_core::wire::SHORT_KEY_BYTES + 1),"name":null})),
         request("screen", json!({"kind":"two words","name":null})),
         request("screen", json!({"kind":"screen","name":42})),
         request("future_rtp", json!({"kind":future,"name":null})),

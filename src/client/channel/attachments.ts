@@ -291,13 +291,7 @@ export class ChannelAttachments {
           source.storage = "original";
         } else if (source.storage !== "original") this.withdraw(source, false);
       }
-      const disposals = [];
-      for (const entry of this.sinks.values()) {
-        if (matches(entry.key)) disposals.push(this.stopSink(entry, aborted(), true));
-      }
-      this.changed();
-      const results = await Promise.allSettled(disposals);
-      for (const result of results) if (result.status === "rejected") throw result.reason;
+      await this.clearSinks(entry => matches(entry.key));
     }, error => {
       if (this.retainedClears.get(id) === clear) {
         if (previous) this.retainedClears.set(id, previous);
@@ -320,14 +314,7 @@ export class ChannelAttachments {
       for (const source of this.sources.values()) {
         if (source.key.roomId === roomId && source.storage !== "original" && source.storage !== "restored") this.withdraw(source, false);
       }
-      const disposals = [];
-      for (const [id, entry] of this.sinks) {
-        if (entry.key.roomId !== roomId || entry.progress) continue;
-        this.sinks.delete(id);
-        disposals.push(this.retireSink(entry.ready, aborted()));
-      }
-      this.changed();
-      await Promise.all(disposals);
+      await this.clearSinks(entry => entry.key.roomId === roomId && !entry.progress);
     }, error => {
       if (previous) this.cacheClears.set(id, previous);
       else this.cacheClears.delete(id);
@@ -335,6 +322,16 @@ export class ChannelAttachments {
     }).finally(() => { clear.pending = undefined; });
     return clear.pending;
   }
+  private async clearSinks(matches: (entry: PendingSink) => boolean): Promise<void> {
+    const disposals = [];
+    for (const entry of this.sinks.values()) {
+      if (matches(entry)) disposals.push(this.stopSink(entry, aborted(), true));
+    }
+    this.changed();
+    const results = await Promise.allSettled(disposals);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  }
+
   removeMessages(roomId: string, removed: (seq: number) => boolean): void {
     const matches = (key: Pick<ChannelFileKey, "roomId" | "messageSeq">) => key.roomId === roomId && removed(key.messageSeq);
     this.plans = this.plans.filter(plan => !matches(plan));

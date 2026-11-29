@@ -1,6 +1,5 @@
 // Room data is transient and bounded. It never describes a media route.
 export const MAX_CHAT_CODE_POINTS = 280;
-export const INTERACTION_INTERVAL_MS = 800;
 export const REACTION_DURATION_MS = 2400;
 export const REACTION_IDS = ["thumbsup", "thumbsdown", "laugh", "clown", "eyeroll", "eyes", "wow", "wave", "heart", "clap", "party", "fire", "star", "sleep", "tomato", "poop"] as const;
 export type ReactionId = typeof REACTION_IDS[number];

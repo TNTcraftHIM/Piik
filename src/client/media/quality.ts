@@ -1,8 +1,7 @@
+import { MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE } from "../../shared/core-limits";
 import {
   DEFAULT_QUALITY_SETTINGS,
-  MIN_AUDIO_BITRATE,
   MAX_AUDIO_BITRATE,
-  MAX_AUDIO_SEND_BITRATE,
   qualitySettingsSchema,
   type DegradationPreference,
   type QualityResolution,

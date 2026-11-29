@@ -10,6 +10,8 @@ use uuid::Uuid;
 pub const RECOVERY_MS: u64 = 20_000;
 pub const MAX_SESSIONS: usize = 128;
 pub const PROFILE_PAGE_SIZE: usize = 32;
+/// A member name, and so the longest profile query that can match one.
+pub const MEMBER_NAME_UTF16_LIMIT: usize = 40;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +78,7 @@ impl User {
 }
 
 pub(crate) fn valid_member_name(name: &str) -> bool {
-    name == name.trim() && name.encode_utf16().count() <= 40
+    name == name.trim() && name.encode_utf16().count() <= MEMBER_NAME_UTF16_LIMIT
 }
 
 fn profile_version(name: &str, avatar: &Option<String>) -> String {
@@ -176,7 +178,7 @@ impl Identity {
             return Ok((profiles, total, None));
         }
         let query: String = query.unwrap_or("").trim().nfc().collect();
-        if query.encode_utf16().count() > 40 {
+        if query.encode_utf16().count() > MEMBER_NAME_UTF16_LIMIT {
             return Err("invalid_profile_query");
         }
         let query = query.to_lowercase();

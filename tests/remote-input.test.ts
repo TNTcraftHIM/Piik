@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { RemoteInputSession } from "../src/client/remote-control/input-session";
 import { picturePoint, rotatePicturePoint, rotatePictureDelta, type VideoRotation } from "../src/client/media/video-geometry";
-import { INPUT_FRAME_BYTES, inputFrameFits, matchesRemoteShortcut, remoteInputStateSchema, remoteTextFits } from "../src/client/remote-control/protocol";
+import { INPUT_FRAME_BYTES } from "../src/shared/core-limits";
+import { inputFrameFits, matchesRemoteShortcut, remoteInputStateSchema, remoteTextFits } from "../src/client/remote-control/protocol";
 import { RemoteGamepad } from "../src/client/remote-control/gamepad";
 
 it("recognizes only the selected local release chord outside IME composition", () => {

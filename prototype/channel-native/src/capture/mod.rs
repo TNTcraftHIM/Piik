@@ -433,7 +433,7 @@ impl Target {
     pub(crate) fn screen_source(&self) -> piik_channel_core::wire::ScreenSource {
         let named = self.kind == TargetKind::Window
             || (cfg!(target_os = "windows") && self.kind == TargetKind::Display);
-        let name = self.title_for(64);
+        let name = self.title_for(piik_channel_core::wire::NAME_UTF16_LIMIT);
         piik_channel_core::wire::ScreenSource {
             kind: piik_channel_core::wire::ScreenSourceKind::screen(),
             name: (named && !name.is_empty()).then_some(name),
@@ -583,10 +583,11 @@ mod tests {
             cfg!(target_os = "windows")
         );
         target.kind = super::TargetKind::Window;
-        target.title = "\u{1f600}".repeat(33);
+        let limit = piik_channel_core::wire::NAME_UTF16_LIMIT;
+        target.title = "\u{1f600}".repeat(limit / 2 + 1);
         assert_eq!(
             target.screen_source().name.unwrap().encode_utf16().count(),
-            64
+            limit
         );
     }
 

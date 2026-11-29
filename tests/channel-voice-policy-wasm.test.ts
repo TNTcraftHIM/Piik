@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "vitest";
 import init, { create_room_policy } from "../prototype/channel-browser/pkg/piik_channel_browser.js";
 import { roomSummarySchema } from "../src/client/channel/protocol";
-import { MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE } from "../src/shared/protocol";
+import { MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE } from "../src/shared/core-limits";
 
 test("restored room summaries accept the same opaque room IDs as Core", async () => {
   await init({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });

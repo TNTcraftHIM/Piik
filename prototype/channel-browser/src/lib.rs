@@ -417,20 +417,40 @@ pub fn attachment_media_type(bytes: &[u8]) -> String {
     piik_channel_core::attachment::sniff_media_type(bytes).into()
 }
 /// Static Browser and Node schemas are constructed before the WASM runtime starts.
+/// Besides the product version, each key names its copy in src/shared/core-limits.ts.
 #[wasm_bindgen]
 pub fn channel_wire_limits() -> Result<String, JsValue> {
-    use piik_channel_core::{wire, MAX_ROOMS, MAX_SESSIONS, PRODUCT_VERSION, PROFILE_PAGE_SIZE};
+    use piik_channel_core::{attachment, conversation, history, input, wire};
+    use piik_channel_core::{MAX_ROOMS, MAX_SESSIONS, PRODUCT_VERSION, PROFILE_PAGE_SIZE};
     encode(&serde_json::json!({
         "major": PRODUCT_VERSION.major,
         "minor": PRODUCT_VERSION.minor,
-        "sessions": MAX_SESSIONS,
-        "rooms": MAX_ROOMS,
-        "profilePage": PROFILE_PAGE_SIZE,
-        "eventBytes": wire::CHANNEL_MESSAGE_BYTES,
-        "inputFrameBytes": piik_channel_core::input::INPUT_FRAME_BYTES,
-        "inputCommandBytes": piik_channel_core::input::INPUT_COMMAND_BYTES,
-        "inputTextBytes": piik_channel_core::input::INPUT_TEXT_BYTES,
-        "identityImageBytes": wire::IDENTITY_IMAGE_URL_BYTES,
+        "CHANNEL_SESSION_LIMIT": MAX_SESSIONS,
+        "CHANNEL_ROOM_LIMIT": MAX_ROOMS,
+        "PROFILE_PAGE_SIZE": PROFILE_PAGE_SIZE,
+        "CHANNEL_EVENT_BYTES": wire::CHANNEL_MESSAGE_BYTES,
+        "MAX_ID_BYTES": wire::ID_BYTES,
+        "MAX_NAME_UNITS": wire::NAME_UTF16_LIMIT,
+        "MAX_SHORT_KEY_BYTES": wire::SHORT_KEY_BYTES,
+        "IDENTITY_IMAGE_URL_BYTES": wire::IDENTITY_IMAGE_URL_BYTES,
+        "MAX_ROOM_PASSWORD_UNITS": piik_channel_core::PASSWORD_UTF16_LIMIT,
+        "MAX_USER_NAME_UNITS": piik_channel_core::MEMBER_NAME_UTF16_LIMIT,
+        "DEFAULT_ROOM_VOICE_BITRATE": piik_channel_core::DEFAULT_VOICE_BITRATE,
+        "MIN_AUDIO_BITRATE": piik_channel_core::MIN_AUDIO_SEND_BITRATE,
+        "MAX_AUDIO_SEND_BITRATE": piik_channel_core::MAX_AUDIO_SEND_BITRATE,
+        "DEFAULT_RELAY_CAPACITY": piik_channel_core::DEFAULT_RELAY_CAPACITY,
+        "MAX_RELAY_CAPACITY": piik_channel_core::MAX_RELAY_CAPACITY,
+        "MAX_ATTACHMENT_NAME_CODE_POINTS": attachment::ATTACHMENT_NAME_CHARS,
+        "MAX_MESSAGE_CODE_POINTS": history::MESSAGE_TEXT_CHARS,
+        "MAX_REPLY_TEXT_UNITS": history::REPLY_TEXT_UTF16_LIMIT,
+        "MAX_WATCH_URL_BYTES": wire::WATCH_URL_BYTES,
+        "MAX_WATCH_RATE": wire::WATCH_RATE_LIMIT,
+        "MAX_SIGNAL_SDP_BYTES": wire::SIGNAL_SDP_BYTES,
+        "MAX_SIGNAL_CANDIDATE_BYTES": wire::SIGNAL_CANDIDATE_BYTES,
+        "INTERACTION_INTERVAL_MS": conversation::INTERACTION_INTERVAL_MS,
+        "INPUT_FRAME_BYTES": input::INPUT_FRAME_BYTES,
+        "REMOTE_INPUT_COMMAND_BYTES": input::INPUT_COMMAND_BYTES,
+        "REMOTE_TEXT_BYTES": input::INPUT_TEXT_BYTES,
     }))
 }
 

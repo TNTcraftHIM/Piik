@@ -64,7 +64,8 @@ fn register_service_kinds(
                 .ok_or("service_unavailable")
         })
         .transpose()?;
-    net.authority.set_service_endpoint(endpoint)
+    // The turn time RoomNetwork::command uses.
+    net.authority.set_service_endpoint(endpoint, 100)
 }
 
 fn private_room(net: &mut RoomNetwork, host: Uuid, viewer: Uuid) -> String {
@@ -1092,7 +1093,7 @@ fn service_socket_reconnect_cannot_revive_a_lease_even_when_host_missed_disconne
             net.authority.set_service_endpoint(Some(ServiceTransit {
                 endpoint: ServiceEndpoint { session_id: relay, connection_id: service },
                 kinds: ALL_KINDS,
-            })),
+            }), 103),
             Err("service_unavailable")
         ),
         "a delayed old Welcome cannot register the replacement socket"

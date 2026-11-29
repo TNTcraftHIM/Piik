@@ -25,7 +25,7 @@ import { RoomReadMarkers } from "./read-markers";
 import { historyProfileIds } from "./message-history";
 import { RoomHistory, type CompletedPage, type HistoryRefresh } from "./room-history";
 import { userProfile } from "./presentation";
-import { HISTORY_INLINE_IMAGES, CHANNEL_EVENT_BYTES, PROFILE_PAGE_SIZE, ChannelEventDecoder, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
+import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
 import { messageRemoved, type ChannelActions, type HostMediaTarget, type ReportError, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
@@ -36,7 +36,7 @@ import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, ty
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
-import { MAX_RELAY_CAPACITY } from "../../shared/relay-capacity";
+import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
 import { browserDebugEnabled, debugEvent, debugOperation, registerDebugCollector } from "../lib/debug";
@@ -3170,12 +3170,13 @@ export class ChannelSession {
   }
   joinWatch = (id: string, mode?: WatchMode, reportError: ReportError = true): Promise<void> => this.action(`watch-video:${id}`, async () => {
     if (mode) {
-      this.watchRouting.delete(id);
       if (mode === "peer" && this.waitingWatchPages.get(id)?.browser) {
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
         if (!activity || !(await this.watchRoutesOf(activity)).includes(mode)) throw new Error("watch_source_unavailable");
       }
-      return this.joinWatchRoute(id, mode);
+      await this.joinWatchRoute(id, mode);
+      this.watchRouting.delete(id);
+      return;
     }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
@@ -3218,33 +3219,33 @@ export class ChannelSession {
     const previous = this.watchPlayer(id);
     const player = this.makeWatchPlayer(id, activity.roomId, false, media);
     player.inheritListening(previous);
-    if (previous?.presentation.kind === "external" && previous.mode === mode) {
+    if (previous && (previous.presentation.kind === "external" && previous.mode === mode
+      || previous.mode !== mode && !previous.error && !previous.signal.aborted)) {
       const embedded = player.presentation.kind === "embed";
-      if (embedded) {
-        this.stage(player.roomId).prepareWatch(id, player);
-        this.patch({});
-      }
+      const stage = this.stage(player.roomId);
+      stage.prepareWatch(id, player);
+      this.patch({});
       try {
+        // Peer bytes require a subscription. Prepare a site player before releasing the old peer route.
+        if (previous.mode !== mode && mode === "peer") await this.joinWatchAndSyncClock(id, player, mode);
         await player.ready(AbortSignal.any([previous.signal, player.signal]));
+        if (previous.mode !== mode && mode === "direct") await this.joinWatchAndSyncClock(id, player, mode);
         previous.signal.throwIfAborted();
         player.signal.throwIfAborted();
         const current = this.view.state?.watchActivities.find(value => value.id === id);
         if (!current) throw new Error("watch_unavailable");
         player.mode = mode;
-        player.inheritClock(previous);
-        this.stage(player.roomId).useWatch(id, player);
+        if (previous.mode === mode) player.inheritClock(previous);
+        stage.useWatch(id, player);
         player.update(current.playback);
         this.patch({});
-        if (embedded) {
-          await media.waitForPresentation?.(player.signal).catch(() => {});
-          if (this.pendingWatchPlayer(id) === player) {
-            this.stage(player.roomId).finishWatchPreparation(id, player);
-            this.patch({});
-          }
+        if (embedded) await media.waitForPresentation?.(player.signal).catch(() => {});
+        if (stage.candidate(id) === player) {
+          stage.finishWatchPreparation(id, player);
+          this.patch({});
         }
       } catch (error) {
-        if (embedded && this.pendingWatchPlayer(id) === player) this.retirePendingWatchPlayer(id);
-        else player.close();
+        if (stage.candidate(id) === player) this.cancelWatchPage(id);
         throw error;
       }
       return;
@@ -3926,7 +3927,11 @@ export class ChannelSession {
     return {
       watchActivities: state.watchActivities.filter(activity => activity.sessionId !== sessionId || this.watchPlayer(activity.id))
         .map(activity => ({ ...activity, viewerSessionIds: activity.viewerSessionIds.filter(id => id !== sessionId || this.watchPlayer(activity.id)) })),
-      watchSubscriptions: state.watchSubscriptions.filter(value => this.watchPlayer(value.id)?.mode === value.mode || value.mode === "direct" && this.waitingWatchPages.has(value.id)),
+      watchSubscriptions: state.watchSubscriptions.filter(value => {
+        const current = this.watchPlayer(value.id);
+        return current && (current.mode === value.mode || this.pendingWatchPlayer(value.id)?.mode === value.mode)
+          || value.mode === "direct" && this.waitingWatchPages.has(value.id);
+      }),
     };
   }
 

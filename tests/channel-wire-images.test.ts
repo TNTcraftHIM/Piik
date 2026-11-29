@@ -1,8 +1,9 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
-import { INPUT_FRAME_BYTES, REMOTE_INPUT_COMMAND_BYTES, REMOTE_TEXT_BYTES } from "../src/client/remote-control/protocol";
-import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT, IDENTITY_IMAGE_URL_BYTES, PROFILE_PAGE_SIZE, ChannelEventDecoder, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
+import * as coreLimits from "../src/shared/core-limits";
+import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT } from "../src/shared/core-limits";
+import { ChannelEventDecoder, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
 
 const picture = "data:image/png;base64,YWJj";
 const version = "a".repeat(64);
@@ -83,11 +84,7 @@ it("decodes a wire specimen for every declared Domain event kind", async () => {
 it("matches the compiled Core wire contract for schemas built before WASM initialization", async () => {
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
-  expect(JSON.parse(core.channel_wire_limits())).toEqual({
-    ...PRODUCT_VERSION, sessions: CHANNEL_SESSION_LIMIT, rooms: CHANNEL_ROOM_LIMIT,
-    inputFrameBytes: INPUT_FRAME_BYTES, inputCommandBytes: REMOTE_INPUT_COMMAND_BYTES, inputTextBytes: REMOTE_TEXT_BYTES,
-    profilePage: PROFILE_PAGE_SIZE, eventBytes: CHANNEL_EVENT_BYTES, identityImageBytes: IDENTITY_IMAGE_URL_BYTES,
-  });
+  expect(JSON.parse(core.channel_wire_limits())).toEqual({ ...PRODUCT_VERSION, ...coreLimits });
 });
 
 it("WASM reports unknown host input before its first projection and completes the following sync", async () => {

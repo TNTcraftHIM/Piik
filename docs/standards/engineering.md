@@ -54,7 +54,7 @@ sibling `web/` tree without Node.
 | `prototype/channel-native/src/session.rs`, `hosted_room.rs` | Authenticated Native participant, SQLite-backed rooms and admitted peer resources |
 | `prototype/channel-native/src/peer.rs`, `media` | RTC connections, encoded media forwarding and demand; the media library owns network adaptation |
 | `prototype/channel-native/src/capture`, `input` | Platform capture/encoder lifetimes and consent-scoped input; App-selected operations retire with their control/page owner |
-| `prototype/channel-server/src/domain.rs` | Domain HTTP/WebSocket admission and directory effects over the shared core |
+| `prototype/channel-server/src/domain.rs` | Domain HTTP/WebSocket admission; persists Core-requested identity/directory checkpoints before delivering their effects |
 | `prototype/channel-server/src/lib.rs` | Explicit Server-owned Native hosting and service shutdown |
 | `prototype/channel-server/src/app*.rs` | Local approval, site namespaces, App-owned domains, launcher and public-link lifetime |
 | `prototype/channel-server/src/web.rs` | Shared static delivery, document cache policy and network entries; build-time compression belongs to `scripts/build-channel-web.mjs` |
@@ -122,6 +122,10 @@ Validate representation at the interface, then supported operations at their
 owner before allocating or changing live state. An unsupported setting should
 use the existing operation rejection, without retiring an otherwise valid session.
 
+Shared wire limits belong to their Core modules. Web consumers import the
+checked mirror in `src/shared/core-limits.ts`; the WASM export checks its full
+set of values and units against Core.
+
 Intersect peer capabilities with local support and budgets. Resource allocation
 still requires authorization. Detect optional platform support with bounded
 checks and actual operation results. Keep API availability, permission and
@@ -144,6 +148,8 @@ Read each runtime as acquisition, the authoritative commit that makes its work
 visible, and the retirement that ends it. Before committing asynchronous results
 or retiring current state or resources, revalidate the acquiring identity.
 Presentation derives from the committed fact instead of mirroring it.
+Evaluate a deadline in the clock domain that created it. A room writer's local
+message timestamp does not advance channel-owned routing deadlines.
 
 | Runtime | Acquire | Commit | Retire |
 | --- | --- | --- | --- |

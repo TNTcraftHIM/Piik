@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_RELAY_CAPACITY } from "../../shared/relay-capacity";
+import { MAX_RELAY_CAPACITY } from "../../shared/core-limits";
 import { remoteControlModeSchema, remoteShortcutKeySchema } from "../remote-control/protocol";
 import { feedbackClipSchema } from "../channel/feedback-clip";
 import { voiceShortcutBindingSchema } from "../channel/voice-shortcut-binding";

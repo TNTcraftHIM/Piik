@@ -35,12 +35,16 @@ pub mod wire;
 pub mod wire_images;
 
 pub use access::{
-    supports_audio_send_bitrate, RoomAppearance, RoomPermission, RoomState, MAX_RELAY_CAPACITY,
+    supports_audio_send_bitrate, RoomAppearance, RoomPermission, RoomState,
+    DEFAULT_RELAY_CAPACITY, DEFAULT_VOICE_BITRATE, MAX_AUDIO_SEND_BITRATE, MAX_RELAY_CAPACITY,
+    MIN_AUDIO_SEND_BITRATE, PASSWORD_UTF16_LIMIT,
 };
 pub use attachment::{AttachmentDescriptor, AttachmentLimits, ATTACHMENT_LIMITS};
 pub use channel::{DomainStateHeader, DurableState, MAX_ROOMS};
 pub use product_version::{ProductVersion, PRODUCT_VERSION};
-pub use identity::{Endpoint, Member, User, MAX_SESSIONS, PROFILE_PAGE_SIZE, RECOVERY_MS};
+pub use identity::{
+    Endpoint, Member, User, MAX_SESSIONS, MEMBER_NAME_UTF16_LIMIT, PROFILE_PAGE_SIZE, RECOVERY_MS,
+};
 pub use room::{RoomRecipient, RoomRuntime, RoomSnapshot};
 #[cfg(feature = "sqlite")]
 pub use stored_room::{RoomBackup, StoredRoomHost};
@@ -60,6 +64,60 @@ pub struct Effects {
     pub close: Vec<Uuid>,
     /// A member submitted a signed conversation request to its current room writer.
     pub conversation_to_writer: bool,
+    /// Save this change before delivering the command's effects.
+    pub checkpoint: Option<Checkpoint>,
+}
+
+pub enum Checkpoint {
+    User(Rollback),
+    Header(Rollback),
+    /// The host already committed its policy. Its directory projection follows it.
+    HostedSummary,
+}
+
+pub struct Rollback {
+    before: Box<Channel>,
+    prior_events: usize,
+    prior_closes: usize,
+    connection: Uuid,
+    request_id: Option<String>,
+    room: Option<String>,
+    deleted: Option<RequestContext>,
+}
+
+impl Rollback {
+    fn new(
+        channel: &Channel,
+        prior: &Effects,
+        connection: Uuid,
+        request_id: Option<String>,
+        room: Option<&str>,
+    ) -> Self {
+        Self {
+            before: Box::new(channel.clone()),
+            prior_events: prior.events.len(),
+            prior_closes: prior.close.len(),
+            connection,
+            request_id,
+            room: room.map(str::to_owned),
+            deleted: None,
+        }
+    }
+
+    /// Expiry preceded the command and its effects still belong to the restored state.
+    pub fn restore(self, authority: &mut Authority, effects: &mut Effects, now: u64) {
+        authority.channel = *self.before;
+        effects.events.truncate(self.prior_events);
+        effects.close.truncate(self.prior_closes);
+        if let (Some(room), Some(request)) = (&self.room, &self.deleted) {
+            let retired = authority.failed_room_delete(room, request, now);
+            effects.events.extend(retired.events);
+            effects.close.extend(retired.close);
+        }
+        effects.events.push((self.connection, Event::completion(
+            self.request_id, self.room, ReplyResult::Error { code: "storage_failed".into() },
+        )));
+    }
 }
 
 impl Effects {
@@ -140,9 +198,9 @@ impl Authority {
         }
         let room = self.channel.remote.get(id)?;
         (self.hosting_mode() == wire::HostingMode::Hosted
-            && room.reservation.is_none()
+            && !room.is_reserved()
             && !self.channel.room_online(id))
-        .then_some(room.summary.creator_id)
+        .then_some(room.summary().creator_id)
     }
 
     pub fn session_for_connection(&self, connection: Uuid) -> Option<Uuid> {
@@ -154,7 +212,7 @@ impl Authority {
             .channel
             .remote
             .get(room_id)
-            .is_some_and(|room| room.reservation == Some(session) && room.binding.is_none())
+            .is_some_and(|room| room.reserved_by(session))
         {
             self.channel.remote.remove(room_id);
             self.broadcast(None, effects);
@@ -193,7 +251,7 @@ impl Authority {
         self.channel
             .remote
             .get(room_id)
-            .is_some_and(|room| room.summary.creator_id == user_id)
+            .is_some_and(|room| room.summary().creator_id == user_id)
     }
 
     /// Verify a supplied personal credential without creating or changing a session.
@@ -202,39 +260,6 @@ impl Authority {
         self.channel.identity.users.get(&id)
     }
 
-    /// Host history/activity never rewrites the domain checkpoint. Only public
-    /// directory changes and completed domain admission belong in that store.
-    pub fn changes_metadata(&self, connection: Uuid, request: &Request) -> bool {
-        match &request.command {
-            Command::HostRegister { room, .. } => self
-                .channel
-                .remote
-                .get(&room.id)
-                .is_none_or(|current| current.reservation.is_some() || current.summary != *room),
-            Command::HostOutput { room_id, output } => {
-                self.channel
-                    .remote
-                    .get(room_id)
-                    .is_some_and(|room| room.summary != output.projection.summary)
-                    || output.reply.as_ref().is_some_and(|reply| {
-                        matches!(reply.result, RoomResult::Deleted { data_removed: true })
-                    })
-            }
-            Command::Join { credential, owner_key, .. } => self.channel.identity
-                .admission_changes_user(credential.as_deref(), owner_key.as_deref()),
-            Command::SetProfile { name, avatar } => {
-                let identity = &self.channel.identity;
-                identity.session_for_connection(connection)
-                    .and_then(|id| identity.users.get(&identity.sessions[&id].user_id))
-                    .is_some_and(|user| user.changes_profile(name.as_deref(), avatar.as_ref()))
-            }
-            Command::UpdateDomain { .. }
-            | Command::SetRoomCreationPolicy { .. }
-            | Command::AdmitRoom { .. }
-            | Command::DeleteRoom { .. } => true,
-            _ => false,
-        }
-    }
     /// Restore before admitting connections. Transport rollback should use a live clone.
     pub fn import_state(&mut self, state: DurableState) -> Result<(), &'static str> {
         self.channel.import_state(state)
@@ -257,6 +282,7 @@ impl Authority {
     pub fn set_service_endpoint(
         &mut self,
         service: Option<host::ServiceTransit>,
+        now: u64,
     ) -> Result<Effects, &'static str> {
         if service.is_some_and(|service| {
             self.channel.identity.sessions.get(&service.endpoint.session_id).is_none_or(|session| {
@@ -269,9 +295,9 @@ impl Authority {
         let service = service.filter(|offer| offer.kinds != host::TransitKinds::default());
         self.channel.service_endpoint = service.map(|service| service.endpoint);
         self.channel.service_kinds = service.map(|service| service.kinds).unwrap_or_default();
-        self.channel.reconcile();
+        self.channel.reconcile(now);
         let mut effects = Effects::default();
-        self.sync_hosts(&mut effects, true);
+        self.sync_hosts(&mut effects, true, now);
         self.broadcast(None, &mut effects);
         Ok(effects)
     }
@@ -396,8 +422,12 @@ impl Authority {
                 return effects;
             }
             Command::AdmitRoom { room } => {
+                let before = (!self.channel.remote.contains_key(&room.id)).then(||
+                    Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None)
+                );
                 match self.channel.admit_room(session_id, room.clone()) {
                     Ok(()) => {
+                        effects.checkpoint = before.map(Checkpoint::Header);
                         self.broadcast(None, &mut effects);
                         effects.done(connection, request.request_id);
                     }
@@ -412,13 +442,13 @@ impl Authority {
                 let actor = self.channel.identity.sessions[&session_id].user_id;
                 let room = self.channel.remote.get(room_id);
                 let hosted_data = self.hosting_mode() == wire::HostingMode::Hosted
-                    && room.is_some_and(|room| room.reservation.is_none());
+                    && room.is_some_and(|room| !room.is_reserved());
                 if let Err(code) = self.channel.can_remove_room(session_id, room_id) {
                     effects.room_error(connection, request.request_id, room_id, code);
                 } else if self.channel.room_online(room_id)
                     && (hosted_data
                         || (*delete_data
-                            && room.is_some_and(|room| room.summary.creator_id == actor)))
+                            && room.is_some_and(|room| room.summary().creator_id == actor)))
                 {
                     match self.channel.forward_room(
                         room_id,
@@ -434,12 +464,17 @@ impl Authority {
                         }
                     }
                 } else {
+                    if self.channel.has_saved_room(room_id) {
+                        effects.checkpoint = Some(Checkpoint::Header(Rollback::new(
+                            &self.channel, &effects, connection, request.request_id.clone(), Some(room_id),
+                        )));
+                    }
                     if hosted_data {
                         self.channel
                             .pending_room_deletions
-                            .insert(room_id.clone(), room.unwrap().summary.creator_id);
+                            .insert(room_id.clone(), room.unwrap().summary().creator_id);
                     }
-                    for (room, reply) in self.channel.remove_room(room_id, actor) {
+                    for (room, reply) in self.channel.remove_room(room_id, actor, now) {
                         self.room_reply(&room, reply, &mut effects);
                     }
                     self.broadcast(None, &mut effects);
@@ -474,14 +509,19 @@ impl Authority {
                 room,
                 resume_binding,
             } => {
+                let before = self.channel.remote.get(&room.id)
+                    .filter(|current| current.is_reserved() || current.summary() != room)
+                    .map(|_| Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None));
                 let result = self.channel.register_host(
                     session_id,
                     connection,
                     room.clone(),
                     *resume_binding,
+                    now,
                 );
                 match result {
                     Ok((events, replies)) => {
+                        effects.checkpoint = before.map(Checkpoint::Header);
                         for (room, reply) in replies {
                             self.room_reply(&room, reply, &mut effects);
                         }
@@ -496,15 +536,30 @@ impl Authority {
                 return effects;
             }
             Command::HostUnsupported { room_id, binding_id, revision } => {
-                match self.channel.unsupported_host_input(room_id, session_id, connection, *binding_id, *revision) {
-                    Ok(accepted) => self.finish_host_turn(room_id, accepted, &mut effects),
+                match self.channel.unsupported_host_input(room_id, session_id, connection, *binding_id, *revision, now) {
+                    Ok(accepted) => self.finish_host_turn(room_id, accepted, now, &mut effects),
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
                 }
                 return effects;
             }
             Command::HostOutput { room_id, output } => {
-                match self.channel.accept_host(room_id, session_id, connection, output.clone()) {
-                    Ok(accepted) => self.finish_host_turn(room_id, accepted, &mut effects),
+                let before = output.reply.as_ref()
+                    .filter(|reply| matches!(reply.result, RoomResult::Deleted { data_removed: true }))
+                    .map(|reply| {
+                        let mut rollback = Rollback::new(&self.channel, &effects, reply.context.connection,
+                            reply.context.request_id.clone(), Some(room_id));
+                        rollback.deleted = Some(reply.context.clone());
+                        rollback
+                    });
+                match self.channel.accept_host(room_id, session_id, connection, output.clone(), now) {
+                    Ok(accepted) => {
+                        effects.checkpoint = if accepted.deleted_by.is_some() {
+                            before.map(Checkpoint::Header)
+                        } else {
+                            accepted.summary_changed.then_some(Checkpoint::HostedSummary)
+                        };
+                        self.finish_host_turn(room_id, accepted, now, &mut effects);
+                    }
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
                 }
                 return effects;
@@ -515,7 +570,7 @@ impl Authority {
             } => {
                 match self
                     .channel
-                    .stop_host(room_id, session_id, *binding_id)
+                    .stop_host(room_id, session_id, *binding_id, now)
                 {
                     Ok(replies) => {
                         for (room, reply) in replies {
@@ -539,8 +594,9 @@ impl Authority {
         }
         let sync_hosts = matches!(request.command, Command::Leave);
         let snapshot_form = self.channel.identity.sessions[&session_id].snapshot_form;
-        match self.channel.handle(session_id, request.command, now) {
+        match self.channel.handle(&context, request.command, &effects) {
             Ok(outcome) => {
+                effects.checkpoint = outcome.checkpoint;
                 for (room, reply) in outcome.replies {
                     self.room_reply(&room, reply, &mut effects);
                 }
@@ -548,7 +604,7 @@ impl Authority {
                     self.deliver(recipient, event, &mut effects);
                 }
                 if sync_hosts {
-                    self.sync_hosts(&mut effects, true);
+                    self.sync_hosts(&mut effects, true, now);
                 }
                 if outcome.broadcast {
                     self.broadcast(None, &mut effects);
@@ -570,14 +626,13 @@ impl Authority {
     }
 
     pub fn disconnect(&mut self, connection: Uuid, now: u64) -> Effects {
-        self.channel.now = now;
         let mut effects = Effects::default();
         if let Some(session_id) = self.channel.identity.session_for_connection(connection) {
             self.channel
                 .identity
                 .disconnect(session_id, connection, now);
-            self.channel.reconcile();
-            self.sync_hosts(&mut effects, false);
+            self.channel.reconcile(now);
+            self.sync_hosts(&mut effects, false, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -585,7 +640,7 @@ impl Authority {
 
     /// Room data is already deleted, but the directory checkpoint failed.
     /// Preserve its prior summary as unavailable so removal can be retried.
-    pub fn failed_room_delete(&mut self, id: &str, request: &RequestContext) -> Effects {
+    pub fn failed_room_delete(&mut self, id: &str, request: &RequestContext, now: u64) -> Effects {
         let mut effects = Effects::default();
         if let Some(room) = self.channel.remote.get_mut(id) {
             for (room, reply) in room.pause() {
@@ -594,21 +649,20 @@ impl Authority {
                 }
             }
         }
-        self.channel.reconcile();
+        self.channel.reconcile(now);
         self.broadcast(None, &mut effects);
         effects
     }
 
     /// Expire endpoint activities together, keeping unrelated publications alive.
     pub fn expire(&mut self, now: u64) -> Effects {
-        self.channel.now = now;
         let mut effects = Effects::default();
         let (expired, replies) = self.channel.expire_sessions(now);
         for (room, reply) in replies {
             self.room_reply(&room, reply, &mut effects);
         }
         if expired {
-            self.sync_hosts(&mut effects, true);
+            self.sync_hosts(&mut effects, true, now);
         }
         if self.channel.expire_discovery(now) || expired {
             self.broadcast(None, &mut effects);
@@ -648,6 +702,8 @@ impl Authority {
             effects.close.push(connection);
             return;
         }
+        let before = self.channel.identity.admission_changes_user(credential.as_deref(), owner_key.as_deref())
+            .then(|| Rollback::new(&self.channel, effects, connection, None, None));
         match self.channel.join(
             Admission {
                 version,
@@ -667,6 +723,7 @@ impl Authority {
             now,
         ) {
             Ok(admitted) => {
+                effects.checkpoint = before.map(Checkpoint::User);
                 if let Some(old) = admitted
                     .replaced_connection
                     .filter(|old| *old != connection)
@@ -696,7 +753,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, admitted.peer_transport_withdrawn);
+                self.sync_hosts(effects, admitted.peer_transport_withdrawn, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {
@@ -731,15 +788,21 @@ impl Authority {
         ));
     }
 
-    fn sync_hosts(&mut self, effects: &mut Effects, invalidate_projection: bool) {
-        for (session, event) in self.channel.sync_hosts(invalidate_projection) {
+    fn sync_hosts(&mut self, effects: &mut Effects, invalidate_projection: bool, now: u64) {
+        for (session, event) in self.channel.sync_hosts(invalidate_projection, now) {
             self.deliver(session, event, effects);
         }
     }
 
-    fn finish_host_turn(&mut self, room_id: &str, accepted: channel::HostAcceptance, effects: &mut Effects) {
+    fn finish_host_turn(
+        &mut self,
+        room_id: &str,
+        accepted: channel::HostAcceptance,
+        now: u64,
+        effects: &mut Effects,
+    ) {
         if let Some(actor) = accepted.deleted_by {
-            for (room, reply) in self.channel.remove_room(room_id, actor) {
+            for (room, reply) in self.channel.remove_room(room_id, actor, now) {
                 self.room_reply(&room, reply, effects);
             }
             self.broadcast(None, effects);

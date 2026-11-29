@@ -1731,11 +1731,6 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
         == native));
     let query = json!({"type":"room_topology", "roomId":"living", "requestId":"topology"});
     let checkpoint = serde_json::to_value(hub.lock().unwrap().authority.export_backup()).unwrap();
-    assert!(!hub
-        .lock()
-        .unwrap()
-        .authority
-        .changes_metadata(Uuid::nil(), &Request::parse(&query.to_string()).unwrap()));
     admin
         .send(Message::Text(query.to_string().into()))
         .await

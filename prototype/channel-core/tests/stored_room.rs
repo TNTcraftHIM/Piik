@@ -1623,12 +1623,8 @@ fn committed_removals_reach_their_background_file_participants() {
     };
     let first = send(&mut host, "first");
     let second = send(&mut host, "second");
-    let register = |host: &mut StoredRoomHost, actor, value: Value| {
-        let command = Request::parse(&value.to_string()).unwrap().command;
-        let mut turn = input(owner, actor, |context| HostAction::Command {
-            context,
-            command,
-        });
+    let dispatch = |host: &mut StoredRoomHost, mut turn: HostInput| {
+        turn.confirmed_pairs.insert((sibling.min(receiver), sibling.max(receiver)));
         for id in [holder, receiver, reader, sibling] {
             turn.endpoints.insert(
                 id,
@@ -1638,10 +1634,13 @@ fn committed_removals_reach_their_background_file_participants() {
                 },
             );
         }
-        assert!(matches!(
-            host.dispatch(turn).unwrap().reply.unwrap().result,
-            RoomResult::Done
-        ));
+        let output = host.dispatch(turn).unwrap();
+        assert!(matches!(output.reply.unwrap().result, RoomResult::Done));
+        output.projection
+    };
+    let register = |host: &mut StoredRoomHost, actor, value: Value| {
+        let command = Request::parse(&value.to_string()).unwrap().command;
+        dispatch(host, input(owner, actor, |context| HostAction::Command { context, command }));
     };
     register(
         &mut host,
@@ -1663,6 +1662,13 @@ fn committed_removals_reach_their_background_file_participants() {
         );
     }
     assert_eq!(host.current_readers(), vec![reader]);
+    let waiting = dispatch(&mut host, input(owner, receiver, |context| HostAction::RoomDataState {
+        context,
+        peer: sibling,
+        ready: false,
+    }));
+    let retry_at = waiting.next_route_deadline.expect("the second file awaits pair repair");
+    assert!(waiting.views[&receiver].files.iter().any(|file| file.message_seq == second.seq && file.upstream.is_none()));
     let moderate = |host: &mut StoredRoomHost, command| {
         let request = ConversationRequest {
             address: ConversationAddress {
@@ -1677,7 +1683,8 @@ fn committed_removals_reach_their_background_file_participants() {
         let packet = SessionSigner::from_seed([1; 32])
             .sign(owner, &request)
             .unwrap();
-        host.dispatch_peer(&packet, 2).unwrap()
+        // The writer's local clock is already past the channel's repair deadline.
+        host.dispatch_peer(&packet, retry_at + 30_000).unwrap()
     };
     let rejected = moderate(
         &mut host,
@@ -1706,7 +1713,8 @@ fn committed_removals_reach_their_background_file_participants() {
         ),
     ] {
         let outcome = moderate(&mut host, command);
-        let files = &outcome.projection_update.as_ref().unwrap().projection.views[&receiver].files;
+        let projection = &outcome.projection_update.as_ref().unwrap().projection;
+        let files = &projection.views[&receiver].files;
         assert_eq!(
             files
                 .iter()
@@ -1714,6 +1722,10 @@ fn committed_removals_reach_their_background_file_participants() {
                 .collect::<Vec<_>>(),
             remaining.into_iter().collect::<Vec<_>>()
         );
+        if remaining.is_some() {
+            assert_eq!(projection.next_route_deadline, Some(retry_at));
+            assert_eq!(files[0].upstream, None);
+        }
         let (replies, broadcast) = outcome.delivery().unwrap();
         assert!(broadcast.is_none());
         let mut recipients: Vec<_> = replies.into_iter().map(|reply| reply.address.recipient).collect();

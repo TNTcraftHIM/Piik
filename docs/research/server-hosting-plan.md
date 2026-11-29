@@ -88,8 +88,8 @@ A person can share a cloud-drive link today. A future bot or integration can cop
 The Windows App records the path and file identity of a completed download.
 Opening its location checks that the path still contains the saved file.
 The attachment card stores an opaque reference scoped to the receiver's site,
-identity, room and attachment. Clearing the cache or deleting the message
-removes the card's reference. The recipient keeps their saved file.
+identity, room and attachment. Clearing the room cache preserves the card's reference to the saved download.
+Deleting the message removes that reference. The recipient keeps their saved file.
 A sender going offline removes its offer. Another admitted holder can still
 serve the same original. A future **Expired** status would require the room
 writer to record that the share ended.

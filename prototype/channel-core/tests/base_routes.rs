@@ -3332,10 +3332,14 @@ fn hosted_media_deadline_wakes_room_without_fencing_an_earlier_request() {
                 .incoming
                 .iter()
                 .any(|flow| flow.publication_id == picture)));
-    let replay = network.command(
+    stale_projection.projection.summary.name = "Earlier name".into();
+    let replay = network.authority.handle(
         source,
-        json!({"type":"host_output","roomId":room,"output":stale_projection}),
+        piik_channel_core::wire::Request::parse(&json!({"type":"host_output","roomId":room,"output":stale_projection}).to_string()).unwrap(),
+        deadline + 1,
     );
+    assert!(replay.checkpoint.is_none(), "an unapplied summary has nothing to save");
+    let replay = network.deliver(replay);
     assert!(
         !replay
             .events

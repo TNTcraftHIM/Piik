@@ -13680,6 +13680,62 @@ test.each(["explicit", "automatic", "unsupported", "removed"] as const)("browser
     await vi.waitFor(() => expect(session.getSnapshot().watchPlayers.get(first.id)?.mode).toBe(mode));
   } finally { session.close(); }
 });
+test.each(["unavailable", "rejected", "cancelled", "confirmed"] as const)("a manual receiving switch commits its preference only on success (%s)", async outcome => {
+  const { session, socket } = await setup(1000, false);
+  const first = new WatchTestVideo(), second = new WatchTestVideo();
+  vi.stubGlobal("document", { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second).mockImplementation(() => new WatchTestVideo()) });
+  vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
+  vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://fixture.test/bytes.mp4"));
+  const base = session.getSnapshot().state!;
+  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+    source: outcome === "unavailable" ? { kind: "website" as const, url: "https://fixture.test/page" } : { kind: "media" as const, url: "https://fixture.test/watch.mp4" },
+    byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const },
+    playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  try {
+    socket.receive({ type: "state", state: { ...base, watchActivities: [old] } });
+    const joining = session.joinWatch(old.id);
+    await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: old.id, mode: outcome === "unavailable" ? "peer" : "direct" }));
+    confirmWatchJoinOrLeave(socket);
+    await joining;
+    socket.receive({ type: "state", state: { ...base, watchActivities: [old], watchSubscriptions: [{ id: old.id, mode: outcome === "unavailable" ? "peer" : "direct" }] } });
+    const active = session.getSnapshot().watchPlayers.get(old.id);
+    if (outcome === "unavailable") {
+      await expect(session.joinWatch(old.id, "direct")).rejects.toThrow("watch_page_required");
+    } else {
+      const switching = session.joinWatch(old.id, "peer");
+      const result = switching.catch((error: Error) => error);
+      const join = socket.sent.findLast(c => c.type === "join_watch")!;
+      expect(join.mode).toBe("peer");
+      if (outcome === "rejected") {
+        socket.receive({ type: "reply", roomId: old.roomId, requestId: join.requestId, result: { type: "error", code: "watch_unavailable" } });
+        expect(await result).toMatchObject({ message: "watch_unavailable" });
+      } else if (outcome === "cancelled") {
+        session.cancelWatchPage(old.id);
+        expect(socket.sent.findLast(c => c.type === "join_watch")?.mode).toBe("direct");
+        confirmWatchJoinOrLeave(socket);
+        expect(await result).toMatchObject({ name: "AbortError" });
+      } else {
+        expect(session.getSnapshot().watchPlayers.get(old.id)).toBe(active);
+        second.readyState = 0;
+        socket.receive({ type: "state", state: { ...base, watchActivities: [old], watchSubscriptions: [{ id: old.id, mode: "peer" }] } });
+        expect(session.getSnapshot().state?.watchSubscriptions).toEqual([{ id: old.id, mode: "peer" }]);
+        confirmWatchJoinOrLeave(socket);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(session.getSnapshot().watchPlayers.get(old.id)).toBe(active);
+        second.readyState = 4;
+        second.dispatchEvent(new Event("loadeddata"));
+        await switching;
+        expect(session.getSnapshot().watchPlayers.get(old.id)?.mode).toBe("peer");
+      }
+    }
+    if (outcome !== "confirmed") expect(session.getSnapshot().watchPlayers.get(old.id)).toBe(active);
+    const next = { ...old, id: "next", predecessor: { kind: "watch", id: old.id }, source: { kind: "media", url: "https://fixture.test/new.mp4" } };
+    socket.receive({ type: "state", state: { ...base, watchActivities: [next] } });
+    await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: outcome === "confirmed" ? "peer" : "direct" }));
+    confirmWatchJoinOrLeave(socket);
+  } finally { session.close(); }
+});
+
 test("two waiting successors retain a viewer's peer choice when the App can open the page", async () => {
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
@@ -17566,9 +17622,11 @@ test.each([{ volume: 0.35, muted: true }, { volume: 0.35, muted: false }, { volu
     const confirm = () => confirmWatchJoinOrLeave(socket);
     const join = async (id: string, mode: "direct" | "peer", expected: { volume: number; muted: boolean }) => {
       const playStart = played.length;
+      const sent = socket.sent.length;
       const joining = session.joinWatch(id, mode);
       // Before confirmation/readiness can trigger the new player's first play.
       const created = { volume: videos.at(-1)!.volume, muted: videos.at(-1)!.muted };
+      await vi.waitFor(() => expect(socket.sent.slice(sent)).toContainEqual(expect.objectContaining({ type: "join_watch", id, mode })));
       confirm();
       await joining;
       expect(created).toEqual(expected);
