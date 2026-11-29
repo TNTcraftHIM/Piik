@@ -1,8 +1,8 @@
 ﻿import { afterEach, expect, test, vi } from "vitest";
 import type { Movie, Track } from "mp4box";
-import { canReadWatchMp4, isWatchMp4, WatchMp4Media } from "../src/client/channel/watch-mp4-media";
+import { isWatchMp4, WatchMp4Media } from "../src/client/channel/watch-mp4-media";
 import { HTMLVideoMedia, canReceivePeerWatch, createResourceWatchMedia } from "../src/client/channel/watch-media";
-import { limitWatchReads, type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
+import { hasWatchMediaSource, limitWatchReads, type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
 
 const runtime = vi.hoisted(() => ({ parsers: [] as unknown[], malformed: false, oversized: false }));
 vi.mock("mp4box", () => ({
@@ -109,12 +109,12 @@ test("closing as MSE opens prevents late parser and listener acquisition", async
 });
 
 test("actual MP4 MIME/ftyp facts are separate from generic file and container support", () => {
-  setup(); expect(canReadWatchMp4()).toBe(true);
+  setup(); expect(hasWatchMediaSource()).toBe(true);
   expect(isWatchMp4(first)).toBe(true);
   expect(isWatchMp4({ ...first, mimeType: "video/webm" })).toBe(false);
   const bytes = new Uint8Array([0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]);
   expect(isWatchMp4({ ...first, mimeType: "application/octet-stream", bytes })).toBe(true);
-  vi.stubGlobal("MediaSource", undefined); expect(canReadWatchMp4()).toBe(false);
+  vi.stubGlobal("MediaSource", undefined); expect(hasWatchMediaSource()).toBe(false);
 });
 
 test("closing while the MP4 module loads does not acquire a media source or parser", async () => {
@@ -204,6 +204,23 @@ test("Reader I/O errors stay source errors instead of falling through to SW", as
   expect(canReceivePeerWatch("file")).toBe(true);
   await expect(media.ready(new AbortController().signal)).rejects.toBe(error);
   expect(register).not.toHaveBeenCalled(); media.close();
+});
+
+test.each([
+  ["probe", "private reader diagnostic", "watch_media_failed"],
+  ["window", "watch_mp4_mse_unavailable", "watch_media_failed"],
+  ["window", "watch_source_failed", "watch_source_failed"],
+])("MP4 %s reports reader rejection %s as %s", async (phase, message, expected) => {
+  const video = setup(), register = worker();
+  const read = vi.fn<WatchByteReader>().mockRejectedValue(new Error(message));
+  if (phase === "window") read.mockResolvedValueOnce(first);
+  const failure = new Promise<void>(resolve => video.addEventListener("error", () => resolve(), { once: true }));
+  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { hlsDeadlineOwner: "reader" });
+  try {
+    await failure;
+    await expect(media.read()).rejects.toMatchObject({ message: expected });
+    expect(register).not.toHaveBeenCalled();
+  } finally { media.close(); }
 });
 
 test("a sample outside the MSE budget fails before segmentation or an alternate adapter", async () => {

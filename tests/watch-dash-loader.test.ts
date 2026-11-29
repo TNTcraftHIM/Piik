@@ -4,7 +4,7 @@ vi.mock("../src/shared/media-resource", () => ({
   mediaManifestBytes: () => 1048576,
 }));
 import { attachWatchDashReader } from "../src/client/channel/watch-dash-loader";
-import { requireClearStaticManifest } from "../src/client/channel/watch-dash-media";
+import { requireClearStaticManifest, WatchDashMedia } from "../src/client/channel/watch-dash-media";
 
 test("a DASH update must supply a complete static MPD before Shaka applies it", () => {
   const root = { tagName: "MPD", attributes: {}, children: [], parent: null };
@@ -24,6 +24,7 @@ function sdk() {
       net: {
         NetworkingEngine: {
           RequestType: { MANIFEST: 0, SEGMENT: 1 },
+          AdvancedRequestType: { XLINK: 14, LINKED_MPD: 15 },
           PluginPriority: { APPLICATION: 3 },
           registerScheme: (s: string, p: any) => schemes.set(s, p),
           unregisterScheme: (s: string) => schemes.delete(s),
@@ -193,4 +194,42 @@ test("DASH rejects an oversized requested allocation before reading its body", a
   }
   expect(calls).toEqual([1, 1, 1]);
   life.abort();
+});
+
+test.each([
+  ["reader", null, "watch_resource_limit"],
+  ["reader", new Error("watch_source_failed"), "watch_source_failed"],
+  ["reader", new Error("watch_read_busy"), "watch_read_busy"],
+  ["reader", new Error("unknown_outcome"), "unknown_outcome"],
+  ["reader", new Error("watch_live_timeline_unsupported"), "watch_media_failed"],
+  ["direct", new Error("watch_invalid_manifest"), "watch_invalid_manifest"],
+  ["direct", new Error("watch_read_busy"), "watch_media_failed"],
+  ["direct", { category: 1, data: ["watch_resource_limit", "private diagnostic"] }, "watch_media_unavailable"],
+] as const)("DASH %s reports %s as %s in load rejections and error events", async (mode, error, message) => {
+  const s = sdk(), failed = vi.fn();
+  class Player extends EventTarget {
+    static isBrowserSupported() { return true; }
+    getNetworkingEngine = s.player.getNetworkingEngine;
+    configure() {}
+    async attach() {}
+    async destroy() {}
+    async load(url: string) {
+      try {
+        if (mode === "direct") throw error;
+        const plugin = [...s.schemes.values()][0];
+        await plugin(url, request(url), 1, () => {}).promise;
+      } catch (detail) {
+        this.dispatchEvent(new CustomEvent("error", { detail }));
+        throw detail;
+      }
+    }
+  }
+  vi.doMock("shaka-player", () => ({ default: { ...s.library, Player } }));
+  const read = error ? vi.fn().mockRejectedValue(error) : vi.fn().mockResolvedValue({ totalSize: 60_000_001 });
+  const source = mode === "reader" ? { resourceId: resource, read } : "https://example.invalid/movie.mpd";
+  const media = new WatchDashMedia({} as HTMLVideoElement, source, new AbortController().signal, failed);
+  try {
+    await expect(media.open()).rejects.toMatchObject({ message });
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ message }));
+  } finally { media.close(); vi.doUnmock("shaka-player"); }
 });

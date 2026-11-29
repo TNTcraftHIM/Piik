@@ -109,6 +109,5 @@ export function PawnAppearancePreview({ guides, onGuides }: {
           <span>{en ? microphone ? "Mic on" : "Muted" : microphone ? "开麦" : "闭麦"}</span></figcaption>
       </figure>))}
     </div>
-    <a className="cp-pawn-couch-link" href="#pawn-study-couch">{en ? "See the current design on the couch" : "查看下方沙发中的效果"}</a>
   </div>;
 }

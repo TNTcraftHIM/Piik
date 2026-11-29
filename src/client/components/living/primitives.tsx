@@ -248,34 +248,8 @@ export function SegmentedChoice<T extends string>({
   </div>;
 }
 
-export function Row({
-  sub,
-  label,
-  children,
-}: {
-  sub?: boolean;
-  label?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`lr-row${sub ? " is-sub" : ""}`} role={label ? "group" : undefined} aria-label={label}>
-      {children}
-    </div>
-  );
-}
-
-export function RowGroup({
-  actions,
-  children,
-}: {
-  actions?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div className={actions ? "lr-row-group lr-group-actions" : "lr-row-group"}>
-      {children}
-    </div>
-  );
+export function RowGroup({ children }: { children: ReactNode }) {
+  return <div className="lr-row-group">{children}</div>;
 }
 
 export function Pill({

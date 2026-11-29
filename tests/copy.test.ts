@@ -3,7 +3,6 @@ import { initialLanguage, rememberLanguage } from "../site/assets/language.js";
 import { locales, primaryLanguages, resolveLang } from "../src/client/locales";
 
 import {
-  getTitleFrames,
   isCopyKey,
   say,
   setCopy,
@@ -108,10 +107,6 @@ describe("copy catalog", () => {
         expect(placeholders(value), `${lang}: ${key}`)
           .toEqual(placeholders(locales.zh.copy[key as CopyKey]));
       }
-      for (const frames of Object.values(locale.titleFrames)) {
-        expect(frames.label.trim().length, lang).toBeGreaterThan(0);
-        expect(frames.variations.every((frame: string) => frame.trim().length > 0), lang).toBe(true);
-      }
       for (const pool of [locale.playful.welcome.map(entry => entry.text), locale.playful.waiting]) {
         expect(pool.every(text => text.trim().length > 0), lang).toBe(true);
         expect(new Set(pool).size, lang).toBe(pool.length);
@@ -199,32 +194,6 @@ describe("copy catalog", () => {
     expect(say("common.copied")).toBe("已复制");
     setCopy({ lang: "en" });
     expect(say("common.copied")).toBe("Copied");
-  });
-
-  it("keeps title variations in the selected content catalog", () => {
-    const zhHost = getTitleFrames("zh", "hostActive");
-    const enViewer = getTitleFrames("en", "viewerActive");
-
-    expect(zhHost.label).toBe("分享中");
-    expect(zhHost.variations).toContain("小电视上工");
-    expect(enViewer.label).toBe("Watching");
-    expect(enViewer.variations).toContain("Popcorn ready");
-    expect(getTitleFrames("zh", "hostIdle").variations).toContain("天线在打盹");
-    expect(getTitleFrames("en", "viewerWaiting").variations).toContain(
-      "Couch saved you a spot",
-    );
-  });
-
-  it("keeps actionable titles fixed and lets playful pools vary independently", () => {
-    const playful = new Set([
-      "hostActive", "viewerActive", "hostStarting", "hostReady", "hostIdle", "viewerWaiting",
-    ]);
-    for (const catalog of Object.values(locales).map((locale) => locale.titleFrames)) {
-      for (const [state, frames] of Object.entries(catalog)) {
-        if (!playful.has(state)) expect(frames.variations, state).toEqual([]);
-        expect(new Set(frames.variations).size, state).toBe(frames.variations.length);
-      }
-    }
   });
 
   it("keeps the document language aligned with the selected catalog", () => {

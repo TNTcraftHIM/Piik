@@ -3,12 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { RouteGraph } from "../src/client/components/living/RouteGraph.tsx";
-import { Couch } from "../src/client/components/living/Couch.tsx";
 import { participantColor } from "../src/client/components/living/participant-color.ts";
 import { routeGraphLayout, topologyLayoutForWidth, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
-import { labelParticipantSnapshot } from "../src/client/lib/viewer-presence.ts";
 import { setCopy } from "../src/client/ui/copy.ts";
-import { deriveParticipantStatus } from "../src/client/ui/media-status";
 
 afterEach(() => setCopy({ lang: "zh" }));
 
@@ -17,63 +14,7 @@ function accessibleRoutes(html: string): string[] {
   return Array.from(list.matchAll(/<li>(.*?)<\/li>/gs), ([, item]) => item.replace(/<[^>]+>/g, ""));
 }
 
-it("keeps participant identity and actual Viewer readiness in their descriptions", () => {
-  setCopy({ lang: "en" });
-  const render = (view: "host" | "viewer") => renderToStaticMarkup(createElement(Couch, {
-    view,
-    host: { key: "host", name: "Host name", you: view === "host" },
-    entries: [{
-      key: "viewer", name: "Viewer name",
-      status: deriveParticipantStatus({ mediaReady: false, upstream: { kind: "none" } }, true), you: view === "viewer",
-    }],
-  }));
-  const hostView = render("host");
-  expect(hostView).toContain('aria-label="Host name, Host, you"');
-  expect(hostView).toContain('class="lr-pawn-led" data-tone="busy"');
-  const viewerView = render("viewer");
-  expect(viewerView).toContain('aria-label="Host name, Host"');
-  expect(viewerView).toContain('aria-label="Viewer name, you, Routing"');
-  expect(viewerView).not.toContain('class="lr-pawn-led"');
-  expect(viewerView).toContain('is-waiting');
-});
-
-it.each([
-  ["zh", "房主", "你"],
-  ["en", "Host", "you"],
-] as const)("does not repeat the default Host name or invent presence in %s", (lang, name, self) => {
-  setCopy({ lang });
-  const html = renderToStaticMarkup(createElement(Couch, {
-    view: "host", host: { key: "host", name, you: true }, entries: [],
-  }));
-  const comma = lang === "zh" ? "，" : ", ";
-  expect(html).toContain(`aria-label="${name}${comma}${self}"`);
-  expect(html).not.toContain(`${name}${comma}${name}`);
-  expect(html).not.toMatch(/Offline|离线|has-comic|tabindex="0"/);
-});
-
 describe("topology labels and layout", () => {
-  it("sorts every Viewer by stable peer identity", () => {
-    const { viewers } = labelParticipantSnapshot([
-      {
-        role: "viewer",
-        peerId: "viewer-z",
-        displayName: "Z",
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "viewer-a",
-        displayName: "A",
-        upstream: { kind: "none" },
-      },
-    ]);
-
-    expect(viewers.map((viewer) => viewer.peerId)).toEqual([
-      "viewer-a",
-      "viewer-z",
-    ]);
-  });
-
   it("uses real-size narrow coordinates without compressing deep trees", () => {
     const narrow = topologyLayoutForWidth(260);
     const desktop = topologyLayoutForWidth(640);

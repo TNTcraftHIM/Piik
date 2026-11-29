@@ -184,7 +184,7 @@
 .c3-quick-start { display: grid; place-items: center; padding: 24px; }
 /* The failure hangs below the button so the centred button does not move. */
 .c3-quick-start-action { position: relative; }
-.c3-quick-start-action > .c3-settings-error { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; width: max-content; max-width: min(48ch, 80vw); margin: 0; font-size: 12px; text-align: center; }
+.c3-quick-start-action > .c3-settings-error { --danger-ink: var(--piik-dark-danger-ink); position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; width: max-content; max-width: min(48ch, 80vw); margin: 0; font-size: 12px; text-align: center; }
 
 @property --room-list-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
 /* Placement for the living room. Each region uses the site's or the room's surface. */

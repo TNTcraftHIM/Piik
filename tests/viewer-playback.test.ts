@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { playbackFailure } from "../src/client/media/viewer-playback.ts";
 import { ChannelVideo } from "../src/client/channel/components/ChannelMedia";
 import { ChannelStage, type ChannelStageProps } from "../src/client/channel/components/ChannelStage";
-import { PlaybackControlsView } from "../src/client/components/living/PlaybackControls";
 import { PlaybackSettings } from "../src/client/components/living/PlaybackSettings";
 import { setCopy } from "../src/client/ui/copy";
 import { en } from "../src/client/locales/en";
@@ -89,22 +88,6 @@ describe("Playback audio controls", () => {
     expect(busy.match(/<button\b[^>]*aria-label="关闭所有观众的分享声音"[^>]*>/)?.[0]).not.toContain("disabled");
     const pendingUnmute = render({ ...live, busy: true, muted: true });
     expect(pendingUnmute.match(/<button\b[^>]*aria-label="恢复所有观众的分享声音"[^>]*>/)?.[0]).toContain("disabled");
-  });
-
-  it("gives the shared volume slider the same no-audio label as its button", () => {
-    setCopy({ lang: "zh" });
-    const noop = () => {};
-    const html = renderToStaticMarkup(createElement(PlaybackControlsView, {
-      audio: { level: 1, muted: false, boostAvailable: true }, paused: false, hasAudio: false, canPlay: true,
-      sharingAudio: true, audioControlAvailable: false, theaterMode: false,
-      fullscreen: { supported: false, ready: false, active: false },
-      picture: { supported: false, active: false, failed: false, toggle: async () => {} },
-      togglePlayback: noop, toggleFullscreen: noop, toggleMute: noop, setLevel: noop, onToggleTheater: noop,
-    }));
-    const range = html.match(/<input\b[^>]*type="range"[^>]*>/)![0];
-    expect(range).toContain('aria-label="分享源没有音频"');
-    expect(range).toContain('aria-valuetext="分享源没有音频"');
-    expect(range).toContain("disabled");
   });
 });
 

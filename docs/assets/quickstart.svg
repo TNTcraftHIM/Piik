@@ -50,6 +50,7 @@
   --piik-dark-paper: rgb(var(--piik-dark-paper-rgb));
   --piik-dark-ink: #f6f3eb;
   --piik-dark-muted: rgb(197.75 198.5 197);
+  --piik-dark-danger-ink: #ffaaa2;
   --piik-dark-line: rgb(91.6 100.6 113.4);
   --piik-dark-control-edge: rgb(145.64 150.44 155.96);
   --piik-dark-surface-rim: rgb(222 234 255 / .12);
@@ -77,7 +78,7 @@
   --live-ink: #73dca2;
   --warn: #e8a33d;
   --danger: #e25a52;
-  --danger-ink: #ffaaa2;
+  --danger-ink: var(--piik-dark-danger-ink);
   --action: var(--piik-dark-action);
   --action-deep: var(--piik-dark-action);
   --action-ink: var(--piik-dark-action-ink);

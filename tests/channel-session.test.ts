@@ -11961,7 +11961,7 @@ test.each(["success", "rejected", "partial", "unconfirmed"] as const)("page tear
   } finally { session.close(); }
 });
 
-test.each(["success", "committed with hosting failure"] as const)("domain restore waits for HTTP %s and verifies Welcome before saving identity", async outcome => {
+test.each(["quota", "success", "committed with hosting failure"] as const)("domain restore waits for HTTP %s and verifies Welcome before saving identity", async outcome => {
   const { document, contexts } = stubFeedbackAudio();
   const { session, socket } = await setup(3, false, "owner=old-key&room=old-room");
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
@@ -11969,7 +11969,12 @@ test.each(["success", "committed with hosting failure"] as const)("domain restor
   const inspect = vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
   let answer!: (response: Response) => void;
   const fetch = vi.fn((_url: string, _options: RequestInit) => new Promise<Response>(resolve => { answer = resolve; })); vi.stubGlobal("fetch", fetch);
-  const saved = vi.fn(); vi.stubGlobal("localStorage", { getItem: () => null, setItem: saved });
+  const values = new Map([["piik.channel.prototype.credential", "old-account"]]);
+  const saved = vi.fn((key: string, value: string) => {
+    if (outcome === "quota" && key === "piik.channel.prototype.credential") throw new DOMException("Storage full", "QuotaExceededError");
+    values.set(key, value);
+  });
+  vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key) ?? null, setItem: saved });
   const state = structuredClone(session.getSnapshot().state!);
   state.channel.id = domainId; state.channel.ownerId = ownerId; state.channel.rooms = [];
   state.users = [{ id: ownerId, name: "Restored owner", version: profileVersion }]; state.sessions[0].userId = ownerId;
@@ -11987,7 +11992,7 @@ test.each(["success", "committed with hosting failure"] as const)("domain restor
     expect(fetch.mock.calls[0][1].method).toBe("PUT"); expect(saved).not.toHaveBeenCalled();
     expect(inspect).toHaveBeenCalledWith(archive);
     expect(fetch.mock.calls[0][1].body).toBe(archive);
-    answer(outcome === "success" ? Response.json({ domainId }) :
+    answer(outcome !== "committed with hosting failure" ? Response.json({ domainId }) :
       Response.json({ error: "domain_restored_connection_failed" }, { status: 409 }));
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const admission = ChannelSocket.current; await admission.onopen?.();
@@ -11999,6 +12004,8 @@ test.each(["success", "committed with hosting failure"] as const)("domain restor
     admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "restored-personal-credential", sessionId: "endpoint", state });
     await expect(restoring).resolves.toEqual({ name: state.channel.name, icon: state.channel.icon, askUnnamedMemberName: state.channel.askUnnamedMemberName });
     expect(session.getSnapshot().self?.id).toBe(ownerId); expect(session.getSnapshot().state?.channel.id).toBe(domainId);
+    expect(session.getSnapshot().error).toBe(outcome === "quota" ? "backup_identity_not_saved" : null);
+    expect(values.get("piik.channel.prototype.credential")).toBe(outcome === "quota" ? "old-account" : "restored-personal-credential");
     expect(saved).toHaveBeenCalledWith("piik.channel.prototype.credential", "restored-personal-credential");
     expect(saved.mock.calls.some(call => call[1] === metadata.ownerKey)).toBe(false);
     document.dispatchEvent(new Event("pointerdown"));
@@ -13612,6 +13619,30 @@ function confirmWatchJoinOrLeave(socket: ChannelSocket) {
   socket.receive({ type: "reply", roomId: command.roomId, requestId: command.requestId,
     result: command.mode === null ? { type: "done" } : { type: "watch_ready", serverTime: 1000 } });
 }
+
+test("a peer-only HLS join shares the stage's pending capability check", async () => {
+  const { session, socket } = await setup(1000, false);
+  const { default: Hls } = await import("hls.js");
+  const failure = new Error("HLS capability probe failed");
+  const probe = vi.spyOn(Hls, "isSupported").mockImplementationOnce(() => { throw failure; }).mockReturnValue(true);
+  vi.stubGlobal("isSecureContext", false);
+  vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
+  vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/fixture.mp4", "file"));
+  const activity = { id: "peer-hls", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+    source: { kind: "website", url: "https://fixture.test/page" }, byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" },
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  try {
+    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    await expect(session.joinWatch(activity.id)).rejects.toBe(failure);
+    const checking = watchMedia.probeWatchHls(), joining = session.joinWatch(activity.id);
+    expect(socket.sent.some(command => command.type === "join_watch")).toBe(false);
+    await checking;
+    await vi.waitFor(() => expect(socket.sent.findLast(command => command.type === "join_watch")).toMatchObject({ id: activity.id, mode: "peer" }));
+    confirmWatchJoinOrLeave(socket); await joining;
+    expect(watchMedia.canReceivePeerWatch("hls")).toBe(true);
+    expect(probe).toHaveBeenCalledTimes(2);
+  } finally { session.close(); probe.mockRestore(); await watchMedia.probeWatchHls(); }
+});
 
 test.each(["only grant", "left", "revoked", "App page", "direct failure"] as const)("original page successor keeps the confirmed watch until %s", async route => {
   const { session, socket } = await setup(1000, false);

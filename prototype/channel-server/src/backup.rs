@@ -11,7 +11,7 @@ use futures_util::{stream, StreamExt, TryStreamExt};
 use piik_channel_core::backup::OwnCredential;
 use piik_channel_native::{
     backup::{self, RoomSnapshot, StagedBackup},
-    session::{ExistingRoomRestore, HostCommand, RestoreRoom, SnapshotRoom},
+    session::{self, ExistingRoomRestore, HostCommand, RestoreRoom, SnapshotRoom},
 };
 use serde_json::json;
 use std::{
@@ -45,20 +45,17 @@ pub(crate) async fn export(
     creator: Option<uuid::Uuid>,
     credential: OwnCredential,
 ) -> ApiResult {
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::Snapshot(SnapshotRoom {
+    let snapshot = session::request(commands.reserve().await, |result| {
+        HostCommand::Snapshot(SnapshotRoom {
             room_id,
             creator,
             own_credential: Some(credential),
             result,
-        }))
-        .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?;
-    let snapshot = response
-        .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?
-        .map_err(|code| error(StatusCode::CONFLICT, code))?;
+        })
+    })
+    .await
+    .map_err(|code| error(StatusCode::SERVICE_UNAVAILABLE, code))?
+    .map_err(|code| error(StatusCode::CONFLICT, code))?;
     Ok(archive("room.piik.zip", move |writer| {
         // Receiver cancellation closes the bounded pipe, ending this writer.
         let result = backup::write_room(&snapshot.room, &[], writer, |_| -> Result<File> {
@@ -101,27 +98,17 @@ pub(crate) fn archive(
 }
 
 pub(crate) async fn clear_media(commands: mpsc::Sender<HostCommand>) -> ApiResult {
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::ClearMedia(result))
+    let report = session::request(commands.reserve().await, HostCommand::ClearMedia)
         .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?;
-    let report = response
-        .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?
+        .map_err(|code| error(StatusCode::SERVICE_UNAVAILABLE, code))?
         .map_err(|code| error(StatusCode::SERVICE_UNAVAILABLE, code))?;
     Ok(Json(report).into_response())
 }
 
 pub(crate) async fn describe(commands: mpsc::Sender<HostCommand>) -> ApiResult {
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::Describe(result))
+    let description = session::request(commands.reserve().await, HostCommand::Describe)
         .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?;
-    let description = response
-        .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?
+        .map_err(|code| error(StatusCode::SERVICE_UNAVAILABLE, code))?
         .map_err(|code| error(StatusCode::CONFLICT, code))?;
     Ok(Json(description).into_response())
 }
@@ -139,20 +126,16 @@ pub(crate) async fn restore(
         return Err(error(StatusCode::BAD_REQUEST, "expected_room_backup"));
     };
     let staged = RoomSnapshot { room, directory };
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::Restore(RestoreRoom {
-            existing,
-            scratch,
-            snapshot: staged,
-            result,
-        }))
+    let slot = commands
+        .reserve()
         .await
         .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?;
-    let room = response
-        .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "room_restore_unconfirmed"))?
-        .map_err(|code| error(StatusCode::CONFLICT, code))?;
+    let room = session::request(Ok(slot), |result| {
+        HostCommand::Restore(RestoreRoom { existing, scratch, snapshot: staged, result })
+    })
+    .await
+    .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "room_restore_unconfirmed"))?
+    .map_err(|code| error(StatusCode::CONFLICT, code))?;
     Ok(Json(json!({"room":room})).into_response())
 }
 

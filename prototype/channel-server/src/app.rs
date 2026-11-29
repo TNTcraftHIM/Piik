@@ -2197,25 +2197,15 @@ async fn connection(
                                 Ok((cancel, registration)) => {
                                     external_authorizations.push(
                                         async move {
-                                            let (result, authorized) = oneshot::channel();
                                             let authority = Abortable::new(
                                                 async {
-                                                    commands
-                                                        .send(HostCommand::AuthorizeInput {
-                                                            publication_id,
-                                                            room_id: room_id.clone(),
-                                                            result,
-                                                        })
-                                                        .await
-                                                        .map_err(|_| {
-                                                            anyhow!("hosting_unavailable")
-                                                        })?;
-                                                    authorized
-                                                        .await
-                                                        .map_err(|_| {
-                                                            anyhow!("hosting_unavailable")
-                                                        })?
-                                                        .map_err(anyhow::Error::msg)
+                                                    session::request(commands.reserve().await, |result| HostCommand::AuthorizeInput {
+                                                        publication_id,
+                                                        room_id: room_id.clone(),
+                                                        result,
+                                                    })
+                                                    .await?
+                                                    .map_err(anyhow::Error::msg)
                                                 },
                                                 registration,
                                             )
@@ -2390,27 +2380,20 @@ async fn connection(
                     Operation::LocalEndpoint => {
                         let commands = host.clone();
                         operations.push(async move {
-                            let endpoint = async {
-                                let (result, response) = oneshot::channel();
-                                commands.send(HostCommand::LocalEndpoint(result)).await
-                                    .map_err(|_| anyhow!("hosting_unavailable"))?;
-                                let session_id = response.await.map_err(|_| anyhow!("hosting_unavailable"))?;
-                                Ok::<_, anyhow::Error>(json!({"sessionId": session_id}))
-                            }.await;
+                            let endpoint = session::request(commands.reserve().await, HostCommand::LocalEndpoint)
+                                .await.map(|session_id| json!({"sessionId": session_id}));
                             control_reply(request.id, endpoint)
                         }.boxed());
                         continue;
                     }
                     Operation::RelayCapacity(relay) => {
-                        let (result, response) = oneshot::channel();
                         let commands = host.clone();
                         let request_id = request.id.clone();
                         operations.push(async move {
                             let work = async {
-                                commands
-                                    .send(HostCommand::RelayCapacity { request: relay, result })
-                                    .await
-                                    .map_err(|_| anyhow!("hosting_unavailable"))?;
+                                let response = session::request(commands.reserve().await, |result| {
+                                    HostCommand::RelayCapacity { request: relay, result }
+                                });
                                 let result = timeout(IO_TIMEOUT, response)
                                     .await
                                     .map_err(|_| anyhow!("request_timeout"))??
@@ -2431,9 +2414,9 @@ async fn connection(
                             let commands = host.clone();
                             metrics = Some(async move {
                                 let measured = timeout(IO_TIMEOUT, async {
-                                    let (result, response) = oneshot::channel();
-                                    commands.send(HostCommand::ConnectionMetrics { room_id, publication_id, result }).await.map_err(|_| anyhow!("hosting_unavailable"))?;
-                                    let measured = response.await?.map_err(anyhow::Error::msg)?;
+                                    let measured = session::request(commands.reserve().await, |result| {
+                                        HostCommand::ConnectionMetrics { room_id, publication_id, result }
+                                    }).await?.map_err(anyhow::Error::msg)?;
                                     Ok::<_, anyhow::Error>(serde_json::to_value(measured)?)
                                 }).await;
                                 control_reply(request.id, measured.unwrap_or_else(|_| Err(anyhow!("request_timeout"))))
@@ -2930,12 +2913,11 @@ async fn next_audio_state(
     (publication, changed, state)
 }
 async fn open(commands: &mpsc::Sender<HostCommand>, room: NewRoom, creator_id: Uuid) -> Result<Value> {
-    let (result, opened) = oneshot::channel();
-    commands
-        .send(HostCommand::Open(OpenRoom { room, creator_id, result }))
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?;
-    match opened.await.map_err(|_| anyhow!("hosting_unavailable"))? {
+    let opened = session::request(commands.reserve().await, |result| {
+        HostCommand::Open(OpenRoom { room, creator_id, result })
+    })
+    .await?;
+    match opened {
         Ok(room) => Ok(json!({"type":"opened", "room":room})),
         Err(session::OpenRoomError::RejectedSettings(reason)) => {
             Ok(json!({"type":"settings_rejected", "reason":reason}))
@@ -2989,21 +2971,17 @@ async fn prepare_capture(
         bail!("capture_unavailable");
     }
     options.settings.validate()?;
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::PrepareCapture(PrepareCapture {
+    let mut lease = session::request(commands.reserve().await, |result| {
+        HostCommand::PrepareCapture(PrepareCapture {
             publication_id,
             room_id,
             options,
             replaces,
             result,
-        }))
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?;
-    let mut lease = response
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?
-        .map_err(anyhow::Error::msg)?;
+        })
+    })
+    .await?
+    .map_err(anyhow::Error::msg)?;
     if let Some((events, request_id)) = picker {
         events.send(json!({"type":"picker_ready","requestId":request_id,"captureId":lease.id})).await?;
     }
@@ -3026,23 +3004,21 @@ async fn commit_capture(
     replacing: bool,
 ) -> Result<SourceLease> {
     anyhow::ensure!(!lease.is_stopped(), "capture_cancelled");
-    let (result, response) = oneshot::channel();
     let capture = lease.capture();
-    commands
-        .send(HostCommand::CommitCapture(CommitCapture {
+    let retaining = capture.is_some_and(CaptureLease::retains_video);
+    let video_settings = capture.and_then(CaptureLease::video_settings);
+    let input = session::request(commands.reserve().await, |result| {
+        HostCommand::CommitCapture(CommitCapture {
             scope: lease.scope().clone(),
             capture_id: lease.id(),
             replacing,
-            retaining: capture.is_some_and(CaptureLease::retains_video),
-            video_settings: capture.and_then(CaptureLease::video_settings),
+            retaining,
+            video_settings,
             result,
-        }))
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?;
-    let input = response
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?
-        .map_err(anyhow::Error::msg)?;
+        })
+    })
+    .await?
+    .map_err(anyhow::Error::msg)?;
     if let SourceLease::Capture(lease) = &mut lease {
         lease.remote = input.remote;
         lease.input_state = input.state;
@@ -3055,20 +3031,11 @@ async fn transfer_source(
     capture_id: Uuid,
     to_session_id: Uuid,
 ) -> Result<()> {
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::TransferSource(TransferSource {
-            scope,
-            capture_id,
-            to_session_id,
-            result,
-        }))
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?;
-    response
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?
-        .map_err(anyhow::Error::msg)
+    session::request(commands.reserve().await, |result| {
+        HostCommand::TransferSource(TransferSource { scope, capture_id, to_session_id, result })
+    })
+    .await?
+    .map_err(anyhow::Error::msg)
 }
 
 async fn edit_capture(
@@ -3077,20 +3044,11 @@ async fn edit_capture(
     capture_id: Uuid,
     edit: CaptureEdit,
 ) -> Result<()> {
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::EditCapture(EditCapture {
-            scope,
-            capture_id,
-            edit,
-            result,
-        }))
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?;
-    response
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?
-        .map_err(anyhow::Error::msg)
+    session::request(commands.reserve().await, |result| {
+        HostCommand::EditCapture(EditCapture { scope, capture_id, edit, result })
+    })
+    .await?
+    .map_err(anyhow::Error::msg)
 }
 
 async fn publish_capture_settings(
@@ -3099,22 +3057,16 @@ async fn publish_capture_settings(
     capture_id: Uuid,
     settings: piik_channel_core::wire::VideoSettings,
 ) -> Result<()> {
-    let (result, response) = oneshot::channel();
-    commands
-        .send(HostCommand::PublishCaptureSettings(
-            PublishCaptureSettings {
-                scope,
-                capture_id,
-                settings,
-                result,
-            },
-        ))
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?;
-    response
-        .await
-        .map_err(|_| anyhow!("hosting_unavailable"))?
-        .map_err(anyhow::Error::msg)
+    session::request(commands.reserve().await, |result| {
+        HostCommand::PublishCaptureSettings(PublishCaptureSettings {
+            scope,
+            capture_id,
+            settings,
+            result,
+        })
+    })
+    .await?
+    .map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]
@@ -3424,6 +3376,14 @@ mod lifecycle_tests {
                         json!({"id":"endpoint","result":{"sessionId":endpoint}})
                     );
                     assert!(ready.borrow().is_none());
+                }
+                for request in [
+                    json!({"id":"lost","type":"relay_capacity","action":"read"}),
+                    json!({"id":"lost","type":"connection_metrics","roomId":"room"}),
+                ] {
+                    let lost_reply = async { drop(timeout(IO_TIMEOUT, receiver.recv()).await.unwrap().unwrap()) };
+                    let (reply, ()) = tokio::join!(exchange(&mut socket, request), lost_reply);
+                    assert_eq!(reply, json!({"id":"lost","error":"hosting_unavailable"}));
                 }
                 assert!(target_reads.try_recv().is_err());
                 assert!(mic_reads.try_recv().is_err());

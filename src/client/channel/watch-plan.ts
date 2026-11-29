@@ -3,6 +3,7 @@ import type { WatchActivity, WatchFormat, WatchMode } from "./protocol";
 import { canWatchInBrowser } from "./watch-embed-source";
 import type { WatchMediaSources } from "./watch-page-media";
 import type { WatchPlayer } from "./watch-playback";
+import { hasWatchMediaSource } from "./watch-resource";
 
 /**
  * The order in which a shared video reaches people is one fact with one owner. A person gives an
@@ -48,8 +49,7 @@ export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexe
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);
 
 export function supportsWatchTrack(mimeType: string, codec: string): boolean {
-  return typeof MediaSource === "undefined" || typeof MediaSource.isTypeSupported !== "function"
-    || MediaSource.isTypeSupported(`${mimeType}; codecs="${codec}"`);
+  return !hasWatchMediaSource() || MediaSource.isTypeSupported(`${mimeType}; codecs="${codec}"`);
 }
 
 /** Prefer picture tracks near the player's duration, then picture size. Match sound to the chosen picture. */

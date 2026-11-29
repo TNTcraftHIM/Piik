@@ -120,7 +120,7 @@ function ReactionAccents({ reaction, seed }: { reaction: ReactionId; seed: numbe
 }
 
 /** Event expiry owns lifetime. This component owns only placement and its own impact. */
-export function RoomReaction({ reaction, area, now }: {
+function RoomReaction({ reaction, area, now }: {
   reaction: RoomInteraction & { expiresAt: number }; area: RefObject<HTMLDivElement | null>; now: () => number;
 }) {
   const flight = useRef<HTMLDivElement>(null);

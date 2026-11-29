@@ -233,7 +233,7 @@ async fn send_frame(
 }
 
 async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
-    use piik_channel_native::session::{HostCommand, OpenRoom};
+    use piik_channel_native::session::{self, HostCommand, OpenRoom};
 
     let request_id = request.request_id.clone();
     let (room, session, commands, password, picture, allow_service_relay) = {
@@ -274,11 +274,11 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
         let commands = commands.ok_or_else(|| "hosting_unavailable".to_owned())?;
         let creator_id = room.creator_id;
         let room = piik_channel_core::host::NewRoom::from_summary(&room, password, picture, allow_service_relay);
-        let (result, response) = tokio::sync::oneshot::channel();
-        commands
-            .try_send(HostCommand::Open(OpenRoom { room, creator_id, result }))
-            .map_err(|_| "hosting_unavailable")?;
-        response.await.map_err(|_| "room_creation_unconfirmed")?.map_err(|error| error.to_string())
+        let slot = commands.try_reserve().map_err(|_| "hosting_unavailable")?;
+        session::request(Ok(slot), |result| HostCommand::Open(OpenRoom { room, creator_id, result }))
+            .await
+            .map_err(|_| "room_creation_unconfirmed")?
+            .map_err(|error| error.to_string())
     }
     .await;
     let mut hub = state.hub.lock().unwrap();
@@ -297,7 +297,7 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
 }
 
 async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: String) {
-    use piik_channel_native::session::HostCommand;
+    use piik_channel_native::session::{self, HostCommand};
     let request_id = request.request_id.clone();
     let (creator, commands) = {
         let mut hub = state.hub.lock().unwrap();
@@ -312,16 +312,11 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
         (creator, hub.room_commands.clone())
     };
     let removed = if let Some(commands) = commands {
-        let (result, response) = tokio::sync::oneshot::channel();
-        commands
-            .send(HostCommand::DeleteRetired {
-                id: id.clone(),
-                creator,
-                result,
-            })
-            .await
-            .is_ok()
-            && response.await.unwrap_or(false)
+        session::request(commands.reserve().await, |result| {
+            HostCommand::DeleteRetired { id: id.clone(), creator, result }
+        })
+        .await
+        .unwrap_or(false)
     } else {
         false
     };

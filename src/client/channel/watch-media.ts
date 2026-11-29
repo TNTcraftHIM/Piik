@@ -1,11 +1,11 @@
 import { playbackOutput } from "../media/playback-output";
 import type Hls from "hls.js";
 import type { WatchByteSource, WatchTimeline, WatchFormat } from "./protocol";
-import { canReadWatchResources, limitWatchReads, openWatchResource, type WatchByteReader, type WatchResourceLease } from "./watch-resource";
+import { canReadWatchResources, hasWatchMediaSource, limitWatchReads, openWatchResource, watchReaderFailures, type WatchByteReader, type WatchResourceLease } from "./watch-resource";
 import { createWatchHlsLoader, watchHlsUrl, type WatchHlsDeadlineOwner } from "./watch-hls-loader";
-import { canReadWatchMp4, isWatchMp4, WatchMp4Media } from "./watch-mp4-media";
+import { isWatchMp4, WatchMp4Media } from "./watch-mp4-media";
 import { watchElementFailure } from "./watch-media-failure";
-import { WatchDashMedia, canReadWatchDash } from "./watch-dash-media";
+import { WatchDashMedia } from "./watch-dash-media";
 import { WatchHlsTimeline, type WatchLiveWindow } from "./watch-hls-timeline";
 
 export interface WatchAudioTrack { id: number; name: string; language?: string; channels?: string; selected: boolean }
@@ -155,8 +155,6 @@ export class HTMLVideoMedia implements WatchMedia {
   }
   private async load(source: string | ((signal: AbortSignal) => Promise<WatchResourceLease>) | WatchResourceSource, format?: WatchFormat): Promise<void> {
     let url: string;
-    let hlsModule: typeof import("./watch-hls") | undefined;
-    let hlsResource: WatchResourceSource | undefined;
     if (format === "dash") {
       if (this.timeline === "program") throw new Error("watch_live_timeline_unsupported");
       if (typeof source === "function") throw new Error("watch_media_unsupported");
@@ -165,16 +163,19 @@ export class HTMLVideoMedia implements WatchMedia {
       });
       await dash.open(); return;
     }
+    const hlsResource = typeof source === "object" && format === "hls" ? source : undefined;
+    let hlsModule = hlsResource ? await probeWatchHls() : undefined;
+    this.lifetime.signal.throwIfAborted();
     if (typeof source === "object") {
       const peer = source;
-      if (format === "hls") {
-        hlsModule = await import("./watch-hls");
-        this.lifetime.signal.throwIfAborted();
-      }
-      if (hlsModule?.Hls.isSupported()) { hlsResource = peer; source = watchHlsUrl(peer.resourceId); }
+      if (hlsModule) source = watchHlsUrl(peer.resourceId);
       else {
-        const read = limitWatchReads(peer.read);
-        if (format === "file" && canReadWatchMp4()) {
+        if (format === "file" && hasWatchMediaSource()) {
+          const bounded = limitWatchReads(peer.read);
+          const read: WatchByteReader = (id, offset, length, signal) => bounded(id, offset, length, signal).catch(error => {
+            signal.throwIfAborted();
+            throw error instanceof Error && watchReaderFailures.has(error.message) ? error : new Error("watch_media_failed");
+          });
           const first = await read(peer.resourceId, 0, 65536, this.lifetime.signal);
           this.lifetime.signal.throwIfAborted();
           if (isWatchMp4(first)) {
@@ -200,11 +201,11 @@ export class HTMLVideoMedia implements WatchMedia {
     const detected = format ?? await detectWatchFormat(url, this.lifetime.signal);
     this.lifetime.signal.throwIfAborted();
     if (detected === "unknown" && this.timeline !== "media") throw new Error("watch_source_inspection_unavailable");
-    if (detected === "hls") {
-      hlsModule ??= await import("./watch-hls");
+    if (detected === "hls" && hlsModule === undefined) {
+      hlsModule = await probeWatchHls();
       this.lifetime.signal.throwIfAborted();
     }
-    if (hlsModule?.Hls.isSupported()) {
+    if (hlsModule) {
       const { Hls, watchHlsFailure } = hlsModule;
       const hls = this.hls = new Hls({ backBufferLength: 30, liveDurationInfinity: true, lowLatencyMode: false,
         ...(hlsResource && { loader: createWatchHlsLoader(hlsResource.read, this.lifetime.signal, hlsResource.hlsDeadlineOwner) }) });
@@ -306,12 +307,25 @@ export class HTMLVideoMedia implements WatchMedia {
   }
 }
 
-/** Native-supplied manifests resolve only opaque resources through their reader. */
-export function canReceivePeerWatch(format?: WatchFormat, hlsSupported = false): boolean {
-  if (format === "dash") return canReadWatchDash();
-  return format === "hls" && hlsSupported || format === "file" && canReadWatchMp4() || canReadWatchResources();
+const loadWatchHls = () => import("./watch-hls");
+type WatchHls = Awaited<ReturnType<typeof loadWatchHls>>;
+let supportedHls: WatchHls | null = null;
+let probingHls: Promise<WatchHls | null> | undefined;
+export function probeWatchHls() {
+  return probingHls ??= loadWatchHls().then(module => supportedHls = module.Hls.isSupported() ? module : null)
+    .finally(() => { probingHls = undefined; });
 }
 
+export function canReceivePeerWatch(format?: WatchFormat): boolean {
+  if (format === "dash") return hasWatchMediaSource();
+  return format === "hls" && !!supportedHls || format === "file" && hasWatchMediaSource() || canReadWatchResources();
+}
+
+export function needsPeerWatchProbe(format?: WatchFormat): boolean {
+  return format === "hls" && !canReceivePeerWatch(format);
+}
+
+/** Native-supplied manifests resolve only opaque resources through their reader. */
 export function createResourceWatchMedia(source: { resourceId: string; format: WatchFormat }, read: WatchByteReader,
   { hlsDeadlineOwner, timeline }: { hlsDeadlineOwner: WatchHlsDeadlineOwner; timeline?: WatchTimeline }): HTMLVideoMedia {
   return new HTMLVideoMedia({ resourceId: source.resourceId, read, hlsDeadlineOwner }, source.format, timeline);
@@ -360,7 +374,7 @@ async function requireNativeHlsVod(url: string, signal: AbortSignal): Promise<vo
   } finally { await reader?.cancel(); }
   signal.throwIfAborted();
   const text = new TextDecoder().decode(bytes.subarray(0, used));
-  const { M3U8Parser, PlaylistLevelType } = await import("./watch-hls");
+  const { M3U8Parser, PlaylistLevelType } = await loadWatchHls();
   signal.throwIfAborted();
   if (!M3U8Parser.isMediaPlaylist(text)) throw new Error("watch_source_inspection_unavailable");
   const details = M3U8Parser.parseLevelPlaylist(text, url, 0, PlaylistLevelType.MAIN, 0, null);

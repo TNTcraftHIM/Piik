@@ -1,35 +1,18 @@
-﻿import type shaka from "shaka-player";
+import type shaka from "shaka-player";
 import { attachWatchDashReader } from "./watch-dash-loader";
-import type { WatchByteReader } from "./watch-resource";
+import { watchReaderFailures, type WatchByteReader } from "./watch-resource";
 
-export function canReadWatchDash(): boolean {
-  return (
-    typeof MediaSource !== "undefined" &&
-    typeof MediaSource.isTypeSupported === "function"
-  );
-}
-
-function dashFailure(error: unknown): Error {
+function dashFailure(error: unknown, fromReader: boolean): Error {
   // Never expose Shaka's data array, which can contain resource URLs or platform diagnostics.
-  if (
-    error instanceof Error &&
-    /^watch_(?:source_(?:unavailable|changed|retired)|path_unavailable|read_busy|media_(?:timeout|unsupported|encryption_unsupported|failed)|invalid_manifest|live_timeline_unsupported)$/.test(
-      error.message,
-    )
-  )
-    return error;
-  const category = (error as { category?: number })?.category;
-  return new Error(
-    category === 4
-      ? "watch_invalid_manifest"
-      : category === 6
-        ? "watch_media_encryption_unsupported"
-        : category === 3
-          ? "watch_media_decode_failed"
-          : category === 1
-            ? "watch_media_unavailable"
-            : "watch_media_failed",
-  );
+  if (error instanceof Error && (fromReader ? watchReaderFailures.has(error.message)
+    : /^watch_(?:media_(?:unsupported|encryption_unsupported|failed)|invalid_manifest|live_timeline_unsupported)$/.test(error.message))) return error;
+  switch ((error as { category?: number })?.category) {
+    case 4: return new Error("watch_invalid_manifest");
+    case 6: return new Error("watch_media_encryption_unsupported");
+    case 3: return new Error("watch_media_decode_failed");
+    case 1: return new Error("watch_media_unavailable");
+    default: return new Error("watch_media_failed");
+  }
 }
 
 /** Inspect the parsed presentation before Shaka resolves linked periods or initializes DRM. */
@@ -84,9 +67,7 @@ export class WatchDashMedia {
       }
       player.addEventListener("error", (event) => {
         if (!this.signal.aborted && !this.closed)
-          this.failed(
-            dashFailure((event as unknown as { detail: unknown }).detail),
-          );
+          this.failed(dashFailure((event as unknown as { detail: unknown }).detail, !!this.bridge));
       });
       await player.attach(this.video);
       this.signal.throwIfAborted();
@@ -98,7 +79,7 @@ export class WatchDashMedia {
     } catch (error) {
       if (this.signal.aborted || this.closed)
         throw new DOMException("Cancelled", "AbortError");
-      throw dashFailure(error);
+      throw dashFailure(error, !!this.bridge);
     }
   }
   audioAvailable(): boolean | undefined {

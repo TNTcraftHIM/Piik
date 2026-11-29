@@ -4,9 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { StageOverlay } from "../src/client/components/living/Stage";
 import { LoadingStatus } from "../src/client/components/living/WaitingStatus";
 import { WelcomeLine } from "../src/client/components/living/WelcomeLine";
-import { STATUS_SCENARIOS } from "../src/client/pages/status-preview-scenarios";
-import { deriveViewerPresentation } from "../src/client/media/viewer-presentation";
-import { deriveViewerStatus } from "../src/client/ui/media-status";
 import { locales } from "../src/client/locales";
 import { setCopy, t } from "../src/client/ui/copy";
 
@@ -44,23 +41,6 @@ it.each(["host-paused", "preview-paused", "route-failed", "source-failed", "room
     expect(html).not.toContain('class="lr-waiting-caption"');
   },
 );
-
-it.each(STATUS_SCENARIOS)("composes feedback from the actual $id state", scenario => {
-  const presentation = deriveViewerPresentation(scenario.state);
-  const { overlay } = deriveViewerStatus(presentation, scenario.state.signal);
-  const waiting = presentation.overlay !== "none" &&
-    ["joining", "preparing-p2p", "preparing-sfu", "waiting-sfu", "allocating",
-      "receiving", "recovering", "waiting-host"].includes(presentation.stage);
-  expect(overlay?.waiting ?? false).toBe(waiting);
-  if (!overlay) return;
-  const html = renderToStaticMarkup(createElement(StageOverlay, {
-    ...overlay.status, message: t("zh", overlay.status.labelKey), waiting: overlay.waiting,
-    onActivate: presentation.stage === "needs-play" ? () => {} : undefined,
-  }));
-  expect(html.includes('class="lr-waiting-caption"')).toBe(waiting);
-  expect(html).not.toContain('class="lr-brand-loader"');
-  expect(html.includes('class="lr-tv-big')).toBe(presentation.stage === "needs-play");
-});
 
 it("keeps a required action usable even if waiting was requested", () => {
   const html = renderToStaticMarkup(createElement(StageOverlay, {

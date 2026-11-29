@@ -1,15 +1,11 @@
 import type { ISOFile, Movie, Track } from "mp4box";
 import { readWatchWindows, WATCH_READ_AHEAD, WATCH_READ_SIZE } from "./watch-read-windows";
-import type { WatchByteReader, WatchByteResult } from "./watch-resource";
+import { hasWatchMediaSource, type WatchByteReader, type WatchByteResult } from "./watch-resource";
 import { watchElementFailure } from "./watch-media-failure";
 
 // MP4 buffering keeps the limits originally taken from hls.js 1.7.4.
 const MAX_BUFFER_BYTES = 60_000_000;
 const MAX_FORWARD_BUFFER_SECONDS = 30;
-
-export function canReadWatchMp4(): boolean {
-  return typeof MediaSource !== "undefined" && typeof MediaSource.isTypeSupported === "function";
-}
 
 /** Content facts select MP4; a generic file source is not a container declaration. */
 export function isWatchMp4(first: WatchByteResult): boolean {
@@ -70,7 +66,7 @@ export class WatchMp4Media {
 
   async open(): Promise<void> {
     this.signal.throwIfAborted();
-    if (!canReadWatchMp4()) throw new Error("watch_mp4_mse_unavailable");
+    if (!hasWatchMediaSource()) throw new Error("watch_mp4_mse_unavailable");
     if (this.first.totalSize === null || !Number.isSafeInteger(this.first.totalSize) || this.first.totalSize < this.first.bytes.length)
       throw new Error("watch_media_size_unavailable");
     const mp4box = await import("mp4box").catch(error => {

@@ -146,14 +146,14 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
       <RoomReactionEffects reactions={state.reactions} participants={visiblePeople} area={area} now={session.now} />,
       area.current.closest(".lr-floating-panel") ?? surfaceDocument?.body ?? area.current.ownerDocument.body,
     )}
-    {target && selected && state && session && <RoomQuickReactions key={selected.userId} id={pickerId} trigger={target.trigger} side="below"
+    {target && selected && state && session && <RoomQuickReactions key={selected.userId} id={pickerId} trigger={target.trigger}
       identity={<div className="lr-person-menu-target">
         <ChannelUser id={selected.userId} name={memberName(selected.userId, selected.name, true)} avatar={selected.avatar} self={selected.userId === selfUserId}
           owner={!!selected.owner} online roomActivity={selected} collaboration={selected.collaboration}
           onPreviewAvatar={() => setAvatarPreview({ userId: selected.userId, trigger: target.trigger })} />
       </div>}
       person={{ peerId: selected.userId, displayName: memberName(selected.userId, selected.name) }} selfPeerId={selfUserId}
-      hostPeerId={people.find(person => person.owner)?.userId} reactionIds={state.reactionIds}
+      reactionIds={state.reactionIds}
       canSend={state.canSend}
       onSend={(reaction, targetUserId) => session.send({ kind: "reaction", reaction, ...(targetUserId ? { targetPeerId: targetUserId } : {}) })}
       onClose={() => setTarget(null)} />}

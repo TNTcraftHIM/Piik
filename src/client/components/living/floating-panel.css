@@ -24,6 +24,5 @@
 .lr-panel-window { background: var(--paper); }
 .lr-panel-window .lr-floating-panel { inset: 0 !important; width: 100% !important; height: 100dvh !important; max-width: none; max-height: none !important; padding-top: 0; border-color: transparent; border-radius: 0; box-shadow: none; animation: none; }
 .lr-panel-window .lr-floating-header { display: none; }
-.lr-panel-window .lr-chat-log { padding-block: 12px; }
 [data-comic-reduced-motion] .lr-floating-panel:is(:popover-open, .\:popover-open) { animation: none; }
 @media (prefers-reduced-motion: reduce) { .lr-floating-panel:is(:popover-open, .\:popover-open) { animation: none; } }

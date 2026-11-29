@@ -208,21 +208,17 @@ pub(super) async fn prepare(
 ) -> Result<piik_channel_native::peer::PreparedExternal> {
     let mut revoked = permit.cancelled();
     let work = async {
-        let (result, prepared) = oneshot::channel();
-        commands
-            .send(HostCommand::PrepareExternal(session::PrepareExternal {
+        session::request(commands.reserve().await, |result| {
+            HostCommand::PrepareExternal(session::PrepareExternal {
                 publication_id: permit.publication,
                 room_id: permit.room.clone(),
                 offer,
                 replaces,
                 result,
-            }))
-            .await
-            .map_err(|_| anyhow!("hosting_unavailable"))?;
-        prepared
-            .await
-            .map_err(|_| anyhow!("hosting_unavailable"))?
-            .map_err(anyhow::Error::msg)
+            })
+        })
+        .await?
+        .map_err(anyhow::Error::msg)
     };
     tokio::select! {
         biased;
