@@ -1,166 +1,151 @@
 import type { CopyKey } from "../locales";
 import type { UnsupportedVideoFormat } from "../native/wire";
-import { diagnoseChannelFact } from "../ui/diagnosis";
+import type { ChannelDiagnosis } from "../ui/diagnosis";
 
 export interface ChannelErrorPresentation {
   message: string | null;
   connectionHelp: boolean;
 }
 
+type Translate = (key: CopyKey, vars?: Record<string, string>) => string;
+type ErrorMessage = CopyKey | ((t: Translate, format?: UnsupportedVideoFormat) => string);
+
+function unsupportedVideoMessage(t: Translate, format?: UnsupportedVideoFormat): string {
+  if (!format) return t("channel.error.externalVideoFormatUnsupported");
+  const { profileIdc, constraintFlags, levelIdc } = format;
+  const profiles: Record<number, string> = { 66: "Baseline", 77: "Main", 88: "Extended", 100: "High", 110: "High 10", 122: "High 4:2:2", 244: "High 4:4:4" };
+  const profile = profiles[profileIdc] ?? `profile_idc=${profileIdc}`;
+  const level = levelIdc === 11 && [66, 77, 88].includes(profileIdc) && (constraintFlags & 0x10) !== 0 ? "1b"
+    : [10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62].includes(levelIdc)
+      ? `${Math.floor(levelIdc / 10)}.${levelIdc % 10}` : `level_idc=${levelIdc}`;
+  const sps = [profileIdc, constraintFlags, levelIdc].map(value => value.toString(16).padStart(2, "0")).join("");
+  const recovery = [60, 61, 62].includes(levelIdc) && [66, 77, 88, 100].includes(profileIdc)
+    ? t("channel.error.externalVideoLevelUnsupported") : t("channel.error.externalVideoFormatUnsupported");
+  return `${t("channel.error.externalVideoFormatReceived", { profile, level, sps })} ${recovery}`;
+}
+
+// First match wins. Exact codes precede the ordered substring fallbacks.
+const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | ChannelDiagnosis, connectionHelp?: true][] = [
+  [["domain_update_required"], { message: "channel.error.domainUpdateRequired", topic: "appVersion" }],
+  [["app-update"], { message: "client.connect.appUpdateRequired", topic: "appVersion" }],
+  [["site-update"], { message: "client.connect.siteUpdateRequired", topic: "appVersion" }],
+  [["app_disconnected", "app_context_changed"], { message: "channel.error.appDisconnected", topic: "appConnection" }],
+  [["app_request_timeout"], { message: "native.fail.requestTimeout", topic: "appConnection" }],
+  [["site_not_approved"], { message: "client.sites.notAllowed", next: "client.sites.allow", topic: "app" }],
+  [["room_host_offline"], { message: "channel.error.roomHostOffline", topic: "offline" }],
+  [["room_access_required", "room_forbidden"], { message: "channel.error.roomAccessDenied", topic: "room" }],
+  [["capture_targets_timeout", "capture_targets_failed"], { message: "host.sourcePicker.failed", topic: "capture" }],
+  [["watch_media_access_denied"], { message: "watch.mediaAccessDenied", topic: "webpage" }],
+  [["watch_source_inspection_unavailable"], { message: "watch.sourceAccessRequired", topic: "webpage" }],
+  [["watch_media_unplayable"], { message: "watch.sourceUnplayable", topic: "webpage" }],
+  [["watch_media_timeout"], { message: "watch.forward.readTimeout", topic: "webpage" }],
+  [["watch_page_closed", "page_player_closed", "watch_mpd_invalid", "invalid_watch_range_response",
+    "watch_invalid_manifest", "watch_page_unavailable", "watch_media_unavailable", "watch_media_credentials_unavailable",
+    "watch_media_changed", "watch_media_truncated", "watch_resource_unavailable", "watch_source_unavailable",
+    "watch_source_failed", "watch_source_changed", "watch_source_retired"], { message: "watch.forward.sourceUnavailable", topic: "webpage" }],
+  [["attachment_unavailable", "file_unavailable", "file_source_unavailable"], { message: "channel.attachment.sourceUnavailable", topic: "attachment" }],
+  [["unsupported_storage_version", "unsupported_domain_checkpoint"], { message: "channel.error.unsupportedStorageVersion", topic: "storage" }],
+  [["unknown_outcome"], "channel.error.unknownOutcome"],
+  [["room_busy", "capture_pending", "storage_busy"], "channel.error.busy"],
+  [["room_creation_restricted"], "channel.error.roomCreationRestricted"],
+  [["room_limit"], "channel.error.roomLimit"],
+  [["file_transfer_interrupted"], "channel.attachment.transferInterrupted"],
+  [["file_storage_full"], "channel.attachment.storageFull"],
+  [["file_storage_unavailable"], "channel.attachment.storageUnavailable"],
+  [["saved_copy_missing"], "channel.attachment.savedCopyMissing"],
+  [["reveal_saved_copy_failed"], "channel.attachment.revealSavedFailed"],
+  [["download_failed"], "channel.attachment.saveFailed"],
+  [["file_offer_failed"], "channel.attachment.fileOfferFailed"],
+  [["preview_only"], "channel.error.previewOnly"],
+  [["peer_transport_unavailable"], "channel.error.peerTransportUnavailable"],
+  [["webassembly_unavailable"], "channel.error.webassemblyUnavailable"],
+  [["room_runtime_unavailable"], "channel.error.roomRuntimeUnavailable"],
+  [["page_update_required"], "channel.error.pageUpdateRequired"],
+  [["channel_full"], "channel.error.channelFull"],
+  [["directory_storage_failed"], "channel.error.directoryStorageFailed"],
+  [["room_data_removal_unconfirmed"], "room.settings.roomDataRemovalUnconfirmed"],
+  [["hosted_room_deletion_failed"], "room.settings.hostedRoomDeletionFailed"],
+  [["domain_restore_unconfirmed"], "channel.error.domainRestoreUnconfirmed", true],
+  [["domain_restored_connection_failed"], "channel.error.domainRestoredConnectionFailed", true],
+  [["room_created_connection_failed"], "room.create.committedReconnect", true],
+  [["room_creation_unconfirmed"], "room.create.unconfirmed", true],
+  [["room_restore_unconfirmed"], "channel.error.roomRestoreUnconfirmed", true],
+  [["room_restored_connection_failed"], "channel.error.roomRestoredConnectionFailed", true],
+  [["room_host_unavailable", "stale_backup"], "channel.error.backupStateUnavailable"],
+  [["backup_identity_not_saved"], "channel.error.backupIdentityNotSaved"],
+  [["backup_identity_required"], "channel.error.backupIdentityRequired"],
+  [["backup_room_mismatch"], "channel.error.backupRoomMismatch"],
+  [["restore_scratch_limit"], "channel.error.restoreScratchLimit"],
+  [["backup_room_not_admitted"], "channel.error.backupRoomNotAdmitted"],
+  [["unsupported_backup_version"], "channel.error.unsupportedBackupVersion"],
+  [["backup_content_limit"], t => t("channel.error.backupContentLimit", { option: t("room.backup.includeFiles") })],
+  [["expected_room_copy"], "channel.error.expectedRoomCopy"],
+  [["invalid_room_copy"], "channel.error.invalidRoomCopy"],
+  [["external_input_unavailable"], "channel.error.externalInputUnavailable"],
+  [["external_video_offer_unsupported"], "channel.error.externalVideoOfferUnsupported"],
+  [["external_video_format_unsupported"], unsupportedVideoMessage],
+  [["external_input_failed"], "channel.error.externalInputFailed"],
+  [["watch_media_decode_failed"], "watch.decodeFailed"],
+  [["watch_live_position_unavailable"], "watch.livePositionUnavailable"],
+  [["watch_live_timeline_unsupported", "watch_live_timeline_unavailable", "watch_timeline_changed",
+    "watch_live_hls_atomic_read_required", "watch_live_hls_timeline_unsupported"], "watch.liveUnsupported"],
+  [["watch_media_unsupported", "watch_mp4_mse_unavailable"], "watch.playbackUnsupported"],
+  [["watch_mpd_unsupported", "watch_indexed_unsupported", "invalid_watch_index", "watch_live_hls_unsupported",
+    "watch_media_encryption_unsupported", "watch_media_encoding_unsupported", "watch_media_range_unsupported",
+    "watch_media_size_unavailable", "watch_manifest_extension_unsupported", "watch_manifest_limit",
+    "watch_resource_limit", "watch_mp4_parse_failed"], "watch.forward.unsupported"],
+  [["watch_source_busy", "watch_read_busy"], "watch.forward.busy"],
+  [["watch_source_already_active"], "watch.forward.active"],
+  [["watch_peer_unavailable"], "watch.forward.failed"],
+  [["watch_peer_requires_secure_context"], "watch.forward.secure"],
+  [["watch_update_failed"], "watch.updateFailed"],
+  [["watch_path_unavailable"], "channel.error.roomCommunicationFailed", true],
+  [["invalid_title"], "channel.error.invalidTitle"],
+  [["capture_failed"], "channel.error.captureFailed"],
+  [["capture_audio_failed"], "channel.error.captureAudioFailed"],
+  [["voice_noise_processing_failed"], "voice.noise.failed"],
+  [["voice_noise_processing_unsupported"], "voice.noise.unsupported"],
+  [["voice_gate_failed"], "voice.mode.failed"],
+  [["voice_microphone_permission_denied"], "voice.error.microphoneDenied"],
+  [["unsupported_encoding_execution"], "channel.error.captureEncodingUnsupported"],
+  [["capture_codec_unsupported"], "channel.error.captureCodecUnsupported"],
+  [["video_codec_unsupported"], "channel.error.videoCodecUnsupported"],
+  [["owner_mismatch"], "channel.error.ownerMismatch"],
+  [["room_host_conflict", "room_storage_in_use"], "channel.error.roomHostConflict"],
+  [["room_unavailable", "room_not_found", "invalid_room_id"], "channel.error.roomUnavailable"],
+  [["invalid_room_password"], "channel.error.invalidRoomPassword"],
+  [["rate_limited"], "remote.reason.retry"],
+  [["password_failed"], "channel.error.setRoomPasswordFailed"],
+  [["invalid_owner_key"], "channel.error.invalidOwnerKey"],
+  [["invalid_credential"], "channel.error.invalidCredential"],
+  [["session_expired"], "channel.error.sessionExpired", true],
+  [["forbidden"], "channel.error.forbidden"],
+  [["incomplete_history"], "channel.error.incompleteHistory"],
+  [["message_unavailable"], "channel.error.messageUnavailable"],
+  [/room_access|room_forbidden/i, "channel.error.roomAccessDenied"],
+  [/invit(?:e|ation)/i, "channel.error.invitationRequired"],
+  [/credential|unauthorized|join_required/i, "channel.error.identityUnverified"],
+  [/permission|denied|notallowed/i, "channel.error.deviceAccessDenied"],
+  [/room_(path_unavailable|delivery_unavailable|control_busy)|peer_data_unavailable|data_channel_(unavailable|busy)|request_timeout/, "channel.error.roomCommunicationFailed", true],
+  [/(capture|camera|microphone|source_audio)_unavailable|notfound|notreadable/i, "channel.error.deviceUnavailable"],
+  [/disconnect|closed|offline/i, "channel.error.disconnected", true],
+];
+
+export function channelErrorCopy(code: string | null | undefined, fallback: CopyKey = "channel.error.actionFailed") {
+  if (!code) return null;
+  const rule = errorRules.find(([codes]) => codes instanceof RegExp ? codes.test(code) : codes.includes(code));
+  const copy = rule?.[1] ?? fallback;
+  return { code, message: typeof copy === "object" ? copy.message : copy,
+    diagnosis: typeof copy === "object" ? copy : null, connectionHelp: rule?.[2] === true };
+}
+
+export type ChannelErrorInput = string | ReturnType<typeof channelErrorCopy>;
+
 /** Copy and recovery guidance describe the same current failure, without owning recovery. */
-export function channelErrorPresentation(error: string | null, t: (key: CopyKey, vars?: Record<string, string>) => string,
-  fallback: CopyKey = "channel.error.actionFailed", unsupportedVideoFormat?: UnsupportedVideoFormat): ChannelErrorPresentation {
-  const display = (key: CopyKey, connectionHelp = false): ChannelErrorPresentation => ({ message: t(key), connectionHelp });
-  if (!error) return { message: null, connectionHelp: true };
-  const diagnosis = diagnoseChannelFact({ area: "error", code: error });
-  if (diagnosis) return display(diagnosis.message);
-  if (error === "unknown_outcome") return display("channel.error.unknownOutcome");
-  if (error === "room_busy" || error === "capture_pending" || error === "storage_busy") return display("channel.error.busy");
-  if (error === "room_creation_restricted") return display("channel.error.roomCreationRestricted");
-  if (error === "room_limit") return display("channel.error.roomLimit");
-  if (error === "file_transfer_interrupted") return display("channel.attachment.transferInterrupted");
-  if (error === "file_storage_full") return display("channel.attachment.storageFull");
-  if (error === "file_storage_unavailable") return display("channel.attachment.storageUnavailable");
-  if (error === "saved_copy_missing") return display("channel.attachment.savedCopyMissing");
-  if (error === "reveal_saved_copy_failed") return display("channel.attachment.revealSavedFailed");
-  if (error === "download_failed") return display("channel.attachment.saveFailed");
-  if (error === "file_offer_failed") return display("channel.attachment.fileOfferFailed");
-  if (error === "preview_only")
-    return display("channel.error.previewOnly");
-  if (error === "peer_transport_unavailable") return display("channel.error.peerTransportUnavailable");
-  if (error === "webassembly_unavailable")
-    return display("channel.error.webassemblyUnavailable");
-  if (error === "room_runtime_unavailable")
-    return display("channel.error.roomRuntimeUnavailable");
-  if (error === "page_update_required") return display("channel.error.pageUpdateRequired");
-  if (error === "channel_full")
-    return display("channel.error.channelFull");
-  if (error === "directory_storage_failed")
-    return display("channel.error.directoryStorageFailed");
-  if (error === "room_data_removal_unconfirmed")
-    return display("room.settings.roomDataRemovalUnconfirmed");
-  if (error === "hosted_room_deletion_failed")
-    return display("room.settings.hostedRoomDeletionFailed");
-  if (error === "domain_restore_unconfirmed")
-    return display("channel.error.domainRestoreUnconfirmed", true);
-  if (error === "domain_restored_connection_failed")
-    return display("channel.error.domainRestoredConnectionFailed", true);
-  if (error === "room_created_connection_failed") return display("room.create.committedReconnect", true);
-  if (error === "room_creation_unconfirmed") return display("room.create.unconfirmed", true);
-  if (error === "room_restore_unconfirmed")
-    return display("channel.error.roomRestoreUnconfirmed", true);
-  if (error === "room_restored_connection_failed")
-    return display("channel.error.roomRestoredConnectionFailed", true);
-  if (error === "room_host_unavailable" || error === "stale_backup")
-    return display("channel.error.backupStateUnavailable");
-  if (error === "backup_identity_not_saved") return display("channel.error.backupIdentityNotSaved");
-  if (error === "backup_identity_required")
-    return display("channel.error.backupIdentityRequired");
-  if (error === "backup_room_mismatch")
-    return display("channel.error.backupRoomMismatch");
-  if (error === "restore_scratch_limit")
-    return display("channel.error.restoreScratchLimit");
-  if (error === "backup_room_not_admitted")
-    return display("channel.error.backupRoomNotAdmitted");
-  if (error === "unsupported_backup_version")
-    return display("channel.error.unsupportedBackupVersion");
-  if (error === "backup_content_limit")
-    return { message: t("channel.error.backupContentLimit", { option: t("room.backup.includeFiles") }), connectionHelp: false };
-  if (error === "expected_room_copy")
-    return display("channel.error.expectedRoomCopy");
-  if (error === "invalid_room_copy")
-    return display("channel.error.invalidRoomCopy");
-  if (error === "external_input_unavailable")
-    return display("channel.error.externalInputUnavailable");
-  if (error === "external_video_offer_unsupported") return display("channel.error.externalVideoOfferUnsupported");
-  if (error === "external_video_format_unsupported") {
-    if (!unsupportedVideoFormat) return display("channel.error.externalVideoFormatUnsupported");
-    const { profileIdc, constraintFlags, levelIdc } = unsupportedVideoFormat;
-    const profiles: Record<number, string> = { 66: "Baseline", 77: "Main", 88: "Extended", 100: "High", 110: "High 10", 122: "High 4:2:2", 244: "High 4:4:4" };
-    const profile = profiles[profileIdc] ?? `profile_idc=${profileIdc}`;
-    const level = levelIdc === 11 && [66, 77, 88].includes(profileIdc) && (constraintFlags & 0x10) !== 0 ? "1b"
-      : [10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62].includes(levelIdc)
-        ? `${Math.floor(levelIdc / 10)}.${levelIdc % 10}` : `level_idc=${levelIdc}`;
-    const sps = [profileIdc, constraintFlags, levelIdc].map(value => value.toString(16).padStart(2, "0")).join("");
-    const recovery = [60, 61, 62].includes(levelIdc) && [66, 77, 88, 100].includes(profileIdc)
-      ? t("channel.error.externalVideoLevelUnsupported") : t("channel.error.externalVideoFormatUnsupported");
-    return { message: `${t("channel.error.externalVideoFormatReceived", { profile, level, sps })} ${recovery}`, connectionHelp: false };
-  }
-  if (error === "external_input_failed")
-    return display("channel.error.externalInputFailed");
-  if (error === "watch_media_decode_failed")
-    return display("watch.decodeFailed");
-  if (error === "watch_live_position_unavailable") return display("watch.livePositionUnavailable");
-  if (error === "watch_live_timeline_unsupported" || error === "watch_live_timeline_unavailable" || error === "watch_timeline_changed"
-    || error === "watch_live_hls_atomic_read_required" || error === "watch_live_hls_timeline_unsupported")
-    return display("watch.liveUnsupported");
-  if (error === "watch_media_unsupported" || error === "watch_mp4_mse_unavailable")
-    return display("watch.playbackUnsupported");
-  if (error === "watch_mpd_unsupported" || error === "watch_indexed_unsupported" || error === "invalid_watch_index"
-    || /^watch_(?:live_hls_unsupported|media_(?:encryption_unsupported|encoding_unsupported|range_unsupported|size_unavailable)|manifest_extension_unsupported|manifest_limit|resource_limit|mp4_parse_failed)$/.test(error))
-    return display("watch.forward.unsupported");
-  if (error === "watch_source_busy" || error === "watch_read_busy")
-    return display("watch.forward.busy");
-  if (error === "watch_source_already_active")
-    return display("watch.forward.active");
-  if (error === "watch_peer_unavailable") return display("watch.forward.failed");
-  if (error === "watch_peer_requires_secure_context")
-    return display("watch.forward.secure");
-  if (error === "watch_update_failed")
-    return display("watch.updateFailed");
-  if (error === "watch_path_unavailable")
-    return display("channel.error.roomCommunicationFailed", true);
-  if (error === "invalid_title")
-    return display("channel.error.invalidTitle");
-  if (error === "capture_failed")
-    return display("channel.error.captureFailed");
-  if (error === "capture_audio_failed")
-    return display("channel.error.captureAudioFailed");
-  if (error === "voice_noise_processing_failed") return display("voice.noise.failed");
-  if (error === "voice_noise_processing_unsupported") return display("voice.noise.unsupported");
-  if (error === "voice_gate_failed") return display("voice.mode.failed");
-  if (error === "voice_microphone_permission_denied")
-    return display("voice.error.microphoneDenied");
-  if (error === "unsupported_encoding_execution")
-    return display("channel.error.captureEncodingUnsupported");
-  if (error === "capture_codec_unsupported")
-    return display("channel.error.captureCodecUnsupported");
-  if (error === "video_codec_unsupported")
-    return display("channel.error.videoCodecUnsupported");
-  if (error === "owner_mismatch")
-    return display("channel.error.ownerMismatch");
-  if (error === "room_host_conflict" || error === "room_storage_in_use")
-    return display("channel.error.roomHostConflict");
-  if (/^(?:room_unavailable|room_not_found|invalid_room_id)$/.test(error))
-    return display("channel.error.roomUnavailable");
-  if (error === "invalid_room_password") return display("channel.error.invalidRoomPassword");
-  if (error === "rate_limited") return display("remote.reason.retry");
-  if (error === "password_failed") return display("channel.error.setRoomPasswordFailed");
-  if (/room_access|room_forbidden/i.test(error))
-    return display("channel.error.roomAccessDenied");
-  if (/invit(?:e|ation)/i.test(error))
-    return display("channel.error.invitationRequired");
-  if (error === "invalid_owner_key")
-    return display("channel.error.invalidOwnerKey");
-  if (error === "invalid_credential")
-    return display("channel.error.invalidCredential");
-  if (/credential|unauthorized|join_required/i.test(error))
-    return display("channel.error.identityUnverified");
-  if (error === "session_expired")
-    return display("channel.error.sessionExpired", true);
-  if (error === "forbidden")
-    return display("channel.error.forbidden");
-  if (/permission|denied|notallowed/i.test(error))
-    return display("channel.error.deviceAccessDenied");
-  if (/room_(path_unavailable|delivery_unavailable|control_busy)|peer_data_unavailable|data_channel_(unavailable|busy)|request_timeout/.test(error))
-    return display("channel.error.roomCommunicationFailed", true);
-  if (error === "incomplete_history")
-    return display("channel.error.incompleteHistory");
-  if (error === "message_unavailable")
-    return display("channel.error.messageUnavailable");
-  if (/(capture|camera|microphone|source_audio)_unavailable|notfound|notreadable/i.test(error))
-    return display("channel.error.deviceUnavailable");
-  if (/disconnect|closed|offline/i.test(error))
-    return display("channel.error.disconnected", true);
-  return display(fallback);
+export function channelErrorPresentation(error: ChannelErrorInput, t: Translate,
+  fallback?: CopyKey, unsupportedVideoFormat?: UnsupportedVideoFormat): ChannelErrorPresentation {
+  const copy = typeof error === "string" ? channelErrorCopy(error, fallback) : error;
+  if (!copy) return { message: null, connectionHelp: true };
+  const message = typeof copy.message === "function" ? copy.message(t, unsupportedVideoFormat) : t(copy.message);
+  return { message, connectionHelp: copy.connectionHelp };
 }

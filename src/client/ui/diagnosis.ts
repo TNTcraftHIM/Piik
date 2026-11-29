@@ -3,6 +3,7 @@ import type { CopyKey } from "../locales";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 import type { NativeRoomOpenReason } from "../channel/hosting-api";
 import type { RoomOpenFailure } from "../channel/types";
+import { channelErrorCopy } from "../components/error-presentation";
 
 const guideSections = {
   troubleshooting: ["troubleshooting", "", ""],
@@ -59,9 +60,9 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
     switch (fact.state) {
       case "approval": return { message: "client.connect.found", next: "client.connect.open", topic: "app" };
       case "unavailable": return { message: "client.connect.unavailable", topic: "appConnection" };
-      case "domain_update_required": return { message: "channel.error.domainUpdateRequired", topic: "appVersion" };
-      case "app-update": return { message: "client.connect.appUpdateRequired", topic: "appVersion" };
-      case "site-update": return { message: "client.connect.siteUpdateRequired", topic: "appVersion" };
+      case "domain_update_required":
+      case "app-update":
+      case "site-update": return diagnoseChannelFact({ area: "error", code: fact.state });
       default: return null;
     }
   }
@@ -69,7 +70,7 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
     switch (fact.failure) {
       case "in_use": return { message: "room.unopened.inUse", next: "room.unopened.closeOtherApp", topic: "manageRoom" };
       case "ambiguous": return { message: "room.unopened.ambiguous", next: "room.unopened.moveCopies", topic: "manageRoom" };
-      case "unsupported_version": return { message: "channel.error.unsupportedStorageVersion", topic: "storage" };
+      case "unsupported_version": return diagnoseChannelFact({ area: "error", code: "unsupported_storage_version" });
       case "unreadable": return { message: "room.unopened.unreadable", topic: "storage" };
     }
   }
@@ -82,35 +83,5 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
     return fact.waitingForInput ? { message: "diagnosis.waitingForPicture", topic: "picture" } : null;
   }
 
-  switch (fact.code) {
-    case "domain_update_required":
-    case "app-update":
-    case "site-update": return diagnoseChannelFact({ area: "app", state: fact.code });
-    case "app_disconnected":
-    case "app_context_changed": return { message: "channel.error.appDisconnected", topic: "appConnection" };
-    case "app_request_timeout": return { message: "native.fail.requestTimeout", topic: "appConnection" };
-    case "site_not_approved": return { message: "client.sites.notAllowed", next: "client.sites.allow", topic: "app" };
-    case "room_host_offline": return { message: "channel.error.roomHostOffline", topic: "offline" };
-    case "room_access_required":
-    case "room_forbidden": return { message: "channel.error.roomAccessDenied", topic: "room" };
-    case "capture_targets_timeout":
-    case "capture_targets_failed": return { message: "host.sourcePicker.failed", topic: "capture" };
-    case "watch_media_access_denied": return { message: "watch.mediaAccessDenied", topic: "webpage" };
-    case "watch_source_inspection_unavailable": return { message: "watch.sourceAccessRequired", topic: "webpage" };
-    case "watch_media_unplayable": return { message: "watch.sourceUnplayable", topic: "webpage" };
-    case "watch_media_timeout": return { message: "watch.forward.readTimeout", topic: "webpage" };
-    case "watch_page_closed":
-    case "page_player_closed":
-    case "watch_mpd_invalid":
-    case "invalid_watch_range_response": return { message: "watch.forward.sourceUnavailable", topic: "webpage" };
-    case "attachment_unavailable":
-    case "file_unavailable":
-    case "file_source_unavailable": return { message: "channel.attachment.sourceUnavailable", topic: "attachment" };
-    case "unsupported_storage_version":
-    case "unsupported_domain_checkpoint": return { message: "channel.error.unsupportedStorageVersion", topic: "storage" };
-    default:
-      if (fact.code && /^watch_(?:invalid_manifest|page_unavailable|media_(?:unavailable|credentials_unavailable|changed|truncated)|resource_unavailable|source_(?:unavailable|failed|changed|retired))$/.test(fact.code))
-        return { message: "watch.forward.sourceUnavailable", topic: "webpage" };
-      return null;
-  }
+  return channelErrorCopy(fact.code)?.diagnosis ?? null;
 }

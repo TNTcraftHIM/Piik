@@ -35,8 +35,7 @@ import { ChannelAction } from "./ChannelAction";
 import "./channel-media.css";
 import type { WatchPlayer } from "../watch-playback";
 import type { WatchPlayback } from "../protocol";
-import { channelErrorPresentation } from "../../components/error-presentation";
-import { diagnoseChannelFact } from "../../ui/diagnosis";
+import { channelErrorCopy, channelErrorPresentation } from "../../components/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import type { VoiceRendering } from "../use-voice-playback";
@@ -159,10 +158,9 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const settingsOriginal = !player.error && surface.kind !== "external" && openOriginal;
   const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || owned && !embedded;
   const hasControls = nativeWaiting || localControls || !embedded && !thumbnail && !!mediaState;
-  const failure = channelErrorPresentation(player.error, t,
-    receiving?.mode === "peer" ? "watch.forward.failed" : website && player.video ? "watch.browserFailed" : "watch.failed").message;
-  const diagnosis = player.error ? diagnoseChannelFact({ area: "error", code: player.error }) : null;
-  const showDiagnosis = presentation === "full" && !retryPending && !receiving?.pending ? diagnosis : null;
+  const failure = channelErrorCopy(player.error,
+    receiving?.mode === "peer" ? "watch.forward.failed" : website && player.video ? "watch.browserFailed" : "watch.failed");
+  const showDiagnosis = presentation === "full" && !retryPending && !receiving?.pending ? failure?.diagnosis : null;
   const returnToSource = showDiagnosis && player.error === "watch_media_access_denied" && (owned && !!player.media.page || !!openOriginal);
   const picture = usePictureInPicture(videoRef);
   const toggleFullscreen = useCallback(() => {
@@ -267,7 +265,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
         <Btn icon="window" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
       </div></div>}
     {player.error ? <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
-      <span role="alert">{!thumbnail && diagnosis ? t(diagnosis.message) : failure}</span>
+      <span role="alert">{channelErrorPresentation(failure, t).message}</span>
       {!thumbnail && <>
         {returnToSource && <Btn icon="window" title={owned ? "watch.openedPage" : "watch.openPage"}
           cap={owned ? "watch.openedPage" : "watch.openPage"} tone="primary" disabled={disabled || receiving?.pending}

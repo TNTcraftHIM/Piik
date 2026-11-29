@@ -11,6 +11,7 @@ import type { ChannelMessage, ChannelUser, ChannelRoom, RoomCreationPolicy } fro
 import { MAX_RELAY_CAPACITY, MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { RoomCreationInterrupted, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch, type RoomDraft } from "../room-creation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
+import { channelErrorPresentation } from "../../components/error-presentation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
@@ -177,15 +178,14 @@ export function ChannelRoomCreateDialog({ channel, initialName = "", initialInte
   return <ChannelSettingsDialog title={title} compact error={error} onClose={onClose}>
       <div className="c3-settings-panels">
         {interrupted ? <div className="c3-backup-confirm">
-          <p role="status">{t(recovered ? "room.create.recovered" : interrupted.committed
-            ? "room.create.committedReconnect" : "room.create.unconfirmed")}</p>
+          <p role="status">{recovered ? t("room.create.recovered") : channelErrorPresentation(interrupted.message, t).message}</p>
           {recovered && <ChannelAction icon="couch" primary label={t("room.create.openRecovered")} onClick={() => {
             onCreated(interruptedRoomId);
             onClose();
           }} />}
         </div> : completed ? <RoomRestoreResult onClose={onClose} unconfirmed={completed === "room_restore_unconfirmed"}
-          message={t(completed === "room_restore_unconfirmed" ? "channel.error.roomRestoreUnconfirmed"
-            : completed === "room_restored_connection_failed" ? "room.create.reconnect"
+          message={completed === "room_restore_unconfirmed" ? channelErrorPresentation(completed, t).message ?? ""
+            : t(completed === "room_restored_connection_failed" ? "room.create.reconnect"
             : completed === "restored-uncached" ? "room.create.restoredUncached" : "room.create.createdUncached")} />
         : creationPolicy === "owner_only" ? <div className="c3-backup-confirm">
           <p role="status">{t("channel.previewPage.ownerCreatesRooms")}</p>

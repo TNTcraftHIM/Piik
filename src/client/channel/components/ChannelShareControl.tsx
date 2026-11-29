@@ -22,8 +22,7 @@ import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-med
 import { screenTitle } from "../presentation";
 import { formatMediaTime } from "../../media/media-time";
 import { useLayerHistory } from "../../ui/layer-history";
-import { channelErrorPresentation } from "../../components/error-presentation";
-import { diagnoseChannelFact } from "../../ui/diagnosis";
+import { channelErrorCopy, channelErrorPresentation } from "../../components/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
@@ -624,8 +623,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       setURL(page?.url || url);
       await channel.cancelScreenSelection(roomId);
     }); }} />;
-  const failure = error ?? pageSources?.error ?? null;
-  const help = diagnoseChannelFact({ area: "error", code: failure });
+  const failure = channelErrorCopy(error ?? pageSources?.error);
   const close = () => {
     if (!activityId && channel.sourceSelectionCommitting(roomId)) return;
     if (activityId) channel.cancelWatchPage(activityId);
@@ -734,6 +732,6 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
         </div>
       </div>
     </form>}
-    {help && <ChannelDiagnosisHelp diagnosis={help} />}
+    {failure?.diagnosis && <ChannelDiagnosisHelp diagnosis={failure.diagnosis} />}
   </ChannelSettingsDialog>;
 }

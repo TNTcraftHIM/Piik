@@ -3,8 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import type { NativeCaptureTarget } from "../../native/wire";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
-import { diagnoseChannelFact } from "../../ui/diagnosis";
-import { channelErrorPresentation } from "../error-presentation";
+import { channelErrorCopy, channelErrorPresentation } from "../error-presentation";
 import { audioApplicationKey, audioApplications, nativeCaptureTargetKey } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -145,11 +144,8 @@ export function CaptureSourcePicker({
     : (nativeSources.kind === "unsupported" || nativeSources.kind === "failed")
       ? `host.sourcePicker.${nativeSources.kind}` as const
       : null;
-  const nativeFailure = nativeTab && nativeSources.kind === "failed" ? nativeSources.error : undefined;
-  const nativeDiagnosis = nativeFailure ? diagnoseChannelFact({ area: "error", code: nativeFailure }) : null;
-  const issueMessage = nativeDiagnosis ? t(nativeDiagnosis.message)
-    : nativeFailure ? channelErrorPresentation(nativeFailure, t, "host.sourcePicker.failed").message
-    : issueKey ? t(issueKey) : null;
+  const nativeFailure = nativeTab && nativeSources.kind === "failed" ? channelErrorCopy(nativeSources.error, "host.sourcePicker.failed") : null;
+  const issueMessage = nativeFailure ? channelErrorPresentation(nativeFailure, t).message : issueKey ? t(issueKey) : null;
 
   useEffect(() => {
     const cancelOnEscape = (event: KeyboardEvent) => {
@@ -420,7 +416,7 @@ export function CaptureSourcePicker({
             </span>
           ) : null}
           {nativeTab && (nativeSources.kind === "failed" || (nativeSources.kind === "ready" && sources.length === 0)) &&
-            <ChannelDiagnosisHelp diagnosis={nativeDiagnosis ?? { topic: "capture" }} />}
+            <ChannelDiagnosisHelp diagnosis={nativeFailure?.diagnosis ?? { topic: "capture" }} />}
         </div>
       </div>
     </div>

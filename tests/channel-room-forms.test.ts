@@ -4,6 +4,8 @@ import { expect, test, vi } from "vitest";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
 import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
 import { protectRoomComposition } from "../src/client/channel/components/room-form-interaction";
+import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
+import { say } from "../src/client/ui/copy";
 import type { ChannelRoom } from "../src/client/channel/protocol";
 import type { ChannelController } from "../src/client/channel/types";
 
@@ -37,6 +39,18 @@ test("room creation keeps its optional forwarding default and validates the crea
   expect(submitButton(markup)?.[0]).not.toContain("disabled");
   expect(submitButton(render(" "))?.[0]).toContain("disabled");
   expect(submitButton(render("Garden", new Set(["create-room"])))?.[0]).toContain("disabled");
+});
+
+test.each([
+  [false, false, "room.create.unconfirmed"], [true, false, "room.create.committedReconnect"], [true, true, "room.create.recovered"],
+] as const)("shows the creation result for committed=%s, recovered=%s", (committed, recovered, key) => {
+  const rooms = recovered ? [{ id: "garden", authorized: true, available: true }] : [];
+  const html = renderToStaticMarkup(createElement(ChannelRoomCreateDialog, {
+    channel: { connection: "connected", pending: new Set(), state: { channel: { rooms } } } as unknown as ChannelController,
+    initialInterruption: new RoomCreationInterrupted("garden", committed), creationPolicy: "ordinary", onClose() {}, onCreated() {},
+  }));
+  expect(html).toContain(`role="status">${say(key)}</p>`);
+  expect(html.includes(say("room.create.openRecovered"))).toBe(recovered);
 });
 
 test("room settings group identity and network fields into their respective edit forms", () => {
