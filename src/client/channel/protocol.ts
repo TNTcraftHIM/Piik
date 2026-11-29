@@ -8,6 +8,8 @@ export { DEFAULT_RELAY_CAPACITY, MAX_RELAY_CAPACITY } from "../../shared/relay-c
 
 // This is the experimental channel wire boundary; production room contracts stay separate.
 const utf8 = new TextEncoder();
+const maxCodePoints = (limit: number) => (value: string) => Array.from(value).length <= limit;
+const maxUtf8Bytes = (limit: number) => (value: string) => utf8.encode(value).byteLength <= limit;
 const MAX_ID_BYTES = 128;
 export const id = z.string().min(1).refine(value => value.length <= MAX_ID_BYTES
   && !/\p{Surrogate}/u.test(value) && utf8.encode(value).byteLength <= MAX_ID_BYTES, "Invalid wire ID");
@@ -74,7 +76,7 @@ export function canPreviewImage(mediaType: string): boolean {
   return rasterMediaTypeSchema.options.some(type => type === mediaType.toLowerCase());
 }
 export const attachmentSchema = z.object({
-  id, name: z.string().min(1).max(240), size: z.number().int().nonnegative().safe(),
+  id, name: z.string().min(1).refine(maxCodePoints(240), "Attachment name exceeds 240 code points"), size: z.number().int().nonnegative().safe(),
   mediaType: attachmentMediaTypeSchema,
   sha256: z.string().regex(/^[a-fA-F0-9]{64}$/),
 });
@@ -89,7 +91,7 @@ export const inlineImageSchema = z.object({ data: z.string(), mediaType: rasterM
   original: z.boolean(), width: z.number().int().positive(), height: z.number().int().positive() });
 export type ImageRendition = z.infer<typeof inlineImageSchema>;
 export const messageSchema = z.object({
-  id, userId: id, text: z.string().max(MAX_MESSAGE_CODE_POINTS * 2), time: z.number(), seq: z.number().int().positive(), attachments: z.array(attachmentSchema),
+  id, userId: id, text: z.string().refine(maxCodePoints(MAX_MESSAGE_CODE_POINTS), "Message exceeds the code point limit"), time: z.number(), seq: z.number().int().positive(), attachments: z.array(attachmentSchema),
   archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(),
   mentions: z.array(mentionSchema).optional(),
   reply: z.object({ seq: z.number().int().positive(), userId: id, archivedAuthorName: z.string().max(MAX_USER_NAME_UNITS).optional(), text: z.string().max(160), notify: z.boolean() }).optional(),
@@ -141,8 +143,8 @@ export const signalSchema = z.object({
   udp: z.never().optional(),
   resync: z.boolean().optional(),
   exchangeId: z.string().uuid().optional(),
-  description: z.object({ type: z.enum(["offer", "answer"]), sdp: z.string().max(150000).optional() }).optional(),
-  candidate: z.object({ candidate: z.string().max(4096).optional(), sdpMid: z.string().nullable().optional(), sdpMLineIndex: z.number().nullable().optional(), usernameFragment: z.string().nullable().optional(), origin: shortWireKey.optional() })
+  description: z.object({ type: z.enum(["offer", "answer"]), sdp: z.string().refine(maxUtf8Bytes(150_000), "SDP exceeds the byte limit").optional() }).optional(),
+  candidate: z.object({ candidate: z.string().refine(maxUtf8Bytes(4096), "ICE candidate exceeds the byte limit").optional(), sdpMid: z.string().nullable().optional(), sdpMLineIndex: z.number().nullable().optional(), usernameFragment: z.string().nullable().optional(), origin: shortWireKey.optional() })
     .refine(value => value.origin === undefined || !!value.candidate?.trim() && !!value.usernameFragment?.trim())
     .transform(({ origin, ...candidate }) => {
       if (origin === undefined || origin === "linear")
