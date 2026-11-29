@@ -396,18 +396,36 @@ the diagnostics above it no longer needs anything switched on before the
 attempt. The three default servers are unmeasured outside one circle; the
 filtering test has no positive from a public client.
 
-A candidate I withdraw, with its count. The preparation gives up when its
-servers see different public addresses (`mapping addresses differ`), and I
-had listed trying each address with the one port. Read from the 35 pasted
-surveys, taking in each the first socket that asked both Cloudflare and
-Google (the third default was not among the surveys' observers): 17 saw one
-address and one port, 11 one address and two ports, 7 two addresses and two
-ports. None shows two addresses with one port, so the candidate would have
-helped nobody in the sample: where the address differs, the port does too,
-and there is no one port to name. The 11 are the networks the enhanced
-path is for. Across all the surveys' observers 17 of 35 networks show more
-than one address, in 16 of them as a fixed function of the destination;
-that describes routing by destination there, not the default servers.
+**The default servers all sit on one side of a split that matters, and I
+was wrong to withdraw a candidate on their evidence alone.** Read again
+from the 35 pasted surveys, by which public address each observer saw. One
+endpoint, bilibili's second port, alone reports another address in six
+surveys; I cannot explain it and leave it out.
+
+- In 23 every observer saw the address that Cloudflare 3478 and Google
+  19302 saw.
+- In 8 those two disagree with each other, which is where the preparation
+  ends with `mapping addresses differ`.
+- In 4 (surveys 9, 11, 26 and 32) those two agree, and a server in China
+  saw another address, with the socket keeping one port across them.
+
+So these networks choose their public address by destination, and in the 4
+a friend inside the country is reached from an address none of the present
+defaults reports. `3f45f37a` replaced the two servers in China with Google
+and Nextcloud for documented endpoints on three ports, which I do not
+dispute; it also removed the only observers such a network routes as a
+domestic destination. Google itself answered in all 35 surveys, on both of
+its ports, so there is no case here for dropping it.
+
+What follows, in two parts. The list needs one observer that a network in
+China routes as domestic; which one is the owner's to say, since the
+choices are a third party's undocumented server or one the project runs.
+And the preparation should treat the address as part of what an observer
+saw: one observation for each address, each offered with its port, in
+place of giving up when they differ. With that, the 4 name the right tuple
+to a domestic friend at the cost of one more target, and the 8 offer both
+tuples. The second part is mine to design, with the wire shape that carries
+several addresses. Say if your controls show the split differently.
 
 Mine still: the two-sided wire shape after your controls, and a counter
 with a rate in the model's reading.
