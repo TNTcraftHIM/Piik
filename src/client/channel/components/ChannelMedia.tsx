@@ -29,6 +29,7 @@ import type { ChannelActions, ChannelScreenInput, ScreenStage } from "../types";
 import type { ScreenStagePeer } from "../presentation";
 import { watchSeekPosition } from "../watch-media";
 import { useCopy } from "../../ui/copy";
+import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
 import { RemoteControl } from "../../components/living/RemoteControl";
 import type { InputTransport } from "../../remote-control/input-route";
@@ -438,9 +439,6 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-// Nielsen Norman Group's response-time limits put the limit of attention at ten seconds.
-export const SCREEN_STAGE_SLOW_MS = 10_000;
-
 export type ScreenStageStatus = ScreenStage & { peer?: ScreenStagePeer };
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
@@ -460,13 +458,7 @@ export function screenStageComic(stage: ScreenStageStatus): ComicKind | undefine
 
 export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   const { t } = useCopy();
-  const since = useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]);
-  const [elapsed, setElapsed] = useState<number>();
-  useEffect(() => {
-    const timer = setTimeout(() => setElapsed(since), Math.max(0, Math.ceil(since + SCREEN_STAGE_SLOW_MS - performance.now())));
-    return () => clearTimeout(timer);
-  }, [since]);
-  const slow = elapsed === since || performance.now() - since >= SCREEN_STAGE_SLOW_MS;
+  const slow = useLongWait(useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]));
   let label: string;
   switch (stage.step) {
     case "requesting": label = t("screen.stage.requesting"); break;

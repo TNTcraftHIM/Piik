@@ -8,7 +8,7 @@ import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
 import { screenVideoSettings } from "../media/quality";
 import type { ChannelController, ScreenStage } from "../channel/types";
-import { SCREEN_STAGE_SLOW_MS } from "../channel/components/ChannelMedia";
+import { LONG_WAIT_MS } from "../ui/long-wait";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../channel/watch-page-media";
 import { roomCreationPolicySchema, type ChannelRoom, type RoomCreationPolicy, type WatchActivity } from "../channel/protocol";
 import { WatchPlayer, watchPosition } from "../channel/watch-playback";
@@ -228,7 +228,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     switch (picture) {
       case "requesting": return { step: "requesting" };
       case "connecting": return { step: "connecting", peerId: samplePeer, since };
-      case "slow": case "connected": return { step: "connected", peerId: samplePeer, since: picture === "slow" ? since - SCREEN_STAGE_SLOW_MS : since };
+      case "slow": case "connected": return { step: "connected", peerId: samplePeer, since: picture === "slow" ? since - LONG_WAIT_MS : since };
       default: return selectedSample ? { step: "connected", peerId: samplePeer, since } : { step: "routing", since };
     }
   }, [picture, samplePeer, selectedSample?.flowId]);

@@ -1,7 +1,8 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { DOMImplementation } from "@xmldom/xmldom";
-import { SCREEN_STAGE_SLOW_MS, ScreenStageCaption, type ScreenStageStatus } from "../src/client/channel/components/ChannelMedia";
+import { ScreenStageCaption, type ScreenStageStatus } from "../src/client/channel/components/ChannelMedia";
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { setCopy, t } from "../src/client/ui/copy";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChannelStageSource } from "../src/client/channel/components/ChannelStage";
@@ -32,7 +33,7 @@ test("the slow line follows the current step across a player mount and clears on
     expect(container.textContent).toBe(t("en", "screen.stage.connectingUnknown") + t("en", "screen.stage.slow"));
     await render({ step: "connected", since: performance.now() }, "player");
     expect(container.textContent).toBe(t("en", "screen.stage.connected"));
-    await advance(SCREEN_STAGE_SLOW_MS - 1);
+    await advance(LONG_WAIT_MS - 1);
     expect(container.textContent).toBe(t("en", "screen.stage.connected"));
     await advance(1);
     expect(container.textContent).toBe(t("en", "screen.stage.connected") + t("en", "screen.stage.slow"));

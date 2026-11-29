@@ -24,11 +24,13 @@
   font-size: 13px;
 }
 
-.c3-diagnosis-help a {
+/* A link to the guide is drawn one way wherever help offers it. */
+.c3-diagnosis-help a, .c3-connection-help > a {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   color: var(--action);
+  font-size: 13px;
 }
 
 .c3-diagnosis-help details {

@@ -6,7 +6,11 @@ import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { currentSiteResponds } from "../src/client/channel/site-health";
 import { setCopy, t } from "../src/client/ui/copy";
 
-afterEach(() => vi.unstubAllGlobals());
+// The hook's clock is held by the picture caption's test; here only what the entry shows on either side of it.
+const longWait = vi.hoisted(() => ({ reached: false }));
+vi.mock("../src/client/ui/long-wait", () => ({ useLongWait: (since: number | undefined) => since !== undefined && longWait.reached }));
+
+afterEach(() => { vi.unstubAllGlobals(); longWait.reached = false; });
 
 it("offers the site check and the matching 3.0 guide after a failed first connection", () => {
   setCopy({ lang: "en" });
@@ -28,7 +32,29 @@ it.each(["connecting", "reconnecting"] as const)("shows the previous session tim
     failure: channelErrorPresentation(error, (key, vars) => t("en", key, vars)),
   }));
   expect(html).toContain(`role="alert">${t("en", "channel.error.sessionExpired")}</p>`);
-  expect(html).toContain(`role="status" class="visually-hidden">${t("en", "channel.siteEntry.connecting")}</span>`);
+  // After a failed attempt the heading says that this is another one.
+  const title = t("en", connection === "connecting" ? "channel.siteEntry.connecting" : "channel.previewPage.reconnecting");
+  expect(html).toContain(`<h1 id="c3-site-entry-title">${title}</h1>`);
+  expect(html).toContain(`role="status" class="visually-hidden">${title}</p>`);
+});
+
+it("says a first connection is taking long and offers the site check, with no failure to go by", () => {
+  setCopy({ lang: "en" });
+  vi.stubGlobal("location", new URL("https://site.invalid"));
+  const render = (connection: "connecting" | "closed") => renderToStaticMarkup(createElement(ChannelSiteEntry, {
+    channel: { connection, error: null, reconnect: vi.fn(), joinAsNewIdentity: vi.fn() }, failure: { message: "", connectionHelp: false },
+  }));
+  const slow = t("en", "channel.siteEntry.slow");
+  const waiting = render("connecting");
+  expect(waiting).not.toContain(slow);
+  expect(waiting).not.toContain("<details");
+  longWait.reached = true;
+  const long = render("connecting");
+  expect(long).toContain(`<p role="status">${slow}</p>`);
+  expect(long).toContain(t("en", "channel.siteEntry.connectionHelp"));
+  expect(long).toContain(`<h1 id="c3-site-entry-title">${t("en", "channel.siteEntry.connecting")}</h1>`);
+  // The line belongs to the wait: an ended attempt shows its own verdict.
+  expect(render("closed")).not.toContain(slow);
 });
 
 it.each([

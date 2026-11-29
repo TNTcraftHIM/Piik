@@ -461,6 +461,7 @@ export const en: Record<CopyKey, string> = {
   "channel.siteEntry.siteUnconfirmed": "Could not confirm a response from Piik. Ask the site administrator for the current site address.",
   "channel.siteEntry.connectionAdvice": "Open the same site link in another browser or on another network. If it still fails, save the exact error shown here.",
   "channel.siteEntry.connecting": "Connecting",
+  "channel.siteEntry.slow": "This is taking longer than usual.",
   "channel.siteEntry.connectionFailed": "Could not connect to this site",
   "channel.siteEntry.retrySavedIdentity": "Retry saved identity",
   "channel.siteEntry.reconnect": "Reconnect",

@@ -459,6 +459,7 @@ export const zh = {
   "channel.siteEntry.siteUnconfirmed": "无法确认 Piik 是否响应。请向站点管理员确认当前网址。",
   "channel.siteEntry.connectionAdvice": "用另一款浏览器或换个网络打开同一站点链接。如果仍然失败，请记下页面显示的完整错误。",
   "channel.siteEntry.connecting": "正在连接",
+  "channel.siteEntry.slow": "比平时久。",
   "channel.siteEntry.connectionFailed": "未能连接此站点",
   "channel.siteEntry.retrySavedIdentity": "重试原身份",
   "channel.siteEntry.reconnect": "重新连接",
