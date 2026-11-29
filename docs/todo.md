@@ -86,6 +86,8 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Webpage viewer readiness.** Reproduce reports of a loading viewer shown
   as already watching, including Native original-page playback. Keep membership
   distinct from proved playable media in the viewer surface and participant list.
+  Distinguish initial preparation from later buffering using the current
+  player's presentation proof. Share the UI long-wait rule with site entry.
 - [ ] **Virtual LAN invitation and page access.** For intermittent Android 2.x
   failures across browsers, correlate the selected virtual address, effective
   firewall rules and incoming requests. Establish whether page access or media
