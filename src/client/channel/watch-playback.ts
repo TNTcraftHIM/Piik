@@ -22,10 +22,7 @@ export class WatchPlayer {
   blockedReason: "autoplay" | "local-seek" | null = null;
   get blocked(): boolean { return this.blockedReason !== null; }
   private displacedWithoutRange = false;
-  /** This viewer's player stood still while the room played. */
-  private stalled = false;
-  /** The last rejoin moved the player, so the wait that move costs is not a stall to rejoin from. */
-  private rejoined = false;
+  private stall: "waiting" | { position: number } | null = null;
   get resyncAvailable(): boolean {
     return this.displacedWithoutRange && this.offset !== null && this.alignedPlayback === this.playback &&
       (this.localState?.readyState ?? 0) >= HAVE_FUTURE_DATA && this.media.playbackAvailable?.() !== false;
@@ -82,6 +79,7 @@ export class WatchPlayer {
       if (event === "source-unavailable") { this.sourceUnavailable(); return; }
       if (event === "error") void this.mediaError();
       if (event === "playing") {
+        if (this.stall && this.stall !== "waiting") this.stall = null;
         if (this.blockedReason === "autoplay") this.blockedReason = null;
         this.changed();
       }
@@ -92,7 +90,8 @@ export class WatchPlayer {
       }
       if (["audiotracks", "waiting", "loadeddata", "pause", "ended"].includes(event)) this.changed();
       // A wait shorter than the time between two looks is still a stall.
-      if (event === "waiting" && !owner) this.stalled = true;
+      if (event === "waiting" && !owner && this.playback?.paused === false && this.stall === null)
+        this.stall = "waiting";
       if (event === "loadedmetadata") void this.align(true);
       if (event === "visibility-resumed" && !owner) {
         this.alignedPlayback = null;
@@ -257,8 +256,7 @@ export class WatchPlayer {
       }
       return true;
     }
-    const resumed = this.stalled && state.readyState >= HAVE_FUTURE_DATA;
-    this.stalled = !!this.playback && !this.playback.paused && state.readyState < HAVE_FUTURE_DATA;
+
     if (this.signal.aborted || state.readyState < 1 || !this.playback || this.offset === null) return false;
     const playback = this.playback;
     if (playback.timeline !== (state.live ? "program" : "media")) throw new Error("watch_timeline_changed");
@@ -272,16 +270,14 @@ export class WatchPlayer {
     // A paused anchor identifies a fixed position, including one keyboard seek step.
     const tolerance = force && playback.paused ? 0 : this.media.seekTolerance ?? (force ? 0.12 : 0.35);
     const displaced = Math.abs(state.position - target) > tolerance;
-    // The room does not wait for a viewer whose player stood still. When that player plays again
-    // it rejoins the shared position, in its buffer or not. The wait that move may cost is its
-    // own and is not rejoined from again; a later stall is.
-    const rejoin = resumed && displaced && !this.rejoined && !playback.paused && this.blockedReason !== "local-seek";
-    if (resumed) this.rejoined = rejoin;
-    const offerResync = !force && !rejoin && displaced && state.buffered === null;
-    if (this.displacedWithoutRange !== offerResync) {
-      this.displacedWithoutRange = offerResync;
-      this.changed();
-    }
+    const ready = state.readyState >= HAVE_FUTURE_DATA;
+    const resumed = this.stall === "waiting" && ready;
+    if (playback.paused) this.stall = null;
+    else if (this.stall && this.stall !== "waiting") {
+      // The seek owns its wait until playback resumes or a ready sample shows it landed.
+      if (ready && (Math.abs(state.position - this.stall.position) <= tolerance ||
+        previous && state.position > previous.position)) this.stall = null;
+    } else this.stall = ready ? null : "waiting";
     const prior = this.alignedPlayback;
     // A new anchor supersedes the issued command even while the provider reports an older sample.
     const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, clock), end) - target) > tolerance;
@@ -293,6 +289,12 @@ export class WatchPlayer {
     if (!force && displaced && this.media.seekEvents === false && previous && (state.readyState >= HAVE_FUTURE_DATA && previous.readyState >= HAVE_FUTURE_DATA || state.paused && previous.paused)
       && Math.abs(state.position - (previous.position + (previous.paused ? 0 : (now - previousAt) / 1000 * previous.rate))) > (this.media.seekTolerance ?? 0.35)) {
       this.blockedReason = "local-seek"; this.changed();
+    }
+    const rejoin = resumed && displaced && !playback.paused && this.blockedReason !== "local-seek";
+    const offerResync = !force && !rejoin && displaced && state.buffered === null;
+    if (this.displacedWithoutRange !== offerResync) {
+      this.displacedWithoutRange = offerResync;
+      this.changed();
     }
     if (state.live && (displaced || seekChanged) && !buffered && !state.live.seekable.some(([start, end]) => start <= target && target <= end)) {
       await this.apply({ paused: true });
@@ -314,6 +316,7 @@ export class WatchPlayer {
     if (!playback.paused && (state.paused || pauseChanged) && !this.blocked && !state.ended) patch.paused = false;
     // Rejoining while this patch is pending invalidates its clock alignment.
     this.alignedPlayback = playback;
+    if (rejoin && patch.position !== undefined) this.stall = { position: patch.position };
     if (Object.keys(patch).length) await this.apply(patch);
     if (this.error && this.error !== "watch_update_failed") {
       this.alignedPlayback = null;

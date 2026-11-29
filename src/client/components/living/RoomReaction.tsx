@@ -138,11 +138,12 @@ export function RoomReaction({ reaction, area, now }: {
     const sender = pawn(reaction.sender.peerId);
     const recipient = pawn(payload.targetPeerId ?? reaction.sender.peerId);
     if (!sender || !recipient) return;
+    element.showPopover();
     let frame = 0;
     let impact: Animation | undefined;
     const place = () => {
       if (now() >= reaction.expiresAt || !sender.isConnected || !recipient.isConnected) {
-        element.style.visibility = "hidden";
+        element.hidePopover();
         return;
       }
       frame = view.requestAnimationFrame(place);
@@ -181,11 +182,14 @@ export function RoomReaction({ reaction, area, now }: {
         ], { duration, delay, easing: "ease-out" });
       }
     }
-    return () => { view.cancelAnimationFrame(frame); impact?.cancel(); };
+    return () => {
+      view.cancelAnimationFrame(frame); impact?.cancel();
+      if (element.matches(":popover-open")) element.hidePopover();
+    };
   }, [area, reaction, payload, now, surfaceDocument]);
   if (payload.kind !== "reaction") return null;
   const gift = Boolean(payload.targetPeerId && !isThrow(payload.reaction));
-  return <div ref={flight} className={`lr-reaction-flight ${payload.targetPeerId ? gift ? "is-gift" : "is-throw" : "is-expression"}`}
+  return <div ref={flight} popover="manual" className={`lr-reaction-flight ${payload.targetPeerId ? gift ? "is-gift" : "is-throw" : "is-expression"}`}
     style={{ visibility: "hidden", "--reaction-duration": `${REACTION_DURATION_MS}ms` } as CSSProperties} aria-hidden="true">
     <span className={`lr-reaction-projectile is-${payload.reaction}`} onAnimationStart={event => seekReactionAnimations(event.target as Element, reaction.expiresAt, now)}>
       {gift && <span className="lr-reaction-from"><span>{reaction.sender.displayName}</span><Glyph name="arrowDown" size={12} /></span>}

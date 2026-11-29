@@ -207,7 +207,7 @@ describe("Webpage watch presentation", () => {
   ])("uses the connected App's webpage capability in source advice: %j", ({ appConnected, pagePlayer, connectAdvice }) => {
     setCopy({ lang: "en" });
     const channel = { appConnected, pagePlayer, pending: new Set(), watchPage: () => undefined,
-      watchEmbed: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
+      watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
     expect(html.includes(t("en", "watch.connectApp"))).toBe(connectAdvice);
     // One action, whatever the address turns out to be: the kind of address is not a question for its person.
@@ -225,7 +225,7 @@ describe("Webpage watch presentation", () => {
   ] as const)("chooses the default playback entry for %s (direct %s, App connected %s)", (initialURL, direct, appConnected) => {
     setCopy({ lang: "en" });
     const channel = { appConnected, pagePlayer: appConnected, pending: new Set(), watchPage: () => undefined,
-      watchEmbed: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
+      watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
       channel, roomId: "room", initialURL, onClose: vi.fn(),
     }));
@@ -238,7 +238,7 @@ describe("Webpage watch presentation", () => {
   it("disables playback for a non-HTTP URL with a playlist extension", () => {
     setCopy({ lang: "en" });
     const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPage: () => undefined,
-      watchEmbed: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
+      watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
       channel, roomId: "room", initialURL: "ftp://video.test/stream.m3u8", onClose: vi.fn(),
     }));
@@ -249,7 +249,7 @@ describe("Webpage watch presentation", () => {
     "names each candidate for share and watch selection (%s, %s)",
     (activityId, hasURL) => {
       setCopy({ lang: "en" });
-      const channel = { pending: new Set(), sourceSelectionCommitting: () => false, watchEmbed: () => undefined,
+      const channel = { pending: new Set(), sourceSelectionCommitting: () => false, watchPreview: () => undefined,
         watchPage: () => ({ candidates: [
           { id: "video", url: hasURL ? "https://video.test/video.mp4" : undefined },
           { id: "named", title: "Evening clip" },
@@ -263,7 +263,7 @@ describe("Webpage watch presentation", () => {
 
   it.each([true, false])("offers original-page sharing with access guidance for a direct candidate=%s", direct => {
     setCopy({ lang: "en" });
-    const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchEmbed: () => undefined,
+    const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPreview: () => undefined,
       sourceSelectionCommitting: () => false, watchPage: () => ({ url: "https://video.test/player", candidates: [{ id: "player", pageURL: "https://video.test/player" }],
         watchSources: { candidateId: "player", choices: direct ? [{ id: "video", name: "Owned video", order: 0, displayURL: "https://video.test/video.mp4", format: "file" }] : [], indexed: [], mpd: [] } }),
     } as unknown as ChannelController;
@@ -286,7 +286,7 @@ describe("Webpage watch presentation", () => {
     const page = { url: "https://root.test/", candidates: [candidate], ...(inspected && { watchSources: {
       candidateId: candidate.id, choices: [{ id: "file", name: "Video", order: 0, displayURL: "https://media.test/film.mp4", format: "file" }], indexed: [], mpd: [],
     } }) };
-    const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchEmbed: () => undefined,
+    const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPreview: () => undefined,
       sourceSelectionCommitting: () => false, watchPage: () => page } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
     expect(html).not.toContain('aria-label="Sync video on its webpage"');

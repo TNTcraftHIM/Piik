@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { PrivateWatchPreview } from "./PrivateWatchPreview";
 import { WatchEmbedPreview } from "./WatchEmbedPreview";
 import { canMoveWatchEmbed, watchEmbed } from "../watch-embed-source";
 import { directWatchFormat } from "../../../shared/watch-format";
@@ -511,7 +512,8 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   const page = channel.watchPage(roomId, activityId);
   const confirmLabel = activityId ? "watch.start" : replacing ? "watch.switchVideo" : "watch.startVideo";
   const windowAction = useSettingsAction(!!page, page?.pageId);
-  const embed = !activityId ? channel.watchEmbed(roomId) : undefined;
+  const preview = !activityId ? channel.watchPreview(roomId) : undefined;
+  const closeAfterPublish = () => { if (!channel.watchPreview(roomId)) onClose(); };
   const portableEmbed = canMoveWatchEmbed() && !!watchEmbed(url.trim());
   const mediaURL = URL.canParse(url.trim()) ? new URL(url.trim()) : null;
   const validURL = mediaURL !== null && watchSourceSchema.safeParse({ kind: "media", url: mediaURL.href }).success;
@@ -578,11 +580,11 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   };
   const commitSource = (choice: SourceChoice) => {
     switch (choice.kind) {
-      case "website": return channel.selectWatchBrowserSource(roomId, null, false);
-      case "direct": return channel.selectWatchBrowserSource(roomId, choice.id, false);
-      case "forward": return channel.selectWatchForwardSource(roomId, choice.id, false);
-      case "indexed": return channel.selectWatchIndexedSource(roomId, choice.videoId, choice.audioId, false);
-      case "mpd": return channel.selectWatchMpdSource(roomId, choice.selection, false);
+      case "website": return channel.selectWatchBrowserSource(roomId, null);
+      case "direct": return channel.selectWatchBrowserSource(roomId, choice.id);
+      case "forward": return channel.selectWatchForwardSource(roomId, choice.id);
+      case "indexed": return channel.selectWatchIndexedSource(roomId, choice.videoId, choice.audioId);
+      case "mpd": return channel.selectWatchMpdSource(roomId, choice.selection);
     }
   };
   const pageSourcesHeading = useRef<HTMLHeadingElement>(null);
@@ -590,41 +592,45 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   useLayoutEffect(() => {
     if (pageSources) pageSourcesHeading.current?.focus();
     else if (page) pageInstruction.current?.focus();
-  }, [!!page, !!pageSources]);
+  }, [!!page, !!pageSources, !!preview]);
   const committing = !activityId && channel.sourceSelectionCommitting(roomId);
   const busy = committing || channel.pending.has(activityId ? `watch-video:${activityId}` : `screen:${roomId}`);
-  const prepareExistingWatch = () => { void run(() => channel.prepareWatchPage(roomId, initialURL, activityId, false)); };
+  const prepareExistingWatch = () => { void run(() => channel.prepareWatchPage(roomId, initialURL, activityId)); };
   useEffect(() => {
     if (activityId) prepareExistingWatch();
   }, [roomId, activityId]);
-  const prepareVideo = (id: string) => run(() => channel.selectWatchPage(roomId, id, undefined, false, "choose-source"));
-  // One press on a found video: the sharer's starts by the first offer that works, a viewer's joins with it.
-  // When no offer starts, the session keeps what the page offered and this dialog shows it for a choice by hand.
+  const prepareVideo = (id: string) => run(() => channel.selectWatchPage(roomId, id, undefined, "choose-source"));
+  // Prepare the first playable offer; unassociated media stays here for confirmation.
+  // A failed preparation keeps the page's alternatives available for manual selection.
   const chooseVideo = (id: string) => {
-    if (activityId) void run(() => channel.selectWatchPage(roomId, id, activityId, false), committed => { if (committed) onClose(); });
-    else void run(() => channel.startPageWatch(roomId, id, false), onClose);
+    if (activityId) void run(() => channel.selectWatchPage(roomId, id, activityId), committed => { if (committed) onClose(); });
+    else void run(() => channel.startPageWatch(roomId, id), closeAfterPublish);
   };
   const failure = error ?? pageSources?.error ?? null;
   const help = diagnoseChannelFact({ area: "error", code: failure });
   const close = () => {
     if (!activityId && channel.sourceSelectionCommitting(roomId)) return;
     if (activityId) channel.cancelWatchPage(activityId);
-    else if (busy || page || embed) void channel.cancelScreenSelection(roomId).catch(() => {});
+    else if (busy || page || preview) void channel.cancelScreenSelection(roomId).catch(() => {});
     onClose();
   };
   return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={channel.state?.channel.rooms.find(room => room.id === roomId && room.authorized)?.name} error={failure} onClose={close} closeDisabled={committing}>
-    {embed ? <WatchEmbedPreview media={embed} busy={busy}
-      confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchEmbed(roomId, false), onClose); }} onCancel={close}
+    {preview?.presentation?.kind === "embed" ? <WatchEmbedPreview media={preview} busy={busy}
+      confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }} onCancel={close}
       onOriginalPage={appPageAvailable ? () => { void run(async () => {
-        await channel.cancelScreenSelection(roomId); await channel.prepareWatchPage(roomId, url.trim(), undefined, false);
-      }); } : undefined} /> : page ? <div className="c3-settings-panels c3-external-input">
+        await channel.discardWatchPreview(roomId, preview);
+        await channel.cancelScreenSelection(roomId); await channel.prepareWatchPage(roomId, url.trim());
+      }); } : undefined} /> : preview ? <PrivateWatchPreview media={preview} busy={busy} confirmLabel={confirmLabel}
+      onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }}
+      onDiscard={() => { void run(() => channel.discardWatchPreview(roomId, preview)); }} />
+      : page ? <div className="c3-settings-panels c3-external-input">
       <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{page.url}</span></p>
       {pageSources ? <>
         <h3 ref={pageSourcesHeading} tabIndex={-1}>{sourceTitle}</h3>
         {source ? <p className="lr-source-option-copy">{source.name !== sourceTitle && <strong>{source.name}</strong>}<small>{source.capability}</small></p>
           : <p role="status">{t(sourceOptions.length || sourceCandidate?.pageURL || hasTrackChoices ? "watch.browserSource.title" : "watch.waitForVideo")}</p>}
         <Btn icon="play" tone="primary" title={confirmLabel} cap={confirmLabel} busy={busy} disabled={busy || !source}
-          onClick={() => { if (choice && source) void run(() => commitSource(choice), onClose); }} />
+          onClick={() => { if (choice && source) void run(() => commitSource(choice), closeAfterPublish); }} />
         {sourceOptions.length > 0 && <div className="lr-source-picker-list c3-watch-source-list" data-text-list>
           {sourceOptions.map(option => {
             const detail = describeChoice(option.preferred);
@@ -661,7 +667,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
               const name = videoName(video, index);
               return <CaptureSourceCard key={video.id} title={name} action={t("watch.selectVideoNamed", { name: video.title || String(index + 1) })}
                 icon="play" disabled={busy} onSelect={() => {
-                  void run(() => channel.selectWatchPage(roomId, video.id, undefined, false, "choose-source"));
+                  void run(() => channel.selectWatchPage(roomId, video.id, undefined, "choose-source"));
                 }} />;
             })}
           </div>
@@ -696,7 +702,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       </div></div> : <form className="c3-settings-panels c3-external-input" onSubmit={event => {
       event.preventDefault();
       // One address and one press: which kind of address it is, and how it reaches people, is the session's to find out.
-      if (!busy && validURL) void run(() => channel.watchTogether(roomId, url.trim(), false), outcome => { if (outcome === "started") onClose(); });
+      if (!busy && validURL) void run(() => channel.watchTogether(roomId, url.trim()), outcome => { if (outcome === "started") onClose(); });
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
       <p>{t("watch.urlHelp")}</p>
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">

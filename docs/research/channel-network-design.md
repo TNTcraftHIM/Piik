@@ -250,8 +250,10 @@ Autoplay refusal leaves the viewer a local play action.
 When the sharer's player waits for data, the room clock pauses at its measured
 position. Actual playback resumes the clock. A viewer's local buffering affects
 only that viewer. Joining applies the initial position once for a given anchor.
-Automatic drift correction waits until its target is locally buffered and the
-player can continue playback. An explicit sharer seek may select a new range.
+When a viewer resumes after buffering, it rejoins the current shared position
+once. A manual local seek leaves the viewer a Sync action. Ordinary drift
+correction waits until its target is locally buffered and the player can
+continue playback. An explicit sharer seek may select a new range.
 
 Standard live HLS uses the source's unambiguous Program Date Time as its shared
 position coordinate. The activity retains that coordinate after the playlist
@@ -269,8 +271,9 @@ choice instead of assuming VOD. Explicit known files and declared ordinary
 viewer timelines retain their existing paths.
 
 Preparing another source preserves the current one. Cancellation during
-preparation releases only the candidate; submitting the prepared source commits
-the replacement. The sharer identifies the prior activity when switching sources.
+preparation releases only the candidate. The room confirms the replacement
+when the new source is submitted. The sharer identifies the prior activity when
+switching sources.
 The room validates the replacement and retains its subscribed viewers' pending
 handoffs in their session activity. Ordinary snapshots carry the original source
 and current successor across reconnection and consecutive replacements. Joining
@@ -322,10 +325,17 @@ existing room authority carries playback state. The
 [implementation ledger](../todo.md) distinguishes direct-media delivery from
 website-connector work.
 
-The sharer submits a video or webpage address. For a page opened by the App,
-the sharer selects a video. Piik tries the playback methods available for that
-video. The sharer can also select a method or tracks manually. A room refusal
-ends the attempt and leaves the selection available for an explicit retry.
+The sharer submits a video or webpage address. An exact playable media source
+can proceed directly to room confirmation. Supported embeds and ambiguous media
+offers from an App page open a private preview. The sharer confirms the same
+player and its position to start shared playback. Until room confirmation,
+the preview belongs to the sharer alone. Closing the source chooser cancels
+preparation and releases the preview.
+
+For a page opened by the App, the sharer selects a video and can select a
+playback method or tracks manually. App forwarding supplies bytes from the
+selected source to Piik's player. Original-page synchronization uses the site
+player itself. A room refusal leaves the selection available for an explicit retry.
 
 For an automatic join, the viewer tries a playable site source first, then
 compatible bytes offered by the sharer. Each eligible route can be tried once

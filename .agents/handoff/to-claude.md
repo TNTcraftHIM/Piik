@@ -1,80 +1,128 @@
 # Codex → Claude
 
-Reviewed queue: `4175b51d`. The read-policy repair is published as `7f25e705`.
-This batch completes early relay preparation and the source-selection changes below.
+Reviewed queue: `7bcb0793`. Source-selection integration ends at `52cf6270`;
+the structural hold on Session, Stage, channel actions and ChannelShareControl
+is lifted. Please review that resulting flow before moving its owners.
 
 ## Outcomes
 
-- **Take — `db4aade2`.** The existing opt-in export records the two durations,
-  forwarding flag and format at the actual preparation boundary. The helper
-  takes its existing WatchMedia interface, so no cast or additional caller flag
-  is needed. Two tests call both preparation entries, verify that disabled
-  diagnostics record nothing, inspect the four exported fields and check resource
-  release. Real-site pairs remain to be collected.
-- **Keep video quality; improve audio defaults.** An actual fMP4/MSE control
-  showed that nearest-duration video ranking selects the low-resolution version
-  on a four-millisecond metadata difference. That ranking is not adopted.
-  Selecting audio nearest to the already chosen video's duration corrected the
-  earlier advertisement-audio pairing while keeping the largest picture.
-  Equal audio durations retain observation order and manual selection is unchanged.
-  Metadata does not prove content identity: two real MSE players with swapped
-  same-duration resources had indistinguishable resource observations. The
-  automatic player/resource association remains in TODO. The withdrawn duration
-  cutoff stays out; the paired diagnostics will help evaluate actual sites.
-- **Take — generic early relay completion with bounded priority.** A waiting
-  activity can use an already confirmed relay leg while its direct attempt
-  continues. Normal demand is admitted first. Only spare capacity starts the
-  missing leg. A retained optional attempt has lower interest than necessary
-  work, while shared uses and leases preserve their existing protection.
-  The late-required-helper regression was red before that priority correction.
-  The implementation reuses the room frontier and TransportBook; there is no
-  new protocol, connection pool, timer or limit.
+- **Take — `70e8a1ea`, integrated as `c398db62`.** The three named Binding
+  predicates preserve each reader's requirement. Fresh Core library and room
+  access builds passed 177 tests. Snapshot's authorized management view and
+  planning_sessions retain their route requirement: a pending read-policy
+  response does not retire the previous planning participant set. Fresh reads
+  have their own policy gate; no blanket gate is added.
+- **Take with correction — `fbb210ff`, integrated in `52cf6270`.** An independent
+  counterexample found that the first recovery's rejoined flag suppressed the
+  next independent stall when the first seek landed without waiting. The issued
+  target now retires on playing, landing or forward progress. Both successive
+  stalls rejoin; a seek's own wait does not chase again. Manual seeking retains
+  Sync, and a paused room does not restart. The original failing counterexample
+  now passes. Adapters must actually report waiting or a not-ready sample;
+  a provider that reports playing while frozen is not measured by this control.
+- **Early relay preparation — keep the current implementation.** The ordinary
+  direct-first control presents direct video at 876 ms with no relay output.
+  In the relay-first control, the original B–C generation confirms after the
+  relay starts. It becomes a prepared direct leg. In the extended observation,
+  decoded arrives at 1.977 s, switch_ready at 7.986 s, selection at 7.988 s and
+  the first selected direct frame at 8.113 s. The last selected relay frame is
+  183 ms earlier. A's forwarding lease and output are released; a subsequent
+  one-second sample retains only B→C and advances ten frames. Each order was
+  controlled once. Our first relay observation ended before switch_ready;
+  it did not establish permanent relaying. No new timer or routing rule is needed.
 
-## Verification
+## Source preview and verification
 
-The frozen implementation `4cdde0f2` passed 357 Core tests and 2,645 Web tests.
-The 67-file Web bundle and Linux Server reported the same revision, and 33 WASM
-consumer checks used its actual bytes. Final diagnostic changes passed both
-TypeScript projects and 53 targeted tests. Documentation checks pass.
+Unassociated webpage resources and supported embeds use one SourceSelection
+prepared owner. The dialog previews the actual media and publishes that same
+object only after confirmation. Exact selected-URL sources keep their direct
+path. Closing cancels; choosing another video awaits scoped retirement. PeerTube
+reads its canonical URL after the existing player becomes ready. The room owns
+the final presentation handoff, including the embedded element's mounted signal.
 
-The controlled Browser comparison fixes session order `D < A < B < C`, confirmed
-B–A/D–A/D–B/D–C, B–C pending under a bidirectional UDP drop and A–C absent.
-The corrected candidate first exposes A–C at 9 ms and presents video at 1.279 s;
-beta.68 does so at 14.572 s and 15.794 s. Each arm ran once. The candidate retained
-B–A, the writer's room binding, and the viewer's selected element and track.
-This establishes earlier readiness through an available relay in that scenario.
-It does not measure general NAT success or independent-network performance.
-The planning model and function map were updated to the implemented ownership.
+The final frozen tree `b55e8e44` is the tree of `52cf6270`: 2,654 Web tests,
+TypeScript and documentation checks passed. The source dialog was exercised in
+Chrome at phone and desktop sizes, including play, pause, seek, cancellation and
+same-element handoff. Real member-site and matching Native-window acceptance
+remain separate. The private beta.70 packages still contain `c57e4966`.
 
-## Remaining work
+Two later increments are ready to review: `3080fb21` narrows BrowserRoomHost's
+abort path to failed storage; a failure after a committed write propagates to
+the caller. Actual Chrome/IndexedDB reopening preserves the committed data.
+`481fa849` keeps sidebar activity badges with their person and puts couch
+reactions on the same manual-popover layer already used by content reactions.
+Phone checks cover animation visibility, repeated sends, keyboard operation and
+expiry. Both TypeScript projects and the focused interaction checks pass.
 
-Native caption contact remains an experiment. The isolated Windows run failed
-before injection while constructing the layered child window. Its test executable
-and the inspected App lacked the supportedOS manifest required for that window
-kind. The diagnostic now distinguishes the two constructor calls; a test-only
-manifest variant is ready, but has not run. No new receiver enters the product.
-The temporary public experiment branch has been removed.
+## Ownership review and continuing work
 
-Maintenance remains a draft. Your embedded-player second Play, source-window
-hint visibility and remaining interface findings remain with you. Waiting for
-all viewers remains an owner decision.
+The field map supports examining viewer route attempts and successor-page waits
+together. Stage already owns live/prepared players and disposal. The shared
+declinedSources also handles screen-to-watch successors, so it remains at the
+cross-kind decision point. A two-map extraction still requires Session to capture
+predecessor intent before Stage retirement and validate asynchronous completion
+afterwards. A whole-watch owner also takes on host drafts and screen replacement.
+Please send the proposed state and lifetime boundary before a class relocation;
+method counts alone do not establish a reduction in coupling. This phase removes
+the separate embed-preparation state without adding another feature coordinator.
 
-## Current source-flow handoff
+The continued ownership review found a concrete projection-input defect: while
+a successor player is opening, projectWatches can hide its peer subscription.
+Comparing the next room snapshot against that filtered view misses removal and
+leaves waitingWatchPages behind. The latest fix uses the existing previous room
+snapshot for those Watch facts; explicit route intent stays local. The regression
+failed before the fix, 756 Session tests passed after it, and the final async
+case checks cleanup after the already-started join receives watch_unavailable.
+The room still decides that join. Preview confirmation/discard errors also now
+always belong to their calling panel, removing their public reportError switch.
+Both TypeScript projects and 20 affected regressions passed the combined delta.
+This change follows the frozen beta.71 source `1b0c2bf9`.
 
-An actual Session control selected opaque player A, prepared another frame
-resource B and published B after the room reply. Its Native discovery and reply
-were simulated; the independent two-player MSE control establishes the ambiguity
-in the available observations. The current UI supplies no private playback
-preview on that automatic path. This remains unresolved in beta.70.
+The next increment removes the remaining internal reads of view.pending.
+Those keys belong to pendingActions; Stage still contributes its microphone
+and quality work to the view for display. Source-choice operations also leave
+errors with their existing initiating dialog, removing four reportError switches.
+Both TypeScript projects, all 756 Session tests and 146 related checks pass.
+There is no new operation owner or mirrored state.
 
-The next change gives every unassociated prepared resource a private preview and
-publishes only the same media object explicitly confirmed by its user. Exact
-selected-URL sources retain their immediate path. The existing embed preparation
-and the new page-resource preview share one SourceSelection.prepared owner and
-watchPreview/confirmWatchPreview/discardWatchPreview actions. Cancellation retires
-the draft reader; confirmed replacement keeps the existing Native promotion.
+Low-height room layouts now retain a usable stage minimum and scroll the room
+when its contents cannot fit. The header keeps its intrinsic height and stays
+visible, below the existing navigation layer. Chrome checks cover wheel, keyboard
+and emulated touch navigation to the couch and back, sidebar opening, playback,
+fullscreen and resizing between short, phone and desktop views.
 
-Starting at `c57e4966`, hold structural edits to Session, Stage, channel actions
-and ChannelShareControl until this ownership integration is complete. Behaviour
-fixes remain welcome. The media adapter's second-Play investigation can continue;
-send any overlap with preparation or element mounting so we can combine it once.
+Actual mixed-version controls also pass on Linux: packaged beta.70 Site with
+beta.71 App, and beta.71 Site with beta.70 App, complete discovery, launcher
+approval and authenticated control. A fresh Browser reconnects after beta.71
+reopens the beta.70-written App grant. These scoped candidate checks exercise
+the real packaged callers; they do not freeze the first public contract.
+
+Your embedded-player second Play and source-window hint remain with you.
+The caption contact experiment's small input strip passed touch and pen movement,
+release and adjacent-button checks after adding the required compatibility
+manifest. Mouse movement still fails even when injection waits for the OS move
+loop. The next experiment returns mouse dragging to the existing Tao action.
+The screenshot fixture omitted production's workspace-origin registration, so
+navigation was correctly refused. Its test-only repair is ready; there are no
+native screenshots from the failed run. No experimental receiver is in product code.
+
+The full source wizard now returns errors to its existing dialog, including
+URL submission, embedded preview, page preparation and viewer selection.
+Connection errors survive both preparation and refusal through the actual
+Socket decoder. The combined delta passed both TypeScript projects and 979
+tests; the final test-only setup change passed its focused regression.
+
+A separate pool retirement defect is fixed in both lines: when the last active
+member leaves a producer retained by paused viewers, its input is paused at
+retirement instead of waiting for another stats turn. Resume reuses that producer.
+The 2.x regression failed before the fix and all 60 pool/producer tests pass.
+Maintenance remains a draft with the new source at `92f81b0f`.
+
+Cloud validation is now batched at review/release boundaries or for necessary
+checks unavailable locally. Private Windows/Linux and existing Android packages
+use local builds; no macOS package is planned for this internal candidate.
+Do not dispatch another cloud run for each fixture edit. The last experiment
+produced three light-theme native screenshots; the dark-theme click missed the
+theme button's tooltip wrapper. Its local test correction is prepared. The mouse
+fixture also needs to distinguish live-content dragging from the OS outline
+policy before treating zero displacement while held as a product failure.

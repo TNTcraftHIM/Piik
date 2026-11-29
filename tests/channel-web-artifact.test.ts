@@ -9,7 +9,8 @@ import { buildChannelWeb } from "../scripts/build-channel-web.mjs";
 const build = vi.hoisted(() => ({ calls: [] as string[][], source: "clean" }));
 vi.mock("../scripts/package-licenses.mjs", () => ({ writeChannelWebLicenseNotices: () => undefined }));
 vi.mock("node:child_process", () => ({
-  execFileSync: (_command: string, args: string[]) => {
+  execFileSync: (_command: string, args: string[], options: { cwd: string }) => {
+    if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return options.cwd;
     if (args[0] === "rev-parse") return "a".repeat(40);
     if (args[0] === "status") return build.source === "dirty" || build.source === "changed" && build.calls.length ? " M source.ts\n" : "";
     throw new Error("Unexpected Git command");

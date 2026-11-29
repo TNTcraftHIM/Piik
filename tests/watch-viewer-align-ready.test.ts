@@ -78,7 +78,7 @@ test("Creator late first-decode failure never publishes or stops its current sou
   stage.selectScreen({ id: "old-screen", profile: view.quality, codecMode: view.videoCodecMode,
     encodingExecution: view.encodingExecution, volume: { level: 1, muted: false },
     microphone: { deviceId: "", volume: 1, voiceProcessing: true } });
-  const opening = session.startWatch("owned", "https://owned.test/new.mp4", false);
+  const opening = session.startWatch("owned", "https://owned.test/new.mp4");
   const rejected = expect(opening).rejects.toThrow("watch_media_decode_failed");
   try {
     await vi.advanceTimersByTimeAsync(0);

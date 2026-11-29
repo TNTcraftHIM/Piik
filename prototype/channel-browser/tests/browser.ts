@@ -1,6 +1,7 @@
 import moderatedHistory from "../../channel-core/tests/fixtures/moderated-history.json";
 import { FileStore } from "../../../src/client/channel/file-store";
 import { checkTransferStorage } from "./transfer-storage";
+import { RoomHost } from "../pkg/piik_channel_browser.js";
 import { BrowserRoomHost, attachment_limits, createRoomPolicy, createSessionSigner, initializeRuntime, decode_control, encode_control, verify_conversation, type SentResult } from "../src/room-host";
 import type { ConversationReply, SignedConversationPacket } from "../../../src/client/channel/protocol";
 import { identityIconSchema } from "../../../src/client/channel/protocol";
@@ -505,6 +506,17 @@ window.runBrowserRoomCheck = async () => {
     await dispatch({ ...imageChange, picture: null });
     await host.close(); host = await BrowserRoomHost.open(database, policy); await bindHost();
     check((await host.summary()).icon === "future-room_7" && !(await savedPolicyForHost()).picture, "clearing the picture keeps the room preset");
+    const finishFault = new Error("injected room completion failure");
+    const originalFinish = RoomHost.prototype.finish;
+    const committedName = "Committed before completion failure";
+    RoomHost.prototype.finish = () => { throw finishFault; };
+    try {
+      const outcome = await dispatch({ ...imageChange, name: committedName }).catch(error => error);
+      check(outcome === finishFault, "committed update propagates the original completion failure");
+    } finally { RoomHost.prototype.finish = originalFinish; }
+    await host.close(); host = await BrowserRoomHost.open(database, policy); await bindHost();
+    check((await host.summary()).name === committedName, "reopening preserves the policy committed before completion failed");
+    await dispatch({ ...imageChange, picture: null });
     try { await prepareIdentityImage(new Blob(["not an image"])); throw new Error("invalid image accepted"); }
     catch (error) { check(String(error) !== "Error: invalid image accepted", "native decoder rejects unsupported image contents"); }
     const initial = await dispatch({ type: "browse", active: true, roomId: host.roomId });

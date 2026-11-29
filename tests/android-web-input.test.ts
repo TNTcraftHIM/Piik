@@ -27,7 +27,8 @@ vi.mock("../scripts/build-channel-web.mjs", () => ({
   },
 }));
 vi.mock("node:child_process", () => ({
-  execFileSync: (command: string, args: string[]) => {
+  execFileSync: (command: string, args: string[], options: { cwd: string }) => {
+    if (command === "git" && args[0] === "rev-parse" && args[1] === "--show-toplevel") return options.cwd;
     if (command === "git" && args[0] === "rev-parse") return source.revision;
     if (command === "go") return "windows\namd64\n";
     if (command.includes("llvm-readelf")) return "Type: DYN\n INTERP /system/bin/linker64\n LOAD 0x4000\n " +

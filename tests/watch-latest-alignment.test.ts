@@ -119,7 +119,7 @@ test("a player that answers slower than the periodic look still takes its person
   } finally { player.close(); }
 });
 
-test("a viewer whose player stood still rejoins the shared position when it plays again, once for each stall", async () => {
+test.each([false, true])("a viewer rejoins once for each stall (seek waits: %s)", async seekWaits => {
   vi.useFakeTimers();
   // The player holds thirty seconds from where it plays, and nothing further on.
   const state: WatchMediaState = { position: 0, duration: 600, rate: 1, paused: false, readyState: 3, ended: false, buffered: [[0, 30]] };
@@ -141,7 +141,8 @@ test("a viewer whose player stood still rejoins the shared position when it play
     await vi.advanceTimersByTimeAsync(1000);
     expect(moves).toEqual([61]);
     // The move cost three seconds of waiting. That lag is its own and is left alone.
-    state.readyState = 2; state.buffered = [[61, 62]];
+    state.readyState = seekWaits ? 2 : 3;
+    state.buffered = [[61, 62]];
     await vi.advanceTimersByTimeAsync(3000);
     state.readyState = 3;
     await vi.advanceTimersByTimeAsync(1000);

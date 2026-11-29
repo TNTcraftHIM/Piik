@@ -75,7 +75,7 @@
 .c3-room-people { padding: 0 8px 6px var(--room-text-start); }
 .c3-room-people .c3-user { padding: 0; }
 .c3-room-people .c3-person { min-height: 28px; }
-.c3-room-people .c3-person-identity { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; }
+.c3-room-people .c3-person-identity { display: grid; flex-basis: 0; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; }
 .c3-room-people .c3-person-identity > svg { justify-self: center; }
 .c3-room-people .c3-avatar-preview { width: 100%; min-height: 28px; }
 .c3-room-people .c3-person-identity :is(.lr-person, .c3-avatar-preview > .lr-person) { width: 18px; height: 22px; }

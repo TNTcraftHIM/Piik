@@ -64,7 +64,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     choices = [b];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([b]));
-    await expect(session.selectWatchForwardSource("room", b.id, false)).rejects.toThrow("watch_media_access_denied");
+    await expect(session.selectWatchForwardSource("room", b.id)).rejects.toThrow("watch_media_access_denied");
     choices = [c];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([c]));
@@ -72,7 +72,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     expect(request).not.toHaveBeenCalled();
 
     const read = vi.spyOn(page, "read").mockRejectedValueOnce(new Error("page_candidate_unavailable"));
-    await expect(session.selectWatchBrowserSource("room", null, false)).rejects.toThrow("page_candidate_unavailable");
+    await expect(session.selectWatchBrowserSource("room", null)).rejects.toThrow("page_candidate_unavailable");
     read.mockRestore();
     expect(session.watchPage("room")?.watchSources).toBe(sources);
     expect(dispose).not.toHaveBeenCalled();
@@ -87,7 +87,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
       expect(dispose).not.toHaveBeenCalled();
     } else if (finish === "unknown") {
       request.mockRejectedValueOnce(new Error("unknown_outcome"));
-      await expect(session.selectWatchBrowserSource("room", null, false)).rejects.toThrow("unknown_outcome");
+      await expect(session.selectWatchBrowserSource("room", null)).rejects.toThrow("unknown_outcome");
       expect(dispose).toHaveBeenCalledOnce();
     } else {
       await session.cancelScreenSelection("room");
@@ -153,7 +153,7 @@ test("when no offer starts, the start fails with the last reason and the page's 
   const { session, candidateId, choice, request, open } = pageSession(null);
   try {
     await open();
-    await expect(session.startPageWatch("room", candidateId, false)).rejects.toThrow("watch_media_unplayable");
+    await expect(session.startPageWatch("room", candidateId)).rejects.toThrow("watch_media_unplayable");
     expect(request).not.toHaveBeenCalled();
     expect(session.watchPage("room")?.watchSources?.choices).toEqual([choice]);
     expect(session.getSnapshot().pending.has("screen:room")).toBe(false);
@@ -171,7 +171,7 @@ test("one address finds its own way: a media address starts, a webpage opens in 
     expect(started.mock.calls.map(call => call[1])).toEqual(["https://media.test/film.mp4", page.url]);
     view.appConnected = true; view.pagePlayer = true;
     expect(await session.watchTogether("room", page.url)).toBe("choosing");
-    expect(opened).toHaveBeenCalledWith("room", page.url, undefined, true);
+    expect(opened).toHaveBeenCalledWith("room", page.url);
     // A known media address needs no page even with the App.
     expect(await session.watchTogether("room", "https://media.test/list.m3u8")).toBe("started");
     expect(opened).toHaveBeenCalledTimes(1);
@@ -198,11 +198,15 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
   });
   const { session, page, candidateId, open, request } = pageSession("https://source.test/watch", respond);
   // Supply ready playback in Node while exercising the actual page commands and room commit.
-  const playback = vi.spyOn(pagePlayback, "preparePageSuppliedWatchMedia").mockImplementation(async () =>
-    new AppPageMedia(page, candidateId, page.hold()) as unknown as pagePlayback.PageSuppliedMedia);
+  const playback = vi.spyOn(pagePlayback, "preparePageSuppliedWatchMedia").mockImplementation(async (_page, byteSource) =>
+    Object.assign(new AppPageMedia(page, candidateId, page.hold()), { retainedByteSource: byteSource }) as unknown as pagePlayback.PageSuppliedMedia);
   try {
     await open();
     await session.startPageWatch("room", candidateId);
+    const preview = session.watchPreview("room")!;
+    expect(preview.retainedByteSource).toEqual(selected);
+    expect(request).not.toHaveBeenCalled();
+    await session.confirmWatchPreview("room", preview);
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room");
     expect(respond.mock.calls.map(([command]) => command).filter(command => command.type.startsWith("page_media_prepare")))
       .toHaveLength(1);

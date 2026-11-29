@@ -13,7 +13,8 @@ const source = vi.hoisted(() => ({
 // Git observations and license generation are replaced by the fixture.
 vi.mock("node:child_process", async (original) => ({
   ...await original<typeof import("node:child_process")>(),
-  execFileSync: (_command: string, args: string[]) => {
+  execFileSync: (_command: string, args: string[], options: { cwd: string }) => {
+    if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return options.cwd;
     if (args[0] === "rev-parse") {
       return source.built && source.finalState === "revision" ? "b".repeat(40) : source.revision;
     }

@@ -1,6 +1,6 @@
 # Verification Status
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
 Internal 3.0 evidence spans several revisions. Each package receipt identifies the
 build and workload it covers. Delivery readiness and published 2.x verification
@@ -12,7 +12,13 @@ have separate records. [3.0 status](./status.md#isolated-30-prototype) ·
 Same-source SDK and Linux Server artifacts built as 3.0 and 3.1 passed both
 pairing directions through real admission, signed chat and orderly leave.
 The standalone Server rejected a different major without consuming the launch
-ticket. Browser/App mixed-version acceptance remains open. [Open work](./todo.md#now)
+ticket.
+
+On Linux, packaged beta.70 and beta.71 Sites connected to the opposite App
+version through real Browser discovery, launcher approval and authenticated
+control. After beta.71 reopened the beta.70 App data, a fresh Browser reused the
+saved site grant. The first public baseline and its full mixed-version acceptance
+remain open. [Open work](./todo.md#now)
 
 An isolated Windows WebView2 run at `56092074` verified window and process
 retirement, the local remote-control stop shortcut and release of held input.
