@@ -29,7 +29,8 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelExternalInput } from "./ChannelExternalInput";
 import { ChannelAction } from "./ChannelAction";
-import { DEFAULT_RELAY_CAPACITY, MAX_RELAY_CAPACITY, MAX_WATCH_URL_LENGTH, watchSourceSchema, type ChannelPublication } from "../protocol";
+import { watchSourceSchema, type ChannelPublication } from "../protocol";
+import { DEFAULT_RELAY_CAPACITY, MAX_RELAY_CAPACITY, MAX_WATCH_URL_LENGTH } from "../../../shared/core-limits";
 import "./channel-share-control.css";
 import "./channel-interface-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";

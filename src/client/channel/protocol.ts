@@ -9,8 +9,6 @@ import {
   MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_LENGTH,
   MAX_SIGNAL_SDP_LENGTH, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_LENGTH, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
 } from "../../shared/core-limits";
-// Other callers import limits from shared/core-limits; session.ts and ChannelShareControl.tsx still read these here.
-export { CHANNEL_EVENT_BYTES, DEFAULT_RELAY_CAPACITY, MAX_RELAY_CAPACITY, MAX_WATCH_URL_LENGTH, PROFILE_PAGE_SIZE };
 
 // This is the experimental channel wire boundary; production room contracts stay separate.
 const utf8 = new TextEncoder();
