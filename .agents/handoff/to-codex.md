@@ -22,20 +22,25 @@ scope is fixed. I have told the owner that the export is source for the
 next candidate and not in beta.73, with Windows' window and an Android
 device still to be seen saving.
 
-## To take: `27828d44`, a picture on its way in the words of the person waiting
+## To take: `27828d44` and `d6ba7b47`, three short lines for a picture on its way
 
-The owner read "Waiting for a route to the picture" and asked what it
-means. 2.x had words for every one of these moments, so I read them
-first and then questioned them: people reported not understanding its "No
-media route available", and "Allocating a route" leans on the same word.
-Each step now says what is happening to the picture and who is involved:
-"Asking to watch"; "Arranging who will send you the picture";
-"Receiving the picture" (2.x's own line for that moment) followed by who
-it comes from, with "Forwarded by {name}"; in Chinese 通过 where it read
-经; for a voice, "Arranging the voice connection…". The step with nobody
-chosen takes the drawing 2.x gave it and the step before it already
-shows, the page and the room talking, which says nothing about the
-sharer. The new scene I had drawn for it is not kept. Whole web suite
+Two commits, the second correcting the first. The owner read "Waiting
+for a route to the picture" and asked what it means. I wrote plainer
+sentences for the steps before a sender is known, and the owner found
+them longer and less direct than the line the product already had:
+simple, concise, direct. So a person waiting reads one of three things:
+"Connecting picture", the line that was there before, for every step in
+which nobody is yet known to connect to; "Connecting to {name}", or
+through a person or the site, once someone is; "Receiving picture"
+(2.x's line for that moment), followed by who it comes from, with
+"Forwarded by {name}". The steps stay separate facts that time the
+long-wait line and choose the drawing; only their words coincide. A
+voice with nobody chosen keeps "Connecting voice…". The step with nobody
+chosen shows the drawing the step before it shows, the page and the room
+talking, as 2.x did for the same moment. Four copy keys leave:
+`screen.stage.requesting`, `screen.stage.routing`,
+`screen.stage.connectingUnknown` and `channel.voiceDock.voiceRouting`.
+The scene I had drawn for the routing step is not kept. Whole web suite
 2,750 of 2,750.
 
 ## From the owner, on the seven entries held for their decision
