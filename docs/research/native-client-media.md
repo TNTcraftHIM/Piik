@@ -5,8 +5,8 @@ The [current Rust source map](../standards/engineering.md#module-map) identifies
 the private 3.x owners; these results do not establish its acceptance.
 
 - Reviewed: 2026-10-11
-- Scope: platform capture, shared encoded sources, Pion transport and Browser
-  decode; current behavior belongs to [media quality](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/media-quality.md)
+- Scope: 2.x platform capture, shared encoded sources, Pion transport and Browser
+  decode; its contract belongs to [2.x media quality](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/media-quality.md)
 - Status: Windows physical native Host and Viewer gates passed; both macOS
   architectures compile and pass packaged startup; macOS/Linux physical media gates remain open
 
@@ -184,7 +184,7 @@ The process fixture reproduces the previous rejection of a 640x480 source under
 a 1280x720 ceiling and passes with the correction; this does not substitute for
 physical Mac capture.
 
-## Current Boundary
+## 2.x Capture And Transport Evidence
 
 Windows supports hardware H264 and software VP8 behind the same capture,
 source and Pion transport boundary. The pinned WebRTC encoder pipeline supplies
@@ -1077,7 +1077,7 @@ contract retained an explicit 1.x mismatch. Future presets within its numeric
 semantics need no new enum; new formats still require an implementation and
 advertised capability under the current versioning owner.
 
-## Implementation Boundary
+## 2.x Implementation Boundary
 
 - `nativecapture` owns the child process, source identity, and bounded frame protocol.
 - `mediaedge` owns shared encoded sources and independent PeerConnections with
