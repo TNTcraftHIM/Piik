@@ -187,15 +187,9 @@ warm output, stream, SSRC, source clock and feedback owner.
 
 ## RTC Dependency
 
-Native, Server and Android use `rtc-rtp` and `rtc-shared` from the official
-[`81fde93b46f8fb1c1a191415558fa3574e48d5c7` commit](https://github.com/webrtc-rs/rtc/commit/81fde93b46f8fb1c1a191415558fa3574e48d5c7).
-It includes [PR #308](https://github.com/webrtc-rs/rtc/pull/308), merged on
-2026-11-11: a new H264 FU-A start clears unfinished fragments, and an incomplete
-STAP-A length returns an error. These two package trees and their workspace
-dependency definitions are identical to the former bug-fix fork. Using the same
-revision for `rtc-shared` keeps public error and marshal types under one identity.
-The published 0.21.1 crates predate the repair, so Cargo patch entries still
-select this official revision until a release passes the consumer checks below.
+Native, Server and Android use the published `rtc-rtp` and `rtc-shared` 0.21.2.
+This release includes [the H264 parser repair](https://github.com/webrtc-rs/rtc/pull/308)
+for interrupted FU-A sequences and truncated STAP-A lengths.
 STUN and crypto use the published 0.21.1 crates. The three workspace roots
 take rtc-turn 0.21.1 from native/third_party/rtc-turn, based on the published
 archive (SHA-256 c53078a0696df5a3a5e4947bc550c5e903b59803b252f1d39062d637ebd3d17e)
@@ -217,13 +211,6 @@ Actual SPS identifies each H264 representation; the SDK matches negotiated
 profiles and packetization. The [profile compatibility contract](../../docs/research/webrtc-encoder-pool.md#30-h264-profile-compatibility)
 owns compatible derivation and forwarding-only reception within the
 [network design](../../docs/research/channel-network-design.md).
-
-Cargo's patches belong to each workspace root. All three consuming manifests and
-lockfiles carry the same official Git revision for rtc-rtp and rtc-shared. Upstream MIT/Apache-2.0 licensing
-is retained; no build-time source patch or
-registry-cache edit is used. When an upstream release provides the parser repair,
-update the three roots and locks, run the existing media interoperability and
-platform checks, and remove the patch entries.
 
 Use the shared [upstream refresh procedure](../../CONTRIBUTING.md#temporary-dependency-patches)
 for the remaining temporary forks below; it prepares review candidates without

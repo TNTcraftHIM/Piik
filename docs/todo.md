@@ -260,10 +260,6 @@ views follow during the feedback period; they do not delay that delivery.
   supplies the allocator input Piik needs, verify recovery and remove the
   temporary replacement. [Dependency provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md#local-encoder-probe-demand)
   owns the patch and removal boundary.
-- [ ] **Replace the official webrtc-rs/rtc Git pin with a published release.** Follow
-  the merged parser repair in
-  [Native dependency provenance](../prototype/channel-native/README.md#rtc-dependency).
-  Once a release includes it, verify the consumers and remove the Cargo patch entries.
 - [ ] **Retire the vendored rtc-turn override.** Check an official release against
   Refresh nonce rotation and Piik relay operation before removing the override.
 - [ ] **Return str0m to a published release.** Verify consent, ICE restart and
