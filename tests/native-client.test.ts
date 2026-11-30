@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../src/client/native/discovery-ports";
 import { channelAppDiscovery, discoverChannelAppHealth, nativeConnectionMetricsSchema } from "../src/client/channel/app-link";
 import { takeClientLaunchBootstrap } from "../src/client/lib/app-launch";
+import { exportBrowserDebug } from "../src/client/lib/debug";
 
 import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema } from "../src/client/native/wire";
 
@@ -42,12 +43,16 @@ it("discovers the room App independently of v10 media control and checks health 
     if (port !== NATIVE_CLIENT_PORT_START + 1) throw new TypeError("No listener");
     const identity = { service: "piik-channel-app", ...PRODUCT_VERSION, port };
     if (url.pathname === "/connect-discovery") return Response.json({ ...identity, connectURL: `http://127.0.0.1:${port}/client` });
-    return approved ? Response.json({ ...identity, token: "instance-token" }) : new Response(null, { status: 403 });
+    return approved ? Response.json({ ...identity, token: "instance-token", version: "v3.0.0-beta.78",
+      revision: "5c15f54d", packageTarget: "windows-x64" }) : new Response(null, { status: 403 });
   }));
   await expect(channelAppDiscovery.connect()).resolves.toBe(`http://127.0.0.1:${NATIVE_CLIENT_PORT_START + 1}/client?site=https%3A%2F%2Fchannel.example`);
   await expect(discoverChannelAppHealth().catch(channelAppDiscovery.compatibilityIssue)).resolves.toBe("app-update");
   approved = true;
   await expect(discoverChannelAppHealth()).resolves.toMatchObject({ ...PRODUCT_VERSION, port: NATIVE_CLIENT_PORT_START + 1, token: "instance-token" });
+  const report = JSON.parse(await exportBrowserDebug());
+  expect(report.events.findLast((entry: { event: string }) => entry.event === "app-build")?.details)
+    .toEqual({ version: "v3.0.0-beta.78", revision: "5c15f54d", packageTarget: "windows-x64" });
 });
 
 it("uses an explicit non-secret App port outside the default scan range", async () => {
