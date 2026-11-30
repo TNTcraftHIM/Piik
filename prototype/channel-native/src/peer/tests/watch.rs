@@ -351,6 +351,20 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
             vec![(peer, vec![key.room_id.clone()])],
         )
         .await;
+    // Hold a completed source read at the bulk writer across provider revocation.
+    let mut senders = link.senders();
+    let (bulk, mut frames) = crate::data::bulk_queue(1);
+    senders.bulk = bulk;
+    watches.attach(peer, senders).await;
+    receiver.control(peer, token, WatchControl::Pull {
+        key: key.clone(),
+        request_id: Uuid::new_v4(),
+        offset: 0,
+        length: 32,
+    }).await;
+    let queued = tokio::time::timeout(Duration::from_secs(3), frames.recv())
+        .await?.context("completed watch read missing")?;
+    ensure!(queued.scope.allowed());
     for retirement in ["cancel", "route", "provider"] {
         let request = Uuid::new_v4();
         receiver
@@ -398,6 +412,9 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
                 .await;
         }
     }
+    // A room snapshot can still advertise the source after its reader was revoked.
+    watches.update(vec![plan], vec![(peer, vec![key.room_id])]).await;
+    ensure!(!queued.scope.allowed(), "snapshot revived the revoked source write");
     watches.close().await;
     link.close().await;
     left.close().await?;
