@@ -375,18 +375,21 @@ async fn child(
         .creation_flags(0x08000000)
         .kill_on_drop(true)
         .spawn()?;
-    if let Err(error) = job.assign(
-        child
+    let setup = (|| -> Result<_> {
+        let process = child
             .raw_handle()
-            .context("missing encoding process handle")?,
-    ) {
-        child.start_kill()?;
-        child.wait().await?;
-        return Err(error);
-    }
-    let process = child.raw_handle().unwrap() as usize;
+            .context("missing encoding process handle")?;
+        job.assign(process)?;
+        Ok((process as usize, crate::child_output::stdout(&mut child)?))
+    })();
+    let (process, mut output) = match setup {
+        Ok(output) => output,
+        Err(error) => {
+            child.kill().await?;
+            return Err(error);
+        }
+    };
     let mut input = child.stdin.take().unwrap();
-    let mut output = child.stdout.take().unwrap();
     let writer_shared = shared.clone();
     let mut writer = tokio::spawn(async move {
         let result = async {
@@ -566,6 +569,7 @@ async fn child(
             }
         },
     }?;
+    crate::diagnostics::encoder_exit(status);
     let read = match read {
         Some(read) => read,
         None => reader.await,

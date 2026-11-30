@@ -145,20 +145,27 @@ pub async fn start(
             error,
         )
     })?;
-    #[cfg(windows)]
-    if let Err(error) = child
-        .raw_handle()
-        .context("missing tunnel process handle")
-        .and_then(|process| job.assign(process))
-    {
-        child
-            .kill()
-            .await
-            .map_err(|error| Failure::new("tunnel-start", error))?;
-        return Err(Failure::new("tunnel-start", error));
-    }
-    let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = child.stderr.take().expect("piped stderr");
+    let setup = (|| -> Result<_> {
+        #[cfg(windows)]
+        job.assign(
+            child
+                .raw_handle()
+                .context("missing tunnel process handle")?,
+        )?;
+        let stdout = piik_channel_native::child_output::stdout(&mut child)?;
+        let stderr = piik_channel_native::child_output::stderr(&mut child)?;
+        Ok((stdout, stderr))
+    })();
+    let (stdout, stderr) = match setup {
+        Ok(streams) => streams,
+        Err(error) => {
+            child
+                .kill()
+                .await
+                .map_err(|error| Failure::new("tunnel-start", error))?;
+            return Err(Failure::new("tunnel-start", error));
+        }
+    };
     let (ready, registered) = oneshot::channel();
     let (stop, stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
