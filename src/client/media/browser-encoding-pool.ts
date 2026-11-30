@@ -219,7 +219,10 @@ export class BrowserEncodingPool {
         groups: [...this.groups].map((group) => ({ producerId: group.producer.id, budget: group.budget,
           ready: group.ready, failed: group.failed, output: group.output })),
       }));
-    } finally { this.polling = false; }
+    } finally {
+      this.polling = false;
+      window.dispatchEvent(new Event("pool-fixture-polled"));
+    }
   }
 
   private reconcile(): void {
@@ -396,6 +399,7 @@ export class BrowserEncodingPool {
   // remains available without retiring a healthy sibling's shared producer.
   private fallback(member: Member): void {
     if (member.disabled || member.disposed) return;
+    window.dispatchEvent(new Event("pool-fixture-fallback"));
     member.disabled = true;
     this.finishProfile(member, new Error("capture_quality_unsupported"));
     const replacement = (member.replacement ?? Promise.resolve()).then(async () => {

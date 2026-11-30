@@ -4,7 +4,10 @@ import { ChannelTransport } from '../src/client/channel/transport';
 import { applyVideoCaptureProfile as probeApplyProfile, QUALITY_RESOLUTIONS } from '../src/client/media/quality';
 import { browserDebugProbes, exportBrowserDebug } from '../src/client/lib/debug';
 
+import { createHandoff } from './browser-codec-handoff.js';
+
 const settings = new URLSearchParams(location.search);
+const handoff = createHandoff(settings.get('handoff'));
 const mode = settings.get('mode') || 'carrier', codec = settings.get('codec') || 'VP8';
 const network = settings.get('network') === '1', automatic = settings.get('automatic') === '1';
 const high = settings.get('high') === '1', av = settings.get('av') === '1';
@@ -73,7 +76,7 @@ function watch(video, role) {
                     if (pixels[index] + pixels[index + 1] + pixels[index + 2] > 384) id |= 1 << bit;
                 }
                 const now = performance.now(), created = sourceTimes.get(id);
-                samples.push({ at: now, phase, id, age: created === undefined ? null : now - created,
+                samples.push({ at: now, ts: metadata.rtpTimestamp, phase, id, age: created === undefined ? null : now - created,
                     width: video.videoWidth, height: video.videoHeight });
             } catch (error) { errors.push(String(error.message)); }
         }
@@ -138,7 +141,11 @@ async function pair(role) {
     video.autoplay = video.muted = video.playsInline = true;
     video.width = 320; video.srcObject = received;
     if (role !== 'U') document.body.append(video);
-    receive.ontrack = event => { received.addTrack(event.track); video.play().catch(() => {}); };
+    receive.ontrack = event => {
+        if (event.track.kind === 'video') handoff.attach(role, event.receiver);
+        received.addTrack(event.track);
+        video.play().catch(() => {});
+    };
     if (av && role !== 'U') video.addEventListener('loadeddata', () => watchAudio(video, role), { once: true });
     if (!(network && role === 'A')) receive.onicecandidate = event => {
         if (event.candidate) peer.signal({ candidate: event.candidate.toJSON() });
@@ -146,7 +153,9 @@ async function pair(role) {
     edge = { role, peer, send: peer.pc, receive, pending, received, signaling: Promise.resolve() };
     edges.push(edge);
     if (role !== 'U') childEdges.push(edge);
-    peer.setOutgoing(new Map([[role, screenMedia(selectedProfile())]]));
+    const media = screenMedia(selectedProfile());
+    if (role === 'B') media.codec = { primary: 'av1', vp8Fallback: false };
+    peer.setOutgoing(new Map([[role, media]]));
     const deadline = performance.now() + 6000;
     while (!edge.offer && performance.now() < deadline) await wait(20);
     if (!edge.offer) throw Error('Product transport did not offer its media');
@@ -325,7 +334,7 @@ async function run() {
             // Compatible allocations share an owner; distinct BWE budgets must
             // remain independent even when this synthetic scene encodes cheaply.
             const sharing = members.length === childEdges.length && members.every(m => m.current && m.carrier && !m.replacement) &&
-                new Set(members.map(m => m.current)).size === new Set(members.map(m => m.budget)).size;
+                new Set(members.map(m => m.current)).size === new Set(members.map(m => m.codecKey + '/' + m.budget)).size;
             if (sharing) activated ??= performance.now();
             else activated = null;
             if (activated !== null && monitors.every(m => {
@@ -337,6 +346,7 @@ async function run() {
             await wait(30);
         }
     }
+    if (handoff) return handoff.run(productPool, edges, monitors);
     const descriptions = edges.map(e => ({ role: e.role,
         extensions: e.send.localDescription?.sdp.match(/^a=extmap:.*$/gm),
         parameters: e.sender.getParameters().encodings }));
@@ -462,6 +472,7 @@ try {
     window.probeResult = { ...configuration, error: String(error?.stack || error?.message || error),
         progress: window.probeProgress(), controls, visibility, productTrace, errors };
 } finally {
+    handoff.dispose();
     clearInterval(drawing); clearInterval(productTraceTimer);
     monitors.forEach(m => m.stop()); audioMonitors.forEach(m => m.stop());
     childEdges.forEach(edge => edge.peer.close()); productPool?.dispose();

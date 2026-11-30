@@ -192,6 +192,10 @@ export class BrowserEncodingOutput {
       }
       const queue = selection?.queue ?? this.current, frame = queue?.frames.shift();
       if (!queue || !frame) return;
+      window.dispatchEvent(new CustomEvent("pool-fixture-copy", { detail: {
+        producer: queue.producerId, producerPT: frame.getMetadata().payloadType,
+        carrierPT: own.getMetadata().payloadType, ts: own.timestamp, type: frame.type,
+      } }));
       this.carrier = undefined;
       // The browser retains the producer's payload type on a copied frame.
       const payloadType = frame.getMetadata().payloadType;
@@ -212,6 +216,9 @@ export class BrowserEncodingOutput {
     const epoch = this.epoch, metadata = frame.getMetadata(), key = frame.type === "key";
     const writing = this.writer.write(frame).then(() => {
       if (this.abort.signal.aborted) return;
+      window.dispatchEvent(new CustomEvent("pool-fixture-written", { detail: {
+        producer: producerId, ts: frame.timestamp, pt: metadata.payloadType, type: frame.type,
+      } }));
       this.sample.frames++;
       this.sample.width = metadata.width ?? null; this.sample.height = metadata.height ?? null;
       this.sample.lastProducerId = producerId;

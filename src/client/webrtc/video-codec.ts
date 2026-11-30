@@ -87,6 +87,10 @@ export function applyVideoCodecPreference(
     return false;
   }
   const codecs = videoCapabilities();
+  const av1 = codecs.filter(codec => codec.mimeType.toLowerCase() === "video/av1");
+  if (String(preference.primary) === "av1") {
+    return av1.length > 0 && applyCodecs(transceiver, [...av1, ...repairCodecs(codecs)]);
+  }
   const vp8 = vp8Codecs(codecs);
   if (
     (preference.primary === "vp8" || preference.vp8Fallback) &&
@@ -101,6 +105,7 @@ export function applyVideoCodecPreference(
   }
   return applyCodecs(transceiver, [
     ...h264,
+    ...av1,
     ...(preference.primary === "vp8" || preference.vp8Fallback ? vp8 : []),
     ...repairCodecs(codecs),
   ]);

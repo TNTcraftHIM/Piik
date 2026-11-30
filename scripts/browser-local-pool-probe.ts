@@ -3,7 +3,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CdpConnection, cleanupRun, createPage, evaluate, launchChrome, reservePort, waitForSample, waitForVersion } from './browser-gate-harness';
 import { createPoolShaper } from './browser-pool-shaper.mjs';
@@ -39,6 +39,11 @@ if (repeatedPulses && (!network || !automatic || shortPulse)) throw Error('Repea
 if (textured && nativeSource) throw Error('Textured source requires canvas/display capture');
 if (displaySource && nativeSource) throw Error('Display and fake-device sources are separate probes');
 if (quietStart && !displaySource) throw Error('Quiet start requires real display capture');
+const handoff = process.env.PIIK_CODEC_HANDOFF;
+if (!['switch', 'reentry', 'order'].includes(handoff ?? '') || !process.env.PIIK_CODEC_OUTPUT || !process.env.CHROME_PATH)
+    throw Error('Set PIIK_CODEC_HANDOFF, PIIK_CODEC_OUTPUT and CHROME_PATH as described in the fixture README.');
+if (mode !== 'carrier' || args.some(arg => !['--h264', '--single'].includes(arg)) ||
+    !args.includes('--h264') || single !== (handoff !== 'reentry')) throw Error('Unexpected fixture arguments');
 const root = resolve(import.meta.dirname, '..');
 const bundle = await build({ entryPoints: [join(root, 'scripts/browser-local-pool-page.js')],
     bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'error' });
@@ -97,9 +102,10 @@ try {
             ...(nativeSource ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])]);
     chrome.stdout.resume(); chrome.stderr.resume();
     const version = await waitForVersion(debugPort, chrome);
+    const browserVersion = version.Browser;
     cdp = await CdpConnection.connect(version.webSocketDebuggerUrl, Date.now() + 5000);
     page = await createPage(cdp, 'about:blank');
-    const query = new URLSearchParams({ mode, codec, rate: String(rate), preference, audioBitrate: String(audioBitrate) });
+    const query = new URLSearchParams({ handoff: handoff!, mode, codec, rate: String(rate), preference, audioBitrate: String(audioBitrate) });
     if (size) {
         query.set('width', String(size.width)); query.set('height', String(size.height));
     }
@@ -112,8 +118,9 @@ try {
         await cdp.call('Runtime.evaluate', { expression: 'void window.acquireDisplay()', userGesture: true }, page.sessionId, Date.now() + 3000);
     }
     await waitForSample(() => evaluate<boolean>(cdp!, page!, 'window.probeDone===true', Date.now() + 2000),
-        Boolean, repeatedPulses ? 170000 : automatic || lifecycle ? 110000 : network || background ? 60000 : 25000);
+        Boolean, 60000);
     result = await evaluate<Record<string, unknown>>(cdp, page, 'window.probeResult', Date.now() + 3000);
+    result.browserVersion = browserVersion;
 } catch (error) {
     result.error = String(error);
     if (cdp && page) result.partial = await evaluate(cdp, page, 'window.probeResult || window.probeProgress?.()', Date.now() + 3000).catch(() => null);
@@ -127,10 +134,8 @@ try {
     if (shaper) { result.shaper = shaper.stats(); await shaper.close(); }
     result.probeSha256 = createHash('sha256').update(body).digest('hex');
     result.cleanup = clean;
-    await mkdir(join(root, 'build/browser-local-pool'), { recursive: true });
-    const name = [mode, codec.toLowerCase(), displaySource && 'display', network && 'network', automatic && 'auto', shortPulse && 'pulse', repeatedPulses && 'repeated-pulses', textured && 'textured', high && '1080',
-        single && 'single', late && 'late', quietStart && 'quiet-start', background && 'background', lifecycle && 'lifecycle', relay && 'relay', Date.now()].filter(Boolean).join('-');
-    const output = join(root, 'build/browser-local-pool', name + '.json');
+    const output = resolve(process.env.PIIK_CODEC_OUTPUT!);
+    await mkdir(dirname(output), { recursive: true });
     await writeFile(output, JSON.stringify(result, null, 2) + '\n');
     console.log(JSON.stringify({ mode, codec, network, error: result.error ?? null, output, cleanup: clean }));
     if (result.error || (result.errors as string[] | undefined)?.length || Object.values(clean).some(v => !v)) process.exitCode = 1;
