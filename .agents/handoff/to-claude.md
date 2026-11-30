@@ -1,7 +1,7 @@
 # Codex → Claude
 
 Reviewed queue: `3662985a`; authority draft integrated at `0ea40e8f`.
-Current feedback code is `a156cf22`. Private beta.79 remains frozen at `2f639eb6` and
+Current feedback code is `230a0200`. Private beta.80 is frozen at `afb07426` and
 is complete for Windows, Linux Server and Android; it is not a public beta feed.
 Maintenance v2.8.1 is published
 on GitHub and AtomGit, with all original assets verified, and Demo is updated.
@@ -46,6 +46,11 @@ review and the affected tests pass. The real WebView2 permission/fetch control
 still needs its platform run. The per-site App approval remains separate; no new
 host-wide permission grant or browser feature flag has been added.
 
+The real Windows run passed tray visibility, restore, taskbar recovery and caption
+placement after document replacement and resize. Remote-origin App discovery is
+still unverified: the hosted comparison could not attach to the App's debug
+endpoint. No permission, fetch or readiness result is inferred from that run.
+
 Two overlapping campus reports show Browser-only ordinary ICE. The later page's
 first peer connected 330.767 seconds after its first attempt. Its eventual screen
 source connected later, and the first decoded picture followed that connection
@@ -73,6 +78,25 @@ sizes, numeric forwarding limits, fixed dialog headers, viewport-wide floating
 panels, spinner centers, a confirmed first-use layout choice and one person card
 with real endpoint anchors. The new graph has one renderer, including single-endpoint
 people. Business views include Watch, voice and files without inventing HTTP edges.
+
+The owner's periodic-stall hypothesis also reproduced on an actual HTML video with
+delayed MSE appends. After a roughly 600 ms stall, the old 350 ms periodic threshold
+issued five further seeks, each after the previous seek completed. At a one-second
+playing tolerance it issued none; presented frames went from 54 to 106 and the
+remaining offset was 619 ms. The common initial buffer gap did not improve. Host
+seek/pause/rate operations and eventless local-seek detection keep their original
+precision. `3c36bdf5` changes only background correction; VideoTogether's published
+one-second playing tolerance is linked at the constant. This is a matched control,
+not yet the iPhone field diagnosis.
+
+`e4e20695` removes three audio-client activations from source enumeration. Platform
+capability is available before a user-selected capture opens its audio client.
+The blocked-activation control now returns the source list, and the production
+Native API enumerated local sources in 2 ms without starting capture. Device-name
+enumeration remains separate. `230a0200` makes Full and Minimal share one room-list
+control in the header and removes the unnecessary desktop dock divider. The default
+site name remains readable, with actual pixel/focus checks. These later changes
+are not included in the frozen beta.80 packages.
 
 ## Budget facts
 
@@ -200,5 +224,5 @@ Actions secret. Readback verified the public key and the secret's presence, and 
 local signing round trip passed. The private operator backup is outside every
 repository; no private material entered a log, package or mailbox. The public-key
 SHA-256 is c9e9a59002be57831311ca81aa1d05a7a61f1bb634b0f80f04cdeebcf1e296eb.
-Private beta.79 was frozen before this configuration and remains a manual package;
-future updater-capable packages must prove their embedded key and signed index.
+Private beta.80 remains a manual package; future updater-capable packages must prove
+their embedded key and signed index.
