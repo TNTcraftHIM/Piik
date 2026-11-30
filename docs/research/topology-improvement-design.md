@@ -348,6 +348,18 @@ participant churn leave total trials over the publication lifetime unbounded
 by this calculation. Quiet quality degradation before a flow failure remains
 outside the study. The policy is study-only.
 
+A loopback runtime control exercised D1 (62439411) with a Native room
+writer and Browser media. Both arms used the same binary and began without
+reachability warm-up. A manual publication cap of two served two of three
+viewers in both arms. Clearing the override served two in the baseline and
+three with D1. An explicit cap of three also served all three in the
+baseline. With D1, the third pair was confirmed and the incumbent flows
+retained their IDs. The room recorded decoded proof; over five seconds the
+three player frame counters rose from 95, 80 and 6 to 147, 133 and 58.
+This verifies admission, budget changes
+and media delivery on loopback. Quality under load, source fidelity and NAT
+behavior remain open.
+
 A Chrome 156 loopback control used an ordinary, non-pooled 854×480 source
 at 30 fps and a local UDP policer. The source and receiving presentation
 used the same page clock.
