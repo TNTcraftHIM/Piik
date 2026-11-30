@@ -169,7 +169,7 @@ fn combine_catalogs(
             Ok(items) => sources.extend(items),
             Err(_) => {
                 failed = true;
-                log::warn!(target: "piik.capture", "{reason}");
+                crate::diagnostics::capture_catalog_failed(reason);
             }
         }
     }

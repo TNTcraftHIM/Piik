@@ -42,8 +42,8 @@ describe("connection sampling lifetime", () => {
     const cleanup = runInNewContext(ts.transpileModule(`(${effect})()`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText, {
-      active: true, ownerDocument, room: { authorized: true, available: true, delivery: {} },
-      current: { current: channel }, roomId: "room", selected: "", scope: "scope", sessionId: "self",
+      active: true, ownerDocument, available: true, watch: undefined, file: false, voice: false,
+      current: { current: channel }, roomId: "room", publicationId: undefined, scope: "scope", sessionId: "self",
       AbortController, Map, Promise, collectNativeConnectionMetrics, hasSelectedLocalDisplay: () => false,
       setResult: (value: typeof updates[number]) => updates.push(value),
       setTimeout: (run: () => void, delay: number) => { const id = ++sequence; timers.set(id, { run, delay }); return id; },
@@ -132,7 +132,8 @@ describe("channel connection presentation", () => {
       const node = graph.nodes.find(node => node.id === id)!;
       expect(node.label).toBe(names.get(node.identity!));
     }
-    expect(graph.endpointGroups.find(group => group.userId === "self-user")?.name).toBe(names.get("self-user"));
+    const html = renderToStaticMarkup(createElement(ChannelConnectionReport, { state, roomId, sessionId, topology, metrics: [] }));
+    expect(html.match(/class="c3-route-person"/g)).toHaveLength(4);
   });
 
   it("draws the actual service as forwarding infrastructure while keeping its operator's real endpoint", () => {
@@ -140,8 +141,7 @@ describe("channel connection presentation", () => {
     fixture.topology.transitSession = "app";
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(graph.nodes.find(node => node.id === "app")).toMatchObject({ kind: "sfu", label: "connection.siteForwarding" });
-    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ kind: "endpoint", endpointKind: "webpage", identity: "self-user", you: true });
-    expect(graph.endpointGroups).toEqual([]);
+    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ kind: "person", endpointKind: "webpage", identity: "self-user", you: true });
     const routed = channelConnectionPreview("app");
     routed.topology.transitSession = "app";
     const sample = routed.metrics.find(value => value.peerId === "app" && value.ownerSessionId === routed.sessionId)!;
@@ -200,9 +200,14 @@ describe("channel connection presentation", () => {
       ["app", "host", false], ["friend", "host", true], ["friend", "self", true], ["host", "self", true],
     ]);
     expect(graph.nodes.filter(node => node.host).map(node => node.id)).toEqual(["host"]);
-    expect(graph.endpointGroups.map(group => group.ids)).toEqual([["app", "self"]]);
+    const nori = graph.nodes.filter(node => node.identity === "self-user");
+    expect(nori.map(node => [node.id, node.endpointLabel])).toEqual([
+      ["app", "connection.endpoint"], ["self", "connection.webpage"],
+    ]);
     const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
     expect(html).toContain(say("connection.roomLinkLegend"));
+    expect(html.match(/class="lr-person"/g)).toHaveLength(4);
+    expect(html.match(/class="lr-route-edge /g)).toHaveLength(graph.edges.length);
     expect(html).toContain("is-pending");
     expect(html).not.toContain("Outside");
     expect(html).not.toContain(say("connection.siteForwarding"));
@@ -247,9 +252,8 @@ describe("channel connection presentation", () => {
     expect(fixture.state.channel.ownerId).not.toBe(fixture.state.channel.rooms[0].creatorId);
     expect(graph.nodes.map(node => node.id).sort()).toEqual(["app", "friend", "self"]);
     expect(graph.edges).toHaveLength(2);
-    expect(graph.nodes.find(node => node.id === "app")).toMatchObject({ host: true, identity: "self-user", kind: "endpoint" });
-    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ host: false, identity: "self-user", kind: "endpoint" });
-    expect(graph.endpointGroups).toEqual([{ userId: "self-user", name: "Nori", ids: ["app", "self"], endpoints: ["App", "connection.webpage"] }]);
+    expect(graph.nodes.find(node => node.id === "app")).toMatchObject({ host: true, identity: "self-user", kind: "person", endpointLabel: "App" });
+    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ host: false, identity: "self-user", kind: "person", endpointLabel: "connection.webpage" });
     // A different participant's picture root never takes the room host's marker.
     fixture.topology.screen!.sourceSessionId = "friend";
     const otherSource = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
@@ -257,8 +261,8 @@ describe("channel connection presentation", () => {
     expect(otherSource.nodes.find(node => node.id === "app")?.host).toBe(true);
     expect(otherSource.nodes.find(node => node.id === "friend")?.host).toBe(false);
     fixture.topology.screen!.edges.push({ ...fixture.topology.screen!.edges[0], sender: "friend", receiver: "app", presentation: false });
-    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1].split("</ul>")[0];
-    expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori (App) · ${say("common.host")} ← Kiki`);
+    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1];
+    expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori<ul><li>App · ${say("common.host")} ← Kiki`);
     fixture.topology.screen = null;
     const untyped = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(untyped.nodes.find(node => node.id === "app")).toMatchObject({ label: "Nori", endpointLabel: "connection.endpoint" });
@@ -271,15 +275,18 @@ describe("channel connection presentation", () => {
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(graph.nodes).toHaveLength(5);
     expect(graph.edges).toHaveLength(4);
-    expect(graph.endpointGroups.map(group => group.userId)).toEqual(["self-user", "friend-user"]);
-    expect(graph.nodes.filter(node => node.kind === "endpoint")).toHaveLength(4);
+    expect(graph.nodes.filter(node => node.endpointLabel)).toHaveLength(4);
     expect(graph.nodes.find(node => node.id === "friend-app")).toMatchObject({ label: "Kiki", endpointKind: "app" });
-    expect(renderToStaticMarkup(createElement(ChannelConnectionReport, fixture))).toContain(say("connection.localDisplayHint"));
+    const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
+    expect(html).toContain(say("connection.localDisplayHint"));
+    expect(html.match(/class="lr-person"/g)).toHaveLength(3);
+    expect(html.match(/class="lr-person-head lr-person-avatar" href="\/favicon\.png"/g)).toHaveLength(1);
+    expect(html.match(/class="lr-route-edge /g)).toHaveLength(graph.edges.length);
     fixture.state.users.find(user => user.id === "friend-user")!.name = "Nori";
     fixture.topology.screen!.edges = fixture.topology.screen!.edges.map(edge => ({ ...edge, presentation: false }));
     expect(renderToStaticMarkup(createElement(ChannelConnectionReport, fixture))).not.toContain(say("connection.localDisplayHint"));
     const untyped = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
-    expect(untyped.endpointGroups).toHaveLength(2); // Equal names do not merge people.
+    expect(new Set(untyped.nodes.map(node => node.label)).size).toBe(3); // Equal names do not merge people.
     expect(untyped.nodes.some(node => node.endpointKind === "app")).toBe(false);
   });
 

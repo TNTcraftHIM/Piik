@@ -7,6 +7,8 @@ mod console;
 mod terminal;
 #[path = "app_diagnostics.rs"]
 mod diagnostics;
+#[path = "app_session_history.rs"]
+pub(crate) mod session_history;
 #[path = "app_domain.rs"]
 mod hosted;
 #[path = "app_sites.rs"]
@@ -437,7 +439,7 @@ pub async fn listen(port: Option<u16>) -> Result<TcpListener> {
 }
 
 // The file is the guard: closing it releases the process's directory ownership.
-fn lock_directory(directory: &std::path::Path) -> Result<std::fs::File> {
+pub(crate) fn lock_directory(directory: &std::path::Path) -> Result<std::fs::File> {
     std::fs::create_dir_all(directory)?;
     let owner = std::fs::File::options()
         .read(true)
@@ -461,6 +463,25 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
     ready: Option<oneshot::Sender<String>>,
 ) -> Result<()> {
+    let _owner = lock_directory(&config.data_root)?;
+    #[cfg(not(target_os = "android"))]
+    let session = session_history::Session::for_profile(&config.data_root);
+    let service = serve_owned(listener, config, stop, ready);
+    #[cfg(not(target_os = "android"))]
+    if let Some(session) = session {
+        let result = service.await;
+        session.finish(if result.is_ok() { "clean" } else { "service_error" });
+        return result;
+    }
+    service.await
+}
+
+pub(crate) async fn serve_owned(
+    listener: TcpListener,
+    config: Config,
+    stop: impl Future<Output = ()> + Send + 'static,
+    ready: Option<oneshot::Sender<String>>,
+) -> Result<()> {
     // The App keeps its history from the start of its service, on every platform: the
     // desktop binary and the Android runtime both enter here. A later start in the same
     // process changes nothing.
@@ -472,7 +493,6 @@ pub async fn serve(
     if !address.ip().is_loopback() {
         bail!("App service requires a loopback listener");
     }
-    let owner = lock_directory(&config.data_root)?;
     let sites = sites::Sites::open(&config.data_root)?;
     let startup_intent = sites.startup()?;
     let mut entry = format!("http://{address}/client");
@@ -687,7 +707,6 @@ pub async fn serve(
     .await;
     shutdown.await;
     result?;
-    drop(owner);
     console.stopped();
     Ok(())
 }

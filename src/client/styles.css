@@ -639,20 +639,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-pawn.is-you { z-index: 1; }
 .lr-pawn.is-static { cursor: default; }
-.lr-pawn-name {
-  max-width: 70px;
-  margin-top: -4px;
-  padding: 1px 6px;
-  border-radius: 7px;
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, .12);
-}
 
 /* ---------- control rows ---------- */
 
@@ -700,6 +686,12 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   box-shadow: var(--control-shadow), 0 12px 36px #101a2c33;
   overflow: auto; overscroll-behavior: contain;
 }
+.lr-anchored-card.lr-anchored-dialog { padding: 0; overflow: hidden; }
+.lr-anchored-dialog:is(:popover-open, .\:popover-open) { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.lr-anchored-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lr-anchored-dialog-heading > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.lr-anchored-dialog-heading > :last-child { flex: none; }
+.lr-anchored-dialog-body { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .lr-app-connect-help p { margin: 12px 0; font-size: 13px; line-height: 1.6; text-align: center; }
 .lr-app-connect-help .lr-app-connect-version { color: var(--muted); font-size: 12px; }
 .lr-app-connect-help .lr-client-release { margin-block: 12px; }
@@ -1037,55 +1029,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-route-edge.is-presentation { stroke-dasharray: 2 5; }
 .lr-route-edge.is-presentation:not(.is-pending) { stroke: var(--muted); }
-.lr-route-node {
-  transition: opacity var(--motion-feedback) ease;
-}
-.lr-route-node.is-pending { opacity: .58; }
-.lr-route-hover,
-.lr-route-selection,
-.lr-route-you { fill: none; vector-effect: non-scaling-stroke; }
-.lr-route-hover { stroke: var(--ink); stroke-width: 2; }
-.lr-route-selection { stroke: var(--ink); stroke-width: 3; }
-.lr-route-you { stroke: var(--you); stroke-width: 2.5; stroke-dasharray: 4 3; }
-.lr-route-sfu { fill: none; stroke: var(--route-sfu); stroke-width: 2.5; }
-.lr-route-sfu path { stroke-linecap: round; }
-.lr-route-label {
-  fill: var(--ink);
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 650;
-  opacity: .78;
-  paint-order: stroke;
-  stroke: var(--wall-2);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-.lr-route-label.is-host { font-weight: 800; opacity: 1; }
-.lr-route-label.is-sfu { fill: var(--route-sfu); font-weight: 800; opacity: 1; }
-.lr-route-label.is-pending { fill: var(--route-pending); color: var(--route-pending); opacity: 1; }
-.lr-route-label.is-hovered { opacity: 1; }
-.lr-route-label.is-selected { font-weight: 800; opacity: 1; }
-.lr-route-hit {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  cursor: pointer;
-}
-.lr-route-name-target { overflow: visible; }
-.lr-route-name-hint,
-.lr-route-hit,
-.lr-route-name-static { position: relative; display: block; width: 100%; height: 100%; }
-.lr-route-name { position: absolute; display: block; line-height: 14px; text-align: center; transform: translateX(-50%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lr-route-name-text, .lr-route-endpoint-label { display: block; overflow: hidden; text-overflow: ellipsis; }
-.lr-route-endpoint-label { font-size: 10px; font-weight: 600; }
-.lr-route.is-outline .lr-route-name { text-align: left; transform: none; }
-.lr-route-name-hint:focus-visible { outline: 2px solid var(--ink); border-radius: 8px; }
-.lr-route-hit:hover,
-.lr-route-hit:focus,
-.lr-route-hit:focus-visible {
-  outline: none;
-}
 @keyframes lr-flow { to { stroke-dashoffset: -24; } }
 
 /* ---------- advanced door ---------- */
@@ -1352,8 +1295,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   to { opacity: 1; transform: translateY(0); }
 }
 [data-comic-reduced-motion="true"] .lr-waiting-caption > span { animation: none; }
-.lr-spin { animation: lr-rotate .9s linear infinite; }
-@keyframes lr-rotate { to { transform: rotate(360deg); } }
 
 /* ---------- responsive ---------- */
 

@@ -163,6 +163,7 @@ export function AppHeader({
   led,
   appIdentity,
   leadingControl,
+  personalControls,
   homeHref = "/",
   diagnosticControl,
   appControl,
@@ -172,6 +173,7 @@ export function AppHeader({
   led?: React.ReactNode;
   appIdentity?: React.ReactNode;
   leadingControl?: React.ReactNode;
+  personalControls?: React.ReactNode;
   homeHref?: string;
   diagnosticControl?: React.ReactNode;
   appControl?: React.ReactNode;
@@ -194,7 +196,7 @@ export function AppHeader({
       </a>}
       <div className="lr-top-right">
         {led}
-        <HeaderControls diagnosticControl={diagnosticControl}
+        <HeaderControls personalControls={personalControls} diagnosticControl={diagnosticControl}
           appControl={appControl === undefined
             ? homeHref !== "/client" ? <AppConnectionButton onConnected={onAppConnected} /> : undefined
             : appControl} />

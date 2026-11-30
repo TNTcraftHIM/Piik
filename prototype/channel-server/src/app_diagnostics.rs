@@ -1,6 +1,7 @@
 //! The App keeps process diagnostics local when an approved site requests a combined export.
-use super::{BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
-use axum::Json;
+use super::{App, BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
+use axum::{extract::State, Json};
+use std::sync::Arc;
 use piik_channel_native::diagnostics;
 use serde::Deserialize;
 
@@ -9,8 +10,8 @@ use serde::Deserialize;
 pub(super) struct Empty {}
 
 /// A report can always be made. It holds the connections as they stand and the recent history.
-pub(super) async fn export(Json(_): Json<Empty>) -> crate::backup::ApiResult {
-    let snapshot = diagnostics::snapshot();
+pub(super) async fn export(State(app): State<Arc<App>>, Json(_): Json<Empty>) -> crate::backup::ApiResult {
+    let snapshot = local_snapshot(&app.config.data_root.join("diagnostics"));
     // The snapshot releases the recorder lock before ZIP serialization begins.
     Ok(crate::backup::archive(
         "piik-app-diagnostics.zip",
@@ -19,12 +20,12 @@ pub(super) async fn export(Json(_): Json<Empty>) -> crate::backup::ApiResult {
 }
 
 /// An approved page contributes its own JSON. Only the App opens the destination.
-pub(super) async fn save_page_report(body: axum::body::Bytes) -> axum::http::StatusCode {
+pub(super) async fn save_page_report(State(app): State<Arc<App>>, body: axum::body::Bytes) -> axum::http::StatusCode {
     use axum::http::StatusCode;
     if serde_json::from_slice::<serde::de::IgnoredAny>(&body).is_err() {
         return StatusCode::BAD_REQUEST;
     }
-    let snapshot = diagnostics::snapshot();
+    let snapshot = local_snapshot(&app.config.data_root.join("diagnostics"));
     match tokio::task::spawn_blocking(move || save_download(snapshot, &body)).await {
         Ok(Ok(_)) => StatusCode::NO_CONTENT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -53,8 +54,12 @@ fn report_filename() -> String {
 
 /// The terminal borrows the same recorder and ZIP writer as the local launcher.
 pub(super) async fn export_to_directory(directory: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
-    let snapshot = diagnostics::snapshot();
+    let snapshot = local_snapshot(&directory);
     tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory, None)).await?
+}
+
+fn local_snapshot(directory: &std::path::Path) -> diagnostics::Snapshot {
+    diagnostics::snapshot().with_previous_session(super::session_history::previous(directory))
 }
 
 fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf, page: Option<&[u8]>) -> anyhow::Result<std::path::PathBuf> {

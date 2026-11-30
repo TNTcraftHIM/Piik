@@ -281,15 +281,6 @@ export function Tooltip({
     const candidates = order.filter(a => clipped(boxes[a]) === leastClipped);
     const selected = candidates.reduce((a, b) => overlap(boundedLeft(boxes[a].left)) <= overlap(boundedLeft(boxes[b].left)) ? a : b);
     let left = boundedLeft(boxes[selected].left);
-    const preferredLeft = left;
-    // A wide neighbouring bar can cover all trigger alignments. Use its
-    // nearest clear edge when that position still fits the viewport.
-    for (const control of controls) {
-      for (const candidate of [control.left - width - EDGE_MARGIN, control.right + EDGE_MARGIN]) {
-        if (candidate === boundedLeft(candidate) && (overlap(candidate) < overlap(left)
-          || overlap(candidate) === overlap(left) && Math.abs(candidate - preferredLeft) < Math.abs(left - preferredLeft))) left = candidate;
-      }
-    }
     // If the preferred edge covers neighbouring controls, use the opposite
     // edge when it fits the viewport and leaves more of those controls clear.
     if (livePlace === "above" || livePlace === "below") {
@@ -299,6 +290,18 @@ export function Tooltip({
       if (oppositeFits && overlap(left, oppositeTop) < overlap(left)) {
         livePlace = opposite;
         top = oppositeTop;
+      }
+    }
+    // A neighbouring strip can cover both vertical placements. Keep an
+    // ungrouped trigger attached by using its own side when that is clearer.
+    if (!controlBar && fitsSideVertically && overlap(left) > 0) {
+      for (const side of ["right", "left"] as const) {
+        const candidate = side === "right" ? rect.right + EDGE_MARGIN : rect.left - width - EDGE_MARGIN;
+        if (candidate === boundedLeft(candidate) && overlap(candidate, sideTop) < overlap(left, top)) {
+          livePlace = side;
+          left = candidate;
+          top = sideTop;
+        }
       }
     }
     let caret = Math.max(14, Math.min(center - left, width - 14));

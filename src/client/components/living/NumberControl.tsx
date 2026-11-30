@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 
-export function NumberControl({ value, min, max, step, unit, showUnit = true, name, label, disabled, onChange, className, children }: {
-  value: number;
+export function NumberControl({ value, min, max, step, unit, showUnit = true, name, label, placeholder, disabled, onChange, className, children }: {
+  value: number | null;
   min: number;
   max: number;
   step: number;
@@ -11,18 +11,20 @@ export function NumberControl({ value, min, max, step, unit, showUnit = true, na
   showUnit?: boolean;
   name: string;
   label: string;
+  placeholder?: string;
   disabled: boolean;
   onChange: (value: number) => void;
   className: string;
-  children: (input: ReactNode, select: (value: number) => void) => ReactNode;
+  children: (input: ReactNode, select: (value: number) => void, reset: () => void) => ReactNode;
 }) {
   const { t } = useCopy();
   const [invalid, setInvalid] = useState(false);
   const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { input.current!.value = String(value); }, [value]);
+  const savedValue = value === null ? "" : String(value);
+  useEffect(() => { input.current!.value = savedValue; }, [savedValue]);
   useEffect(() => setInvalid(false), [value, min, max, step]);
-  const reset = () => { input.current!.value = String(value); setInvalid(false); };
+  const reset = () => { input.current!.value = savedValue; setInvalid(false); };
   const select = (next: number) => {
     // A preset or slider replaces the draft, including a choice of the current value.
     reset();
@@ -36,7 +38,8 @@ export function NumberControl({ value, min, max, step, unit, showUnit = true, na
   };
   const number = <span className="lr-input lr-quality-number">
     <input ref={input} type="number" inputMode={step < 1 ? "decimal" : "numeric"} name={name}
-      defaultValue={value} min={min} max={max} step={step} disabled={disabled} required aria-label={label}
+      defaultValue={savedValue} placeholder={placeholder} min={min} max={max} step={step} disabled={disabled}
+      required={value !== null} aria-label={label}
       aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
       onInput={() => setInvalid(false)}
       onKeyDown={event => {
@@ -59,9 +62,10 @@ export function NumberControl({ value, min, max, step, unit, showUnit = true, na
   return <div className={className} onBlur={event => {
     if (event.currentTarget.contains(event.relatedTarget)) return;
     const field = input.current!;
+    if (value === null && field.value === "" && field.validity.valid) return;
     const valid = field.validity.valid && Number.isFinite(field.valueAsNumber);
     if (valid) select(field.valueAsNumber); else setInvalid(true);
-  }}>{children(number, select)}
+  }}>{children(number, select, reset)}
     {invalid && <small id={errorId} className="lr-quality-validation" role="alert">{t("host.quality.invalidNumber", {
       min: String(min), max: String(max), step: String(step), unit,
     })}</small>}

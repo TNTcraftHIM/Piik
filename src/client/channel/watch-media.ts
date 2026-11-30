@@ -1,7 +1,7 @@
 import { playbackOutput } from "../media/playback-output";
 import type Hls from "hls.js";
 import type { WatchByteSource, WatchTimeline, WatchFormat } from "./protocol";
-import { watchResourceUnavailable, hasWatchMediaSource, limitWatchReads, openWatchResource, watchReaderFailures, type WatchByteReader, type WatchResourceLease } from "./watch-resource";
+import { watchResourceUnavailable, hasWatchMediaSource, limitWatchReads, openWatchResource, watchDashMediaSource, watchReaderFailures, type WatchByteReader, type WatchResourceLease } from "./watch-resource";
 import { createWatchHlsLoader, watchHlsUrl, type WatchHlsDeadlineOwner } from "./watch-hls-loader";
 import { isWatchMp4, WatchMp4Media } from "./watch-mp4-media";
 import { watchElementFailure } from "./watch-media-failure";
@@ -324,7 +324,7 @@ export function probeWatchHls() {
 }
 
 export function peerWatchUnavailable(format?: WatchFormat) {
-  if (format === "dash") return hasWatchMediaSource() ? undefined : "watch_media_unsupported";
+  if (format === "dash") return watchDashMediaSource() ? undefined : "watch_media_unsupported";
   if (format === "hls" && supportedHls || format === "file" && hasWatchMediaSource()) return undefined;
   return watchResourceUnavailable();
 }

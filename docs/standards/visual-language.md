@@ -230,8 +230,9 @@ category. The seat's hint and accessible description retain all activities.
 The people panel on the right covers the whole site. It uses the same presence
 for its current-room group, then lists other online people and offline people.
 Background forwarding and cached copies belong to connection and file details.
-The couch anchors the bottom of the central body, aligned with the personal area's
-top edge; it does not span either sidebar. Sidebars can collapse independently.
+The couch anchors the bottom of the central body. The personal area sits at the
+bottom of the left sidebar and sizes to its own controls. Sidebars can collapse
+independently.
 Narrow layouts use temporary drawers without replacing those desktop preferences.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal
@@ -301,10 +302,12 @@ User-initiated mode changes are not thereby WCAG failures or necessarily CLS eve
 
 An empty site with no saved interface choice offers a small inline suggestion
 below its primary room-creation action. Creation remains immediately usable.
-Choosing a view or skipping saves the current presentation preference, so the
-suggestion does not return after reload. Existing rooms and room invitations
+Each option previews the room navigation or picture focus. Confirming saves the
+selected view. Skipping keeps Full. The suggestion stays dismissed after reload. Existing rooms and room invitations
 continue directly. The ordinary **More options → Interface** control remains
-available afterward; both entrances share their option labels and controls.
+available afterward. The overview also offers the same immediate switch. The
+launcher’s More options sets the initial view for new sites. An existing site
+keeps the choice saved on its own origin.
 Changing or dismissing the suggestion returns focus to the next primary action.
 
 Full is the default room layout. It keeps the room list and conversation in reach.

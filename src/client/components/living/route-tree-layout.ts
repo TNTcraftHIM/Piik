@@ -3,21 +3,19 @@ export interface TopologyLayout {
   hostX: number;
   columnGap: number;
   rightLabelReserve: number;
-  maxVisibleLabelCodePoints: number;
 }
 
 export interface RouteGraphNode {
   id: string;
   label: string;
   identity?: string;
+  avatar?: string;
   you?: boolean;
   host?: boolean;
   kind?: "person" | "endpoint" | "sfu";
   endpointKind?: "app" | "webpage";
   endpointLabel?: string;
-  /** Presence without an upstream can still have an explicit waiting state. */
-  pending?: boolean;
-  description?: string;
+  endpointNumber?: string;
 }
 
 export interface RouteGraphEdge {
@@ -33,7 +31,6 @@ export interface RouteGraphEdge {
 interface RoutePoint {
   x: number;
   y: number;
-  labelSide?: "top" | "right" | "bottom" | "left";
 }
 
 export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: string | null,
@@ -57,13 +54,13 @@ export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: strin
       const topSideRow = top + (columns ? spacing : 0);
       const columnX = (index: number) => left + (index + .5) * (right - left) / columns;
       const rim: RoutePoint[] = [
-        ...Array.from({ length: columns }, (_, i) => ({ x: columnX(i), y: top, labelSide: "top" as const })),
-        ...Array.from({ length: rows }, (_, i) => ({ x: right, y: topSideRow + i * spacing, labelSide: "right" as const })),
-        ...Array.from({ length: columns }, (_, i) => ({ x: columnX(columns - 1 - i), y: bottom, labelSide: "bottom" as const })),
-        ...Array.from({ length: sideCount - rows }, (_, i) => ({ x: left, y: topSideRow + (sideCount - rows - 1 - i) * spacing, labelSide: "left" as const })),
+        ...Array.from({ length: columns }, (_, i) => ({ x: columnX(i), y: top })),
+        ...Array.from({ length: rows }, (_, i) => ({ x: right, y: topSideRow + i * spacing })),
+        ...Array.from({ length: columns }, (_, i) => ({ x: columnX(columns - 1 - i), y: bottom })),
+        ...Array.from({ length: sideCount - rows }, (_, i) => ({ x: left, y: topSideRow + (sideCount - rows - 1 - i) * spacing })),
       ];
       const points = new Map(order.map((id, index) => [id, rim[index]]));
-      return { config, points, order, width, height: bottom + top, spacing, fittedGap, outline };
+      return { points, width, outline };
     }
     const height = nodes.length <= 2 ? 124 : 196;
     const points = new Map<string, RoutePoint>(order.map((id, index) => {
@@ -73,7 +70,7 @@ export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: strin
         y: height / 2 - 4 - (nodes.length < 3 ? 0 : Math.cos(angle) * (height / 2 - 51)),
       }];
     }));
-    return { config, points, order, width, height, spacing, fittedGap, outline };
+    return { points, width, outline };
   }
   const ids = new Set(nodes.map(node => node.id));
   const parents = new Map<string, string>();
@@ -117,7 +114,7 @@ export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: strin
     const roots = [...children.get(rootId) ?? [], ...detached];
     root.y = roots.reduce((sum, id) => sum + points.get(id)!.y, 0) / roots.length;
   }
-  let height = Math.max(140, row * spacing + 64);
+  const height = Math.max(140, row * spacing + 64);
   if (root && nodes.length === 1) { root.x = config.baseWidth / 2; root.y = height / 2; }
   let width = Math.max(config.baseWidth, ...[...points.values()].map(point => point.x + config.rightLabelReserve));
   const allY = [...points.values()].map(point => point.y);
@@ -125,9 +122,8 @@ export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: strin
   const shift = Math.max(0, (height - (maxY - minY)) / 2 - minY + 4);
   for (const point of points.values()) point.y += shift;
   const maxDepth = Math.max(1, ...depths.values());
-  let fittedGap = config.columnGap;
   if (width > config.baseWidth && (config.baseWidth - 120) / maxDepth >= 104) {
-    fittedGap = (config.baseWidth - 120) / maxDepth;
+    const fittedGap = (config.baseWidth - 120) / maxDepth;
     for (const [id, point] of points) point.x = 60 + depths.get(id)! * fittedGap;
     width = config.baseWidth;
   }
@@ -136,9 +132,8 @@ export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: strin
     const indent = Math.min(36, (config.baseWidth - 196) / maxDepth);
     order.forEach((id, index) => points.set(id, { x: 40 + depths.get(id)! * indent, y: 36 + index * spacing }));
     width = config.baseWidth;
-    height = order.length * spacing + 20;
   }
-  return { config, points, order, width, height, spacing, fittedGap, outline };
+  return { points, width, outline };
 }
 
 const MIN_LAYOUT_WIDTH = 260;
@@ -165,7 +160,5 @@ export function topologyLayoutForWidth(containerWidth: number): TopologyLayout {
     hostX,
     columnGap,
     rightLabelReserve: hostX,
-    maxVisibleLabelCodePoints:
-      baseWidth < 420 ? 10 : baseWidth < 560 ? 13 : 16,
   };
 }

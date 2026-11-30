@@ -1,3 +1,9 @@
+.lr-spin:not(.lr-glyph), .lr-glyph.lr-spin > g { animation: lr-rotate .9s linear infinite; }
+@keyframes lr-rotate { to { transform: rotate(360deg); } }
+
+/* Use the glyph's viewport, including when it is nested inside a pawn SVG. */
+.lr-glyph.lr-spin > g { transform-box: view-box; transform-origin: center; }
+
 @keyframes lr-glyph-in {
   0% { opacity: 0; }
   1% { opacity: 1; }

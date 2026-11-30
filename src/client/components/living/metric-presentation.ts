@@ -2,6 +2,7 @@ import type { CopyKey } from "../../ui/copy";
 import type { GlyphName } from "../../ui/icons";
 import type { HintKind } from "../../ui/visual-kinds";
 
+const totalBitrate = { icon: "gauge", hint: "hint-metric-bitrate", description: "stats.totalBitrateHint" } as const;
 const decodedFps = { icon: "frames", hint: "hint-metric-fps", description: "stats.receiveFpsHint" } as const;
 const outputFps = { icon: "frames", hint: "hint-metric-fps", description: "stats.sendFpsHint" } as const;
 
@@ -15,7 +16,8 @@ export const METRIC_PRESENTATION = {
   "stats.outputFps": outputFps,
   "stats.outputFpsRange": outputFps,
   "stats.bitrate": { icon: "gauge", hint: "hint-metric-bitrate" },
-  "stats.totalBitrate": { icon: "gauge", hint: "hint-metric-bitrate", description: "stats.totalBitrateHint" },
+  "stats.totalVideoBitrate": totalBitrate,
+  "stats.totalVoiceBitrate": totalBitrate,
   "stats.loss": { icon: "packetLoss", hint: "hint-metric-loss" },
   "stats.avgLoss": { icon: "packetLoss", hint: "hint-metric-loss", description: "stats.avgLossHint" },
   "stats.rtt": { icon: "clock", hint: "hint-metric-rtt", description: "stats.rttHint" },

@@ -300,14 +300,19 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const helpDiagnosis = incompatible ? diagnosis : navigationDiagnosis ?? diagnosis;
   const update = ready ? release : null;
   const availableUpdate = update?.kind === "update-available" || update?.kind === "major-update";
-  const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : label;
+  const inApp = typeof window !== "undefined" && window.piikNativeWindow === "integrated";
+  const siteAction = inApp && state === "idle" ? "client.connect.thisSite"
+    : inApp && state === "approval" ? "client.connect.reviewAccess" : undefined;
+  const controlLabel = siteAction ? t(siteAction) : inApp && state === "unavailable" ? t("client.connect.runningUnavailable") : label;
+  const showCard = ready || failed || (state === "approval" && !inApp);
+  const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : controlLabel;
   return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
-    text={state === "idle" ? t("client.connect.hint") : title} disabled={helpOpen}
+    text={state === "idle" ? t(inApp ? "client.connect.permissionHint" : "client.connect.hint") : title} disabled={helpOpen}
     autoOpen={automaticHint} place="below" align="end">
     <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : ""}`}
       aria-label={title} aria-busy={busy || undefined} data-update={availableUpdate || undefined}
-      popoverTarget={ready || failed || state === "approval" ? helpId : undefined} aria-haspopup="dialog"
-      onClick={ready || failed || state === "approval" ? undefined : event => {
+      popoverTarget={showCard ? helpId : undefined} aria-haspopup="dialog"
+      onClick={showCard ? undefined : event => {
         // Failure may attach popoverTarget during this click; do not toggle the
         // recovery card closed immediately after opening it.
         event.preventDefault();
@@ -316,7 +321,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       }} disabled={!available}>
       <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : failed ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
-      <span className="lr-cap">App</span>
+      <span className="lr-cap">{siteAction ? controlLabel : "App"}</span>
     </button>
   </Tooltip>
     {ready && management && window.piikNativeWindow !== "integrated" && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(management.url)}
@@ -342,7 +347,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
           <Glyph name="x" size={16} />
         </button>
       </div>
-      <p id={`${helpId}-message`}>{state === "busy" ? t("client.connect.permissionHint") : label}</p>
+      <p id={`${helpId}-message`}>{state === "busy" ? t("client.connect.permissionHint") : controlLabel}</p>
       {state === "ready" && build && <p className="lr-app-connect-version">
         <span>{t("client.launch.version", { version: build.version })}</span>
 
@@ -352,7 +357,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         {!ready && state !== "busy" && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>
           <Glyph name={state === "approval" ? "arrowRight" : "refresh"} size={16} /><span>{t(diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry"))}</span>
         </button>}
-        {state === "unavailable" && wakeURL && <a className="lr-btn" href={wakeURL} onClick={event => { event.preventDefault(); void connect(true); }}>
+        {state === "unavailable" && !inApp && wakeURL && <a className="lr-btn" href={wakeURL} onClick={event => { event.preventDefault(); void connect(true); }}>
           <Glyph name="window" size={16} /><span>{t("client.connect.wakeApp")}</span>
         </a>}
       </div>

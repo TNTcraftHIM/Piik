@@ -796,7 +796,7 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     ]);
     const context = first.state.find((e: any) => e.event === "media-snapshot").details;
     expect(context).toMatchObject({ appControlReady: true, nativeSessionIds: [],
-      watches: [{ publicationId: state.publications[0].id, helperSessionId: "retired-helper", helperOnline: false }] });
+      screenWatches: [{ publicationId: state.publications[0].id, helperSessionId: "retired-helper", helperOnline: false }] });
     expect(context.pairs[0].incoming[0]).toMatchObject({ id: "flow-0", publicationId: state.publications[0].id, selected: true });
     expect(first.events.filter((e: any) => e.event === "created").map((e: any) =>
       [e.details.pairId, e.details.connectionState])).toEqual([["pair-0", "connecting"], ["pair-1", "connected"]]);

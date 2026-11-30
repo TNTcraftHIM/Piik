@@ -228,7 +228,7 @@ impl WindowControls {
 
 struct Core {
     stop: Option<oneshot::Sender<()>>,
-    worker: Option<thread::JoinHandle<Result<()>>>,
+    worker: Option<thread::JoinHandle<std::thread::Result<Result<()>>>>,
 }
 
 #[cfg(test)]
@@ -266,10 +266,31 @@ fn worker_finishes_after_headless_close() -> Result<()> {
             _ => {}
         }
     });
-    core.finish()?;
+    core.finish(Ok(()), &mut "window_error")?;
     assert!(ready && finished);
     Ok(())
 }
+#[cfg(test)]
+#[test]
+fn window_failure_keeps_checkpoint_after_service_exits_cleanly() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let current = directory.path().join("diagnostics/current-session.json");
+    let result = with_session(directory.path(), |failure| {
+        let running = std::fs::read(&current)?;
+        assert!(with_session(directory.path(), |_| panic!("duplicate profile admitted")).is_err());
+        assert_eq!(std::fs::read(&current)?, running);
+        let core = Core {
+            stop: None,
+            worker: Some(thread::spawn(|| Ok(Ok(())))),
+        };
+        core.finish(Err(anyhow::anyhow!("test window error")), failure)
+    });
+    assert!(result.is_err());
+    let record = std::fs::read(current)?;
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&record)?["outcome"], "window_error");
+    Ok(())
+}
+
 impl Core {
     fn start(
         config: Config,
@@ -286,7 +307,7 @@ impl Core {
                     let listener = app::listen(port).await?;
                     let launcher = url::Url::parse(&format!("http://{}/client", listener.local_addr()?))?;
                     let (ready, entry) = oneshot::channel();
-                    let service = app::serve(listener, config, async {
+                    let service = app::serve_owned(listener, config, async {
                         tokio::select! { _ = stopped => {}, _ = signal => {} }
                     }, Some(ready));
                     let service = async {
@@ -310,12 +331,8 @@ impl Core {
                     }
                 })
             }));
-            let result = match completed {
-                Ok(result) => result,
-                Err(_) => Err(anyhow::anyhow!("App service thread panicked")),
-            };
             let _ = events.send_event(ServiceEvent::Finished);
-            result
+            completed
         })?;
         Ok(Self {
             stop: Some(stop),
@@ -327,13 +344,17 @@ impl Core {
             let _ = stop.send(());
         }
     }
-    fn finish(mut self) -> Result<()> {
+    fn finish(mut self, window: Result<()>, failure: &mut &'static str) -> Result<()> {
         self.stop();
-        self.worker
-            .take()
-            .expect("App worker")
-            .join()
-            .map_err(|_| anyhow::anyhow!("App service thread panicked"))?
+        let service = self.worker.take().expect("App worker").join().and_then(|result| result);
+        if window.is_ok() {
+            match &service {
+                Err(_) => *failure = "service_panic",
+                Ok(Err(_)) => *failure = "service_error",
+                _ => (),
+            }
+        }
+        window.and_then(|()| service.map_err(|_| anyhow::anyhow!("App service thread panicked"))?)
     }
 }
 impl Drop for Core {
@@ -378,7 +399,7 @@ impl WorkspaceOrigins {
                     fragment.append_pair(&key, &value);
                 }
                 "invite" => { fragment.append_pair(&key, &value); }
-                "piik-client" | "piik-lang" | "piik-theme" => {}
+                "piik-client" | "piik-lang" | "piik-theme" | "piik-layout" => {}
                 _ => return None,
             }
         }
@@ -432,7 +453,7 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
         site: Some(url::Url::parse(current).unwrap().origin()),
         ..WorkspaceOrigins::default()
     };
-    let target = "https://site.example/view?layout=screen&label=two%20words&piik-client-port=19883&piik-preferences=theme#room=two&invite=key&piik-client=1&piik-theme=dark";
+    let target = "https://site.example/view?layout=screen&label=two%20words&piik-client-port=19883&piik-preferences=theme#room=two&invite=key&piik-client=1&piik-theme=dark&piik-layout=minimal";
     assert_eq!(
         origins.room_navigation(current, target).unwrap().as_str(),
         "https://site.example/view?layout=screen&label=two+words#room=two&invite=key"
@@ -860,7 +881,24 @@ pub fn report_error(detail: &str) {
     }
 }
 
-pub fn run(mut config: Config, port: Option<u16>) -> Result<()> {
+pub fn run(config: Config, port: Option<u16>) -> Result<()> {
+    let profile = config.data_root.clone();
+    with_session(&profile, |failure| run_window(config, port, failure))
+}
+
+// Lock before rotating the checkpoint; all window and service resources live inside run.
+fn with_session(profile: &std::path::Path, run: impl FnOnce(&mut &'static str) -> Result<()>) -> Result<()> {
+    let _owner = app::lock_directory(profile)?;
+    let session = app::session_history::Session::for_profile(profile);
+    let mut failure = "window_error";
+    let result = run(&mut failure);
+    if let Some(session) = session {
+        session.finish(if result.is_ok() { "clean" } else { failure });
+    }
+    result
+}
+
+fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str) -> Result<()> {
     config.open_browser = false;
     let controls: WindowControls =
         serde_json::from_str(CONTROLS).context("Read window controls")?;
@@ -1376,7 +1414,6 @@ pub fn run(mut config: Config, port: Option<u16>) -> Result<()> {
     drop(prompt);
     pending.borrow_mut().clear();
     popups.borrow_mut().clear();
-    result = result.and(core.finish());
     drop(window);
-    result
+    core.finish(result, failure)
 }

@@ -7,6 +7,8 @@ import { LoadingStatus } from "../components/living/WaitingStatus";
 import { AppReleaseNotice, AppUpdateStatus } from "../components/living/AppReleaseNotice";
 import { useAppUpdate } from "../lib/use-app-update";
 import { useProjectLink } from "../lib/use-project-link";
+import { LauncherInterfaceControl } from "../channel/components/ChannelInterfaceControl";
+import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
@@ -60,6 +62,7 @@ export function AppLauncherPage() {
   const { lang, t } = useCopy();
   // Rendered entry URLs follow theme changes before any browser link action.
   useSyncExternalStore(subscribeTheme, currentThemePreference);
+  const [roomLayout, setRoomLayout] = useState(() => readRoomPreferences("roomLayout"));
   const sidebarId = useId();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -189,7 +192,7 @@ export function AppLauncherPage() {
   function launchURL(target: string, port = controlPort): string {
     const theme = currentThemePreference();
     const presentation: ClientLaunchPresentation = {
-      lang, theme,
+      lang, theme, roomLayout,
       explicit: [
         ...(hasCopyPreference() ? ["copy" as const] : []),
         ...(theme !== null ? ["theme" as const] : []),
@@ -358,6 +361,8 @@ export function AppLauncherPage() {
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
       {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client"
+        personalControls={<LauncherInterfaceControl value={roomLayout}
+          onChange={value => { setRoomLayout(value); saveRoomPreferences({ roomLayout: value }); }} />}
         leadingControl={homeReady && <Btn icon="sidebar" quiet size="compact" title="client.bookmarks.title"
           expanded={sidebarOpen} controls={sidebarId} onClick={() => setSidebarOpen(open => !open)} />}
         // The report is offered whether or not the launcher could read its state: that is when it is wanted.

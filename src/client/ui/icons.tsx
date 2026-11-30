@@ -131,6 +131,7 @@ export function Glyph({
 }) {
   const icon: GlyphDefinition = PATHS[name];
   const isSolid = icon.solid === true;
+  const spins = className?.split(/\s+/).includes("lr-spin");
   const phases = icon.phases;
   let body: ReactNode = icon.body;
   if (phases) {
@@ -172,7 +173,7 @@ export function Glyph({
       focusable="false"
       className={glyphClass}
     >
-      {isSolid ? <g>{body}</g> : body}
+      {isSolid || spins ? <g>{body}</g> : body}
     </svg>
   );
 }

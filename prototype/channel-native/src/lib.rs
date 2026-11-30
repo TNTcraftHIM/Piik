@@ -2,6 +2,7 @@
 //! WebRTC peers implement only the domain's current transport leases.
 pub mod backup;
 pub mod capture;
+pub mod child_output;
 mod data;
 mod deadline;
 pub mod diagnostics;

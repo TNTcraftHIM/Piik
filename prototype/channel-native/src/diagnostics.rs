@@ -1,4 +1,4 @@
-//! App diagnostics, retained only in this process and bounded. A report can always be made: it
+//! Bounded App diagnostics, with a small desktop session history. A report can always be made: it
 //! holds what each pair last said of itself, which is the state of the connections, and the
 //! recent history, which the App records from its start once it calls [`install`]. Both carry
 //! reviewed technical facts, never addresses, input content or SDK dumps. Active probes that cost
@@ -196,6 +196,27 @@ pub(crate) fn video_output_retired(pair: Uuid, output: Uuid, rid: &str, count: u
     }
 }
 
+#[cfg(all(feature = "capture", windows))]
+pub(crate) fn encoder_exit(status: std::process::ExitStatus) {
+    record_capture_fact(serde_json::json!({
+        "event": "encoder_process_exited", "success": status.success(), "code": status.code()
+    }));
+}
+
+#[cfg(all(feature = "capture", windows))]
+pub(crate) fn capture_catalog_failed(reason: &'static str) {
+    record_capture_fact(serde_json::json!({"event": "capture_catalog_failed", "reason": reason}));
+}
+
+#[cfg(all(feature = "capture", windows))]
+fn record_capture_fact(fact: serde_json::Value) {
+    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+        buffer.note_session(fact.clone());
+        buffer.push(&Record::builder().level(log::Level::Info)
+            .args(format_args!("{fact}")).build(), "piik.capture");
+    }
+}
+
 /// Record one terminal App control or page lifetime event.
 pub fn app_retired(owner: Uuid, page: Option<Uuid>, reason: &'static str) {
     let mut state = RECORDER.0.lock().unwrap();
@@ -207,6 +228,7 @@ pub fn app_retired(owner: Uuid, page: Option<Uuid>, reason: &'static str) {
     } else {
         "control_retired"
     };
+    buffer.note_session(serde_json::json!({"event": event, "reason": reason}));
     let message = serde_json::json!({"event": event, "ownerId": owner, "pageId": page, "reason": reason});
     buffer.push(
         &Record::builder()
@@ -276,6 +298,7 @@ pub fn snapshot() -> Snapshot {
     let state = RECORDER.0.lock().unwrap();
     let buffer = state.buffer.as_ref();
     Snapshot {
+        previous_session: None,
         #[cfg(all(feature = "capture", windows))]
         capture_sources: state.captures.samples(),
         started_at_ms: buffer.map(|buffer| buffer.started_at_ms),
@@ -299,7 +322,24 @@ struct Event {
     target: &'static str,
     message: Box<str>,
 }
+/// A bounded tail of reviewed facts, independent of frame samples and free-form logs.
+const SESSION_EVENTS: usize = 128;
+
+#[derive(Clone, Serialize)]
+pub struct SessionEvent {
+    pub sequence: u64,
+    at_ms: u64,
+    detail: serde_json::Value,
+}
+
+pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
+    let state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
+    let events = &state.buffer.as_ref()?.session;
+    (events.back()?.sequence > after).then(|| events.iter().cloned().collect())
+}
+
 struct Buffer {
+    session: VecDeque<SessionEvent>,
     started: Instant,
     started_at_ms: u64,
     events: VecDeque<Event>,
@@ -313,6 +353,7 @@ impl Buffer {
     fn new() -> Self {
         Self {
             started: Instant::now(),
+            session: VecDeque::new(),
             started_at_ms: now_ms(),
             events: VecDeque::new(),
             video_samples: VecDeque::new(),
@@ -322,6 +363,13 @@ impl Buffer {
             truncated: 0,
         }
     }
+    fn note_session(&mut self, detail: serde_json::Value) {
+        if self.session.len() == SESSION_EVENTS {
+            self.session.pop_front();
+        }
+        self.session.push_back(SessionEvent { sequence: self.sequence + 1, at_ms: now_ms(), detail });
+    }
+
     fn sample_video(&mut self, sample: VideoAdmission) {
         if self.video_samples.len() == MAX_RECORDS {
             self.video_samples.pop_front();
@@ -436,9 +484,9 @@ impl Recorder {
         };
         // Fields are reviewed values, never an upstream error string, address, SDP or
         // preparation key.
-        if let Ok(message) =
-            serde_json::to_string(&serde_json::json!({"pair": pair_alias(pair), "event": event}))
-        {
+        let fact = serde_json::json!({"pair": pair_alias(pair), "event": event});
+        if let Ok(message) = serde_json::to_string(&fact) {
+            buffer.note_session(fact);
             buffer.push(
                 &Record::builder()
                     .level(log::Level::Info)
@@ -459,6 +507,7 @@ impl Recorder {
             Some((pid, true)) => ("include-process-tree", Some(pid)),
             Some((pid, false)) => ("exclude-process-tree", Some(pid)),
         };
+        buffer.note_session(serde_json::json!({"event": "system_audio_configured", "scope": scope}));
         buffer.push(
             &Record::builder()
                 .level(log::Level::Info)
@@ -486,6 +535,10 @@ impl Log for Recorder {
             return;
         }
         if let Some(buffer) = self.0.lock().unwrap().buffer.as_mut() {
+            let file = record.file_static().and_then(|name| std::path::Path::new(name).file_name()?.to_str());
+            buffer.note_session(serde_json::json!({
+                "component": target, "level": record.level().as_str(), "file": file, "line": record.line()
+            }));
             buffer.push(record, target);
         }
     }
@@ -545,6 +598,7 @@ fn technical_text(text: &str) -> String {
 }
 
 pub struct Snapshot {
+    previous_session: Option<Vec<u8>>,
     #[cfg(all(feature = "capture", windows))]
     capture_sources: Vec<capture_frames::Sample>,
     started_at_ms: Option<u64>,
@@ -556,6 +610,11 @@ pub struct Snapshot {
     pairs: Vec<(Uuid, Vec<RtcPairEvent>)>,
 }
 impl Snapshot {
+    pub fn with_previous_session(mut self, previous: Option<Vec<u8>>) -> Self {
+        self.previous_session = previous;
+        self
+    }
+
     /// Snapshot owns bounded data; compression/download never holds the logger.
     pub fn write_archive(
         self,
@@ -614,6 +673,10 @@ impl Snapshot {
         for event in self.events {
             serde_json::to_writer(&mut zip, &event)?;
             zip.write_all(b"\n")?;
+        }
+        if let Some(previous) = self.previous_session {
+            zip.start_file("previous-session.json", options)?;
+            zip.write_all(&previous)?;
         }
         if let Some(report) = page_report {
             zip.start_file("page-report.json", options)?;
@@ -899,6 +962,7 @@ mod tests {
         assert_eq!(buffer.video_samples[0].1.output_elapsed_ms, 18_500);
         assert_eq!(buffer.evicted, 0);
         let snapshot = Snapshot {
+            previous_session: None,
             #[cfg(all(feature = "capture", windows))]
             capture_sources: Vec::new(),
             pairs: Vec::new(),
@@ -1060,6 +1124,7 @@ mod tests {
             "codec failed: [URL omitted] [private detail omitted]"
         );
         let snapshot = Snapshot {
+            previous_session: None,
             #[cfg(all(feature = "capture", windows))]
             capture_sources: Vec::new(),
             pairs: Vec::new(),

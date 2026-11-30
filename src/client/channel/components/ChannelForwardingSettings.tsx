@@ -2,26 +2,33 @@ import { useEffect, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { MAX_RELAY_CAPACITY } from "../../../shared/core-limits";
+import { NumberControl } from "../../components/living/NumberControl";
+import { Chip } from "../../components/living/primitives";
 import type { NativeRelayCapacity } from "../app-link";
 import type { ChannelController } from "../types";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-interface-control.css";
 
-function ForwardingLimit({ label, value, disabled, onChange }: {
-  label: string; value: number; disabled?: boolean; onChange(value: number): void;
+function ForwardingLimit({ name, label, value, disabled = false, onChange }: {
+  name: string; label: string; value: number | null; disabled?: boolean; onChange(value: number | null): void;
 }) {
   const { t } = useCopy();
-  return <label className="c3-interface-choice">
-    <span>{label}</span>
-    <select className="lr-select" value={value} disabled={disabled} onChange={event => onChange(Number(event.target.value))}>
-      <option value={-1}>{t("channel.forwarding.auto")}</option>
-      <option value={0}>{t("channel.forwarding.off")}</option>
-      {Array.from({ length: MAX_RELAY_CAPACITY }, (_, index) => index + 1).map(limit => <option key={limit} value={limit}>
-        {t("channel.forwarding.people", { count: String(limit) })}
-      </option>)}
-    </select>
-  </label>;
+  const auto = t("channel.forwarding.auto");
+  return <NumberControl name={name} label={label} value={value} min={0} max={MAX_RELAY_CAPACITY}
+    step={1} unit={t("room.relay.routes")} showUnit={false} placeholder={`0–${MAX_RELAY_CAPACITY}`}
+    disabled={disabled} onChange={onChange} className="c3-forwarding-limit">
+    {(input, _, reset) => <div className="c3-interface-choice">
+      <span>{label}</span>
+      <div className="c3-forwarding-value">
+        {input}
+        <Chip selected={value === null} disabled={disabled} title={`${label}\n${auto}`} onClick={() => {
+          reset();
+          if (value !== null) onChange(null);
+        }}>{auto}</Chip>
+      </div>
+    </div>}
+  </NumberControl>;
 }
 
 export function ChannelForwardingSettings({ channel }: { channel: ChannelController }) {
@@ -45,10 +52,12 @@ export function ChannelForwardingSettings({ channel }: { channel: ChannelControl
   return <details className="c3-forwarding-settings" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="lr-btn is-compact is-quiet"><Glyph name="chevron" size={16} /><span className="lr-cap">{t("channel.forwarding.title")}</span></summary>
     <p>{t("channel.forwarding.note")}</p>
-    <ForwardingLimit label={t("room.relay.webpage")} value={channel.forwardingLimit} onChange={channel.setForwardingLimit} />
-    {channel.appConnected && (app ? <ForwardingLimit label={t("room.relay.app")} value={app.relayOverride ?? -1}
+    <ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
+      value={channel.forwardingLimit === -1 ? null : channel.forwardingLimit}
+      onChange={value => channel.setForwardingLimit(value ?? -1)} />
+    {channel.appConnected && (app ? <ForwardingLimit name="app-forwarding-limit" label={t("room.relay.app")} value={app.relayOverride}
       disabled={!connected || channel.pending.has("app-relay")} onChange={value => {
-        void run(() => channel.setAppRelayOverride(app, value < 0 ? null : value), setApp);
+        void run(() => channel.setAppRelayOverride(app, value), setApp);
       }} /> : <p role="status">{t(failed || !connected ? "room.relay.appUnavailable" : "common.loading")}</p>)}
     <ChannelSettingsError error={error} />
   </details>;

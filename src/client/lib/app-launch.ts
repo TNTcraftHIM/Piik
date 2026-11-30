@@ -1,4 +1,5 @@
 import { isLang, type Lang } from "../locales";
+import type { RoomLayout } from "./room-preferences";
 import { withBrowserDebug } from "./debug";
 
 const CLIENT_LAUNCH_STORAGE_KEY = "piik:client-launch:v1";
@@ -47,6 +48,7 @@ export function watchClientActivation(changed: () => void): () => void {
 export interface ClientLaunchPresentation {
   lang: Lang;
   theme: "light" | "dark" | null;
+  roomLayout?: RoomLayout;
   /** Domains explicitly chosen in the launcher, rather than system defaults. */
   explicit?: readonly ("copy" | "theme")[];
 }
@@ -58,6 +60,8 @@ export function clientLaunchURL(target: string, presentation: ClientLaunchPresen
   params.set("piik-client", "1");
   params.set("piik-lang", presentation.lang);
   params.set("piik-theme", presentation.theme ?? "system");
+  if (presentation.roomLayout) params.set("piik-layout", presentation.roomLayout);
+  else params.delete("piik-layout");
   url.searchParams.delete("piik-preferences");
   if (presentation.explicit?.length) {
     url.searchParams.set("piik-preferences", presentation.explicit.join(","));
@@ -68,7 +72,7 @@ export function clientLaunchURL(target: string, presentation: ClientLaunchPresen
 
 export function takeClientLaunchBootstrap(): Partial<ClientLaunchPresentation> | null {
   const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-  const keys = ["piik-client", "piik-lang", "piik-theme"] as const;
+  const keys = ["piik-client", "piik-lang", "piik-theme", "piik-layout"] as const;
   const query = new URLSearchParams(window.location.search);
   const present = keys.some((key) => params.has(key)) || query.has("piik-preferences") || query.has("piik-client-port");
   const launchedFromFragment = params.get("piik-client") === "1";
@@ -82,7 +86,9 @@ export function takeClientLaunchBootstrap(): Partial<ClientLaunchPresentation> |
   const lang = params.get("piik-lang");
   const theme = params.get("piik-theme");
   const preferenceFields = query.get("piik-preferences")?.split(",") ?? [];
+  const roomLayout = params.get("piik-layout");
   const presentation: Partial<ClientLaunchPresentation> = {
+    ...(roomLayout === "full" || roomLayout === "minimal" ? { roomLayout } : {}),
     ...(isLang(lang) ? { lang } : {}),
     ...(theme === "light" || theme === "dark" || theme === "system"
       ? { theme: theme === "system" ? null : theme } : {}),
