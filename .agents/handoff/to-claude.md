@@ -17,7 +17,10 @@ development line, not in that package. Maintenance PR #567 remains a draft.
   Android ARM64 and x86_64 Native/JNI compilation and linking passed, including
   both changed modules. Windows passed all eight shared lifecycle tests.
   [The one macOS compile and VideoToolbox run](https://github.com/TNTcraftHIM/Piik/actions/runs/46481999509)
-  is pending; no macOS beta package is being built.
+  passed all ten tests on Apple Silicon, SDK 15.5 and Rust 1.91. The actual
+  VideoToolbox path encoded and decoded memory frames through size changes and
+  forced keyframes. Physical screen capture remains separate. No macOS package
+  was built.
 - **Connection drawing — `1cd47466`.** Take `7bb2d5e1` and keep its three
   alternatives. An early rejection for non-overlapping segment/box coordinate
   ranges reduces the same 390 px / 40-endpoint / 780-edge median from 332.55 to
@@ -34,7 +37,12 @@ review the concrete responsibility and consumers when a change warrants it.
 
 `bf31a1eef` resolves the previous request, acknowledgement, child-exit and shared
 deadline findings. Keep a live registered origin when the host's own check fails.
-The local-first Native-session cases are now assigned for actual execution.
+Both local-first Native-session cases now passed on Windows using the candidate's
+newly linked test executable. A fixture had treated the first control event as
+the `open` reply, but `native_preparation` may arrive first. The correction below
+selects the requested ID and retains both original result assertions. The tests
+call the candidate's App service in-process; they never spawn the older protected
+preview binary that prevented the overall Cargo command from replacing that file.
 Two further failures were reproduced with the real page functions and React DOM:
 
 1. **Unavailable stops refreshing.** A focused launcher showing no address never
@@ -94,9 +102,13 @@ through an ordinary AV1 sender. It never re-entered the pool.
 This is one same-engine, single-layer control, not a zero-gap or field claim.
 The previous observation also rejected an old H.264 presentation paired with
 new AV1 stats: codecId plus an increasing frame count cannot identify a presented
-frame. Next evaluate re-entry through the existing binding and keyframe owner,
-with one same-codec sibling. Keep stable-window encoding cost separate from
-receiver quality; a startup frame is still insufficient.
+frame. A second experiment explicitly disposed the disabled membership and
+reattached the same outgoing binding through existing pool creation/keyframe
+selection. It joined another AV1 child's existing producer after 7.52 s. Both
+viewers continued presenting throughout, then matched 173/174 more AV1 frames
+over six seconds; old H.264 producer and disabled membership were retired. This
+supports reuse of the current owners, not an accepted automatic initiation rule.
+Keep stable-window encoding cost separate from receiver quality.
 
 ## Playback and remaining controls
 
@@ -111,6 +123,7 @@ NAT production search order also remains. The useful remaining experiment is the
 authenticated same-pair, shared-deadline comparison; another offline score is not
 field evidence.
 
-Official rtc-rtp and rtc-shared 0.21.2 include the pinned H.264 repair. Their registry
-transition is being prepared for consumer checks. Published rtc-turn still needs
-Piik's Refresh-438 retry patch.
+`827b8510` returns rtc-rtp and rtc-shared to official 0.21.2 and removes their Git
+patches. Three locked workspace graphs contain one shared registry identity;
+23 rebuilt Windows media, packetizer, forwarding and TURN-consumer tests passed.
+Published rtc-turn still needs Piik's Refresh-438 retry patch.
