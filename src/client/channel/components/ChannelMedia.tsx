@@ -28,7 +28,7 @@ import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-prefere
 import type { VideoFit, VideoRotation, VideoSize } from "../../media/video-geometry";
 import type { ChannelActions, ChannelScreenInput, ReceiveStage } from "../types";
 import type { StagePeer } from "../presentation";
-import { watchSeekPosition } from "../watch-media";
+import { watchSeekPosition, watchVolumeLocked } from "../watch-media";
 import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
@@ -188,7 +188,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     setSoundFailure(null);
     void player.setListening(value).catch(() => { if (!player.signal.aborted) setSoundFailure(player); });
   };
-  const volumeLocked = !!player.video && globalThis.CSS?.supports("selector(:volume-locked)") && player.video.matches(":volume-locked");
+  const volumeLocked = watchVolumeLocked(player.video);
   const localVolume = listening && audioAvailable && !volumeLocked ? {
     volume: silent ? 0 : listening.volume, label: "playback.volumeBasic" as const, max: 1,
     onVolume: (volume: number) => setSound({ volume, muted: false }),
