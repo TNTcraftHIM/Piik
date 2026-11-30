@@ -20,11 +20,17 @@
 //! carried a screen flow, and the peak attempts in flight per endpoint and
 //! per channel.
 //!
+//! `admission_*` (`topology_study/admission.rs`) has no core in it: one sender,
+//! flows that do not cost the same, and the count, the one-more-child trial
+//! and a budget in kbit/s compared. Run it with `-- --ignored admission`.
+//!
 //! The core is driven through the same public command path as the other
 //! integration tests. Inputs are drawn from a seed, and participants are
 //! numbered in session-identifier order, so a seed reproduces a run (checked
 //! by `runs_are_deterministic` and `timed::timed_runs_are_deterministic`).
 
+#[path = "topology_study/admission.rs"]
+mod admission;
 #[path = "topology_study/driver.rs"]
 mod driver;
 #[path = "topology_study/model.rs"]
@@ -1194,6 +1200,99 @@ fn study() {
     if part("sensitivity") {
         for model in [PESSIMISTIC, OPTIMISTIC] {
             grid(&model, &SIZES, &[2], 32);
+        }
+    }
+}
+
+fn admission_row(uplink: u32, rule: admission::Rule, o: [f64; 8]) {
+    let [wanted, placed, unlimited, in_trial, standing, started, failed, waited] = o;
+    println!(
+        "| {uplink} | {rule:?} | {placed:.1} / {wanted:.0} | {unlimited:.0} | {in_trial:.0} | {standing:.0} | {started:.1} | {failed:.1} | {waited:.0} |"
+    );
+}
+
+const ADMISSION_COLUMNS: [&str; 9] = [
+    "uplink (kbit/s)", "rule", "placed at end / wanted", "flow-seconds unlimited",
+    "limited, trial open", "limited, standing", "trials started", "failed", "seconds waited",
+];
+
+fn outcome_values(o: admission::Outcome) -> [f64; 8] {
+    [o.wanted as f64, o.placed as f64, o.unlimited as f64, o.limited_trial as f64,
+        o.limited_standing as f64, o.started as f64, o.failed as f64, o.waited as f64]
+}
+
+#[test]
+#[ignore = "study: admission at one sender, a count against a rate"]
+fn admission_units() {
+    use admission::*;
+    let seconds = 400;
+    for (title, demands) in [
+        ("its own picture, eight viewers twenty seconds apart", one_picture()),
+        ("its own picture and a forwarded one, three viewers each", two_pictures()),
+        ("four viewers of its own picture come and go, then ten small flows of a forwarded one", small_after_large()),
+        ("five viewers of its own picture, then three of a forwarded one", another_picture()),
+    ] {
+        header(
+            &format!("Admission at one sender: {title}. {seconds} s, content always moving"),
+            &ADMISSION_COLUMNS,
+        );
+        for uplink in UPLINKS {
+            for rule in RULES {
+                admission_row(uplink, rule, outcome_values(run(rule, uplink, &demands, &steady(2, seconds), &[], seconds)));
+            }
+        }
+    }
+    // The control: where every flow costs the same, the rate rule is the trial rule.
+    for uplink in UPLINKS {
+        let run = |rule| run(rule, uplink, &one_picture(), &steady(1, seconds), &[], seconds);
+        assert_eq!(run(Rule::Trial), run(Rule::Rate), "uplink {uplink}");
+    }
+}
+
+#[test]
+#[ignore = "study: admission at one sender, content mostly still"]
+fn admission_quiet_content() {
+    use admission::*;
+    let seconds = 900;
+    let seeds = seeds(8) as u64;
+    header(
+        &format!("Admission at one sender: its own picture, eight viewers twenty seconds apart. {seconds} s, content mostly still, mean of {seeds} seeds"),
+        &ADMISSION_COLUMNS,
+    );
+    for uplink in UPLINKS {
+        for rule in RULES {
+            let mut sum = [0.0; 8];
+            for seed in 0..seeds {
+                let o = outcome_values(run(rule, uplink, &one_picture(), &bursty(1, seconds, seed), &[], seconds));
+                for (total, value) in sum.iter_mut().zip(o) {
+                    *total += value;
+                }
+            }
+            admission_row(uplink, rule, sum.map(|total| total / seeds as f64));
+        }
+    }
+}
+
+#[test]
+#[ignore = "study: admission at one sender, an uplink that halves now and then"]
+fn admission_uplink_dips() {
+    use admission::*;
+    let seconds = 900;
+    let seeds = seeds(8) as u64;
+    header(
+        &format!("Admission at one sender: its own picture, eight viewers twenty seconds apart. {seconds} s, content always moving, an uplink that halves for eight seconds about every five minutes, mean of {seeds} seeds"),
+        &ADMISSION_COLUMNS,
+    );
+    for uplink in UPLINKS {
+        for rule in RULES {
+            let mut sum = [0.0; 8];
+            for seed in 0..seeds {
+                let o = outcome_values(run(rule, uplink, &one_picture(), &steady(1, seconds), &dips(seconds, seed), seconds));
+                for (total, value) in sum.iter_mut().zip(o) {
+                    *total += value;
+                }
+            }
+            admission_row(uplink, rule, sum.map(|total| total / seeds as f64));
         }
     }
 }
