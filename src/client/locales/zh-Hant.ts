@@ -517,6 +517,7 @@ export const zhHant = {
   "diagnosis.waitingForPicture": "會保留你的觀看，畫面可用時會自動播放。",
   "channel.error.unsupportedBackupVersion": "此備份格式不受目前版本支援，請使用匯出它的版本讀取。",
   "channel.error.invalidRoomCopy": "房間副本無效，請重新匯出。",
+  "channel.error.backupUnreadable": "這不是可用的 Piik 備份檔案。",
   "channel.error.appDisconnected": "與 App 的連線已中斷。請確認 App 正在執行，然後重試。",
   "channel.error.externalInputUnavailable": "目前 App 無法接收本機串流。",
   "channel.error.externalVideoFormatUnsupported": "目前不支援這個 OBS 視訊格式。請先停止串流，將「設定 → 進階 → 視訊 → 色彩格式」設為 NV12（8 位元、4:2:0），並在「輸出 → 串流」中選擇 H.264 Baseline、Main 或 High，再重新開始串流。此連線無法自動將 High 10 降為 8 位元。",

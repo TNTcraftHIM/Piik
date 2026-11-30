@@ -518,6 +518,7 @@ export const ko = {
   "diagnosis.waitingForPicture": "시청은 유지되고, 화면을 받을 수 있게 되면 자동으로 재생돼요.",
   "channel.error.unsupportedBackupVersion": "지원하지 않는 백업 형식이에요. 내보내기에 사용한 버전으로 여세요.",
   "channel.error.invalidRoomCopy": "유효하지 않은 방 사본이에요. 다시 내보내 주세요.",
+  "channel.error.backupUnreadable": "이 파일은 Piik 백업으로 쓸 수 없어요.",
   "channel.error.appDisconnected": "App 연결이 끊겼어요. 실행 중인지 확인하고 다시 시도하세요.",
   "channel.error.externalInputUnavailable": "이 App은 로컬 스트리밍 입력을 받을 수 없어요.",
   "channel.error.externalVideoFormatUnsupported": "이 OBS 영상 형식은 지원하지 않아요. 스트리밍을 중지하고 설정 → 고급 → 비디오 → 색상 형식을 NV12(8비트, 4:2:0)로, 출력 → 방송을 H.264 Baseline, Main 또는 High로 설정한 뒤 다시 시작하세요. 이 연결은 High 10을 자동으로 8비트로 변환할 수 없어요.",

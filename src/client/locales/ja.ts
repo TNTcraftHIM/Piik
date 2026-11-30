@@ -517,6 +517,7 @@ export const ja = {
   "diagnosis.waitingForPicture": "視聴はそのまま保たれ、映像が利用できるようになると自動で再生が始まります。",
   "channel.error.unsupportedBackupVersion": "このバックアップ形式はサポートされていません。書き出したバージョンで開いてください。",
   "channel.error.invalidRoomCopy": "ルームのコピーが無効です。書き出し直してください。",
+  "channel.error.backupUnreadable": "このファイルは Piik のバックアップとして使えません。",
   "channel.error.appDisconnected": "App との接続が切れました。起動していることを確認し、再試行してください。",
   "channel.error.externalInputUnavailable": "この App はローカルの配信入力を受信できません。",
   "channel.error.externalVideoFormatUnsupported": "この OBS の映像形式には対応していません。配信を停止し、「設定 → 詳細設定 → 映像 → 色形式」を NV12（8 ビット、4:2:0）に、「出力 → 配信」を H.264 Baseline・Main・High のいずれかに設定して、配信を再開してください。この接続では High 10 を自動で 8 ビットに変換できません。",

@@ -640,6 +640,7 @@ export const en: Record<CopyKey, string> = {
   "diagnosis.waitingForPicture": "Your viewing stays open. The picture starts automatically when it’s available.",
   "channel.error.unsupportedBackupVersion": "This backup format is not supported. Open it with the version that exported it.",
   "channel.error.invalidRoomCopy": "This room copy is invalid. Export it again.",
+  "channel.error.backupUnreadable": "This file is not a usable Piik backup.",
   "channel.error.appDisconnected": "Connection to the App was lost. Check that it is running, then retry.",
   "channel.error.externalInputUnavailable": "This App cannot receive local streaming input.",
   "channel.error.externalVideoFormatUnsupported": "This OBS video format is unsupported. Stop streaming, set Settings → Advanced → Video → Color Format to NV12 (8-bit, 4:2:0), and choose H.264 Baseline, Main or High in Output → Streaming. Then restart streaming. High 10 cannot be downgraded by this connection.",

@@ -638,6 +638,7 @@ export const zh = {
   "diagnosis.waitingForPicture": "会保留你的观看，画面可用时会自动播放。",
   "channel.error.unsupportedBackupVersion": "此备份格式不受当前版本支持，请使用导出它的版本读取。",
   "channel.error.invalidRoomCopy": "房间副本无效，请重新导出。",
+  "channel.error.backupUnreadable": "这不是可用的 Piik 备份文件。",
   "channel.error.appDisconnected": "与 App 的连接已断开。请确认 App 正在运行，然后重试。",
   "channel.error.externalInputUnavailable": "当前 App 无法接收本机推流。",
   "channel.error.externalVideoFormatUnsupported": "暂不支持此 OBS 视频格式。请先停止推流，将“设置 → 高级 → 视频 → 色彩格式”设为 NV12（8 位、4:2:0），并在“输出 → 直播”中选择 H.264 Baseline、Main 或 High，再重新推流。此连接无法自动将 High 10 降为 8 位。",
