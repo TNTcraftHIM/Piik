@@ -306,7 +306,7 @@ Two partially observed sequential peers remained unreachable. If the retained
 endpoint's mapping varies toward the peer, the bounded search can exhaust its
 targets. Ordinary ICE keeps its independently gathered candidates.
 
-The multi-exit draft (992b0d1d) remains a study. A kernel NAT control used
+The multi-exit draft (992b0d1d) was not adopted. A kernel NAT control used
 destination-selected, port-preserving exits and endpoint-dependent filtering.
 The stable endpoint completed authenticated preparation. An unknown exit
 returned Unavailable after about five seconds. In the matched media runs,

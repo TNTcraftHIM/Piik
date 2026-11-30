@@ -208,7 +208,8 @@ impl EventTarget {
         match self {
             EventTarget::Peer(events) => {
                 if let Err(error) = events.try_send(event) {
-                    if !matches!(error.into_inner(), Event::Track(..)) {
+                    if !matches!(error.into_inner(), Event::Track(..) | Event::PreparedPath(..)
+                        | Event::State(_, PeerState::Connected | PeerState::Disconnected)) {
                         overflow.store(true, Ordering::Release);
                     }
                     return false;
@@ -454,6 +455,7 @@ pub(crate) struct Engine {
     source_error: Option<SocketAddr>,
     stats_origin: Instant,
     prepared_path: Option<(SocketAddr, SocketAddr)>,
+    prepared_selected_reported: bool,
     peer_stats: Option<PeerStats>,
     ingress_stats: HashMap<(Mid, Option<Rid>), MediaIngressStats>,
     egress_stats: HashMap<(Mid, Option<Rid>), MediaEgressStats>,
@@ -1061,6 +1063,7 @@ impl Runtime {
             source_error: None,
             stats_origin,
             prepared_path: None,
+            prepared_selected_reported: false,
             peer_stats: None,
             ingress_stats: HashMap::new(),
             egress_stats: HashMap::new(),
@@ -2071,6 +2074,15 @@ impl Engine {
         }
     }
 
+    fn report_connection(&mut self, state: PeerState) {
+        if self.state.swap(state as u8, Ordering::AcqRel) == state as u8 {
+            return;
+        }
+        if !self.emit(Event::State(self.handle.pair, state)) {
+            self.fail(TransportFailure::ConnectionEventUnavailable);
+        }
+    }
+
     fn fail(&mut self, reason: TransportFailure) {
         self.nat64.take();
         if matches!(self.state.load(Ordering::Acquire), state if state == PeerState::Failed as u8 || state == PeerState::Closed as u8)
@@ -2274,22 +2286,16 @@ impl Engine {
                     if !self.rtc.has_send_consent() {
                         self.fail(TransportFailure::SendConsentUnavailable);
                     } else if PeerState::established(self.state.load(Ordering::Acquire)) {
-                        self.state
-                            .store(PeerState::Disconnected as u8, Ordering::Release);
-                        self.emit(Event::State(self.handle.pair, PeerState::Disconnected));
+                        self.report_connection(PeerState::Disconnected);
                     }
                 } else if state.is_connected() && self.rtc.is_connected() {
-                    self.state
-                        .store(PeerState::Connected as u8, Ordering::Release);
-                    self.emit(Event::State(self.handle.pair, PeerState::Connected));
+                    self.report_connection(PeerState::Connected);
                 }
             }
             RtcEvent::Connected => {
                 self.trace_pair(RtcPairEvent::TransportConnected);
                 self.nat64.take();
-                self.state
-                    .store(PeerState::Connected as u8, Ordering::Release);
-                self.emit(Event::State(self.handle.pair, PeerState::Connected));
+                self.report_connection(PeerState::Connected);
             }
             RtcEvent::Closed => {
                 self.trace_pair(RtcPairEvent::TransportClosed);
@@ -2395,10 +2401,11 @@ impl Engine {
                     }
                 }
                 if let Some((local, remote)) = self.prepared_path {
-                    let matches = |stats: &PeerStats| path(stats) == Some((Protocol::Udp, local, remote));
-                    let current = matches(&stats);
-                    if self.peer_stats.as_ref().is_some_and(matches) != current {
-                        self.emit(Event::PreparedPath(self.handle.pair, self.handle.instance, current));
+                    let current = selected == Some((Protocol::Udp, local, remote));
+                    if self.prepared_selected_reported != current
+                        && self.emit(Event::PreparedPath(self.handle.pair, self.handle.instance, current))
+                    {
+                        self.prepared_selected_reported = current;
                     }
                 }
                 self.peer_stats = Some(stats.clone());

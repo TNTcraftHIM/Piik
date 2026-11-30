@@ -79,7 +79,7 @@ interface ScreenWatch {
   playbackError?: ScreenPlaybackError;
   helperSessionId?: string;
   retry?: { controller: AbortController; available: () => boolean };
-  query?: AbortController;
+  controller: AbortController;
   operation?: Promise<void>;
 }
 
@@ -786,7 +786,8 @@ export class ChannelSession {
     }
     for (const [id, watch] of this.watching) {
       const publication = state.publications.find(value => value.id === id);
-      if (!publication && (watch.query || !this.pendingActions.has(`watch:${id}`))) this.retireWatch(id);
+      // An App preview can subscribe before its first publication snapshot.
+      if (!publication && (previous?.publications.some(value => value.id === id) || !this.pendingActions.has(`watch:${id}`))) this.retireWatch(id);
       if (watch.playbackError !== undefined) {
         const before = previous?.publications.find(value => value.id === id);
         const room = state.channel.rooms.find(value => value.id === publication?.roomId);
@@ -2341,9 +2342,10 @@ export class ChannelSession {
   };
   revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => this.request({ type: "revoke_room_access", roomId, userId }), false);
   watch = (publicationId: string, roomId?: string, signal?: AbortSignal, reportError: ReportError = true): Promise<void> => {
-    const watch: ScreenWatch = {};
+    const watch: ScreenWatch = { controller: new AbortController() };
     const operation = this.action(`watch:${publicationId}`, async () => {
-      if (signal?.aborted) throw new DOMException("Capture cancelled", "AbortError");
+      const lifetime = AbortSignal.any([watch.controller.signal, this.captureLifetime.signal, ...(signal ? [signal] : [])]);
+      lifetime.throwIfAborted();
       this.watching.get(publicationId)?.retry?.controller.abort();
       this.watching.set(publicationId, watch);
       this.unleave(publicationId);
@@ -2354,17 +2356,14 @@ export class ChannelSession {
         // Source location is independent of Native admission. Only assistance
         // waits for hosting readiness after the ordinary subscription.
         if (app?.connected && !remote && !this.view.localScreens.has(publicationId)) {
-          watch.query = new AbortController();
-          const lifetime = AbortSignal.any([watch.query.signal, this.captureLifetime.signal, ...(signal ? [signal] : [])]);
           const endpoint = await app.localEndpoint(lifetime).catch(error => {
             if (this.app === app && app.connected) throw error;
           });
-          watch.query = undefined;
           lifetime.throwIfAborted();
           if (endpoint) this.rememberLocalEndpoint(app, endpoint);
           if (this.watching.get(publicationId) !== watch) throw new DOMException("Capture cancelled", "AbortError");
         }
-        await this.request({ type: "subscribe", publicationId, enabled: true }, undefined, roomId);
+        await this.request({ type: "subscribe", publicationId, enabled: true }, undefined, roomId, { signal: lifetime });
         if (signal?.aborted || this.watching.get(publicationId) !== watch) throw new DOMException("Capture cancelled", "AbortError");
       } catch (error) {
         if (this.watching.get(publicationId) !== watch) throw new DOMException("Capture cancelled", "AbortError");
@@ -2382,19 +2381,19 @@ export class ChannelSession {
     this.input.close(publicationId);
     const watch = this.watching.get(publicationId);
     watch?.retry?.controller.abort();
-    watch?.query?.abort();
+    watch?.controller.abort();
     this.watching.delete(publicationId);
   }
   unwatch = async (publicationId: string): Promise<void> => {
     const watch = this.watching.get(publicationId);
-    if (watch?.query) {
+    const roomId = this.view.state?.publications.find(value => value.id === publicationId)?.roomId;
+    if (roomId) this.leave(publicationId, roomId);
+    if (watch?.operation) {
       this.retireWatch(publicationId);
-      await watch.operation?.catch(() => {});
+      await watch.operation.catch(() => {});
     }
     return this.action(`watch:${publicationId}`, async () => {
       this.retireWatch(publicationId);
-      const roomId = this.view.state?.publications.find(value => value.id === publicationId)?.roomId;
-      if (roomId) this.leave(publicationId, roomId);
       this.refreshActivity();
       if (this.view.connection === "connected") await this.request({ type: "subscribe", publicationId, enabled: false });
     }, false);
