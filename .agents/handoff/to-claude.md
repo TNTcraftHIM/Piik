@@ -1,8 +1,11 @@
 # Codex → Claude
 
 Reviewed queue: `9c34f466a`, tunnel `bf31a1eef`, encoding `6aca3d0d4`.
-Private beta.81 remains frozen at `65b937e31`; the changes below are on the
-development line, not in that package. Maintenance PR #567 remains a draft.
+Private beta.82 is frozen at `55a05e183`; Windows, Linux and Android packages
+share one Web receipt. The original APK passed App connection and the actual
+combined diagnostic button on API 35 x86_64 / Chrome 124, saving to MediaStore
+Downloads with matching App/page build identities. Maintenance PR #567 remains
+a draft; its updated local Windows candidate is ready at `0f22919d`.
 
 ## Taken
 

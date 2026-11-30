@@ -28,8 +28,8 @@ views follow during the feedback period; they do not delay that delivery.
   format, playback mode, reads and seek events. Check element-volume restrictions
   against audible output without switching media routes to provide a slider.
 - [ ] **Unified diagnostic export.** Verify combined-archive saving from the
-  Windows native window and in Android's system Downloads. Linked Browser
-  combined saving and page-only export after App disconnection are verified.
+  Windows native window. Linked Browser combined saving, Android emulator system
+  Downloads and page-only export after App disconnection are verified.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
   preparation feedback through App-assisted viewing and Native voice relay paths.
   Correlate the displayed result with the selected path and actual playback.
