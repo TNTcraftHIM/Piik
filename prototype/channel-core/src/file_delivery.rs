@@ -800,13 +800,6 @@ impl FileDelivery {
         };
         let code = if offset >= file.plan.attachment.size || offset % FILE_RANGE_BYTES as u64 != 0 {
             Some("invalid_file_range")
-        } else if file.ranges.iter().any(|(other, range)| {
-            *other != offset
-                && range
-                    .consumers
-                    .contains_key(&consumer.map(|(peer, _)| peer))
-        }) {
-            Some("file_range_pending")
         } else if count >= FILE_MAX_PENDING_RANGES && !file.ranges.contains_key(&offset) {
             Some("file_transfer_busy")
         } else {
