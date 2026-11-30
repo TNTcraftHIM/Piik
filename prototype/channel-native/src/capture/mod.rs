@@ -40,6 +40,11 @@ mod decoder;
 mod decoder_sps;
 #[cfg(any(feature = "capture", test))]
 mod encode_usage;
+#[cfg(any(
+    all(feature = "capture", any(target_os = "android", target_os = "macos")),
+    test
+))]
+mod encoding;
 #[cfg(any(feature = "capture", test))]
 mod frame_dropper;
 #[cfg(all(feature = "capture", target_os = "windows"))]

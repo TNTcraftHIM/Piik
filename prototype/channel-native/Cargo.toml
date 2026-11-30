@@ -60,8 +60,8 @@ h264-reader = "=0.9.0"
 bytes = "=1.12.1"
 piik-channel-core = { path = "../channel-core", features = ["sqlite"] }
 str0m = { version = "=0.26.0", git = "https://github.com/TNTcraftHIM/str0m", rev = "e8d043a02f0ab4363cb3d10aebce34e227f95b44", default-features = false, features = ["rust-crypto"] }
-rtc-rtp = "=0.21.1"
-rtc-shared = { version = "=0.21.1", default-features = false, features = ["marshal"] }
+rtc-rtp = "=0.21.2"
+rtc-shared = { version = "=0.21.2", default-features = false, features = ["marshal"] }
 url = "=2.5.9"
 rtc-stun = "=0.21.1"
 rtc-turn = "=0.21.1"
@@ -119,12 +119,8 @@ gst-video = { package = "gstreamer-video", version = "=0.24.5", optional = true,
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android"))'.dependencies]
 rusty-opus = { version = "=1.0.2", optional = true }
 
-# Temporary upstream H264 parser fix: webrtc-rs/rtc#308; removal in README.md.
 [patch.crates-io]
 rtc-turn = { path = "../../native/third_party/rtc-turn" }
-rtc-rtp = { git = "https://github.com/webrtc-rs/rtc", rev = "81fde93b46f8fb1c1a191415558fa3574e48d5c7" }
-# The parser's public errors and marshal traits share this unchanged crate.
-rtc-shared = { git = "https://github.com/webrtc-rs/rtc", rev = "81fde93b46f8fb1c1a191415558fa3574e48d5c7" }
 
 [target.'cfg(windows)'.dependencies]
 vpx-sys = { package = "libvpx-native-sys", version = "=5.0.17", optional = true }

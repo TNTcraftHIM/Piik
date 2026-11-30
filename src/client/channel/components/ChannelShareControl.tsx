@@ -7,7 +7,8 @@ import { WatchIndexedTrackPicker, WatchMpdSourcePicker } from "./WatchIndexedTra
 import { indexedMediaSelection } from "../watch-indexed-source";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
-import { Btn, SwitchItem } from "../../components/living/primitives";
+import { Btn, Chip, SwitchItem } from "../../components/living/primitives";
+import { NumberControl } from "../../components/living/NumberControl";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy } from "../../ui/copy";
@@ -40,19 +41,25 @@ function ScreenDirectLimit({ sharing, channel, roomLimit, disabled }: {
   const { t } = useCopy();
   const { error, run } = useSettingsAction();
   const pending = channel.pending.has(`direct-limit:${sharing.id}`);
+  const label = t("screen.directLimit");
+  const roomDefault = t("screen.directLimitDefault", { count: String(roomLimit) });
+  const value = sharing.directLimit ?? null;
+  const change = (limit: number | null) => { void run(() => channel.setScreenDirectLimit(sharing.id, limit)); };
   return <div aria-busy={pending}>
-    <label className="c3-interface-choice">
-      <span>{t("screen.directLimit")}</span>
-      <select className="lr-select" value={sharing.directLimit ?? ""} disabled={disabled || pending}
-        onChange={event => {
-          const value = event.target.value;
-          void run(() => channel.setScreenDirectLimit(sharing.id, value === "" ? null : Number(value)));
-        }}>
-        <option value="">{t("screen.directLimitDefault", { count: String(roomLimit) })}</option>
-        {Array.from({ length: MAX_RELAY_CAPACITY }, (_, index) => index + 1).map(limit =>
-          <option key={limit} value={limit}>{limit}</option>)}
-      </select>
-    </label>
+    <NumberControl name="screen-direct-limit" label={label} value={value} min={1} max={MAX_RELAY_CAPACITY}
+      step={1} unit={t("room.relay.routes")} showUnit={false} placeholder={String(roomLimit)}
+      disabled={disabled || pending} onChange={change} className="c3-forwarding-limit">
+      {(input, _, reset) => <div className="c3-interface-choice">
+        <span>{label}</span>
+        <div className="c3-forwarding-value">
+          {input}
+          <Chip selected={value === null} title={roomDefault} disabled={disabled || pending} onClick={() => {
+            reset();
+            if (value !== null) change(null);
+          }}>{roomDefault}</Chip>
+        </div>
+      </div>}
+    </NumberControl>
     <p>{t("screen.directLimitHelp")}</p>
     {pending && <p role="status">{t("common.loading")}</p>}
     <ChannelSettingsError error={error} />

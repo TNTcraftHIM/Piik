@@ -65,8 +65,7 @@ export async function discoverLocalApp<T>(
     return await Promise.any(ports.map(async port => {
       const response = await fetch(`http://127.0.0.1:${port}/${path}`, {
         cache: "no-store", signal: controller.signal,
-        ...(isLoopbackPage() ? {} : { targetAddressSpace: "loopback" }),
-      } as RequestInit);
+      });
       startDeadline();
       if (!response.ok) throw new Error("Piik App discovery was not accepted");
       return read(await response.json(), port);

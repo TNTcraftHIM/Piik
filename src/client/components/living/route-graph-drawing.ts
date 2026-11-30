@@ -46,6 +46,9 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Where the stretch between two points is inside a box: the two fractions of the way, or null when it stays out. */
 function inside(a: Point, b: Point, box: Box, edge = EDGE): [number, number] | null {
+  // Disjoint coordinate ranges have no segment inside the box.
+  if (Math.max(a.x, b.x) < box.left || Math.min(a.x, b.x) > box.right
+    || Math.max(a.y, b.y) < box.top || Math.min(a.y, b.y) > box.bottom) return null;
   let enter = 0, leave = 1;
   const dx = b.x - a.x, dy = b.y - a.y;
   const sides: [number, number][] = [[-dx, a.x - box.left - edge], [dx, box.right - edge - a.x],

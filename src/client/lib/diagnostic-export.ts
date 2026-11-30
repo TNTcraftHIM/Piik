@@ -29,8 +29,7 @@ export async function exportDiagnostics(
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(JSON.parse(pageReport)),
           credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
           signal,
-          targetAddressSpace: "loopback",
-        } as RequestInit);
+        });
         if (response.status === 204) { outcome("app-saved"); return; }
         if (response.status === 500) { outcome("app-failed"); return; }
       } catch (error) {

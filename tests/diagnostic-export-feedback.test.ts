@@ -40,7 +40,9 @@ test("keeps the page download result when the App reports success after the user
     await act(() => { button().onClick?.({} as never); });
     expect(button().disabled).toBe(true);
     expect(fetch).toHaveBeenCalledOnce();
-    const request = fetch.mock.calls[0][1];
+    const [url, request] = fetch.mock.calls[0];
+    expect(url).toBe("http://127.0.0.1:39721/diagnostics/export");
+    expect(request).not.toHaveProperty("targetAddressSpace");
     await act(() => { vi.advanceTimersByTime(LONG_WAIT_MS); });
     expect(button().cap).toBe("debug.pageOnly");
     expect(request.signal?.aborted).toBe(false);

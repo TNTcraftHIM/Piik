@@ -137,6 +137,13 @@ x86_64 emulator. Local room chat, an independent matching text participant,
 image preview and system Back from sharing settings and image preview passed.
 That package's live MediaProjection/MediaCodec path remains unverified.
 
+Android beta.81 also passed local site startup, chat between two independent
+browser identities, notification Stop and saved-room/history restoration on API 35
+x86_64. The unmodified beta.82 APK on the same emulator with Chrome 124 connected
+its App and saved a combined diagnostic ZIP through the actual page button and
+MediaStore Downloads. The archive contained App events and the page report with
+matching package identities. No page script or bundled resource was replaced.
+
 The matched beta.39 Windows WebView2 and Android Chrome endpoints exchanged
 chat, video and synthetic audio on local P2P UDP. The Android endpoint ran on an
 API 35 x86_64 emulator. Its real MediaProjection picker and Native MediaCodec

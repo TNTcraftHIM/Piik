@@ -28,8 +28,8 @@ views follow during the feedback period; they do not delay that delivery.
   format, playback mode, reads and seek events. Check element-volume restrictions
   against audible output without switching media routes to provide a slider.
 - [ ] **Unified diagnostic export.** Verify combined-archive saving from the
-  Windows native window and in Android's system Downloads. Linked Browser
-  combined saving and page-only export after App disconnection are verified.
+  Windows native window. Linked Browser combined saving, Android emulator system
+  Downloads and page-only export after App disconnection are verified.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
   preparation feedback through App-assisted viewing and Native voice relay paths.
   Correlate the displayed result with the selected path and actual playback.
@@ -260,10 +260,6 @@ views follow during the feedback period; they do not delay that delivery.
   supplies the allocator input Piik needs, verify recovery and remove the
   temporary replacement. [Dependency provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md#local-encoder-probe-demand)
   owns the patch and removal boundary.
-- [ ] **Replace the official webrtc-rs/rtc Git pin with a published release.** Follow
-  the merged parser repair in
-  [Native dependency provenance](../prototype/channel-native/README.md#rtc-dependency).
-  Once a release includes it, verify the consumers and remove the Cargo patch entries.
 - [ ] **Retire the vendored rtc-turn override.** Check an official release against
   Refresh nonce rotation and Piik relay operation before removing the override.
 - [ ] **Return str0m to a published release.** Verify consent, ICE restart and
@@ -364,11 +360,12 @@ views follow during the feedback period; they do not delay that delivery.
   Package the corrected survey client. Verify same-IP filtering separately
   from cross-IP mapping.
   Evaluate the isolated allocator proposal against held-out per-destination
-  mappings, including burst allocations and missing observations; then verify a
-  bounded schedule through authenticated preparation and ICE transfer.
+  mappings, including burst allocations and missing observations, using the
+  [authenticated kernel control](./research/nat-traversal.md#authenticated-window-comparison).
   The [field survey](./research/nat-traversal.md#field-survey-and-search-order)
   proposes a pool made between two observations, published as a window per
-  address. Compare it under the present deadline. Run a physical pair across
+  address. Establish its benefit on independently measured mappings before
+  changing the production search order. Run a physical pair across
   a network with a counter per destination on the present search order and
   default servers. Measure partial-observation recovery and the defaults from several
   regions. Then compare a wider bounded set that keeps each request's index

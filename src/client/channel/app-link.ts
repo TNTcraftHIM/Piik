@@ -315,11 +315,16 @@ function identity(body: unknown, port: number): void {
   checkAppVersion(productVersionSchema.parse(body).major);
 }
 
-export function discoverChannelAppHealth(options: AppDiscoveryOptions = {}): Promise<(AppHealth & { managementURL?: string }) | null> {
-  return discoverLocalApp("health", (body, port) => {
+export async function discoverChannelAppHealth(options: AppDiscoveryOptions = {}): Promise<(AppHealth & { managementURL?: string }) | null> {
+  const health = await discoverLocalApp("health", (body, port) => {
     identity(body, port);
     return { ...healthSchema.parse(body), managementURL: `http://127.0.0.1:${port}/client` };
   }, options, compatibilityIssue);
+  if (health?.version && health.revision) {
+    const { version, revision, packageTarget } = health;
+    debugEvent("native", "app-build", { version, revision, ...(packageTarget && { packageTarget }) });
+  }
+  return health;
 }
 
 const launcherAddressSchema = z.object({ connectURL: z.string().max(256) });

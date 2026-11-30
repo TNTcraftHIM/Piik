@@ -2195,9 +2195,17 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             control.send(Message::Text(json!({"id":"open","type":"open","room":{
                 "id":room,"name":"Saved local room","icon":"couch","access":"public","hidden":false
             }}).to_string().into())).await.unwrap();
-            let opened: Value =
-                serde_json::from_str(&control.next().await.unwrap().unwrap().into_text().unwrap())
-                    .unwrap();
+            let opened = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let event: Value = serde_json::from_str(
+                        &control.next().await.unwrap().unwrap().into_text().unwrap(),
+                    ).unwrap();
+                    if event["id"] == "open" {
+                        break event;
+                    }
+                    assert!(event.get("id").is_none());
+                }
+            }).await.expect("open reply");
             assert_eq!(opened["result"]["type"], "opened");
             assert_eq!(opened["result"]["room"]["id"], room);
             let room_path = folder

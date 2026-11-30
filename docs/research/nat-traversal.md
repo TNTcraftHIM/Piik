@@ -99,6 +99,28 @@ ten targets chosen before contacting the peer carried bidirectional synthetic
 UDP within a 64-datagram budget. Sending only to the advertised port failed in
 both controls. These experiments ended at UDP delivery.
 
+#### Authenticated Window Comparison
+
+A four-run Linux kernel-NAT control compared the current search with a window
+observed around pool creation. Both used the same allocation/filter rules,
+search seed and five-second preparation lifetime, including observation time
+and requests. Each condition ran once. Both peers authenticated, transferred
+the winning sockets to their original ICE connection and received a DataChannel
+marker on the prepared tuple.
+
+| Allocator | Both peers authenticated: current → window | Both markers observed: current → window |
+| --- | --- | --- |
+| One counter across destinations | 1.077 → 0.549 s | 1.503 → 1.001 s |
+| A counter per destination | 1.074 → 1.074 s | 1.503 → 3.507 s |
+
+With one counter, peer requests fell from 775 to 269 and observer requests rose
+from 12 to 14. The per-destination window run waited for a DTLS ClientHello
+retransmission: its first ServerHello arrived 1.954 seconds later than the
+control's. DTLS roles also differed. Marker delivery was sampled on the existing
+500 ms statistics callback. This comparison demonstrates a shared-counter
+benefit; it does not establish a general latency improvement or field success
+rate. Production search order remains unchanged.
+
 ### Native NAT64 Assessment
 
 Native adds IPv6 aliases for numeric IPv4 UDP candidates through the SDK's public
@@ -203,8 +225,9 @@ The bounds imply containment only when the peer mappings use the same counter
 and public exit. Even with containment, interleaved allocation can leave gaps:
 in a 128-position window, eight mappings at even offsets 2 through 16 were all
 missed by 64 bit-reversed probes starting at offset 1, while the current
-sequential strategy's first target hit offset 4. Window selection and probe
-ordering need a matched two-sided comparison before replacing that strategy.
+sequential strategy's first target hit offset 4. The
+[authenticated comparison](#authenticated-window-comparison) found a benefit
+with one counter, without faster authentication under per-destination allocation.
 
 Native-to-Browser controls distinguish allocator behavior, candidate admission
 and media delivery.
@@ -270,7 +293,8 @@ within 28 in all.
 
 A window-first search followed by a full-range search is an experimental
 alternative when observations bracket peer allocations on the same counter
-and public address. Its ordering still needs a matched two-sided comparison.
+and public address. The [kernel control](#authenticated-window-comparison)
+does not establish that condition on an unmeasured peer destination.
 Prior work describes sequential prediction, random probes against a socket
 pool and empirical carrier allocation patterns. [Sequential prediction draft](https://datatracker.ietf.org/doc/html/draft-takeda-symmetric-nat-traversal-00), [pool analysis](https://tailscale.com/blog/how-nat-traversal-works), [carrier NAT measurements](https://arxiv.org/abs/1605.05606)
 

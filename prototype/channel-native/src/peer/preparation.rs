@@ -928,7 +928,9 @@ mod tests {
         for line in text.lines() {
             let row: serde_json::Value = serde_json::from_str(line)?;
             if row["target"] == "piik.rtc" {
-                let entry: serde_json::Value = serde_json::from_str(row["message"].as_str().unwrap())?;
+                let Ok(entry) = serde_json::from_str::<serde_json::Value>(row["message"].as_str().unwrap()) else {
+                    continue;
+                };
                 if matches!(entry["event"]["stage"].as_str(), Some("preparation_checks_finished" | "preparation_finished")) {
                     summaries.push(entry);
                 }

@@ -497,6 +497,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
     assert!(driver.pairs.is_empty());
     driver.retire_pair(id, crate::diagnostics::RetirementReason::PeerFailed).await;
     log::warn!(target: "piik.rtc", "synthetic unrelated UDP warning");
+    crate::diagnostics::video_output_retired(id, Uuid::new_v4(), "h", 1, Duration::from_secs(1));
     let mut bytes = Vec::new();
     crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "test", None)?;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
@@ -509,7 +510,9 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
         if record["target"] != "piik.rtc" || record["level"] != "INFO" {
             continue;
         }
-        let detail: serde_json::Value = serde_json::from_str(record["message"].as_str().unwrap())?;
+        let Ok(detail) = serde_json::from_str::<serde_json::Value>(record["message"].as_str().unwrap()) else {
+            continue;
+        };
         if detail["pair"] == alias && detail["event"]["stage"] == "retirement_started" {
             retirements.push(detail);
         }

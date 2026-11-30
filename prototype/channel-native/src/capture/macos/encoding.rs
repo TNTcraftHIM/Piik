@@ -1,8 +1,10 @@
 //! One codec thread per encoding; one VT frame in flight and two ordered AUs.
 use super::{checked, Clock, Frames, Image, RawFrame};
+pub use crate::capture::encoding::{Encoding, EncodingControl};
 use crate::capture::{
     adaptation::{Input, QualityPolicy},
     cadence::{AdmissionRate, Cadence},
+    encoding::{Shared, Work},
     frame_dropper::FrameDropper,
     qp, FrameTiming, Settings, VideoCodec,
 };
@@ -10,205 +12,41 @@ use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
 use anyhow::{anyhow, ensure, Result};
 use cidre::{arc, cf, cm, cv, objc, vt};
 use std::{
-    collections::VecDeque,
-    sync::{mpsc, Arc, Mutex},
-    thread,
+    sync::mpsc,
     time::{Duration, Instant},
 };
-use tokio::sync::Notify;
 
-#[derive(Default)]
-struct State {
-    stop: bool,
-    done: bool,
-    error: Option<String>,
-    force: bool,
-    bitrate: Option<u32>,
-    output: VecDeque<EncodedFrame>,
-}
-struct Shared {
-    state: Mutex<State>,
-    changed: Notify,
-    available: Notify,
-}
-impl Shared {
-    fn stop(&self) {
-        let mut state = self.state.lock().unwrap();
-        state.stop = true;
-        state.output.clear();
-        drop(state);
-        self.changed.notify_waiters();
-        self.available.notify_waiters();
-    }
-    fn finish(&self, result: &Result<()>) {
-        if let Err(error) = result {
-            log::warn!(target: "piik.encoder", "Mac encoding ended: {error:#}");
-        }
-        let mut state = self.state.lock().unwrap();
-        state.stop = true;
-        state.done = true;
-        state.error = result.as_ref().err().map(|error| format!("{error:#}"));
-        state.output.clear();
-        drop(state);
-        self.changed.notify_waiters();
-        self.available.notify_waiters();
-    }
-}
-#[derive(Clone)]
-pub struct EncodingControl(Arc<Shared>);
-impl EncodingControl {
-    pub fn stop(&self) {
-        self.0.stop();
-    }
-    pub fn is_stopped(&self) -> bool {
-        self.0.state.lock().unwrap().stop
-    }
-    pub async fn stopped(&self) {
-        loop {
-            let changed = self.0.changed.notified();
-            if self.is_stopped() {
-                return;
-            }
-            changed.await;
-        }
-    }
-    pub fn force_keyframe(&self) -> Result<()> {
-        let mut state = self.0.state.lock().unwrap();
-        ensure!(!state.stop, "encoding stopped");
-        state.force = true;
-        drop(state);
-        self.0.changed.notify_waiters();
-        Ok(())
-    }
-    pub fn set_bitrate(&self, bitrate: u32) -> Result<()> {
-        ensure!(bitrate > 0, "invalid bitrate");
-        let mut state = self.0.state.lock().unwrap();
-        ensure!(!state.stop, "encoding stopped");
-        state.bitrate = Some(bitrate);
-        drop(state);
-        self.0.changed.notify_waiters();
-        Ok(())
-    }
-}
-pub struct Encoding {
-    shared: Arc<Shared>,
-    thread: Option<thread::JoinHandle<Result<()>>>,
-}
 impl Encoding {
     pub fn start(frames: Frames, settings: Settings) -> Result<Self> {
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
         let runtime = tokio::runtime::Handle::try_current()?;
-        let shared = Arc::new(Shared {
-            state: Mutex::new(State {
-                force: true,
-                ..State::default()
-            }),
-            changed: Notify::new(),
-            available: Notify::new(),
-        });
-        let worker = shared.clone();
-        let thread = thread::Builder::new()
-            .name("piik-mac-encoding".into())
-            .spawn(move || {
-                let mut result = Ok(());
-                objc::ar_pool(|| result = run(&worker, frames, settings, &runtime));
-                worker.finish(&result);
-                result
-            })?;
-        Ok(Self {
-            shared,
-            thread: Some(thread),
+        Self::spawn("piik-mac-encoding", move |shared| {
+            let mut result = Ok(());
+            objc::ar_pool(|| result = run(shared, frames, settings, &runtime));
+            result
         })
-    }
-    pub fn control(&self) -> EncodingControl {
-        EncodingControl(self.shared.clone())
-    }
-    pub async fn recv(&mut self) -> Option<Result<EncodedFrame>> {
-        loop {
-            let ready = self.shared.available.notified();
-            tokio::pin!(ready);
-            ready.as_mut().enable();
-            {
-                let mut state = self.shared.state.lock().unwrap();
-                if let Some(frame) = state.output.pop_front() {
-                    self.shared.changed.notify_waiters();
-                    return Some(Ok(frame));
-                }
-                if state.done {
-                    return state.error.take().map(|error| Err(anyhow!(error)));
-                }
-            }
-            ready.await;
-        }
-    }
-    /// Call from a blocking owner, outside media/input locks.
-    pub fn stop(mut self) -> Result<()> {
-        self.shared.stop();
-        self.thread
-            .take()
-            .unwrap()
-            .join()
-            .map_err(|_| anyhow!("encoding worker panicked"))?
-    }
-}
-impl Drop for Encoding {
-    fn drop(&mut self) {
-        self.shared.stop();
-        if let Some(thread) = self.thread.take() {
-            if let Err(error) = thread
-                .join()
-                .map_err(|_| anyhow!("encoding worker panicked"))
-                .and_then(|result| result)
-            {
-                eprintln!("Mac encoding cleanup: {error:#}");
-            }
-        }
     }
 }
 
-enum Work {
-    Bitrate(u32),
-    Frame(RawFrame, bool),
-}
-async fn next(shared: &Shared, frames: &Frames, previous: Option<Instant>) -> Result<Option<Work>> {
+async fn next(
+    shared: &Shared,
+    frames: &Frames,
+    previous: Option<Instant>,
+) -> Result<Option<Work<RawFrame>>> {
     let source = frames.control();
-    loop {
-        let changed = shared.changed.notified();
-        tokio::pin!(changed);
-        changed.as_mut().enable();
-        let (force, has_room) = {
-            let mut state = shared.state.lock().unwrap();
-            if state.stop {
-                return Ok(None);
-            }
-            if let Some(bitrate) = state.bitrate.take() {
-                return Ok(Some(Work::Bitrate(bitrate)));
-            }
-            (state.force, state.output.len() < 2)
-        };
-        if has_room {
-            tokio::select! {
-                raw = frames.recv_after(if force && frames.timing() == FrameTiming::Capture { None } else { previous }) => {
-                    let Some(raw) = raw? else { return Ok(None); };
-                    let mut state = shared.state.lock().unwrap();
-                    if state.stop { return Ok(None); }
-                    return Ok(Some(Work::Frame(raw, std::mem::take(&mut state.force))));
-                },
-                _ = &mut changed => {},
-            }
-        } else {
-            tokio::select! {
-                _ = source.stopped() => {
-                    // Preserve the source's existing terminal error without a
-                    // second error/watch owner, even while AU output is full.
-                    frames.recv_after(None).await?;
-                    return Ok(None);
-                },
-                _ = &mut changed => {},
-            }
-        }
-    }
+    shared
+        .next(
+            |keyframe| {
+                frames.recv_after(if keyframe && frames.timing() == FrameTiming::Capture {
+                    None
+                } else {
+                    previous
+                })
+            },
+            || source.stopped(),
+        )
+        .await
 }
 
 struct Codec {
@@ -505,13 +343,9 @@ fn run(
             );
             dropper.fill(frame.bytes.len(), !frame.keyframe);
             pending_keyframe = force && !frame.keyframe;
-            let mut state = shared.state.lock().unwrap();
-            if state.stop {
+            if !shared.push(frame) {
                 break;
             }
-            state.output.push_back(frame);
-            drop(state);
-            shared.available.notify_waiters();
         }
         Ok(())
     })();

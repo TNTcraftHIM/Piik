@@ -73,8 +73,11 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     if (busy) throw new Error("save_pending");
     setBookmarkBusy(true);
     try {
-      const response = await (method === "POST" ? launcherPost("bookmarks", body)
-        : fetch(`/api/client-launcher/bookmarks/${encodeURIComponent(id!)}`, { method }));
+      const response = method === "POST"
+        ? await launcherPost("bookmarks", body)
+        : await fetch(`/api/client-launcher/bookmarks${id ? `/${encodeURIComponent(id)}` : ""}`, {
+          method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+        });
       if (!response.ok) throw new Error(response.status === 409 ? "bookmark_exists" : (await response.json()).detail);
       const result = bookmarksSchema.parse(await response.json());
       bookmarkRead.current?.abort();

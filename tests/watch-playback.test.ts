@@ -115,6 +115,32 @@ test("a running page sampled during a slow read stays in sync and genuine drift 
   } finally { player.close(); }
 });
 
+test("refreshing the running host clock leaves ordinary drift alone and a host seek still applies", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.stubGlobal("document", { createElement: () => Object.assign(new Video(), { readyState: 4, paused: false }) });
+  const make = (owner: boolean) => new WatchPlayer("room", owner, new HTMLVideoMedia("https://media.test/video.mp4", "file"), vi.fn());
+  const host = make(true), viewer = make(false);
+  host.activate(async playback => viewer.update(playback));
+  const refresh = async () => { await host.publish(true); await viewer.serialize(async () => {}); };
+  try {
+    host.calibrate(0, 0, 0); viewer.calibrate(0, 0, 0);
+    await refresh();
+    for (const time of [1000, 1500, 2000]) {
+      now = time;
+      host.video!.currentTime = time / 1000;
+      const position = time / 1000 - 0.6;
+      viewer.video!.currentTime = position;
+      await refresh();
+      expect(viewer.video!.currentTime).toBe(position);
+    }
+    host.video!.currentTime = 2.25;
+    await refresh();
+    expect(viewer.video!.currentTime).toBe(2.25);
+  } finally { host.close(); viewer.close(); }
+});
+
 test("unknown iframe buffering applies explicit updates without inventing periodic safe ranges", async () => {
   vi.useFakeTimers();
   const state: WatchMediaState = { position: 0, paused: true, rate: 1, duration: 120, readyState: 3, ended: false, buffered: null };
