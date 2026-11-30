@@ -284,8 +284,10 @@ if [ "$old_asset" != "$main_asset" ]; then
 fi
 test -z "$(journalctl -u piik.service --since "$cutover_since" -p warning --no-pager --output=cat)"
 
+# The verified Server binary embeds Web and serves the reference asset on loopback.
+origin_asset_sha="$(curl --compressed -fsS --max-time 5 "http://127.0.0.1:8787/$main_asset" | sha256sum | awk '{print $1}')"
 asset_sha="$(curl --compressed -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
-test "$asset_sha" = "$(awk -F'\t' -v path="web/$main_asset" '$3 == path { print $1 }' "$manifest")"
+test "$asset_sha" = "$origin_asset_sha"
 release_owned=0
 cutover_started=0
 trap - ERR HUP INT TERM EXIT
