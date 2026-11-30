@@ -28,11 +28,15 @@ it("targets the touched picture directly, ignores letterboxing and retires gestu
       { type: "move", x: .4, y: .7 }, { type: "button", button: 0, down: false }]);
 
     events.length = 0;
+    pad.direction(0, -1);
     pad.down(3, 100, 150, pointAt); vi.advanceTimersByTime(500);
     pad.setMode("trackpad"); pad.up(3);
     expect(events.filter(event => event.type === "button")).toEqual([
       { type: "button", button: 0, down: true }, { type: "button", button: 0, down: false }]);
     expect(events.at(-1)).toEqual({ type: "move", x: .25, y: .5 });
+    expect(events.filter(event => event.type === "key").map(event => event.down)).toEqual([true]);
+    pad.direction(0, 0);
+    expect(events.filter(event => event.type === "key").map(event => event.down)).toEqual([true, false]);
     expect(vi.getTimerCount()).toBe(0);
     events.length = 0;
     pad.down(4, 100, 150, pointAt); pad.move(4, 140, 150); pad.up(4);
@@ -147,7 +151,9 @@ it("shares virtual buttons with picture gestures until their final owner release
     events.length = 0;
     pad.moveBy(20, 10);
     expect(events).toEqual([{ type: "move", ...pad.position }]);
-    pad.cancel(5); pad.reset(); pad.up(5); pad.button(0, false); pad.button(1, false); vi.advanceTimersByTime(600);
+    pad.cancel(5);
+    expect(buttons()).toEqual([]);
+    pad.reset(); pad.up(5); pad.button(0, false); pad.button(1, false); vi.advanceTimersByTime(600);
     expect(buttons()).toEqual([{ type: "button", button: 0, down: false }, { type: "button", button: 1, down: false }]);
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
