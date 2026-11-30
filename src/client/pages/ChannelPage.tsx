@@ -442,19 +442,17 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
   }, [mobilePane]);
   const run = (operation: Promise<void>) => { void operation.catch(() => {}); };
-  // A picture's Watch and Retry report here: its offer, tile, help dialog and picture panel can all go first.
-  // A result this owner can no longer receive still reaches the banner. A lost connection ends both owners, as it
-  // ends the banner's claim: the session drops a result whose socket has gone, and a reconnect starts clean.
+  // The page owns viewing results across the source offer, tile, help dialog and detached panel.
   const sourceAction = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId, connected]), [
     ...publications.map(publication => ({ id: `picture:${publication.id}` })), ...watches.map(activity => ({ id: `watch:${activity.id}` })),
     ...mine.map(publication => ({ id: `microphone:${publication.id}` })),
   ]);
-  function watchAction(id: string, operation: (reportError: () => boolean) => Promise<void>) {
+  function watchAction(id: string, operation: () => Promise<void>) {
     void sourceAction.run(`watch:${id}`, operation);
   }
   // A share start reports here: the picker closes first, and the room's share control moves to the tile once sharing starts.
   const shareStart = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId, roomId, connected]));
-  const attemptPicture = (id: string, operation: (reportError: () => boolean) => Promise<void>) => {
+  const attemptPicture = (id: string, operation: () => Promise<void>) => {
     void sourceAction.run(`picture:${id}`, operation);
   };
   const stopped = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId]));
@@ -494,15 +492,15 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         connecting: player?.mode === "peer" && state?.watchBytes.some(plan => plan.roomId === activity.roomId
           && plan.activityId === activity.id && plan.receiving && plan.upstream === null),
         browserSource, pending: busy("watch-video", activity.id), disabled: !connected,
-        onPeer: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "peer", report)); },
-        onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, "direct", report)); } } : undefined,
+        onPeer: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "peer")); },
+        onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "direct")); } } : undefined,
       shareControls: owned && <ChannelShareControl channel={channel} roomId={activity.roomId} watchActivityId={activity.id}
         onWatch={replacement => openWatchSource(activity.roomId, replacement)} compact disabled={!available} startAction={shareStart} onStopScreen={stopScreen} />,
       actionFailure: sourceAction.errors.get(`watch:${activity.id}`)?.code, clearActionFailure: () => sourceAction.clearError(`watch:${activity.id}`),
       hidden: activity.roomId !== roomId,
       paused: activity.playback.paused, player, available,
       pending: busy("watch", activity.id) || busy("watch-video", activity.id) || busy("stop", activity.id),
-      onRoom: () => openRoomChat(activity.roomId), onJoin: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, report => channel.joinWatch(activity.id, undefined, report)); },
+      onRoom: () => openRoomChat(activity.roomId), onJoin: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id)); },
       onLeave: () => watchAction(activity.id, () => channel.leaveWatch(activity.id)), onStop: () => stopWatch(activity.roomId, activity.id),
       onResume: () => channel.resumeWatch(activity.id), onPlayback: patch => channel.setWatchPlayback(activity.id, patch),
     };
@@ -783,8 +781,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             })(),
             pending: busy(channel.ownedScreens.has(publication.id) ? "stop" : "watch", publication.id) || busy("retry-picture", publication.id),
           })), ...watchSources, ...waitingSources.map(source => ({ ...source, hidden: source.roomId !== roomId, onClose: () => closeWaiting(source.id) }))]} focusedId={focusedScreen} onFocus={id => setSourceView({ roomId, focusedId: id })} canSubscribe={connected}
-            onWatch={id => { showSource(roomId, id); attemptPicture(id, reportError => channel.watch(id, reportError)); }} onUnwatch={id => attemptPicture(id, () => channel.unwatch(id))}
-            onRetryPicture={id => attemptPicture(id, reportError => channel.retryPicture(id, reportError))}
+            onWatch={id => { showSource(roomId, id); attemptPicture(id, () => channel.watch(id)); }} onUnwatch={id => attemptPicture(id, () => channel.unwatch(id))}
+            onRetryPicture={id => attemptPicture(id, () => channel.retryPicture(id))}
             onPause={channel.setScreenPaused}
             onStop={id => { void stopScreen(roomId, id); }} onPresentation={channel.screenPresentation}
             onInputPolicy={channel.inputPolicy} onInputDecide={channel.inputDecide} onInputSimultaneous={channel.inputSimultaneous} onInputShortcut={channel.inputShortcut} />

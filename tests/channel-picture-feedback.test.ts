@@ -44,17 +44,11 @@ test("picture feedback follows live publications across room views and reconnect
     expect(action.errors.size).toBe(0);
     await render(["live"]);
     let reject!: (error: Error) => void;
-    let report!: () => boolean;
     let pending!: Promise<void>;
     await act(() => {
-      pending = action.run("live", fallback => {
-        report = fallback;
-        return new Promise((_, rejectWork) => { reject = rejectWork; });
-      });
+      pending = action.run("live", () => new Promise((_, rejectWork) => { reject = rejectWork; }));
     });
-    expect(report()).toBe(false);
     await render([]);
-    expect(report()).toBe(true);
     await act(async () => { reject(new Error("late")); await pending; });
     expect(action.errors.size).toBe(0);
     await render(["live"]);

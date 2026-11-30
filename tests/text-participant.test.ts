@@ -228,6 +228,37 @@ test('a rejected room selection can be retried without exposing or mixing unconf
   }
 });
 
+test('reconnect during stop preserves the socket until leave receives its reply', async () => {
+  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected loopback port');
+  const client = new TextParticipant({ url: 'ws://127.0.0.1:' + address.port, origin: 'http://127.0.0.1' });
+  try {
+    const accepted = once(server, 'connection');
+    const connected = client.connect();
+    const [socket] = await accepted;
+    await once(socket, 'message');
+    socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture',
+      sessionId: randomUUID(), selfProfile: { id: randomUUID() }, state: { channel: { hostingMode: 'hosted', rooms: [] }, sessions: [] } }));
+    await connected;
+
+    const received = once(socket, 'message');
+    const stopped = client.stop().catch((error: Error) => error);
+    const [raw] = await received;
+    const leave = JSON.parse(raw.toString());
+    expect(leave.type).toBe('leave');
+    await expect(client.reconnect()).rejects.toThrow('closed');
+    socket.send(JSON.stringify({ type: 'reply', requestId: leave.requestId, result: { type: 'done' } }));
+    expect(await stopped).toBeUndefined();
+  } finally {
+    for (const socket of server.clients) socket.terminate();
+    await client.stop().catch(() => {});
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('narrow conversation verification keeps authority required and signed records closed', async () => {
   const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
   await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });

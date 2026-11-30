@@ -2546,19 +2546,22 @@ test("a voice join owned by its control returns the failure without the page ban
   } finally { session.close(); }
 });
 
-test.each([[false, null], [true, "room_host_offline"]] as const)("a Watch owned by its picture reaches the banner only once that owner is gone (gone: %s)", async (gone, banner) => {
+test("a manual picture Watch returns its failure and preserves the session notice", async () => {
   const { session, socket } = await setup();
   socket.receive({ type: "state", state: { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ] } });
   try {
-    const watching = session.watch("screen", undefined, undefined, () => gone);
+    socket.receive({ type: "error", code: "directory_storage_failed" });
+    const watching = session.watch("screen");
+    const errorWhilePending = session.getSnapshot().error;
     const request = socket.sent.at(-1)!;
     expect(request).toMatchObject({ type: "subscribe", publicationId: "screen", enabled: true });
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code: "room_host_offline" } });
     await expect(watching).rejects.toThrow("room_host_offline");
-    expect(session.getSnapshot().error).toBe(banner);
+    expect(errorWhilePending).toBe("directory_storage_failed");
+    expect(session.getSnapshot().error).toBe("directory_storage_failed");
   } finally { session.close(); }
 });
 
@@ -5776,7 +5779,7 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_capture"));
     expect(app.sent.at(-1)).toMatchObject({ publicationId, captureId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
-    await vi.waitFor(() => expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal), false));
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal)));
     app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "av1" });
     expect(session.externalInput("first")?.state).toBe("live");
     app.receive({ type: "external_input_state", publicationId, state: "waiting" });
@@ -5831,7 +5834,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       app.receive({ id: committing.id, result: null });
       expect(await result).toBeUndefined();
       expect(session.nativeCaptureSelection("first")).toMatchObject({ target, current: true });
-      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal), false);
+      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal));
     } else {
       capture.mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"));
       await expect(session.startScreen("first", source)).rejects.toMatchObject({ name: "NotAllowedError" });
@@ -5878,7 +5881,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
       expect(video.stop).toHaveBeenCalledOnce();
       expect(session.externalInput("first")?.state).toBe("live");
-      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal), false);
+      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal));
     }
   } finally { session.close(); }
 });
@@ -12243,6 +12246,9 @@ test("a committed domain restore with unavailable hosting keeps the restored ide
     const retry = ChannelSocket.current; await retry.onopen?.();
     expect(retry.sent.find(command => command.type === "join")).toMatchObject({ ownerKey: metadata.ownerKey });
     expect(retry.sent.find(command => command.type === "join")).not.toHaveProperty("credential");
+    retry.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "old-authority", sessionId: "endpoint", state: oldState });
+    expect(saved).not.toHaveBeenCalled();
+    expect(session.getSnapshot()).toMatchObject({ connection: "closed", state: null, error: "domain_restored_connection_failed" });
     expect(fetch).toHaveBeenCalledOnce();
   } finally { session.close(); }
 });
@@ -13798,7 +13804,9 @@ test("a peer-only HLS join shares the stage's pending capability check", async (
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    socket.receive({ type: "error", code: "directory_storage_failed" });
     await expect(session.joinWatch(activity.id)).rejects.toBe(failure);
+    expect(session.getSnapshot().error).toBe("directory_storage_failed");
     const checking = watchMedia.probeWatchHls(), joining = session.joinWatch(activity.id);
     expect(socket.sent.some(command => command.type === "join_watch")).toBe(false);
     await checking;
@@ -14290,10 +14298,12 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
       const offline = structuredClone(state); offline.channel.rooms[0].available = false;
       socket.receive({ type: "state", state: offline });
       expect(session.getSnapshot().watchPlayers.get(activity.id)?.video).toBe(video);
+      socket.receive({ type: "error", code: "directory_storage_failed" });
       const leaving = session.leaveWatch(activity.id);
       const leave = socket.sent.findLast(command => command.type === "join_watch")!;
       socket.receive({ type: "reply", requestId: leave.requestId, result: { type: "error", code: "room_host_offline" } });
       await expect(leaving).rejects.toThrow("room_host_offline");
+      expect(session.getSnapshot().error).toBe("directory_storage_failed");
     } else {
       socket.close(); await session.leaveWatch(activity.id);
     }
@@ -16676,15 +16686,18 @@ test.each([false, true])("manual picture retry restores Browser viewing before A
   } finally { session.close(); }
 });
 
-test("a picture retry owned by its picture returns the failure without the page banner", async () => {
+test("a manual picture retry returns its failure and preserves the session notice", async () => {
   const { session, socket } = await retryPictureFixture();
   try {
-    const retry = session.retryPicture("one", () => false);
+    socket.receive({ type: "error", code: "directory_storage_failed" });
+    const retry = session.retryPicture("one");
+    const errorWhilePending = session.getSnapshot().error;
     const off = socket.sent.at(-1)!;
     expect(off).toMatchObject({ type: "subscribe", publicationId: "one", enabled: false });
     socket.receive({ type: "reply", requestId: off.requestId, result: { type: "error", code: "request_timeout" } });
     await expect(retry).rejects.toThrow("request_timeout");
-    expect(session.getSnapshot().error).toBeNull();
+    expect(errorWhilePending).toBe("directory_storage_failed");
+    expect(session.getSnapshot().error).toBe("directory_storage_failed");
   } finally { session.close(); }
 });
 
@@ -16763,7 +16776,7 @@ test("manual picture retry reports a rejected reacquisition without retiring sib
     socket.receive({ type: "reply", requestId: off.requestId, result: { type: "done" } });
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "subscribe", publicationId: "one", enabled: true }));
     const on = socket.sent.at(-1)!; socket.receive({ type: "reply", requestId: on.requestId, result: { type: "error", code: "room_unavailable" } }); await rejected;
-    expect(session.getSnapshot().error).toBe("room_unavailable"); expect(session.getSnapshot().state?.subscriptions).toContain("two");
+    expect(session.getSnapshot().error).toBeNull(); expect(session.getSnapshot().state?.subscriptions).toContain("two");
     expect(session.getSnapshot().state?.voice.some(v => v.roomId === "first")).toBe(true); expect(pc.close).not.toHaveBeenCalled();
     expect(socket.sent.filter(c => c.type === "subscribe" && c.publicationId === "one").slice(-2)).toEqual([off, on]);
   } finally { session.close(); }
@@ -16781,6 +16794,38 @@ test("manual picture retry rejects a duplicate or failed withdrawal through the 
   } finally { session.close(); }
 });
 
+
+test.each(["voice", "publish"])("leaving voice releases a pending %s reply before rejoining", async pending => {
+  const { session, socket } = await setup(3, false);
+  const raw = remoteTrack("audio"), clone = remoteTrack("audio");
+  const contexts = microphoneMixer([remoteStream("room", [clone])]);
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => remoteStream("source", [raw]) } });
+  const next = nextSocketCommand(socket, "voice");
+  const first = session.joinVoice("first").catch(error => error);
+  try {
+    let stale = await next;
+    if (pending === "publish") {
+      const publishing = nextSocketCommand(socket, "publish");
+      socket.receive({ type: "reply", requestId: stale.requestId, result: { type: "done" } });
+      stale = await publishing;
+    }
+    await session.leaveVoice("first");
+    expect(socket.sent.at(-1)).toMatchObject({ type: "voice", roomId: "first", joined: false });
+    expect(raw.stop).toHaveBeenCalledOnce();
+    expect(contexts[0].close).toHaveBeenCalledOnce();
+    if (pending === "publish") expect(clone.stop).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(session.voiceBusy("first")).toBe(false), { timeout: 200 });
+    expect(await first).toMatchObject({ name: "AbortError" });
+
+    const listening = session.joinVoice("first", true);
+    const current = socket.sent.at(-1)!;
+    socket.receive({ type: "reply", requestId: stale.requestId, result: pending === "publish" ? { type: "done" } : { type: "error", code: "room_unavailable" } });
+    expect(session.voiceBusy("first")).toBe(true);
+    socket.receive({ type: "reply", requestId: current.requestId, result: { type: "done" } });
+    await listening;
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); await first; }
+});
 
 test("last voice leave retires an unresolved microphone request before a late permission grant", async () => {
   const { session, socket } = await setup(3, false);

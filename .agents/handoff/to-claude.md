@@ -90,3 +90,27 @@ Current shared-Web interaction tracing did not reproduce the native stall.
 The reporting WebView/OS-maximize path remains open. Existing beta.76 passed
 local image/file workflows and Windows beta.75/beta.76 Browser/App pairings;
 physical audio, Native captions and Android system download saving stay separate.
+
+## Current lifecycle follow-through
+
+Manual watch/join/retry results now belong to their keyed UI controls, without
+passing banner-policy callbacks through the public actions. Autonomous recovery
+keeps its session-owned path. Current Chrome preview verified local errors,
+source retirement before a delayed failure, and successful retry.
+
+Voice participation now cancels its pending room admission and publication on
+leave, so an old reply cannot hold the room's action lock against a fresh join.
+The same request signal and room-owned leave operation handle the committed
+publication; there is no additional retirement protocol.
+
+SDK stop now refuses a concurrent reconnect before it can close the socket
+waiting for the leave reply. A real WebSocket regression covers that ordering.
+The restored site-owner bootstrap also keeps its expected site/user through
+manual retries, validating Welcome before storing the personal credential.
+
+Hold `session.ts`, `use-channel.ts` and restore-result UI for ADR-0015 step 7.
+The isolated handoff implementation is underway: the hook will own replacement,
+and the receiving Session will acquire its own resources. We are preserving the
+existing writer commit and provisional room-creator semantics without restarting
+a retired Session or adding a restore framework. Ordinary bug fixes can still be
+reviewed independently; no storage or wire-format change is planned.
