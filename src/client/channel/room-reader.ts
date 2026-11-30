@@ -17,6 +17,32 @@ interface RoomReaderOptions {
 
 /** One reader per room binding, re-admitted on each connection. */
 export class RoomReader {
+  private follow?: { controller: AbortController; page?: Promise<void> };
+
+  cancelFollow(): Promise<void> | undefined {
+    const follow = this.follow;
+    follow?.controller.abort();
+    return follow?.page;
+  }
+
+  async followAfterSend(sent: Promise<void>, pendingPage: () => Promise<void> | undefined,
+    readLatest: (signal: AbortSignal) => Promise<void> | undefined): Promise<void> {
+    const follow = { controller: new AbortController(), page: this.cancelFollow() };
+    this.follow = follow;
+    try {
+      await sent;
+      if (follow.controller.signal.aborted) return;
+      const pending = pendingPage();
+      if (pending) await pending.catch(() => {});
+      if (!follow.controller.signal.aborted) {
+        follow.page = readLatest(follow.controller.signal)?.catch(() => {});
+        await follow.page;
+      }
+    } finally {
+      if (this.follow === follow) this.follow = undefined;
+    }
+  }
+
   private interactionSession?: RoomInteractionSession;
   private admission?: { userId: string; readyRequestId?: string };
 
@@ -130,11 +156,17 @@ export class RoomReader {
   }
 
   disconnect(): void {
+    this.cancelFollow();
     this.admission = undefined;
     this.interactionSession?.disconnected();
   }
 
-  clearInteraction(): void {
+  close(): void {
+    this.cancelFollow();
+    this.clearInteraction();
+  }
+
+  private clearInteraction(): void {
     this.admission = undefined;
     const interaction = this.interactionSession;
     if (!interaction) return;

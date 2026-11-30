@@ -7264,6 +7264,29 @@ test.each(["none", "before", "after"])("a confirmed send follows an in-flight ol
   } finally { session.close(); }
 });
 
+test.each(["cached", "uncached"])("jumping to a %s message retires an already issued automatic latest read", async target => {
+  const { session, peer } = await setup(1);
+  try {
+    await peer.history([message(5)], true);
+    await peer.history([message(4)], true, true);
+    const sending = session.sendMessage("first", "Hello 6"), chat = await peer.next();
+    peer.reply(chat, { type: "confirmed", message: message(6), inserted: true });
+    await sending;
+    const automatic = await peer.next();
+    const jump = session.loadMessage("first", target === "cached" ? 4 : 2);
+    void jump.catch(() => {});
+    peer.page(automatic, [message(6)], true);
+    if (target === "uncached") {
+      const anchored = await peer.next();
+      expect(anchored).toMatchObject({ before: 3 });
+      peer.page(anchored, [message(2)], true);
+    }
+    await jump;
+    expect(session.getSnapshot().messagesByRoom.first.map(row => row.seq)).toContain(target === "cached" ? 4 : 2);
+    expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(false);
+  } finally { session.close(); }
+});
+
 test("an unread jump started after a send keeps the history window while the seek is pending", async () => {
   const { session, peer } = await setup(1);
   try {
