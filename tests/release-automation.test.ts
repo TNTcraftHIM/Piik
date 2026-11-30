@@ -175,6 +175,9 @@ describe("release automation", () => {
       git("tag", "v1.0.0");
       // The tag might belong to an unfinished draft: publication can resume.
       expect(plan()).toMatchObject({ version: "v1.0.0", publish: true });
+      const goTest = "internal/media/inputroute/relay_test.go";
+      commit("test: cover input replies", goTest);
+      expect(plan()).toMatchObject({ version: "development", publish: false });
       for (const path of ["site/film/art.js", "site/docs/package.json", "site/docs/package-lock.json",
         "site/docs/.vitepress/config.mjs", "docs/guide/troubleshooting.md", "docs/deployment.md", "README.zh-CN.md",
         "scripts/build-website.mjs", "scripts/check-docs.mjs", "scripts/check-container.mjs", "scripts/markdown-slug.mjs", "scripts/release-notes.mjs",
@@ -195,6 +198,8 @@ describe("release automation", () => {
       commit("fix: repair playback\n\nExample text:\nfeat: is not this commit's type");
       expect(plan().version).toBe("v1.0.1");
       commit("feat(site)!: refresh the film", "site/film/art.js");
+      expect(plan()).toMatchObject({ version: "v1.0.1", revision: git("rev-parse", "HEAD"), publish: true });
+      commit("test: wait for readiness to drain", goTest);
       expect(plan()).toMatchObject({ version: "v1.0.1", revision: git("rev-parse", "HEAD"), publish: true });
       commit("feat(app): add a sharing option");
       expect(plan().version).toBe("v1.1.0");

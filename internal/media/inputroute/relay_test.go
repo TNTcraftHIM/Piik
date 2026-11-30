@@ -228,6 +228,9 @@ func TestInputReplyWriteFailureRetiresOnlyFailedLeg(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitInputChannel(t, "initial readiness did not drain", func() bool {
+		return rootLeg.BufferedAmount() == 0
+	})
 	if err := rootLeg.SendText(string(data)); !errors.Is(err, sctp.ErrOutboundPacketTooLarge) {
 		t.Fatalf("expected Pion to reject the reply before enqueue, got %v", err)
 	}
