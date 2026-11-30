@@ -7,6 +7,7 @@ import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDial
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
 import { openLauncherSite, siteEntryError, siteEntryURL } from "../lib/site-address";
+import { launcherPost } from "../lib/launcher-request";
 import "../components/living/site-bookmarks.css";
 
 const bookmarksSchema = z.object({ bookmarks: z.array(z.object({ id: z.string(), origin: z.string().url(), name: z.string() })) });
@@ -72,9 +73,8 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     if (busy) throw new Error("save_pending");
     setBookmarkBusy(true);
     try {
-      const response = await fetch(`/api/client-launcher/bookmarks${id ? `/${encodeURIComponent(id)}` : ""}`, {
-        method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
-      });
+      const response = await (method === "POST" ? launcherPost("bookmarks", body)
+        : fetch(`/api/client-launcher/bookmarks/${encodeURIComponent(id!)}`, { method }));
       if (!response.ok) throw new Error(response.status === 409 ? "bookmark_exists" : (await response.json()).detail);
       const result = bookmarksSchema.parse(await response.json());
       bookmarkRead.current?.abort();

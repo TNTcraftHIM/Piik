@@ -95,6 +95,8 @@ function collect(node: ts.Node): void {
   ts.forEachChild(node, collect);
 }
 collect(source);
+// The page's requests that change the App are made by one function. Its own source runs here, with the page's fetch.
+declarations.push(readFileSync(new URL("../src/client/lib/launcher-request.ts", import.meta.url), "utf8").replace("export function", "function"));
 if (!effect) throw new Error("Missing App launcher state-read owner");
 if (!diagnosticControl) throw new Error("Missing App launcher diagnostic control");
 const diagnosticExecutable = ts.transpileModule(`(${diagnosticControl})`, {
