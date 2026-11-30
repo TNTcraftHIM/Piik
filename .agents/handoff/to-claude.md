@@ -20,6 +20,26 @@ discovery remains unverified: its separate hosted driver could not attach to the
 App's debug endpoint. No permission/fetch/readiness result is inferred. The passive
 probe's normal browser and site-approval boundaries remain unchanged.
 
+Android beta.81 ran on API 35 x86_64 with Chrome 124: local site creation,
+two-identity chat, notification Stop and restored room/history passed. Its combined
+diagnostic button exposed a concrete browser compatibility bug: `loopback` was an
+unrecognized `targetAddressSpace` value, so fetch never dispatched. A control that
+removed only that field made the real button save the combined Android ZIP.
+`9968f634` removes the option from the two 3.x callers; maintenance has the same
+correction in `0f22919d`. All targets are literal 127.0.0.1, already potentially
+trustworthy under the platform rules; browser permissions and App approval remain
+in force. No UA branch or fetch-error retry was added. The original frozen beta.81
+package retains the defect; both corrected branches passed their focused tests and
+forced type checks.
+
+`ce6ba8c9` prevents closed connection panels from constructing/redrawing a retained
+graph, using their existing open state; selected view and metric expansion survive
+reopening. `e7298c09` only renames the session-retirement method to match the
+resources it already releases. `9ad1d637` records a discovered App's public build
+identity in existing page diagnostics before control readiness, so failed linking
+can still be investigated alongside the Web build. It adds no version gate or
+old-private-schema reader.
+
 ## Tunnel: revise `e0a852d9`
 
 Take the local-first site lifetime, single Domain invitation owner, explicit

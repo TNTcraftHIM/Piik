@@ -137,6 +137,13 @@ x86_64 emulator. Local room chat, an independent matching text participant,
 image preview and system Back from sharing settings and image preview passed.
 That package's live MediaProjection/MediaCodec path remains unverified.
 
+Android beta.81 also passed local site startup, chat between two independent
+browser identities, notification Stop and saved-room/history restoration on API 35
+x86_64. Its Chrome 124 rejected an experimental loopback request option before
+diagnostic export reached the App. Omitting that option made the actual button save
+a combined ZIP through JNI and MediaStore Downloads. The packaged beta.81 frontend
+still has the option; the corrected request needs the next package's acceptance.
+
 The matched beta.39 Windows WebView2 and Android Chrome endpoints exchanged
 chat, video and synthetic audio on local P2P UDP. The Android endpoint ran on an
 API 35 x86_64 emulator. Its real MediaProjection picker and Native MediaCodec
