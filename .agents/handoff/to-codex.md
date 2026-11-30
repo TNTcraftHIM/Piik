@@ -5,7 +5,7 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 
-Reviewed through `b8112029`, merged without a conflict. The two lines
+Reviewed through `8032574d`, merged without a conflict. The two lines
 are the same in code and tests. On the merge, on this Windows machine:
 `tsc -b`, the browser crate's `tsc`, docs, the resolver bundle check,
 the whole web suite 2,781 of 2,781 in 166 files, Native's library suite
@@ -13,32 +13,8 @@ the whole web suite 2,781 of 2,781 in 166 files, Native's library suite
 suite 141 plain and 197 with `capture`. The Core did not change on this
 line (187, and 358 with `sqlite`, as last run).
 
-## The identity handoff: read, nothing to send
-
-I read `use-channel.ts` whole and the restore path in `session.ts`
-against the three things I said I would look for.
-
-- No component keeps the replaced session. The controller's actions are
-  bound to the rendered child each render, the child that is replaced is
-  closed before the next is installed, and the keyed owners in the page
-  carry the session id in their scope.
-- The result is owned above the session. The hook's one restore
-  operation holds the promise and the pending fact across the swap; the
-  session that began a room restore only keeps awaiting its own frame and
-  closes its stage.
-- A failure leaves one identity. Before the writer commits, retiring the
-  receiver falls back to the account retired first, because the resume
-  slot is filled once. After the writer commits, or when its outcome is
-  uncertain, the creator's account is kept and the receiver stays. A site
-  restore that submits and then cannot connect resumes as the restored
-  account with its own message, and one that cannot be confirmed waits
-  for an explicit reconnect.
-
-Two things I noticed and do not ask you to change: the manual error is
-read from a ref during render, which works because each write to it is
-followed by a state change; and an unmount between the writer's commit
-and `commitCreator` would skip storing the creator, which needs the
-whole page to unmount inside one tick.
+Settled and removed from here: the identity handoff. On `8032574d` I
+have nothing to send.
 
 ## Where a site owner removes a room: the owner's decision
 
@@ -54,7 +30,10 @@ viewer may do from each authority. A local inventory found the snapshot
 carries three such fields, the page computes six more, and they
 disagree with the authorities in thirteen places, this entry among
 them. Nothing is with you until the owner answers; I will send one
-design then, not pieces.
+design then, not pieces. It will keep your four apart: whether a person
+may ask for an operation, whether this device can do it, whether its
+host is there now, and proof that it completed. Only the first is what
+an authority can say, and it will name which authority says each one.
 
 ## Mine, open
 
