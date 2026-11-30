@@ -5586,6 +5586,48 @@ test.each(["accepted", "rejected", "replaced"] as const)("successor stop follows
     expect(app.sent.filter(c => c.type === "stop_capture")).toHaveLength(1);
   } finally { session.close(); }
 });
+test.each([false, true])("switching to a room video retires waiting OBS with Browser capture %s", async browser => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup(1000, false);
+  const app = await startFixtureApp(session);
+  vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    if (browser) {
+      const stream = remoteStream("browser", [remoteTrack("video")]);
+      vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => stream } });
+      const publishing = nextSocketCommand(socket, "publish");
+      const sharing = session.startScreen("first");
+      socket.receive({ type: "reply", requestId: (await publishing).requestId, result: { type: "done" } });
+      await sharing;
+    }
+    const preparing = nextSocketCommand(app, "prepare_external_input");
+    const arming = session.startExternalScreen("first");
+    const permit = await preparing;
+    app.receive({ id: permit.id, result: { endpoint: "http://127.0.0.1:8793/whip/test", token: "test" } });
+    await arming;
+    const announcing = nextSocketCommand(socket, "start_watch");
+    const watching = session.startWatch("first", "https://media.test/video.mp4");
+    void watching.catch(() => {});
+    const start = await announcing;
+    socket.receive({ type: "reply", requestId: start.requestId, result: { type: "watch_ready", serverTime: 1000 } });
+    if (browser) {
+      await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "unpublish", successorWatchId: start.id }));
+      socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    }
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "cancel_external_input", publicationId: permit.publicationId }));
+    const updating = nextSocketCommand(socket, "update_watch");
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    socket.receive({ type: "reply", requestId: (await updating).requestId, result: { type: "done" } });
+    await watching;
+    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
+    expect(socket.sent.some(command => command.type === "stop_watch")).toBe(false);
+  } finally { session.close(); }
+});
+
 test("a rejected Native retirement rolls back the newly announced forwarding watch", async () => {
   localProviderVideo();
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
@@ -7261,6 +7303,29 @@ test.each(["none", "before", "after"])("a confirmed send follows an in-flight ol
     expect(latest).not.toHaveProperty("before");
     peer.page(latest, [message(4)], true);
     await vi.waitFor(() => expect(session.getSnapshot().messagesByRoom.first).toEqual([message(4)]));
+  } finally { session.close(); }
+});
+
+test.each(["cached", "uncached"])("jumping to a %s message retires an already issued automatic latest read", async target => {
+  const { session, peer } = await setup(1);
+  try {
+    await peer.history([message(5)], true);
+    await peer.history([message(4)], true, true);
+    const sending = session.sendMessage("first", "Hello 6"), chat = await peer.next();
+    peer.reply(chat, { type: "confirmed", message: message(6), inserted: true });
+    await sending;
+    const automatic = await peer.next();
+    const jump = session.loadMessage("first", target === "cached" ? 4 : 2);
+    void jump.catch(() => {});
+    peer.page(automatic, [message(6)], true);
+    if (target === "uncached") {
+      const anchored = await peer.next();
+      expect(anchored).toMatchObject({ before: 3 });
+      peer.page(anchored, [message(2)], true);
+    }
+    await jump;
+    expect(session.getSnapshot().messagesByRoom.first.map(row => row.seq)).toContain(target === "cached" ? 4 : 2);
+    expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(false);
   } finally { session.close(); }
 });
 
@@ -18904,6 +18969,23 @@ test('a watch that ends during source selection does not block the new share', a
     expect(start.replaceId).toBeUndefined();
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.owner).toBe(true);
   } finally { releaseReady(); session.close(); }
+});
+
+test("an unfamiliar invitation state ends only its matching read", async () => {
+  const { session, socket } = await setup();
+  try {
+    const first = session.getRoomInvite("first").catch(error => error);
+    const firstId = socket.sent.at(-1)!.requestId;
+    const second = session.getRoomInvite("second").catch(error => error);
+    const secondId = socket.sent.at(-1)!.requestId;
+    socket.receive({ type: "reply", roomId: "first", requestId: firstId,
+      result: { type: "invite_state", invitation: { state: "future_state", key: "unusable" } } });
+    expect(await first).toEqual(new Error("unknown_outcome"));
+    socket.receive({ type: "reply", roomId: "second", requestId: secondId,
+      result: { type: "invite_state", invitation: { state: "missing", futureHint: true } } });
+    expect(await second).toEqual({ state: "missing" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
+  } finally { session.close(); }
 });
 
 test("a notification leaves an invitation pending until its correlated result", async () => {

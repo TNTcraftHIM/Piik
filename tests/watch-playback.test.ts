@@ -805,6 +805,28 @@ test.each([10, 60])("delayed iframe scrubs converge when the sharer returns to %
   } finally { player.close(); }
 });
 
+test("a host seek arriving during a periodic read reaches the viewer outside its buffer", async () => {
+  vi.useFakeTimers();
+  const state: WatchMediaState = { position: 10, paused: true, rate: 1, readyState: 3, ended: false,
+    duration: 120, buffered: [[0, 20]] };
+  const read = vi.fn(async () => ({ ...state }));
+  const patch = vi.fn(async (value: object) => { Object.assign(state, value); });
+  const player = new WatchPlayer("room", false, { read, patch, ready: async () => {}, listen: () => () => {}, close() {} }, vi.fn());
+  const host = { timeline: "media" as const, position: 10, paused: true, rate: 1, anchorTime: 0 };
+  try {
+    player.calibrate(0, 0, 0);
+    player.update(host);
+    await player.ready();
+    let release!: () => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ ...state }); }));
+    await vi.advanceTimersByTimeAsync(1000);
+    player.update({ ...host, position: 60 });
+    release();
+    await player.serialize(async () => {});
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ position: 60 });
+  } finally { player.close(); }
+});
+
 test("a new shared rate supersedes the rate still pending in the provider", async () => {
   vi.useFakeTimers();
   const state: WatchMediaState = {

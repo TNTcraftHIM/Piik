@@ -155,6 +155,8 @@ test("reader observations resume with a fresh identity after reconnecting to the
 
 test("local originals remain available when the host is offline", async () => {
   const { files, update } = setupObservations();
+  let visibleAvailability: boolean | undefined;
+  files.subscribe(() => { visibleAvailability = files.originalAvailability(key, attachment, false); });
   const file = new File(["GIF89a"], attachment.name);
   const signal = new AbortController().signal;
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("quota"));
@@ -169,6 +171,9 @@ test("local originals remain available when the host is offline", async () => {
     expect(files.originalAvailability(inlineKey, attachment, true)).toBe(true);
     const inline = await files.content(inlineKey, attachment, signal, inlineImage);
     expect(await inline.text()).toBe("GIF89a");
+    expect(visibleAvailability).toBe(true);
+    update({ available: false, authorized: false });
+    expect(visibleAvailability).toBeUndefined();
   } finally { files.reset(); }
 });
 
@@ -192,6 +197,8 @@ test("gaining access to another room reads only its cached attachments and downl
 test.each(["active", "cancelled"])("a pending peer read follows the committed copy and withdraws an unreadable source when the request is %s", async request => {
   const command = vi.fn(async (_command: ChannelCommand) => {}), files = setup(command);
   const original = new File(["GIF89a"], attachment.name), copy = new File(["GIF89a"], attachment.name);
+  let visibleAvailability: boolean | undefined;
+  files.subscribe(() => { visibleAvailability = files.originalAvailability(key, attachment, false); });
   let rejectRead!: (reason: Error) => void, commit!: () => void;
   const slice = new Blob();
   const readOriginal = vi.spyOn(slice, "arrayBuffer").mockImplementation(() => new Promise((_, reject) => { rejectRead = reject; }));
@@ -217,7 +224,7 @@ test.each(["active", "cancelled"])("a pending peer read follows the committed co
     rejectRead(moved);
     await vi.waitFor(() => expect(readResult).toHaveBeenCalledExactlyOnceWith(JSON.stringify(key), 2n, "pending", new TextEncoder().encode("F89")));
     expect(failed).not.toHaveBeenCalled();
-    expect(files.originalAvailability(key, attachment, false)).toBe(true);
+    expect(visibleAvailability).toBe(true);
 
     vi.spyOn(copy, "slice").mockReturnValue(slice);
     files.data("peer", "control", "gone");
@@ -225,7 +232,7 @@ test.each(["active", "cancelled"])("a pending peer read follows the committed co
     rejectRead(moved);
     await vi.waitFor(() => expect(failed).toHaveBeenCalledExactlyOnceWith(JSON.stringify(key), "gone", "file_source_unavailable"));
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
-    expect(files.originalAvailability(key, attachment, false)).toBeUndefined();
+    expect(visibleAvailability).toBeUndefined();
   } finally { files.reset(); }
 });
 

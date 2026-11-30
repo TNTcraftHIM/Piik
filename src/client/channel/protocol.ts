@@ -202,13 +202,18 @@ const replyResultSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("unknown_outcome") }),
 ]);
 const replyResultTypes = new Set<string>(replyResultSchema.options.map(option => option.shape.type.value));
+const invitationStates = new Set<string>(roomInvitationSchema.options.map(option => option.shape.state.value));
 const replySchema = z.object({
   type: z.literal("reply"),
   requestId: id,
   roomId: id.optional(),
-  result: typeHeaderSchema.passthrough().transform(result =>
-    replyResultTypes.has(result.type) ? result : { type: "unknown_outcome" },
-  ).pipe(replyResultSchema),
+  result: typeHeaderSchema.passthrough().transform(result => {
+    if (!replyResultTypes.has(result.type)) return { type: "unknown_outcome" };
+    const invitation = result.invitation;
+    if (result.type === "invite_state" && record(invitation) && typeof invitation.state === "string"
+      && !invitationStates.has(invitation.state)) return { type: "unknown_outcome" };
+    return result;
+  }).pipe(replyResultSchema),
 });
 export const eventSchema = z.discriminatedUnion("type", [
   channelWelcomeSchema,

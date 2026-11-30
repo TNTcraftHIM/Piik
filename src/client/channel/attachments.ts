@@ -202,8 +202,10 @@ export class ChannelAttachments {
       changed = true;
     }
     for (const [id, source] of this.sources) {
-      if (!authorized.has(source.key.roomId)) this.sources.delete(id);
-      else if (!this.matchesPlan(source)) this.withdraw(source, true);
+      if (!authorized.has(source.key.roomId)) {
+        this.sources.delete(id);
+        changed = true;
+      } else if (!this.matchesPlan(source)) this.withdraw(source, true);
     }
     for (const [id, { key }] of this.savedReceipts) {
       if (!authorized.has(key.roomId)) {
@@ -356,6 +358,7 @@ export class ChannelAttachments {
     this.sources.delete(fileKeyString(key));
     void this.command({ type: "file_offer", ...key, sha256: source.attachment.sha256, available: false }).catch(() => {});
     if (removeStored) void this.store?.remove(key, source.attachment).catch(() => {});
+    this.changed();
   }
   private async retain(key: ChannelFileKey, attachment: ChannelAttachment, file: File, ownsFile: () => boolean): Promise<File | null> {
     const store = this.store, scope = this.scope;

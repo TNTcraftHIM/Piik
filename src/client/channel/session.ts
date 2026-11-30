@@ -65,7 +65,6 @@ interface RoomReading {
   socket: WebSocket | null;
   ready: Promise<void>;
   history?: Promise<void>;
-  followLatest?: symbol;
 }
 
 type RoomBackupMetadata = Extract<BackupMetadata, { kind: "room" }>;
@@ -843,7 +842,7 @@ export class ChannelSession {
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && room.authorized);
     const freshBindings = new Set(state.channel.rooms.filter(room => room.delivery
       && previousRooms?.find(previous => previous.id === room.id)?.delivery?.bindingId !== room.delivery.bindingId).map(room => room.id));
-    for (const id of freshBindings) this.readings.get(id)?.reader.clearInteraction();
+    for (const id of freshBindings) this.readings.get(id)?.reader.close();
     for (const [id, request] of this.requests) if (request.bindingId
       && !state.channel.rooms.some(room => room.id === request.roomId && room.authorized
         && room.available && room.delivery?.bindingId === request.bindingId)) {
@@ -1385,7 +1384,7 @@ export class ChannelSession {
   browse = (roomId: string): void => {
     this.roomId = roomId;
     const wanted = this.wantedReadings();
-    for (const [id, { reader }] of this.readings) if (!wanted.has(id)) reader.clearInteraction();
+    for (const [id, { reader }] of this.readings) if (!wanted.has(id)) reader.close();
     this.browseRooms();
   };
 
@@ -1414,7 +1413,7 @@ export class ChannelSession {
     for (const [id, reading] of this.readings) {
       const room = this.view.state?.channel.rooms.find(room => room.id === id);
       if (!room?.authorized || !room.available || room.delivery?.bindingId !== reading.reader.bindingId || reading.socket !== this.socket && !wanted.has(id)) {
-        reading.reader.clearInteraction(); this.readings.delete(id);
+        reading.reader.close(); this.readings.delete(id);
       }
     }
     for (const id of wanted) {
@@ -1461,7 +1460,7 @@ export class ChannelSession {
         void current.history.catch(() => {});
       }, error => {
         if (this.readings.get(id) === current && this.socket === current.socket && this.view.connection === "connected") {
-          current.reader.clearInteraction(); this.readings.delete(id);
+          current.reader.close(); this.readings.delete(id);
           this.retireReadings();
           this.patch({ error: error instanceof Error ? error.message : "operation_failed" });
         }
@@ -1473,7 +1472,7 @@ export class ChannelSession {
   private retireReadings(): void {
     const keep = this.wantedReadings();
     for (const [id, { reader }] of this.readings) if (!keep.has(id)) {
-      reader.clearInteraction(); this.readings.delete(id);
+      reader.close(); this.readings.delete(id);
       for (const [requestId, request] of this.requests) if (request.roomId === id && (request.kind === "browse" || this.histories.get(id)?.hasPage(requestId) || request.seekAfter !== undefined)) {
         this.retireRequest(requestId);
         request.reject(new DOMException("Read cancelled", "AbortError"));
@@ -1490,7 +1489,7 @@ export class ChannelSession {
     }
   }
   private clearReadings(): void {
-    for (const { reader } of this.readings.values()) reader.clearInteraction();
+    for (const { reader } of this.readings.values()) reader.close();
     this.readings.clear();
   }
 
@@ -1539,14 +1538,25 @@ export class ChannelSession {
     const attempt = this.outgoingMessages.get(roomId);
     if (attempt && attempt.bindingId === bindingId) this.outgoingMessages.delete(roomId);
   };
-  sendMessage = (roomId: string, text: string, files: DraftFile[] = [], signal?: AbortSignal, options: ChatOptions = {}, preparation?: ChatAttachmentPreparation): Promise<void> => this.action(`chat:${roomId}`, async () => {
+  sendMessage = (roomId: string, text: string, files: DraftFile[] = [], signal?: AbortSignal, options: ChatOptions = {}, preparation?: ChatAttachmentPreparation): Promise<void> => this.action(`chat:${roomId}`, () => {
+    const reading = this.readings.get(roomId);
+    const sent = this.sendChat(roomId, text, files, signal, options, preparation);
+    if (reading) void reading.reader.followAfterSend(sent,
+      () => this.pendingActions.has(`history:${roomId}`) ? reading.history : undefined,
+      follow => {
+        if (this.readings.get(roomId) === reading && this.wantedReadings().has(roomId) && this.histories.get(roomId)?.paging?.atLatest === false)
+          return this.requestHistory(roomId, undefined, false, { clearError: false, signal: follow, reportError: () => !follow.aborted });
+      }).catch(() => {});
+    return sent;
+  });
+
+  private async sendChat(roomId: string, text: string, files: DraftFile[], signal: AbortSignal | undefined, options: ChatOptions,
+    preparation?: ChatAttachmentPreparation): Promise<void> {
     signal?.throwIfAborted();
     if (files.length && !this.view.state?.channel.rooms.find(room => room.id === roomId)?.capabilities.attachments) throw new Error("attachments_unavailable");
     const sessionId = this.view.sessionId, bindingId = this.conversationBinding(roomId);
     if (!sessionId || this.view.connection !== "connected") throw new Error("disconnected");
     if (!bindingId) throw new Error("room_unavailable");
-    const reading = this.readings.get(roomId), followIntent = Symbol();
-    if (reading) reading.followLatest = followIntent;
     const draft = { text, ...structuredClone(options) }, content = JSON.stringify(draft);
     const previous = this.outgoingMessages.get(roomId);
     const retry = previous?.bindingId === bindingId && previous.content === content && previous.files.length === files.length
@@ -1578,17 +1588,7 @@ export class ChannelSession {
       if (event.type === "confirmed") this.attachments.confirmed(roomId, event.message, prepared);
     }, roomId, { signal, bindingId });
     if (this.outgoingMessages.get(roomId) === attempt) this.outgoingMessages.delete(roomId);
-    if (reading && reading.followLatest === followIntent) {
-      const follow = () => {
-        if (this.readings.get(roomId) !== reading || !this.wantedReadings().has(roomId) || reading.followLatest !== followIntent) return;
-        delete reading.followLatest;
-        if (this.histories.get(roomId)?.paging?.atLatest === false)
-          void this.requestHistory(roomId, undefined, false, { clearError: false }).catch(() => {});
-      };
-      if (reading.history && this.pendingActions.has(`history:${roomId}`)) void reading.history.then(follow, follow);
-      else follow();
-    }
-  });
+  }
   editMessage = (roomId: string, messageSeq: number, messageId: string, text: string, mentions: NonNullable<ChatOptions["mentions"]>): Promise<void> =>
     this.action(`edit-message:${roomId}:${messageId}`, () => this.request({ type: "edit_message", roomId, messageSeq, messageId, text, mentions }), false);
   deleteMessage = (roomId: string, messageSeq: number, messageId: string): Promise<void> =>
@@ -1600,11 +1600,16 @@ export class ChannelSession {
   }, false);
   clearLocalRoomCache = (roomId: string): Promise<void> =>
     this.action(`clear-local-cache:${roomId}`, () => this.attachments.clearLocalCache(roomId), false);
-  loadHistory = (roomId: string): Promise<void> => this.requestHistory(roomId, this.histories.get(roomId)?.paging?.before);
-  loadLatestHistory = (roomId: string): Promise<void> => this.requestHistory(roomId);
+  loadHistory = (roomId: string): Promise<void> => this.navigateHistory(roomId, this.histories.get(roomId)?.paging?.before);
+  loadLatestHistory = (roomId: string): Promise<void> => this.navigateHistory(roomId);
+  private async navigateHistory(roomId: string, before?: number): Promise<void> {
+    const retired = this.readings.get(roomId)?.reader.cancelFollow();
+    if (retired) await retired;
+    return this.requestHistory(roomId, before);
+  }
   loadMessage = async (roomId: string, seq: number): Promise<void> => {
-    const reading = this.readings.get(roomId);
-    if (reading) delete reading.followLatest;
+    const retired = this.readings.get(roomId)?.reader.cancelFollow();
+    if (retired) await retired;
     await this.ensureMessage(roomId, seq);
   };
 
@@ -1625,7 +1630,8 @@ export class ChannelSession {
     const room = this.view.state?.channel.rooms.find(room => room.id === roomId);
     const bindingId = room?.delivery?.bindingId;
     const reading = this.readings.get(roomId);
-    if (reading) delete reading.followLatest;
+    const retired = reading?.reader.cancelFollow();
+    if (retired) await retired;
     const guard = () => {
       signal.throwIfAborted();
       if (this.view.connection !== "connected" || this.view.sessionId !== sessionId) throw new Error("disconnected");
@@ -1667,12 +1673,11 @@ export class ChannelSession {
     const readByRoom = this.readMarkers.advance(state.channel.rooms, roomId, seq);
     if (readByRoom !== this.view.readByRoom) this.patch({ readByRoom });
   };
-  private requestHistory(roomId: string, before?: number, replace = false, options: { clearError?: boolean; signal?: AbortSignal; bindingId?: string } = {}): Promise<void> {
+  private requestHistory(roomId: string, before?: number, replace = false, options: { clearError?: boolean; reportError?: () => boolean; signal?: AbortSignal; bindingId?: string } = {}): Promise<void> {
     const reading = this.readings.get(roomId);
-    if (reading) delete reading.followLatest;
     const pending = this.pendingActions.has(`history:${roomId}`);
     const loading = this.action(`history:${roomId}`, () => this.request(
-      fullHistoryCommand(roomId, before), undefined, roomId, { signal: options.signal, replaceHistory: replace, bindingId: options.bindingId }), !options.signal, options);
+      fullHistoryCommand(roomId, before), undefined, roomId, { signal: options.signal, replaceHistory: replace, bindingId: options.bindingId }), options.reportError ?? !options.signal, options);
     if (reading && !pending) reading.history = loading;
     return loading;
   }
@@ -3901,6 +3906,7 @@ export class ChannelSession {
         await this.request({ type: "unpublish", publicationId, successorWatchId }, undefined, local.roomId);
         if (this.local.get(publicationId) !== local) throw new DOMException("Capture replaced", "AbortError");
         this.retireCapture(publicationId);
+        await this.app?.cancelExternalInput(publicationId);
       } else {
         if (!this.app) throw new Error("capture_unavailable");
         await this.app.stopCapture(publicationId, successorWatchId);

@@ -181,7 +181,8 @@ test('Node text conversation ignores unrelated media descriptions and retains si
 
 test('a rejected room selection can be retried without exposing or mixing unconfirmed rooms', async () => {
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
-  const [sessionId, userId] = Array.from({ length: 2 }, () => randomUUID());
+  const userId = randomUUID();
+  let sessionId = randomUUID();
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(server, 'listening');
   const address = server.address();
@@ -190,6 +191,8 @@ test('a rejected room selection can be retried without exposing or mixing unconf
   const client = new TextParticipant({ url: origin.replace('http:', 'ws:') + '/prototype/channel', origin, name: 'Text fixture' });
   const ready: ReturnType<typeof client.summary>[] = [];
   client.on('ready', summary => ready.push(summary));
+  const credentialOwners: ReturnType<typeof client.summary>[] = [];
+  client.on('credential', () => credentialOwners.push(client.summary()));
   const state = (reading: boolean) => ({ channel: { hostingMode: 'hosted',
     rooms: [{ id: 'valid', authorized: true, available: true, reading }] }, sessions: [] });
   server.on('connection', socket => socket.on('message', raw => {
@@ -208,6 +211,7 @@ test('a rejected room selection can be retried without exposing or mixing unconf
   }));
   try {
     await client.connect();
+    expect(credentialOwners).toMatchObject([{ userId, sessionId }]);
     await expect(client.browse('missing')).rejects.toThrow('room_unavailable');
     expect(client.summary()).toMatchObject({ roomId: undefined, reading: false });
     expect(ready).toEqual([]);
@@ -219,7 +223,9 @@ test('a rejected room selection can be retried without exposing or mixing unconf
     expect(ready).toMatchObject([{ roomId: 'valid', reading: true }]);
     await expect(client.browse('other')).rejects.toThrow('room_already_selected');
 
+    sessionId = randomUUID();
     await client.reconnect();
+    expect(credentialOwners.at(-1)).toMatchObject({ userId, sessionId });
     expect(ready).toMatchObject([{ roomId: 'valid', reading: true }, { roomId: 'valid', reading: true }]);
   } finally {
     await client.stop();

@@ -189,6 +189,36 @@ mod tests {
     }
 
     #[test]
+    fn unfamiliar_udp_preparation_keeps_the_pair_without_granting_preparation() {
+        use crate::wire::UdpPreparation;
+
+        let mut frame = serde_json::to_value(welcome()).unwrap();
+        let pair_id = Uuid::from_u128(1);
+        frame["state"]["pairs"] = json!([{
+            "id": pair_id, "peerId": Uuid::from_u128(2), "rooms": ["friends"],
+            "outgoing": [], "incoming": [],
+        }]);
+        let mut decoder = StateImageDecoder::default();
+        for (preparation, expected) in [
+            (json!("available"), Some(UdpPreparation::Available)),
+            (json!("future_method"), None),
+            (Value::Null, None),
+        ] {
+            frame["state"]["pairs"][0]["udpPreparation"] = preparation;
+            let event = decoder.decode(&frame.to_string()).unwrap();
+            let pair = &snapshot(&event).unwrap().pairs[0];
+            assert_eq!(pair.id, pair_id);
+            assert_eq!(pair.rooms, ["friends"]);
+            assert_eq!(pair.udp_preparation, expected);
+            frame["type"] = json!("state");
+        }
+        for malformed in [json!(""), json!({"available": true})] {
+            frame["state"]["pairs"][0]["udpPreparation"] = malformed;
+            assert_eq!(decoder.decode(&frame.to_string()).err(), Some("invalid_channel_event"));
+        }
+    }
+
+    #[test]
     fn incompatible_welcome_is_rejected_before_reading_its_state() {
         let full = serde_json::to_value(welcome()).unwrap();
         let mut previous = full.clone();

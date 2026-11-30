@@ -1158,7 +1158,10 @@ async fn resumed_session_releases_stopped_driver_and_accepts_fresh_generation() 
         while let Some(frame) = remote.next().await {
             let value: serde_json::Value = serde_json::from_str(&frame?.into_text()?)?;
             if value["requestId"] == "native-leave" {
-                remote.close(None).await?;
+                remote.send(Message::Text(
+                    r#"{"type":"reply","requestId":"native-leave","result":{"type":"future_outcome"}}"#.into(),
+                )).await?;
+                assert!(matches!(remote.next().await, Some(Ok(Message::Close(_)))));
                 return Ok::<(), anyhow::Error>(());
             }
         }

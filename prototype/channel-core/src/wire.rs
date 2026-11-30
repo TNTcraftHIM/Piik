@@ -702,6 +702,16 @@ pub enum UdpPreparation {
     Available,
 }
 
+fn optional_udp_preparation<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<UdpPreparation>, D::Error> {
+    match Option::<String>::deserialize(value)?.as_deref() {
+        Some("available") => Ok(Some(UdpPreparation::Available)),
+        Some(key) if !short_wire_key(key) => Err(serde::de::Error::custom("invalid_udp_preparation")),
+        _ => Ok(None),
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UdpSignal {
@@ -1060,7 +1070,7 @@ pub struct SessionInfo {
 pub struct PairInfo {
     pub id: Uuid,
     // Core authorizes bounded UDP preparation on this pair's existing RTC.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional_udp_preparation")]
     pub udp_preparation: Option<UdpPreparation>,
     pub peer_id: Uuid,
     #[serde(default)]
