@@ -113,6 +113,16 @@ over six seconds; old H.264 producer and disabled membership were retired. This
 supports reuse of the current owners, not an accepted automatic initiation rule.
 Keep stable-window encoding cost separate from receiver quality.
 
+An explicit ordering control switched immediately after a real pool poll. The
+next poll began fallback 498.6 ms later. In that interval, 15 old-producer H.264
+frames kept their H.264 payload type and matched actual receiver presentation;
+they were not mislabeled AV1 in this Chrome run. First confirmed AV1 presentation
+was 610.9 ms after parameter acceptance, with no reported freeze. Thus API
+acceptance can precede the actual format change. Prefer an explicit operation
+that leaves the pool and settles its writer before changing the sender's codec,
+then proves output before re-entry. This revised order still needs its control;
+the observation is not a reason to tune the background poll.
+
 ## Playback and remaining controls
 
 `8f41fc5b` repairs a host clock refresh bypassing the one-second playing tolerance.

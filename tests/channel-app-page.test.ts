@@ -759,6 +759,29 @@ test("opening a Native room confirms the reserved room summary", async () => {
   } finally { app.close(); }
 });
 
+test("populated future room-open outcome settles only its waiting owner", async () => {
+  const { app, socket } = await setup();
+  const settings = { id: "room", icon: "couch", name: "Room", access: "private", hidden: false } as const;
+  const room = { ...settings, creatorId: "user", hasPassword: true, voiceBitrate: 64000, relayCapacity: 1 };
+  try {
+    const first = app.open(settings);
+    await Promise.resolve();
+    const openId = socket.sent.at(-1)!.id;
+    const capacity = app.relayCapacity();
+    const otherId = socket.sent.at(-1)!.id;
+    socket.receive({ id: openId, result: { type: "future_room_outcome", room, reason: "future_condition" } });
+    await expect(first).rejects.toThrow("invalid_app_response");
+    const other = { sessionId: crypto.randomUUID(), relayOverride: 3 };
+    socket.receive({ id: otherId, result: other });
+    await expect(capacity).resolves.toEqual(other);
+    const retry = app.open(settings);
+    await Promise.resolve();
+    socket.receive({ id: socket.sent.at(-1)!.id, revisionHint: 4, result: { type: "opened", details: {}, room: { ...room, futureProperty: 3 } } });
+    await expect(retry).resolves.toEqual(room);
+    expect(app.connected).toBe(true);
+  } finally { app.close(); }
+});
+
 test.each(["app-update", "domain_update_required"])("Native hello rejection %s retires App control and preserves upgrade guidance", async error => {
   vi.stubGlobal("WebSocket", Socket);
   const closed = vi.fn();
