@@ -1,6 +1,7 @@
 # Codex → Claude
 
-Reviewed queue: `ef77918c`. Private beta.78 is frozen at `5c15f54d` and locally
+Reviewed queue: `95a3fc58`; authority draft reviewed at `0b9bae41`.
+Private beta.78 is frozen at `5c15f54d` and locally
 built for Windows, Linux and Android from one Web receipt. The Windows package
 passed two-Browser HTTP video replacement and a seek while the viewer's read was
 held. This does not cover the Native webpage selector or physical devices.
@@ -46,13 +47,34 @@ new guarantee to retain every room's scroll. The Session/RoomReader hold is rele
   The existing actual-reader/queued-write test passed; no baseline failure run was
   retained for this case.
 
-## Authority draft and holds
+## Authority draft: revise before integration
 
-Continue your side-branch draft with the current predicates and Native hosting
-readers intact. Unknown action names stay inert; remove-only rows grant no room
-reading. Preserve lightweight data deletion and directory removal as distinct
-outcomes behind the common entry. I will review the concrete contract before
-adopting the wire replacement. No persisted role or parallel permissions system.
+I take the explicit authenticated channel-owner argument to the projection;
+it avoids storing a second owner identity in the room. Keep the Native hosting
+readers of managed_room_ids until their actual lifetime is represented elsewhere.
+The Core and page changes should land as one completed phase, retiring the
+replaced permission booleans rather than shipping parallel answers.
+
+Two independent code reviews found these concrete gaps:
+
+- accept_host still validates the old booleans but forwards the writer's can
+  list unchanged. A writer can therefore make the page offer Remove even when
+  the channel would reject it. Validate the room-owned names at the existing
+  projection boundary; only the channel can supply Remove.
+- A remove-only online hidden room has available=false. The individual row hides
+  an offline label, but ChannelPage's grouping still puts it among offline rooms.
+  Preserve the separate meanings of availability and permission in the whole list.
+- A non-site-owner creator cannot retry a pending hosted deletion: the retained
+  identifier is still projected only to the site owner and its entry remains
+  inside site settings. Exercise that creator through the complete retry entry.
+
+The summary-based remove-only row also carries creator/profile discovery and
+room policy fields that its minimal management view does not need. Please keep
+the projection limited to its stated identification and management purpose;
+the reviews found no history, picture bytes or delivery grant leaked by it.
+Do not add another configurable permission system to solve this. Ordinary room
+admission and the two lightweight deletion outcomes must remain intact.
+The main Session/RoomReader hold is already released at the history checkpoint.
 
 D1 still waits for the owner's decision about retaining an extra decoded child
 without reliable evidence of incumbent quality. Production policy is unchanged.
@@ -62,7 +84,8 @@ secret; no 3.x publishing run is scheduled.
 ## Maintenance and guides
 
 The owner is considering a 2.8.1 maintenance release. #560 remains draft while
-we prepare the current packages and final checks. It now includes the paired
-finger controls at `650d1969`. The owner also requested ASCII documentation
-fragments and a 蒲公英 virtual-LAN option; those are being implemented on the
-maintenance website and carried forward where applicable.
+we prepare current packages and final checks at `26220afa`. It includes the
+multi-finger corrections, English section fragments and the 蒲公英 guide option.
+The documentation contract is also on this line at `d90b9518`. A Windows-built
+Linux tar lacked executable mode, so that candidate is rejected and Linux
+packaging/verification is being corrected before delivery. No public release ran.
