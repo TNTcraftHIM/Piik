@@ -131,6 +131,27 @@ changed permission and IP masking together. Neither is an isolated cause;
 and [WebRTC connectivity](https://chromestatus.com/feature/5065884686876672)
 need separate evidence. This control is not a release acceptance gate.
 
+### Matched Host And Relay Control
+
+The local control at 0e61a591 used ChannelTransport and BrowserEncodingPool
+with two Viewers, once per configuration for about six seconds. Both
+paths requested 854×480 at 30 fps with detail capture intent. At 6 Mbit/s,
+all receiver dimensions matched the request and sender quality limitation
+reported none. In the Host run, the pool encoded 170 frames for both
+Viewers, which each decoded 170. Ordinary sending encoded and each Viewer
+decoded 177 frames per path. The source produced 183 frames with pooling and
+182 with ordinary sending.
+
+| Sending endpoint at 2.6 Mbit/s | Viewer B presented frames, ordinary → pooled | Largest confirmed gap between consecutive compositor presentations, ordinary → pooled |
+| --- | ---: | ---: |
+| Host | 68 → 117 | 314 → 515 ms |
+| Relay | 70 → 158 | 375 → 165 ms |
+
+The pooled relay's 237.1 ms sample spans three presentations with unknown
+individual spacing. CPU cost and field
+performance remain unmeasured, and encoder sharing depends on the
+outputs using the same encoding configuration.
+
 ### Balanced Startup And Recovery
 
 Serial Chrome 152 checks on 2026-09-25 reproduced two composition defects in

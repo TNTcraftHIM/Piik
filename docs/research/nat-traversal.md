@@ -279,7 +279,7 @@ different public IPs. On another multi-exit campus network, both observed the
 same IP in all four runs. The same-port defaults also produced apparently
 sequential mappings on a campus where peer destinations used separate counters.
 In this survey Cloudflare answered in 34 of 35 runs and Google in all 35.
-The third current default on UDP 443 was outside this field sample.
+The third current default, Nextcloud on UDP 443, was outside this field sample.
 
 Concurrent STUN transactions preserved original send order for classification
 while receiving independently. With delayed replies and a dropped first request,
@@ -305,6 +305,17 @@ The final one-reply and two-reply positive controls each ran once.
 Two partially observed sequential peers remained unreachable. If the retained
 endpoint's mapping varies toward the peer, the bounded search can exhaust its
 targets. Ordinary ICE keeps its independently gathered candidates.
+
+The multi-exit draft (992b0d1d) remains a study. A kernel NAT control used
+destination-selected, port-preserving exits and endpoint-dependent filtering.
+The stable endpoint completed authenticated preparation. An unknown exit
+returned Unavailable after about five seconds. In the matched media runs,
+ordinary ICE and the draft each decoded 30 more frames at 640×360. The
+draft's media traveled on a competing ordinary ICE tuple, leaving the value
+of the prepared tuple unproved. Revisit multi-exit preparation if it
+recovers decoded media through a selected prepared tuple on a field pair
+where ordinary ICE fails, or shows a repeatable first-picture gain under
+matched conditions.
 
 ### External Forwarding And Participant Relays
 

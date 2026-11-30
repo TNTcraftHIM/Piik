@@ -72,6 +72,7 @@ body {
 }
 
 button, input, select { font: inherit; color: inherit; }
+:where(input:not(:disabled), textarea:not(:disabled))::placeholder { color: var(--muted); opacity: 1; }
 button { cursor: pointer; touch-action: manipulation; }
 button:disabled { cursor: not-allowed; opacity: 0.4; }
 input[type="checkbox"]:not(:disabled) { cursor: pointer; }
