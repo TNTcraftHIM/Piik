@@ -524,7 +524,7 @@ impl RoomProjection {
                     .or_default() |= waiting;
             }
         };
-        for (&receiver, view) in self.views.iter().filter(|(_, view)| view.authorized) {
+        for (&receiver, view) in self.views.iter().filter(|(_, view)| view.reads()) {
             for id in &view.subscriptions {
                 let Some(publication) = publishers.get(id) else {
                     continue;
@@ -558,7 +558,7 @@ impl RoomProjection {
     fn file_activity(&self) -> Vec<crate::wire::FileActivity> {
         self.views
             .iter()
-            .filter(|(_, view)| view.authorized)
+            .filter(|(_, view)| view.reads())
             .filter_map(|(session, view)| {
                 let sending = view
                     .files
@@ -575,7 +575,7 @@ impl RoomProjection {
     }
 
     pub(crate) fn visible_recipient(&self, view: &RoomRecipient) -> bool {
-        view.authorized || (!self.summary.hidden && view.transit_endpoint.is_none())
+        view.reads() || (!self.summary.hidden && view.transit_endpoint.is_none())
     }
 
     /// Assemble only the recipient's authorized view; the host owns these rights.
@@ -588,7 +588,7 @@ impl RoomProjection {
             return None;
         }
         let mut snapshot = RoomSnapshot {
-            watch_activities: if view.authorized {
+            watch_activities: if view.reads() {
                 self.watch_activities.clone()
             } else {
                 vec![]
@@ -596,8 +596,8 @@ impl RoomProjection {
             watch_subscriptions: view.watch_subscriptions.clone(),
             watch_bytes: view.watch_bytes.clone(),
             room: Room {
-                history_lineage: (available && view.authorized).then_some(self.history_lineage),
-                last_message_seq: if view.authorized {
+                history_lineage: (available && view.reads()).then_some(self.history_lineage),
+                last_message_seq: if view.reads() {
                     self.last_message_seq
                 } else {
                     0
@@ -605,7 +605,7 @@ impl RoomProjection {
                 id: self.summary.id.clone(),
                 name: self.summary.name.clone(),
                 icon: self.summary.icon.clone(),
-                picture: if available && view.authorized && view.reading {
+                picture: if available && view.reads() && view.reading {
                     self.picture.clone()
                 } else {
                     None
@@ -618,8 +618,7 @@ impl RoomProjection {
                 relay_capacity: self.summary.relay_capacity,
                 relay_override: view.relay_override,
                 service_relay: None,
-                authorized: view.authorized,
-                can_manage: view.can_manage,
+                can: view.can.clone(),
                 reading: view.reading,
                 available,
                 delivery: None,
@@ -628,24 +627,24 @@ impl RoomProjection {
                 file_availability: view
                     .file_availability
                     .clone()
-                    .filter(|_| view.authorized && view.reading && available),
-                participant_session_ids: if view.authorized && available {
+                    .filter(|_| view.reads() && view.reading && available),
+                participant_session_ids: if view.reads() && available {
                     self.participant_session_ids.clone()
                 } else {
                     vec![]
                 },
-                file_activity: if view.authorized && available {
+                file_activity: if view.reads() && available {
                     self.file_activity()
                 } else {
                     vec![]
                 },
             },
-            publications: if view.authorized {
+            publications: if view.reads() {
                 self.publications.clone()
             } else {
                 vec![]
             },
-            voice: if view.authorized {
+            voice: if view.reads() {
                 self.voice.clone()
             } else {
                 vec![]
@@ -1445,7 +1444,7 @@ mod tests {
             );
             let output = host.finish(None).unwrap();
             let room = output.projection.snapshot(session, true).unwrap().room;
-            assert!(room.authorized && room.hidden);
+            assert!(room.reads() && room.hidden);
             assert!(!room.reading);
             if session == native {
                 assert_eq!(serde_json::to_value(host.policy()).unwrap(), before);
@@ -1657,7 +1656,7 @@ impl RoomHost {
             }
         };
         let actor = endpoint.member.user_id;
-        let moderator = self.room.policy().manages(actor) || actor == authority.channel_owner_id;
+        let moderator = self.room.policy().moderates(actor, authority.channel_owner_id);
         let work = match command {
             ConversationCommand::Unknown => self
                 .room
@@ -2207,7 +2206,7 @@ impl RoomHost {
         HostOutput {
             binding_id: authority.binding_id,
             revision: authority.revision,
-            projection: self.room.projection(&authority.endpoints),
+            projection: self.room.projection(&authority.endpoints, authority.channel_owner_id),
             reply,
         }
         .within_domain_frame()

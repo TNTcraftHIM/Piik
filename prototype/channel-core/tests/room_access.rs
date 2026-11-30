@@ -168,7 +168,7 @@ fn channel_owner_removal_retires_an_offline_rooms_invite_and_creator_restore() {
         .channel
         .rooms
         .iter()
-        .any(|room| room.id == id && room.authorized));
+        .any(|room| room.id == id && room.reads()));
     let summary = piik_channel_core::host::RoomSummary::from_policy(&network.policy(&id));
 
     let disconnected = network.authority.disconnect(creator, 200);
@@ -682,7 +682,7 @@ fn room_invitation_reads_are_manager_only_and_never_rotate_the_current_link() {
         .channel
         .rooms
         .iter()
-        .any(|value| value.id == room && value.authorized));
+        .any(|value| value.id == room && value.reads()));
     command(
         &mut network,
         creator,
@@ -724,7 +724,7 @@ fn open_site_visitors_enter_public_rooms_without_future_private_grants() {
         .channel
         .rooms
         .iter()
-        .any(|r| r.id == public && r.authorized));
+        .any(|r| r.id == public && r.reads()));
     assert!(!initial.channel.rooms.iter().any(|r| r.id == private));
     assert!(!network.policy(&public).grants.contains(&user));
     command(
@@ -760,7 +760,7 @@ fn open_site_visitors_enter_public_rooms_without_future_private_grants() {
         .channel
         .rooms
         .iter()
-        .any(|r| r.id == private && r.authorized));
+        .any(|r| r.id == private && r.reads()));
     let replacement = invite(&mut network, creator, &private);
     assert!(!network.policy(&private).accepts_invite(&key));
     assert!(network.policy(&private).accepts_invite(&replacement));
@@ -1138,7 +1138,7 @@ fn private_room_entry_and_revoke_preserve_site_identity_and_other_activity() {
         .channel
         .rooms
         .iter()
-        .any(|r| r.id == room && r.authorized));
+        .any(|r| r.id == room && r.reads()));
     let guest_user = initial
         .sessions
         .iter()
@@ -1254,7 +1254,8 @@ fn private_room_entry_and_revoke_preserve_site_identity_and_other_activity() {
         json!({"type":"update_room","icon":"couch","roomId":room,"name":"Renamed","access":"private","hidden":true}),
     );
     rejected(updated);
-    assert!(!core.state(owner).channel.rooms.iter().any(|r| r.id == room));
+    assert!(core.only_removable(owner, &room));
+    assert!(!core.state(outsider).channel.rooms.iter().any(|r| r.id == room));
 }
 
 #[test]
@@ -1286,7 +1287,7 @@ fn public_to_private_requires_explicit_grant_and_password_rotation_keeps_existin
             .iter()
             .find(|r| r.id == room)
             .unwrap()
-            .authorized
+            .reads()
     );
     assert_eq!(
         core.peer_request(
@@ -1315,7 +1316,7 @@ fn public_to_private_requires_explicit_grant_and_password_rotation_keeps_existin
         .channel
         .rooms
         .iter()
-        .any(|entry| entry.id == room && entry.authorized));
+        .any(|entry| entry.id == room && entry.reads()));
     let first = invite(&mut core, creator, &room);
     let second = invite(&mut core, creator, &room);
     assert_ne!(first, second);
@@ -1330,7 +1331,7 @@ fn public_to_private_requires_explicit_grant_and_password_rotation_keeps_existin
         .channel
         .rooms
         .iter()
-        .any(|candidate| candidate.id == room && candidate.authorized));
+        .any(|candidate| candidate.id == room && candidate.reads()));
     command(
         &mut core,
         creator,
@@ -1341,7 +1342,7 @@ fn public_to_private_requires_explicit_grant_and_password_rotation_keeps_existin
         .channel
         .rooms
         .iter()
-        .any(|entry| entry.id == room && entry.authorized));
+        .any(|entry| entry.id == room && entry.reads()));
     let another = Uuid::new_v4();
     admit(&mut core, another, json!({"type":"join","name":"Another"}));
     rejected(command(
@@ -1432,8 +1433,8 @@ fn separate_domain_and_room_checkpoints_restore_identity_without_reviving_media(
         .rooms
         .iter()
         .any(|candidate| candidate.id == room
-            && candidate.authorized
-            && candidate.can_manage
+            && candidate.reads()
+            && candidate.manages()
             && candidate.available));
     let browsing = command(
         &mut restored,
@@ -1754,7 +1755,7 @@ fn domain_snapshot_forms_preserve_baseline_authority() {
                 assert_eq!(channel["hostingMode"], hosting_name(mode));
                 let row = channel["rooms"].as_array().unwrap().iter()
                     .find(|row| row["id"].as_str() == Some(room.as_str())).expect("creator sees the room");
-                assert_eq!(row["authorized"], true);
+                assert!(row["can"].as_array().unwrap().iter().any(|name| name == "read"));
                 if target == full {
                     assert_eq!(channel["roomCreationPolicy"], policy_name(policy));
                     assert_eq!(row["access"], access_name(access));
@@ -1802,7 +1803,7 @@ fn conversation_snapshot_follows_current_connection_and_room_authority() {
     let baseline = state(effects, full);
     assert_eq!(baseline.channel.rooms.len(), 2);
     assert!(baseline.channel.rooms.iter().any(|room| room.id == public && room.reading));
-    assert!(baseline.channel.rooms.iter().any(|room| room.id == listed && !room.authorized));
+    assert!(baseline.channel.rooms.iter().any(|room| room.id == listed && !room.reads()));
     assert!(!baseline.channel.rooms.iter().any(|room| room.id == hidden));
 
     let reopen = |form| json!({
@@ -1812,8 +1813,10 @@ fn conversation_snapshot_follows_current_connection_and_room_authority() {
     let project = |state: &Snapshot| json!({
         "channel":{"hostingMode":state.channel.hosting_mode,
           "rooms":state.channel.rooms.iter().map(|room| {
-            let mut fields = json!({"id":room.id,"authorized":room.authorized,
-                "available":room.available,"reading":room.reading});
+            let mut fields = json!({"id":room.id,"available":room.available,"reading":room.reading});
+            if !room.can.is_empty() {
+                fields["can"] = json!(room.can);
+            }
             if let Some(delivery) = &room.delivery {
                 fields["delivery"] = json!(delivery);
             }
@@ -1852,7 +1855,7 @@ fn conversation_snapshot_follows_current_connection_and_room_authority() {
     let revoked: Value = serde_json::to_value(revoked).unwrap();
     assert_eq!(revoked["type"], "state");
     assert!(revoked["state"]["channel"]["rooms"].as_array().unwrap().iter()
-        .any(|room| room["id"] == public && room["authorized"] == false && room.get("delivery").is_none()));
+        .any(|room| room["id"] == public && room.get("can").is_none() && room.get("delivery").is_none()));
 
     let effects = command(&mut network, restored, reopen("future-form"));
     assert_eq!(effects.close, [text]);

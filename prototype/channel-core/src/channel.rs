@@ -262,7 +262,7 @@ impl Channel {
                     .set_profile(name, avatar)?;
             }
             Command::UpdateDomain { name, icon, ask_unnamed_member_name } => {
-                if user_id != self.identity.owner_id {
+                if !self.manages_site(user_id) {
                     return Err("forbidden");
                 }
                 let name = name.map(|name| title(&name).ok_or("invalid_domain_name")).transpose()?;
@@ -284,7 +284,7 @@ impl Channel {
                 broadcast = true;
             }
             Command::SetRoomCreationPolicy { policy } => {
-                if user_id != self.identity.owner_id {
+                if !self.manages_site(user_id) {
                     return Err("forbidden");
                 }
                 if self.room_creation_policy != policy {
@@ -534,7 +534,7 @@ impl Channel {
                             .watch_bytes
                             .iter()
                             .any(|plan| plan.receiving || plan.source.session_id == *session);
-                    if endpoints[session].can_use_peer_transport && (view.transit_endpoint.is_some() || (view.authorized && ordinary)) {
+                    if endpoints[session].can_use_peer_transport && (view.transit_endpoint.is_some() || (view.reads() && ordinary)) {
                         routable_sessions.insert(*session);
                     }
                 }
@@ -542,7 +542,7 @@ impl Channel {
                 let readable_sessions: BTreeSet<_> = projection
                     .views
                     .iter()
-                    .filter_map(|(session, view)| view.authorized.then_some(*session))
+                    .filter_map(|(session, view)| view.reads().then_some(*session))
                     .collect();
                 projection
                     .publications
@@ -622,14 +622,15 @@ impl Channel {
                         file.downstream
                             .retain(current_byte_peer);
                     }
-                    if !view.authorized {
+                    if !view.reads() {
                         view.files
                             .retain(|file| file.upstream.is_some() && !file.downstream.is_empty());
                         view.watch_bytes
                             .retain(|plan| plan.upstream.is_some() && !plan.downstream.is_empty());
                     }
+                    let reads = view.reads();
                     view.watch_subscriptions.retain(|subscription| {
-                        view.authorized
+                        reads
                             && projection
                                 .watch_activities
                                 .iter()
@@ -638,7 +639,7 @@ impl Channel {
                     view.subscriptions
                         .retain(|id| projection.publications.iter().any(|p| p.id == *id));
                     view.screen_helpers.retain(|id, &mut helper| {
-                        view.authorized && view.subscriptions.contains(id)
+                        reads && view.subscriptions.contains(id)
                             && readable_sessions.contains(&helper)
                             && screen_helper_pair(*session, helper, &endpoints)
                     });
@@ -696,7 +697,7 @@ impl Channel {
             .find_map(|room| {
                 let projection = room.projection()?;
                 let view = projection.views.get(&controller)?;
-                if !view.authorized || !view.subscriptions.contains(&publication) {
+                if !view.reads() || !view.subscriptions.contains(&publication) {
                     return None;
                 }
                 let source = projection
@@ -813,7 +814,7 @@ impl Channel {
                     let old = crate::wire::ViewSource::Screen(*publication_id);
                     self.remote.iter().find_map(|(id, room)| {
                         let view = room.projection()?.views.get(&session)?;
-                        (view.authorized && view.handoffs.iter().any(|p| p.predecessor == old))
+                        (view.reads() && view.handoffs.iter().any(|p| p.predecessor == old))
                             .then(|| id.clone())
                     })
                 })
@@ -924,6 +925,30 @@ impl Channel {
         let creation = self.prepare_creation(session, room)?;
         self.reserve_creation(&creation)?;
         Ok(creation.summary)
+    }
+
+    fn manages_site(&self, user: Uuid) -> bool {
+        user == self.identity.owner_id
+    }
+
+    /// What the site lets this person ask of it, by the checks its commands make.
+    fn permissions(&self, user: Uuid) -> Vec<Permission> {
+        Permission::held([
+            (Permission::CreateRoom, self.check_room_creator(user).is_ok()),
+            (Permission::ManageSite, self.manages_site(user)),
+        ])
+    }
+
+    /// What a room's writer may say of one recipient. A name this build knows
+    /// must hold by the facts the site has, and the site's own names are never
+    /// a writer's to give. A name it does not know is not passed on.
+    fn writer_may_say(&self, view: &crate::RoomRecipient, user: Uuid, creator: Uuid) -> bool {
+        view.can.iter().all(|permission| match permission {
+            Permission::Read | Permission::Other(_) => true,
+            Permission::Manage => view.reads() && user == creator,
+            Permission::Moderate => view.reads() && (user == creator || self.manages_site(user)),
+            Permission::Remove | Permission::CreateRoom | Permission::ManageSite => false,
+        })
     }
 
     pub(crate) fn check_room_creator(&self, user: Uuid) -> Result<(), &'static str> {
@@ -1447,7 +1472,7 @@ impl Channel {
         id: &str,
         session: Uuid,
         connection: Uuid,
-        output: HostOutput,
+        mut output: HostOutput,
         now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
@@ -1526,7 +1551,7 @@ impl Channel {
             .filter(|session| *session != binding.session());
         let participant = |session: &Uuid| {
             Some(*session) != service_only
-                && projection.views.get(session).is_some_and(|view| view.authorized)
+                && projection.views.get(session).is_some_and(|view| view.reads())
         };
         if projection.views.len() > MAX_SESSIONS
             // Each publication can retain committed and prepared tree flows.
@@ -1574,7 +1599,7 @@ impl Channel {
                 .views
                 .iter()
                 .filter_map(|(session, view)| {
-                    (view.authorized
+                    (view.reads()
                         && view
                             .watch_subscriptions
                             .iter()
@@ -1637,10 +1662,8 @@ impl Channel {
                                 flow.sender == *recipient || flow.receiver == *recipient
                             })
                             || byte_transit(view)))
-                || view.can_manage
-                    && (!view.authorized
-                        || endpoints[recipient].member.user_id != projection.summary.creator_id)
-                || view.members.is_some() && !view.can_manage
+                || !self.writer_may_say(view, endpoints[recipient].member.user_id, projection.summary.creator_id)
+                || view.members.is_some() && !view.manages()
                 || view
                     .relay_override
                     .is_some_and(|capacity| capacity > crate::MAX_RELAY_CAPACITY)
@@ -1750,7 +1773,7 @@ impl Channel {
                         !projection
                             .views
                             .get(&source)
-                            .is_some_and(|view| view.authorized)
+                            .is_some_and(|view| view.reads())
                     })
                 {
                     return Err("invalid_room_projection");
@@ -1867,7 +1890,7 @@ impl Channel {
                             .views
                             .get(&viewer.session_id)
                             .is_some_and(|view| {
-                                view.authorized && view.subscriptions.contains(&publication.id)
+                                view.reads() && view.subscriptions.contains(&publication.id)
                             })
                 })
                 || !endpoints
@@ -2007,6 +2030,9 @@ impl Channel {
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
+        for view in output.projection.views.values_mut() {
+            view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
+        }
         let unchanged_projection = room.apply_output(output.revision, output.projection);
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
@@ -2104,7 +2130,7 @@ impl Channel {
         let view = room
             .snapshot(member, session, true)
             .ok_or("room_unavailable")?;
-        if !view.room.authorized {
+        if !view.room.reads() {
             return Err("room_access_required");
         }
         let projection = room.projection().ok_or("room_unavailable")?;
@@ -2136,7 +2162,7 @@ impl Channel {
                 })
             })
             .transpose()?;
-        let relay = self.service_relay(view.room.can_manage && projection.allow_service_relay);
+        let relay = self.service_relay(view.room.manages() && projection.allow_service_relay);
         let mut scope = room.planning_sessions(self.service_endpoint, None);
         // A confirmed physical pair can outlive either current signaling socket.
         let confirmed: BTreeSet<_> = self
@@ -2193,10 +2219,37 @@ impl Channel {
         })
     }
 
+    /// The site's own name on a row, by the removal command's check.
+    fn removal(&self, session: Uuid, id: &str) -> Option<Permission> {
+        self.can_remove_room(session, id).is_ok().then_some(Permission::Remove)
+    }
+
+    /// Every binding the removal command would accept from this viewer and no row
+    /// shows them: its identifier, and the name and icon where the site holds a summary.
+    fn removable_rooms(&self, session: Uuid, rows: &[Room]) -> Vec<RemovableRoom> {
+        let summarized = self.remote.iter().map(|(id, room)| (id, Some(room.listed_summary())));
+        let identified = self
+            .restorable_rooms
+            .keys()
+            .chain(self.pending_room_deletions.keys())
+            .map(|id| (id, None));
+        summarized
+            .chain(identified)
+            .filter(|(id, _)| !rows.iter().any(|row| &row.id == *id) && self.can_remove_room(session, id).is_ok())
+            .map(|(id, summary)| RemovableRoom {
+                id: id.clone(),
+                name: summary.map(|summary| summary.name.clone()),
+                icon: summary.map(|summary| summary.icon.clone()),
+            })
+            .collect()
+    }
+
     pub(crate) fn conversation_snapshot(&self, session_id: Uuid) -> ConversationSnapshot {
         let rooms = self.snapshot_member(session_id).into_iter().flat_map(|member| {
             self.directory_rooms(member).filter_map(move |room| {
-                room.conversation_snapshot(member, session_id, Self::host_online(&self.identity, room))
+                let mut row = room.conversation_snapshot(member, session_id, Self::host_online(&self.identity, room))?;
+                row.can.extend(self.removal(session_id, &row.id));
+                Some(row)
             })
         }).collect();
         ConversationSnapshot {
@@ -2227,7 +2280,7 @@ impl Channel {
                     if let Some(view) = projection
                         .views
                         .get(&session_id)
-                        .filter(|view| view.transit_endpoint.is_some() && !view.authorized)
+                        .filter(|view| view.transit_endpoint.is_some() && !view.reads())
                     {
                         publications.extend(
                             projection
@@ -2257,15 +2310,16 @@ impl Channel {
                 if let Some(mut snapshot) =
                     room.snapshot(member, session_id, Self::host_online(&self.identity, room))
                 {
+                    snapshot.room.can.extend(self.removal(session_id, &snapshot.room.id));
                     if let Some((binding, projection)) =
-                        room.projected_binding().filter(|_| snapshot.room.authorized)
+                        room.projected_binding().filter(|_| snapshot.room.reads())
                     {
                         snapshot.room.delivery = Some(binding.delivery());
                         if snapshot.room.available && binding.routes_current() {
                             snapshot.room.service_relay = projection
                                 .views
                                 .get(&session_id)
-                                .filter(|view| view.can_manage)
+                                .filter(|view| view.manages())
                                 .map(|_| self.service_relay(projection.allow_service_relay));
                         }
                     }
@@ -2297,9 +2351,9 @@ impl Channel {
                 hosting_mode: self.hosting_mode,
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,
-                managed_room_ids: if member
-                    .is_some_and(|member| member.user_id == self.identity.owner_id)
-                {
+                can: member.map_or_else(Vec::new, |member| self.permissions(member.user_id)),
+                removable_rooms: member.map_or_else(Vec::new, |_| self.removable_rooms(session_id, &rooms)),
+                managed_room_ids: if member.is_some_and(|member| self.manages_site(member.user_id)) {
                     self.remote
                         .keys()
                         .chain(self.restorable_rooms.keys())

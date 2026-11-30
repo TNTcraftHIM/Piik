@@ -3,7 +3,7 @@ use crate::{
     host::*,
     identity::{Endpoint, Member},
     room::RoomSnapshot,
-    wire::{ConversationRoomInfo, Room, RoomAccess, RoomCapabilities, RoomDelivery},
+    wire::{ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -563,10 +563,10 @@ impl RemoteRoom {
         // Public access alone applies to every visitor. Only a personal room
         // interaction, or the host's private grant, qualifies for offline status.
         self.known_sessions
-            .retain(|id| next.views.get(id).is_some_and(|view| view.authorized));
+            .retain(|id| next.views.get(id).is_some_and(|view| view.reads()));
         self.known_sessions
             .extend(next.views.iter().filter_map(|(id, view)| {
-                (view.authorized
+                (view.reads()
                     && (self.summary.access == RoomAccess::Private
                         || view.reading
                         || next.participant_session_ids.contains(id)
@@ -613,7 +613,7 @@ impl RemoteRoom {
                 projection
                     .views
                     .values()
-                    .filter(|view| view.authorized)
+                    .filter(|view| view.reads())
                     .flat_map(|view| view.screen_helpers.values().copied()),
             )
             .chain(
@@ -623,7 +623,7 @@ impl RemoteRoom {
                     .filter(|(_, view)| !view.files.is_empty() || !view.watch_bytes.is_empty())
                     .map(|(id, _)| *id),
             )
-            .filter(|id| projection.views.get(id).is_some_and(|view| view.authorized))
+            .filter(|id| projection.views.get(id).is_some_and(|view| view.reads()))
             .collect();
         if let Some(service) = service.filter(|_| projection.allow_service_relay) {
             sessions.insert(service.session_id);
@@ -747,10 +747,7 @@ impl RemoteRoom {
             }
         }
         let manager = member.user_id == self.summary.creator_id;
-        let summary = self
-            .projection
-            .as_ref()
-            .map_or(&self.summary, |p| &p.summary);
+        let summary = self.listed_summary();
         let discoverable = available && self.projection.is_some() && !summary.hidden;
         if !manager && !discoverable && !(known && self.projection.is_some()) {
             return None;
@@ -766,7 +763,7 @@ impl RemoteRoom {
     pub fn online_read_access(&self, member: Member, session: Uuid) -> Option<bool> {
         match self.directory_view(member, session, true)? {
             DirectoryView::Projected(projection, view) => {
-                projection.visible_recipient(view).then_some(view.authorized)
+                projection.visible_recipient(view).then_some(view.reads())
             }
             DirectoryView::Summary { authorized, .. } => Some(authorized),
         }
@@ -782,36 +779,49 @@ impl RemoteRoom {
         session: Uuid,
         online: bool,
     ) -> Option<ConversationRoomInfo> {
-        let (summary, authorized, available, reading) = match self.directory_view(member, session, online)? {
+        let (summary, can, available, reading) = match self.directory_view(member, session, online)? {
             DirectoryView::Projected(projection, view) => {
                 if !projection.visible_recipient(view) {
                     return None;
                 }
-                (&projection.summary, view.authorized, online, view.reading)
+                (&projection.summary, view.can.clone(), online, view.reading)
             }
-            DirectoryView::Summary { summary, authorized, available, .. } => {
-                (summary, authorized, available, false)
+            DirectoryView::Summary { summary, authorized, can_manage, available } => {
+                (summary, Self::directory_permissions(authorized, can_manage), available, false)
             }
         };
+        let reads = can.contains(&Permission::Read);
         Some(ConversationRoomInfo {
             id: summary.id.clone(),
-            authorized,
+            can,
             available,
             reading,
             delivery: self.projected_binding()
-                .filter(|_| authorized)
+                .filter(|_| reads)
                 .map(|(binding, _)| binding.delivery()),
         })
     }
 
     pub fn snapshot(&self, member: Member, session: Uuid, online: bool) -> Option<RoomSnapshot> {
-        let (summary, authorized, can_manage, available) = match self.directory_view(member, session, online)? {
-            DirectoryView::Projected(projection, view) => return projection.recipient_snapshot(view, online),
+        match self.directory_view(member, session, online)? {
+            DirectoryView::Projected(projection, view) => projection.recipient_snapshot(view, online),
             DirectoryView::Summary { summary, authorized, can_manage, available } => {
-                (summary, authorized, can_manage, available)
+                Some(Self::summary_snapshot(summary, authorized, can_manage, available))
             }
-        };
-        Some(RoomSnapshot {
+        }
+    }
+
+    /// Without the writer's view the directory answers for it.
+    fn directory_permissions(authorized: bool, can_manage: bool) -> Vec<Permission> {
+        Permission::held([(Permission::Read, authorized), (Permission::Manage, can_manage)])
+    }
+
+    pub(crate) fn listed_summary(&self) -> &RoomSummary {
+        self.projection.as_ref().map_or(&self.summary, |p| &p.summary)
+    }
+
+    fn summary_snapshot(summary: &RoomSummary, authorized: bool, can_manage: bool, available: bool) -> RoomSnapshot {
+        RoomSnapshot {
             watch_activities: vec![],
             watch_subscriptions: vec![],
             watch_bytes: vec![],
@@ -829,8 +839,7 @@ impl RemoteRoom {
                 relay_capacity: summary.relay_capacity,
                 relay_override: None,
                 service_relay: None,
-                authorized,
-                can_manage,
+                can: Self::directory_permissions(authorized, can_manage),
                 available,
                 reading: false,
                 participant_session_ids: Vec::new(),
@@ -847,6 +856,6 @@ impl RemoteRoom {
             publications: vec![],
             voice: vec![],
             subscriptions: vec![],
-        })
+        }
     }
 }

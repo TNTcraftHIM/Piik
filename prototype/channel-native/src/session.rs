@@ -661,7 +661,7 @@ fn available_room<'a>(state: &'a Snapshot, room_id: &str) -> Option<(&'a Room, &
         .channel
         .rooms
         .iter()
-        .find(|room| room.id == room_id && room.authorized && room.available)?;
+        .find(|room| room.id == room_id && room.reads() && room.available)?;
     Some((room, room.delivery.as_ref()?))
 }
 

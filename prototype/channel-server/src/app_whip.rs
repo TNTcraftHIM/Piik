@@ -395,7 +395,7 @@ mod tests {
                 "channel":{"id":Uuid::new_v4(),"name":"Owned fixture","icon":"couch","ownerId":null,"userCount":1,"historyWindow":100,
                     "hostingMode":"lightweight","roomCreationPolicy":"ordinary","askUnnamedMemberName":false,"managedRoomIds":[],
                     "rooms":[{"id":"room","name":"Room","icon":"couch","creatorId":Uuid::new_v4(),"access":"private","hidden":false,
-                        "hasPassword":false,"voiceBitrate":64000,"relayOverride":null,"authorized":true,"canManage":false,"available":true,"reading":false,
+                        "hasPassword":false,"voiceBitrate":64000,"relayOverride":null,"can":["read"],"available":true,"reading":false,
                         "lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":true},
                         "delivery":{"hostSessionId":Uuid::new_v4(),"bindingId":binding}}]},
                 "files":[],"users":[],"sessions":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],
@@ -528,7 +528,7 @@ mod tests {
             "channel":{"id":Uuid::new_v4(),"name":"Owned fixture","icon":"couch","ownerId":null,"userCount":1,"historyWindow":100,
                 "hostingMode":"lightweight","roomCreationPolicy":"ordinary","askUnnamedMemberName":false,"managedRoomIds":[],
                 "rooms":[{"id":"room","name":"Room","icon":"couch","creatorId":Uuid::new_v4(),"access":"private","hidden":false,
-                    "hasPassword":false,"voiceBitrate":64000,"relayOverride":null,"authorized":true,"canManage":false,"available":true,"reading":false,
+                    "hasPassword":false,"voiceBitrate":64000,"relayOverride":null,"can":["read"],"available":true,"reading":false,
                     "lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":true},
                     "delivery":{"hostSessionId":Uuid::new_v4(),"bindingId":binding}}]},
             "files":[],"users":[],"sessions":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],
@@ -591,7 +591,7 @@ mod tests {
             format!("Bearer {}", second.token).parse().unwrap(),
         );
         let mut state = state;
-        state.channel.rooms[0].authorized = false;
+        state.channel.rooms[0].can.clear();
         snapshot.send_replace(Some(state));
         assert!(inputs.authorized(second.id, &headers).is_none());
     }

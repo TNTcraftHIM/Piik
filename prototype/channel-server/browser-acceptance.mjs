@@ -701,7 +701,7 @@ async function roomOwner(initial, serverRoom) {
   await browser(2, "open", invite);
   await browser(2, "reload");
   await until("fresh user joins the Browser-owned private room", () => view(2), value => value.connection === "connected" &&
-    value.state.channel.rooms.some(entry => entry.id === room && entry.authorized));
+    value.state.channel.rooms.some(entry => entry.id === room && entry.can.includes("read")));
   await action(1, `browse(${JSON.stringify(room)})`);
   await action(2, `browse(${JSON.stringify(room)})`);
   await until("both Browser conversation readers are installed", () => Promise.all([1, 2].map(view)), values =>
@@ -772,7 +772,7 @@ async function roomOwner(initial, serverRoom) {
   await browser(0, "open", invite);
   await until("the channel owner earns ordinary room admission by invitation", () => view(0), value =>
     value.connection === "connected" && value.sessionId === siteOwnerSession &&
-    value.state.channel.rooms.some(entry => entry.id === room && entry.authorized));
+    value.state.channel.rooms.some(entry => entry.id === room && entry.can.includes("read")));
   const serverPicture = await capturedScreen(0, serverRoom);
   await browser(2, "click", '.c3-room-link[aria-label="Living room"]');
   await action(2, `watch(${JSON.stringify(serverPicture)})`);
@@ -798,14 +798,14 @@ async function roomOwner(initial, serverRoom) {
 
   await action(1, "close()");
   await until("stopped owner pauses its room", () => view(2), value => !value.state.publications.some(publication => publication.roomId === room), 25_000);
-  assert((await view(2)).state.channel.rooms.some(entry => entry.id === room && entry.authorized && !entry.available),
+  assert((await view(2)).state.channel.rooms.some(entry => entry.id === room && entry.can.includes("read") && !entry.available),
     "a paused private room remains visible to an already admitted participant");
   assert((await sample(0)).captures.some(track => track.kind === "video" && track.state === "live"));
   assert.equal((await view(0)).state.pairs.find(pair => pair.peerId === viewerSession).id, sharedPair);
   await progressing(2, serverPicture);
   await browser(1, "open", `${origin}/`);
   await until("reopened owner restores the saved room", () => view(1), value => value.connection === "connected" &&
-    value.state.channel.rooms.some(entry => entry.id === room && entry.authorized && entry.available !== false));
+    value.state.channel.rooms.some(entry => entry.id === room && entry.can.includes("read") && entry.available !== false));
   await action(1, `browse(${JSON.stringify(room)})`);
   await until("reopened owner reads its own retained history", () => evaluate(1,
     `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}]`), value => value?.some(message => message.text === "Confirmed on B"));
@@ -1138,7 +1138,7 @@ async function countedRoomReactions(roomId) {
       values => values.every(value => value === 1));
     await browser(1, "reload");
     await until("the ordinary member reconnects with the current room", () => view(1), value => value.connection === "connected"
-      && value.state.channel.rooms.some(value => value.id === roomId && value.authorized && value.available));
+      && value.state.channel.rooms.some(value => value.id === roomId && value.can.includes("read") && value.available));
     await showRoomList(1);
     await browser(1, "click", `.c3-room-link[aria-label=${JSON.stringify(room.name)}]`);
     await until("history and live-source snapshots restore their counts", async () => ({ message: await messageCount(1), source: await sourceCount(1),
@@ -1168,7 +1168,7 @@ async function profileControls(roomId, messageId) {
   };
   const reenter = async () => {
     await until("member reconnects with the saved private-room grant", () => view(1), value => value.connection === "connected"
-      && value.self.id === member.id && value.state.channel.rooms.some(room => room.id === roomId && room.authorized && room.available));
+      && value.self.id === member.id && value.state.channel.rooms.some(room => room.id === roomId && room.can.includes("read") && room.available));
     const room = (await view(1)).state.channel.rooms.find(room => room.id === roomId);
     await showRoomList(1);
     await browser(1, "click", `.c3-room-link[aria-label=${JSON.stringify(room.name)}]`);
@@ -1395,12 +1395,12 @@ async function roomsAndFiles() {
     "!document.querySelector('.c3-room-invitation:popover-open')"), Boolean);
   const invitedSession = (await view(2)).sessionId;
   await browser(2, "open", invite);
-  await until("open page enters hidden room from room invitation", () => view(2), value => value.connection === "connected" && value.state.channel.rooms.some(value => value.id === room.id && value.authorized));
+  await until("open page enters hidden room from room invitation", () => view(2), value => value.connection === "connected" && value.state.channel.rooms.some(value => value.id === room.id && value.can.includes("read")));
   assert.equal((await view(2)).sessionId, invitedSession, "invitation navigation must retain the live endpoint");
   await evaluate(2, "localStorage.removeItem('piik.channel.prototype.credential')");
   await browser(2, "open", "about:blank");
   await browser(2, "open", invite);
-  await until("fresh user enters hidden room from room invitation", () => view(2), value => value.connection === "connected" && value.state.channel.rooms.some(value => value.id === room.id && value.authorized));
+  await until("fresh user enters hidden room from room invitation", () => view(2), value => value.connection === "connected" && value.state.channel.rooms.some(value => value.id === room.id && value.can.includes("read")));
   await capturedScreen(1, room.id);
   const memberName = (await view(1)).self.name;
   await roomSettings(0, room.id, "room");

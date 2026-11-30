@@ -1114,7 +1114,8 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                                 .views
                                 .get_mut(&viewer_session)
                                 .unwrap()
-                                .can_manage = true
+                                .can
+                                .push(piik_channel_core::wire::Permission::Manage)
                         }
                         "unauthorized_activity" => {
                             output
@@ -1122,7 +1123,8 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                                 .views
                                 .get_mut(&viewer_session)
                                 .unwrap()
-                                .authorized = false
+                                .can
+                                .clear()
                         }
                         "audience_unknown" | "audience_duplicate" | "publication_duplicate" => {
                             let publication = &mut output.projection.publications[0];
@@ -1766,7 +1768,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
         wrong_helper
     )));
     let mut revoked = output.clone();
-    revoked.projection.views.get_mut(&helper).unwrap().authorized = false;
+    revoked.projection.views.get_mut(&helper).unwrap().can.clear();
     assert!(rejected(review_host_turn(&mut core, writer, room, revoked)));
 
     output.projection.flows = serde_json::from_value(json!([{

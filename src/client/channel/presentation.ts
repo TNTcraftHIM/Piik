@@ -3,6 +3,7 @@ import type { Copy, CopyKey } from "../ui/copy";
 import type { GlyphName } from "../ui/icons";
 import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
+import { can } from "./protocol";
 
 export type StagePeer = "site" | { name: string; sharer: boolean };
 
@@ -40,8 +41,8 @@ export function messageDateFormats(lang: string, timeZone: string) {
   };
 }
 
-export function roomHasUnread(room: Pick<ChannelRoom, "authorized" | "lastMessageSeq">, readThrough?: number): boolean {
-  return room.authorized && readThrough !== undefined && room.lastMessageSeq > readThrough;
+export function roomHasUnread(room: Pick<ChannelRoom, "can" | "lastMessageSeq">, readThrough?: number): boolean {
+  return can(room, "read") && readThrough !== undefined && room.lastMessageSeq > readThrough;
 }
 
 /** A visit's unread divider starts at another person's message, never our own send. */
@@ -304,7 +305,7 @@ export function roomPeople(state: ChannelSnapshot, roomId: string, profiles: Rea
 /** Each row is explained by the room activity the person is participating in. */
 export function roomActivityPeople(state: ChannelSnapshot, roomId: string, profiles: ReadonlyMap<string, ChannelUser> = new Map(), local?: LocalWatchPresentation) {
   const room = state.channel.rooms.find(value => value.id === roomId);
-  if (!room?.authorized || !room.available) return [];
+  if (!room || !can(room, "read") || !room.available) return [];
   const activity = roomActivities(state, roomId, local);
   if (!activity.size) return [];
   return state.users.flatMap(user => {

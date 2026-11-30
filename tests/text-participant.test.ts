@@ -34,9 +34,9 @@ test('Node text conversation ignores unrelated media descriptions and retains si
         expect(command).toMatchObject(PRODUCT_VERSION);
         expect(command).not.toHaveProperty('ownerKey');
         const state = snapshotSchema.parse({
-          channel: { id: randomUUID(), name: 'Fixture', icon: 'couch', ownerId: owner, roomCreationPolicy: 'ordinary', askUnnamedMemberName: false, hostingMode: 'lightweight', historyWindow: 100, userCount: 2, managedRoomIds: [],
+          channel: { id: randomUUID(), name: 'Fixture', icon: 'couch', ownerId: owner, roomCreationPolicy: 'ordinary', askUnnamedMemberName: false, hostingMode: 'lightweight', historyWindow: 100, userCount: 2,
             rooms: [{ id: 'room', name: 'Room', icon: 'couch', creatorId: owner, access: 'public', hidden: false,
-              hasPassword: false, authorized: true, canManage: false, available: true, reading: true,
+              hasPassword: false, can: ["read"], available: true, reading: true,
               participantSessionIds: [local], lastMessageSeq: 1, fileActivity: [], capabilities: { attachments: true },
               delivery: { hostSessionId: host, bindingId: binding } }] },
           users: [{ id: user, name: 'Text fixture', version: '0'.repeat(64) }],
@@ -198,7 +198,7 @@ test('a rejected room selection can be retried without exposing or mixing unconf
   const credentialOwners: ReturnType<typeof client.summary>[] = [];
   client.on('credential', () => credentialOwners.push(client.summary()));
   const state = (reading: boolean) => ({ channel: { hostingMode: 'hosted',
-    rooms: [{ id: 'valid', authorized: true, available: true, reading }] }, sessions: [] });
+    rooms: [{ id: 'valid', can: ["read"], available: true, reading }] }, sessions: [] });
   server.on('connection', socket => socket.on('message', raw => {
     const command = JSON.parse(raw.toString());
     if (command.type === 'join') {
@@ -276,7 +276,7 @@ test('narrow conversation verification keeps authority required and signed recor
   const signer = new rust.SessionSigner(randomBytes(32));
   const other = new rust.SessionSigner(randomBytes(32));
   const address = { roomId: 'room', bindingId: binding, sender: host, recipient: local, requestId: 'reply' };
-  const state = { channel: { rooms: [{ id: 'room', authorized: true, available: true,
+  const state = { channel: { rooms: [{ id: 'room', can: ["read"], available: true,
     delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] };
   const record = { type: 'history_page', messages: [], hasMore: false, oldestSeq: null, before: null };
   const packet = (change = {}) => signer.sign(host, JSON.stringify({ ...address, ...change, record }));
@@ -292,8 +292,8 @@ test('narrow conversation verification keeps authority required and signed recor
     expect(() => verify(packet(), { ...state, sessions: [{ id: host, signingKey: [...other.signing_key()], ...PRODUCT_VERSION }] })).toThrow();
     expect(() => verify(packet({ bindingId: randomUUID() }))).toThrow();
     expect(() => verify(packet({ recipient: randomUUID() }))).toThrow();
-    for (const authorized of [false, undefined, 'true']) {
-      expect(() => verify(packet(), { ...state, channel: { rooms: [{ ...state.channel.rooms[0], authorized }] } })).toThrow();
+    for (const can of [[], undefined, 'read']) {
+      expect(() => verify(packet(), { ...state, channel: { rooms: [{ ...state.channel.rooms[0], can }] } })).toThrow();
     }
     expect(() => verify(packet(), { ...state, sessions: [{ id: host }] })).toThrow();
     const futureRecord = signer.sign(host, JSON.stringify({ ...address, record: { type: 'future-conversation-record' } }));
@@ -333,7 +333,7 @@ test('text pagination, replies and mentions use signed Core commands and host co
           endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
-          selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
+          selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
             delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] } }));
       } else if (command.type === 'conversation') {
         const request = JSON.parse(command.packet.payload);
@@ -438,7 +438,7 @@ test('text retries keep one nonce across a lost confirmation and sign the curren
           endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
-          selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
+          selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
             delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] } }));
       } else if (command.type === 'conversation') {
         const request = JSON.parse(command.packet.payload);
@@ -510,7 +510,7 @@ test('text message reactions use advertised support and Core counted-history non
   let stored = { ...message, reactions: { revision: 0, counts: {} as Record<string, number> } };
   let now = 1000, advertise = true;
   let transition: 'binding' | 'revoked' | undefined;
-  const state = () => ({ channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
+  const state = () => ({ channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
     delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] });
   const received: Record<string, unknown>[] = [], errors: unknown[] = [];
   const reactPackets: unknown[] = [];
@@ -556,7 +556,7 @@ test('text message reactions use advertised support and Core counted-history non
           if (reply.record.type === 'interaction_ready' && transition) {
             if (transition === 'binding') binding = randomUUID();
             const changed = state();
-            if (transition === 'revoked') changed.channel.rooms[0].authorized = false;
+            if (transition === 'revoked') changed.channel.rooms[0].can = [];
             socket.send(JSON.stringify({ type: 'state', state: changed }));
             transition = undefined;
           }

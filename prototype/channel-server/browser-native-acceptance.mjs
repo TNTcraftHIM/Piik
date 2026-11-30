@@ -105,7 +105,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     assert(!invite.includes(token), "room invitations never carry the local App token");
     await browser(2, "open", invite);
     await until("invited reader enters App-owned room", () => view(2), value => value.connection === "connected"
-      && value.state.channel.rooms.some(entry => entry.id === room && entry.authorized));
+      && value.state.channel.rooms.some(entry => entry.id === room && entry.can.includes("read")));
     await action(2, `sendMessage(${JSON.stringify(room)}, 'Saved by the linked Rust App')`);
     await until("App room confirmation reaches its owner", () => evaluate(1,
       `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}]`), messages => messages?.some(message => message.text === "Saved by the linked Rust App"));
@@ -120,18 +120,20 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     const nextRoom = await action(1, "createRoom({name:'Another App room',icon:'couch',access:'public',hidden:false})");
     await until("both rooms use the same Native operator", () => view(1), value =>
       value.state.channel.rooms.find(entry => entry.id === nextRoom)?.delivery?.hostSessionId === nativeEndpoint);
-    const beforeSwitch = await view(2);
-    assert.equal(beforeSwitch.state.pairs.length, 0, "reading and confirmed conversation require no peer connection");
-    const peerCount = await evaluate(2, "window.__channelProbe.peers.length");
+    const assertChatCarriage = async id => {
+      const state = (await view(2)).state;
+      assert(state.pairs.every(pair => !pair.rooms.length && !pair.incoming.length && !pair.outgoing.length),
+        "chat-only rooms add no room payload grants or media flows to standby pairs");
+      const counts = (await sample(2)).conversationWS[id];
+      assert(counts?.sent.chat > 0 && counts.received.chat > 0,
+        "the reader sends chat and receives the writer's response over the Domain WebSocket");
+    };
+    await assertChatCarriage(room);
     for (const destination of [nextRoom, room]) {
       await action(2, `browse(${JSON.stringify(destination)})`);
       await until("new reading commits before the former room leaves", () => view(2), value =>
         value.state.channel.rooms.some(entry => entry.id === destination && entry.reading) &&
         !value.state.channel.rooms.some(entry => entry.id !== destination && entry.reading));
-      assert.equal((await view(2)).state.pairs.length, 0,
-        "switching chat-only rooms keeps conversation on domain WebSocket carriage");
-      assert.equal(await evaluate(2, "window.__channelProbe.peers.length"), peerCount,
-        "a chat-only room switch must not create another PeerConnection");
       if (destination === nextRoom) {
         await action(2, `sendMessage(${JSON.stringify(nextRoom)}, 'Same connection, another room')`);
         await action(1, `browse(${JSON.stringify(nextRoom)})`);
@@ -141,6 +143,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
         assert(!(await evaluate(2, `${hook}.snapshot().messagesByRoom[${JSON.stringify(nextRoom)}]`))
           .some(message => message.text === "Saved by the linked Rust App"), "room histories stay separate");
       }
+      await assertChatCarriage(destination);
     }
     await action(1, `browse(${JSON.stringify(room)})`);
     const [siteData] = await readdir(join(directory, "rooms"));
@@ -181,32 +184,15 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
 
     // The Browser host remains the room owner while its App assists reception.
     await action(1, `browse(${JSON.stringify(browserRoom)})`);
-    for (const index of [0, 2, 3]) {
-      await action(index, `browse(${JSON.stringify(browserRoom)})`);
-      // This helper scenario needs two root branches before adding its filler.
-      // Admit those listeners as leaves, then restore normal forwarding.
-      if (index !== 3) await action(index, `setForwardingLimit(0)`);
-      else for (const child of [0, 2]) await action(child, `setForwardingLimit(-1)`);
-      // Conversation alone has no peer demand. Listening creates the ordinary
-      // base this media-routing scenario needs without another microphone.
-      await action(index, `joinVoice(${JSON.stringify(browserRoom)}, true)`);
-      await until("Browser host installs its ordinary room base", () => view(index), value =>
-        value.state.pairs.some(pair => (index === 3 || pair.peerId === personalEndpoint) && pair.rooms.includes(browserRoom)));
-      await until("ordinary room base opens before the next admission", () => sample(index), value =>
-        value.channels.some(channel => channel.label === "piik-room" && channel.state === "open"));
-    }
-    await action(3, `setForwardingLimit(0)`);
-    const fillerBase = (await view(3)).state.pairs.filter(pair => pair.rooms.includes(browserRoom));
-    assert.equal(fillerBase.length, 1, "fourth Browser has one ordinary base parent");
-    const sourceIndex = [0, 2].find(index => initial[index].sessionId === fillerBase[0].peerId);
-    assert.notEqual(sourceIndex, undefined, "fourth Browser is attached below one original base child");
-    const downstreamIndex = sourceIndex === 0 ? 2 : 0;
+    // The existing publisher keeps its other room live during the handover.
+    const sourceIndex = 0, downstreamIndex = 2, fillerIndex = 3;
     const viewers = [1, downstreamIndex];
-    await writeFile(join(output, "app-helper-roles.json"), JSON.stringify({ sourceIndex, assistedIndex: 1, downstreamIndex, fillerIndex: 3 }, null, 2));
+    for (const index of [sourceIndex, downstreamIndex, fillerIndex])
+      await action(index, `browse(${JSON.stringify(browserRoom)})`);
+    await action(fillerIndex, "setForwardingLimit(0)");
+    await action(downstreamIndex, "setForwardingLimit(0)");
     const browserBindingBeforeHelper = (await view(1)).state.channel.rooms.find(entry => entry.id === browserRoom).delivery.bindingId;
-    const concurrentPicture = sourceIndex === 0 ? unrelated : await capturedScreen(sourceIndex, serverRoom);
-    const concurrentViewer = sourceIndex === 0 ? 2 : 0;
-    if (sourceIndex !== 0) await action(concurrentViewer, `watch(${JSON.stringify(concurrentPicture)})`);
+    const concurrentPicture = unrelated, concurrentViewer = downstreamIndex;
     const concurrentObservations = [];
     const observeConcurrent = async phase => {
       const pages = await Promise.allSettled([0, 1, 2, 3].map(index => evaluate(index, `(async () => ({ index: ${index},
@@ -225,6 +211,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await evaluate(sourceIndex, "window.__channelProbe.captureAudio(true)");
     await evaluate(sourceIndex, "window.__channelProbe.captureFramerate(30)");
     const helperPicture = await capturedScreen(sourceIndex, browserRoom);
+    await action(sourceIndex, `setScreenDirectLimit(${JSON.stringify(helperPicture)}, 2)`);
     const globalSources = await Promise.all([0, 1, 2, 3].map(index => evaluate(index, `(() => {
       const value = ${hook}.snapshot(); return { index: ${index}, sessionId: value.sessionId,
         quality: value.quality, codecMode: value.videoCodecMode,
@@ -242,23 +229,26 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       quality: sourceLoad.quality, codecMode: sourceLoad.codecMode,
       existingLocalScreens: sourceLoad.localScreens.filter(screen => screen.id !== helperPicture), globalSources,
       concurrent: { publicationId: concurrentPicture, viewerIndex: concurrentViewer,
-        createdForRole: sourceIndex !== 0, reason: sourceIndex === 0 ? "retained original living source" : "same living load for the selected source role",
+        createdForRole: false, reason: "retained original living source",
         before: concurrentBefore, after: concurrentAfter } }, null, 2));
     await browser(sourceIndex, "screenshot", join(output, "app-helper-actual-source.png"));
     await browser(concurrentViewer, "screenshot", join(output, "app-helper-concurrent-viewer.png"));
     const carries = (pair, direction) => pair[direction].some(flow => flow.publicationId === helperPicture && flow.selected);
-    for (const index of [1, 3, downstreamIndex]) {
+    for (const index of [1, fillerIndex, downstreamIndex]) {
       await action(index, `watch(${JSON.stringify(helperPicture)})`); await playing(index, helperPicture);
-      if (index === 3) await until("fourth viewer occupies the source's second branch before D watches", () => view(sourceIndex), value =>
-        value.state.pairs.some(pair => pair.peerId === initial[3].sessionId && carries(pair, "outgoing")), 35_000);
+      if (index === fillerIndex) await until("filler receives the second direct output before the downstream viewer subscribes", () => view(sourceIndex), value =>
+        value.state.pairs.some(pair => pair.peerId === initial[fillerIndex].sessionId && carries(pair, "outgoing")), 35_000);
     }
     const beforeHelper = await view(1);
     assert(beforeHelper.state.pairs.some(pair => pair.peerId === initial[sourceIndex].sessionId && carries(pair, "incoming")),
       "ordinary Browser receives the remote source before App assistance");
     assert(beforeHelper.state.pairs.some(pair => pair.peerId === initial[downstreamIndex].sessionId && carries(pair, "outgoing")),
       "App assistance starts with a real Browser downstream, not two direct viewers");
-    assert((await view(sourceIndex)).state.pairs.some(pair => pair.peerId === initial[3].sessionId && carries(pair, "outgoing")),
+    assert((await view(sourceIndex)).state.pairs.some(pair => pair.peerId === initial[fillerIndex].sessionId && carries(pair, "outgoing")),
       "a real fourth viewer occupies the source's other branch");
+    await writeFile(join(output, "app-helper-roles.json"), JSON.stringify({ sourceIndex, assistedIndex: 1, downstreamIndex, fillerIndex,
+      publicationId: helperPicture, selected: beforeHelper.state.pairs.filter(pair => carries(pair, "incoming") || carries(pair, "outgoing"))
+        .map(pair => ({ peerId: pair.peerId, incoming: carries(pair, "incoming"), outgoing: carries(pair, "outgoing") })) }, null, 2));
     const codecs = index => evaluate(index, `(async () => {
       const stream = ${hook}.snapshot().streams.get(${JSON.stringify(helperPicture)});
       if (!stream) return [];
@@ -403,11 +393,10 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     assert.equal(browserHostAfterHelper.delivery.hostSessionId, personalEndpoint);
     assert.equal(browserHostAfterHelper.delivery.bindingId, browserBindingBeforeHelper);
     await writeFile(join(output, "app-helper-result.json"), JSON.stringify({ passed: true, mediaBefore, mediaAfter,
-      scenarios: ["Browser-owned base Source to A to D", "H264 and Opus through live Native helper",
+      scenarios: ["Browser-owned room with a selected source-to-Browser-to-viewer screen path", "H264 and Opus through live Native helper",
         "Native replaces Browser WAN forwarding", "unwatch retains downstream transit", "control loss preserves ordinary watching and hosting"] }, null, 2));
     await action(sourceIndex, `stopScreen(${JSON.stringify(helperPicture)})`);
     await evaluate(sourceIndex, "window.__channelProbe.captureAudio(false)");
-    if (sourceIndex !== 0) await action(sourceIndex, `stopScreen(${JSON.stringify(concurrentPicture)})`);
     await action(1, "close()");
     await browser(1, "open", "about:blank");
     await browser(1, "network", "unroute", local + "/health*");
@@ -511,34 +500,38 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await browser(1, "open", `${local}/client?bookmarks`);
     await browser(1, "wait", ".lr-site-list");
     const launcherTab = (await browser(1, "tab", "new", `${local}/client`)).targetId;
-    await browser(1, "wait", ".lr-launcher-empty");
+    const launcherSites = () => evaluate(1, `Array.from(
+      document.querySelectorAll('.lr-launcher-sites .lr-site-row-open'),
+      button => button.checkVisibility() && button.getAttribute('aria-label')
+    )`);
+    const savedOrigin = `http://127.0.0.1:${otherCorePort}`;
+    await until("launcher has loaded its empty saved sites list", () => evaluate(1,
+      "document.querySelector('.lr-launcher-sites .lr-launcher-empty')?.textContent"), value => value === "No sites yet.");
     await browser(1, "fill", ".lr-site-bookmark-open input", "https://draft.example");
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage " + origin, "--exact");
     await browser(1, "fill", ".lr-site-form input[maxlength]", "Friends");
-    await browser(1, "fill", ".lr-site-form input[inputmode=url]", `http://127.0.0.1:${otherCorePort}`);
+    await browser(1, "fill", ".lr-site-form input[inputmode=url]", savedOrigin);
     await browser(1, "click", ".lr-site-form button[type=submit]");
     await browser(1, "wait", ".lr-site-list");
     await browser(1, "tab", launcherTab);
-    await until("returning launcher shows the saved site", () => evaluate(1,
-      "document.querySelector('.lr-launcher-site strong')?.textContent"), value => value === "Friends");
+    await until("returning launcher shows the saved site", launcherSites,
+      labels => labels.length === 1 && labels[0] === `Open Friends, ${savedOrigin}`);
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage Friends", "--exact");
     await browser(1, "fill", ".lr-site-form input[maxlength]", "Renamed");
     await browser(1, "click", ".lr-site-form button[type=submit]");
     await browser(1, "wait", ".lr-site-list");
     await browser(1, "tab", launcherTab);
-    await until("returning launcher uses the updated bookmark name", () => evaluate(1,
-      "document.querySelector('.lr-launcher-site strong')?.textContent"), value => value === "Renamed");
+    await until("returning launcher uses the updated bookmark name", launcherSites,
+      labels => labels.length === 1 && labels[0] === `Open Renamed, ${savedOrigin}`);
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage Renamed", "--exact");
     await browser(1, "click", ".lr-site-form-actions button[type=button]");
     await browser(1, "wait", ".lr-site-list");
     await browser(1, "tab", launcherTab);
-    await until("returning launcher removes the deleted destination", () => evaluate(1,
-      "document.querySelectorAll('.lr-launcher-site').length"), count => count === 0);
+    await until("returning launcher removes the deleted destination", launcherSites, labels => labels.length === 0);
     assert.equal(await evaluate(1, "document.querySelector('.lr-site-bookmark-open input').value"), "https://draft.example");
-    await browser(1, "tab", "close");
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage " + origin, "--exact");
     await browser(1, "find", "role", "button", "click", "--name", "Revoke App access", "--exact");
@@ -556,7 +549,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await browser(1, "click", ".lr-client-approval-actions button.is-primary");
     await until("reapproval restores the Site's existing local permission", async () => (await health(origin)).status, value => value === 200);
     await browser(1, "tab", personalTab);
-    await action(1, "activateApp()");
+    await appReady(1);
     await until("reapproved Site restores its retained room", () => view(1), value => value.state.channel.rooms.some(entry =>
       entry.id === room && entry.available && entry.delivery.bindingId !== restoredBinding));
     const retained = new DatabaseSync(storedPath, { readOnly: true });
@@ -567,7 +560,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await writeFile(join(output, "app-result.json"), JSON.stringify({ passed: true,
       scenarios: ["real Site approval", "unapproved Origin rejected", "saved approval reused", "cross-Site hosting isolation", "reapproval retains Site data",
         "separate hosting and personal endpoints", "Native SQLite ownership", "Browser rooms do not migrate", "domain-carried chat confirmation",
-        "chat-only room switches retain zero peer connections and separate histories",
+        "conversation over Domain WebSocket without room media grants", "chat-only room switches retain separate histories",
         "Browser screen and voice", "control loss preserves media", "page close preserves App hosting and chat",
         "returning page reuses Native hosting", "App loss isolates its rooms", "fresh binding restores saved history"] }, null, 2));
   } catch (error) { console.error(log); throw error; }

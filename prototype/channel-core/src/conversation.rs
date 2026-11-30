@@ -219,7 +219,9 @@ struct ConversationRoom {
 }
 #[derive(Clone, Copy, Deserialize)]
 struct ConversationScope {
-    authorized: bool,
+    // The row's names; a row without them permits nothing.
+    #[serde(rename = "can", default, deserialize_with = "reads")]
+    reads: bool,
     available: bool,
     delivery: Option<ConversationHost>,
 }
@@ -251,7 +253,7 @@ pub fn verify_delivery(
                 .iter()
                 .find(|room| room.id == id)
                 .map(|room| ConversationScope {
-                    authorized: room.authorized,
+                    reads: room.reads(),
                     available: room.available,
                     delivery: room.delivery.as_ref().map(|delivery| ConversationHost {
                         host_session_id: delivery.host_session_id,
@@ -405,6 +407,10 @@ fn unfamiliar_reaction_choice(raw: &RawValue) -> bool {
         || snapshot.is_some_and(|kind| !matches!(kind, "message" | "publication"))
 }
 
+fn reads<'de, D: serde::Deserializer<'de>>(names: D) -> Result<bool, D::Error> {
+    Ok(Vec::<crate::wire::Permission>::deserialize(names)?.contains(&crate::wire::Permission::Read))
+}
+
 fn verify_delivery_with(
     packet: &SignedPacket,
     local: Uuid,
@@ -413,7 +419,7 @@ fn verify_delivery_with(
 ) -> Result<(ConversationAddress, Uuid), &'static str> {
     let address = verify_address(packet, signing_key.ok_or("session_expired")?)?;
     let scope = room(&address.room_id)
-        .filter(|scope| scope.authorized && scope.available)
+        .filter(|scope| scope.reads && scope.available)
         .ok_or("room_unavailable")?;
     let delivery = scope.delivery.ok_or("room_host_offline")?;
     if address.recipient != local

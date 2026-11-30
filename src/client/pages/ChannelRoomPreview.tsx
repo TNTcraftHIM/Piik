@@ -153,6 +153,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       return { ...room, ...settings, serviceRelay: { enabled: settings?.allowServiceRelay ?? room.serviceRelay?.enabled ?? true, available: false }, picture: settings?.picture === undefined ? room.picture : settings.picture ?? undefined };
     })].filter(room => !removedRooms.has(room.id));
   const roomIds = new Set(rooms.map(room => room.id));
+  // What the site's owner may remove and has no row for: another member's hidden room by name, a room
+  // its maker took off the list by identifier, and hosted removals that did not finish.
+  const removableRooms = guestPreview ? [] : [
+    ...(query.has("unread-room") ? [{ id: "den", name: zh ? "Bo 的小屋" : "Bo’s den", icon: "star" }] : []),
+    ...(extraRoomId ? [{ id: extraRoomId }] : []),
+  ].filter(room => !removedRooms.has(room.id)).concat(
+    query.has("hosted") && query.get("fails") === "room-data-removal" ? [...removedRooms].map(id => ({ id })) : []);
+  // A sample this person is not admitted to: the site's owner may still remove it.
+  const lockedCan = guestPreview ? [] : ["remove"];
   const publications = (sharingRoom ? [{ audience: [], id: "sample-screen-2", roomId: sharingRoom,
     sessionId: sample.channel.sessionId!, userId: users[0].id, kind: "screen" as const, paused: false,
     source: { kind: "screen" as const, name: "A little place to stay" }, title: null,
@@ -306,13 +315,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     id: unnamedGuest ? "sample-unnamed-guest" : sample.channel.state!.channel.id,
     ownerId: guestPreview ? "sample-bo" : sample.channel.state!.channel.ownerId, roomCreationPolicy,
     hostingMode: query.has("hosted") || siteForwarding ? "hosted" as const : "lightweight" as const,
-    managedRoomIds: guestPreview ? [] : [...roomIds,
-      ...(new URLSearchParams(location.search).has("hosted") && new URLSearchParams(location.search).get("fails") === "room-data-removal" ? removedRooms : []),
-      ...(extraRoomId && !removedRooms.has(extraRoomId) ? [extraRoomId] : [])],
-    rooms: rooms.map(room => ({ ...room, ...(hostOffline && room.id === "friday" ? { available: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
-      ...(new URLSearchParams(location.search).has("offline-locked") ? { authorized: false, canManage: false } : {}) } : {}),
+    can: [...(!guestPreview || roomCreationPolicy !== "owner_only" ? ["create_room"] : []), ...(guestPreview ? [] : ["manage_site"])],
+    removableRooms,
+    rooms: [...rooms.map(room => ({ ...room, ...(hostOffline && room.id === "friday" ? { available: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
+      ...(new URLSearchParams(location.search).has("offline-locked") ? { can: lockedCan } : {}) } : {}),
       ...(siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true } } : {}),
-      ...(rosterSample === "unadmitted" && room.id === "studio" ? { authorized: false, canManage: false, reading: false } : {}),
+      ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
       name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
       fileActivity: fileSample && room.id === "friday" && !hostOffline ? [
         { sessionId: "sample-ada-session", sending: true, receiving: false },
@@ -327,7 +335,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           : []),
         ...publications.filter(publication => publication.roomId === room.id).flatMap(publication => [publication.sessionId, ...publication.audience.map(viewer => viewer.sessionId)]),
         ...(watchActivity?.roomId === room.id ? watchSessions : []),
-      ])] })),
+      ])] }))],
   }, publications: [...sample.channel.state!.publications.filter(publication => roomIds.has(publication.roomId) && (!watchOnly || publication.kind !== "voice")), ...publications, ...sampleVoice],
     voice: sample.channel.state!.voice.filter(voice => !watchOnly && roomIds.has(voice.roomId) && !(hostOffline && voice.roomId === "friday")),
     users,

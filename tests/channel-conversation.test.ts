@@ -9,10 +9,10 @@ import { readFile } from "node:fs/promises";
 afterEach(() => vi.restoreAllMocks());
 
 function conversationState(host: string, sender: string, binding: string, domain: string): ChannelSnapshot {
-  return { channel: { id: domain, name: "Friends", icon: "couch", ownerId: host, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", managedRoomIds: [], historyWindow: 100, userCount: 2,
+  return { channel: { id: domain, name: "Friends", icon: "couch", ownerId: host, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", can: [], managedRoomIds: [], removableRooms: [], historyWindow: 100, userCount: 2,
     rooms: [{
       id: "room", name: "Room", icon: "couch", creatorId: host, access: "public", hidden: false, hasPassword: false,
-      voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, authorized: true, canManage: true, available: true,
+      voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, can: ["read", "manage", "moderate", "remove"], available: true,
       reading: true, participantSessionIds: [host, sender], lastMessageSeq: 0, fileActivity: [], capabilities: { attachments: true },
       delivery: { hostSessionId: host, bindingId: binding },
     }] }, sessions: [], users: [], files: [], publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], iceServers: [], pairs: [],
@@ -138,7 +138,7 @@ test("signed Web sends distinguish access, reachability and a cancelled reader",
     pending.mockReturnValueOnce(false);
     await expect(conversation.send(history, "left-room", room.delivery!.bindingId)).rejects.toMatchObject({ name: "AbortError" });
 
-    state.channel.rooms = [{ ...room, access: "private", authorized: false, delivery: undefined }];
+    state.channel.rooms = [{ ...room, access: "private", can: [], delivery: undefined }];
     await expect(conversation.send(history, "revoked")).rejects.toThrow(/^room_access_required$/);
 
     state.channel.rooms = [{ ...room, available: false }];

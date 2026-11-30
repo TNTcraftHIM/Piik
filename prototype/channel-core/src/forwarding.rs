@@ -41,7 +41,7 @@ impl ForwardingBudget {
             .channel
             .rooms
             .iter()
-            .filter(|room| room.available && room.authorized)
+            .filter(|room| room.available && room.reads())
         {
             let Some(binding) = &room.delivery else {
                 continue;

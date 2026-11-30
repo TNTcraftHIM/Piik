@@ -60,7 +60,7 @@ test("a move cannot use a room from outside the group where it started", () => {
 test("room navigation and private entry use host availability, not the creator's endpoint presence", () => {
   setCopy({ lang: "en" });
   const room = { id: "room", name: "Retained room", creatorId: "owner", icon: "couch", access: "private", hasPassword: true,
-    authorized: false, canManage: false, available: true, fileActivity: [], participantSessionIds: [], lastMessageSeq: 0,
+    can: [], available: true, fileActivity: [], participantSessionIds: [], lastMessageSeq: 0,
     hidden: false, voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, reading: false, capabilities: { attachments: true } } as ChannelRoom;
   const channel = { connection: "connected", pending: new Set(), readByRoom: {}, ownedScreens: new Set(), profiles: new Map(),
     state: { channel: { rooms: [room] }, users: [], sessions: [
@@ -82,7 +82,7 @@ test("room navigation and private entry use host availability, not the creator's
 test("a room this device could not open says so instead of offline, and only while it is unavailable", () => {
   setCopy({ lang: "en" });
   const room = { id: "room", name: "Own room", creatorId: "self", icon: "couch", access: "public", hasPassword: false,
-    authorized: true, canManage: true, available: false, fileActivity: [], participantSessionIds: [], lastMessageSeq: 0,
+    can: ["read", "manage", "moderate", "remove"], available: false, fileActivity: [], participantSessionIds: [], lastMessageSeq: 0,
     hidden: false, voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, reading: false, capabilities: { attachments: true } } as ChannelRoom;
   const channel = { connection: "connected", pending: new Set(), readByRoom: {}, ownedScreens: new Set(), profiles: new Map(),
     state: { channel: { rooms: [room] }, users: [], sessions: [], publications: [], voice: [], watchActivities: [], subscriptions: [], watchSubscriptions: [] } } as unknown as ChannelController;

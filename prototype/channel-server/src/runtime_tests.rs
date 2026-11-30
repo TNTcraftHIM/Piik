@@ -578,9 +578,9 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         .unwrap()
         .iter()
         .find(|room| room["id"] == "hosted")
-        .unwrap()["authorized"]
-        .as_bool()
-        .unwrap());
+        .unwrap()["can"]
+        .as_array()
+        .is_some_and(|names| names.iter().any(|name| name == "read")));
     let result = operator.drain();
     assert!(result.iter().any(|event| event["type"] == "reply"
         && event["requestId"] == "make-private"
@@ -1808,7 +1808,7 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
             .channel
             .rooms
             .iter()
-            .any(|room| room.id == "living" && room.authorized)
+            .any(|room| room.id == "living" && room.reads())
     })
     .await;
     let guest_user = admitted
@@ -2091,7 +2091,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
             .channel
             .rooms
             .iter()
-            .any(|r| r.id == room.id && r.authorized && r.available && !r.can_manage)
+            .any(|r| r.id == room.id && r.reads() && r.available && !r.manages())
     };
     let initial = state_when(&mut reader, readable).await;
     assert_ne!(creator_session, operator_session);
@@ -2311,8 +2311,13 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     assert!(history.iter().any(|r| matches!(r, ConversationRecord::HistoryPage {messages, ..} if messages.iter().any(|message| message.message.text == "After manager left" && message.message.inline_images.is_empty() && message.message.attachments.len() == 1))));
     let (_, _, stranger) = connect(address, "invite", "Stranger").await;
     assert!(!stranger.channel.rooms.iter().any(|r| r.id == room.id));
+    // The operator is told the room exists and may remove it: its name, and no row.
+    let only_removable = |state: &Snapshot| {
+        state.channel.rooms.iter().all(|r| r.id != room.id)
+            && state.channel.removable_rooms.iter().any(|entry| entry.id == room.id && entry.name.is_some())
+    };
     let (mut operator, _, state) = connect(address, "owner", "Operator").await;
-    assert!(!state.channel.rooms.iter().any(|r| r.id == room.id));
+    assert!(only_removable(&state));
     send_request(
         &mut operator,
         json!({"type":"set_room_creation_policy","policy":"owner_only"}),
@@ -2361,8 +2366,10 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     task.await.unwrap().unwrap();
     let (address, stop, task, _) = start_server(folder.path()).await;
     let (mut operator, _, state) = connect(address, "owner", "Operator").await;
+    // The removal is pending: the binding is known only by its identifier.
     assert!(state.channel.managed_room_ids.contains(&room.id));
     assert!(state.channel.rooms.iter().all(|entry| entry.id != room.id));
+    assert!(state.channel.removable_rooms.iter().any(|entry| entry.id == room.id && entry.name.is_none()));
     let (_, _, stranger) = connect(address, "invite", "Stranger").await;
     assert!(stranger.channel.managed_room_ids.is_empty());
     assert!(stranger
@@ -2407,10 +2414,15 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     directory_fault
         .execute_batch("DROP TRIGGER refuse_cleanup")
         .unwrap();
-    send_request(&mut operator, remove).await;
+    // Its maker is told of the unfinished removal as the operator is, and finishes it.
+    let (mut maker, _, state, _) =
+        join_with_credential(address, "invite", "Manager", Some(&creator_credential)).await;
+    assert!(state.channel.managed_room_ids.is_empty());
+    assert!(state.channel.removable_rooms.iter().any(|entry| entry.id == room.id && entry.name.is_none()));
+    send_request(&mut maker, remove).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            match event(&mut operator).await {
+            match event(&mut maker).await {
                 Event::Reply {
                     result: ReplyResult::Deleted { data_removed },
                     request_id,
@@ -3349,7 +3361,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
             .channel
             .rooms
             .iter()
-            .any(|r| r.id == room.id && r.can_manage && r.available)
+            .any(|r| r.id == room.id && r.manages() && r.available)
     })
     .await;
     let creator_info = creator_ready
@@ -3383,7 +3395,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
             .channel
             .rooms
             .iter()
-            .any(|r| r.id == room.id && r.authorized && r.available && !r.can_manage)
+            .any(|r| r.id == room.id && r.reads() && r.available && !r.manages())
     })
     .await;
     send_request(
@@ -3546,7 +3558,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         let events = owner.drain();
         let snapshots: Vec<_> = events.iter()
             .filter(|event| event["type"] == "state")
-            .map(|event| event["state"]["channel"]["managedRoomIds"].as_array().unwrap())
+            .map(|event| event["state"]["channel"]["managedRoomIds"].as_array().cloned().unwrap_or_default())
             .collect();
         assert!(snapshots[0].contains(&json!(id)));
         assert_eq!(snapshots.last().unwrap().contains(&json!(id)), outcome != "room_busy");
@@ -3588,7 +3600,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         assert_eq!(hub.authority.current_connection(owner.session), Some(resumed.id));
         assert!(resumed.drain().iter().any(|event|
             event["type"] == "welcome" && event["state"]["channel"]["managedRoomIds"]
-                .as_array().unwrap().contains(&json!(room_id))));
+                .as_array().is_some_and(|ids| ids.contains(&json!(room_id)))));
         assert!(open.result.send(Err("room_busy".into())).is_ok());
         (resumed, room_id)
     };
@@ -3597,7 +3609,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
     );
     assert!(resumed.drain().iter().any(|event|
         event["type"] == "state" && !event["state"]["channel"]["managedRoomIds"]
-            .as_array().unwrap().contains(&json!(id))),
+            .as_array().is_some_and(|ids| ids.contains(&json!(id)))),
         "confirmed failure must clear the reservation after a session resumes");
 
 }

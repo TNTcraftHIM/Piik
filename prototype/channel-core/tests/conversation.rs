@@ -362,7 +362,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         _ => None,
     }).unwrap();
     let revoked = network.host_turn(&room, input);
-    assert!(!revoked.projection.views[&reader_session].authorized);
+    assert!(!revoked.projection.views[&reader_session].reads());
 
     // An unrelated later input supersedes this projection while the durable
     // removal of the reader's grant already took effect at the room writer.
@@ -467,7 +467,7 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     let after = network.deliver(covering);
     assert!(after.events.iter().any(|(connection, event)| *connection == owner && matches!(event,
         Event::Error { room_id: Some(_), code } if code == "forbidden")));
-    assert!(network.state(reader).channel.rooms.iter().any(|r| r.id == room && r.authorized && r.available));
+    assert!(network.state(reader).channel.rooms.iter().any(|r| r.id == room && r.reads() && r.available));
     assert!(matches!(blocked.events.as_slice(),
         [(target, Event::Reply { room_id: Some(room_id), request_id: id, result: ReplyResult::Error { code } })]
             if *target == reader && room_id == &room && code == "room_busy" && id == &retry.address.request_id));

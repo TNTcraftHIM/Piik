@@ -1,4 +1,4 @@
-import { fileKeyString, type ChannelCommand, type ChannelFileKey, type ChannelRoom } from "./protocol";
+import { can, fileKeyString, type ChannelCommand, type ChannelFileKey, type ChannelRoom } from "./protocol";
 import type { FileScope } from "./file-store";
 
 interface FileObservation {
@@ -63,7 +63,7 @@ export class VisibleFileAvailability {
       let changed = false;
       for (const room of rooms) {
         const bindingId = room.delivery?.bindingId;
-        if (!room.authorized || !room.available || !room.reading || !room.historyLineage || !bindingId) continue;
+        if (!room || !can(room, "read") || !room.available || !room.reading || !room.historyLineage || !bindingId) continue;
         const entries = keysByRoom.get(room.id)?.slice(0, limit) ?? [];
         const previous = this.observations.get(room.id);
         if (previous?.bindingId === bindingId && previous.indices.size === entries.length
@@ -93,7 +93,7 @@ export class VisibleFileAvailability {
     let changed = false;
     for (const [id, observation] of this.observations) {
       const room = rooms.find(room => room.id === id);
-      if (!room?.authorized || !room.available || !room.reading || !room.historyLineage
+      if (!room || !can(room, "read") || !room.available || !room.reading || !room.historyLineage
         || room.delivery?.bindingId !== observation.bindingId) {
         this.observations.delete(id);
         changed = true;

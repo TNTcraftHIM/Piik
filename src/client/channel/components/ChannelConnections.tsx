@@ -14,6 +14,7 @@ import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../nat
 import { useSurfaceDocument } from "../../ui/panel-window";
 import "./channel-connections.css";
 import "./channel-room-controls.css";
+import { can } from "../protocol";
 
 function WatchConnectionStatus({ channel, watch }: { channel: ChannelController; watch: WatchActivity }) {
   const { t } = useCopy();
@@ -75,7 +76,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
   current.current = channel;
   const state = channel.state, sessionId = channel.sessionId;
   const room = state?.channel.rooms.find(room => room.id === roomId);
-  const available = !!(room?.authorized && room.available && room.delivery);
+  const available = !!(room && can(room, "read") && room.available && room.delivery);
   const screens = available ? state?.publications.filter(publication => publication.roomId === roomId && publication.kind === "screen") ?? [] : [];
   const watches = available ? state?.watchActivities.filter(watch => watch.roomId === roomId) ?? [] : [];
   const voices = available ? state?.voice.filter(voice => voice.roomId === roomId) ?? [] : [];

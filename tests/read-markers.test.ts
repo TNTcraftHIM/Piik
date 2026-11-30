@@ -13,7 +13,7 @@ test.each([true, false])("a stale tab cannot undo a restored read cursor (storag
   const owner = new RoomReadMarkers();
   const staleTab = new RoomReadMarkers();
   const room = (id: string, bindingId: string, lastMessageSeq: number) => ({
-    id, authorized: true, available: true, lastMessageSeq, historyLineage: bindingId,
+    id, can: ["read"], available: true, lastMessageSeq, historyLineage: bindingId,
     delivery: { bindingId, hostSessionId: "host" },
   });
   const otherRoom = room("other", "other-binding", 2);
@@ -48,7 +48,7 @@ test.each([80, 105])("offline restore preserves unread when the new branch reach
     setItem: (name: string, value: string) => storage.set(name, value),
   });
   const tab = new RoomReadMarkers();
-  const room = { id: "room", authorized: true, available: true, lastMessageSeq: 0 };
+  const room = { id: "room", can: ["read"], available: true, lastMessageSeq: 0 };
   tab.project("site", "reader", [room]);
   expect(JSON.parse(storage.get(key)!)).toEqual({ room: record });
   const projected = (lastMessageSeq: number, bindingId: string) => [{
@@ -60,7 +60,7 @@ test.each([80, 105])("offline restore preserves unread when the new branch reach
 });
 
 test.each(["storage refresh", "new room"])("a failed write preserves local progress on %s", trigger => {
-  const room = { id: "room", authorized: true, available: true, lastMessageSeq: 12, historyLineage: "g",
+  const room = { id: "room", can: ["read"], available: true, lastMessageSeq: 12, historyLineage: "g",
     delivery: { bindingId: "bound", hostSessionId: "host" } };
   let diskSeq = 1;
   vi.stubGlobal("localStorage", {
@@ -89,7 +89,7 @@ test("queued projections preserve another tab's later read and a skipped restore
     setItem: (key: string, value: string) => storage.set(key, value),
   });
   const room = (lineage: string) => [{
-    id: "room", authorized: true, available: true, lastMessageSeq: 15, historyLineage: lineage,
+    id: "room", can: ["read"], available: true, lastMessageSeq: 15, historyLineage: lineage,
     delivery: { bindingId: lineage, hostSessionId: "host" },
   }];
   const initial = room("original"), intermediate = room("first"), latest = room("second");
