@@ -1410,6 +1410,10 @@ fn fixture_server(router: axum::Router) -> (FixtureServer, String) {
 }
 
 #[cfg(test)]
+#[path = "native_stage_test.rs"]
+mod native_stage;
+
+#[cfg(test)]
 #[path = "page_source_matrix.rs"]
 mod source_matrix;
 
@@ -1435,9 +1439,12 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         Microsoft::Web::WebView2::Win32::ICoreWebView2Environment5,
     };
 
-    let (fixture, fixture_url) = fixture_server(Router::new().route("/", get(|| async {
+    let bundle = std::env::var_os("PIIK_NATIVE_STAGE_BUNDLE");
+    let mut router = Router::new().route("/", get(|| async {
         Html(include_str!("test-original-page.html"))
-    })));
+    }));
+    if let Some(path) = &bundle { router = router.merge(native_stage::routes(std::path::Path::new(path))); }
+    let (fixture, fixture_url) = fixture_server(router);
 
     let profile = tempfile::Builder::new()
         .prefix("piik-page-lifetime-")
@@ -1453,9 +1460,10 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     });
     let (dispatch, mut commands) = mpsc::unbounded_channel();
     let (outgoing, mut events) = mpsc::channel(32);
-    let connection = page::Connection::new(
+    let connection = page::Connection::for_site(
         Some(Arc::new(move |cmd| dispatch.send(cmd).is_ok())),
         outgoing,
+        fixture_url.trim_end_matches('/').to_owned(),
     );
     let page_id = Uuid::new_v4();
     let prepare = Operation::PagePrepare {
@@ -1699,6 +1707,7 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
             assert!(readiness >= 2, "{state}");
         }
     }
+    if bundle.is_some() { native_stage::check(&mut target, &mut pages, &fixture_url, page_id, candidate); }
     let page = pages.pages.values().next().unwrap();
     assert_eq!(page.selected, Some(candidate));
     let (child_frame, child_media) = (page.candidates[&candidate].frame, page.candidates[&candidate].source.media);
