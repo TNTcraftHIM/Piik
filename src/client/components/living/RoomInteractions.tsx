@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { normalizeChatText, MAX_CHAT_CODE_POINTS, isThrow, type ReactionId } from "../../../shared/room-interactions";
+import { normalizeChatDraft, normalizeChatText, MAX_CHAT_CODE_POINTS, isThrow, type ReactionId } from "../../../shared/room-interactions";
 import { RoomInteractionSession } from "../../lib/room-interactions";
 import { labelParticipantNames } from "../../lib/viewer-presence";
 import { useCopy } from "../../ui/copy";
@@ -70,6 +70,8 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
   const unseenIndex = state.messages.findIndex(message => message.id === lastSeen);
   const unread = latest === lastSeen ? 0 : state.messages.length - unseenIndex - 1;
   const canSend = state.ready && !state.pending && !state.coolingDown;
+  const chatLength = Array.from(normalizeChatDraft(draft)).length;
+  const chatTooLong = chatLength > MAX_CHAT_CODE_POINTS;
   const person = participants.find(person => person.peerId === target);
   const panelPerson = participants.find(person => person.peerId === panelTarget?.peerId);
   const expressing = panelTarget?.trigger.id === `${id}-express`;
@@ -226,9 +228,10 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
         if (text && canSend) { setFollowing(true); session.send({ kind: "chat", text }); }
       }}>
         <div className="lr-chat-input-row">
-        <input value={draft} onChange={event => setDraft(event.target.value)} maxLength={MAX_CHAT_CODE_POINTS * 2}
+        <input value={draft} onChange={event => setDraft(event.target.value)}
           aria-label={t("interaction.placeholder")} placeholder={vis ? "···" : t("interaction.placeholder")}
           name="message" autoComplete="off"
+          aria-invalid={chatTooLong || undefined} aria-describedby={chatTooLong ? id + "-chat-count" : undefined}
           onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
         <Btn type="submit" icon="send" title="interaction.send" hint="hint-chat-send" tone="primary" size="compact" busy={state.pending?.payload.kind === "chat"}
           disabled={!canSend || !normalizeChatText(draft)} />
@@ -239,8 +242,8 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
             expanded={expressing} controls={`${id}-reactions`} tone={expressing ? "on" : undefined}
             onClick={() => openPanelReactions(state.peerId!, (chatDocument ?? document).getElementById(`${id}-express`))} />
           <RoomChatToggle session={session} size="dense" quiet />
-          <span className="lr-chat-count" aria-hidden="true" style={{ visibility: draft ? undefined : "hidden" }}>
-            {Array.from(draft).length} / {MAX_CHAT_CODE_POINTS}</span>
+          <span id={id + "-chat-count"} className="lr-chat-count" aria-hidden="true" style={{ visibility: draft ? undefined : "hidden" }}>
+            {chatLength} / {MAX_CHAT_CODE_POINTS}</span>
         </div>
       </form>
       </div>

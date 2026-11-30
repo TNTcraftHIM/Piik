@@ -34,7 +34,7 @@ export class RemoteTouchpad {
 
   setMode(mode: PointerMode, position?: Point | null): void {
     if (this.mode === mode && (mode === "direct" || !position)) return;
-    this.reset();
+    this.cancelGesture();
     this.mode = mode;
     if (mode !== "direct") {
       const next = position ?? this.position;
@@ -45,6 +45,7 @@ export class RemoteTouchpad {
   }
 
   private directionKeys = new Set<string>();
+  private readonly directionSource = Symbol();
 
   direction(x: number, y: number): void {
     const keys = new Set<string>();
@@ -57,10 +58,10 @@ export class RemoteTouchpad {
       if (Math.abs(y) > threshold) keys.add(y < 0 ? "KeyW" : "KeyS");
     }
     for (const code of this.directionKeys) {
-      if (!keys.has(code)) this.input({ type: "key", code, down: false });
+      if (!keys.has(code)) this.input({ type: "key", code, down: false, source: this.directionSource });
     }
     for (const code of keys) {
-      if (!this.directionKeys.has(code)) this.input({ type: "key", code, down: true });
+      if (!this.directionKeys.has(code)) this.input({ type: "key", code, down: true, source: this.directionSource });
     }
     this.directionKeys = keys;
   }
@@ -209,17 +210,21 @@ export class RemoteTouchpad {
   }
 
   cancel(id: number): void {
-    if (this.contacts.has(id)) this.reset();
+    if (this.contacts.has(id)) this.cancelGesture();
   }
 
-  reset(): void {
-    this.direction(0, 0);
+  private cancelGesture(): void {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
     this.pair = null;
     this.clearHold();
     this.endDrag();
     this.contacts.clear();
+  }
+
+  reset(): void {
+    this.direction(0, 0);
+    this.cancelGesture();
     for (const button of [...this.held]) this.button(button, false);
   }
 }

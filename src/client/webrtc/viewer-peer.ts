@@ -12,7 +12,7 @@ import {
 import {
   collectConnectionMetrics,
   createStatsAccumulator,
-  decodedVideoFrames,
+  decodedVideoFrameSamples,
   type StatsAccumulator,
 } from "./stats";
 import { preferScreenAudioStereo } from "./opus-receive-sdp";
@@ -391,10 +391,11 @@ export class ViewerPeer implements ViewerMediaPeer {
       this.stopDecodedFrameObserver = observeDecodedFrameProof({
         readFramesDecoded: async () => {
           const track = this.remoteStream.getVideoTracks()[0];
-          return decodedVideoFrames(
+          const samples = decodedVideoFrameSamples(
             await this.waitForOperation(connection, () => connection.getStats()),
             track ? { trackIdentifier: track.id } : null,
           );
+          return track || samples.length === 1 ? samples : [];
         },
         owns: () => this.isCurrentConnection(connection, connectionId),
         onProof: () => connection.connectionState === "connected" &&

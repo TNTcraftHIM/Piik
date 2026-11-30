@@ -512,6 +512,36 @@ describe("ViewerPeer connection generations", () => {
     peer.dispose();
   });
 
+  it("proves the prepared video when its receiver reports several inbound RTP streams", async () => {
+    vi.useFakeTimers();
+    const stats = createDeferred<RTCStatsReport>();
+    FakePeerConnection.plans.push({ statsGate: stats.promise });
+    const decoded = vi.fn(() => true);
+    const peer = new ViewerPeer({ iceServers: [] }, {
+      sendSignal: () => true, sendRestartRequest: () => true,
+      onStream: () => {}, onUpdate: () => {}, onFirstDecodedFrame: decoded,
+    }, { recoveryOwner: "route" });
+    try {
+      await peer.acceptSignal("host", offer("prepared-multi-ssrc"));
+      const connection = FakePeerConnection.instances[0]!;
+      connection.connectionState = "connected";
+      connection.emitTrack(receivedTrack("prepared-video"));
+      stats.resolve(new Map([
+        ["old", { id: "old", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 0 }],
+        ["new", { id: "new", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 0 }],
+        ["unrelated", { id: "unrelated", type: "inbound-rtp", kind: "video", trackIdentifier: "other-video", framesDecoded: 8 }],
+      ]) as unknown as RTCStatsReport);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(decoded).not.toHaveBeenCalled();
+      connection.statsGate = Promise.resolve(new Map([
+        ["old", { id: "old", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 0 }],
+        ["new", { id: "new", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 1 }],
+      ]) as unknown as RTCStatsReport);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(decoded).toHaveBeenCalledExactlyOnceWith("prepared-multi-ssrc");
+    } finally { peer.dispose(); vi.useRealTimers(); }
+  });
+
   it("defers an in-flight decoded proof until the same prepared transport reconnects", async () => {
     vi.useFakeTimers();
     const stats = createDeferred<RTCStatsReport>();

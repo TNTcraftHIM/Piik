@@ -13,7 +13,8 @@ import { readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "
 import { RemoteKeyboard } from "./RemoteKeyboard";
 import { RemoteMouse, placeRemotePointer, remotePointerRoom } from "./RemoteMouse";
 import { Btn, Pill } from "./primitives";
-import { videoFullscreenState, type FullscreenVideo } from "./video-fullscreen";
+import { isPictureInPicture } from "./use-picture-in-picture";
+import { videoFullscreenState } from "./video-fullscreen";
 import { picturePoint, pictureRect, rotatePicturePoint, rotatePictureDelta, videoRotation, type VideoFit, type VideoRotation } from "../../media/video-geometry";
 import "./remote-control.css";
 
@@ -23,11 +24,13 @@ function hasTouchInput() {
 
 // The video keeps its existing media owner. This temporary surface handles
 // input only while its current routed endpoint holds a local App grant.
-export function RemoteControl({ channel, videoRef, available, pictureFit, pictureRotation = 0, touchMode = "direct" }: {
+export function RemoteControl({ channel, videoRef, available, pictureFit, pictureRotation = 0, touchMode = "direct", readStickPositions, onStickPositionChange }: {
   channel: InputTransport | null; videoRef: RefObject<HTMLVideoElement | null>;
   available: boolean;
   pictureFit?: VideoFit;
   pictureRotation?: VideoRotation;
+  readStickPositions?(): RoomPreferences["stickPositions"];
+  onStickPositionChange?(side: "left" | "right", position: { x: number; y: number }): void;
   touchMode?: RoomPreferences["remoteTouchMode"];
 }) {
   const { t, vis } = useCopy();
@@ -165,13 +168,12 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     reset(); viewport.current?.reset(); viewport.current?.refresh(); touchpad.current?.refresh();
   }, [pictureRotation, reset]);
   useEffect(() => {
-    const video = videoRef.current as FullscreenVideo | null;
+    const video = videoRef.current;
     if (!video) return;
     // Native PiP/fullscreen moves the picture away from the page's input surface.
     // DOM fullscreen retains that surface and can continue controlling normally.
     const syncPresentation = () => {
-      const external = document.pictureInPictureElement === video ||
-        video.webkitPresentationMode === "picture-in-picture" || videoFullscreenState(video).nativeActive;
+      const external = isPictureInPicture(video) || videoFullscreenState(video).nativeActive;
       const current = external ? "external" : video.paused || video.ended ? "paused" : "playing";
       // Invalidate the request as well as its grant before a late approval arrives.
       if (current !== "playing") release();
@@ -200,13 +202,11 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       reset(); setLocked(document.pointerLockElement === element);
       if (document.pointerLockElement === element) { setLockFailed(false); element?.focus({ preventScroll: true }); }
     };
-    window.addEventListener("blur", reset);
     document.addEventListener("pointerlockchange", lockChanged);
     return () => {
       mouseButtons.current.clear();
       element?.removeEventListener("wheel", wheel);
       window.removeEventListener("mouseup", mouseUp, true);
-      window.removeEventListener("blur", reset);
       document.removeEventListener("pointerlockchange", lockChanged);
       if (document.pointerLockElement === element) document.exitPointerLock();
       setLocked(false); setLockFailed(false);
@@ -215,14 +215,23 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   useEffect(() => {
     if (!controlled) return;
     const owners = [...new Set([document, ...(keyboardDocument ? [keyboardDocument] : [])])];
-    const hidden = () => {
-      reset();
+    const inactive = () => {
       // A visible detached keyboard is still an attended input surface.
       if (owners.every(owner => owner.hidden || owner.defaultView?.closed)) release();
+      else reset();
     };
-    owners.forEach(owner => owner.addEventListener("visibilitychange", hidden));
-    hidden();
-    return () => owners.forEach(owner => owner.removeEventListener("visibilitychange", hidden));
+    const visibilityChanged = (event: Event) => {
+      if ((event.currentTarget as Document).hidden) inactive();
+    };
+    owners.forEach(owner => {
+      owner.defaultView?.addEventListener("blur", inactive);
+      owner.addEventListener("visibilitychange", visibilityChanged);
+    });
+    inactive();
+    return () => owners.forEach(owner => {
+      owner.defaultView?.removeEventListener("blur", inactive);
+      owner.removeEventListener("visibilitychange", visibilityChanged);
+    });
   }, [controlled, keyboardDocument, release, reset]);
   useEffect(() => {
     if (!controlled) return;
@@ -355,7 +364,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           const position = point(event.clientX, event.clientY);
           if (position) { mouseButtons.current.add(event.button); input({ type: "move", ...position }); input({ type: "button", button: event.button, down: true }); }
         }}
-        onPointerCancel={reset}
+        onPointerCancel={event => {
+          if (event.pointerType === "touch") touchpad.current?.cancel(event.pointerId);
+          else reset();
+        }}
         onLostPointerCapture={event => {
           if (event.pointerType === "touch") touchpad.current?.cancel(event.pointerId);
           // Normal mouse-up also releases capture. It must not release a key
@@ -365,15 +377,16 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         onBlur={reset}
         onKeyDown={event => {
           event.preventDefault(); event.stopPropagation();
-          if (!event.nativeEvent.isComposing) input({ type: "key", code: event.code, down: true });
+          if (!event.nativeEvent.isComposing) input({ type: "key", code: event.code, down: true, repeat: event.repeat });
         }}
         onKeyUp={event => { event.preventDefault(); event.stopPropagation(); input({ type: "key", code: event.code, down: false }); }}>
         {active && touchPointer && <RemoteMouse key={state.grant} pointer={touchPointer} positionRef={cursor}
+          readStickPositions={readStickPositions} onStickPositionChange={onStickPositionChange}
           pointAt={point} touchMode={touchMode} virtualSticksEnabled={virtualSticksEnabled}
           touchOnlySticks={touchOnlySticks} mapping={gamepadAvailable && !gamepadConnected ? stickMode : "keyboard"} onLeftStick={gamepadAvailable && !gamepadConnected ? leftStick : undefined}
           onRightStick={gamepadAvailable && !gamepadConnected ? rightStick : undefined} onStickMouse={moveStickMouse} />}
       </div>}
-      {active && keyboardOpen && <RemoteKeyboard input={input} touch={touchControls} platform={state.platform}
+      {active && keyboardOpen && <RemoteKeyboard input={input} inputSurface={surface} touch={touchControls} platform={state.platform}
         virtualSticks={touchControls ? { checked: virtualSticksEnabled, onChange: checked => {
           setVirtualSticksEnabled(checked); saveRoomPreferences({ virtualSticksEnabled: checked });
         } } : undefined}

@@ -30,7 +30,7 @@ vi.mock("node:child_process", async (original) => ({
       if (source.scenario === "archive-failure") return { status: 1, stderr: "archive interrupted" };
     } else if (args[0] === "-tzf") {
       stdout = "LICENSE\nREVISION\nTHIRD-PARTY-NOTICES.txt\npiik-server\n";
-    } else if (args[0] === "-xzf") {
+    } else if (args[0] === "-xzf" || args[0] === "-xpzf") {
       cpSync(join(source.workspace, "runtime"), args[args.indexOf("-C") + 1]!, { recursive: true });
     } else if (!args.join(" ").includes("build:web")) {
       throw new Error(`Unexpected build operation: ${command} ${args.join(" ")}`);
@@ -45,6 +45,13 @@ vi.mock("node:fs", async (original) => {
     readFileSync: (...args: Parameters<typeof fs.readFileSync>) => String(args[0]).replaceAll("\\", "/").endsWith("/webassets/dist/index.html")
       ? '<script src="/assets/index-fixture.js"></script>' : fs.readFileSync(...args),
     existsSync: (path: Parameters<typeof fs.existsSync>[0]) => String(path).endsWith("index-fixture.js") || fs.existsSync(path),
+    statSync: (path: Parameters<typeof fs.statSync>[0]) => {
+      const stat = fs.statSync(path);
+      if (path === join(source.workspace, "verify", "piik-server")) {
+        stat.mode = 0o100000 | (source.scenario === "archive-mode" ? 0o644 : 0o755);
+      }
+      return stat;
+    },
   };
 });
 vi.mock("../scripts/build-workspace.mjs", async (original) => ({
@@ -57,11 +64,12 @@ vi.mock("../scripts/package-licenses.mjs", () => ({
 vi.mock("../scripts/release-version.mjs", () => ({ buildVersion: () => "development" }));
 vi.mock("../scripts/archive-tool.mjs", () => ({ tarExecutable: () => "fixture-tar" }));
 
-it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "existing"] as const)(
+it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "archive-mode", "existing", "windows-host"] as const)(
   "exports a Server release only after all tracked inputs are settled (%s)", async (scenario) => {
     const root = mkdtempSync(join(tmpdir(), "piik-server-package-"));
     const output = join(root, "release");
     const previousArguments = process.argv;
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
     const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     vi.stubEnv("VITE_PIIK_VERSION", "development");
     vi.stubEnv("VITE_PIIK_REVISION", "");
@@ -69,6 +77,7 @@ it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "exi
     source.scenario = scenario;
     source.containerRead = false;
     try {
+      Object.defineProperty(process, "platform", { ...platform, value: scenario === "windows-host" ? "win32" : "linux" });
       if (scenario === "existing") {
         mkdirSync(output);
         writeFileSync(join(output, "user.txt"), "keep");
@@ -86,13 +95,15 @@ it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "exi
         expect(readFileSync(join(output, "user.txt"), "utf8")).toBe("keep");
       } else {
         const expected = { dirty: "clean Git checkout", revision: "package source",
-          "docker-failure": "container failed", "archive-failure": "archive interrupted" }[scenario];
+          "docker-failure": "container failed", "archive-failure": "archive interrupted",
+          "archive-mode": "must have mode 0755", "windows-host": "Run the packager on Linux" }[scenario];
         await expect(packaging).rejects.toThrow(expected);
         expect(existsSync(output)).toBe(false);
       }
       expect(existsSync(source.workspace)).toBe(false);
-      expect(source.containerRead).toBe(scenario !== "existing" && scenario !== "archive-failure");
+      expect(source.containerRead).toBe(["clean", "dirty", "revision", "docker-failure"].includes(scenario));
     } finally {
+      Object.defineProperty(process, "platform", platform);
       process.argv = previousArguments;
       stdout.mockRestore();
       vi.unstubAllEnvs();

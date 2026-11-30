@@ -405,6 +405,7 @@ export function HostPage({
   const [stream, setStream] = useState<MediaStream | null>(null);
   const hostAudioRef = useRef<HostAudio | null>(null);
   const [shareVolume, setShareVolume] = useState({ level: 1, muted: false });
+  const shareVolumeRef = useRef(shareVolume);
   const shareVolumeChangeRef = useRef<object | null>(null);
   const audioAvailableRef = useRef(false);
   const [commentary, setCommentary] = useState(false);
@@ -663,15 +664,15 @@ export function HostPage({
   const nativeModeRef = useRef(false);
   const nativeSourceAudioRef = useRef<boolean | undefined>(undefined);
   const nativeSourceSelectionRef = useRef<Extract<ShareSourceSelection, { kind: "native" }> | null>(null);
-  const loadAudioApplications = useCallback(async () => {
+  const loadAudioApplications = useCallback(async (signal: AbortSignal) => {
     const client = nativeConnection.current;
     if (!client || !nativeModeRef.current) throw new Error("Piik App is unavailable");
-    return client.sources();
+    return client.sources(signal);
   }, []);
   const microphoneClient = nativeActive ? nativeConnection.current : null;
-  const loadMicrophoneDevices = useCallback(() => microphoneClient
-    ? microphoneClient.microphones() : browserCaptureDevices("audioinput"), [microphoneClient]);
-  const nativeSourceRequestRef = useRef<object | null>(null);
+  const loadMicrophoneDevices = useCallback((signal: AbortSignal) => microphoneClient
+    ? microphoneClient.microphones(signal) : browserCaptureDevices("audioinput"), [microphoneClient]);
+  const nativeSourceRequestRef = useRef<AbortController | null>(null);
   const nativePreviewTailRef = useRef<Promise<void>>(Promise.resolve());
   const nativeSourcePathRef = useRef<NativeCapturePath | null>(null);
   const nativeShareCleanupRef = useRef<Promise<void>>(Promise.resolve());
@@ -795,6 +796,7 @@ export function HostPage({
       activeRouteRevisionRef.current = 0;
       void hostSfuRouteRef.current?.disconnect();
       hostSfuRouteRef.current = null;
+      nativeSourceRequestRef.current?.abort();
       nativeSourceRequestRef.current = null;
       nativeSourcePathRef.current = null;
       disposeNativeShare();
@@ -990,7 +992,7 @@ export function HostPage({
     setCommentary(false); setCommentaryBusy(false);
     setCommentaryInput({ deviceId: "", volume: 1, voiceProcessing: true });
     shareVolumeChangeRef.current = null;
-    setShareVolume({ level: 1, muted: false });
+    commitShareVolume({ level: 1, muted: false });
     streamRef.current?.getTracks().forEach((track) => track.stop());
     retiringStreamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -1486,7 +1488,8 @@ export function HostPage({
       if (replacement) {
         if (sharingPausedRef.current) await client.setPaused(nativeShareId, true);
         if (client.health.nativeMedia.shareVolume) {
-          await client.setShareVolume(nativeShareId, shareVolume.muted ? 0 : shareVolume.level);
+          const { muted, level } = shareVolumeRef.current;
+          await client.setShareVolume(nativeShareId, muted ? 0 : level);
         }
       }
       if (!isCurrentShare(generation, shareGeneration) || (replacement && sourceSwitchRef.current !== replacement)) {
@@ -1583,6 +1586,7 @@ export function HostPage({
   }
 
   function closeCaptureSourcePicker(): void {
+    nativeSourceRequestRef.current?.abort();
     nativeSourceRequestRef.current = null;
     nativeSourcePathRef.current = null;
     setNativeSources(null);
@@ -1595,7 +1599,8 @@ export function HostPage({
         id: phase === "live" ? "host-switch-source" : "host-start-share", restore: false,
       };
     }
-    const request = {};
+    nativeSourceRequestRef.current?.abort();
+    const request = new AbortController();
     nativeSourceRequestRef.current = request;
     nativeSourcePathRef.current = null;
     if (!isClientActivated()) {
@@ -1632,8 +1637,8 @@ export function HostPage({
     }
     try {
       const [adapters, sources] = await Promise.all([
-        client.captureOptions(),
-        client.sources(),
+        client.captureOptions(request.signal),
+        client.sources(request.signal),
       ]);
       const codec = nativeCaptureCodec(client);
       const path = defaultNativeCapturePath(
@@ -1665,6 +1670,8 @@ export function HostPage({
         nativeConnection.discard(client);
       }
       setNativeSources({ kind: "failed" });
+    } finally {
+      request.abort();
     }
   }
 
@@ -2073,20 +2080,33 @@ export function HostPage({
     }
   }
 
+  function commitShareVolume(settings: typeof shareVolume): void {
+    shareVolumeRef.current = settings;
+    setShareVolume(settings);
+  }
+
   function changeShareVolume(level: number, muted: boolean): void {
     const generation = activeGenerationRef.current;
-    const shareId = nativeShareGenerationRef.current;
-    if (generation === null) return;
+    if (generation === null || sourceSwitchRef.current) return;
     const token = {};
     shareVolumeChangeRef.current = token;
     const volume = muted ? 0 : level;
-    const update = nativeModeRef.current && shareId
-      ? nativeConnection.current!.setShareVolume(shareId, volume)
-      : Promise.resolve(hostAudioRef.current?.setVolume(volume));
-    void update.then(() => {
-      if (isCurrentGeneration(generation) && shareVolumeChangeRef.current === token) setShareVolume({ level, muted });
+    if (!nativeModeRef.current) {
+      const audio = hostAudioRef.current;
+      if (!audio) return;
+      audio.setVolume(volume);
+      commitShareVolume({ level, muted });
+      return;
+    }
+    const client = nativeConnection.current;
+    const shareId = nativeShareGenerationRef.current;
+    if (!client || !shareId) return;
+    const current = () => isCurrentGeneration(generation) && shareVolumeChangeRef.current === token &&
+      nativeModeRef.current && nativeConnection.current === client && nativeShareGenerationRef.current === shareId;
+    void client.setShareVolume(shareId, volume).then(() => {
+      if (current()) commitShareVolume({ level, muted });
     }).catch(error => {
-      if (isCurrentGeneration(generation) && shareVolumeChangeRef.current === token) setNoticeError(error, "sourceAudio");
+      if (current()) setNoticeError(error, "sourceAudio");
     });
   }
 
@@ -3036,12 +3056,7 @@ export function HostPage({
         hostAudioRef.current = createBrowserAudio(captured, selection.source ?? "browser", generation, shareGeneration);
         const audio = hostAudioRef.current;
         try {
-          const audioStart = new AbortController();
-          browserAudioStartAbortRef.current = audioStart;
-          try { captured = await audio.start(audioStart.signal); }
-          finally {
-            if (browserAudioStartAbortRef.current === audioStart) browserAudioStartAbortRef.current = null;
-          }
+          captured = await startBrowserAudio(audio);
           if (!isCurrentShare(generation, shareGeneration)) {
             audio.sourceStream.getTracks().forEach(track => track.stop()); audio.dispose(); return;
           }
@@ -3242,6 +3257,18 @@ export function HostPage({
     }
   }
 
+  async function startBrowserAudio(audio: HostAudio): Promise<MediaStream> {
+    const controller = new AbortController();
+    browserAudioStartAbortRef.current = controller;
+    try {
+      return await audio.start(controller.signal);
+    } finally {
+      if (browserAudioStartAbortRef.current === controller) {
+        browserAudioStartAbortRef.current = null;
+      }
+    }
+  }
+
   function createBrowserAudio(captured: MediaStream, source: BrowserCaptureSource, generation: number, shareGeneration: string): HostAudio {
     const audio = new HostAudio(captured, source, available => {
       if (!isCurrentShare(generation, shareGeneration) || hostAudioRef.current !== audio) return;
@@ -3251,7 +3278,8 @@ export function HostPage({
     }, enabled => {
       if (isCurrentShare(generation, shareGeneration) && hostAudioRef.current === audio) setCommentary(enabled);
     });
-    audio.setVolume(shareVolume.muted ? 0 : shareVolume.level);
+    const { muted, level } = shareVolumeRef.current;
+    audio.setVolume(muted ? 0 : level);
     return audio;
   }
 
@@ -3407,12 +3435,7 @@ export function HostPage({
         const shareGeneration = shareGenerationRef.current!;
         const audio = createBrowserAudio(captured, source, generation, shareGeneration);
         try {
-          const audioStart = new AbortController();
-          browserAudioStartAbortRef.current = audioStart;
-          try { captured = await audio.start(audioStart.signal); }
-          finally {
-            if (browserAudioStartAbortRef.current === audioStart) browserAudioStartAbortRef.current = null;
-          }
+          captured = await startBrowserAudio(audio);
           await nativeRetirement;
           if (!isCurrentShare(generation, shareGeneration) || sourceSwitchRef.current !== token) {
             captured.getTracks().forEach(track => track.stop());
@@ -3431,6 +3454,8 @@ export function HostPage({
         delete token.retireNative;
         reboundPeerIds.push(...retireNativeSenderPeers());
         disposeNativeShare();
+        const { muted, level } = shareVolumeRef.current;
+        audio.setVolume(muted ? 0 : level);
         hostAudioRef.current = audio;
         audioAvailableRef.current = audio.audioAvailable;
         signalRef.current?.setAudioAvailable(audio.audioAvailable);
@@ -4035,7 +4060,7 @@ export function HostPage({
                 style={{ objectFit: pictureFit }} aria-label={t("host.stageAria")} />
             ) : null}
             {(stream || nativeActive) && <PlaybackControls videoRef={videoRef} stream={stream}
-              sharingAudio={{ ...shareVolume, available: nativeActive
+              sharingAudio={{ ...shareVolume, switchingSource, available: nativeActive
                 ? !!nativeConnection.current?.health.nativeMedia.shareVolume : hostAudioRef.current?.commentaryAvailable === true,
                 onChange: changeShareVolume }}
               audioAvailable={audioAvailableRef.current}

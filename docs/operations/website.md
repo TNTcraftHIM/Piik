@@ -174,8 +174,10 @@ routes and sidebar labels. `build.mjs` stages only those files under ignored
 `build/docs-source/`, then emits `build/site/docs/` as part of `build:website`.
 Edit the original Markdown, never a staged copy. Relative links between published
 pages become local web links; references outside the list continue to GitHub.
-Heading IDs reuse the repository checker's GitHub-style slug rule, so section
-links work in both views without a second set of anchors.
+Published section links share the existing English heading IDs across languages.
+Pair each English ID with its Chinese heading slug in `site/docs/section-anchors.mjs`.
+The build rewrites links between published sections and retains the original Chinese
+IDs as static anchor targets.
 The page edit link targets its original source. Developer context, TODO, research
 and operational release records are not automatically published as reader pages.
 

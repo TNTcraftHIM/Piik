@@ -71,7 +71,7 @@ release="${release_root}/${release_id}"
 
 cleanup_stage() {
   if [ -z "$stage" ] || [ ! -e "$stage" ]; then
-    return
+    return 0
   fi
   local resolved parent base
   resolved="$(realpath -m -- "$stage")"
@@ -79,17 +79,17 @@ cleanup_stage() {
   base="$(basename -- "$resolved")"
   if [ "$parent" != "$release_root" ] || [[ "$base" != ".${release_id}."* ]]; then
     printf 'refusing to remove unexpected stage: %s\n' "$resolved" >&2
-    return
+    return 1
   fi
   rm -rf --one-file-system -- "$resolved"
 }
 
 cleanup_release() {
   if [ "$release_owned" -ne 1 ] || { [ ! -e "$release" ] && [ ! -L "$release" ]; }; then
-    return
+    return 0
   fi
   if [ -n "$stage" ] && [ -e "$stage" ]; then
-    return
+    return 0
   fi
   local resolved parent base active
   resolved="$(realpath -m -- "$release")"
@@ -141,7 +141,7 @@ recover() {
   if [ "$ok" -eq 1 ]; then
     cleanup_release || ok=0
   fi
-  cleanup_stage
+  cleanup_stage || ok=0
   printf 'deployment_failed=%s recovery_ok=%s current=%s active=%s\n' \
     "$code" "$ok" \
     "$(readlink -f -- "$current" 2>/dev/null || true)" \
@@ -284,7 +284,10 @@ if [ "$old_asset" != "$main_asset" ]; then
 fi
 test -z "$(journalctl -u piik.service --since "$cutover_since" -p warning --no-pager --output=cat)"
 
-asset_sha="$(curl -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
+# The verified Server binary embeds Web and serves the reference asset on loopback.
+origin_asset_sha="$(curl --compressed -fsS --max-time 5 "http://127.0.0.1:8787/$main_asset" | sha256sum | awk '{print $1}')"
+asset_sha="$(curl --compressed -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
+test "$asset_sha" = "$origin_asset_sha"
 release_owned=0
 cutover_started=0
 trap - ERR HUP INT TERM EXIT

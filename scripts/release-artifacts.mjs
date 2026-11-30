@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET } from "./app-package-targets.mjs";
-import { SERVER_PACKAGE_TARGETS } from "./server-package-targets.mjs";
+import { appArtifactName, APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET } from "./app-package-targets.mjs";
+import { SERVER_PACKAGE_TARGETS, serverReleaseNames } from "./server-package-targets.mjs";
 
 export function readReleaseArtifacts(directory, version, revision) {
   if (!directory || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version ?? "") ||
@@ -34,6 +34,11 @@ export function readReleaseArtifacts(directory, version, revision) {
     const target = descriptor.target ?? "server";
     if (targets.has(target)) throw new Error(`Duplicate release target: ${target}`);
     targets.add(target);
+    const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
+    const serverNames = serverTarget && serverReleaseNames(serverTarget, revision);
+    if (descriptor.artifact !== (serverNames?.artifact ?? appArtifactName(target))) {
+      throw new Error(`Release artifact name mismatch: ${target}`);
+    }
     const archive = asset(descriptor.artifact);
     if (archive.sha256 !== descriptor.artifactSha256) {
       throw new Error(`Release artifact checksum mismatch: ${name}`);
@@ -52,9 +57,8 @@ export function readReleaseArtifacts(directory, version, revision) {
       packages.push(mirror);
     }
     mirrorFiles.push(mirror);
-    const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
     if (serverTarget) {
-      if (asset(descriptor.manifest).sha256 !== descriptor.manifestSha256) {
+      if (descriptor.manifest !== serverNames.manifest || asset(descriptor.manifest).sha256 !== descriptor.manifestSha256) {
         throw new Error("Server manifest checksum mismatch");
       }
       servers.push({ ...archive, arch: serverTarget.goarch, goos: serverTarget.goos });

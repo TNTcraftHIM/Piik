@@ -32,12 +32,12 @@ const source = ts.createSourceFile("HostPage.tsx", readFileSync(
   new URL("../src/client/pages/HostPage.tsx", import.meta.url), "utf8",
 ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const owners = new Set(["changeQuality", "commitQuality", "rememberQuality", "loadAppQualityPreference", "handleSignalMessage",
-  "switchSource", "watchCaptureEnd", "switchNativeSource", "switchToNativeSource", "createBrowserAudio", "changeCommentary", "retireNativeSenderPeers", "finishSourceSwitch", "replaceBrowserStream", "recoverBrowserFanout", "disposeNativeShare",
+  "switchSource", "watchCaptureEnd", "switchNativeSource", "switchToNativeSource", "startBrowserAudio", "createBrowserAudio", "changeCommentary", "retireNativeSenderPeers", "finishSourceSwitch", "replaceBrowserStream", "recoverBrowserFanout", "disposeNativeShare",
   "acquireNativeClient", "requestSharing", "nativeCaptureCodec", "startNativeShare", "startBrowserNativeIngress",
   "createNativePreview", "failNativePreview", "reconnectNativePreview", "reportHostChildFailure", "hostChildIsAssigned", "prepareHostChild",
   "connectNativeClient", "handleNativeClientClosed", "releaseUnusedNativeClient", "closeCaptureSourcePicker",
   "openCaptureSourcePicker", "startBrowserShareFromPicker", "startNativeShareFromPicker",
-  "startSharing", "connectRoomSignal", "createReplacementRoom", "beginRoomMutation", "finishRoomMutation", "setCaptureError", "toggleSharingPause",
+  "changeShareVolume", "startSharing", "connectRoomSignal", "createReplacementRoom", "beginRoomMutation", "finishRoomMutation", "setCaptureError", "toggleSharingPause",
   "startPeer", "reconcileHostChildren", "setNotice", "setNoticeKey", "setStatusNotice", "setNoticeError", "setNoticeErrorKey", "endSharing", "disposeResources", "hostTerminationKey", "copyRoomLink", "isCurrentRoomAuthority",
   "handleRoomAccessFailure", "replaceCurrentRoom", "forgetRoom", "endRoomSession", "endNativeSharing", "readableError", "confirmNativePermission", "updateHostRelayCapacity"]);
 
@@ -127,7 +127,7 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     nativeModeRef: ref(false), nativeConnection: new NativeClientConnection(signal => context.connectNativeClient(signal),
       () => context.handleNativeClientClosed()), nativeShareGenerationRef: ref<string | null>("share"),
     hostAudioRef: ref<{ sourceStream: MediaStream } | null>(null),
-    shareVolumeChangeRef: ref<object | null>(null), setShareVolume: vi.fn(),
+    shareVolumeChangeRef: ref<object | null>(null), setShareVolume: vi.fn(), shareVolumeRef: ref({ level: 1, muted: false }),
     sharingPauseOperationRef: ref<object | null>(null),
     nativeMediaIngressRef: ref<ReturnType<typeof ingress> | null>(null), nativeMediaBridgeRef: ref(null),
     nativeInputRoute: new InputRoute(() => {}),
@@ -155,6 +155,10 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     reconcileBoundedMediaChildren, activeHostChildPeerIdsRef: ref<string[]>([]),
   };
   context = createContext({ ...state,
+    commitShareVolume: (settings: { level: number; muted: boolean }) => {
+      state.shareVolumeRef.current = settings;
+      state.setShareVolume(settings);
+    },
     isCurrentGeneration: (generation: number) => state.activeGenerationRef.current === generation,
     isCurrentShare: (generation: number, share: string) =>
       state.activeGenerationRef.current === generation && state.shareGenerationRef.current === share,
@@ -436,7 +440,7 @@ describe("Camera replacement ownership", () => {
     await current.startNative();
     const preparation = deferred<typeof current.camera>();
     const retirement = deferred<boolean>();
-    const audio = { start: vi.fn(() => preparation.promise), dispose: vi.fn(), audioAvailable: false };
+    const audio = { start: vi.fn(() => preparation.promise), dispose: vi.fn(), setVolume: vi.fn(), audioAvailable: false };
     current.context.createBrowserAudio = () => audio;
     current.replacePublication.mockReturnValueOnce(retirement.promise);
     const switching = current.context.switchSource("camera");
@@ -693,6 +697,51 @@ describe("Camera replacement ownership", () => {
     expect(current.context.endSharing).not.toHaveBeenCalled();
     nativeEvents({ type: "share-ended", shareId: "native-source-2", failed: true });
     expect(current.context.endSharing).toHaveBeenCalledOnce();
+  });
+
+  it("does not edit the retiring source while replacement waits for App capture", async () => {
+    const current = sourceFixture(false);
+    const pending = deferred<{ audio: boolean; codec: "h264" }>();
+    const setShareVolume = vi.fn(async () => {});
+    Object.assign(current.client, { setShareVolume });
+    Object.assign(current.client.health.nativeMedia, { shareVolume: true });
+    current.client.startShare.mockReturnValue(pending.promise);
+
+    current.context.changeShareVolume(0.4, false);
+    await Promise.resolve();
+    expect(current.setShareVolume).toHaveBeenLastCalledWith({ level: 0.4, muted: false });
+    current.setShareVolume.mockClear();
+    const switching = current.context.switchToNativeSource({ kind: "native", client: current.client,
+      target: { kind: "picker", sourceId: "1", title: "System" }, audio: true, path: {} });
+    await vi.waitFor(() => expect(current.client.startShare).toHaveBeenCalledOnce());
+    current.context.changeShareVolume(0.4, true);
+    await Promise.resolve();
+    pending.resolve({ audio: true, codec: "h264" });
+    await switching;
+
+    expect(current.setShareVolume).not.toHaveBeenCalled();
+    expect(setShareVolume).toHaveBeenCalledExactlyOnceWith("native-source-2", 0.4);
+    expect(current.sourceSwitchRef.current).toBeNull();
+    current.context.changeShareVolume(0.4, true);
+    await Promise.resolve();
+    expect(setShareVolume).toHaveBeenLastCalledWith("native-source-2", 0);
+    expect(current.setShareVolume).toHaveBeenLastCalledWith({ level: 0.4, muted: true });
+  });
+
+  it("ignores a volume acknowledgement for the previous source after Browser capture takes over", async () => {
+    const current = sourceFixture(true);
+    const acknowledged = deferred<void>();
+    const setShareVolume = vi.fn(() => acknowledged.promise);
+    Object.assign(current.client, { setShareVolume });
+
+    current.context.changeShareVolume(0.4, true);
+    expect(setShareVolume).toHaveBeenCalledExactlyOnceWith("native-source-1", 0);
+    await current.context.switchSource("camera");
+    expect(current.nativeModeRef.current).toBe(false);
+    expect(current.context.streamRef.current).toBe(current.camera);
+    acknowledged.resolve();
+    await acknowledged.promise;
+    expect(current.setShareVolume).not.toHaveBeenCalled();
   });
 
   it.each(["permission", "capture-ended"])("retains Camera picture, audio and codec after native %s fails", async stage => {

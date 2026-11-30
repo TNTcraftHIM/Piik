@@ -6,7 +6,7 @@ import { debugRtcFailure, debugRtcStats } from "../lib/debug-webrtc";
 import {
   collectConnectionMetricsFromReport,
   createStatsAccumulator,
-  decodedVideoFrames,
+  decodedVideoFrameSamples,
 } from "../webrtc/stats";
 import { preferScreenAudioStereo } from "../webrtc/opus-receive-sdp";
 import { requireReceivingVideo, VideoReceiveRejectedError } from "../webrtc/video-codec";
@@ -242,7 +242,7 @@ export class SfuSubscriber {
     if (!peer || !video || !mode || !this.active) return;
     this.stopProof = observeDecodedFrameProof({
       readFramesDecoded: async () =>
-        decodedVideoFrames(await video.receiver.getStats()),
+        decodedVideoFrameSamples(await video.receiver.getStats()),
       owns: () =>
         this.peer === peer &&
         this.active &&

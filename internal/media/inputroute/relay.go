@@ -66,7 +66,9 @@ func send(channel *webrtc.DataChannel, p Packet) {
 		return
 	}
 	data, _ := json.Marshal(p)
-	_ = channel.SendText(string(data))
+	if err := channel.SendText(string(data)); err != nil {
+		go channel.Close()
+	}
 }
 
 func (r *Relay) AttachUp(channel *webrtc.DataChannel) {
