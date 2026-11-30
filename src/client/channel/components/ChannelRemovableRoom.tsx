@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -22,7 +22,21 @@ export function ChannelRemovableRoom({ channel, room, compact = false }: { chann
   // The site deletes what it holds; a room kept elsewhere only leaves this site's list.
   const deleteData = channel.state?.channel.hostingMode === "hosted";
   const removing = channel.pending.has(`delete:${room.id}`);
-  return <div className="c3-room-item" data-compact={compact || undefined} data-settings-open={open || undefined}>
+  const row = useRef<HTMLDivElement>(null);
+  const shown = useRef(open);
+  shown.current = open;
+  useLayoutEffect(() => {
+    const element = row.current;
+    // A removed entry takes its dialog with it. The closing dialog hands focus back to this row,
+    // which is leaving too, so the list's heading takes it once both are gone.
+    return () => {
+      const page = element?.ownerDocument;
+      if (page && (shown.current || element.contains(page.activeElement)))
+        page.defaultView?.requestAnimationFrame(() => page.getElementById("c3-room-list-heading")?.focus());
+    };
+  }, []);
+  // The list row wrapper gives this entry the edges every room row has.
+  return <div ref={row} className="c3-room-list-item"><div className="c3-room-item" data-compact={compact || undefined} data-settings-open={open || undefined}>
     <Tooltip className="c3-room-label" {...(compact ? { text: label } : { overflow: { text: label, selector: "strong" } })}>
       <button type="button" className="lr-btn is-quiet c3-room-link" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
         <ChannelIdentityMark icon={room.icon ?? "couch"} size={21} />
@@ -47,5 +61,5 @@ export function ChannelRemovableRoom({ channel, room, compact = false }: { chann
         </section>
       </section></div></div>
     </ChannelSettingsDialog>}
-  </div>;
+  </div></div>;
 }
