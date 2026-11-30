@@ -49,6 +49,15 @@
 .lr-launcher-results { display: block; padding-top: 12px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-results:empty { display: none; }
 .lr-launcher-public-address a { overflow-wrap: anywhere; }
+/* A temporary address: what it is, what asking it found, and what can be done, each on its own line. */
+.lr-launcher-address { display: grid; gap: 6px; padding-top: 4px; }
+.lr-launcher-address p { margin: 0; }
+.lr-launcher-address p[role="status"] { display: flex; align-items: start; gap: 6px; }
+.lr-launcher-address p[role="status"] > svg { flex: none; margin-top: 1px; }
+.lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
+.lr-launcher-address p[data-reachable="false"] > svg { color: var(--warn); }
+.lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 8px; }
+.lr-launcher-address-confirm { display: grid; justify-items: start; gap: 8px; }
 .lr-launcher-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: auto; padding-top: 12px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-launcher-footer .lr-client-version { margin: 0; }
 .lr-launcher-footer small { margin-left: 6px; }

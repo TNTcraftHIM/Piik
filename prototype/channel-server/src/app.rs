@@ -144,9 +144,16 @@ impl Host {
 type HostKey = (String, Uuid, Uuid);
 struct LocalSite {
     origin: String,
-    invitation: String,
+    /// The running site, which is where its invitation is kept and so where it is read.
+    domain: crate::domain::Domain,
     mode: hosted::Mode,
     permission: Arc<Permission>,
+}
+impl LocalSite {
+    /// Where people outside are invited to, or nowhere for now.
+    fn invitation(&self) -> Option<String> {
+        self.domain.invitation_origin()
+    }
 }
 struct Registry {
     sites: sites::Sites,
@@ -577,9 +584,7 @@ pub(crate) async fn serve_owned(
             "/diagnostics/export",
             post(diagnostics::save_page_report).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)),
         )
-        .route("/api/client-launcher/launch", post(hosted::launch))
-        .route("/api/client-launcher/reopen", post(hosted::reopen))
-        .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
+        .merge(hosted::routes())
         .route("/api/client-launcher/site", post(approve))
         .route("/api/client-launcher/startup-site", post(startup))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
@@ -880,13 +885,11 @@ async fn health(State(app): State<Arc<App>>) -> Json<Value> {
 
 fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     let startup = registry.sites.startup()?;
+    // The site holds its own invitation: read once here, and nowhere kept beside it.
+    let invitation = registry.local.as_ref().and_then(LocalSite::invitation);
     let site = match &startup {
         sites::StartupIntent::External(site) => site.as_str(),
-        sites::StartupIntent::Owned => registry
-            .local
-            .as_ref()
-            .map(|local| local.invitation.as_str())
-            .unwrap_or(""),
+        sites::StartupIntent::Owned => invitation.as_deref().unwrap_or(""),
         sites::StartupIntent::None => "",
     };
     // The running site says how it is published; when none runs, its record does.
@@ -899,7 +902,7 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
         _ => None,
     };
     let public_origin = match running {
-        Some(local) if matches!(local.mode, hosted::Mode::External) => Some(local.invitation.as_str()),
+        Some(local) if matches!(local.mode, hosted::Mode::External) => invitation.as_deref(),
         None if matches!(startup, sites::StartupIntent::Owned) => publication
             .as_ref()
             .filter(|record| matches!(record.mode, hosted::Mode::External))
@@ -907,7 +910,8 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
         _ => None,
     };
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
-        "ownedSites":registry.local.as_ref().map(|local| vec![&local.origin,&local.invitation]).unwrap_or_default(),
+        "ownedSites":registry.local.as_ref().map(|local| std::iter::once(local.origin.as_str())
+            .chain(invitation.as_deref()).collect::<Vec<_>>()).unwrap_or_default(),
         "version":BUILD_VERSION,"revision":BUILD_REVISION,
         "packageTarget":PACKAGE_TARGET,"controlPort":port});
     if let Some(origin) = public_origin {
@@ -1022,7 +1026,7 @@ async fn verify_launcher_site(app: &App, origin: &str) -> std::result::Result<()
     // An active LAN listener and the loopback listener serve the same App-owned domain.
     // Its ephemeral HTTPS certificate belongs to that listener only.
     let local = app.registry.lock().await.local.as_ref()
-        .filter(|local| matches!(local.mode, hosted::Mode::Local) && local.invitation == origin)
+        .filter(|local| matches!(local.mode, hosted::Mode::Local) && local.invitation().as_deref() == Some(origin))
         .map(|local| local.origin.clone());
     verify_site(local.as_deref().unwrap_or(origin)).await
 }
@@ -1075,7 +1079,7 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
     };
     verify_launcher_site(&app, &origin).await?;
     let local = app.registry.lock().await.local.as_ref().is_some_and(|site| {
-        site.origin == origin || (site.invitation == origin && matches!(site.mode, hosted::Mode::Local))
+        site.origin == origin || (site.invitation().as_deref() == Some(origin.as_str()) && matches!(site.mode, hosted::Mode::Local))
     });
     let latest = navigation.latest.lock().unwrap();
     if *latest != intent {
@@ -1165,7 +1169,7 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
     let current_invitation = registry
         .local
         .as_ref()
-        .is_some_and(|local| local.invitation == site);
+        .is_some_and(|local| local.invitation().as_deref() == Some(site.as_str()));
     let id = registry
         .sites
         .approve(&site, change.allowed, current_invitation)
@@ -1214,7 +1218,7 @@ async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> Ap
     } else if registry
         .local
         .as_ref()
-        .is_some_and(|local| local.origin == change.site || local.invitation == change.site)
+        .is_some_and(|local| local.origin == change.site || local.invitation().as_deref() == Some(change.site.as_str()))
     {
         sites::StartupIntent::Owned
     } else {
@@ -3116,6 +3120,12 @@ async fn publish_capture_settings(
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    /// A site for the App's record to hold: the record reads its invitation from the site.
+    fn test_site(origin: &str, invitation: &str) -> crate::domain::Domain {
+        let folder = std::env::temp_dir().join(format!("piik-app-site-{}", Uuid::new_v4()));
+        crate::domain::Domain::open(&folder, None, origin.into(), Some(invitation.into()), vec![]).unwrap()
+    }
     #[tokio::test]
     async fn host_readiness_is_not_an_io_timeout_or_a_restore_barrier() {
         use tokio_tungstenite::{
@@ -4360,7 +4370,7 @@ mod lifecycle_tests {
         // The very same self-signed entry is unavailable externally and verifiable while App-owned.
         assert_eq!(verify_site(&lan_origin).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
         app.registry.lock().await.local = Some(LocalSite {
-            origin: site_origin.clone(), invitation: lan_origin.clone(),
+            origin: site_origin.clone(), domain: test_site(&site_origin, &lan_origin),
             mode: hosted::Mode::Local,
             permission: Arc::new(Permission::new(Uuid::new_v4())),
         });
@@ -4420,9 +4430,7 @@ mod lifecycle_tests {
         });
         let router = Router::new()
             .route("/api/client-launcher", get(launcher))
-            .route("/api/client-launcher/launch", post(hosted::launch))
-            .route("/api/client-launcher/reopen", post(hosted::reopen))
-            .route("/api/client-launcher/owner-entry", post(hosted::owner_entry))
+            .merge(hosted::routes())
             .route("/api/client-launcher/site", post(approve))
             .route("/api/client-launcher/startup-site", post(startup))
             .route("/health", get(health))
@@ -4623,7 +4631,7 @@ mod lifecycle_tests {
         for (mode, expected) in [(hosted::Mode::Link, None), (hosted::Mode::External, Some(live))] {
             registry.local = Some(LocalSite {
                 origin: "http://127.0.0.1:8787".into(),
-                invitation: live.into(),
+                domain: test_site("http://127.0.0.1:8787", live),
                 mode,
                 permission: Arc::new(Permission::new(Uuid::new_v4())),
             });
@@ -4669,7 +4677,7 @@ mod lifecycle_tests {
                     hosts: BTreeMap::new(),
                     local: Some(LocalSite {
                         origin: "http://127.0.0.1:8787".into(),
-                        invitation: invitation.into(),
+                        domain: test_site("http://127.0.0.1:8787", invitation),
                         mode: hosted::Mode::Link,
                         permission,
                     }),

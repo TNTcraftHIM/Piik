@@ -180,7 +180,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
         available: true, reading: id === "first", capabilities: { attachments: true },
         delivery: { hostSessionId: "host", bindingId: "binding" } })) },
     users: [{ id: "self", name: "Me", version: profileVersion }], sessions: [{ id: "endpoint", userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
-    publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
+    publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [], invitationOrigin: "https://channel.test",
   } });
   if (read) {
     const browse = socket.sent.findLast(command => command.type === "browse" && command.active)!;
@@ -1859,27 +1859,36 @@ test("room invitation rotations stay pending until their own final reply and kee
   } finally { unsubscribe(); session.close(); }
 });
 
-test("site addresses and room invitations use the current Welcome origin without local bootstrap data", async () => {
+test("site addresses and room invitations follow the address the site states, and there is none while it states none", async () => {
   const { session, peer } = await setup();
-  const state = session.getSnapshot().state!;
-  vi.stubGlobal("location", new URL("https://channel.test/?piik-client-port=39721#owner=local-owner&piik-client=1&piik-client-port=39721"));
+  const { invitationOrigin: _stated, ...unaddressed } = session.getSnapshot().state!;
+  vi.stubGlobal("location", new URL("http://127.0.0.1:8790/?piik-client-port=39721#owner=local-owner&piik-client=1&piik-client-port=39721"));
   try {
-    for (const invitationOrigin of ["https://friends.example", undefined]) {
-      session.reconnect();
-      const socket = ChannelSocket.current;
-      await socket.onopen?.();
-      socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state,
-        ...(invitationOrigin ? { invitationOrigin } : {}) });
-      const origin = invitationOrigin ?? "https://channel.test";
-      await vi.waitFor(() => expect(session.getSnapshot().siteURL).toBe(`${origin}/`));
-      const browse = socket.sent.findLast(command => command.type === "browse" && command.active)!;
-      socket.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
-      peer.page(await peer.next(), [], false, null);
+    session.reconnect();
+    const socket = ChannelSocket.current;
+    await socket.onopen?.();
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint",
+      state: { ...unaddressed, invitationOrigin: "https://friends.example" } });
+    await vi.waitFor(() => expect(session.getSnapshot().siteURL).toBe("https://friends.example/"));
+    const browse = socket.sent.findLast(command => command.type === "browse" && command.active)!;
+    socket.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
+    peer.page(await peer.next(), [], false, null);
+    const invite = async () => {
       const creating = session.createRoomInvite("first");
       const request = socket.sent.findLast(command => command.type === "room_invite")!;
       socket.receive({ type: "reply", roomId: "first", requestId: request.requestId, result: { type: "invite", key: "room-invite" } });
-      await expect(creating).resolves.toBe(`${origin}/#room=first&invite=room-invite`);
-    }
+      return creating;
+    };
+    await expect(invite()).resolves.toBe("https://friends.example/#room=first&invite=room-invite");
+
+    // The site lost its address while this page stayed. Its own address is not offered in its place.
+    socket.receive({ type: "state", state: unaddressed });
+    await vi.waitFor(() => expect(session.getSnapshot().siteURL).toBeNull());
+    await expect(invite()).rejects.toThrow("site_address_unavailable");
+
+    socket.receive({ type: "state", state: { ...unaddressed, invitationOrigin: "https://again.example" } });
+    await vi.waitFor(() => expect(session.getSnapshot().siteURL).toBe("https://again.example/"));
+    await expect(invite()).resolves.toBe("https://again.example/#room=first&invite=room-invite");
   } finally { session.close(); }
 });
 

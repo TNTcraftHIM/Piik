@@ -6,7 +6,7 @@ import { Btn } from "../components/living/primitives";
 import { LauncherInterfaceControl } from "../channel/components/ChannelInterfaceControl";
 import type { RoomLayout } from "../lib/room-preferences";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
-import { SiteStartControls } from "../components/living/LauncherForm";
+import { LauncherTemporaryAddress, type TemporaryAddress, SiteStartControls } from "../components/living/LauncherForm";
 import { SiteManagement } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
@@ -42,6 +42,14 @@ export function LauncherDesignPreview() {
   const [sites, setSites] = useState<SiteBookmark[]>(query.get("state") === "empty" ? [] : samples);
   const [ready, setReady] = useState(query.get("state") === "ready");
   const configured = query.get("state") === "configured";
+  // A running site's temporary address in each of its states: `?state=ready&address=...`.
+  const addressSamples: Record<string, TemporaryAddress> = {
+    acquiring: { state: "acquiring" },
+    published: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: true },
+    silent: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: false },
+    unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1 },
+  };
+  const sampleAddress = addressSamples[query.get("address") ?? ""];
   const [dialog, setDialog] = useState<"bookmarks" | "host" | "about">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(["https://weekend.example"]);
@@ -77,7 +85,8 @@ export function LauncherDesignPreview() {
         <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setReady(true)} />
       </span> : <Btn icon="arrowRight" tone={ready ? "primary" : undefined} title={ready ? "client.connect.continue" : "client.launch.configure"} cap={ready ? "client.connect.continue" : "client.launch.configure"} onClick={() => ready ? openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" }) : setDialog("host")} />}
       footer={<><span>Piik App <small>3.0</small></span><Btn icon="help" quiet size="dense" title={{ text: t("client.launcher.preview.versionHelp") }} cap={{ text: t("client.launcher.preview.versionHelp") }} onClick={() => setDialog("about")} /></>}
-    >{notice && <output aria-live="polite">{notice}</output>}</LauncherWorkspace></main>
+    >{sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onCheck={async () => {}} onReplace={async () => {}} />}
+      {notice && <output aria-live="polite">{notice}</output>}</LauncherWorkspace></main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setReady(state === "ready"); setNotice(""); }} />)}</div></details>
     {dialog === "bookmarks" && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
       <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}

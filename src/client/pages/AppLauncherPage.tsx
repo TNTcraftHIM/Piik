@@ -10,7 +10,7 @@ import { useProjectLink } from "../lib/use-project-link";
 import { LauncherInterfaceControl } from "../channel/components/ChannelInterfaceControl";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import { AppHeader, DiagnosticsButton } from "../components/living/Header";
-import { LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
+import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Btn, Pill } from "../components/living/primitives";
@@ -40,6 +40,12 @@ const launcherStateSchema = z.object({
     lanAddress: z.string().optional() }).optional(),
   target: z.string().optional(),
   localCertificate: localCertificateSchema.optional(),
+  // The temporary public address of a running site: on its way, there, or gone, said by the App.
+  invitation: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("acquiring") }),
+    z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean() }),
+    z.object({ state: z.literal("unavailable"), reason: z.string(), status: z.number().int().nullish() }),
+  ]).optional(),
   starting: z.boolean().optional(),
   reason: z.string().optional(),
   detail: z.string().optional(),
@@ -127,13 +133,17 @@ export function AppLauncherPage() {
     const params = new URLSearchParams(window.location.search);
     const openOwned = params.has("enter");
     let enterOnReady = openOwned || params.get("start") === "1";
-    const readState = () => {
+    // Another launcher can acquire or replace a temporary address while this page stays open.
+    const watchEvery = 5_000;
+    let watched: string | undefined;
+    const readState = (watching?: string) => {
       if (stateRead.current && !stateRead.current.signal.aborted) return;
       clearTimeout(timer);
       if (pendingStateChanges.current) {
         timer = setTimeout(readState, 750);
         return;
       }
+      watched = watching;
       const read = stateRead.current = new AbortController();
       void fetch("/api/client-launcher", { cache: "no-store", signal: read.signal })
       .then(async (response) => {
@@ -142,6 +152,13 @@ export function AppLauncherPage() {
       })
       .then((state) => {
         if (read.signal.aborted) return;
+        const address = JSON.stringify(state.invitation ?? null);
+        const readAgain = () => {
+          // A site that is starting and an address that is on its way are both read again soon.
+          if (state.starting || state.invitation?.state === "acquiring") timer = setTimeout(() => void readState(), 750);
+          else if (state.invitation) timer = setTimeout(() => void readState(address), watchEvery);
+        };
+        if (watched === address) return readAgain();
         if (!restoredSettings) {
           openForm(state);
           restoredSettings = true;
@@ -157,7 +174,7 @@ export function AppLauncherPage() {
           enterOnReady = false;
           if (state.target) void enterOwnedSite(state.windowNavigation, state.controlPort);
         }
-        if (state.starting) timer = setTimeout(() => void readState(), 750);
+        readAgain();
       })
       .catch(() => {
         if (read.signal.aborted) return;
@@ -174,7 +191,8 @@ export function AppLauncherPage() {
       });
     };
     void readState();
-    const refresh = () => { void readState(); };
+    // A read asked for is taken whole, also when a watching read is the one under way.
+    const refresh = () => { watched = undefined; void readState(); };
     window.addEventListener("focus", refresh);
     return () => {
       stateRead.current?.abort();
@@ -271,6 +289,22 @@ export function AppLauncherPage() {
   // One press starts the site as it last started. The record is the App's, so the App builds that
   // start and this page names nothing. A start that fails returns to the form, where its reason
   // and every remedy are.
+  /**
+   * One of the two things a person can ask about a temporary address. The App answers when the
+   * site has taken the request, so the state read next says what came of it. A request the App
+   * did not take fails here, and the address shown says so.
+   */
+  async function askAddress(action: "check" | "replace"): Promise<void> {
+    const finish = beginStateChange();
+    try {
+      const response = await launcherPost(`address/${action}`, {}, AbortSignal.timeout(20_000));
+      if (!response.ok) throw new Error("address_request_refused");
+    } finally {
+      finish();
+      setReload(value => value + 1);
+    }
+  }
+
   async function reopen(): Promise<void> {
     if (starting) return;
     if (!await startSite("reopen")) setPanel("launch");
@@ -443,6 +477,8 @@ export function AppLauncherPage() {
                 {t("client.launch.localAccessHelp")}
               </a>
             </>}
+            {serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
+              onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} />}
             {serverState?.publicOrigin && <p className="lr-launcher-public-address">
               <span>{t("client.launch.publicAddress")}</span>{" "}
               <a href={serverState.publicOrigin} target="_blank" rel="noopener noreferrer">{serverState.publicOrigin}</a>

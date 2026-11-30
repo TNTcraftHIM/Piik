@@ -147,6 +147,9 @@ export const snapshotSchema = z.object({
   files: z.array(filePlanSchema),
   pairs: z.array(z.object({ id, peerId: id, canReceiveVideoLayers: z.boolean().default(false), rooms: z.array(id), outgoing: z.array(flowBindingSchema), incoming: z.array(flowBindingSchema) })).max(CHANNEL_SESSION_LIMIT - 1),
   iceServers: z.array(z.object({ urls: z.union([z.string(), z.array(z.string())]), username: z.string().optional(), credential: z.string().optional() })),
+  // Where people outside this site are invited to. Absent while the site has no such address:
+  // the page's own address is not a substitute, since nobody else may be able to open it.
+  invitationOrigin: z.string().url().optional(),
 });
 export const signalSchema = z.object({
   udp: z.never().optional(),
@@ -182,7 +185,7 @@ export const channelTopologySchema = z.object({
   })) }).nullable(),
 });
 export type ChannelTopology = z.infer<typeof channelTopologySchema>;
-export const channelWelcomeSchema = z.object({ type: z.literal("welcome"), ...productVersionSchema.shape, credential: id, selfProfile: userSchema, sessionId: id, state: snapshotSchema, invitationOrigin: z.string().url().optional() });
+export const channelWelcomeSchema = z.object({ type: z.literal("welcome"), ...productVersionSchema.shape, credential: id, selfProfile: userSchema, sessionId: id, state: snapshotSchema });
 
 const typeHeaderSchema = z.object({ type: z.string() });
 

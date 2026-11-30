@@ -57,7 +57,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     if (busy) return;
     let current = true;
     setInvitation({ state: "loading" });
-    if (room.access === "private" && can(room, "manage") && available) {
+    if (room.access === "private" && can(room, "manage") && available && channel.siteURL) {
       void getRoomInvite(room.id).then(value => { if (current) setInvitation(value); },
         () => { if (current) setInvitation({ state: "failed" }); });
     }
@@ -73,6 +73,8 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     : t("invite.room.generate")} hint="hint-rotate-invite" danger={reset}
     busy={busy} disabled={!available || busy || invitation.state === "loading"}
     onClick={() => { void run(() => channel.createRoomInvite(room.id)); }} />;
+  // A site whose public address is gone has nothing to hand out until it has one again.
+  if (!roomURL) return <p role="status">{t("invite.room.noAddress")}</p>;
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")
       : room.hasPassword ? t("invite.room.passwordNote")

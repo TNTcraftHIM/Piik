@@ -161,7 +161,6 @@ async fn welcome_restores_stored_rooms_for_the_admitted_creator_or_hosted_servic
                     credential: "fixture".into(),
                     session_id,
                     state,
-                    invitation_origin: None,
                 },
                 &mut socket,
             )
@@ -356,7 +355,6 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
                 credential: "fixture".into(),
                 session_id: native,
                 state,
-                invitation_origin: None,
             },
             &mut socket,
         )
@@ -691,7 +689,6 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
         credential: "fixture".into(),
         session_id: native,
         state,
-        invitation_origin: None,
     }, &mut socket).await.unwrap();
     let stop = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert!(matches!(stop.command, Command::HostStop { room_id, binding_id } if room_id == "guest" && binding_id == bound));
@@ -830,7 +827,6 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                 credential: "fixture".into(),
                 session_id: native,
                 state,
-                invitation_origin: None,
             }, &mut socket).await.unwrap();
             let stop = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
             assert!(matches!(stop.command, Command::HostStop { room_id, binding_id } if room_id == "target" && binding_id == binding));
@@ -1108,7 +1104,6 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
                 credential: "fixture".into(),
                 session_id,
                 state: welcome,
-                invitation_origin: None,
             },
             &mut socket,
         )
@@ -1144,7 +1139,6 @@ async fn resumed_session_releases_stopped_driver_and_accepts_fresh_generation() 
         credential: "resumed-fixture".into(),
         session_id,
         state,
-        invitation_origin: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     session.config.url = format!("ws://{}", listener.local_addr()?);
@@ -1617,7 +1611,6 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                         credential: "fixture".into(),
                         session_id,
                         state: state.clone(),
-                        invitation_origin: None,
                     },
                     &mut socket,
                 )
@@ -1776,7 +1769,6 @@ async fn room_file_failures_keep_the_sibling_on_the_same_session() -> Result<()>
     session.event(Event::Welcome {
         connection_id: Uuid::new_v4(), version: piik_channel_core::PRODUCT_VERSION,
         self_profile: profile, credential: "fixture".into(), session_id, state,
-        invitation_origin: None,
     }, &mut socket).await?;
     let binding_id = Uuid::new_v4();
     session.event(Event::HostBound { room_id: "offline".into(), binding_id }, &mut socket).await?;
@@ -1875,7 +1867,6 @@ async fn check_hosting_description_file_failures(hosted_service: bool) -> Result
     session.event(Event::Welcome {
         connection_id: Uuid::new_v4(), version: piik_channel_core::PRODUCT_VERSION,
         self_profile: profile, credential: "fixture".into(), session_id, state: state.clone(),
-        invitation_origin: None,
     }, &mut socket).await?;
     let description = serde_json::to_value(session.hosting_description().unwrap())?;
     assert_eq!(description["roomIds"], json!(["offline"]));
