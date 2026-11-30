@@ -7,8 +7,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function frame(width: number, height: number, type: RTCEncodedVideoFrame["type"] = "key"): RTCEncodedVideoFrame {
-  return { type, timestamp: 123, data: new ArrayBuffer(1), getMetadata: () => ({ width, height }) } as RTCEncodedVideoFrame;
+function frame(width: number, height: number, type: RTCEncodedVideoFrame["type"] = "key", payloadType = 96): RTCEncodedVideoFrame {
+  return { type, timestamp: 123, data: new ArrayBuffer(1), getMetadata: () => ({ width, height, payloadType }) } as RTCEncodedVideoFrame;
 }
 
 function liveOutput() {
@@ -39,19 +39,44 @@ function liveOutput() {
   } };
 }
 
+it.each(["candidate", "current"] as const)("returns an incompatible %s to ordinary sending on the same writer", async (state) => {
+  const { output, write, receive, failure } = liveOutput();
+  const selected = vi.fn(), requestKey = vi.fn(async () => undefined);
+  const ordinary = vi.fn(() => output.passthrough(requestKey));
+  output.select("producer", requestKey, selected, () => true, ordinary);
+  if (state === "current") {
+    output.push("producer", frame(1280, 720));
+    await receive(frame(16, 16));
+    expect(selected).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
+    selected.mockClear();
+    write.mockClear();
+  }
+  const type = state === "current" ? "delta" : "key";
+  output.push("producer", frame(1280, 720, type, 96));
+  await receive(frame(16, 16, type, 124));
+  expect(ordinary).toHaveBeenCalledOnce();
+  expect(selected).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  const own = frame(1280, 720, "key", 124);
+  await receive(own);
+  expect(write.mock.lastCall?.[0]).toBe(own);
+  expect(failure).not.toHaveBeenCalled();
+});
+
 it("rejects a regressed recovery frame before writing or replacing the healthy output", async () => {
   const { output, write, receive, failure } = liveOutput();
   const requestKey = vi.fn(async () => undefined), selected = vi.fn();
-  output.select("current", requestKey, () => undefined, () => true);
+  output.select("current", requestKey, () => undefined, () => true, () => undefined);
   output.push("current", frame(1280, 720));
   await receive(frame(16, 16));
 
   const accept = vi.fn((metadata: RTCEncodedVideoFrameMetadata) => metadata.height! >= 720);
-  output.select("candidate", requestKey, selected, accept);
+  output.select("candidate", requestKey, selected, accept, () => undefined);
   output.push("candidate", frame(960, 540));
   output.push("current", frame(1280, 720, "delta"));
   await receive(frame(16, 16, "delta"));
-  expect(accept).toHaveBeenCalledWith({ width: 960, height: 540 });
+  expect(accept).toHaveBeenCalledWith({ width: 960, height: 540, payloadType: 96 });
   expect(selected).not.toHaveBeenCalled();
   expect(write.mock.calls.map(([value]) => value.getMetadata().height)).toEqual([720, 720]);
   expect(output.snapshot().lastProducerId).toBe("current");
@@ -70,7 +95,7 @@ it.each([false, true])("preserves the ordinary stream's recovery boundary after 
   const requestKey = vi.fn(async () => undefined), selected = vi.fn();
   output.passthrough(requestKey);
   if (started) await receive(frame(1280, 720));
-  output.select("candidate", requestKey, selected, () => false);
+  output.select("candidate", requestKey, selected, () => false, () => undefined);
   output.push("candidate", frame(960, 540));
   const delta = frame(1280, 720, "delta");
   await receive(delta);
@@ -85,12 +110,12 @@ it.each([false, true])("preserves the ordinary stream's recovery boundary after 
 it("still recovers the current stream when a carrier key cannot use the rejected candidate", async () => {
   const { output, write, receive, failure } = liveOutput();
   const requestCurrentKey = vi.fn(async () => undefined);
-  output.select("current", requestCurrentKey, () => undefined, () => true);
+  output.select("current", requestCurrentKey, () => undefined, () => true, () => undefined);
   output.push("current", frame(1280, 720));
   await receive(frame(16, 16));
   requestCurrentKey.mockClear();
 
-  output.select("candidate", async () => undefined, () => undefined, () => false);
+  output.select("candidate", async () => undefined, () => undefined, () => false, () => undefined);
   output.push("candidate", frame(960, 540));
   output.push("current", frame(1280, 720, "delta"));
   await receive(frame(16, 16));
@@ -105,7 +130,7 @@ it("still recovers the current stream when a carrier key cannot use the rejected
 it.each([false, true])("retains the newest clock and recovery across a pending write (accepted=%s)", async (accepted) => {
   const { output, write, receive, failure } = liveOutput();
   const requestKey = vi.fn(async () => undefined);
-  output.select("current", requestKey, () => undefined, () => true);
+  output.select("current", requestKey, () => undefined, () => true, () => undefined);
   output.push("current", frame(1280, 720));
   await receive(frame(16, 16));
   requestKey.mockClear();
@@ -113,7 +138,7 @@ it.each([false, true])("retains the newest clock and recovery across a pending w
   write.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
   output.push("current", frame(1280, 720, "delta"));
   await receive(frame(16, 16, "delta"));
-  output.select("candidate", async () => undefined, () => undefined, () => accepted);
+  output.select("candidate", async () => undefined, () => undefined, () => accepted, () => undefined);
   output.push("candidate", frame(960, 540));
   output.push("current", frame(1280, 720, "delta"));
   await receive(frame(16, 16));
@@ -157,7 +182,7 @@ it("finishes an accepted selection after pause without rejecting its ownership a
   const accept = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
   let complete!: () => void;
   write.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
-  output.select("candidate", requestKey, selected, accept);
+  output.select("candidate", requestKey, selected, accept, () => undefined);
   output.push("candidate", frame(1280, 720));
   await receive(frame(16, 16));
   output.setPaused(true);
@@ -176,10 +201,10 @@ it("finishes an accepted selection after pause without rejecting its ownership a
 it.each([false, true])("cancels only a selection whose key has not started writing (writing=%s)", async (writing) => {
   const { output, write, receive, failure } = liveOutput();
   const requestKey = vi.fn(async () => undefined), selected = vi.fn();
-  output.select("current", requestKey, () => undefined, () => true);
+  output.select("current", requestKey, () => undefined, () => true, () => undefined);
   output.push("current", frame(1280, 720));
   await receive(frame(16, 16));
-  output.select("candidate", requestKey, selected, () => true);
+  output.select("candidate", requestKey, selected, () => true, () => undefined);
   output.push("candidate", frame(1280, 720));
   let complete!: () => void;
   if (writing) {

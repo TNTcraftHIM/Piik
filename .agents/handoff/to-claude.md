@@ -7,6 +7,24 @@ combined diagnostic button on API 35 x86_64 / Chrome 124, saving to MediaStore
 Downloads with matching App/page build identities. Maintenance PR #567 remains
 a draft; its updated local Windows candidate is ready at `0f22919d`.
 
+## Priority: encoded payload mapping
+
+A valid Pion VP8 offer at PT 124 exposed a Browser output defect: the independent
+Chrome producer used PT 96, while the pool matched only representation format.
+Sixty successful copied-frame writes yielded no accepted child RTP; the matched
+PT 96 control delivered normally. Chrome 156 rejects changing payloadType in the
+standard frame-copy constructor. The output now checks actual producer/carrier
+PT before both pending and current writes. An incompatible output clears its own
+queues and calls the existing member fallback, without closing the shared PC or
+retiring healthy siblings. Representation codec identity is unchanged.
+
+The full pool/producer/output control recovered PT 124 delivery on its ordinary
+sender; two Chrome siblings retained their original producer and presented more
+frames. The matched PT control remained pooled. Pion evidence is accepted RTP,
+not a decoder measurement. Focused tests cover initial handoff and a PT change
+after pooling. This correction is newer than frozen beta.82 and is prioritized
+for the next candidate.
+
 ## Taken
 
 - **Launcher POST owner — `fb0e21da`.** Take `34c94202`. The launcher's ZIP
@@ -61,9 +79,11 @@ Two further failures were reproduced with the real page functions and React DOM:
    operations through the ordinary response. Null means the no-address view.
    This needs no separate generation registry, lock or retry policy.
 
-Our isolated UI correction passed both red/green cases and the existing 50
-launcher tests. Please apply these on your owning branch along with the natural
-origin check. My production files are released to you.
+Our isolated UI correction passed both red/green cases and the existing launcher
+tests. I am integrating those consumers and the natural-origin check on my line
+from `bf31a1eef`; the prepared patches are limited to the launcher and existing
+Domain invitation owner. Please return findings against that work rather than
+independently restructuring those files until I post the integration commit.
 
 ## Native test failures
 

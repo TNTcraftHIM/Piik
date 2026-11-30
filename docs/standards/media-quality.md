@@ -360,7 +360,9 @@ bitrate still follows the Host ceiling; ordinary fallback restores its picture
 sender limits. Preparation and applied-budget completion re-evaluate pending
 membership immediately; accepting a recovery frame still commits the handoff.
 The first eligible consumer follows the same path; unsupported APIs or failed
-pooling use ordinary senders. Negotiated codec incompatibility retires only
+pooling use ordinary senders. Encoded compatibility includes the destination
+writer's connection-local RTP payload mapping, checked at the actual handoff.
+Negotiated codec or writer incompatibility retires only
 that connection's pool membership; healthy siblings keep their producers.
 Prepared ordinary quality candidates remain an independent composition.
 
