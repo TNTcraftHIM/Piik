@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RouteGraph } from "../src/client/components/living/RouteGraph.tsx";
 import { participantColor } from "../src/client/components/living/participant-color.ts";
 import { routeGraphLayout, topologyLayoutForWidth, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
+import { routeGraphDrawing } from "../src/client/components/living/route-graph-drawing.ts";
 import { setCopy } from "../src/client/ui/copy.ts";
 
 afterEach(() => setCopy({ lang: "zh" }));
@@ -56,7 +57,84 @@ describe("topology labels and layout", () => {
   });
 });
 
+/** How many of a drawing's lines pass through the inside of a card, each stretch walked a pixel at a time. */
+function linesThroughCards(drawing: ReturnType<typeof routeGraphDrawing>): number {
+  return drawing.lines.filter(points => points.slice(1).some((to, index) => {
+    const from = points[index];
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y)));
+    return Array.from({ length: steps + 1 }, (_, step) => ({
+      x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps,
+    })).some(point => drawing.cards.some(({ box }) => point.x > box.left + .5 && point.x < box.right - .5
+      && point.y > box.top + .5 && point.y < box.bottom - .5));
+  })).length;
+}
+
+const endpoint = (person: string, kind: "app" | "webpage" | undefined, number?: string): RouteGraphNode => ({
+  id: `${person}-${kind ?? "link"}${number ?? ""}`, label: person, identity: person, kind: "person", endpointKind: kind,
+  endpointLabel: kind === "app" ? "App" : kind === "webpage" ? "Webpage" : `Connection ${number}`, endpointNumber: number,
+});
+const joined = (from: string, to: string, more: Partial<RouteGraphEdge> = {}): RouteGraphEdge => ({ from, to, selected: true, ready: true, ...more });
+
 describe("RouteGraph", () => {
+  it.each([260, 390, 640, 1500])("draws no line through any card at %i wide, whatever it joins", width => {
+    const person = (id: string): RouteGraphNode => ({ id, label: id });
+    const rooms: [string, RouteGraphNode[], string | null, RouteGraphEdge[]][] = [
+      // Six people and eight endpoints, every one connected to the next two: lines in every direction.
+      ["a room's connections", (() => [person("ada"), endpoint("bo", "app"), endpoint("bo", "webpage"), person("cy"), person("dee"),
+        endpoint("eli", "app"), endpoint("eli", "webpage"), person("fay")])(), null, []],
+      // Two rows of endpoints in one card, beside neighbours that have one row and none.
+      ["a person with four endpoints", [person("host"), endpoint("nori", "app"), endpoint("nori", "webpage"),
+        endpoint("nori", undefined, "1"), endpoint("nori", undefined, "2"), endpoint("kiki", "webpage"), person("rin")], null, []],
+      // A picture's tree with a local display and a candidate that is not selected.
+      ["a picture's paths", [person("host"), endpoint("nori", "app"), endpoint("nori", "webpage"), endpoint("kiki", "app"),
+        endpoint("kiki", "webpage"), person("rin"), person("sol")], "host", [
+        joined("host", "nori-app"), joined("nori-app", "nori-webpage", { presentation: true }),
+        joined("nori-app", "kiki-app"), joined("kiki-app", "kiki-webpage", { presentation: true }),
+        joined("kiki-app", "rin"), joined("host", "sol"), joined("host", "rin", { selected: false, ready: false }),
+        joined("sol", "nori-webpage", { selected: false, ready: false })]],
+    ];
+    for (const [name, nodes, root, given] of rooms) {
+      const edges = given.length ? given : nodes.flatMap((node, index) => [1, 2].map(step =>
+        joined(node.id, nodes[(index + step) % nodes.length].id, { ready: step === 1 })));
+      const drawing = routeGraphDrawing(nodes, root, edges, width);
+      expect(drawing.lines, name).toHaveLength(edges.length);
+      expect(linesThroughCards(drawing), `${name}: lines through a card`).toBe(0);
+      // Every line ends on the edge of the card it joins, not inside it and not short of it.
+      for (const [index, points] of drawing.lines.entries()) {
+        for (const [end, id] of [[points[0], edges[index].from], [points[points.length - 1], edges[index].to]] as const) {
+          const { box } = drawing.ports.get(id)!.card;
+          const onEdge = Math.min(Math.abs(end.x - box.left), Math.abs(end.x - box.right), Math.abs(end.y - box.top), Math.abs(end.y - box.bottom));
+          expect(onEdge, `${name}: ${edges[index].from} to ${edges[index].to}`).toBeLessThan(.01);
+        }
+      }
+      expect(Math.max(...drawing.lines.flat().map(point => point.x))).toBeLessThanOrEqual(drawing.width);
+      expect(Math.min(...drawing.lines.flat().flatMap(point => [point.x, point.y]))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...drawing.lines.flat().map(point => point.y))).toBeLessThanOrEqual(drawing.height);
+    }
+  });
+
+  it("draws no line through any card in rooms of every size, and prepares nothing for a room without lines", () => {
+    const person = (id: string): RouteGraphNode => ({ id, label: id });
+    for (const width of [260, 390, 640, 1500]) {
+      for (const count of [2, 5, 13, 34]) {
+        for (const shape of [0, 1, 2]) {
+          const nodes = Array.from({ length: count }, (_, index) => `p${index}`).flatMap((name, index) => shape === 0 ? [person(name)]
+            : shape === 1 || index % 3 === 2 ? [endpoint(name, "app"), endpoint(name, "webpage")]
+              : index % 3 ? [endpoint(name, "app")] : [person(name)]);
+          for (const steps of [[1, 2], [1, 3, 7]]) {
+            const edges = nodes.flatMap((node, index) => steps.map(step => joined(node.id, nodes[(index + step) % nodes.length].id)))
+              .filter(edge => edge.from !== edge.to);
+            const drawing = routeGraphDrawing(nodes, null, edges, width);
+            expect(linesThroughCards(drawing), `${width} wide, ${count} people, shape ${shape}, steps ${steps}`).toBe(0);
+          }
+        }
+      }
+    }
+    // A hundred and twenty-eight people and no line: the cards are placed and no line's work is done.
+    const crowd = routeGraphDrawing(Array.from({ length: 128 }, (_, index) => person(`p${index}`)), null, [], 390);
+    expect([crowd.cards.length, crowd.lines.length]).toEqual([128, 0]);
+  });
+
   it("lays out the selected parent while retaining both real candidate edges", () => {
     const nodes = [
       { id: "source", label: "Source" }, { id: "relay", label: "Relay" },
