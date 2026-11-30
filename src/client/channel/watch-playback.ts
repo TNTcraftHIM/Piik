@@ -6,6 +6,9 @@ const mediaFailure = (error?: unknown): string => error instanceof Error && erro
 const HAVE_CURRENT_DATA = 2;
 const HAVE_FUTURE_DATA = 3;
 const DRIFT_TOLERANCE_SECONDS = 0.35;
+// A short reload after a seek can consume the drift that the seek would correct.
+// https://github.com/VideoTogether/VideoTogether/blob/3c61f12/source/extension/vt.js#L3488-L3497
+const PLAYING_DRIFT_TOLERANCE_SECONDS = 1;
 const FORCED_SEEK_TOLERANCE_SECONDS = 0.12;
 const unsupportedRate = Symbol("unsupported playback rate");
 const retiredSource = Symbol("selected source retired");
@@ -335,7 +338,8 @@ export class WatchPlayer {
     force = explicit || force && this.alignedPlayback !== playback;
     const buffered = state.buffered?.some(([start, end]) => start <= target && target < end);
     // A paused anchor identifies a fixed position, including one keyboard seek step.
-    const tolerance = !force ? driftTolerance : playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
+    const periodicTolerance = playback.paused ? driftTolerance : Math.max(driftTolerance, PLAYING_DRIFT_TOLERANCE_SECONDS);
+    const tolerance = !force ? periodicTolerance : playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
     // A running page can sample anywhere between sending the read and receiving its reply.
     const earliestTarget = state.paused ? target : Math.min(watchPosition(playback, readStart + this.offset), end);
     const displaced = state.position < earliestTarget - tolerance || state.position > target + tolerance;
