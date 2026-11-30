@@ -19,6 +19,11 @@ on:
         default: both
         type: choice
         options: [both, windows, macos]
+      native_lna:
+        description: Compare frozen Windows Native discovery with the candidate
+        required: false
+        default: false
+        type: boolean
       nat_helper_macos:
         description: Build the standalone NAT survey tool for Apple Silicon and Intel Macs
         required: false
@@ -204,7 +209,7 @@ jobs:
           ${{ fromJSON(inputs.channel_native_platform == 'windows' && '["windows-2025"]' ||
             inputs.channel_native_platform == 'macos' && '["macos-15"]' || '["macos-15","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ inputs.native_lna && 90 || 40 }}
     defaults:
       run:
         shell: bash --noprofile --norc -e -o pipefail {0}
@@ -213,6 +218,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Install Rust 1.91.0
         run: |
@@ -266,6 +272,7 @@ jobs:
           _LINK_: '/DEBUG:NONE'
         run: cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib --no-run
       - name: Bundle the shared controls for the Windows stage regression
+        id: windows_stage_bundle
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -275,6 +282,31 @@ jobs:
           node tests/build-native-stage-window.mjs $bundle
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PIIK_NATIVE_STAGE_BUNDLE=$bundle" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Verify tray menus and TaskbarCreated on the isolated Windows desktop
+        if: runner.os == 'Windows' && inputs.native_lna
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          _LINK_: '/DEBUG:NONE'
+          PIIK_ISOLATED_WINDOWS_DESKTOP: '1'
+        run: |
+          if (-not [Environment]::UserInteractive) { throw 'An interactive Windows runner is required' }
+          $testName = 'app_windows::tray::fixture::native_tray_hide_open_and_restore'
+          cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib $testName -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($output -notcontains 'running 1 test') { throw "Missing $testName" }
+      - name: Compare Native discovery before and after the candidate
+        if: ${{ !cancelled() && runner.os == 'Windows' && inputs.native_lna && steps.windows_stage_bundle.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/native-lna/hosted.ps1
+      - name: Save Windows Native discovery receipts
+        if: always() && runner.os == 'Windows' && inputs.native_lna
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-lna-${{ github.sha }}
+          path: ${{ runner.temp }}/native-lna-receipts
+          if-no-files-found: warn
+          retention-days: 7
       - name: Run the Windows WebView2 window lifecycle regression
         if: runner.os == 'Windows'
         env:
