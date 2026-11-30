@@ -15,9 +15,9 @@ views follow during the feedback period; they do not delay that delivery.
 
 ### Active work
 
-- [ ] **Unified diagnostic export.** Verify actual combined-archive saving in
-  the Windows App, a linked Browser and Android's system Downloads. Preserve
-  a usable page-only export when the App cannot confirm saving.
+- [ ] **Unified diagnostic export.** Verify combined-archive saving from the
+  Windows native window and in Android's system Downloads. Linked Browser
+  combined saving and page-only export after App disconnection are verified.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
   preparation feedback through App-assisted viewing and Native voice relay paths.
   Correlate the displayed result with the selected path and actual playback.
@@ -51,8 +51,8 @@ views follow during the feedback period; they do not delay that delivery.
   a terminal Watch state; a missing upstream alone also covers pending attempts
   and capacity that can become available.
 - [ ] **Browser session ownership.** Continue accepted
-  [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with follow-latest,
-  operation feedback and the remaining capture, embed
+  [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
+  history ownership, operation feedback, capture, embed
   and source-setting operations. Review their acquisition and release at the
   actual resource owner.
   Agree the next file handoff first; retain request correlation and local playback

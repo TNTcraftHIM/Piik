@@ -135,6 +135,8 @@ Chrome viewer decoded its moving marker. The package's diagnostic action saved
 a combined ZIP with page and Native records, including output admission samples
 with probes disabled. Native caption interaction, physical audio, independent
 networks and Android's system download saving were outside that control.
+The linked-Browser export and Windows save path are unchanged in beta.77.
+That package also saved a page-only report after its App disconnected.
 
 The beta.50 Android APK opened its system-browser interface on an isolated API 35
 x86_64 emulator. Local room chat, an independent matching text participant,
