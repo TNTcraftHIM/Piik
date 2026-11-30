@@ -4,7 +4,7 @@ import { Btn } from "../../components/living/primitives";
 import { formatMediaTime } from "../../media/media-time";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
-import { watchSeekPosition, type WatchMedia } from "../watch-media";
+import { watchSeekPosition, watchVolumeLocked, type WatchMedia } from "../watch-media";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 
 export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, children }: {
@@ -16,6 +16,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
   const heading = useRef<HTMLHeadingElement>(null);
   const presentation = media.presentation;
   const video = presentation?.kind === "video" ? presentation.element : undefined;
+  const audio = presentation?.kind === "video" ? presentation.audio ?? presentation.element : undefined;
   const [paused, setPaused] = useState(true);
   const [position, setPosition] = useState(0);
   const [seekWindow, setSeekWindow] = useState({ start: 0, end: 0 });
@@ -25,7 +26,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
   useLayoutEffect(() => {
     heading.current?.focus();
     const host = container.current;
-    if (!host || !video) return;
+    if (!host || !video || !audio) return;
     const update = () => {
       setPaused(video.paused);
       setPosition(video.currentTime);
@@ -34,7 +35,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
         start: seekable.start(0), end: seekable.end(last),
       });
       setVolume(video.volume);
-      setMuted(video.muted);
+      setMuted(audio.muted);
     };
     const events = ["durationchange", "timeupdate", "progress", "play", "pause", "volumechange"];
     host.append(video);
@@ -44,14 +45,14 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       events.forEach(event => video.removeEventListener(event, update));
       if (video.parentElement === host) host.removeChild(video);
     };
-  }, [video]);
+  }, [video, audio]);
 
   return <div className="c3-settings-panels c3-private-watch-preview">
     <div className="c3-private-watch-content">
       <h3 ref={heading} tabIndex={-1}>{t("screen.localPreview")}</h3>
       {sourceName && <p className="lr-source-option-copy"><strong>{sourceName}</strong></p>}
       <p>{t("watch.privatePreviewHelp")}</p>
-      {video && <>
+      {video && audio && <>
         <div className="c3-private-watch-picture" ref={container} />
         <div className="c3-watch-timeline">
           <input type="range" aria-label={t("watch.privatePreviewPosition")} min={seekWindow.start}
@@ -70,11 +71,11 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
           <Btn icon={paused ? "play" : "pause"} title={paused ? "playback.play" : "playback.pause"}
             quiet size="compact" disabled={busy} onClick={() => { void run(() => media.patch({ paused: !video.paused })); }} />
           <Btn icon={muted ? "speakerOff" : "speaker"} title={muted ? "playback.unmute" : "playback.mute"}
-            quiet size="compact" disabled={busy} onClick={() => { video.muted = !video.muted; }} />
-          <span className="c3-private-watch-volume">
+            quiet size="compact" disabled={busy} onClick={() => { audio.muted = !audio.muted; }} />
+          {watchVolumeLocked(video) ? <small>{t("playback.deviceVolume")}</small> : <span className="c3-private-watch-volume">
             <AudioVolumeControl label="playback.volumeBasic" max={1} compact disabled={busy} volume={volume}
-              onVolume={level => { video.volume = level; video.muted = false; }} />
-          </span>
+              onVolume={level => { video.volume = level; audio.muted = false; }} />
+          </span>}
           <span className="c3-watch-time">{formatMediaTime(position - seekWindow.start)}{seekWindow.end > seekWindow.start &&
             " / " + formatMediaTime(seekWindow.end - seekWindow.start)}</span>
         </div>

@@ -10,6 +10,9 @@ import { WatchHlsTimeline, type WatchLiveWindow } from "./watch-hls-timeline";
 
 export interface WatchAudioTrack { id: number; name: string; language?: string; channels?: string; selected: boolean }
 export type WatchListening = Pick<HTMLMediaElement, "volume" | "muted">;
+export function watchVolumeLocked(video: HTMLVideoElement | null | undefined): boolean {
+  return !!video && !!globalThis.CSS?.supports("selector(:volume-locked)") && video.matches(":volume-locked");
+}
 export interface WatchMediaState extends Partial<WatchListening> {
   position: number;
   paused: boolean;

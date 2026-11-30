@@ -13,6 +13,8 @@ import { ChannelSettingsError } from "../src/client/channel/components/ChannelSe
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
 import { WatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
+import { PrivateWatchPreview } from "../src/client/channel/components/PrivateWatchPreview";
+import type { WatchMedia } from "../src/client/channel/watch-media";
 import type { ChannelController } from "../src/client/channel/types";
 import { ChannelRoomPreview } from "../src/client/pages/ChannelRoomPreview";
 
@@ -32,7 +34,7 @@ const watchButtonClicks = vi.hoisted(() => new Map<string, () => void>());
 vi.mock("../src/client/components/living/primitives", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/components/living/primitives")>();
   return { ...actual, Btn: (props: Parameters<typeof actual.Btn>[0]) => {
-    if ((props.title === "watch.play" || props.title === "watch.pause" || props.title === "watch.resync" || props.title === "watch.forward.direct") && props.onClick) {
+    if ((props.title === "watch.play" || props.title === "watch.pause" || props.title === "watch.resync" || props.title === "watch.forward.direct" || props.title === "playback.mute") && props.onClick) {
       const click = props.onClick;
       watchButtonClicks.set(props.title, click);
     }
@@ -50,6 +52,24 @@ function watchTimeReadout(html: string): string | undefined {
 }
 
 describe("Webpage watch presentation", () => {
+  it("keeps private preview mute independent of output suppression and honors device-owned volume", () => {
+    setCopy({ lang: "en" });
+    vi.stubGlobal("CSS", { supports: () => true });
+    const element = { muted: true, volume: 1, matches: (selector: string) => selector === ":volume-locked" };
+    const audio = { muted: false };
+    const media = { presentation: { kind: "video", element, audio } } as unknown as WatchMedia;
+    try {
+      watchButtonClicks.delete("playback.mute");
+      const html = renderToStaticMarkup(createElement(PrivateWatchPreview, { media, busy: false,
+        confirmLabel: "watch.startVideo", discardLabel: "common.cancel", onConfirm() {}, onDiscard() {} }));
+      watchButtonClicks.get("playback.mute")!();
+      expect(audio.muted).toBe(true);
+      expect(element.muted).toBe(true);
+      expect(html).toContain("Adjust the volume on your device.");
+      expect(html).not.toContain('aria-label="Adjust volume, from 0% to 100%"');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each(["embed", "external"] as const)("moves a viewer to the shared position when %s media plays again, and offers the action when that move did not land", async kind => {
     vi.useFakeTimers();
     setCopy({ lang: "en" });
