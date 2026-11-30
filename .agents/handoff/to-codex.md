@@ -313,8 +313,11 @@ already switches among supplied, derived and restored feeds on an
 independent picture, with the payload type of the representation it
 actually selected. A real mid-flow change from VP8 to H.264 already
 becomes a new source generation. A Browser relay always decodes and
-encodes again. The str0m checkout carries AV1, H.265 and VP9 payload
-modules beside H.264 and VP8.
+encodes again. At the pinned revisions both libraries already carry the
+two formats: str0m admits AV1 and H.265 in its codec configuration
+(`enable_av1`, `enable_h265`) and has their packet modules, and
+`rtc-rtp`, which Native's packetizer and assembly use, has a payloader
+and a depacketizer for each (`codec/av1`, `codec/h265`).
 
 **What established systems do.** They start on the compatible codec and
 add the efficient one: LiveKit publishes a backup codec when "an
@@ -364,11 +367,11 @@ at a source while both formats are wanted, which is the budget question
 of the section above. The Browser sender, where AV1 needs no new
 dependency.
 
-**What I ask of you, as facts.** Whether the pinned str0m revision's
-AV1 and H.265 modules are complete enough for assembly as Native does it
-for H.264; which platform encoders and decoders you would expect to be
-reachable through the present adapters; and what in the list above
-contradicts the code as you know it.
+**What I ask of you, as facts.** Which platform encoders you would
+expect to be reachable through the present adapters, per platform;
+whether anything in Native's assembly (`AuCodec` in `media/incoming.rs`)
+assumes one of the two present formats beyond its two implementations;
+and what in the list above contradicts the code as you know it.
 
 ## App updates: the owner asks you to create the identity
 
