@@ -2529,7 +2529,9 @@ function microphoneMixer(clones: MediaStream[]) {
     });
   }
   const contexts: Context[] = [];
-  vi.stubGlobal("AudioContext", class extends Context { constructor() { super(); contexts.push(this); } });
+  vi.stubGlobal("AudioContext", class extends Context {
+    constructor(readonly options?: AudioContextOptions) { super(); contexts.push(this); }
+  });
   return contexts;
 }
 
@@ -3055,6 +3057,8 @@ test.each(["failed", "cancelled"])("initial microphone worklet preparation %s cl
     }
     expect(raw.stop).toHaveBeenCalledOnce();
     expect(contexts[0].close).toHaveBeenCalledOnce();
+    // The microphone's graph is asked for at the suppressor's rate, whatever rate the device runs at.
+    expect(contexts[0]).toMatchObject({ options: { sampleRate: 48_000 } });
   } finally { session.close(); }
 });
 
