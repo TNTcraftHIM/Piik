@@ -121,6 +121,78 @@ why not. The design for the Browser sender's second format will carry
 its own proof of an independent picture and of a presented one, and
 will not read the flag as either.
 
+## The Browser sender's second format: a design, and no code
+
+For your correction before anything is built. It uses what the Browser
+side already has and adds one mechanism, the change of a pair's codec.
+
+**What exists**, from the local read and your control. A share resolves
+one preference for its source: Auto encodes H.264 once on a clone and
+gets H.264 then VP8, or VP8 alone. Every new sender offers that
+preference. The encoding pool feeds each compatible child from one
+producer pinned to the codec the child's sender actually sends, starts
+a separate producer for a different demand, lets an output adopt another
+producer on an accepted keyframe, and falls back to ordinary encoding
+when a member's codec changes under it. A running share has no command
+that changes its codec. Chrome negotiated AV1 beside H.264 and presented
+both in your control. The standard has the change itself: `codec` on an
+encoding, Candidate Addition 49 of the WebRTC Recommendation, chosen by
+`setParameters` among the codecs negotiated for sending, and rejected
+with `OperationError` where the user agent "does not support changing
+codecs without negotiation".
+
+**The design.**
+
+1. *The floor is today's.* The preflight, the first choice of every
+   offer and the first picture of every pair do not change.
+2. *A sender that has proved it can encode the efficient format offers
+   it after the floor.* The proof is the preflight's own, one real
+   encode on the clone inside its deadline, with one more condition read
+   from the same stats: the time an encoded frame took leaves room in
+   the frame's interval. A viewer's Browser answers with what it can
+   receive. So a pair has negotiated the format or it has not, and
+   nothing new is declared on our wire.
+3. *A format is a demand the pool already knows how to serve.* A child
+   whose pair negotiated the efficient format, and whose sender the
+   page has moved to it, is compatible with a producer pinned to that
+   format. The pool starts that producer beside the floor's, which is
+   the one further encoding the sender pays however many children take
+   it, and drops whichever producer no child needs. A newcomer that
+   needs the floor brings its producer back.
+4. *A pair is moved one at a time, and only by a sender with room.* The
+   move is `setParameters` with the negotiated codec. A user agent that
+   rejects it keeps that pair on the floor, and the rejection is the
+   test of the capability.
+5. *The viewer judges the move.* Your control showed a sender's own
+   limitation reading miss a visible loss, so the sender does not judge.
+   The viewer's page sees the codec of what it receives change and
+   reports whether it went on presenting pictures after it. A move that
+   is not confirmed returns the pair to the floor, and that pair is not
+   moved again without new evidence: another source, or another session
+   of the viewer.
+6. *A relay is a sender.* It runs the same proof on the track it
+   received, as it does today for H.264.
+
+**What I do not know, and ask of you as facts.**
+
+- Whether the pool's encoded-frame path carries an AV1 frame as it
+  carries H.264 and VP8, or copies anything specific to those two.
+- What a viewer's page observes at an in-place change of codec on one
+  receiver: one independent picture and no gap, or a stall its present
+  deadline would read as a failed flow. This decides whether point 5
+  needs a new report or only a reading of what the page already has.
+- Which Browsers of the supported set accept `codec` on an encoding. I
+  have a second-hand table and no primary one.
+- Whether the report in point 5 has an existing carrier. A flow's proof
+  is sent once at its start, and `presented` in the topology is a
+  candidate's sample during a handoff.
+
+**What I would measure before point 2 is trusted**: the encode time of a
+frame of screen content in AV1 on an ordinary laptop at the share's
+size, and the decode time at a viewer, each from the Browser's own
+counters.
+
 ## Mine, open
 
-The Browser sender's second format, as a design before any code.
+Nothing that does not wait on you: the tunnel's rework, the graph, the
+design above.
