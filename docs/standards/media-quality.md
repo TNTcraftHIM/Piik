@@ -242,11 +242,12 @@ The pre-share Browser selector is `VP8 | Auto | H264`, defaults to Auto, and is
 locked while sharing. It is local UI state and is not persisted or carried as a
 room quality setting.
 
-Auto uses one bounded actual-sender probe rather than a capability or device
-allowlist. A proved sender prefers H.264 with VP8 fallback; unsupported, failed,
-or inconclusive probes use VP8. Manual VP8 or H264 strictly selects that codec.
-The probe deadline covers setup, negotiation and statistics; cancellation retires
-its resources even when a Browser operation remains pending. The result stays
+Auto clones the live video track and tries H.264 on a temporary local WebRTC
+pair. An outbound H.264 report with at least one encoded frame selects H.264 with
+VP8 fallback. Unsupported, failed or inconclusive probes select VP8. Manual VP8
+or H264 strictly selects that codec. The four-second probe deadline covers
+setup, negotiation and statistics. Cancellation retires its resources even when
+a Browser operation remains pending. The result stays
 fixed for the current share and is reconsidered for a new share. The
 [codec preflight](../../src/client/webrtc/video-codec-preflight.ts) owns probe
 mechanics.
@@ -260,32 +261,14 @@ does not by itself prove hardware acceleration, and Web content cannot select a
 specific MFT, NVENC, AMF, or QSV implementation.
 
 Windows native capture uses the same VP8/Auto/H264 controls. H264 selects the
-hardware path and VP8 the bundled libvpx encoder. Hardware enumeration is only
-a candidate list: startup tries the preferred encoder first, then remaining
-adapter/encoder candidates within the shared selection budget. Manual H264
-requires actual H264 output and never changes codec on failure. The selected
-device owns capture and output workers; its identity is retained as the first
-choice for quality/source replacement. Native relay encoding uses the same
-selection owner. Auto paces synthetic NV12 frames at the selected dimensions and
-frame rate through the live encoder pipeline, including its rate control and frame
-dropper, with the Browser probe's warmup, one-second sample and 100 ms lag
-allowance. Cold-start lag is excluded from the measured window; the selection
-deadline still bounds warmup and hardware input/output waits. A candidate whose
-measured delivery falls outside that allowance is rejected and the next candidate
-is tried within the four-second budget. A measured frame deficit beyond that
-allowance ends the probe immediately: remaining frames cannot change its result.
-Do not start another candidate unless the remaining budget can cover its
-measurement. A successful probe hands the same hardware encoder to live output;
-only its synthetic adaptation history is retired, so selection needs one hardware
-session and does not repeat unproven activation.
-Without a sustaining candidate, Auto starts the ordinary VP8 path directly, as manual VP8 does. A
-faster software encode never replaces a sustaining H264 encoder. Encoder readiness
-uses Media Foundation events rather than timer-based polling.
-Actual encoding and failure reporting remain owned by the capture worker. This
-is a cadence check, not a perceptual-quality score or a promise under future
-GPU load.
-The returned actual codec owns the shared source, preview, and relay; live
-quality/source changes retain it. Other native platform encoders remain H264.
+hardware path and VP8 the bundled libvpx encoder. Native Auto opens the real
+capture encoder and admits its first independent frame, with a parseable initial
+SPS for H.264. Where VP8 is supported, Auto allows four seconds for H.264 output
+and retires a failed encoder before starting VP8. Android waits for capture
+input before starting that output timeout. Manual H264 requires valid H.264
+output and reports failure. Successful startup reuses the encoder and its first
+frame. The selected codec owns the shared source, preview and relay and carries
+through live quality and source changes.
 
 ## Framework-Owned Adaptation
 

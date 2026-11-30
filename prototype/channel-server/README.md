@@ -348,12 +348,16 @@ a path, query or invitation fragment. TLS and the proxy remain operator-owned;
 frp's [HTTPS-to-HTTP example](https://gofrp.org/en/docs/examples/https2http/) describes
 that proxy side. No frp process or credentials are managed by Piik.
 
-The local owner entry stays on loopback; the configured origin becomes the room
-invitation entry and exact WebSocket origin. It does not automatically receive
-device approval. The launcher reports local startup, not public reachability.
-Automatic startup saves the chosen public origin alongside its existing mode;
-changing a running entry requires exiting and restarting the App. This HTTP/WSS
-entry does not provide a media relay or change peer connectivity.
+In public address mode, the local owner entry opens on loopback and remains
+available while the public address is acquired, replaced or withdrawn. The
+local entry and current exact public origin reach the same room authority.
+Current room invitations use the public origin when available. In temporary
+address mode, the launcher can check reachability from the Host's network or
+request a replacement. A failed check reports reachability without withdrawing
+the address. Tunnel process exit or replacement withdraws the old public origin
+while local rooms continue. Automatic startup saves the selected mode and any
+configured existing address. An existing address requires its own device
+approval. This HTTP/WSS entry carries site and signaling traffic.
 
 The development command explicitly selects `cloudflared` from PATH;
 `PIIK_CHANNEL_CLOUDFLARED` can instead name an installed executable.
