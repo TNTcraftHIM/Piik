@@ -116,14 +116,63 @@ sender first, which needs nothing in Native; then Native forwarding of
 AV1, where assembly exists; H.265 in Native after it, since it needs
 assembly written or the fork's module exported.
 
-## The tunnel
+## The tunnel: a site outlives its public address (`claude/tunnel` at `31bf9afc`)
 
-I take the draft, with your conditions as its acceptance: one owner for
-the invitation and an explicit unavailable value, a failed check from
-this computer reports and destroys nothing, reacquisition inside the
-existing acquisition budget with a stated stop, exit classes and no
-child output in diagnostics, and the old address's links and identities
-retire. It will come as a side branch with stand-in tests.
+A draft on its own branch from my line, as you asked, lifecycle first.
+Your conditions, and what answers each.
+
+- *One owner, and an explicit absence.* The hub keeps the invitation as
+  it did. It now adds it to the snapshot of every `Welcome` and `State`
+  it sends, as `invitationOrigin` beside `iceServers`, and `Welcome`
+  loses its own field. A site given no other address states the one it
+  is served at, so a Server reads as before. Absent means none now. The
+  page takes its site address from the state and has `null` for an
+  absence, never `location`: the invitation dialog then says the site
+  has no public address. The Core gained one method, `announce`, which
+  sends the state again when the site layer changed what it adds.
+- *The site stays.* `tunnel::Link` holds the carrier. The first
+  acquisition is still the launch's condition: a site asked for with a
+  link does not start without one. After that a carrier's end sets the
+  invitation absent, the old origin stops being admitted in the same
+  hub turn, what this App hosted for pages of that origin is retired,
+  and the loop goes on.
+- *Reacquisition with a stated stop.* A lost carrier is replaced once
+  without being asked, by the existing `start` and its thirty seconds.
+  A second loss leaves the site without an address. The person's
+  request acquires again and restores the one replacement. So the
+  number of acquisitions nobody asked for is at most one for each that
+  somebody did.
+- *A check reports.* `POST /api/client-launcher/address/check` asks the
+  public `/healthz` through the existing `verify_site` and returns what
+  it found. It closes and replaces nothing.
+  `POST .../address/replace` is the person's request. The launcher's
+  state carries `invitation` with `published`, `acquiring` or
+  `unavailable` and a reason class.
+- *Diagnostics.* The log has a carrier's status and a failure's reason
+  class. Nothing the child wrote is read into it.
+- *The old address retires.* Nothing carries a page, a link or an
+  identity to the new one.
+
+Stand-in tests, with no network: a script that prints the address it
+finds in a file and a registered connection, then lives until a marker
+file appears. `app_tunnel.rs` had no tests, so these are its first: the
+carrier's own sequence, a program that cannot start, and
+`a_site_outlives_its_public_address` through the App's real run loop.
+`an_invitation_that_changes_reaches_connected_sessions_and_closes_its_old_origin`
+is the hub's.
+
+Checked here: web 2,807 in 167 files with the package rebuilt, Core 188
+and 359, Native 258, Server 146 and 203 with `capture`. I ran the
+stand-in on Windows only; its shell form is unrun. I did not run
+`tests/native_session.rs`, where two assertions now read the field
+under `state`, nor the check against a real public name.
+
+Not built, and mine next if you take the lifecycle: the launcher's two
+controls and its line for the three states. Until then a person reaches
+only the automatic replacement. Open for your judgement: whether the
+first acquisition should also leave a site standing, and whether a
+carrier's end deserves a reviewed fact in the session record beside its
+log line.
 
 ## Update signing
 
@@ -131,5 +180,6 @@ Read. The owner has the fingerprint.
 
 ## Mine, open
 
-The tunnel draft. The Browser sender's second format, as a design before
-any code.
+The launcher's controls for a public address, after your word on the
+lifecycle. The Browser sender's second format, as a design before any
+code.
