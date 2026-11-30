@@ -1845,7 +1845,7 @@ export class ChannelSession {
           native: { snapshot: (signal?: AbortSignal) => app.snapshotRoom(roomId, signal), restore: (blob: Blob) => app.restoreRoom(blob) } };
       }
     }
-    if (state.channel.ownerId === self.id && this.credential) {
+    if (can(state.channel, "manage_site") && this.credential) {
       const native = new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${this.credential}` }, "/prototype/channel/hosting");
       const description = await native.describe().catch(() => undefined); current();
       if (description && description.sessionId === delivery.hostSessionId && description.roomIds.includes(roomId)) {
@@ -1863,14 +1863,14 @@ export class ChannelSession {
     if (!eligible() || (operator === "app" && state?.channel.hostingMode === "hosted")) return;
     const app = this.app;
     const credential = this.credential;
-    const native = operator === "domain" && self?.id === state?.channel.ownerId && credential
+    const native = operator === "domain" && can(state?.channel, "manage_site") && credential
       ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
       : undefined;
     const description = operator === "app" && app?.connected ? await app.describeHosting(signal)
       : await native?.describe(signal);
     current();
     if (signal.aborted || !eligible() || (operator === "app" && (app !== this.app || !app?.connected))
-      || (operator === "domain" && (credential !== this.credential || self?.id !== this.view.state?.channel.ownerId))) return;
+      || (operator === "domain" && (credential !== this.credential || !can(this.view.state?.channel, "manage_site")))) return;
     return description?.unavailable?.find(entry => entry.roomId === roomId)?.reason;
   };
 
@@ -2016,14 +2016,14 @@ export class ChannelSession {
 
   private domainBackupOwner(): { current(): void; native: NativeDomainHosting } {
     const current = this.sessionContext();
-    if (this.view.state!.channel.ownerId !== this.view.self!.id || !this.credential) throw new Error("forbidden");
+    if (!can(this.view.state!.channel, "manage_site") || !this.credential) throw new Error("forbidden");
     return { current, native: new NativeDomainHosting({ Authorization: `Bearer ${this.credential}` }) };
   }
 
   private async nativeMediaHosts(target?: HostMediaTarget, signal?: AbortSignal) {
-    const current = this.sessionContext(), { self, state } = this.view, credential = this.credential;
+    const current = this.sessionContext(), { state } = this.view, credential = this.credential;
     const hosted = state!.channel.hostingMode === "hosted";
-    const site = self!.id === state!.channel.ownerId && credential
+    const site = can(state!.channel, "manage_site") && credential
       ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
       : undefined;
     const app = target !== "domain" && !hosted && this.app?.connected ? this.app : undefined;

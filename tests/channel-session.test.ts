@@ -172,7 +172,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
   const socket = ChannelSocket.current;
   await socket.onopen?.();
   socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: {
-    channel: { id: "domain", name: "Friends", icon: "future-domain_7", ownerId: "self", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: window, userCount: 1,
+    channel: { id: "domain", name: "Friends", icon: "future-domain_7", ownerId: "self", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: window, userCount: 1, can: ["create_room", "manage_site"],
       rooms: roomIds.map(id => ({ id, name: id, icon: "couch", creatorId: "self", access: "public",
         hidden: false, hasPassword: false, can: ["read", "manage", "moderate", "remove"],
         participantSessionIds: id === "first" ? ["endpoint"] : [],
@@ -12209,7 +12209,7 @@ test("domain backup uses its actual service owner and validates kind before reti
     await expect(page.channel.restoreDomainBackup(archive)).rejects.toThrow("expected_domain_backup");
     expect(read).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledOnce();
     expect(page.current().getSnapshot().connection).toBe("connected"); expect(socket.readyState).toBe(1);
-    const state = structuredClone(page.current().getSnapshot().state!); state.channel.ownerId = "another-owner";
+    const state = structuredClone(page.current().getSnapshot().state!); state.channel.ownerId = "another-owner"; state.channel.can = [];
     socket.receive({ type: "state", state });
     await expect(session.exportDomainBackup()).rejects.toThrow("forbidden"); expect(fetch).toHaveBeenCalledOnce();
   } finally { await page.close(); }
@@ -13094,14 +13094,14 @@ test("an approved App exports only rooms positively matched to its Native sessio
   try {
     await appSocket.onopen?.(); appSocket.receive({ id: appSocket.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const state = structuredClone(session.getSnapshot().state!); state.channel.ownerId = null;
+    const state = structuredClone(session.getSnapshot().state!); state.channel.ownerId = null; state.channel.can = ["create_room"];
     state.channel.rooms[0].delivery!.hostSessionId = nativeId; socket.receive({ type: "state", state });
     expect(await (await session.exportRoomBackup("first")).text()).toBe("app-snapshot");
     expect(fetch.mock.calls.map(call => call[0])).toEqual(["http://127.0.0.1:8793/rooms/domain/self/hosting", "http://127.0.0.1:8793/rooms/domain/self/first/backup"]);
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ sessionId: nativeId, roomIds: ["second"] })));
     expect(await session.roomBackupAvailable("first")).toBe(false);
     expect(fetch).toHaveBeenCalledTimes(3);
-    state.channel.ownerId = "self"; socket.receive({ type: "state", state });
+    state.channel.ownerId = "self"; state.channel.can = ["create_room", "manage_site"]; socket.receive({ type: "state", state });
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: "hosting_unavailable" }), { status: 503 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ sessionId: nativeId, roomIds: ["first"] })))
       .mockResolvedValueOnce(new Response(new Blob(["server-snapshot"])));
