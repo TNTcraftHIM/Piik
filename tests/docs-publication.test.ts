@@ -59,16 +59,33 @@ describe("reader documentation publication", () => {
     expect(githubSlug("Piik &amp; **friends**")).toBe("piik-friends");
   });
 
+  it("resolves website guide fragments after query parameters", () => {
+    const homepage = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+    const links = [...homepage.matchAll(/href="([^"]*docs\/[^"]*#[^"]+)"/g)].map(([, href]) => new URL(href, "https://piik.tv"));
+    expect(links.some(url => url.search && url.hash)).toBe(true);
+    for (const url of links) {
+      const fragment = url.hash.slice(1);
+      if (url.pathname.endsWith("/self-hosting.html")) {
+        expect(fragment).toBe("optional-media-fallback");
+        continue;
+      }
+      const path = url.pathname.slice("/docs/".length).replace(/\.html$/, ".md");
+      expect(pages.find(page => page.path === path)?.anchors.get(fragment), url.href).toBe(fragment);
+    }
+  });
+
   it("keeps translated guides and anchors local, while linking unpublished references to their source", () => {
     const guide = "docs/guide/getting-started.zh-CN.md";
-    expect(documentLink("../../cmd/piik-app/README.zh-CN.md#诊断", guide)).toBe("./app.html#诊断");
+    expect(documentLink("../../cmd/piik-app/README.zh-CN.md#诊断", guide)).toBe("./app.html#diagnostics");
     expect(documentLink("./getting-started.md#share-with-piik-app", guide)).toBe("./../getting-started.html#share-with-piik-app");
     expect(documentLink("/docs/guide/network.zh-CN.md", guide)).toBe("./network.html");
     expect(documentLink("../deployment.md", guide)).toBe("./../deployment.html");
     expect(documentLink("../../prototype/channel-server/README.md#run", guide))
       .toBe("https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/prototype/channel-server/README.md#run");
     expect(documentLink("../todo.md", guide)).toBe("https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/docs/todo.md");
-    for (const href of ["#选择-app-模式", "?lang=en", "https://demo.piik.tv", "mailto:example@example.com"]) {
+    expect(documentLink("#选择-app-模式", guide)).toBe("#choose-an-app-mode");
+    expect(documentLink("./getting-started.zh-CN.md?lang=zh#选择-app-模式", guide)).toBe("./getting-started.html?lang=zh#choose-an-app-mode");
+    for (const href of ["?lang=en", "https://demo.piik.tv", "mailto:example@example.com"]) {
       expect(documentLink(href, guide)).toBe(href);
     }
   });
