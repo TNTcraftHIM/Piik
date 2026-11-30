@@ -2,7 +2,7 @@ import { debugOperation } from "../lib/debug";
 import type { RoomPreferences } from "../lib/room-preferences";
 import { audioInputConstraints } from "../media/audio-capture";
 import { acquireUserMedia } from "../media/capture-stream";
-import { MicrophoneInput } from "../media/microphone-input";
+import { MicrophoneInput, VOICE_INPUT_SAMPLE_RATE } from "../media/microphone-input";
 import type { MicrophoneMode } from "../media/voice-gate";
 import type { ChannelCommand, ChannelSnapshot } from "./protocol";
 import type { ChannelView } from "./types";
@@ -448,7 +448,7 @@ export class VoiceParticipation {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
     const signal = this.session.lifetime();
     // Resume during the gesture, before device permission consumes activation.
-    const context = new AudioContext();
+    const context = new AudioContext({ sampleRate: VOICE_INPUT_SAMPLE_RATE });
     const resumed = context.resume().then(() => true, () => false);
     const request: MicrophoneRequest = { controller: new AbortController(), context, input: null };
     const requestSignal = AbortSignal.any([signal, request.controller.signal]);

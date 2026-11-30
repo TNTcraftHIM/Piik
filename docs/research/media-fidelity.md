@@ -121,9 +121,10 @@ outputs keep borrowing the same track. Enhancement processes mono, retains
 Browser AEC/AGC and replaces Browser noise suppression. Turning it off restores
 ordinary capture processing; screen/system audio does not use this option.
 
-The default context keeps the Browser's chosen sample rate and does not load the
-worklet. Enhancement requires AudioWorklet support and an actual 48 kHz context;
-other rates fail only that operation while preserving an existing input. The UI
+Room voice requests a 48 kHz input context for both ordinary and enhanced
+processing. The Browser resamples the captured input to that rate. Ordinary
+processing does not load the noise suppression worklet. Enhancement requires
+AudioWorklet support. The UI
 explains how to turn enhancement off and, if joining failed with a saved preference,
 rejoin using default processing. No silent fallback or shared-output migration
 occurs. Preparation and device replacement commit only after readiness; the last
