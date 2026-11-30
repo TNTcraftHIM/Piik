@@ -41,7 +41,6 @@ interface MediaInput {
 export class CaptureQualityRollbackError extends AggregateError {}
 
 export class ChannelMedia {
-  private screenBufferTargetMs: number | null = null;
   // A null runtime records a failed acquisition for a still-admitted pair.
   private peers = new Map<string, Peer | null>();
   private publications: ChannelSnapshot["publications"] = [];
@@ -62,20 +61,14 @@ export class ChannelMedia {
     private dataState?: (peer: string, ready: boolean) => void,
     private bulkClosed?: (peer: string) => void,
     private input?: (pairId: string, channel: RTCDataChannel | null) => void,
-    private buffering?: { target: number | null; isLocalScreen?(publicationId: string): boolean; changed(status: ScreenBufferStatus): void }) {
-    this.screenBufferTargetMs = buffering?.target ?? null;
-  }
+    private buffering?: { target(): number | null; isLocalScreen?(publicationId: string): boolean; changed(status: ScreenBufferStatus): void }) {}
 
   private *peerRuntimes(): IterableIterator<Peer> {
     for (const peer of this.peers.values()) if (peer) yield peer;
   }
 
-  setScreenBufferTarget(target: number | null): void {
-    this.screenBufferTargetMs = target;
-    this.applyScreenBufferTarget();
-  }
-
-  private applyScreenBufferTarget(): void {
+  refreshScreenBufferTarget(): void {
+    const screenTarget = this.buffering?.target() ?? null;
     let status: ScreenBufferStatus = null;
     for (const peer of this.peerRuntimes()) for (const [id, input] of peer.inputs) {
       const publicationId = peer.plan.incoming.find(flow => flow.id === id)?.publicationId;
@@ -91,7 +84,7 @@ export class ChannelMedia {
         try {
           const buffered = receiver as RTCRtpReceiver & { jitterBufferTarget: number | null };
           // Native forwarding may reuse an audio MID from a screen for room voice.
-          const target = viewerScreen ? this.screenBufferTargetMs : null;
+          const target = viewerScreen ? screenTarget : null;
           if (buffered.jitterBufferTarget !== target) buffered.jitterBufferTarget = target;
           if (viewerScreen) status ??= "supported";
         } catch { if (viewerScreen) status = "failed"; }
@@ -593,7 +586,7 @@ export class ChannelMedia {
   }
 
   private refresh(released = false): void {
-    this.applyScreenBufferTarget();
+    this.refreshScreenBufferTarget();
     const streams = new Map([...this.local].map(([id, local]) => [id, local.stream]));
     const relayMedia = new Map<string, MediaStreamTrack[]>();
     for (const publication of this.publications) {

@@ -24,7 +24,7 @@ import { useTheaterMode } from "../components/living/use-theater-mode";
 import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
-import { ChannelShareControl, WatchSourceDialog, type WatchReplacement } from "../channel/components/ChannelShareControl";
+import { ChannelShareControl, type PublicationActions, WatchSourceDialog, type WatchReplacement } from "../channel/components/ChannelShareControl";
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
@@ -443,7 +443,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const target = mobilePane === "rooms" ? "#c3-room-list-heading" : mobilePane === "people" ? "#c3-people-heading" : "#c3-chat .c3-message-log";
     document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
   }, [mobilePane]);
-  const run = (operation: Promise<void>) => { void operation.catch(() => {}); };
   // The page owns viewing results across the source offer, tile, help dialog and detached panel.
   const sourceAction = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId, connected]), [
     ...publications.map(publication => ({ id: `picture:${publication.id}` })), ...watches.map(activity => ({ id: `watch:${activity.id}` })),
@@ -746,7 +745,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             avatar: userProfile(state, channel.profiles, publication.userId)?.avatar ?? undefined,
             audience: state ? screenAudience(state, publication, channel.profiles, channel.nativePreparation) : [],
             roomName: nameOfRoom(publication.roomId), owned: channel.ownedScreens.has(publication.id), localSource: channel.localScreens.has(publication.id),
-            shareControls: channel.ownedScreens.has(publication.id) ? (publicationActions: ReactNode, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
+            shareControls: channel.ownedScreens.has(publication.id) ? (publicationActions: PublicationActions, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
               roomId={publication.roomId} publicationId={publication.id} onWatch={() => openWatchSource(publication.roomId)} compact
               disabled={!connected || !rooms.find(room => room.id === publication.roomId)?.available} startAction={shareStart} onStopScreen={stopScreen} /> : undefined,
             paused: publication.paused, pausePending: publication.sessionId !== sessionId && busy("pause", publication.id),
@@ -766,7 +765,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             sourceAudio: (() => {
               const sound = channel.sourceAudio(publication.id);
               return sound && { ...sound, busy: sound.busy || busy("screen", publication.roomId),
-                onChange: (settings: { level?: number; muted?: boolean }) => run(channel.setSourceAudio(publication.id, settings)) };
+                onChange: (settings: { level?: number; muted?: boolean }) => channel.setSourceAudio(publication.id, settings) };
             })(),
             sourceMicrophone: (() => {
               const microphone = channel.sourceMicrophone(publication.id);

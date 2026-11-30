@@ -362,7 +362,7 @@ export class ChannelSession {
       }
       else void this.conversation.receiveControl(peer, data as string).catch(() => {});
     }, (peer, ready) => { this.attachments.peerState(peer, ready); if (!ready) this.watchBytes.peerClosed(peer); }, peer => { this.attachments.bulkClosed(peer); this.watchBytes.peerClosed(peer); },
-    (pair, channel) => this.input.setChannel(pair, channel), { target: this.view.screenBufferTargetMs,
+    (pair, channel) => this.input.setChannel(pair, channel), { target: () => this.view.screenBufferTargetMs,
       isLocalScreen: id => this.view.localScreens.has(id),
       changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } });
   private watchBytes = new WatchBytes((peer, kind, data, allowed) => this.media.sendData(peer, kind, data, allowed));
@@ -380,7 +380,7 @@ export class ChannelSession {
     if (target !== null && (!Number.isFinite(target) || target < 0 || target > SCREEN_BUFFER_TARGET_MAX_MS)) return;
     saveRoomPreferences({ screenBufferTargetMs: target });
     this.patch({ screenBufferTargetMs: target });
-    this.media.setScreenBufferTarget(target);
+    this.media.refreshScreenBufferTarget();
   };
   private mergeProfiles(users: readonly ChannelUser[]): void {
     const profiles = new Map(this.view.profiles);
@@ -1294,7 +1294,7 @@ export class ChannelSession {
     // capture can outlive our App control socket; only endpoint retirement clears it.
     this.localNativeEndpoints.add(sessionId);
     this.patch({});
-    this.media.setScreenBufferTarget(this.view.screenBufferTargetMs);
+    this.media.refreshScreenBufferTarget();
   }
 
   private async syncAppWatching(resync = false): Promise<void> {
@@ -3810,7 +3810,7 @@ export class ChannelSession {
         }
         throw error;
       }
-    }).finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
+    }, false).finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
     return share.audioChange;
   };
   startNativeScreen = (roomId: string, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(`screen:${roomId}`, async () => {
