@@ -40,7 +40,10 @@ export async function discoverLocalApp<T>(
 ): Promise<T | null> {
   if (signal?.aborted) return null;
   const permission = await localPermission();
-  if (!waitForPermission && permission && permission.state !== "granted") {
+  const launchPort = clientRuntimePort();
+  // WebView2 can report prompt while allowing requests to its launcher's listener.
+  const launchedWindow = launchPort !== null && window.top === window && window.piikNativeWindow === "integrated";
+  if (!waitForPermission && permission && permission.state !== "granted" && !(launchedWindow && permission.state === "prompt")) {
     debugEvent("native", "unavailable", { stage: "permission", permission: permission.state });
     return null;
   }
@@ -50,12 +53,12 @@ export async function discoverLocalApp<T>(
   signal?.addEventListener("abort", abort, { once: true });
   let timer: number | undefined;
   const startDeadline = () => { timer ??= window.setTimeout(() => controller.abort(), 8_000); };
+  const awaitingPermission = waitForPermission && permission?.state === "prompt";
   const permissionChanged = () => { if (permission?.state !== "prompt") startDeadline(); };
-  const awaitingPermission = permission?.state === "prompt";
   try {
     if (awaitingPermission) permission.addEventListener("change", permissionChanged);
-    permissionChanged();
-    const selectedPort = clientRuntimePort() ?? port ?? null;
+    else startDeadline();
+    const selectedPort = launchPort ?? port ?? null;
     const ports = selectedPort === null ? Array.from({
       length: NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1,
     }, (_, index) => NATIVE_CLIENT_PORT_START + index) : [selectedPort];

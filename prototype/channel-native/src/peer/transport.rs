@@ -1,5 +1,5 @@
 //! One owned sans-I/O pump. Room/flow policy and bounded producers remain outside it.
-use super::metrics::StreamCounters;
+use super::metrics::{StreamCounters, VideoOutput};
 use super::{server_udp::ServerUdp, Event};
 use crate::diagnostics::{rtc_pair, RtcPairEvent, TransportFailure};
 use crate::media::{
@@ -323,7 +323,7 @@ struct Outgoing {
     reusable: bool,
     feedback: mpsc::Sender<String>,
     seq: HashMap<String, SeqNo>,
-    admitted_video_aus: HashMap<String, u64>,
+    video_outputs: HashMap<String, VideoOutput>,
     writable: Arc<Notify>,
     waiting: HashSet<String>,
 }
@@ -458,7 +458,7 @@ pub(crate) struct Engine {
     prepared_selected_reported: bool,
     peer_stats: Option<PeerStats>,
     ingress_stats: HashMap<(Mid, Option<Rid>), MediaIngressStats>,
-    egress_stats: HashMap<(Mid, Option<Rid>), MediaEgressStats>,
+    egress_stats: HashMap<(Mid, Option<Rid>), (MediaEgressStats, Option<VideoOutput>)>,
     rtc: Rtc,
     handle: Transport,
     sockets: Vec<Arc<UdpIo>>,
@@ -1602,7 +1602,7 @@ impl Transport {
                     reusable: false,
                     feedback: tx,
                     seq: HashMap::new(),
-                    admitted_video_aus: HashMap::new(),
+                    video_outputs: HashMap::new(),
                     writable: writable.clone(),
                     waiting: HashSet::new(),
                 },
@@ -1652,7 +1652,7 @@ impl Transport {
             } else if let Some(out) = e.outputs.get_mut(&id) {
                 if !out.retired && out.kind == MediaKind::Video {
                     for rid in &out.rids {
-                        let count = out.admitted_video_aus.get(rid).copied().unwrap_or(0);
+                        let count = out.video_outputs.get(rid).map_or(0, |video| video.frames);
                         crate::diagnostics::video_output_retired(e.handle.pair, id, rid, count, out.since.elapsed());
                     }
                 }
@@ -1705,6 +1705,7 @@ impl Transport {
         actual_codec: RtpCodec,
         packets: Vec<rtp::Packet>,
         wallclock: Instant,
+        dimensions: Option<(u32, u32)>,
     ) -> Result<Option<Vec<rtp::Packet>>> {
         self.call(move |e| {
             e.drain();
@@ -1761,7 +1762,9 @@ impl Transport {
                 );
             }
             if count_video {
-                *out.admitted_video_aus.entry(rid).or_default() += 1;
+                let video = out.video_outputs.entry(rid).or_default();
+                video.frames += 1;
+                video.dimensions = dimensions;
             }
             Ok(None)
         })
@@ -2427,19 +2430,21 @@ impl Engine {
             }
             RtcEvent::MediaEgressStats(stats) => {
                 if self.active_egress(&stats) {
-                    if let Some((id, out)) = self.outputs.iter().find(|(_, out)| {
+                    let video_output = self.outputs.iter().find(|(_, out)| {
                         !out.retired && out.mid == Some(stats.mid) && out.kind == MediaKind::Video
-                    }) {
+                    }).map(|(id, out)| {
                         let rid = stats.rid.as_deref().unwrap_or("");
+                        let video = out.video_outputs.get(rid).copied().unwrap_or_default();
                         crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
                             pair: self.handle.pair,
                             output: *id,
                             rid: stats.rid,
                             output_elapsed_ms: out.since.elapsed().as_millis() as u64,
-                            admitted_video_aus: out.admitted_video_aus.get(rid).copied().unwrap_or(0),
+                            admitted_video_aus: video.frames,
                         });
-                    }
-                    self.egress_stats.insert((stats.mid, stats.rid), stats);
+                        video
+                    });
+                    self.egress_stats.insert((stats.mid, stats.rid), (stats, video_output));
                 }
             }
             RtcEvent::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
@@ -2653,7 +2658,7 @@ impl Engine {
         let egress: Vec<_> = self
             .egress_stats
             .iter()
-            .filter_map(|(key, stats)| (!self.active_egress(stats)).then_some(*key))
+            .filter_map(|(key, (stats, _))| (!self.active_egress(stats)).then_some(*key))
             .collect();
         for key in ingress {
             self.ingress_stats.remove(&key);
@@ -2690,6 +2695,7 @@ impl Engine {
                 media: track.kind,
                 counters: StreamCounters {
                     output_id: None,
+                    video_output: None,
                     mid: stats.mid.to_string(),
                     rid: stats.rid.map(|rid| rid.to_string()),
                     codec: codec.as_ref().map(|codec| codec.mime_type.clone()),
@@ -2705,10 +2711,10 @@ impl Engine {
                 },
             });
         }
-        for stats in self
+        for (stats, video_output) in self
             .egress_stats
             .values()
-            .filter(|stats| self.active_egress(stats))
+            .filter(|(stats, _)| self.active_egress(stats))
         {
             let (id, output) = self
                 .outputs
@@ -2721,6 +2727,7 @@ impl Engine {
                 media: output.kind,
                 counters: StreamCounters {
                     output_id: Some(*id),
+                    video_output: *video_output,
                     mid: stats.mid.to_string(),
                     rid: stats.rid.map(|rid| rid.to_string()),
                     codec: Some(output.codec.mime_type.clone()),

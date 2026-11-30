@@ -220,7 +220,8 @@ export class ViewerAudio {
     // Ignore our queued writes, including the native mute while WebAudio plays.
     if (volume === this.nativeVolume && muted === this.nativeMuted) return;
     this.level = volume;
-    this.muted = muted;
+    // A volume-only gesture can arrive while output recovery keeps the element muted.
+    if (muted !== this.nativeMuted) this.muted = muted;
     // PiP/native controls now own listening intent. Retire the parallel graph
     // before honoring an unmute; later explicit gain adjustment can restore it.
     this.useNativeControls();

@@ -8,6 +8,7 @@ mod download;
 mod page;
 mod permission;
 mod popup;
+mod tray;
 mod window_loop;
 
 pub use console::attach as attach_console;
@@ -209,6 +210,7 @@ enum ServiceEvent {
     Fullscreen(bool),
     Caption(WindowId, WindowAction),
     CaptionReady(WindowId),
+    Tray(tray::Event),
     ShareWatchPage(WindowId),
     OpenBookmarks(WindowId),
     PopupTitle(WindowId, String),
@@ -575,7 +577,7 @@ impl PopupWindow {
         download::install(&webview, Some(Rc::new(move |url, status| {
             let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
         })), None)?;
-        activity::install(&window, events.clone())?;
+        activity::install(&window, events.clone(), false)?;
         let caption = caption::Caption::new(&window, &webview, events.clone(), controls, true)?;
         caption.title("Piik");
         caption.layout(&window, &webview, controls);
@@ -776,7 +778,7 @@ impl MainWindow {
             )?;
         }
 
-        activity::install(&window, events.clone())?;
+        activity::install(&window, events.clone(), true)?;
         let caption = caption::Caption::new(&window, &content, events, controls, false)?;
         let result = Self {
             receipts, document, origins,
@@ -786,6 +788,12 @@ impl MainWindow {
         };
         result.position_caption(controls, None);
         Ok(result)
+    }
+
+    fn present(&self) {
+        self.window.set_visible(true);
+        self.window.set_minimized(false);
+        self.window.set_focus();
     }
 
     fn position_caption(&self, controls: &WindowControls, slot: Option<[f64; 2]>) {
@@ -958,6 +966,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     let mut language = Language::En;
     let mut theme = Theme::Light;
     let mut launcher_url: Option<url::Url> = None;
+    let mut tray = None::<tray::Tray>;
     let mut bookmarks_window = None;
     let mut prompt: Option<Prompt> = None;
     let mut slot = None;
@@ -1006,11 +1015,17 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 language: next,
                 material,
             })) => {
-                let preferences_changed = language != next || theme != next_theme;
+                let language_changed = language != next;
+                let preferences_changed = language_changed || theme != next_theme;
                 language = next;
                 theme = next_theme;
                 if let Some(main) = &window {
                     main.caption.appearance(&theme, language, material);
+                }
+                if language_changed {
+                    if let Some(tray) = &tray {
+                        tray.set_language(language);
+                    }
                 }
                 if preferences_changed {
                     pages.appearance(&theme, language);
@@ -1086,6 +1101,43 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             Event::UserEvent(ServiceEvent::Content(ContentMessage::SystemMenu)) => {
                 if let Some(main) = &window { caption::apply(&main.window, &WindowAction::SystemMenu); }
             }
+            Event::UserEvent(ServiceEvent::Tray(action)) => {
+                if let Some(main) = &window {
+                    match (action, tray.as_ref()) {
+                        (tray::Event::Hide, Some(shell)) => {
+                            if shell.can_hide() {
+                                main.window.set_visible(false);
+                            } else {
+                                tray.take();
+                            }
+                        }
+                        (tray::Event::Open, Some(_)) => main.present(),
+                        (tray::Event::Menu, Some(shell)) => match shell.menu(language) {
+                            Ok(Some(tray::Choice::Open)) => main.present(),
+                            Ok(Some(tray::Choice::Exit)) => core.stop(),
+                            Ok(None) => {}
+                            Err(error) => eprintln!("Open Piik tray menu: {error:#}"),
+                        },
+                        (tray::Event::TaskbarCreated, previous)
+                            if launcher_url.is_some() && core.stop.is_some() =>
+                        {
+                            let restored = match previous {
+                                Some(shell) => shell.restore(),
+                                None => tray::Tray::install(&main.window, language)
+                                    .map(|shell| tray = Some(shell)),
+                            };
+                            if let Err(error) = restored {
+                                eprintln!("Restore Piik tray icon: {error:#}");
+                                tray.take();
+                                if !main.window.is_visible() {
+                                    main.present();
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Event::UserEvent(ServiceEvent::Content(ContentMessage::Maximize)) => {
                 if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Maximize); }
             }
@@ -1111,8 +1163,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 if let Some(main) = &window {
                     let site = main.content.url().ok().and_then(|url| reveal::origin(&url));
                     if site.is_some_and(|site| pages.request_share_picker(id, &site, main.document.get())) {
-                        main.window.set_minimized(false);
-                        main.window.set_focus();
+                        main.present();
                     }
                 }
             }
@@ -1238,10 +1289,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         main.content.load_url(&url)
                     };
                     match result {
-                        Ok(()) => {
-                            main.window.set_minimized(false);
-                            main.window.set_focus();
-                        }
+                        Ok(()) => main.present(),
                         Err(error) => {
                             if room.is_none() { main.origins.borrow_mut().opening.take(); }
                             eprintln!("Open site in Piik: {error:#}");
@@ -1314,6 +1362,10 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     core.stop();
                 } else if let Some(main) = &window {
                     main.window.set_visible(true);
+                    match tray::Tray::install(&main.window, language) {
+                        Ok(icon) => tray = Some(icon),
+                        Err(error) => eprintln!("Enable Piik tray icon: {error:#}"),
+                    }
                 }
             }
             Event::WindowEvent {
@@ -1354,6 +1406,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             _ => {}
         }
         if core.stop.is_none() {
+            tray.take();
             prompt.take();
             pending.borrow_mut().clear();
         } else {
@@ -1411,6 +1464,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         }
     });
     pages.clear();
+    drop(tray);
     drop(prompt);
     pending.borrow_mut().clear();
     popups.borrow_mut().clear();

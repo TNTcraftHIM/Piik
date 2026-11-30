@@ -38,7 +38,7 @@ export function attachmentDownloadDocument(surface?: Document | null): Document 
   // The App's room document owns download callbacks and receipts across panel movement.
   if (typeof document !== "undefined" && document.defaultView?.piikNativeDownloads === true
     && typeof document.defaultView.piikRevealDownload === "function") return document;
-  return surface ?? undefined;
+  return surface?.defaultView && !surface.defaultView.closed ? surface : undefined;
 }
 
 interface Download { key: ChannelFileKey; attachment: ChannelAttachment; controller: AbortController; promise: Promise<void>; status: { busy: boolean; error: string | null; outcome?: DownloadOutcome; saveProgress?: DownloadProgress } }

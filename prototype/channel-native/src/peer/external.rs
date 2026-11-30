@@ -742,7 +742,7 @@ mod tests {
                         let writable = video_writable.notified();
                         tokio::pin!(writable);
                         writable.as_mut().enable();
-                        match sender.write_au(video, String::new(), high.clone(), empty, Instant::now()).await? {
+                        match sender.write_au(video, String::new(), high.clone(), empty, Instant::now(), None).await? {
                             None => break,
                             Some(pending) => empty = pending,
                         }

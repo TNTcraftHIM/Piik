@@ -34,12 +34,12 @@ enum Reader {
     Video(Arc<video::Input>, Packetizer),
 }
 impl Reader {
-    async fn recv(&mut self) -> Option<Result<(RtpCodec, Vec<rtp::Packet>)>> {
+    async fn recv(&mut self) -> Option<Result<(RtpCodec, Vec<rtp::Packet>, Option<(u32, u32)>)>> {
         match self {
             Self::Rtp(codec, rx) => rx
                 .recv()
                 .await
-                .map(|packet| Ok((codec.clone(), vec![packet]))),
+                .map(|packet| Ok((codec.clone(), vec![packet], None))),
             Self::Video(input, packetizer) => {
                 input.recv_with_source().await.map(|(video, frame)| {
                     let codec = video
@@ -48,7 +48,8 @@ impl Reader {
                             anyhow::anyhow!("video representation has no encoded format")
                         })?
                         .clone();
-                    Ok((codec, packetizer.packetize_source(&video, &frame)?))
+                    let packets = packetizer.packetize_source(&video, &frame)?;
+                    Ok((codec, packets, packetizer.dimensions))
                 })
             }
         }
@@ -79,7 +80,7 @@ async fn write(
     let (transport, output_reports, writable) =
         (&writer.transport, &writer.reports, &writer.writable);
     let writing = async {
-        let (codec, packets) = packets?;
+        let (codec, packets, dimensions) = packets?;
         let timestamp = packets.first().map(|p| p.header.timestamp).unwrap_or(0);
         let wallclock = {
             let streams = output_reports.0.lock().unwrap();
@@ -114,7 +115,14 @@ async fn write(
             tokio::pin!(changed);
             changed.as_mut().enable();
             match transport
-                .write_au(id, rid.clone(), codec.clone(), pending, wallclock)
+                .write_au(
+                    id,
+                    rid.clone(),
+                    codec.clone(),
+                    pending,
+                    wallclock,
+                    dimensions,
+                )
                 .await?
             {
                 None => break,

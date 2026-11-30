@@ -1,4 +1,4 @@
-use super::ServiceEvent;
+use super::{tray, ServiceEvent};
 use anyhow::{ensure, Result};
 use tao::{
     event_loop::EventLoopProxy,
@@ -14,10 +14,22 @@ use windows::Win32::{
 };
 use wry::WebView;
 
-type Listener = (WindowId, EventLoopProxy<ServiceEvent>);
+struct Listener {
+    window: WindowId,
+    events: EventLoopProxy<ServiceEvent>,
+    main: bool,
+}
 
-pub(super) fn install(window: &Window, events: EventLoopProxy<ServiceEvent>) -> Result<()> {
-    let listener = Box::new((window.id(), events));
+pub(super) fn install(
+    window: &Window,
+    events: EventLoopProxy<ServiceEvent>,
+    main: bool,
+) -> Result<()> {
+    let listener = Box::new(Listener {
+        window: window.id(),
+        events,
+        main,
+    });
     let hwnd = HWND(window.hwnd() as _);
     // The UI thread owns the listener until this HWND receives WM_NCDESTROY.
     let installed = unsafe {
@@ -42,12 +54,23 @@ unsafe extern "system" fn activation(
     data: usize,
 ) -> LRESULT {
     unsafe {
-        if message == WM_ACTIVATE {
-            let (window, events) = &*(data as *const Listener);
-            let _ = events.send_event(ServiceEvent::Activity(*window));
-        } else if message == WM_NCDESTROY {
+        if message == WM_NCDESTROY {
             let _ = RemoveWindowSubclass(hwnd, Some(activation), id);
             drop(Box::from_raw(data as *mut Listener));
+        } else {
+            let listener = &*(data as *const Listener);
+            if message == WM_ACTIVATE {
+                let _ = listener
+                    .events
+                    .send_event(ServiceEvent::Activity(listener.window));
+            } else if listener.main {
+                if let Some(action) = tray::event(message, w, l) {
+                    let _ = listener.events.send_event(ServiceEvent::Tray(action));
+                    if !matches!(action, tray::Event::TaskbarCreated) {
+                        return LRESULT(0);
+                    }
+                }
+            }
         }
         DefSubclassProc(hwnd, message, w, l)
     }

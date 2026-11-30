@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../src/client/native/discovery-ports";
 import { channelAppDiscovery, discoverChannelAppHealth, nativeConnectionMetricsSchema } from "../src/client/channel/app-link";
+import { takeClientLaunchBootstrap } from "../src/client/lib/app-launch";
 
 import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema } from "../src/client/native/wire";
 
@@ -69,6 +70,55 @@ it("uses an explicit non-secret App port outside the default scan range", async 
 });
 
 describe("current App discovery", () => {
+  it.each([
+    { windowKind: "browser", launched: true, state: "prompt" },
+    { windowKind: "child", launched: true, state: "prompt" },
+    { windowKind: "main", launched: false, state: "prompt" },
+    { windowKind: "main", launched: true, state: "denied" },
+  ])("skips passive discovery in $windowKind with launched=$launched and permission=$state", async ({ windowKind, launched, state }) => {
+    const location = new URL("https://site.example/#piik-client=1");
+    if (launched) location.searchParams.set("piik-client-port", "39721");
+    const page = { location, history: { replaceState: vi.fn() }, piikNativeWindow: windowKind === "browser" ? undefined : "integrated" };
+    Object.assign(page, { top: windowKind === "child" ? {} : page });
+    vi.stubGlobal("window", page);
+    vi.stubGlobal("navigator", { permissions: { query: async () => ({ state }) } });
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    takeClientLaunchBootstrap();
+    try {
+      await expect(discoverChannelAppHealth({ waitForPermission: false, port: 39721 })).resolves.toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      location.search = "";
+      takeClientLaunchBootstrap();
+    }
+  });
+
+  it("bounds a silent launched App probe while WebView2 still reports prompt", async () => {
+    vi.useFakeTimers();
+    const location = new URL("https://site.example/?piik-client-port=39721#piik-client=1");
+    const page = { location, setTimeout, clearTimeout, history: { replaceState: vi.fn() }, piikNativeWindow: "integrated" };
+    Object.assign(page, { top: page });
+    vi.stubGlobal("window", page);
+    vi.stubGlobal("navigator", { permissions: { query: async () => ({ state: "prompt" }) } });
+    const fetcher = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => new Promise<Response>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    takeClientLaunchBootstrap();
+    try {
+      const health = discoverChannelAppHealth({ waitForPermission: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:39721/health", expect.anything());
+      await vi.runAllTimersAsync();
+      await expect(health).resolves.toBeNull();
+      expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+    } finally {
+      location.search = "";
+      takeClientLaunchBootstrap();
+    }
+  });
+
   const health = { service: "piik-channel-app", ...PRODUCT_VERSION, port: NATIVE_CLIENT_PORT_START, token: "fixture-token" };
 
   it("discovers with caller cancellation when AbortSignal.any is unavailable", async () => {

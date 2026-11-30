@@ -440,52 +440,9 @@ user flow; runtime acceptance remains separate from this design.
 
 ## 3.0 App Update Delivery
 
-The App uses update notices and manual downloads. The installed-package controls below
-cover an earlier Windows prototype. A future in-App installer requires a decision
-on publisher verification. Manifest signing and platform code signing cover distinct
-artifacts. [Versioning](../standards/versioning.md)
-
-Keep one release body for the website, provider pages and App. The existing
-headline is the short notice; full notes can use the installed Markdown renderer
-without raw HTML or another notes database. The App's local update owner must
-resolve and verify the official package; a connected site's page cannot choose an
-executable or authorize its replacement.
-
-Update the complete executable, Web assets, helper and notices as one bundle.
-Only a dedicated program directory can be replaced; the current flat ZIP does not
-make every executable parent directory Piik-owned. Keep application data, including
-the WebView profile and saved site port, outside that replacement. The publisher
-can derive one version-level `update.json` from its verified target descriptors,
-binding version and source revision to each target's artifact name, size and digest.
-Sign its original bytes and publish `update.json.sig` alongside it; both download
-lines carry the same bytes. Existing descriptors remain build evidence, not a
-second update plan. A checksum from the download source alone does not establish
-publisher authority.
-The [signing procedure](../operations/github.md#app-update-signing) defines publisher
-key custody; the production signing identity has not been configured.
-The first updater-capable App requires an ordinary installation of its trust root.
-
-For the requested faster-line choice, compare a bounded initial portion of at most
-two actual downloads of the same signed artifact, then cancel the losing transfer.
-API latency alone does not measure package transfer. Downloading can coexist with
-current activity; installing waits for explicit restart and the existing orderly
-retirement of hosting, media, transfers and input. A small replacement helper waits
-for the old process to exit, then moves the current bundle aside and installs the
-staged bundle on the same volume. A failed replacement or process creation can
-restore the old directory while retaining all recoverable files. Once the new
-process has run, it may already have written data; a startup or health failure
-does not authorize automatic downgrade. Keep an old program copy for explicit
-recovery and never roll back authority databases.
-
-The Windows update owner registers its download workspace in the locked App
-data directory before writing the package. Restart reclaims that registered
-workspace independently of any retained installation handoff, including after
-a portable App moves. Installation transfers the record to the existing helper
-handoff. A cleanup failure stays with the update operation; it does not stop the App.
-Retirement keeps the plan until its listed payloads are gone. An interrupted
-cleanup may leave a subset of the old program's recorded layout; installation
-still requires a complete layout. Additional files in the old program's
-`previous` directory remain protected.
+[App download and installation](../standards/versioning.md#app-download-and-installation)
+defines the distribution and recovery contract. The Windows prototype used the
+[signed update index](../operations/github.md#app-update-signing).
 
 The integrated Windows updater verified Node signatures with Rust `ring`, streamed
 the selected complete package, and performed replacement through the product

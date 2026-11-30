@@ -69,12 +69,12 @@ pub async fn run() -> Result<serde_json::Value> {
     let mut held = vec![packet()];
     for _ in 0..128 {
         held = tx
-            .write_au(id, String::new(), format(), held, Instant::now())
+            .write_au(id, String::new(), format(), held, Instant::now(), None)
             .await?
             .context("unready sender admitted media")?;
     }
     tx.call(move |e| {
-        ensure!(e.outputs[&id].admitted_video_aus.is_empty());
+        ensure!(e.outputs[&id].video_outputs.is_empty());
         let mid = e.outputs[&id].mid.unwrap();
         ensure!(
             !e.rtc.is_connected(),
@@ -245,8 +245,8 @@ pub async fn run() -> Result<serde_json::Value> {
     let withheld = tx.offer().await?.context("missing withheld signaling offer")?;
     let (retired_ssrcs, queued_before, rtx_enabled) = tx
         .call(move |e| {
-            ensure!(e.outputs[&output_id].admitted_video_aus.get("q") == Some(&1));
-            ensure!(e.outputs[&output_id].admitted_video_aus.get("h") == Some(&1));
+            ensure!(e.outputs[&output_id].video_outputs.get("q").map(|v| v.frames) == Some(1));
+            ensure!(e.outputs[&output_id].video_outputs.get("h").map(|v| v.frames) == Some(1));
             ensure!(e.pending.is_some(), "offer was not withheld");
             let mid = e.outputs[&output_id].mid.unwrap();
             let mut direct = e.rtc.direct_api();
@@ -269,14 +269,14 @@ pub async fn run() -> Result<serde_json::Value> {
         "gate did not own an admitted queue/RTX sender before retirement"
     );
     tokio::time::timeout(Duration::from_secs(2), output.close(&tx)).await?;
-    ensure!(tx.write_au(output_id, "q".into(), format(), vec![packet()], Instant::now()).await.is_err());
+    ensure!(tx.write_au(output_id, "q".into(), format(), vec![packet()], Instant::now(), None).await.is_err());
     let retired = retired_ssrcs.clone();
     tx.call(move |e| {
         ensure!(
             e.pending.is_some() && e.outputs[&output_id].retired,
             "retirement depended on SDP answer"
         );
-        ensure!(e.outputs[&output_id].admitted_video_aus.get("q") == Some(&1));
+        ensure!(e.outputs[&output_id].video_outputs.get("q").map(|v| v.frames) == Some(1));
         let sibling_mid = e.outputs[&sibling_id].mid.unwrap();
         let mut direct = e.rtc.direct_api();
         ensure!(
@@ -339,7 +339,7 @@ pub async fn run() -> Result<serde_json::Value> {
     tx.add_output(replacement, format(), MediaKind::Video, "queue-output".into(), rids).await?;
     tx.call(move |e| {
         let new = &e.outputs[&replacement];
-        ensure!(mid.is_some() && new.mid == mid && new.admitted_video_aus.is_empty());
+        ensure!(mid.is_some() && new.mid == mid && new.video_outputs.is_empty());
         Ok(())
     }).await?;
     let alias = crate::diagnostics::pair_alias(pair);
@@ -386,7 +386,7 @@ async fn send(tx: &Transport, id: Uuid, writable: &Notify, timestamp: u32) -> Re
         tokio::pin!(notified);
         notified.as_mut().enable();
         match tx
-            .write_au(id, String::new(), format(), pending, Instant::now())
+            .write_au(id, String::new(), format(), pending, Instant::now(), None)
             .await?
         {
             None => return Ok(()),

@@ -96,6 +96,9 @@ test('Node text conversation ignores unrelated media descriptions and retains si
               }
               else if (contradictDelete) reply({ type: 'confirmed', message: storedMessage, inserted: false });
               reply({ type: 'message_deleted', messageSeq: message.seq });
+            } else if (request.command.type === 'chat' && request.command.text === 'unrecognized') {
+              reply({ type: 'future_chat_outcome' });
+              reply({ type: 'confirmed', message: storedMessage, inserted: true });
             } else {
               expect(request.command).toMatchObject({ type: 'chat', text: 'notice', attachments: [] });
               reply({ type: 'confirmed', message: { ...storedMessage, text: 'notice' }, inserted: true });
@@ -147,6 +150,7 @@ test('Node text conversation ignores unrelated media descriptions and retains si
     contradictDelete = true;
     const receipts: ChannelMessage[] = [];
     client.on('confirmed', value => receipts.push(value));
+    await expect(client.chat('unrecognized')).rejects.toThrow('unknown_outcome');
     await expect(client.deleteOwnMessage(confirmed)).rejects.toThrow('invalid_response');
     expect(receipts).toEqual([]);
     for (const outcome of [
@@ -169,7 +173,7 @@ test('Node text conversation ignores unrelated media descriptions and retains si
     expect(receipts).toHaveLength(1);
     expect(live.filter(entry => entry.text === 'live')).toHaveLength(1);
     await client.stop();
-    expect(commands).toEqual(['join', 'browse', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'join', 'browse', 'leave']);
+    expect(commands).toEqual(['join', 'browse', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'join', 'browse', 'leave']);
     expect(errors).toEqual([]);
   } finally {
     await client.stop();

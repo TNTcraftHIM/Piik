@@ -7,8 +7,8 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { watchSeekPosition, type WatchMedia } from "../watch-media";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 
-export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, children }: {
-  media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; children?: ReactNode; onConfirm(): void; onDiscard(): void;
+export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, children }: {
+  media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; sourceName?: string; children?: ReactNode; onConfirm(): void; onDiscard(): void;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction(true, media);
@@ -49,6 +49,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
   return <div className="c3-settings-panels c3-private-watch-preview">
     <div className="c3-private-watch-content">
       <h3 ref={heading} tabIndex={-1}>{t("screen.localPreview")}</h3>
+      {sourceName && <p className="lr-source-option-copy"><strong>{sourceName}</strong></p>}
       <p>{t("watch.privatePreviewHelp")}</p>
       {video && <>
         <div className="c3-private-watch-picture" ref={container} />

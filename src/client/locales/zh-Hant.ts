@@ -985,6 +985,7 @@ export const zhHant = {
   "stats.totalBitrateHint": "此組各串流實測位元率的總和。",
   "stats.avgLossHint": "各路最新上報封包遺失率的平均值。",
   "stats.droppedHint": "目前取樣期間捨棄的影格數。",
+  "stats.sendFpsHint": "瀏覽器每秒編碼的影格數，或 Piik 每秒寫入此傳送串流的完整視訊影格數。",
   "stats.inputFpsHint": "交給編碼器的影格率。",
   "stats.pictureSend": "畫面傳送",
   "stats.pictureReceive": "畫面接收",

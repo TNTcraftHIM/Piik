@@ -338,15 +338,15 @@ pub(crate) struct Vp8 {
     waiting: bool,
 }
 // RFC 6386 section 9.1. The high two dimension bits are scaling hints.
-fn has_vp8_keyframe_header(frame: &[u8]) -> bool {
+pub(super) fn vp8_keyframe_dimensions(frame: &[u8]) -> Option<(u32, u32)> {
     let [tag, mid, high, 0x9d, 0x01, 0x2a, w0, w1, h0, h1, partitions @ ..] = frame else {
-        return false;
+        return None;
     };
     let size = u32::from_le_bytes([*tag, *mid, *high, 0]) >> 5;
-    size > 0
-        && size as usize <= partitions.len()
-        && u16::from_le_bytes([*w0, *w1]) & 0x3fff != 0
-        && u16::from_le_bytes([*h0, *h1]) & 0x3fff != 0
+    let width = u16::from_le_bytes([*w0, *w1]) & 0x3fff;
+    let height = u16::from_le_bytes([*h0, *h1]) & 0x3fff;
+    (*tag & 1 == 0 && size > 0 && size as usize <= partitions.len() && width > 0 && height > 0)
+        .then_some((width.into(), height.into()))
 }
 
 impl Vp8 {
@@ -377,7 +377,7 @@ impl Vp8 {
                 continue;
             };
             let keyframe = first & 1 == 0;
-            if keyframe && !has_vp8_keyframe_header(&sample.data) {
+            if keyframe && vp8_keyframe_dimensions(&sample.data).is_none() {
                 if !self.waiting {
                     self.video.request_keyframe();
                 }

@@ -245,6 +245,7 @@ impl Encoder {
                     );
                     self.info =
                         super::mf_common::renegotiate_h264_output(&self.transform, self.settings)?;
+                    super::mf_common::verify_h264_bitrate(&self.api, self.settings.bitrate)?;
                     ensure!(
                         self.info.cbSize as usize <= MAX_AU,
                         "software H264 output allocation exceeds bound"

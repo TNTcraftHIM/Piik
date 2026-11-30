@@ -35,12 +35,20 @@ pub struct NativeStreamMetric {
     pub counters: StreamCounters,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct VideoOutput {
+    pub frames: u64,
+    pub dimensions: Option<(u32, u32)>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamCounters {
     // Egress counters belong to an Output, even when its negotiated MID is reused.
     // SDK ingress counters accumulate across the MID's received SSRCs.
     pub output_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_output: Option<VideoOutput>,
     pub mid: String,
     pub rid: Option<String>,
     pub codec: Option<String>,

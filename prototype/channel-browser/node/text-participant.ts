@@ -407,8 +407,8 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
       else
         this.complete(reply.requestId, { messages: record.messages, hasMore: record.hasMore, oldestSeq: record.oldestSeq, before: record.before, parts: record.parts ?? [] });
     }
-    if (record.type === 'confirmed') {
-      if (pending?.expects === 'confirmed') this.complete(reply.requestId, record.message);
+    if (record.type === 'confirmed' && pending?.expects === 'confirmed') {
+      this.complete(reply.requestId, record.message);
       this.emit('confirmed', record.message);
     }
   }

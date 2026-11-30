@@ -285,6 +285,24 @@ test("an adopted attachment uses its current document and window when bytes arri
 });
 
 
+test("a Browser download survives its unmounted card's panel closing before the bytes arrive", async () => {
+  const home = fixture(false), panel = fixture(false, "https://owned.test", false);
+  const files = new ChannelAttachments(async () => {}, async () => {});
+  const file = { id: "owned", name: "owned.txt", size: 5, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
+  const key = { roomId: "room", messageSeq: 1, attachmentId: file.id };
+  let finish!: (file: File) => void;
+  vi.spyOn(files, "content").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    const pending = files.download(key, file, undefined, { ownerDocument: panel.document } as Element);
+    panel.view.closed = true;
+    finish(new File(["owned"], file.name));
+    await pending;
+    expect(home.clicked.map(link => link.download)).toEqual([file.name]);
+    expect(panel.clicked).toHaveLength(0);
+    expect(files.status(key).outcome).toBe("dispatched");
+  } finally { files.reset(); }
+});
+
 test("system save progress follows verified content and retires with its own retry", async () => {
   const f = fixture(), files = new ChannelAttachments(async () => {}, async () => {});
   const file = { id: "progress", name: "owned.txt", size: 8, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
