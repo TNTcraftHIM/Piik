@@ -376,18 +376,17 @@ describe("current App discovery", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("retains the hosted address-space hint without a no-hint fallback", async () => {
+  it("discovers the App from a hosted page on Browsers that reject the address-space hint", async () => {
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
     vi.stubGlobal("navigator", { permissions: { query: vi.fn().mockResolvedValue({ state: "granted" }) } });
-    const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json(health));
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      if ("targetAddressSpace" in init) throw new TypeError("Unsupported IPAddressSpace");
+      return Response.json(health);
+    });
     vi.stubGlobal("fetch", fetcher);
-    await expect(discoverChannelAppHealth()).resolves.toMatchObject({ port: health.port });
-    expect(fetcher.mock.calls.every(call => (call[1] as RequestInit & { targetAddressSpace: string }).targetAddressSpace === "loopback")).toBe(true);
-    fetcher.mockImplementation(() => { throw new TypeError("Unsupported IPAddressSpace"); });
-    fetcher.mockClear();
-    await expect(discoverChannelAppHealth()).resolves.toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1);
-    expect(fetcher.mock.calls.every(call => (call[1] as RequestInit & { targetAddressSpace: string }).targetAddressSpace === "loopback")).toBe(true);
+    await expect(discoverChannelAppHealth({ port: health.port })).resolves.toMatchObject({ port: health.port });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0][0]).toBe(`http://127.0.0.1:${health.port}/health`);
   });
 
   it.each([[-1, "app-update"], [1, "site-update"]] as const)("reports an App major offset of %s before reading approval data", async (offset, issue) => {
