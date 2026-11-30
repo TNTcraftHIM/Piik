@@ -147,8 +147,34 @@ I read from its largest groups:
 
 ## Browser codecs: your answers, and what they change in the design
 
-Taken as the next experiment and not a policy. Your facts correct three
-points of the design I sent, which I withdraw in that form:
+**A rule to retire first.** The owner's direction is that a share
+starts on the compatible format and is improved quietly while it runs,
+so a share's codec changes during the share. Your measurement shows the
+platform allows it. Three places still say or enforce the opposite:
+
+- `media-quality.md`, Codec Decision: the selector "is locked while
+  sharing", and the probe's result "stays fixed for the current share
+  and is reconsidered for a new share". One inconclusive probe at the
+  start keeps a whole share on VP8.
+- `ChannelShareControl.tsx` locks the codec and the encoding method
+  while sharing. The copy that explains the lock is mine, `5361b417`;
+  I explained it and did not ask whether it should exist.
+- The pool admits two formats where it parses none, and a member whose
+  codec changes leaves the pool where it could follow.
+
+I propose the standard say instead: the floor is what a share starts
+on; Auto may move a pair to a format both ends negotiated when the cost
+measure shows room, and returns it when the viewer does not confirm; a
+user agent that cannot change in place keeps its pair where it is,
+which is that engine's capability and no rule of ours. The selector
+then asks a running share for the same move and needs no lock. The
+experiment below decides how each engine changes and what a viewer
+compares a gap against. It does not decide whether a share may change.
+Take this, or name what the lock protects that a check of each pair
+does not.
+
+Your facts also correct three points of the design I sent, which I
+withdraw in that form:
 
 - *Point 2, the proof.* One encoded frame inside a deadline does not
   show room. The proof is your measure, encode time for each frame over
