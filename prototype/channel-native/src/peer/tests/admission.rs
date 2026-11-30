@@ -74,6 +74,7 @@ pub async fn run() -> Result<serde_json::Value> {
             .context("unready sender admitted media")?;
     }
     tx.call(move |e| {
+        ensure!(e.outputs[&id].admitted_video_aus.is_empty());
         let mid = e.outputs[&id].mid.unwrap();
         ensure!(
             !e.rtc.is_connected(),
@@ -158,6 +159,7 @@ pub async fn run() -> Result<serde_json::Value> {
         Ok::<_, anyhow::Error>(())
     })
     .await??;
+    crate::diagnostics::install()?;
     let output_id = output.id;
     let h_ssrc = tx
         .call(move |e| {
@@ -243,6 +245,8 @@ pub async fn run() -> Result<serde_json::Value> {
     let withheld = tx.offer().await?.context("missing withheld signaling offer")?;
     let (retired_ssrcs, queued_before, rtx_enabled) = tx
         .call(move |e| {
+            ensure!(e.outputs[&output_id].admitted_video_aus.get("q") == Some(&1));
+            ensure!(e.outputs[&output_id].admitted_video_aus.get("h") == Some(&1));
             ensure!(e.pending.is_some(), "offer was not withheld");
             let mid = e.outputs[&output_id].mid.unwrap();
             let mut direct = e.rtc.direct_api();
@@ -265,12 +269,14 @@ pub async fn run() -> Result<serde_json::Value> {
         "gate did not own an admitted queue/RTX sender before retirement"
     );
     tokio::time::timeout(Duration::from_secs(2), output.close(&tx)).await?;
+    ensure!(tx.write_au(output_id, "q".into(), format(), vec![packet()], Instant::now()).await.is_err());
     let retired = retired_ssrcs.clone();
     tx.call(move |e| {
         ensure!(
             e.pending.is_some() && e.outputs[&output_id].retired,
             "retirement depended on SDP answer"
         );
+        ensure!(e.outputs[&output_id].admitted_video_aus.get("q") == Some(&1));
         let sibling_mid = e.outputs[&sibling_id].mid.unwrap();
         let mut direct = e.rtc.direct_api();
         ensure!(
@@ -325,6 +331,34 @@ pub async fn run() -> Result<serde_json::Value> {
     .await?;
     send(&tx, sibling_id, &sibling_writable, 93_000).await?;
     receive(&survivor, 93_000).await?;
+    let (mid, rids) = tx.call(move |e| {
+        let old = &e.outputs[&output_id];
+        Ok((old.mid, old.rids.clone()))
+    }).await?;
+    let replacement = Uuid::new_v4();
+    tx.add_output(replacement, format(), MediaKind::Video, "queue-output".into(), rids).await?;
+    tx.call(move |e| {
+        let new = &e.outputs[&replacement];
+        ensure!(mid.is_some() && new.mid == mid && new.admitted_video_aus.is_empty());
+        Ok(())
+    }).await?;
+    let alias = crate::diagnostics::pair_alias(pair);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let mut bytes = Vec::new();
+            crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "revision", "fixture", None)?;
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+            let mut records = String::new();
+            std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut records)?;
+            let retired = format!("pair={alias} output={output_id} rid=q ");
+            ensure!(records.lines().any(|line| line.contains(&retired) && line.contains("admitted_video_aus=1 retired=true")));
+            let live = format!("pair={alias} output={sibling_id} rid= ");
+            if records.lines().any(|line| line.contains(&live) && line.contains("admitted_video_aus=2 retired=false")) {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await??;
     tx.close().await?;
     rx.close().await?;
     left.close().await;

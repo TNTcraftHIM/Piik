@@ -167,6 +167,19 @@ pub(crate) fn rtc_pair(pair: Uuid, event: RtcPairEvent) {
     RECORDER.rtc_pair(pair, event);
 }
 
+pub(crate) fn video_admission(pair: Uuid, output: Uuid, rid: &str, count: u64, elapsed: std::time::Duration, retired: bool) {
+    let mut state = RECORDER.0.lock().unwrap();
+    if let Some(buffer) = state.buffer.as_mut() {
+        buffer.push(
+            &Record::builder()
+                .level(log::Level::Info)
+                .args(format_args!("Video output: pair={} output={output} rid={rid} elapsed_ms={} admitted_video_aus={count} retired={retired}", pair_alias(pair), elapsed.as_millis()))
+                .build(),
+            "piik.rtc",
+        );
+    }
+}
+
 /// Record one terminal App control or page lifetime event.
 pub fn app_retired(owner: Uuid, page: Option<Uuid>, reason: &'static str) {
     let mut state = RECORDER.0.lock().unwrap();
