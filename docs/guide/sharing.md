@@ -53,15 +53,15 @@ If Piik reports an unsupported video format, stop streaming, select **NV12** und
 
 ## Watch a webpage video together
 
-In a 3.0 test room, select **Start sharing → Browser → Watch together**, paste the video or webpage address, then select **Start watching together**. If a player preview appears, play it and confirm.
+In a 3.0 test room, select **Start sharing → Browser → Watch together**, paste the video or webpage address, then select **Start watching together** or **Open webpage and select video**, whichever appears. If a player preview appears, play it and confirm.
 
 If the Windows App opens the original page, sign in if needed and play the video. Return to Piik and select the video you want to share. If you want a particular source or audio track, expand **Choose the playback method yourself**.
 
-Friends select **Watch**. Piik tries the site directly when possible. If playback fails and the sharer's App offers the video, Piik can try receiving it from the sharer, using their upload bandwidth. Viewers who choose a method in **Playback settings** keep that choice.
+For a browser-playable source, friends can select **Watch** in their browser. Each viewer streams directly from the site while Piik keeps playback in sync. Viewers need neither an App nor a direct connection to the sharer. If playback fails and the sharer's App offers the video, Piik can try receiving it from the sharer, using their upload bandwidth. Viewers who choose a method in **Playback settings** keep that choice.
 
 Direct links can point to video files, supported HLS streams or static DASH (`.mpd`) streams without DRM.
 
-**Sync video on its webpage** syncs playback of the selected video only. If the website reloads media in that player, synchronization continues. Forwarding the replacement requires selecting its source again. To show the rest of the page, choose **Browser → Share a screen** and share the browser tab.
+With **Sync video on its webpage**, each person watching in the original player opens the page in their own Windows App, signs in if the site requires it and selects the matching video. If the website reloads media in that player, synchronization continues. Forwarding the replacement requires selecting its source again. To show the rest of the page, choose **Browser → Share a screen** and share the browser tab.
 
 In the App's webpage window, **Share…** reopens video selection for that page. To switch episodes from the room, select **Switch source**. Choose the new video, or cancel to keep the current share. Current viewers automatically follow a switch to a browser-playable video.
 

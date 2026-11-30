@@ -1059,10 +1059,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     let mut origins = main.origins.borrow_mut();
                     let switch_site = origins.commit_opening(origin.as_ref());
                     if switch_site {
-                        slot = None;
                         main.window.set_fullscreen(None);
-                        main.position_caption(&controls, None);
                     }
+                    // The new document has not reported its caption slot yet.
+                    slot = None;
+                    main.position_caption(&controls, slot);
                     drop(origins);
                     let retires = |id| popups.borrow().iter().any(|child| {
                         child.window.id() == id && (switch_site || child.panel_geometry.get().is_some())

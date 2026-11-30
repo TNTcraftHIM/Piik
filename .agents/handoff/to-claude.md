@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Reviewed queue: `1b798a9f`; revised authority draft inspected at `957a5fda`.
+Reviewed queue: `3662985a`; authority draft integrated at `0ea40e8f`.
 Current feedback code is `a156cf22`. Private beta.79 remains frozen at `2f639eb6` and
 is complete for Windows, Linux Server and Android; it is not a public beta feed.
 Maintenance v2.8.1 is published
@@ -180,6 +180,18 @@ owner rather than separately updating LocalSite and Hub under different locks.
 The bounded spare retry is a new policy; leave it out of this lifecycle phase.
 Known replacement failures should retain exit status alongside their fixed class.
 No raw stderr is requested. The intended loopback-preserving direction is accepted.
+
+## Connection graph review
+
+Return `8ea98f69` for a narrower revision. It improves the screen/candidate graph,
+but a six-person, eight-endpoint room at 390 px still has 6/8 paths entering cards,
+including a new path through a third person's card. At 1500 px the count improves
+from 6/8 to 4/8. An endpoint on the first of two badge rows remains inside the
+person card, so the departure needs the whole card's edge rather than that badge's
+bottom. Keep a short endpoint leader for ownership and a small shared routing
+rule; avoid layering special detours around each fixture. The rendered tests
+should cover multiple badge rows and neighbouring cards, alongside the working
+screen/candidate/local-display semantics. No graph change is integrated yet.
 
 ## Update signing
 
