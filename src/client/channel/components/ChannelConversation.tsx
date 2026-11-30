@@ -13,7 +13,7 @@ import { ChannelConfirmDialog, ChannelSettingsError } from "./ChannelSettingsDia
 import { firstUnreadMessageId, messageAuthorName, messageDateFormats, profileAvatar, sameCalendarDay } from "../presentation";
 import { ChannelAttachment } from "./ChannelAttachment";
 import { ChannelMessageContent } from "./ChannelMessageContent";
-import { type MessageLimits, type DraftFile, type ChannelAttachments, fileSize } from "../attachments";
+import { type AttachmentLimits, type DraftFile, type ChannelAttachments, fileSize } from "../attachments";
 import { ChannelRoomStart, type ChannelEntry } from "./ChannelRoomStart";
 import { ChannelContentReactions } from "./ChannelContentReactions";
 import { BackButton } from "../../components/living/primitives";
@@ -22,6 +22,7 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { Tooltip } from "../../components/living/Tooltip";
 import { messageRemoved, type ChatOptions, type ChannelController } from "../types";
 import { useProfileDirectory } from "../use-channel";
+import { loadRoomHosting } from "../hosting";
 import { ChannelMentionSuggestions, editMentions, matchingMentionUsers, mentionQuery } from "./ChannelMentionSuggestions";
 import "./channel-conversation.css";
 
@@ -54,6 +55,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   onBack?: () => void;
 }) {
   const { lang, t } = useCopy();
+  const hasRoom = !!roomId;
   const surfaceDocument = useSurfaceDocument();
   const [{ today, timeZone }, setCalendar] = useState(() => ({
     today: new Date(), timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -112,7 +114,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       ? { scope: conversationScope, bindingId, after: unreadAfter } : previous);
   }, [conversationScope, bindingId, hidden]);
   const [failedByRoom, setFailedByRoom] = useState<Partial<Record<string, FailedSend>>>({});
-  const [limits, setLimits] = useState<MessageLimits | null>(); // undefined while loading, null on failure
+  const [limits, setLimits] = useState<AttachmentLimits | null>();
+  const [mentionLimit, setMentionLimit] = useState<number | null>();
   const [limitsRetry, setLimitsRetry] = useState(0);
   const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
   const [preparations, setPreparations] = useState<Record<string, { percent: number; cancel: () => void }>>({});
@@ -196,7 +199,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   }, [quoteUnavailable, quote, clearReply]);
   const text = composerDraft.text;
   const hasText = text.trim().length > 0;
-  const belowMentionLimit = composerDraft.mentions.length < (limits?.mentionLimit ?? 0);
+  const belowMentionLimit = composerDraft.mentions.length < (mentionLimit ?? 0);
   const query = selection && !edit?.saving && !composing.current && belowMentionLimit
     && !composerDraft.mentions.some(mention => selection.start > mention.start && selection.start <= mention.end)
     ? mentionQuery(composerDraft.text, selection.start, selection.end) : null;
@@ -222,7 +225,6 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const textTooLong = textLength > MAX_MESSAGE_CODE_POINTS;
   const textErrorId = useId();
   const files = draft.files;
-  const fileLimits = limits?.attachments;
   const fileError = draftErrors[conversationScope] ?? "";
   const setFileError = (error: string) => setDraftErrors(previous => ({ ...previous, [conversationScope]: error }));
   const preparation = preparations[conversationScope];
@@ -354,12 +356,21 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   }, [conversationScope, hidden, available, unreadBoundary, findUnreadMessage, surfaceDocument]);
   useLayoutEffect(() => setUnreadLookupResult(null), [unreadBoundary]);
   useEffect(() => {
-    const request = new AbortController();
     setLimits(undefined);
-    void attachments.messageLimits(attachmentsAvailable, request.signal).catch(() => null)
-      .then(value => { if (!request.signal.aborted) setLimits(value); });
+    setMentionLimit(undefined);
+    if (!hasRoom) return;
+    const request = new AbortController();
+    void loadRoomHosting().then(async runtime => {
+      await runtime.initializeRuntime();
+      request.signal.throwIfAborted();
+      return runtime.message_mention_limit();
+    }).catch(() => null).then(value => { if (!request.signal.aborted) setMentionLimit(value); });
+    if (attachmentsAvailable) {
+      void attachments.limits(request.signal).catch(() => null)
+        .then(value => { if (!request.signal.aborted) setLimits(value); });
+    }
     return () => request.abort();
-  }, [attachments, attachmentsAvailable, limitsRetry]);
+  }, [attachments, attachmentsAvailable, hasRoom, limitsRetry]);
   useLayoutEffect(() => {
     const request = identityLifetime.current = new AbortController();
     setFailedByRoom({});
@@ -408,12 +419,12 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     return () => { observer.disconnect(); };
   }, [conversationScope, hidden, floating, surfaceDocument]);
   function addFiles(incoming: File[]) {
-    if (!attachmentsAvailable || !fileLimits || !canSend) return;
-    if (files.length + incoming.length > fileLimits.maxAttachmentsPerMessage) {
-      setFileError(t("conversation.attachmentLimit", { max: String(fileLimits.maxAttachmentsPerMessage) }));
+    if (!attachmentsAvailable || !limits || !canSend) return;
+    if (files.length + incoming.length > limits.maxAttachmentsPerMessage) {
+      setFileError(t("conversation.attachmentLimit", { max: String(limits.maxAttachmentsPerMessage) }));
       return;
     }
-    if (incoming.some(file => file.size > fileLimits.maxFileBytes)) {
+    if (incoming.some(file => file.size > limits.maxFileBytes)) {
       setFileError(t("conversation.attachmentSizeLimit"));
       return;
     }
@@ -502,6 +513,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     setFileError("");
     updateDraft(value => ({ ...value, files: value.files.filter(file => file.id !== entry.id) }));
   }
+  const canMention = available && belowMentionLimit;
+  const fileLimitsFailed = attachmentsAvailable && limits === null;
   const replyToMessage = useCallback((reply: NonNullable<Draft["reply"]>) => {
     cancelUnreadLookup();
     updateDraft(value => ({ ...value, reply }));
@@ -558,7 +571,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         </div>}
         <MessageHistory roomId={roomId} messages={messages} users={users} profiles={profiles} selfUserId={selfUserId}
           today={today} timeZone={timeZone} unreadMessage={unreadMessage} attachments={attachments} available={available}
-          interaction={interaction} effectsEnabled={!hidden && !loadingHistory} canMention={available && belowMentionLimit}
+          interaction={interaction} effectsEnabled={!hidden && !loadingHistory} canMention={canMention}
           canModerate={canModerate} pending={pending} onReply={edit ? undefined : replyToMessage} onMention={selectMention}
           onMessage={loadingHistory ? undefined : showMessage} onEdit={onEditMessage && !edit ? beginEdit : undefined} onDelete={onDeleteMessage ? setDeleteTarget : undefined} />
       </div>
@@ -614,7 +627,11 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     </div>}
     {fileError && <p className="c3-file-error" role="status">{fileError}</p>}
     {textTooLong && <p id={textErrorId} className="c3-file-error" role="status">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
-    {roomId && limits === null && <div className="c3-file-retry"><span>{t("conversation.filesUnavailable")}</span>
+    {hasRoom && (mentionLimit === null || fileLimitsFailed) && <div className="c3-file-retry">
+      <div role="status">
+        {mentionLimit === null && <div>{t("conversation.mentionsUnavailable")}</div>}
+        {fileLimitsFailed && <div>{t("conversation.filesUnavailable")}</div>}
+      </div>
       <ChannelAction icon="refresh" quiet label={t("conversation.retry")} onClick={() => setLimitsRetry(value => value + 1)} /></div>}
     {roomId && <form ref={composer} className="c3-composer" onSubmit={event => { void send(event); }}>
       {edit && <div className="c3-compose-reply">
@@ -640,7 +657,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       <div className="c3-compose-input">
       {!edit && attachmentsAvailable && <><input key={conversationScope} ref={chooser} type="file" multiple hidden onChange={event => { addFiles([...event.currentTarget.files ?? []]); event.currentTarget.value = ""; }} />
         <ChannelAction icon="plus" label={t("conversation.addFiles")} iconOnly quiet hint="hint-file-add"
-          disabled={!canSend || !fileLimits} onClick={() => chooser.current?.click()} /></>}
+          disabled={!canSend || !limits} onClick={() => chooser.current?.click()} /></>}
       <textarea ref={input} rows={1} enterKeyHint="enter" aria-label={t(edit ? "conversation.editingMessage" : "conversation.message")} value={composerDraft.text} readOnly={edit?.saving}
         aria-autocomplete="list" aria-controls={query ? mentionId : undefined}
         aria-activedescendant={query && candidates[activeMention] ? `${mentionId}-${candidates[activeMention].id}` : undefined}

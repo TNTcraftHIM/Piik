@@ -198,13 +198,22 @@ export class HTMLVideoMedia implements WatchMedia {
       if (this.lifetime.signal.aborted) { resource.close(); return; }
       this.resource = resource; url = resource.url;
     } else url = source;
-    const detected = format ?? await detectWatchFormat(url, this.lifetime.signal);
-    this.lifetime.signal.throwIfAborted();
-    if (detected === "unknown" && this.timeline !== "media") throw new Error("watch_source_inspection_unavailable");
-    if (detected === "hls" && hlsModule === undefined) {
-      hlsModule = await probeWatchHls();
-      this.lifetime.signal.throwIfAborted();
+    const signal = this.lifetime.signal;
+    const probe = format === undefined ? await detectWatchFormat(url, signal) : undefined;
+    const detected = format ?? probe?.format;
+    const hlsProbe = probe?.format === "hls" ? probe : undefined;
+    try {
+      signal.throwIfAborted();
+      if (detected === "unknown" && this.timeline !== "media") throw new Error("watch_source_inspection_unavailable");
+      if (detected === "hls") {
+        if (hlsModule === undefined) hlsModule = await probeWatchHls();
+        signal.throwIfAborted();
+        if (!hlsModule && this.timeline === undefined) await requireNativeHlsVod(url, signal, hlsProbe);
+      }
+    } finally {
+      if (hlsProbe?.reader) await closeWatchReader(hlsProbe.reader);
     }
+    signal.throwIfAborted();
     if (hlsModule) {
       const { Hls, watchHlsFailure } = hlsModule;
       const hls = this.hls = new Hls({ backBufferLength: 30, liveDurationInfinity: true, lowLatencyMode: false,
@@ -220,8 +229,6 @@ export class HTMLVideoMedia implements WatchMedia {
       hls.loadSource(url); hls.attachMedia(this.video);
     } else {
       if (this.timeline === "program") throw new Error("watch_live_timeline_unsupported");
-      if (detected === "hls" && this.timeline === undefined) await requireNativeHlsVod(url, this.lifetime.signal);
-      this.lifetime.signal.throwIfAborted();
       this.video.src = url;
     }
   }
@@ -334,44 +341,82 @@ export function createResourceWatchMedia(source: { resourceId: string; format: W
 /** Response budget for an individual local-player probe or iframe command. */
 export const WATCH_MEDIA_RESPONSE_MS = 5_000;
 
-async function detectWatchFormat(url: string, signal: AbortSignal): Promise<WatchFormat | "unknown"> {
+interface WatchHlsProbe {
+  format: "hls";
+  reader?: ReadableStreamDefaultReader<Uint8Array>;
+  prefetched: Uint8Array[];
+  timeout: AbortController;
+}
+
+async function detectWatchFormat(url: string, signal: AbortSignal): Promise<WatchHlsProbe | { format: "file" | "unknown" }> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), WATCH_MEDIA_RESPONSE_MS);
+  const prefetched: Uint8Array[] = [];
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const response = await fetch(url, { signal: AbortSignal.any([signal, timeout.signal]) });
-    const reader = response.body?.getReader();
-    try {
-      if (!response.ok) return "unknown";
-      if (/^(?:application|audio)\/(?:vnd\.apple\.mpegurl|x-mpegurl)(?:;|$)/i.test(response.headers.get("content-type") ?? "")) return "hls";
-      if (!reader) return "unknown";
-      const header = new Uint8Array(512); let used = 0;
+    reader = response.body?.getReader();
+    if (!response.ok) return { format: "unknown" };
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!/^(?:application|audio)\/(?:vnd\.apple\.mpegurl|x-mpegurl)(?:;|$)/i.test(contentType)) {
+      if (!reader) return { format: "unknown" };
+      const header = new Uint8Array(512);
+      let used = 0;
       while (used < header.length) {
-        const chunk = await reader.read(); if (chunk.done) break;
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        prefetched.push(chunk.value);
         const length = Math.min(chunk.value.byteLength, header.length - used);
-        header.set(chunk.value.subarray(0, length), used); used += length;
+        header.set(chunk.value.subarray(0, length), used);
+        used += length;
       }
-      return new TextDecoder().decode(header.subarray(0, used)).replace(/^\uFEFF/, "").startsWith("#EXTM3U") ? "hls" : "file";
-    } finally { await reader?.cancel(); }
-  } catch { signal.throwIfAborted(); return "unknown"; }
-  finally { clearTimeout(timer); }
+      if (!new TextDecoder().decode(header.subarray(0, used)).replace(/^\uFEFF/, "").startsWith("#EXTM3U")) return { format: "file" };
+    }
+    const probe: WatchHlsProbe = { format: "hls", reader, prefetched, timeout };
+    reader = undefined; // The caller now owns the reader.
+    return probe;
+  } catch {
+    signal.throwIfAborted();
+    return { format: "unknown" };
+  } finally {
+    clearTimeout(timer);
+    if (reader) await closeWatchReader(reader);
+  }
+}
+
+async function closeWatchReader(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  await reader.cancel().catch(() => {});
+  reader.releaseLock();
 }
 
 /** Native HLS has no cross-player date API: an explicit ended media playlist proves VOD. */
-async function requireNativeHlsVod(url: string, signal: AbortSignal): Promise<void> {
-  const reading = AbortSignal.any([signal, AbortSignal.timeout(WATCH_MEDIA_RESPONSE_MS)]);
-  const response = await fetch(url, { signal: reading });
-  const reader = response.body?.getReader();
+async function requireNativeHlsVod(url: string, signal: AbortSignal, probe?: WatchHlsProbe): Promise<void> {
+  const timeout = probe?.timeout ?? new AbortController();
+  const timer = setTimeout(() => timeout.abort(), WATCH_MEDIA_RESPONSE_MS);
+  let reader = probe?.reader;
   const limit = 1024 * 1024, bytes = new Uint8Array(limit);
   let used = 0;
+  const append = (chunk: Uint8Array) => {
+    if (used + chunk.length > limit) throw new Error("watch_manifest_limit");
+    bytes.set(chunk, used); used += chunk.length;
+  };
   try {
-    if (!response.ok || !reader) throw new Error("watch_source_inspection_unavailable");
+    if (!probe) {
+      const response = await fetch(url, { signal: AbortSignal.any([signal, timeout.signal]) });
+      reader = response.body?.getReader();
+      if (!response.ok) throw new Error("watch_source_inspection_unavailable");
+    }
+    if (!reader) throw new Error("watch_source_inspection_unavailable");
+    for (const chunk of probe?.prefetched ?? []) append(chunk);
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      if (used + chunk.value.length > limit) throw new Error("watch_manifest_limit");
-      bytes.set(chunk.value, used); used += chunk.value.length;
+      append(chunk.value);
     }
-  } finally { await reader?.cancel(); }
+  } finally {
+    clearTimeout(timer);
+    if (reader && !probe) await closeWatchReader(reader);
+  }
   signal.throwIfAborted();
   const text = new TextDecoder().decode(bytes.subarray(0, used));
   const { M3U8Parser, PlaylistLevelType } = await loadWatchHls();

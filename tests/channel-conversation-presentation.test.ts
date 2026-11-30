@@ -62,15 +62,7 @@ test("prepending history keeps one divider per local day", () => {
   expect(historyMarkup([earlier, first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(2);
 });
 
-test.each(["mentions", "attachments", "mentions without files"])("the composer reports and retries a failed limits read: %s", async failure => {
-  const attachmentsAvailable = failure !== "mentions without files";
-  const mentions = vi.fn(() => 2);
-  const files = vi.fn(() => JSON.stringify({ maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,
-    maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 }));
-  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {},
-    message_mention_limit: mentions, attachment_limits: files } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
-  const props = { ...conversationProps([1]), attachmentsAvailable, attachments: new ChannelAttachments(vi.fn(), vi.fn()),
-    users: [{ id: "author", name: "Ada", version: "a".repeat(64) }] };
+function mountComposer() {
   const page = new DOMImplementation().createDocument("http://www.w3.org/1999/xhtml", "div");
   Object.assign(page, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   const create = page.createElement.bind(page);
@@ -83,27 +75,72 @@ test.each(["mentions", "attachments", "mentions without files"])("the composer r
   vi.stubGlobal("document", page);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(container as unknown as HTMLElement);
+  const click = listen.mock.calls.find(([type, , capture]) => type === "click" && !capture)![1];
   const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === label);
+  return { container, root, button, retry: () => act(() => click({ type: "click", target: button("Retry"), button: 0 })) };
+}
+
+const fileLimits = { maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,
+  maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 };
+
+test.each([
+  { attachmentsAvailable: false, failedRead: "mentions" },
+  { attachmentsAvailable: true, failedRead: "files" },
+  { attachmentsAvailable: true, failedRead: "runtime" },
+])("the composer retries a failed $failedRead read with uploads set to $attachmentsAvailable", async ({ attachmentsAvailable, failedRead }) => {
+  const initialize = vi.fn(async () => {});
+  const mentions = vi.fn(() => 2);
+  const files = vi.fn(() => JSON.stringify(fileLimits));
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: initialize,
+    message_mention_limit: mentions, attachment_limits: files } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const props = { ...conversationProps([1]), attachmentsAvailable, attachments: new ChannelAttachments(vi.fn(), vi.fn()),
+    users: [{ id: "author", name: "Ada", version: "a".repeat(64) }] };
+  const { container, root, button, retry } = mountComposer();
+  const mentionsUnavailable = failedRead !== "files";
+  const filesUnavailable = attachmentsAvailable && failedRead !== "mentions";
   try {
-    if (failure === "attachments") {
-      const previous = new ChannelAttachments(vi.fn(), vi.fn());
-      await act(() => root.render(createElement(ConversationView, { ...props, attachments: previous })));
-      expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(false);
-    }
-    (failure === "attachments" ? files : mentions).mockImplementationOnce(() => { throw new Error("unavailable"); });
+    const error = new Error("unavailable");
+    if (failedRead === "runtime") initialize.mockRejectedValue(error);
+    else if (failedRead === "files") files.mockReturnValueOnce("{}");
+    else mentions.mockImplementationOnce(() => { throw error; });
     await act(() => root.render(createElement(ConversationView, props)));
-    expect(container.textContent).toContain("Mentions and files are unavailable");
-    expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(true);
-    expect(button("Add files")?.getAttribute("aria-disabled")).toBe(attachmentsAvailable ? "true" : undefined);
-    const retry = button("Retry");
-    expect(retry).toBeDefined();
-    const click = listen.mock.calls.find(([type, , capture]) => type === "click" && !capture)![1];
-    await act(() => click({ type: "click", target: retry, button: 0 }));
+    expect(container.textContent?.includes("Mentions temporarily unavailable")).toBe(mentionsUnavailable);
+    expect(container.textContent?.includes("File preparation unavailable")).toBe(filesUnavailable);
+    expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(mentionsUnavailable);
+    expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(attachmentsAvailable ? filesUnavailable : undefined);
+    expect(button("Retry")).toBeDefined();
+
+    initialize.mockResolvedValue(undefined);
+    await retry();
     expect(button("Retry")).toBeUndefined();
-    expect(container.textContent).not.toContain("Mentions and files are unavailable");
     expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(false);
     expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(attachmentsAvailable ? false : undefined);
     if (!attachmentsAvailable) expect(files).not.toHaveBeenCalled();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("changing upload capability retires the old file limits read", async () => {
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: async () => {}, message_mention_limit: () => 2,
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const attachments = new ChannelAttachments(vi.fn(), vi.fn());
+  let reject!: (error: Error) => void;
+  const pending = new Promise<typeof fileLimits>((_, fail) => { reject = fail; });
+  const read = vi.spyOn(attachments, "limits").mockReturnValueOnce(pending).mockResolvedValue(fileLimits);
+  const props = { ...conversationProps([]), attachments };
+  const { root, button } = mountComposer();
+  const render = (roomId: string, attachmentsAvailable: boolean) => act(() =>
+    root.render(createElement(ConversationView, { ...props, roomId, attachmentsAvailable })));
+  try {
+    await render("first", true);
+    const signal = read.mock.lastCall![0];
+    await render("second", false);
+    expect(signal?.aborted).toBe(true);
+    expect(button("Add files")).toBeUndefined();
+    await render("third", true);
+    await act(() => reject(new Error("late failure")));
+    expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(false);
+    expect(button("Retry")).toBeUndefined();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 

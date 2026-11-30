@@ -32,13 +32,13 @@
 .c3-room-link:focus-visible::after { outline: 3px solid var(--action); outline-offset: -3px; }
 .c3-room-item:is(:hover, :focus-within, [data-selected]) .c3-room-link { color: var(--ink); }
 .c3-room-link > .c3-identity-mark { grid-column: 1; grid-row: 1; justify-self: center; }
-.c3-room-link strong { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 20px; }
-.c3-room-activity, .c3-room-activity > span { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.c3-room-link strong { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-room-activity, .c3-room-activity > span { display: inline-flex; align-items: center; gap: 4px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .c3-room-activity { grid-column: 2; grid-row: 2; }
 .c3-room-activity:empty { display: none; }
 
 /* The room name and its activity share a column. The disclosure centers on the card. */
-.c3-room-navigation { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 16px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px; --room-metadata-line: 16px;
+.c3-room-navigation { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 16px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
   --room-text-start: calc(var(--room-disclosure-width) + var(--room-icon-size) + var(--room-content-gap)); }
 .c3-room-list-item > .c3-room-item { display: grid; grid-template-columns: var(--room-disclosure-width) var(--room-icon-size) minmax(0, 1fr) auto; grid-template-rows: var(--room-line) auto;
   align-items: center; padding: var(--room-row-padding) var(--room-end-inset) var(--room-row-padding) 0; }
@@ -64,30 +64,25 @@
 .c3-room-lead [aria-expanded] > svg { transition: transform var(--motion-control) var(--spring); }
 .c3-room-order-handle { cursor: grab; }
 .c3-room-order-handle:active { cursor: grabbing; }
-.c3-room-list-item .c3-room-activity { min-height: var(--room-metadata-line); }
+.c3-room-list-item .c3-room-activity { min-height: var(--type-caption-line); }
 .c3-room-activity > .c3-room-faces { margin-inline-start: 4px; gap: 0; }
 .c3-room-activity > .c3-room-faces:first-child { margin-inline-start: 0; }
-.c3-room-faces { display: flex; align-items: center; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.c3-room-faces { display: flex; align-items: center; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
 .c3-room-faces > .lr-person { width: 16px; height: 16px; }
 .c3-room-faces > .lr-person + .lr-person { margin-inline-start: -5px; }
 .c3-room-faces > span { margin-inline-start: 4px; }
 /* Expanded people use the same mark and name columns as the room. */
-.c3-room-people { padding-block: 0 6px; padding-inline: var(--room-disclosure-width) var(--room-end-inset); }
+.c3-room-people { padding-block: 4px 8px; padding-inline: var(--room-disclosure-width) var(--room-end-inset); }
 .c3-room-people .c3-user { padding: 0; }
 .c3-room-people .c3-person { min-height: 28px; }
 .c3-room-people .c3-person-identity { display: grid; flex-basis: 0; grid-template-columns: var(--room-icon-size) minmax(0, 1fr); gap: var(--room-content-gap); }
 .c3-room-people .c3-person-identity > :is(.lr-person, .lr-comic-tip-wrap:has(.c3-avatar-preview)) { justify-self: center; }
 .c3-room-people .c3-avatar-preview { width: 100%; min-height: 28px; }
 .c3-room-people .c3-person-identity :is(.lr-person, .c3-avatar-preview > .lr-person) { width: 18px; height: 22px; }
-.c3-room-list-item .c3-room-people .c3-person-copy strong {
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-  font-weight: var(--type-weight-strong);
-}
 .c3-room-people .c3-person-copy small { display: none; }
 
 /* Ordering has one note, in one line, over the names. */
-.c3-room-order-help { margin: 0 0 6px; padding-inline: var(--room-text-start) var(--room-end-inset); color: var(--muted); font-size: 12px; line-height: 1.5; }
+.c3-room-order-help { margin: 0 0 6px; padding-inline: var(--room-text-start) var(--room-end-inset); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-room-list-item[data-drop] { outline: 2px solid var(--ink); outline-offset: -2px; }
 /* A finger gets the larger target; a mouse beside a touch screen does not pay for it. */
 @media (pointer: coarse) {

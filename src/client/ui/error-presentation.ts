@@ -81,10 +81,9 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["backup_content_limit"], t => t("channel.error.backupContentLimit", { option: t("room.backup.includeFiles") })],
   [["expected_room_copy"], "channel.error.expectedRoomCopy"],
   [["invalid_room_copy"], "channel.error.invalidRoomCopy"],
-  // What the archive reader refuses: another kind of file, a repacked archive, or contents that contradict themselves.
-  [["invalid_backup_entries", "unsupported_backup_entry", "backup_record_too_large", "invalid_backup_identity",
-    "invalid_backup_content", "invalid_backup_history", "invalid_backup_history_order", "backup_content_not_in_history",
-    "backup_content_mismatch"], "channel.error.backupUnreadable"],
+  [["invalid_backup", "invalid_backup_entries", "unsupported_backup_entry", "backup_record_too_large",
+    "invalid_backup_identity", "invalid_backup_content", "invalid_backup_history", "invalid_backup_history_order",
+    "backup_content_not_in_history", "backup_content_mismatch"], "channel.error.backupInvalid"],
   [["external_input_unavailable"], "channel.error.externalInputUnavailable"],
   [["external_video_offer_unsupported"], "channel.error.externalVideoOfferUnsupported"],
   [["external_video_format_unsupported"], unsupportedVideoMessage],

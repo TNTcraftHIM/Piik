@@ -147,7 +147,8 @@
 .c3-person-actions { display: flex; align-items: center; flex: none; gap: 4px; margin-inline-start: auto; }
 .c3-person-actions .lr-btn, .c3-identity .c3-profile-editor .lr-btn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
 .c3-person strong { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
-:is(.c3-people-panel, .c3-room-people) .c3-person strong { flex-wrap: nowrap; }
+.c3-people-panel .c3-person strong { flex-wrap: nowrap; }
+.c3-room-people .c3-person strong { row-gap: 0; }
 :is(.c3-people-panel, .c3-room-people) .c3-you { flex: none; }
 .c3-person small { display: block; margin-top: 3px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-you { font-weight: var(--type-weight-regular); font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }

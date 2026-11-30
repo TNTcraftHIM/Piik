@@ -132,6 +132,10 @@ async function readArchive(blob: Blob, visitor?: BackupVisitor, hosted?: HostedA
       }
     }
     return { metadata };
+  } catch (error) {
+    if (error instanceof Error && (error.message === zip.ERR_BAD_FORMAT || error.message === zip.ERR_EOCDR_NOT_FOUND))
+      throw new Error("invalid_backup", { cause: error });
+    throw error;
   } finally { await reader.close(); }
 }
 
