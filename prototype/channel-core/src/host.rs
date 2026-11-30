@@ -620,6 +620,7 @@ impl RoomProjection {
                 service_relay: None,
                 authorized: view.authorized,
                 can_manage: view.can_manage,
+                can: view.can.clone(),
                 reading: view.reading,
                 available,
                 delivery: None,
@@ -1657,7 +1658,7 @@ impl RoomHost {
             }
         };
         let actor = endpoint.member.user_id;
-        let moderator = self.room.policy().manages(actor) || actor == authority.channel_owner_id;
+        let moderator = self.room.policy().moderates(actor, authority.channel_owner_id);
         let work = match command {
             ConversationCommand::Unknown => self
                 .room
@@ -2207,7 +2208,7 @@ impl RoomHost {
         HostOutput {
             binding_id: authority.binding_id,
             revision: authority.revision,
-            projection: self.room.projection(&authority.endpoints),
+            projection: self.room.projection(&authority.endpoints, authority.channel_owner_id),
             reply,
         }
         .within_domain_frame()

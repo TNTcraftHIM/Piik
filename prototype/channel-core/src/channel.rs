@@ -262,7 +262,7 @@ impl Channel {
                     .set_profile(name, avatar)?;
             }
             Command::UpdateDomain { name, icon, ask_unnamed_member_name } => {
-                if user_id != self.identity.owner_id {
+                if !self.manages_site(user_id) {
                     return Err("forbidden");
                 }
                 let name = name.map(|name| title(&name).ok_or("invalid_domain_name")).transpose()?;
@@ -284,7 +284,7 @@ impl Channel {
                 broadcast = true;
             }
             Command::SetRoomCreationPolicy { policy } => {
-                if user_id != self.identity.owner_id {
+                if !self.manages_site(user_id) {
                     return Err("forbidden");
                 }
                 if self.room_creation_policy != policy {
@@ -924,6 +924,18 @@ impl Channel {
         let creation = self.prepare_creation(session, room)?;
         self.reserve_creation(&creation)?;
         Ok(creation.summary)
+    }
+
+    fn manages_site(&self, user: Uuid) -> bool {
+        user == self.identity.owner_id
+    }
+
+    /// What the site lets this person ask of it, by the checks its commands make.
+    fn permissions(&self, user: Uuid) -> Vec<Permission> {
+        Permission::held([
+            (Permission::CreateRoom, self.check_room_creator(user).is_ok()),
+            (Permission::ManageSite, self.manages_site(user)),
+        ])
     }
 
     pub(crate) fn check_room_creator(&self, user: Uuid) -> Result<(), &'static str> {
@@ -2186,11 +2198,13 @@ impl Channel {
         self.identity.member(session.user_id).ok()
     }
 
+    fn lists(&self, member: crate::identity::Member, room: &RemoteRoom) -> bool {
+        member.user_id == room.summary().creator_id
+            || self.room_creation_policy.permits(Some(self.identity.owner_id), room.summary())
+    }
+
     fn directory_rooms(&self, member: crate::identity::Member) -> impl Iterator<Item = &RemoteRoom> {
-        self.remote.values().filter(move |room| {
-            member.user_id == room.summary().creator_id
-                || self.room_creation_policy.permits(Some(self.identity.owner_id), room.summary())
-        })
+        self.remote.values().filter(move |room| self.lists(member, room))
     }
 
     pub(crate) fn conversation_snapshot(&self, session_id: Uuid) -> ConversationSnapshot {
@@ -2220,9 +2234,12 @@ impl Channel {
         let mut files = Vec::new();
         let mut subscriptions = BTreeSet::new();
         if let Some(member) = member {
-            for room in self.directory_rooms(member) {
+            for room in self.remote.values() {
+                let listed = self.lists(member, room);
+                // The removal command's own check: whoever it lets remove a room sees that it exists.
+                let removable = self.can_remove_room(session_id, &room.summary().id).is_ok();
                 if let Some(projection) =
-                    room.projection().filter(|_| room.is_bound())
+                    room.projection().filter(|_| listed && room.is_bound())
                 {
                     if let Some(view) = projection
                         .views
@@ -2254,9 +2271,14 @@ impl Channel {
                         watch_bytes.extend(view.watch_bytes.clone());
                     }
                 }
-                if let Some(mut snapshot) =
-                    room.snapshot(member, session_id, Self::host_online(&self.identity, room))
-                {
+                let snapshot = listed
+                    .then(|| room.snapshot(member, session_id, Self::host_online(&self.identity, room)))
+                    .flatten()
+                    .or_else(|| removable.then(|| room.unread_snapshot()));
+                if let Some(mut snapshot) = snapshot {
+                    if removable {
+                        snapshot.room.can.push(Permission::Remove);
+                    }
                     if let Some((binding, projection)) =
                         room.projected_binding().filter(|_| snapshot.room.authorized)
                     {
@@ -2297,9 +2319,8 @@ impl Channel {
                 hosting_mode: self.hosting_mode,
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,
-                managed_room_ids: if member
-                    .is_some_and(|member| member.user_id == self.identity.owner_id)
-                {
+                can: member.map_or_else(Vec::new, |member| self.permissions(member.user_id)),
+                managed_room_ids: if member.is_some_and(|member| self.manages_site(member.user_id)) {
                     self.remote
                         .keys()
                         .chain(self.restorable_rooms.keys())

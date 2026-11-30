@@ -1254,7 +1254,8 @@ fn private_room_entry_and_revoke_preserve_site_identity_and_other_activity() {
         json!({"type":"update_room","icon":"couch","roomId":room,"name":"Renamed","access":"private","hidden":true}),
     );
     rejected(updated);
-    assert!(!core.state(owner).channel.rooms.iter().any(|r| r.id == room));
+    assert!(core.only_removable(owner, &room));
+    assert!(!core.state(outsider).channel.rooms.iter().any(|r| r.id == room));
 }
 
 #[test]

@@ -457,12 +457,7 @@ fn exact_service_lease_carries_assigned_media_and_bytes_without_room_read() {
     assert!(supplied.audience.is_empty());
     assert!(supplied.screen.as_ref().unwrap().source.name.is_none());
     for connection in [service, operator_page] {
-        assert!(net
-            .state(connection)
-            .channel
-            .rooms
-            .iter()
-            .all(|entry| entry.id != room));
+        assert!(net.only_removable(connection, &room));
         assert!(net
             .peer_request(
                 connection,
@@ -774,18 +769,8 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
     ));
     assert_no_payload(&net, service);
     assert!(net.policy(&second_room).allow_service_relay);
-    assert!(net
-        .state(service)
-        .channel
-        .rooms
-        .iter()
-        .all(|entry| entry.id != second_room));
-    assert!(net
-        .state(successor)
-        .channel
-        .rooms
-        .iter()
-        .all(|entry| entry.id != second_room));
+    assert!(net.only_removable(service, &second_room));
+    assert!(net.only_removable(successor, &second_room));
     assert!(topology(&mut net, host, &second_room).service_enabled);
     assert!(topology(&mut net, host, &second_room).service_available);
 

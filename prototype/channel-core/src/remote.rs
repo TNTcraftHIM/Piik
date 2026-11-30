@@ -3,7 +3,7 @@ use crate::{
     host::*,
     identity::{Endpoint, Member},
     room::RoomSnapshot,
-    wire::{ConversationRoomInfo, Room, RoomAccess, RoomCapabilities, RoomDelivery},
+    wire::{ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -747,10 +747,7 @@ impl RemoteRoom {
             }
         }
         let manager = member.user_id == self.summary.creator_id;
-        let summary = self
-            .projection
-            .as_ref()
-            .map_or(&self.summary, |p| &p.summary);
+        let summary = self.listed_summary();
         let discoverable = available && self.projection.is_some() && !summary.hidden;
         if !manager && !discoverable && !(known && self.projection.is_some()) {
             return None;
@@ -805,13 +802,26 @@ impl RemoteRoom {
     }
 
     pub fn snapshot(&self, member: Member, session: Uuid, online: bool) -> Option<RoomSnapshot> {
-        let (summary, authorized, can_manage, available) = match self.directory_view(member, session, online)? {
-            DirectoryView::Projected(projection, view) => return projection.recipient_snapshot(view, online),
+        match self.directory_view(member, session, online)? {
+            DirectoryView::Projected(projection, view) => projection.recipient_snapshot(view, online),
             DirectoryView::Summary { summary, authorized, can_manage, available } => {
-                (summary, authorized, can_manage, available)
+                Some(Self::summary_snapshot(summary, authorized, can_manage, available))
             }
-        };
-        Some(RoomSnapshot {
+        }
+    }
+
+    /// The row of someone the site lets act on a room they do not read: it
+    /// says the room exists, and nothing in it lets them in.
+    pub(crate) fn unread_snapshot(&self) -> RoomSnapshot {
+        Self::summary_snapshot(self.listed_summary(), false, false, false)
+    }
+
+    fn listed_summary(&self) -> &RoomSummary {
+        self.projection.as_ref().map_or(&self.summary, |p| &p.summary)
+    }
+
+    fn summary_snapshot(summary: &RoomSummary, authorized: bool, can_manage: bool, available: bool) -> RoomSnapshot {
+        RoomSnapshot {
             watch_activities: vec![],
             watch_subscriptions: vec![],
             watch_bytes: vec![],
@@ -831,6 +841,8 @@ impl RemoteRoom {
                 service_relay: None,
                 authorized,
                 can_manage,
+                // Without the writer's view the directory answers for it, as the two fields above do.
+                can: Permission::held([(Permission::Read, authorized), (Permission::Manage, can_manage)]),
                 available,
                 reading: false,
                 participant_session_ids: Vec::new(),
@@ -847,6 +859,6 @@ impl RemoteRoom {
             publications: vec![],
             voice: vec![],
             subscriptions: vec![],
-        })
+        }
     }
 }

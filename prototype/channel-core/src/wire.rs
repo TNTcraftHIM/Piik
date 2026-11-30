@@ -859,6 +859,49 @@ pub struct Track {
     pub stream_id: String,
 }
 
+/// An operation a person may ask for, named by the authority that decides it:
+/// a room's writer for the first three, the site for the rest. A reader
+/// ignores a name it does not know, so a later rule changes no reader.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String", rename_all = "snake_case")]
+pub enum Permission {
+    Read,
+    Manage,
+    Moderate,
+    Remove,
+    CreateRoom,
+    ManageSite,
+    #[serde(untagged)]
+    Other(String),
+}
+
+impl Permission {
+    /// The names whose condition holds, in the order written.
+    pub(crate) fn held<const N: usize>(names: [(Self, bool); N]) -> Vec<Self> {
+        names
+            .into_iter()
+            .filter_map(|(permission, held)| held.then_some(permission))
+            .collect()
+    }
+}
+
+impl TryFrom<String> for Permission {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "read" => Ok(Self::Read),
+            "manage" => Ok(Self::Manage),
+            "moderate" => Ok(Self::Moderate),
+            "remove" => Ok(Self::Remove),
+            "create_room" => Ok(Self::CreateRoom),
+            "manage_site" => Ok(Self::ManageSite),
+            key if short_wire_key(key) => Ok(Self::Other(value)),
+            _ => Err("invalid_permission"),
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Room {
@@ -886,6 +929,9 @@ pub struct Room {
     pub service_relay: Option<ServiceRelay>,
     pub authorized: bool,
     pub can_manage: bool,
+    /// What this viewer may ask for here: its writer's names, then the site's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<Permission>,
     pub available: bool,
     pub reading: bool,
     pub participant_session_ids: Vec<Uuid>,
@@ -1123,6 +1169,9 @@ pub struct ChannelInfo {
     pub room_creation_policy: RoomCreationPolicy,
     pub ask_unnamed_member_name: bool,
     pub managed_room_ids: Vec<String>,
+    /// What this viewer may ask of the site itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<Permission>,
     pub user_count: usize,
     pub history_window: usize,
     pub id: Uuid,

@@ -902,7 +902,7 @@ mod tests {
             };
             let publication = publish(&mut room, source);
             room.subscribe(ep[&viewer].member, viewer, publication, true, None).unwrap();
-            let projection = room.projection(&ep);
+            let projection = room.projection(&ep, Uuid::nil());
             ch.remote.insert("r".into(), RemoteRoom::hosted_for_test(
                 crate::remote::Binding::for_test(
                     Uuid::new_v4(), writer, ch.identity.sessions[&writer].connection.unwrap(), 1, 1,
@@ -911,7 +911,7 @@ mod tests {
             ));
             let turn = |ch: &mut Channel, room: &mut RoomRuntime, now| {
                 room.reconcile_with_pairs(&ep, now, &ch.transports.confirmed_pairs(&ch.identity).collect());
-                ch.remote.get_mut("r").unwrap().replace_projection(room.projection(&ep));
+                ch.remote.get_mut("r").unwrap().replace_projection(room.projection(&ep, Uuid::nil()));
                 ch.reconcile_transports(&ep, now);
             };
             turn(&mut ch, &mut room, 1);
@@ -974,7 +974,7 @@ mod tests {
         for browser in [source, relay, viewer] {
             room.browse(endpoints[&browser].member, browser, true).unwrap();
         }
-        let projection = room.projection(&endpoints);
+        let projection = room.projection(&endpoints, Uuid::nil());
         assert!(!projection.views[&writer].reading);
         let pair = |a: Uuid, b: Uuid| (a.min(b), a.max(b));
         let direct = pair(source, viewer);
@@ -1143,7 +1143,7 @@ mod tests {
         };
         for _ in 0..2 {
             room.reconcile_with_pairs(&endpoints, 1, &ring);
-            let parent = room.projection(&endpoints).views[&dst].files[0]
+            let parent = room.projection(&endpoints, Uuid::nil()).views[&dst].files[0]
                 .upstream
                 .unwrap();
             assert!([left_block, right_block].contains(&parent));
@@ -1152,7 +1152,7 @@ mod tests {
         }
         room.reconcile_with_pairs(&endpoints, 2, &ring);
         let projection: RoomProjection =
-            serde_json::from_value(serde_json::to_value(room.projection(&endpoints)).unwrap())
+            serde_json::from_value(serde_json::to_value(room.projection(&endpoints, Uuid::nil())).unwrap())
                 .unwrap();
         assert_eq!(
             projection.delivery_frontiers[0]
@@ -1167,7 +1167,7 @@ mod tests {
             .unwrap();
         revoked.reconcile_with_pairs(&endpoints, 2, &ring);
         assert!(revoked
-            .projection(&endpoints)
+            .projection(&endpoints, Uuid::nil())
             .delivery_frontiers
             .iter()
             .all(|f| f.candidates(dst).all(|(a, b)| a != left && b != left)));
@@ -1223,7 +1223,7 @@ mod tests {
             assert_eq!(book.confirmed_pairs(&identity).count(), 6);
             assert!(book.connected(b, e.sockets.1, Some(e.sockets.0), id));
             room.reconcile_with_pairs(&endpoints, 5, &book.confirmed_pairs(&identity).collect());
-            let delivered = room.projection(&endpoints);
+            let delivered = room.projection(&endpoints, Uuid::nil());
             assert_eq!(delivered.views[&dst].files[0].upstream, Some(sender));
             assert!(delivered.delivery_frontiers.is_empty());
         }
@@ -1314,7 +1314,7 @@ mod tests {
         };
         for _ in 0..2 {
             room.reconcile_with_pairs(&endpoints, 1, &ring);
-            let parent = room.projection(&endpoints).views[&dst].files[0]
+            let parent = room.projection(&endpoints, Uuid::nil()).views[&dst].files[0]
                 .upstream
                 .unwrap();
             assert!([left_block, right_block].contains(&parent));
@@ -1323,7 +1323,7 @@ mod tests {
         }
         room.reconcile_with_pairs(&endpoints, 2, &ring);
         let projection: RoomProjection =
-            serde_json::from_value(serde_json::to_value(room.projection(&endpoints)).unwrap())
+            serde_json::from_value(serde_json::to_value(room.projection(&endpoints, Uuid::nil())).unwrap())
                 .unwrap();
         assert_eq!(
             projection.delivery_frontiers[0]
@@ -1338,7 +1338,7 @@ mod tests {
             .unwrap();
         revoked.reconcile_with_pairs(&endpoints, 2, &ring);
         assert!(revoked
-            .projection(&endpoints)
+            .projection(&endpoints, Uuid::nil())
             .delivery_frontiers
             .iter()
             .all(|f| f.candidates(dst).all(|(a, b)| a != left && b != left)));
@@ -1409,7 +1409,7 @@ mod tests {
             }
         }
         stable_room.reconcile_with_pairs(&endpoints, 2, &book.confirmed_pairs(&identity).collect());
-        let stable = stable_room.projection(&endpoints);
+        let stable = stable_room.projection(&endpoints, Uuid::nil());
         assert_eq!(
             stable
                 .room_data_grants()
@@ -1484,7 +1484,7 @@ mod tests {
             6,
             &channel.transports.confirmed_pairs(&identity).collect(),
         );
-        let delivered = room.projection(&endpoints);
+        let delivered = room.projection(&endpoints, Uuid::nil());
         assert_eq!(delivered.views[&dst].files[0].upstream, Some(alternate));
         channel.remote.get_mut("room").unwrap().replace_projection(delivered);
         channel.reconcile_transports(&endpoints, 5);
@@ -1539,7 +1539,7 @@ mod tests {
         // source - near - far: `near` is one hop below the source, `far` two.
         let confirmed: BTreeSet<_> = [pair(source, near), pair(near, far)].into();
         room.reconcile_with_pairs(&endpoints, 0, &confirmed);
-        let projection = room.projection(&endpoints);
+        let projection = room.projection(&endpoints, Uuid::nil());
         assert_eq!(projection.delivery_frontiers.len(), 1);
         assert_eq!(projection.delivery_frontiers[0].waiting, [viewer].into());
         // The viewer's own pair with the source has failed.
@@ -1631,7 +1631,7 @@ mod tests {
             .unwrap();
         let confirmed = [pair(source, head), pair(tail, fresh), pair(tail, failed)].into();
         room.reconcile_with_pairs(&endpoints, 0, &confirmed);
-        let projection = room.projection(&endpoints);
+        let projection = room.projection(&endpoints, Uuid::nil());
         assert_eq!(projection.delivery_frontiers.len(), 1);
         assert_eq!(
             projection.delivery_frontiers[0].waiting,
@@ -1692,7 +1692,7 @@ mod tests {
         let mut output = HostOutput {
             binding_id: source,
             revision: 17,
-            projection: room.projection(&endpoints),
+            projection: room.projection(&endpoints, Uuid::nil()),
             reply: None,
         };
         let hint = DeliveryFrontier {

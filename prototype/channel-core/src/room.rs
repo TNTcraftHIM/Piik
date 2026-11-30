@@ -100,6 +100,8 @@ pub struct RoomRecipient {
     pub watch_bytes: Vec<crate::watch_delivery::WatchBytePlan>,
     pub authorized: bool,
     pub can_manage: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<crate::wire::Permission>,
     pub reading: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_availability: Option<crate::wire::FileAvailability>,
@@ -209,7 +211,7 @@ impl RoomRuntime {
 
     #[cfg(test)]
     pub(crate) fn snapshot(&self, member: Member, session: Uuid) -> Option<RoomSnapshot> {
-        let view = self.recipient(member, session, true, |_| false)?;
+        let view = self.recipient(member, session, true, Uuid::nil(), |_| false)?;
         self.project(BTreeMap::from([(session, view)]))
             .snapshot(session, true)
     }
@@ -217,13 +219,14 @@ impl RoomRuntime {
     pub(crate) fn projection(
         &self,
         endpoints: &BTreeMap<Uuid, Endpoint>,
+        site_owner: Uuid,
     ) -> crate::host::RoomProjection {
         let limits = self.relay_limits();
         let mut projection = self.project(
             endpoints
                 .iter()
                 .filter_map(|(session, endpoint)| {
-                    self.recipient(endpoint.member, *session, endpoint.connected, |key| {
+                    self.recipient(endpoint.member, *session, endpoint.connected, site_owner, |key| {
                         self.files.available(key, endpoints, &limits)
                     })
                     .map(|view| (*session, view))
@@ -239,6 +242,7 @@ impl RoomRuntime {
         member: Member,
         session: Uuid,
         connected: bool,
+        site_owner: Uuid,
         file_available: impl Fn(&(u64, Uuid)) -> bool,
     ) -> Option<RoomRecipient> {
         let authorized = self.policy.reads(member.user_id);
@@ -293,6 +297,7 @@ impl RoomRuntime {
             },
             authorized,
             can_manage,
+            can: self.policy.permissions(member.user_id, site_owner),
             members: can_manage.then(|| self.policy.grants.iter().copied().collect()),
             reading: authorized && self.reading(session),
             file_availability: self
@@ -2547,7 +2552,7 @@ mod tests {
                 endpoints.get_mut(&holder).unwrap().connected = false;
             }
             room.reconcile(&endpoints, now);
-            let projection = room.projection(&endpoints);
+            let projection = room.projection(&endpoints, Uuid::nil());
             let reader_view = projection.snapshot(reader, true).unwrap();
             let observation = reader_view.room.file_availability.unwrap();
             assert_eq!(observation.observation_id, observation_id);
@@ -2607,7 +2612,7 @@ mod tests {
                 room.finish_file(author, 1, author, file.clone(), true, true).unwrap();
             }
             room.reconcile_with_pairs(&endpoints, step, &pairs);
-            let view = room.projection(&endpoints).snapshot(reader, true).unwrap();
+            let view = room.projection(&endpoints, Uuid::nil()).snapshot(reader, true).unwrap();
             assert_eq!(view.files[0].upstream, expected_source);
             assert_eq!(view.room.file_availability.unwrap().available, [expected_source.is_some()]);
         }
@@ -2780,9 +2785,9 @@ mod tests {
             .unwrap();
         let mut confirmed = BTreeSet::from([(a, b), (a, c)]);
         room.reconcile_with_pairs(&endpoints, 0, &confirmed);
-        assert!(room.projection(&endpoints).views[&a].files.is_empty());
+        assert!(room.projection(&endpoints, Uuid::nil()).views[&a].files.is_empty());
         assert_eq!(
-            room.projection(&endpoints).views[&c].files[0].upstream,
+            room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
             None
         );
         room.set_relay_capacity(endpoints[&a].member, a, Some(1))
@@ -2794,7 +2799,7 @@ mod tests {
         confirmed.insert((b, c));
         room.reconcile_with_pairs(&endpoints, 2, &confirmed);
         room.reconcile_with_pairs(&endpoints, 3, &confirmed);
-        let views = room.projection(&endpoints).views;
+        let views = room.projection(&endpoints, Uuid::nil()).views;
         assert_eq!(views[&c].files[0].upstream, Some(b));
         assert_eq!(views[&b].files[0].downstream, vec![c]);
         assert!(views[&a].files.is_empty() && views[&writer].files.is_empty());
@@ -2831,12 +2836,12 @@ mod tests {
         room.failed_pair(first_receiver, waiting);
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert_eq!(
-            room.projection(&endpoints).views[&waiting].files[0].upstream,
+            room.projection(&endpoints, Uuid::nil()).views[&waiting].files[0].upstream,
             None
         );
         pairs.insert((helper, waiting));
         room.reconcile_with_pairs(&endpoints, 4, &pairs);
-        let views = room.projection(&endpoints).views;
+        let views = room.projection(&endpoints, Uuid::nil()).views;
         assert_eq!(views[&first_receiver].files[0].upstream, Some(source));
         assert_eq!(views[&helper].files[0].upstream, Some(first_receiver));
         assert_eq!(views[&waiting].files[0].upstream, Some(helper));
@@ -2864,14 +2869,14 @@ mod tests {
         let mut pairs = BTreeSet::from([(b, c)]);
         room.reconcile_with_pairs(&endpoints, 0, &pairs);
         assert_eq!(
-            room.projection(&endpoints).views[&c].files[0].upstream,
+            room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
             Some(b)
         );
         room.failed_pair(b, c);
         pairs = [(b, a), (b, d)].into();
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         assert_eq!(
-            room.projection(&endpoints).views[&c].files[0].upstream,
+            room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
             None
         );
         pairs.insert((c, d));
@@ -2880,10 +2885,10 @@ mod tests {
             room.snapshot(endpoints[&c].member, c).unwrap().files[0].upstream,
             Some(d)
         );
-        assert!(room.projection(&endpoints).views[&a].files.is_empty());
+        assert!(room.projection(&endpoints, Uuid::nil()).views[&a].files.is_empty());
         room.browse(endpoints[&c].member, c, false).unwrap();
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
-        let room_view = room.projection(&endpoints).snapshot(a, true).unwrap().room;
+        let room_view = room.projection(&endpoints, Uuid::nil()).snapshot(a, true).unwrap().room;
         assert!(!room_view.participant_session_ids.contains(&c));
         assert_eq!(
             room_view
@@ -2896,12 +2901,12 @@ mod tests {
         room.files.remove(c, 1, file.id, false);
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert!(room
-            .projection(&endpoints)
+            .projection(&endpoints, Uuid::nil())
             .views
             .values()
             .all(|view| view.files.is_empty()));
         assert!(room
-            .projection(&endpoints)
+            .projection(&endpoints, Uuid::nil())
             .snapshot(a, true)
             .unwrap()
             .room
@@ -2939,7 +2944,7 @@ mod tests {
             assert!(room.flows().all(|flow| flow.receiver != c));
             if !voice {
                 assert_eq!(
-                    room.projection(&endpoints).views[&c].files[0].upstream,
+                    room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
                     None
                 );
                 assert!(!room.room_data_state(c, a, false).unwrap());
@@ -2960,20 +2965,20 @@ mod tests {
                 assert!(room.room_data_state(c, a, false).unwrap());
                 room.reconcile_with_pairs(&endpoints, 2, &pairs);
                 assert_eq!(
-                    room.projection(&endpoints).views[&c].files[0].upstream,
+                    room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
                     None
                 );
                 assert!(room.room_data_state(c, a, true).unwrap());
                 room.reconcile_with_pairs(&endpoints, 3, &pairs);
                 assert_eq!(
-                    room.projection(&endpoints).views[&c].files[0].upstream,
+                    room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
                     Some(a)
                 );
                 room.files.remove(c, 1, file.id, false);
             }
             room.reconcile_with_pairs(&endpoints, 5, &pairs);
             assert!(room.flows().all(|flow| flow.receiver != c));
-            assert!(room.projection(&endpoints).views[&c].files.is_empty());
+            assert!(room.projection(&endpoints, Uuid::nil()).views[&c].files.is_empty());
         }
     }
 
@@ -3331,7 +3336,7 @@ mod tests {
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert!(
             !room
-                .projection(&endpoints)
+                .projection(&endpoints, Uuid::nil())
                 .snapshot(id(2), true)
                 .unwrap()
                 .room
@@ -3344,7 +3349,7 @@ mod tests {
             .unwrap();
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert!(
-            room.projection(&endpoints)
+            room.projection(&endpoints, Uuid::nil())
                 .snapshot(id(2), true)
                 .unwrap()
                 .room
@@ -3354,7 +3359,7 @@ mod tests {
             "the selected file source participates while its path prepares"
         );
         assert_eq!(
-            room.projection(&endpoints).views[&id(2)].files[0].upstream,
+            room.projection(&endpoints, Uuid::nil()).views[&id(2)].files[0].upstream,
             None
         );
         assert!(
@@ -3368,7 +3373,7 @@ mod tests {
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert!(
             !room
-                .projection(&endpoints)
+                .projection(&endpoints, Uuid::nil())
                 .snapshot(id(2), true)
                 .unwrap()
                 .room
@@ -3384,7 +3389,7 @@ mod tests {
                 .source_id,
             Some(id(1))
         );
-        assert!(room.projection(&endpoints).views[&id(3)].files.is_empty());
+        assert!(room.projection(&endpoints, Uuid::nil()).views[&id(3)].files.is_empty());
         let retained: Vec<_> = room
             .flows()
             .filter(|flow| flow.publication_id == id(20))
@@ -5576,7 +5581,7 @@ mod tests {
         assert!(admitted.room.history_lineage.is_some());
         let projection = room.project(BTreeMap::from([(
             viewer_session,
-            room.recipient(viewer, viewer_session, true, |_| false).unwrap(),
+            room.recipient(viewer, viewer_session, true, Uuid::nil(), |_| false).unwrap(),
         )]));
         assert!(
             projection

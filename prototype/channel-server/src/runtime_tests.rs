@@ -2311,8 +2311,19 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     assert!(history.iter().any(|r| matches!(r, ConversationRecord::HistoryPage {messages, ..} if messages.iter().any(|message| message.message.text == "After manager left" && message.message.inline_images.is_empty() && message.message.attachments.len() == 1))));
     let (_, _, stranger) = connect(address, "invite", "Stranger").await;
     assert!(!stranger.channel.rooms.iter().any(|r| r.id == room.id));
+    // The operator sees that the room exists and may remove it; nothing in the row lets it in.
+    let only_removable = |state: &Snapshot| {
+        state.channel.rooms.iter().any(|r| {
+            r.id == room.id
+                && r.can == [piik_channel_core::wire::Permission::Remove]
+                && !r.authorized
+                && !r.can_manage
+                && !r.available
+                && r.delivery.is_none()
+        })
+    };
     let (mut operator, _, state) = connect(address, "owner", "Operator").await;
-    assert!(!state.channel.rooms.iter().any(|r| r.id == room.id));
+    assert!(only_removable(&state));
     send_request(
         &mut operator,
         json!({"type":"set_room_creation_policy","policy":"owner_only"}),
@@ -2361,6 +2372,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     task.await.unwrap().unwrap();
     let (address, stop, task, _) = start_server(folder.path()).await;
     let (mut operator, _, state) = connect(address, "owner", "Operator").await;
+    // The removal is pending: the binding is known only by its identifier, so it has no row.
     assert!(state.channel.managed_room_ids.contains(&room.id));
     assert!(state.channel.rooms.iter().all(|entry| entry.id != room.id));
     let (_, _, stranger) = connect(address, "invite", "Stranger").await;

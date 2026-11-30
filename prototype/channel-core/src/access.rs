@@ -1,4 +1,4 @@
-use crate::wire::{identity_image, RoomAccess, RoomIcon};
+use crate::wire::{identity_image, Permission, RoomAccess, RoomIcon};
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Algorithm, Argon2, Params, Version,
@@ -186,6 +186,18 @@ impl RoomState {
     }
     pub fn reads(&self, user: Uuid) -> bool {
         self.access == RoomAccess::Public || self.manages(user) || self.grants.contains(&user)
+    }
+    /// The site names its owner with each input; the room keeps no copy.
+    pub fn moderates(&self, user: Uuid, site_owner: Uuid) -> bool {
+        self.reads(user) && (self.manages(user) || user == site_owner)
+    }
+    /// What the room's writer lets this person ask for, by the predicates its commands check.
+    pub fn permissions(&self, user: Uuid, site_owner: Uuid) -> Vec<Permission> {
+        Permission::held([
+            (Permission::Read, self.reads(user)),
+            (Permission::Manage, self.manages(user)),
+            (Permission::Moderate, self.moderates(user, site_owner)),
+        ])
     }
 
     pub fn update(
