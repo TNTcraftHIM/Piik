@@ -397,8 +397,14 @@ void ValidateMediaTypes(
   if (subtype != MFVideoFormat_H264) {
     Fail("output-type-subtype-weakened", "output is not H264");
   }
-  RequireTypeU32(output.Get(), MF_MT_AVG_BITRATE, profile.bit_rate,
-                 "output-type-bitrate");
+  // The media type describes an approximate rate and can retain its initial
+  // value after a live change. ValidateCodecReadback checks the CBR target.
+  UINT32 average_bit_rate = 0;
+  Check(output->GetUINT32(MF_MT_AVG_BITRATE, &average_bit_rate),
+        "output-type-bitrate-readback");
+  if (average_bit_rate == 0) {
+    Fail("output-type-bitrate-weakened", "media type returned zero average bitrate");
+  }
   RequireTypeU32(output.Get(), MF_MT_MPEG2_PROFILE,
                  eAVEncH264VProfile_ConstrainedBase, "output-type-profile");
 
