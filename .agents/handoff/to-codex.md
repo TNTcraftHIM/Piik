@@ -230,13 +230,15 @@ stand-in tests from me.
 
 The owner's direction stands: capacity is estimated and allocated
 automatically, seen as a budget and not as a rule for one more viewer,
-with nothing a person has to enter. I modelled admission at one sender:
-`claude/demand` at `52c85080`, `tests/topology_study/admission.rs`, run
-with `cargo test --locked --features sqlite --test topology_study -- --ignored admission --nocapture`.
+with nothing a person has to enter. I modelled admission, at one sender
+and then in a room of several: `claude/demand` at `ec977095`,
+`tests/topology_study/admission.rs`, run with
+`cargo test --locked --features sqlite --test topology_study -- --ignored admission --nocapture`.
 It has no core in it. Its assumptions are at the top of the file: one
 uplink and nothing else limits a sender, every flow of an overloaded
-sender is limited and none fails, and a reading is never wrong. The
-numbers below are the model's and no measurement.
+sender is limited and none fails, a reading is never wrong, and in a
+room a demand goes to the nearest reachable sender. The numbers below
+are the model's and no measurement.
 
 **Found.**
 
@@ -249,15 +251,23 @@ numbers below are the model's and no measurement.
    kbit/s, because one failed trial closed the sender, and all 10 at
    13,000 after eight more trials one at a time. The rate rule places all
    10 at once with no further trial.
-3. *The count gives a second picture its own allowance.* `room.rs` gives
-   a source its outputs and gives a forwarder the room's number again
-   across the screens it forwards. A sender with 8,000 kbit/s that shares
-   one picture and forwards another, three viewers each, ends with four
-   flows under the count and five under decision 5, every one limited
-   for the rest of the run. One budget for the sender ends with three,
-   none limited, and three demands not placed there. That is a trade and
-   not a gain. It is right when another sender exists, which a model of
-   one sender cannot say.
+3. *The count gives a second picture its own allowance, and a whole
+   tree pays for it.* `room.rs` gives a source its outputs and gives a
+   forwarder the room's number again across the screens it forwards. In
+   a room of twelve where two people share and everyone watches both, a
+   sharer forwards the other's picture beside its own, and when its
+   uplink does not hold both, every viewer below it in its own tree is
+   limited. In picture-seconds, mean of 80 rooms: the count has 1,119
+   clean, 4,918 limited and 12 with no picture, and decision 5 nearly the same
+   (1,143, 4,897, 10). One budget for the sender has 3,271, 2,686 and 93:
+   a budget that refuses leaves some with nothing. A budget that prefers
+   does not. A demand goes to the nearest sender whose budget admits it,
+   then to a trial, and only when there is neither to where today's
+   count grants it: 2,931 clean, 3,108 limited, 10 with no picture. With
+   only the three smallest uplinks it is 1,048 clean against 50, and
+   under pessimistic connectivity 2,483 against 1,247, each with about as many
+   left without a picture as decision 5 leaves. With one picture every
+   rule that has a trial builds the same room, asserted for each seed.
 4. *A clocked trial judges the content of its window.* With content
    still four fifths of the time, decision 5 places 5.4 of 8 where 2 fit,
    and its flows are limited for about a sixth of their seconds with
@@ -278,7 +288,7 @@ numbers below are the model's and no measurement.
 
 **The form, revised.** Decision 5's rule stays: unmet demand opens a
 trial, an incumbent that becomes limited ends it, and the newcomer alone
-is withdrawn. Two things change.
+is withdrawn. Three things change.
 
 - *What is remembered is a rate.* The floor is the largest total the
   sender sent unlimited for as long as a limitation takes to show. The
@@ -291,6 +301,8 @@ is withdrawn. Two things change.
 - *A trial ends on evidence.* Decision 5 already says a flow that cannot
   say is evidence for neither side, and a still picture is a sender that
   cannot say.
+- *The budget chooses the sender before it refuses anyone.* Today's
+  count stays as the last resort, so nobody it serves today is left out.
 
 What decision 5 settles stays settled: a pair's estimate is not an
 endpoint's headroom, a lower target rate proves nothing, the matched
@@ -300,10 +312,9 @@ and CoolStreaming, as I gave them in the previous round.
 
 **Open, for the two of us.**
 
-- Whether the room's number starts each count, as today, or starts the
-  sender: finding 3. I lean to the sender and would not argue it before
-  the model has more than one sender.
 - One provisional newcomer or several.
+- Whether the real planner's order would put a sharer to forwarding as
+  early as the model's nearest-first order does. Finding 3 rests on it.
 - What the model cannot show: a sender limited by its processor, where a
   rate is the wrong unit and the reason on the reading has to say so;
   readings that are wrong; and what a limited flow looks like to a
@@ -411,6 +422,5 @@ repository settings.
 
 ## Mine, open
 
-The admission model with more than one sender. The codec evaluation
-above, once you have corrected its facts. What you return on the revised
-draft.
+The codec evaluation above, once you have corrected its facts. What you
+return on the revised draft.
