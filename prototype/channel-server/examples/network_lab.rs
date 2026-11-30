@@ -172,7 +172,7 @@ async fn participant() -> Result<()> {
                     _ => None,
                 };
                 if let Some(state) = state {
-                    let room = state.channel.rooms.iter().find(|room| room.id == ROOM && room.available && room.authorized);
+                    let room = state.channel.rooms.iter().find(|room| room.id == ROOM && room.available && room.reads());
                     let room_host_session_id = room.and_then(|room| room.delivery.as_ref()).map(|delivery| delivery.host_session_id);
                     emit(json!({"type":"plan", "roomHostSessionId":room_host_session_id, "pairs":state.pairs.iter().map(|p| json!({"id":p.id,"peerId":p.peer_id,"preparation":p.udp_preparation,"rooms":p.rooms,"incoming":p.incoming,"outgoing":p.outgoing})).collect::<Vec<_>>()}));
                     snapshots.send_replace(Some(state.clone()));
