@@ -56,7 +56,7 @@ test.each([
 
 test("room settings group identity and network fields into their respective edit forms", () => {
   const room = { id: "garden", name: "Garden", icon: "couch", access: "public", authorized: true,
-    canManage: true, available: true, voiceBitrate: 64000, relayCapacity: 2,
+    canManage: true, can: ["read", "manage", "moderate", "remove"], available: true, voiceBitrate: 64000, relayCapacity: 2,
     serviceRelay: { enabled: true, available: false } } as ChannelRoom;
   const render = (pending = new Set<string>()) => renderToStaticMarkup(createElement(ChannelRoomSettingsDialog, {
     channel: { connection: "connected", pending, roomOpenFailures: new Map(), messagesByRoom: {}, profiles: new Map() } as unknown as ChannelController,

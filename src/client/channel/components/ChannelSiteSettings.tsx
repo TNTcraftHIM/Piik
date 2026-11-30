@@ -3,7 +3,7 @@ import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
-import { roomCreationPolicySchema, type RoomCreationPolicy } from "../protocol";
+import { can, roomCreationPolicySchema, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
 import { ChannelSettingsDialog, ChannelSettingsError, ChannelSettingsTabs } from "./ChannelSettingsDialog";
@@ -12,11 +12,11 @@ import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
 import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
 
-/** The actual site owner maintains its identity and hosted metadata. */
+/** Whoever the site lets manage it maintains its identity and hosted metadata. */
 export function ChannelSiteSettings({ channel }: { channel: ChannelController }) {
   const { t } = useCopy();
   const current = channel.state?.channel ?? null;
-  const owner = !!channel.self && current?.ownerId === channel.self.id;
+  const manages = can(current, "manage_site");
   const id = useId();
   const [nameDraft, setName] = useState<string>();
   const [iconDraft, setIcon] = useState<string>();
@@ -31,7 +31,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
   const { error: siteError, run: runSiteSave } = useSettingsAction(open);
   const { error: roomsError, run: runRoomsSave } = useSettingsAction(open);
   const busy = channel.pending.has("domain"), backupBusy = channel.pending.has("domain-backup");
-  const unavailable = !owner || channel.connection !== "connected";
+  const unavailable = !manages || channel.connection !== "connected";
   const disabled = unavailable || busy || backupBusy;
   const resetSiteDraft = () => {
     setName(undefined);
@@ -54,23 +54,23 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
     (changedName !== undefined || changedIcon !== undefined || changedAskName !== undefined);
   const canSaveRooms = !disabled && policyChanged;
   const close = () => { setOpen(false); setRestoring(false); setPolicyDraft(null); };
-  useLayoutEffect(() => { if (!owner && !restoring) setOpen(false); }, [owner, restoring]);
+  useLayoutEffect(() => { if (!manages && !restoring) setOpen(false); }, [manages, restoring]);
   const tasks = [
     { value: "site", label: t("channel.siteSettings.site"), icon: "globe", hint: "hint-advanced" },
     { value: "rooms", label: t("channel.siteSettings.rooms"), icon: "couch" },
     { value: "backup", label: t("channel.siteSettings.backup"), icon: "save", hint: "hint-advanced" },
   ] as const;
   return <>
-    {owner ? <Tooltip overflow={{ text: current?.name ?? title, selector: ".lr-cap" }} disabled={open}>
+    {manages ? <Tooltip overflow={{ text: current?.name ?? title, selector: ".lr-cap" }} disabled={open}>
       <Btn icon="chevron" size="dense" quiet title={{ text: title }} cap={{ text: current?.name ?? title }} expanded={open}
         iconOverlay={<ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} />}
         onClick={() => { resetDraft(); setTask("site"); setOpen(true); }} />
     </Tooltip> : <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}><span className="c3-site-name-readonly"><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></span></Tooltip>}
-    {open && (owner || restoring) && <ChannelSettingsDialog title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={close}>
+    {open && (manages || restoring) && <ChannelSettingsDialog title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={close}>
       <div className="c3-settings-body">
-        {owner && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
+        {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
         <div className="c3-settings-panels">
-          {owner && <section id={`${id}-site`} role="tabpanel" aria-labelledby={`${id}-site-tab`} hidden={task !== "site"}>
+          {manages && <section id={`${id}-site`} role="tabpanel" aria-labelledby={`${id}-site-tab`} hidden={task !== "site"}>
             <form className="c3-room-form" onKeyDown={event => {
               if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
             }} onSubmit={event => {
@@ -91,7 +91,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
               </div>
             </form>
           </section>}
-          {owner && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
+          {manages && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
             <form className="c3-room-form" onSubmit={event => {
               event.preventDefault();
               if (!canSaveRooms) return;
@@ -112,9 +112,9 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
                   disabled={!canSaveRooms} />
               </div>
             </form>
-            {task === "rooms" && <ChannelRoomDirectory channel={channel} disabled={disabled} />}
+            {task === "rooms" && <ChannelUnopenedRooms channel={channel} disabled={disabled} />}
           </section>}
-          <section id={`${id}-backup`} role={owner ? "tabpanel" : undefined} aria-labelledby={owner ? `${id}-backup-tab` : undefined} hidden={task !== "backup"}>
+          <section id={`${id}-backup`} role={manages ? "tabpanel" : undefined} aria-labelledby={manages ? `${id}-backup-tab` : undefined} hidden={task !== "backup"}>
             <h3>{t("channel.siteSettings.siteBackup")}</h3>
             <BackupControls kind="domain" busy={backupBusy} disabled={unavailable || busy}
               onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await channel.restoreDomainBackup(file); }}
@@ -126,29 +126,26 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
   </>;
 }
 
-function ChannelRoomDirectory({ channel, disabled }: { channel: ChannelController; disabled: boolean }) {
-  const { t, lang } = useCopy();
+/** A room with a row is removed in its own settings. What is left here is what the site lists and cannot show as a room. */
+function ChannelUnopenedRooms({ channel, disabled }: { channel: ChannelController; disabled: boolean }) {
+  const { t } = useCopy();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const directory = channel.state?.channel;
   const deleteData = directory?.hostingMode === "hosted";
-  const titledRooms = new Map(directory?.rooms.map(room => [room.id, room.name]));
-  const rooms = (directory?.managedRoomIds ?? []).map(id => ({ id, name: titledRooms.get(id) }));
-  rooms.sort((a, b) => Number(!a.name) - Number(!b.name) ||
-    (a.name ?? a.id).localeCompare(b.name ?? b.id, lang) || a.id.localeCompare(b.id));
+  const shown = new Set(directory?.rooms.map(room => room.id));
+  const ids = (directory?.managedRoomIds ?? []).filter(id => !shown.has(id)).sort();
+  const failed = channel.errorRoomId && !shown.has(channel.errorRoomId) && !ids.includes(channel.errorRoomId) ? channel.errorRoomId : null;
+  if (ids.length === 0 && !failed) return null;
   return <section className="c3-site-room-directory" aria-labelledby={headingId}>
-    <h3 ref={heading} id={headingId} tabIndex={-1}>{t("channel.siteSettings.roomDirectory")}</h3>
-    {rooms.length === 0 ? <p>{t("channel.siteSettings.roomDirectoryEmpty")}</p> :
-      <ul>
-        {rooms.map(({ id, name }) => {
-          const idLabel = t("channel.siteSettings.roomId", { id });
-          const duplicateName = name && rooms.some(room => room.id !== id && room.name === name);
-          const label = duplicateName ? `${name} · ${idLabel}` : name ?? idLabel;
-          return <DirectoryRoom key={id} id={id} label={label} channel={channel} directoryHeading={heading} deleteData={deleteData} disabled={disabled} />;
-        })}
-      </ul>}
-    {channel.errorRoomId && !rooms.some(room => room.id === channel.errorRoomId) && <div>
-      <span>{t("channel.siteSettings.roomId", { id: channel.errorRoomId })}</span>
+    <h3 ref={heading} id={headingId} tabIndex={-1}>{t("channel.siteSettings.unopenedRooms")}</h3>
+    <p>{t("channel.siteSettings.unopenedRoomsNote")}</p>
+    <ul>
+      {ids.map(id => <DirectoryRoom key={id} id={id} label={t("channel.siteSettings.roomId", { id })} channel={channel}
+        directoryHeading={heading} deleteData={deleteData} disabled={disabled} />)}
+    </ul>
+    {failed && <div>
+      <span>{t("channel.siteSettings.roomId", { id: failed })}</span>
       <ChannelSettingsError error={channel.error} />
     </div>}
   </section>;

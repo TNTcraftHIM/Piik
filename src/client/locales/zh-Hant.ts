@@ -400,8 +400,6 @@ export const zhHant = {
   "channel.hostMedia.retry": "還有 {count} 個房間待清理，可重試。",
   "channel.siteSettings.site": "站點",
   "channel.siteSettings.rooms": "房間",
-  "channel.siteSettings.roomDirectory": "房間目錄",
-  "channel.siteSettings.roomDirectoryEmpty": "目錄裡還沒有房間。",
   "channel.siteSettings.roomId": "房間 ID {id}",
   "channel.siteSettings.removeNamedRoom": "從目錄中移除{name}",
   "channel.siteSettings.deleteNamedRoom": "刪除{name}",

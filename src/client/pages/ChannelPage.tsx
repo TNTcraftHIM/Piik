@@ -22,6 +22,7 @@ import { ChannelAudio } from "../channel/components/ChannelMedia";
 import { ChannelStage, type WaitingStageSource, type WatchStageSource } from "../channel/components/ChannelStage";
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
+import { can } from "../channel/protocol";
 import { useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
 import { ChannelShareControl, type PublicationActions, WatchSourceDialog, type WatchReplacement } from "../channel/components/ChannelShareControl";
@@ -143,7 +144,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [removalRoom, setRemovalRoom] = useState<{ id: string; name: string } | null>(null);
   const roomRemovalPending = !!removalRoom && pending.has(`delete:${removalRoom.id}`);
   const creationPolicy = state && self ? roomCreationPolicyFor(state.channel, self.id) : "owner_only";
-  const canCreateRoom = creationPolicy !== "owner_only";
+  const canCreateRoom = can(state?.channel, "create_room");
   const ownerDocument = useSurfaceDocument();
   const [workspaceElement, workspace] = useElementWidthLayout(() => ownerDocument?.documentElement.clientWidth ?? 640, workspaceLayout);
   const { phone, chatInBar } = workspace;
@@ -244,7 +245,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     knownSelection.current = room ? { siteId: state.channel.id, roomId: room.id } : null;
     if (!room && previous?.siteId === state.channel.id && previous.roomId === selected) selectRoom("");
   }, [state?.channel.id, room?.id, selected, selectRoom]);
-  const managedRoom = rooms.find(value => value.id === managedRoomId && (value.authorized || value.canManage));
+  const managedRoom = rooms.find(value => value.id === managedRoomId && (value.authorized || value.canManage || can(value, "remove")));
   useLayoutEffect(() => {
     if (!state || !managedRoomId || managedRoom) return;
     setManagedRoomId(null);
@@ -816,7 +817,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             onEditMessage={room?.authorized && channel.editMessage
               ? (id, message, text, mentions) => channel.editMessage(id, message.seq, message.id, text, mentions) : undefined}
             onDeleteMessage={room?.authorized ? channel.deleteMessage : undefined}
-            canModerate={room?.canManage || (!!self && self.id === state?.channel.ownerId)} pending={channel.pending}
+            canModerate={can(room, "moderate")} pending={channel.pending}
             historyChanges={channel.historyChangesByRoom[roomId]}
             interaction={channel.interactionsByRoom.get(roomId) ?? null}
             onSend={channel.sendMessage} onDiscardSend={channel.discardMessageRetry} floating={roomToolOpen} hidden={conversationHidden} /></>}

@@ -401,8 +401,6 @@ export const ko = {
   "channel.hostMedia.retry": "남은 {count}개 방은 다시 시도할 수 있습니다.",
   "channel.siteSettings.site": "사이트",
   "channel.siteSettings.rooms": "방",
-  "channel.siteSettings.roomDirectory": "방 목록",
-  "channel.siteSettings.roomDirectoryEmpty": "방 목록이 비어 있습니다.",
   "channel.siteSettings.roomId": "방 ID {id}",
   "channel.siteSettings.removeNamedRoom": "목록에서 {name} 제거",
   "channel.siteSettings.deleteNamedRoom": "{name} 삭제",

@@ -400,8 +400,6 @@ export const ja = {
   "channel.hostMedia.retry": "未完了の {count} 室は再試行できます。",
   "channel.siteSettings.site": "サイト",
   "channel.siteSettings.rooms": "部屋",
-  "channel.siteSettings.roomDirectory": "部屋一覧",
-  "channel.siteSettings.roomDirectoryEmpty": "部屋一覧は空です。",
   "channel.siteSettings.roomId": "部屋 ID {id}",
   "channel.siteSettings.removeNamedRoom": "「{name}」を一覧から削除",
   "channel.siteSettings.deleteNamedRoom": "「{name}」を削除",

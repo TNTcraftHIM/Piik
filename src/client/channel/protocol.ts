@@ -34,9 +34,16 @@ export const userSummarySchema = z.object({ id, name: z.string().max(MAX_USER_NA
 export const userSchema = userSummarySchema.extend({ avatar: identityImageSchema.nullable() });
 export const profilePageSchema = z.object({ profiles: z.array(userSchema).max(PROFILE_PAGE_SIZE), total: z.number().int().nonnegative(), nextCursor: id.nullable() });
 export type ProfilePage = z.infer<typeof profilePageSchema>;
+/** What an authority lets this viewer ask for: a room's writer for the first three, the site for the rest. */
+export type Permission = "read" | "manage" | "moderate" | "remove" | "create_room" | "manage_site";
+// The set is open: a name this page does not know matches no control.
+const permissionsSchema = z.array(shortWireKey).default([]);
+export function can(subject: { can: readonly string[] } | null | undefined, permission: Permission): boolean {
+  return !!subject?.can.includes(permission);
+}
 export const roomSchema = z.object({
   id, name: identityNameSchema, icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
-  hidden: z.boolean(), hasPassword: z.boolean(), authorized: z.boolean(), canManage: z.boolean(),
+  hidden: z.boolean(), hasPassword: z.boolean(), authorized: z.boolean(), canManage: z.boolean(), can: permissionsSchema,
   voiceBitrate: z.number().int().min(MIN_AUDIO_BITRATE).max(MAX_AUDIO_SEND_BITRATE).default(DEFAULT_ROOM_VOICE_BITRATE),
   relayCapacity: z.number().int().min(1).max(MAX_RELAY_CAPACITY).default(DEFAULT_RELAY_CAPACITY),
   relayOverride: z.number().int().min(0).max(MAX_RELAY_CAPACITY).nullable().default(null),
@@ -123,7 +130,7 @@ export const snapshotSchema = z.object({
   channel: z.object({
     id, name: identityNameSchema, icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema).max(CHANNEL_ROOM_LIMIT), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(),
     roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
-    managedRoomIds: z.array(id).max(CHANNEL_ROOM_LIMIT),
+    managedRoomIds: z.array(id).max(CHANNEL_ROOM_LIMIT), can: permissionsSchema,
   }),
   users: z.array(userSummarySchema),
   sessions: z.array(z.object({ id, userId: id, online: z.boolean(), signingKey, ...productVersionSchema.shape })).max(CHANNEL_SESSION_LIMIT),

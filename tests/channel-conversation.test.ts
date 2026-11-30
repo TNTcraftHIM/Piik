@@ -9,10 +9,10 @@ import { readFile } from "node:fs/promises";
 afterEach(() => vi.restoreAllMocks());
 
 function conversationState(host: string, sender: string, binding: string, domain: string): ChannelSnapshot {
-  return { channel: { id: domain, name: "Friends", icon: "couch", ownerId: host, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", managedRoomIds: [], historyWindow: 100, userCount: 2,
+  return { channel: { id: domain, name: "Friends", icon: "couch", ownerId: host, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", managedRoomIds: [], can: [], historyWindow: 100, userCount: 2,
     rooms: [{
       id: "room", name: "Room", icon: "couch", creatorId: host, access: "public", hidden: false, hasPassword: false,
-      voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, authorized: true, canManage: true, available: true,
+      voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, authorized: true, canManage: true, can: [], available: true,
       reading: true, participantSessionIds: [host, sender], lastMessageSeq: 0, fileActivity: [], capabilities: { attachments: true },
       delivery: { hostSessionId: host, bindingId: binding },
     }] }, sessions: [], users: [], files: [], publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], iceServers: [], pairs: [],
