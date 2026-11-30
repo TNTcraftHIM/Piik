@@ -203,12 +203,14 @@ enum EventTarget {
     },
 }
 impl EventTarget {
-    /// Local input consumes the event even when it reports an error through `ended`.
+    /// False when a driver is there and its queue did not take the event. A closed queue has
+    /// no driver to miss it. Local input consumes the event even when it reports an error
+    /// through `ended`.
     fn emit(&self, event: Event, overflow: &AtomicBool) -> bool {
         match self {
             EventTarget::Peer(events) => {
-                if let Err(error) = events.try_send(event) {
-                    if !matches!(error.into_inner(), Event::Track(..) | Event::PreparedPath(..)
+                if let Err(mpsc::error::TrySendError::Full(event)) = events.try_send(event) {
+                    if !matches!(event, Event::Track(..) | Event::PreparedPath(..)
                         | Event::State(_, PeerState::Connected | PeerState::Disconnected)) {
                         overflow.store(true, Ordering::Release);
                     }
