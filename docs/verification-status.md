@@ -53,6 +53,12 @@ static package checks; device behavior was not inferred from that build.
   Local Windows and two-Browser restart controls covered saved identity, room
   and history recovery with SQLite and IndexedDB. The Windows App also retained
   local site preferences and exact-origin approvals across restart.
+  The session-handoff Web build used the beta.76 Native writer to restore a
+  changed site name and full room history. A distinct Browser profile restored
+  a retired room from its full archive, then retained management access and
+  history after reload. An unlinked Browser writer restored cleared text and
+  an image from its real IndexedDB archive. Both restore surfaces reported
+  success. These local controls used synthetic accounts and files.
   Linux amd64 Compose covered archive rejection, restoration and volume
   recreation. Browser archive controls preserved intended credentials and room
   access on restore, and assigned fresh ownership on room copy. These used

@@ -382,7 +382,12 @@ external I/O or platform boundaries only where the focused test needs it; keep
 the behavior under test real instead of copying its algorithm or validator into
 the test. Keep test-only setup and state seeding in the harness, and do not export
 mutable resources solely for tests. Defaults and restoration use the production
-construction path.
+construction path. Keep required consumers and resource handles alive for the
+behavior under test.
+
+UI automation selects controls by accessible role and name within their dialog
+or panel, then verifies the resulting state and data change.
+[User-facing locators](https://playwright.dev/docs/locators#locating-elements)
 
 Judge a change by verified user value against implementation, review, maintenance,
 compatibility, runtime and failure cost. After a material module, remove any

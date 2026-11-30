@@ -9,6 +9,7 @@ import { en } from "../src/client/locales/en";
 import { zh } from "../src/client/locales/zh";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ChannelConversation } from "../src/client/channel/conversation";
+import { useChannel } from "../src/client/channel/use-channel";
 import { ChannelSession } from "../src/client/channel/session";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { FeedbackAudio } from "../src/client/channel/feedback-audio";
@@ -12041,8 +12042,27 @@ async function startBackupActivities({ session, socket, state }: Awaited<ReturnT
   return activities;
 }
 
+async function mountRestorePage(initial: ChannelSession) {
+  const view = Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, location, localStorage });
+  const doc = Object.assign(new EventTarget(), { nodeType: 9, defaultView: view, activeElement: null });
+  vi.stubGlobal("window", Object.assign(view, { document: doc }));
+  vi.stubGlobal("document", doc);
+  const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: doc }) as unknown as HTMLElement);
+  let channel!: ChannelController;
+  function Page() { channel = useChannel(initial); return null; }
+  await act(async () => { root.render(createElement(Page)); });
+  return {
+    get channel() { return channel; },
+    current: () => window.__channelGate!.session,
+    hide: () => view.dispatchEvent(new Event("pagehide")),
+    show: () => view.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })),
+    close: () => act(async () => { root.unmount(); }),
+  };
+}
+
 test("domain backup uses its actual service owner and validates kind before retiring the current session", async () => {
   const { session, socket } = await setup();
+  const page = await mountRestorePage(session);
   const archive = new Blob(["domain-checkpoint"]), fetch = vi.fn().mockResolvedValue(new Response(archive));
   vi.stubGlobal("fetch", fetch);
   const read = vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => {
@@ -12054,17 +12074,18 @@ test("domain backup uses its actual service owner and validates kind before reti
     expect(fetch).toHaveBeenCalledOnce();
     expect(fetch.mock.calls[0][0]).toBe("/prototype/channel/backup");
     expect(new Headers(fetch.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer credential");
-    await expect(session.restoreDomainBackup(archive)).rejects.toThrow("expected_domain_backup");
+    await expect(page.channel.restoreDomainBackup(archive)).rejects.toThrow("expected_domain_backup");
     expect(read).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledOnce();
-    expect(session.getSnapshot().connection).toBe("connected"); expect(socket.readyState).toBe(1);
-    const state = structuredClone(session.getSnapshot().state!); state.channel.ownerId = "another-owner";
+    expect(page.current().getSnapshot().connection).toBe("connected"); expect(socket.readyState).toBe(1);
+    const state = structuredClone(page.current().getSnapshot().state!); state.channel.ownerId = "another-owner";
     socket.receive({ type: "state", state });
     await expect(session.exportDomainBackup()).rejects.toThrow("forbidden"); expect(fetch).toHaveBeenCalledOnce();
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test.each(["success", "rejected", "partial", "unconfirmed"] as const)("page teardown fences late domain restore %s", async outcome => {
   const { session, socket } = await setup(3, false, "");
+  const page = await mountRestorePage(session);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
   const metadata = { kind: "domain" as const, version: 3 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "archived-key" };
   vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
@@ -12072,24 +12093,35 @@ test.each(["success", "rejected", "partial", "unconfirmed"] as const)("page tear
   const fetch = vi.fn(() => new Promise<Response>(resolve => { answer = resolve; }));
   vi.stubGlobal("fetch", fetch);
   try {
-    const completion = session.restoreDomainBackup(new Blob()).catch(error => error);
+    const completion = page.channel.restoreDomainBackup(new Blob()).catch(error => error);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     expect(socket.readyState).toBe(3);
-    session.close();
+    page.hide();
     answer(outcome === "success" ? Response.json({ domainId }) :
       outcome === "unconfirmed" ? Response.json({ error: "domain_restore_unavailable" }, { status: 503 }) :
       Response.json({ error: outcome === "partial" ? "domain_restored_connection_failed" : "restore_rejected" }, { status: 409 }));
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(session.getSnapshot().connection).toBe("closed");
-    expect(session.getSnapshot().error).toBeNull();
+    expect(page.current().getSnapshot().connection).toBe("closed");
+    expect(page.current().getSnapshot().error).toBeNull();
     expect(ChannelSocket.current).toBe(socket);
     expect(await completion).toBeInstanceOf(Error);
-  } finally { session.close(); }
+    page.show();
+    if (outcome === "unconfirmed") {
+      expect(ChannelSocket.current).toBe(socket);
+      page.channel.reconnect();
+    }
+    expect(ChannelSocket.current).not.toBe(socket);
+    await ChannelSocket.current.onopen?.();
+    const join = ChannelSocket.current.sent.find(command => command.type === "join");
+    expect(join).toMatchObject(outcome === "success" || outcome === "partial" ? { ownerKey: "archived-key" } : { credential: "credential" });
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally { await page.close(); }
 });
 
 test.each(["quota", "success", "committed with hosting failure"] as const)("domain restore waits for HTTP %s and verifies Welcome before saving identity", async outcome => {
-  const { document, contexts } = stubFeedbackAudio();
+  const { contexts } = stubFeedbackAudio();
   const { session, socket } = await setup(3, false, "owner=old-key&room=old-room");
+  const page = await mountRestorePage(session);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
   const metadata = { kind: "domain" as const, version: 3 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   const inspect = vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
@@ -12101,7 +12133,7 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
     values.set(key, value);
   });
   vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key) ?? null, setItem: saved });
-  const state = structuredClone(session.getSnapshot().state!);
+  const state = structuredClone(page.current().getSnapshot().state!);
   state.channel.id = domainId; state.channel.ownerId = ownerId; state.channel.rooms = [];
   state.users = [{ id: ownerId, name: "Restored owner", version: profileVersion }]; state.sessions[0].userId = ownerId;
   try {
@@ -12110,14 +12142,16 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
     expect(contexts).toHaveLength(1);
     saved.mockClear();
     const archive = new Blob(["complete-domain-zip"]);
-    const restoring = session.restoreDomainBackup(archive);
+    const restoring = page.channel.restoreDomainBackup(archive);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-    expect(socket.readyState).toBe(3); expect(session.getSnapshot().connection).toBe("closed");
+    expect(socket.readyState).toBe(3); expect(page.current().getSnapshot().connection).toBe("closed");
     expect(contexts[0].close).toHaveBeenCalledOnce();
     expect(new Headers(fetch.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer credential");
     expect(fetch.mock.calls[0][1].method).toBe("PUT"); expect(saved).not.toHaveBeenCalled();
     expect(inspect).toHaveBeenCalledWith(archive);
     expect(fetch.mock.calls[0][1].body).toBe(archive);
+    page.hide(); page.show();
+    expect(ChannelSocket.current).toBe(socket);
     answer(outcome !== "committed with hosting failure" ? Response.json({ domainId }) :
       Response.json({ error: "domain_restored_connection_failed" }, { status: 409 }));
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
@@ -12127,10 +12161,20 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
     for (const field of ["credential", "sessionId", "roomId"]) expect(join).not.toHaveProperty(field);
     expect(saved).not.toHaveBeenCalled();
     location.hash = "owner=restored-owner&room=other-room&invite=friend-link&other=keep";
+    await vi.waitFor(() => expect(page.current()).not.toBe(session));
+    let conflictingExport: Promise<unknown> | undefined;
+    const receiver = page.current();
+    const stop = receiver.subscribe(() => {
+      if (receiver.getSnapshot().connection === "connected") {
+        stop();
+        conflictingExport = receiver.exportDomainBackup().catch(error => error);
+      }
+    });
     admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "restored-personal-credential", sessionId: "endpoint", state });
     await expect(restoring).resolves.toEqual({ name: state.channel.name, icon: state.channel.icon, askUnnamedMemberName: state.channel.askUnnamedMemberName });
-    expect(session.getSnapshot().self?.id).toBe(ownerId); expect(session.getSnapshot().state?.channel.id).toBe(domainId);
-    expect(session.getSnapshot().error).toBe(outcome === "quota" ? "backup_identity_not_saved" : null);
+    expect(await conflictingExport).toMatchObject({ message: "operation_pending" });
+    expect(page.current().getSnapshot().self?.id).toBe(ownerId); expect(page.current().getSnapshot().state?.channel.id).toBe(domainId);
+    expect(page.current().getSnapshot().error).toBe(outcome === "quota" ? "backup_identity_not_saved" : null);
     expect(values.get("piik.channel.prototype.credential")).toBe(outcome === "quota" ? "old-account" : "restored-personal-credential");
     expect(saved).toHaveBeenCalledWith("piik.channel.prototype.credential", "restored-personal-credential");
     expect(saved.mock.calls.some(call => call[1] === metadata.ownerKey)).toBe(false);
@@ -12138,65 +12182,69 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
     await Promise.resolve();
     expect(contexts).toHaveLength(2);
     expect.soft(location.hash).toBe("#owner=restored-owner&room=other-room&invite=friend-link&other=keep");
-    session.reconnect(); await ChannelSocket.current.onopen?.();
+    page.channel.reconnect(); await ChannelSocket.current.onopen?.();
     const resumed = ChannelSocket.current.sent.find(command => command.type === "join");
     expect(resumed).toMatchObject({ credential: "restored-personal-credential" });
     expect(resumed).not.toHaveProperty("ownerKey");
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("invalid domain user preflight preserves the current connection and never uploads", async () => {
   const { session, socket } = await setup();
+  const page = await mountRestorePage(session);
   const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
   vi.spyOn(backupArchive, "readBackup").mockRejectedValue(new Error("invalid_state"));
-  const before = session.getSnapshot(), close = vi.spyOn(socket, "close");
+  const before = page.current().getSnapshot(), close = vi.spyOn(socket, "close");
   try {
-    await expect(session.restoreDomainBackup(new Blob(["invalid users.ndjson"]))).rejects.toThrow("invalid_state");
+    await expect(page.channel.restoreDomainBackup(new Blob(["invalid users.ndjson"]))).rejects.toThrow("invalid_state");
     expect(fetch).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
-    expect(session.getSnapshot()).toMatchObject({ connection: "connected", sessionId: before.sessionId, state: before.state });
-  } finally { session.close(); }
+    expect(page.current().getSnapshot()).toMatchObject({ connection: "connected", sessionId: before.sessionId, state: before.state });
+  } finally { await page.close(); }
 });
 
 test("a rejected domain replacement restarts the unchanged personal identity without importing its keys", async () => {
   const { session, socket } = await setup();
-  const state = structuredClone(session.getSnapshot().state!);
+  const page = await mountRestorePage(session);
+  const state = structuredClone(page.current().getSnapshot().state!);
   const metadata = { kind: "domain" as const, version: 3 as const, state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "not-committed" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "restore_rejected" }), { status: 409 })));
   try {
-    await expect(session.restoreDomainBackup(new Blob())).rejects.toThrow("restore_rejected");
+    await expect(page.channel.restoreDomainBackup(new Blob())).rejects.toThrow("restore_rejected");
     const resumed = ChannelSocket.current; expect(resumed).not.toBe(socket); await resumed.onopen?.();
     expect(resumed.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
     expect(resumed.sent.some(command => command.ownerKey === metadata.ownerKey)).toBe(false);
     resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
-    expect(session.getSnapshot().self?.id).toBe("self");
-    expect(session.getSnapshot().pending.has("domain-backup")).toBe(false);
-  } finally { session.close(); }
+    await vi.waitFor(() => expect(page.channel.self?.id).toBe("self"));
+    expect(page.current().getSnapshot().pending.has("domain-backup")).toBe(false);
+  } finally { await page.close(); }
 });
 
 test("domain admission does not save a Welcome whose current owner differs from the restored authority", async () => {
   const { session, socket } = await setup();
+  const page = await mountRestorePage(session);
   const domainId = crypto.randomUUID(), metadata = { kind: "domain" as const, version: 3 as const,
     state: { id: domainId, ownerId: "self", name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId }))));
   const saved = vi.fn(); vi.stubGlobal("localStorage", { getItem: () => null, setItem: saved });
-  const state = structuredClone(session.getSnapshot().state!); state.channel.id = domainId; state.channel.ownerId = "another-owner";
+  const state = structuredClone(page.current().getSnapshot().state!); state.channel.id = domainId; state.channel.ownerId = "another-owner";
   try {
-    const restoring = session.restoreDomainBackup(new Blob()), rejected = expect(restoring).rejects.toThrow("domain_restored_connection_failed");
+    const restoring = page.channel.restoreDomainBackup(new Blob()), rejected = expect(restoring).rejects.toThrow("domain_restored_connection_failed");
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const admission = ChannelSocket.current; await admission.onopen?.();
     admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "not-verified", sessionId: "endpoint", state });
     await rejected; expect(saved).not.toHaveBeenCalled();
-    expect(session.getSnapshot().error).toBe("domain_restored_connection_failed");
-    expect(session.getSnapshot().state).toBeNull(); expect(admission.readyState).toBe(3);
-    expect(session.getSnapshot().pending.has("domain-backup")).toBe(false);
+    expect(page.current().getSnapshot().error).toBe("domain_restored_connection_failed");
+    expect(page.current().getSnapshot().state).toBeNull(); expect(admission.readyState).toBe(3);
+    expect(page.current().getSnapshot().pending.has("domain-backup")).toBe(false);
     expect(fetch).toHaveBeenCalledOnce();
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test.each(["lost", "wrong site"] as const)("a %s site restore reply leaves the old identity available for explicit reconnect", async outcome => {
   const { session, socket } = await setup();
+  const page = await mountRestorePage(session);
   const metadata = { kind: "domain" as const, version: 3 as const,
     state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} },
     ownerKey: "archived-owner" };
@@ -12207,24 +12255,25 @@ test.each(["lost", "wrong site"] as const)("a %s site restore reply leaves the o
   vi.stubGlobal("fetch", fetch);
   const saved = vi.fn(); vi.stubGlobal("localStorage", { getItem: () => null, setItem: saved });
   try {
-    await expect(session.restoreDomainBackup(new Blob())).rejects.toThrow("domain_restore_unconfirmed");
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: "domain_restore_unconfirmed" });
-    expect(session.getSnapshot().pending.has("domain-backup")).toBe(false);
+    await expect(page.channel.restoreDomainBackup(new Blob())).rejects.toThrow("domain_restore_unconfirmed");
+    await vi.waitFor(() => expect(page.channel).toMatchObject({ connection: "closed", error: "domain_restore_unconfirmed" }));
+    expect(page.current().getSnapshot().pending.has("domain-backup")).toBe(false);
     expect(ChannelSocket.current).toBe(socket);
     expect(saved).not.toHaveBeenCalled();
 
-    session.reconnect();
+    page.channel.reconnect();
     await ChannelSocket.current.onopen?.();
     const join = ChannelSocket.current.sent.find(command => command.type === "join");
     expect(join).toMatchObject({ credential: "credential" });
     expect(join).not.toHaveProperty("ownerKey");
     expect(fetch).toHaveBeenCalledOnce();
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("a committed domain restore with unavailable hosting keeps the restored identity for reconnect", async () => {
   const { session, socket } = await setup();
-  const oldState = structuredClone(session.getSnapshot().state!);
+  const page = await mountRestorePage(session);
+  const oldState = structuredClone(page.current().getSnapshot().state!);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
   const metadata = { kind: "domain" as const, version: 3 as const,
     state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
@@ -12233,7 +12282,7 @@ test("a committed domain restore with unavailable hosting keeps the restored ide
   vi.stubGlobal("fetch", fetch);
   const saved = vi.fn(); vi.stubGlobal("localStorage", { getItem: () => null, setItem: saved });
   try {
-    const restoring = session.restoreDomainBackup(new Blob());
+    const restoring = page.channel.restoreDomainBackup(new Blob());
     const failed = expect(restoring).rejects.toThrow("domain_restored_connection_failed");
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const admission = ChannelSocket.current; await admission.onopen?.();
@@ -12242,15 +12291,15 @@ test("a committed domain restore with unavailable hosting keeps the restored ide
     admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "old-authority", sessionId: "endpoint", state: oldState });
     await failed;
     expect(saved).not.toHaveBeenCalled();
-    session.reconnect();
+    page.channel.reconnect();
     const retry = ChannelSocket.current; await retry.onopen?.();
     expect(retry.sent.find(command => command.type === "join")).toMatchObject({ ownerKey: metadata.ownerKey });
     expect(retry.sent.find(command => command.type === "join")).not.toHaveProperty("credential");
     retry.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "old-authority", sessionId: "endpoint", state: oldState });
     expect(saved).not.toHaveBeenCalled();
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", state: null, error: "domain_restored_connection_failed" });
+    expect(page.current().getSnapshot()).toMatchObject({ connection: "closed", state: null, error: "domain_restored_connection_failed" });
     expect(fetch).toHaveBeenCalledOnce();
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("room backup exports its actual Browser host snapshot, full nonce/reactions and only matching retained copies", async () => {
@@ -12467,6 +12516,7 @@ test("Core archive budget failures stay distinct from malformed retained invento
 
 test("room restore releases staging when its session reconnects during append", async () => {
   const { session, socket, stage, read, metadata, row, state } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   stage.close.mockRejectedValueOnce(new Error("stage_cleanup_failed"));
   let resume!: () => void;
   stage.append.mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));
@@ -12477,7 +12527,7 @@ test("room restore releases staging when its session reconnects during append", 
     return metadata;
   });
   try {
-    const restore = session.restoreRoomBackup(new Blob(), "first");
+    const restore = page.channel.restoreRoomBackup(new Blob(), "first");
     await expect(session.updateRoom("first", { name: "Locked" })).rejects.toThrow("operation_pending");
     await vi.waitFor(() => expect(stage.append).toHaveBeenCalledOnce());
     socket.close(); session.reconnect();
@@ -12488,7 +12538,7 @@ test("room restore releases staging when its session reconnects during append", 
     expect(stage.append).toHaveBeenCalledOnce();
     expect(stage.close).toHaveBeenCalledOnce();
     expect(stage.replace).not.toHaveBeenCalled();
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test.each(["success", "create-failed", "registration-failed", "reconnect-during-cache", "duplicate", "native-success", "native-unconfirmed", "native-rejected"] as const)("guest room copy under the channel-assigned ID: %s", async outcome => {
@@ -12632,6 +12682,7 @@ test("room copy stops when its session reconnects during archive validation", as
 test("invalid archives and failed atomic replacements keep the existing Browser host, capture, voice and watch", async () => {
   const context = await setupRoomBackup();
   const { session, socket, host, stage, read } = context;
+  const page = await mountRestorePage(session);
   try {
     const activity = (await startBackupActivities(context)).get("first")!;
     const send = socket.send.bind(socket);
@@ -12642,10 +12693,10 @@ test("invalid archives and failed atomic replacements keep the existing Browser 
         queueMicrotask(() => socket.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } }));
     });
     read.mockRejectedValueOnce(new Error("backup_content_mismatch"));
-    await expect(session.restoreRoomBackup(new Blob(), "first")).rejects.toThrow("backup_content_mismatch");
+    await expect(page.channel.restoreRoomBackup(new Blob(), "first")).rejects.toThrow("backup_content_mismatch");
     expect(stage.replace).not.toHaveBeenCalled(); expect(host.close).not.toHaveBeenCalled();
     stage.replace.mockRejectedValueOnce(new Error("storage_failed"));
-    await expect(session.restoreRoomBackup(new Blob(), "first")).rejects.toThrow("storage_failed");
+    await expect(page.channel.restoreRoomBackup(new Blob(), "first")).rejects.toThrow("storage_failed");
     expect(stage.append).toHaveBeenCalledOnce(); expect(host.close).not.toHaveBeenCalled();
     expect(socket.sent.some(command => command.type === "host_stop")).toBe(false);
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
@@ -12655,12 +12706,13 @@ test("invalid archives and failed atomic replacements keep the existing Browser 
     expect(session.getSnapshot().state!.publications.map(publication => publication.id)).toEqual(expect.arrayContaining([activity.screenId, activity.voiceId]));
     expect(session.getSnapshot().state!.subscriptions).toContain(activity.watchedId);
     expect(session.getSnapshot().state!.voice).toContainEqual({ roomId: "first", sessionId: "endpoint", muted: false, deafened: false });
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("room restore rebinds before installing file copies, and optional cache failure preserves committed success", async () => {
   const context = await setupRoomBackup();
   const { session, socket, host, nextHost, stage, state, metadata, read, row } = context;
+  const page = await mountRestorePage(session);
   stage.close.mockRejectedValueOnce(new Error("stage_cleanup_failed"));
   const attachment = { id: "restored-file", name: "data", size: 2, mediaType: "application/octet-stream" as const, sha256: "b".repeat(64) };
   const file = new File([new Uint8Array([4, 5])], "data");
@@ -12676,7 +12728,7 @@ test("room restore rebinds before installing file copies, and optional cache fai
   try {
     const activities = await startBackupActivities(context, ["first", "second"]);
     const replaced = activities.get("first")!, sibling = activities.get("second")!;
-    const restoring = session.restoreRoomBackup(new Blob(), "first");
+    const restoring = page.channel.restoreRoomBackup(new Blob(), "first");
     await vi.waitFor(() => expect(stage.replace).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(2));
     expect(host.close).toHaveBeenCalledOnce(); expect(cache).not.toHaveBeenCalled();
@@ -12708,17 +12760,18 @@ test("room restore rebinds before installing file copies, and optional cache fai
     expect(session.getSnapshot().state!.publications.map(publication => publication.id)).toEqual(expect.arrayContaining([sibling.screenId, sibling.voiceId]));
     expect(session.getSnapshot().state!.subscriptions).toContain(sibling.watchedId);
     expect(session.getSnapshot().state!.voice.some(member => member.roomId === "second")).toBe(true);
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("room restore stops registration when its committed Browser writer leaves the directory during summary", async () => {
   const { session, socket, nextHost, stage, state } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   const summary = nextHost.summary();
   let finish!: (value: typeof summary) => void;
   const delayed = vi.fn(() => new Promise<typeof summary>(resolve => { finish = resolve; }));
   Object.assign(nextHost, { summary: delayed });
   try {
-    const restoring = session.restoreRoomBackup(new Blob(), "first").catch(error => error);
+    const restoring = page.channel.restoreRoomBackup(new Blob(), "first").catch(error => error);
     await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce());
     expect(stage.replace).toHaveBeenCalledOnce();
     state.channel.rooms = state.channel.rooms.filter(room => room.id !== "first");
@@ -12728,13 +12781,14 @@ test("room restore stops registration when its committed Browser writer leaves t
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(1);
     expect(await restoring).toMatchObject({ message: "room_restored_connection_failed" });
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("room restore reports a committed replacement when its fresh registration fails", async () => {
   const { session, socket, host, stage } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   try {
-    const restoring = session.restoreRoomBackup(new Blob(), "first");
+    const restoring = page.channel.restoreRoomBackup(new Blob(), "first");
     const failed = expect(restoring).rejects.toThrow("room_restored_connection_failed");
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(2));
     const request = socket.sent.findLast(command => command.type === "host_register")!;
@@ -12744,11 +12798,12 @@ test("room restore reports a committed replacement when its fresh registration f
     expect(host.close).toHaveBeenCalledOnce();
     expect(stage.close).toHaveBeenCalledOnce();
     expect(session.getSnapshot().pending.has("room-backup")).toBe(false);
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("Native room restore preserves the explicit committed failure from its storage owner", async () => {
   const { session, socket, stage, metadata } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   const participantArchive = new Blob(["with originals"]), writerArchive = new Blob(["history only"]);
   vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValue({ metadata, archive: writerArchive, contents: new Map() });
   const hostSessionId = crypto.randomUUID();
@@ -12759,7 +12814,7 @@ test("Native room restore preserves the explicit committed failure from its stor
     .mockResolvedValueOnce(Response.json({ error: "room_restored_connection_failed" }, { status: 409 }));
   vi.stubGlobal("fetch", fetch);
   try {
-    await expect(session.restoreRoomBackup(participantArchive, "first")).rejects.toThrow("room_restored_connection_failed");
+    await expect(page.channel.restoreRoomBackup(participantArchive, "first")).rejects.toThrow("room_restored_connection_failed");
     expect(fetch.mock.calls[1][1].body).toBe(writerArchive);
     expect(fetch.mock.calls.map(call => call[0])).toEqual(["/prototype/channel/hosting", "/prototype/channel/rooms/backup"]);
     expect(stage.replace).not.toHaveBeenCalled();
@@ -12767,7 +12822,7 @@ test("Native room restore preserves the explicit committed failure from its stor
     expect(stage.close).not.toHaveBeenCalled();
     expect(session.getSnapshot().self?.id).toBe("self");
     expect(session.getSnapshot().pending.has("room-backup")).toBe(false);
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test.each([true, false])("Native backup uses its described live host without Browser fallback (includeFiles=%s)", async includeFiles => {
@@ -12816,29 +12871,31 @@ test("a late Native ownership description cannot export a replaced room binding"
 
 test("a refused backup room ID keeps existing storage and never allocates a replacement", async () => {
   const { session, socket, stage, metadata } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "removed" };
   try {
-    const restore = session.restoreRoomBackup(new Blob());
+    const restore = page.channel.restoreRoomBackup(new Blob());
     const failure = expect(restore).rejects.toThrow("backup_room_not_admitted");
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "admit_room", room: { id: "removed" } }));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "error", code: "room_not_in_domain" } });
     await failure;
     expect(stage.replace).not.toHaveBeenCalled();
     expect(socket.sent.some(request => request.type === "create_room")).toBe(false);
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test.each(["close during handshake", "close during admission", "rejected handshake"])("room restore respects the active page after %s", async phase => {
   const { session, socket, metadata } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "imported", creatorId: "archived-user" };
   Object.assign(metadata, { ownCredential: { userId: "archived-user", credential: "archived-credential" } });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId: "domain", user: { id: "archived-user", name: "Archived", avatar: null, version: profileVersion } }))));
-  const state = structuredClone(session.getSnapshot().state!);
+  const state = structuredClone(page.current().getSnapshot().state!);
   state.channel.ownerId = null; state.channel.rooms = [];
   state.users = [{ id: "archived-user", name: "Archived", version: profileVersion }];
   state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
   try {
-    const completion = session.restoreRoomBackup(new Blob()).catch(error => error);
+    const completion = page.channel.restoreRoomBackup(new Blob()).catch(error => error);
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const admission = ChannelSocket.current;
     if (phase === "close during admission") {
@@ -12853,33 +12910,33 @@ test.each(["close during handshake", "close during admission", "rejected handsha
       await ChannelSocket.current.onopen?.();
       expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
     } else {
-      session.close();
+      page.hide();
       expect(await completion).toBeInstanceOf(Error);
       expect(ChannelSocket.current).toBe(admission);
-      expect(session.getSnapshot().connection).toBe("closed");
-      // Page cache resumes this instance; a reload constructs a new one.
-      for (const resumed of [session, new ChannelSession()]) {
-        resumed.start(); await ChannelSocket.current.onopen?.();
-        expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
-        resumed.close();
-      }
+      expect(page.current().getSnapshot().connection).toBe("closed");
+      const retired = page.current();
+      page.show();
+      await vi.waitFor(() => expect(page.current()).not.toBe(retired));
+      await ChannelSocket.current.onopen?.();
+      expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
     }
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("portable import validates the full archive before switching accounts and rejects an unrelated Welcome without persisting it", async () => {
   const { session, socket, stage, metadata, read } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "imported", creatorId: "archived-user" };
   Object.assign(metadata, { ownCredential: { userId: "archived-user", credential: "archived-credential" } });
   const persist = vi.fn(); vi.stubGlobal("localStorage", { getItem: () => null, setItem: persist });
-  const original = structuredClone(session.getSnapshot().state!);
+  const original = structuredClone(page.current().getSnapshot().state!);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId: "domain", user: { id: "archived-user", name: "Archived", avatar: null, version: profileVersion } }))));
   try {
     read.mockRejectedValueOnce(new Error("backup_content_mismatch"));
-    await expect(session.restoreRoomBackup(new Blob())).rejects.toThrow("backup_content_mismatch");
+    await expect(page.channel.restoreRoomBackup(new Blob())).rejects.toThrow("backup_content_mismatch");
     expect(ChannelSocket.current.sent.some(command => command.credential === "archived-credential")).toBe(false);
     expect(socket.sent.some(command => command.type === "admit_room")).toBe(false);
-    const importing = session.restoreRoomBackup(new Blob()), failed = expect(importing).rejects.toThrow("backup_identity_required");
+    const importing = page.channel.restoreRoomBackup(new Blob()), failed = expect(importing).rejects.toThrow("backup_identity_required");
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     expect(socket.sent.some(command => command.type === "admit_room")).toBe(false);
     expect(stage.replace).not.toHaveBeenCalled(); expect(persist).not.toHaveBeenCalled();
@@ -12892,7 +12949,7 @@ test("portable import validates the full archive before switching accounts and r
     const restored = ChannelSocket.current; expect(restored).not.toBe(admission); await restored.onopen?.();
     expect(restored.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
     expect(stage.replace).not.toHaveBeenCalled();
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("an approved App exports only rooms positively matched to its Native session", async () => {
@@ -12923,28 +12980,47 @@ test("an approved App exports only rooms positively matched to its Native sessio
   } finally { session.close(); }
 });
 
-test.each(["registered", "registration-failed", "account-storage-failed", "admission-refused"])("portable import saves the identity matching its restore outcome (%s)", async outcome => {
+test.each(["registered", "registration-failed", "account-storage-failed", "admission-refused", "hidden-commit", "hidden-rejection", "hidden-unconfirmed"])("portable import saves the identity matching its restore outcome (%s)", async outcome => {
   const { session, socket, peer, stage, metadata, nextHost, read } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "imported", creatorId: "archived-user" }; stage.policy = JSON.stringify(metadata.policy);
   Object.assign(metadata, { ownCredential: { userId: "archived-user", credential: "archived-credential" } });
   const runtime = await hosting.loadRoomHosting(); vi.spyOn(runtime.BrowserRoomHost, "storedRoomIds").mockResolvedValue([]);
   nextHost.summary = () => ({ id: "imported", name: "First", creatorId: "archived-user", icon: "couch", access: "public", hidden: false, hasPassword: false });
   const saved = vi.spyOn(localStorage, "setItem");
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId: "domain", user: { id: "archived-user", name: "Archived", avatar: null, version: profileVersion } }))));
-  const cache = vi.spyOn(session.attachments, "restoreRetained").mockResolvedValue(true);
-  const state = structuredClone(session.getSnapshot().state!);
+  const cache = vi.spyOn(ChannelAttachments.prototype, "restoreRetained").mockResolvedValue(true);
+  const state = structuredClone(page.current().getSnapshot().state!);
   await peer.history([message(1)]);
   const offline = { ...state.channel.rooms[0], available: false, delivery: undefined, reading: false, participantSessionIds: [] };
   const imported = { ...state.channel.rooms[0], id: "imported", creatorId: "archived-user", name: "First", available: false, delivery: undefined };
   state.channel.rooms = [imported]; state.channel.ownerId = null; state.users = [{ id: "archived-user", name: "Archived", version: profileVersion }];
   state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
   try {
-    const importing = session.restoreRoomBackup(new Blob());
-    const failed = outcome === "admission-refused" ? expect(importing).rejects.toThrow("hosting_unavailable")
+    const importing = page.channel.restoreRoomBackup(new Blob());
+    const hiddenWriter = outcome.startsWith("hidden-");
+    let finishWriter!: () => void;
+    if (hiddenWriter) stage.replace.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finishWriter = () => outcome === "hidden-commit" ? resolve() : reject(new Error(outcome === "hidden-rejection" ? "storage_failed" : "room_restore_unconfirmed"));
+    }));
+    const failed = hiddenWriter ? expect(importing).rejects.toThrow(outcome === "hidden-rejection" ? "storage_failed"
+      : outcome === "hidden-unconfirmed" ? "room_restore_unconfirmed" : "room_restored_connection_failed")
+      : outcome === "admission-refused" ? expect(importing).rejects.toThrow("hosting_unavailable")
       : outcome === "registration-failed" ? expect(importing).rejects.toThrow("room_restored_connection_failed") : null;
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     expect(socket.sent.some(command => command.type === "admit_room")).toBe(false);
     const admission = ChannelSocket.current; await admission.onopen?.();
+    vi.spyOn(ChannelConversation.prototype, "send").mockResolvedValue(undefined);
+    await vi.waitFor(() => expect(page.current()).not.toBe(session));
+    const candidate = page.current();
+    let competing: Promise<unknown[]> | undefined;
+    const stop = candidate.subscribe(() => {
+      if (candidate.getSnapshot().connection === "connected") {
+        stop();
+        competing = Promise.all([candidate.createRoom({ name: "Other", icon: "couch", access: "public", hidden: false }),
+          candidate.exportRoomBackup("first")].map(action => action.catch(error => error)));
+      }
+    });
     const join = admission.sent.find(command => command.type === "join")!;
     expect(join).toMatchObject({ credential: "archived-credential" });
     for (const field of ["ownerKey", "roomId", "sessionId"]) expect(join).not.toHaveProperty(field);
@@ -12952,7 +13028,8 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
     admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "accepted-credential", sessionId: "new-endpoint",
       state: { ...state, channel: { ...state.channel, rooms: [offline] } } });
     expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
-    expect.soft(session.getSnapshot().messagesByRoom.first).toBeUndefined();
+    expect(await competing).toEqual([new Error("operation_pending"), new Error("operation_pending")]);
+    expect.soft(page.current().getSnapshot().messagesByRoom.first).toBeUndefined();
     await vi.waitFor(() => expect(admission.sent.some(command => command.type === "admit_room")).toBe(true));
     const admissionRequest = admission.sent.find(command => command.type === "admit_room")!;
     expect(admissionRequest.room).toMatchObject({ id: "imported", creatorId: "archived-user" });
@@ -12971,6 +13048,21 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
     }
     admission.receive({ type: "state", state });
     admission.receive({ type: "reply", requestId: admissionRequest.requestId, result: { type: "done" } });
+    if (hiddenWriter) {
+      await vi.waitFor(() => expect(stage.replace).toHaveBeenCalledOnce());
+      page.hide();
+      page.show();
+      expect(ChannelSocket.current).toBe(admission);
+      expect(page.current()).toBe(candidate);
+      finishWriter();
+      await failed;
+      expect(ChannelSocket.current).not.toBe(admission);
+      await ChannelSocket.current.onopen?.();
+      expect(ChannelSocket.current.sent.find(command => command.type === "join")?.credential)
+        .toBe(outcome === "hidden-rejection" ? "credential" : "accepted-credential");
+      expect(stage.close).toHaveBeenCalledOnce();
+      return;
+    }
     await vi.waitFor(() => expect(admission.sent.some(command => command.type === "host_register")).toBe(true));
     expect(read).toHaveBeenCalledOnce(); expect(stage.replace).toHaveBeenCalledOnce(); expect(saved).toHaveBeenCalledWith("piik.channel.prototype.credential", "accepted-credential");
     const registration = admission.sent.find(command => command.type === "host_register")!;
@@ -12978,7 +13070,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
       admission.receive({ type: "reply", requestId: registration.requestId, result: { type: "error", code: "room_host_conflict" } });
       await failed;
       expect(ChannelSocket.current).toBe(admission);
-      expect(session.getSnapshot().self?.id).toBe("archived-user");
+      expect(page.current().getSnapshot().self?.id).toBe("archived-user");
       expect(saved.mock.calls.filter(call => call[0] === "piik.channel.prototype.credential").at(-1))
         .toEqual(["piik.channel.prototype.credential", "accepted-credential"]);
       expect(cache).not.toHaveBeenCalled();
@@ -12996,16 +13088,16 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
     admission.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
     await expect(importing).resolves.toEqual({ roomId: "imported", cached: true }); expect(cache).toHaveBeenCalledOnce();
     if (outcome === "account-storage-failed") {
-      expect(session.getSnapshot().self?.id).toBe("archived-user");
-      expect(session.getSnapshot().error).toBe("backup_identity_not_saved");
+      expect(page.current().getSnapshot().self?.id).toBe("archived-user");
+      expect(page.current().getSnapshot().error).toBe("backup_identity_not_saved");
     }
-    session.close();
+    page.hide();
     const fresh = new ChannelSession();
     try {
       fresh.start(); await ChannelSocket.current.onopen?.();
       expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ credential: outcome === "account-storage-failed" ? "credential" : "accepted-credential" });
     } finally { fresh.close(); }
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test.each(["tail", "first"])("late bulk %s fragments from a cancelled file cannot fail its replacement download", async stale => {
@@ -18190,6 +18282,7 @@ test("hosted room copy waits for the server's new room and restores originals un
 
 test("hosted room archives use the room creator credential independently of App and domain ownership", async () => {
   const { session, socket, state, metadata } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
   const fetch = vi.fn().mockResolvedValueOnce(new Response("room archive"));
   vi.stubGlobal("fetch", fetch);
   try {
@@ -18203,7 +18296,7 @@ test("hosted room archives use the room creator credential independently of App 
     fetch.mockResolvedValueOnce(Response.json({error:"room_restored_connection_failed"},{status:409}));
     const participantArchive = new Blob(["with participant contents"]), writerArchive = new Blob(["validated stripped ZIP"]);
     vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValueOnce({ metadata, archive: writerArchive, contents: new Map() });
-    await expect(session.restoreRoomBackup(participantArchive,"first")).rejects.toThrow("room_restored_connection_failed");
+    await expect(page.channel.restoreRoomBackup(participantArchive,"first")).rejects.toThrow("room_restored_connection_failed");
     expect(fetch.mock.calls[1][0]).toBe("/prototype/channel/rooms/first/backup");
     expect(fetch.mock.calls[1][1].method).toBe("PUT");
     expect(fetch.mock.calls[1][1].body).toBe(writerArchive);
@@ -18215,7 +18308,7 @@ test("hosted room archives use the room creator credential independently of App 
       await expect(session.exportRoomBackup("first", false)).rejects.toThrow("room_host_unavailable");
     }
     expect(fetch).toHaveBeenCalledTimes(2);
-  } finally { session.close(); }
+  } finally { await page.close(); }
 });
 
 test("a full upstream control queue preserves an admitted sibling file range", async () => {

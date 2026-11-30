@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DOMImplementation } from "@xmldom/xmldom";
+import { mountReactDOM } from "./fixtures/react-dom";
 import { ChannelAttachments } from "../src/client/channel/attachments";
 import { ChannelConversation as ConversationView } from "../src/client/channel/components/ChannelConversation";
 import * as hosting from "../src/client/channel/hosting";
@@ -63,21 +63,9 @@ test("prepending history keeps one divider per local day", () => {
 });
 
 function mountComposer() {
-  const page = new DOMImplementation().createDocument("http://www.w3.org/1999/xhtml", "div");
-  Object.assign(page, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
-  const create = page.createElement.bind(page);
-  const createNS = page.createElementNS.bind(page);
-  const element = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, matches: () => false, style: { setProperty() {} } };
-  vi.spyOn(page, "createElement").mockImplementation(name => Object.assign(create(name), element));
-  vi.spyOn(page, "createElementNS").mockImplementation((ns, name) => Object.assign(createNS(ns, name), element));
-  const listen = vi.fn(), container = Object.assign(page.documentElement!, { addEventListener: listen });
-  vi.stubGlobal("window", { document: page, HTMLIFrameElement: class {} });
-  vi.stubGlobal("document", page);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const root = createRoot(container as unknown as HTMLElement);
-  const click = listen.mock.calls.find(([type, , capture]) => type === "click" && !capture)![1];
+  const { container, root, dispatch } = mountReactDOM();
   const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === label);
-  return { container, root, button, retry: () => act(() => click({ type: "click", target: button("Retry"), button: 0 })) };
+  return { container, root, button, retry: () => act(() => dispatch("click", button("Retry"))) };
 }
 
 const fileLimits = { maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,

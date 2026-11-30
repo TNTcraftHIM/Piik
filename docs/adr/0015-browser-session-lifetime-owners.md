@@ -1,7 +1,6 @@
 # ADR-0015: Browser Session Lifetime Owners
 
-- Status: accepted on 2026-11-25; steps 4 and 7 start after the refinements
-  named under Consequences
+- Status: accepted on 2026-11-25
 - Date: 2026-11-24
 
 ## Context
@@ -48,7 +47,11 @@ owner per lifetime. This decision applies that rule to the Browser session.
 6. Replacing the session identity for an archive or domain restore is done by
    the session's owner, `useChannel`, which closes one session and constructs
    the next. A session does not reconnect itself as another identity from
-   inside one of its own actions.
+   inside one of its own actions. The hook owns the restore operation across
+   replacement; the receiving child acquires its restore locks before admission
+   and installs data with its own writer, reader and attachment resources.
+   Page departure retires the active child. The writer's outcome determines the
+   plain account data eligible for a later resume; teardown creates no child.
 7. Inject an external dependency with a production default when a public-action
    test needs control over it.
 
@@ -84,8 +87,10 @@ them through one interface.
   about dependencies between lifetimes.
 - Step 2 changes where failures appear. `ChannelPage.run` discards rejections
   today and relies on the global slot, so page-level display moves first.
-- Step 7 needs a handoff design, because dialogs hold the session reference
-  that `useChannel` creates once.
+- Restore result surfaces survive the planned identity disconnect. Current
+  authority still controls available actions; dismissing a surface does not
+  undo a submitted write. Commit and uncertain-outcome semantics stay with the
+  [room-data owner](../research/channel-storage-and-identity.md).
 - While a step is in progress the file it restructures is on
   [hold](../../CONTRIBUTING.md#working-with-a-second-agent).
 - Core returns one bounded, validated history page per reply. RoomHistory merges

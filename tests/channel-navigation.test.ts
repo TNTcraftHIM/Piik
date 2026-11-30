@@ -13,7 +13,7 @@ const { session, cleanups } = vi.hoisted(() => ({
 // Run the hook's real event handlers without introducing a DOM renderer dependency.
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
-  useState: vi.fn(() => [session]),
+  useState: vi.fn(initial => [initial === null ? null : session, vi.fn()]),
   useRef: (current: unknown) => ({ current }),
   useContext: () => null,
   useCallback: (callback: unknown) => callback,

@@ -203,8 +203,38 @@ function captureCodec(name: string) {
 
 class ChannelCommandRejected extends Error {}
 
+export interface ChannelAccount {
+  credential?: string;
+  ownerBootstrap?: OwnerBootstrap;
+  roomId: string;
+}
+
+export interface ArchivedIdentity {
+  domainId: string;
+  userId: string;
+  credential?: string;
+  ownerKey?: string;
+  skipRoom?: string;
+}
+
+type RestoredRoom = { roomId: string; cached: boolean };
+export type RestoreAsCreator = (identity: ArchivedIdentity,
+  install: (session: ChannelSession, committed: () => void) => Promise<RestoredRoom>) => Promise<RestoredRoom>;
+
 /** The live browser endpoint owns captures and reconnects; browsing owns neither. */
 export class ChannelSession {
+  constructor(account?: ChannelAccount) {
+    if (account) {
+      this.credential = account.credential;
+      this.ownerBootstrap = account.ownerBootstrap;
+      this.roomId = account.roomId;
+    }
+  }
+
+  account(): ChannelAccount {
+    return { credential: this.credential, ownerBootstrap: this.ownerBootstrap, roomId: this.roomId };
+  }
+
   private view: ChannelView = {
     watchPlayers: new Map(), pagePlayer: false, externalScreenInputAvailable: false,
     screenBufferTargetMs: readRoomPreferences("screenBufferTargetMs"),
@@ -238,8 +268,7 @@ export class ChannelSession {
   private retry: ReturnType<typeof setTimeout> | null = null;
   private recoveryDeadline: ReturnType<typeof setTimeout> | null = null;
   private closed = true;
-  private identityGeneration = 0;
-  private previousRoomAccount?: { credential?: string; ownerBootstrap?: OwnerBootstrap; roomId: string };
+  private provisionalCreator = false;
   private releaseDebug?: () => void;
   private feedbackAudio = new FeedbackAudio();
   private feedbackImports = new Map<FeedbackCue, symbol>();
@@ -616,7 +645,7 @@ export class ChannelSession {
       if (this.view.sessionId && !resumed) this.releaseMedia();
       if (!resumed) this.releaseHosts();
       this.credential = event.credential;
-      const saved = !this.previousRoomAccount && stored(credentialKey, event.credential) === event.credential;
+      const saved = !this.provisionalCreator && stored(credentialKey, event.credential) === event.credential;
       const owner = event.state.sessions.find(session => session.id === event.sessionId)?.userId === event.state.channel.ownerId;
       if (bootstrap && owner) {
         this.ownerBootstrap = undefined;
@@ -669,6 +698,7 @@ export class ChannelSession {
       }
       this.browse(this.roomId);
       if (!skipRestoreRoom) void this.acceptInvitation().catch(() => {});
+      if (bootstrap?.restoredOwner && !saved) this.patch({ error: "backup_identity_not_saved" });
       for (const command of this.signals.splice(0)) {
         if (event.state.pairs.some(pair => pair.id === command.pairId)) this.write(command);
       }
@@ -1868,7 +1898,7 @@ export class ChannelSession {
     check(); return archive;
   }
 
-  private roomArchiveAction<T>(roomId: string | undefined, work: () => Promise<T>): Promise<T> {
+  roomArchiveAction<T>(roomId: string | undefined, work: () => Promise<T>): Promise<T> {
     return this.action("room-backup", () => this.action(roomId ? `room:${roomId}` : "create-room", work, false), false);
   }
 
@@ -1930,7 +1960,7 @@ export class ChannelSession {
     });
   }
 
-  private async admitBackupIdentity(metadata: RoomBackupMetadata): Promise<number | undefined> {
+  private async archivedCreator(metadata: RoomBackupMetadata): Promise<ArchivedIdentity | undefined> {
     if (metadata.policy.creatorId === this.view.self?.id) return;
     const check = this.sessionContext(), archived = metadata.ownCredential;
     if (!archived || archived.userId !== metadata.policy.creatorId) throw new Error("backup_identity_required");
@@ -1938,16 +1968,15 @@ export class ChannelSession {
     if (!response.ok) throw new Error("backup_identity_required");
     const identity = z.object({ domainId: z.string(), user: userSchema }).parse(await response.json()); check();
     if (identity.domainId !== metadata.domainId || identity.user.id !== archived.userId) throw new Error("backup_identity_required");
-    return this.connectBackupIdentity(metadata.domainId, archived.userId, { credential: archived.credential }, metadata.policy.id);
+    return { domainId: metadata.domainId, userId: archived.userId, credential: archived.credential, skipRoom: metadata.policy.id };
   }
 
-  private async connectBackupIdentity(domainId: string, userId: string, identity: { credential?: string; ownerKey?: string },
-    skipRoom?: string): Promise<number> {
-    this.close();
-    if (skipRoom) this.previousRoomAccount = { credential: this.credential, ownerBootstrap: this.ownerBootstrap, roomId: this.roomId };
-    this.credential = identity.credential; this.roomId = "";
+  async admitArchive(identity: ArchivedIdentity): Promise<void> {
+    const { domainId, userId, skipRoom } = identity;
+    this.provisionalCreator = !!skipRoom;
+    this.credential = identity.credential;
+    this.roomId = "";
     this.ownerBootstrap = identity.ownerKey === undefined ? undefined : { key: identity.ownerKey, restoredOwner: { domainId, userId } };
-    const generation = this.identityGeneration;
     const lifetime = this.captureLifetime.signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let abort: (() => void) | undefined;
@@ -1967,14 +1996,6 @@ export class ChannelSession {
         });
       });
       lifetime.throwIfAborted();
-      return generation;
-    } catch (error) {
-      if (generation === this.identityGeneration) {
-        this.close();
-        if (skipRoom) this.start();
-        else if (identity.ownerKey !== undefined) this.patch({ error: "domain_restored_connection_failed" });
-      }
-      throw error;
     } finally {
       clearTimeout(timer);
       if (abort) lifetime.removeEventListener("abort", abort);
@@ -2039,37 +2060,31 @@ export class ChannelSession {
     return archive;
   }, false);
 
-  restoreDomainBackup = (archive: Blob): Promise<DomainSettings> => this.action("domain-backup", async () => {
+  withDomainBackup<T>(work: () => Promise<T>): Promise<T> { return this.action("domain-backup", work, false); }
+
+  async prepareDomainRestore(archive: Blob) {
     const owner = this.domainBackupOwner();
     const metadata = await readBackup(archive);
     owner.current();
     if (metadata.kind !== "domain") throw new Error("expected_domain_backup");
-    this.close();
-    const generation = this.identityGeneration;
-    const canResume = () => generation === this.identityGeneration && this.closed && !this.socket;
-    try {
-      const domainId = await owner.native.restore(archive);
-      if (domainId !== metadata.state.id) throw new Error("domain_restore_unconfirmed");
-    } catch (error) {
-      const code = error instanceof Error ? error.message : undefined;
-      if (code !== "domain_restored_connection_failed") {
-        if (canResume()) {
-          if (code === "domain_restore_unconfirmed") this.patch({ error: code });
-          else this.start();
-        }
-        throw error;
+    const identity: ArchivedIdentity = { domainId: metadata.state.id, userId: metadata.state.ownerId, ownerKey: metadata.ownerKey };
+    const account: ChannelAccount = { roomId: "", ownerBootstrap: { key: metadata.ownerKey, restoredOwner: { domainId: identity.domainId, userId: identity.userId } } };
+    return { identity, account, submit: async () => {
+      try {
+        const domainId = await owner.native.restore(archive);
+        if (domainId !== identity.domainId) throw new Error("domain_restore_unconfirmed");
+      } catch (error) {
+        if (!(error instanceof Error && error.message === "domain_restored_connection_failed")) throw error;
       }
-    }
-    if (!canResume()) throw new Error("disconnected");
-    try {
-      await this.connectBackupIdentity(metadata.state.id, metadata.state.ownerId, { ownerKey: metadata.ownerKey });
-    } catch {
-      throw new Error("domain_restored_connection_failed");
-    }
-    if (stored(credentialKey) !== this.credential) this.patch({ error: "backup_identity_not_saved" });
-    const { name, icon, askUnnamedMemberName } = this.view.state!.channel;
-    return { name, icon, askUnnamedMemberName };
-  }, false);
+    } };
+  }
+
+  commitCreator(): void {
+    this.provisionalCreator = false;
+    if (stored(credentialKey, this.credential) !== this.credential) this.patch({ error: "backup_identity_not_saved" });
+    try { history.replaceState(null, "", location.pathname + location.search); }
+    catch { /* The active session already uses the imported account. */ }
+  }
 
   inspectRoomCopy = async (archive: Blob) => {
     const metadata = await readBackup(archive);
@@ -2135,10 +2150,10 @@ export class ChannelSession {
     }
   }
 
-  restoreRoomBackup = (archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }> =>
-    this.roomArchiveAction(roomId, () => this.restoreRoomArchive(archive, roomId));
+  installRoomBackup = (archive: Blob, roomId: string | undefined, restoreAsCreator: RestoreAsCreator): Promise<RestoredRoom> =>
+    this.roomArchiveAction(roomId, () => this.restoreRoomArchive(archive, roomId, restoreAsCreator));
 
-  private async restoreRoomArchive(archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }> {
+  private async restoreRoomArchive(archive: Blob, roomId: string | undefined, restoreAsCreator: RestoreAsCreator): Promise<RestoredRoom> {
     const initial = this.sessionContext(), owner = roomId ? await this.backupOwner(roomId) : undefined;
     initial();
     if (this.view.state!.channel.hostingMode === "hosted" && !owner?.native) throw new Error("room_host_unavailable");
@@ -2164,30 +2179,27 @@ export class ChannelSession {
       });
       initial(); owner?.current();
       if (metadata.kind !== "room") throw new Error("invalid_backup");
-      return await this.installRoomHistory(metadata, contents, { kind: "restore", archive, stage, owner });
+      const source = { kind: "restore" as const, archive, stage, owner };
+      if (!owner && this.view.state!.channel.rooms.some(room => room.id === metadata.policy.id && room.available)) throw new Error("room_host_conflict");
+      if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
+      const creator = await this.archivedCreator(metadata);
+      initial();
+      return creator
+        ? await restoreAsCreator(creator, (receiver, retainCreator) =>
+            receiver.installRoomHistory(metadata, contents, { kind: "restore", archive, stage }, retainCreator))
+        : await this.installRoomHistory(metadata, contents, source);
     } finally {
       await stage?.close().catch(() => {});
     }
   }
 
-  private async installRoomHistory(metadata: RoomBackupMetadata, contents: ReadonlyMap<string, File>, source: RoomHistorySource): Promise<{ roomId: string; cached: boolean }> {
+  private async installRoomHistory(metadata: RoomBackupMetadata, contents: ReadonlyMap<string, File>, source: RoomHistorySource, retainCreator?: () => void): Promise<RestoredRoom> {
     const owner = source.kind === "restore" ? source.owner : undefined;
     const target = metadata.policy.id;
     if (!owner && this.view.state!.channel.rooms.some(room => room.id === target && room.available)) throw new Error("room_host_conflict");
     if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
-    let identityGeneration: number | undefined, committed = false;
-    const keepImportedAccount = () => {
-      if (identityGeneration !== this.identityGeneration) return;
-      this.previousRoomAccount = undefined;
-      if (stored(credentialKey, this.credential) !== this.credential) this.patch({ error: "backup_identity_not_saved" });
-      if (typeof history !== "undefined") {
-        try { history.replaceState(null, "", location.pathname + location.search); }
-        catch { /* The active session already uses the imported account. */ }
-      }
-    };
+    let committed = false;
     try {
-      if (source.kind === "restore") identityGeneration = await this.admitBackupIdentity(metadata);
-      if (identityGeneration !== undefined && identityGeneration !== this.identityGeneration) throw new Error("disconnected");
       const check = this.sessionContext();
       const app = this.app?.connected ? this.app : undefined;
       const native = owner?.native ?? (!owner && app ? { restore: (blob: Blob) => app.restoreRoom(blob) } : undefined);
@@ -2202,7 +2214,7 @@ export class ChannelSession {
         check(); owner?.current();
         if (!owner && (this.app !== app || !app?.connected)) throw new Error("app_disconnected");
         const restored = await native.restore(archive);
-        committed = true; keepImportedAccount();
+        committed = true; retainCreator?.();
         check();
         if (restored.id !== target) throw new Error("backup_room_mismatch");
         if (!owner && app) {
@@ -2224,7 +2236,7 @@ export class ChannelSession {
             if (source.kind === "copy") await stage.createRoom(JSON.stringify(metadata.policy), cancel.signal);
             else await stage.replace(cancel.signal);
             committed = true;
-            keepImportedAccount();
+            retainCreator?.();
             if (!owner) requestBrowserRoomPersistence();
           }
           finally { cancel.dispose(); }
@@ -2245,10 +2257,9 @@ export class ChannelSession {
     } catch (error) {
       if (committed) throw new Error("room_restored_connection_failed");
       if (roomRestoreRecovery(error)) {
-        keepImportedAccount();
+        retainCreator?.();
         throw error;
       }
-      if (identityGeneration === this.identityGeneration) { this.close(); this.start(); }
       if (error instanceof Error && error.message === "room_not_in_domain") throw new Error("backup_room_not_admitted");
       throw error;
     }
@@ -4062,14 +4073,7 @@ export class ChannelSession {
   }
 
   close = (): void => {
-    this.identityGeneration++;
     this.closeConnection();
-    if (this.previousRoomAccount) {
-      this.credential = this.previousRoomAccount.credential;
-      this.ownerBootstrap = this.previousRoomAccount.ownerBootstrap;
-      this.roomId = this.previousRoomAccount.roomId;
-      this.previousRoomAccount = undefined;
-    }
   };
 
   private closeConnection(): void {

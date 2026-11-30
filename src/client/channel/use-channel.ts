@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChannelSession } from "./session";
+import { ChannelSession, type ChannelAccount, type RestoreAsCreator } from "./session";
 import type { ChannelController } from "./types";
 
 declare global {
@@ -37,38 +37,158 @@ export function useProfileDirectory(queryProfiles: ChannelController["queryProfi
   return { ids: directory.ids, next: directory.next, loading: directory.status === "loading", failed: directory.status === "failed", load };
 }
 
-export function useChannel(): ChannelController {
-  const [session] = useState(() => new ChannelSession());
+interface RestoreOperation {
+  key: "room-backup" | "domain-backup";
+}
+
+export function useChannel(initialSession?: ChannelSession): ChannelController {
+  const [session, setSession] = useState(() => initialSession ?? new ChannelSession());
+  const active = useRef<ChannelSession | null>(session);
+  const present = useRef(true);
+  const resume = useRef<{ account: ChannelAccount; manualError?: string } | null>(null);
+  const restore = useRef<RestoreOperation | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<RestoreOperation | null>(null);
   const view = useSyncExternalStore(session.subscribe, session.getSnapshot);
+
+  function retire() {
+    const child = active.current;
+    if (!child) return;
+    resume.current ??= { account: child.account() };
+    active.current = null;
+    if (child.getSnapshot().connection !== "closed") child.close();
+  }
+
+  function install(account: ChannelAccount) {
+    const child = new ChannelSession(account);
+    active.current = child;
+    setSession(child);
+    return child;
+  }
+
+  function resumePage(explicit = false) {
+    const wanted = resume.current;
+    if (!present.current || restore.current || active.current || !wanted || (wanted.manualError && !explicit)) return;
+    resume.current = null;
+    install(wanted.account).start();
+  }
+
+  const reconnect = () => {
+    if (restore.current || !present.current) return;
+    if (active.current) active.current.reconnect();
+    else resumePage(true);
+  };
+
   useEffect(() => {
-    const accept = () => {
-      void session.acceptInvitation().catch(() => {});
+    present.current = true;
+    if (active.current) active.current.start();
+    else resumePage();
+    const close = () => {
+      present.current = false;
+      if (restore.current) retire();
+      else active.current?.close();
     };
+    const accept = () => { void active.current?.acceptInvitation().catch(() => {}); };
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      present.current = true;
+      if (active.current && !restore.current) active.current.start();
+      else resumePage();
+    };
+    const returned = () => { if (document.visibilityState === "visible") { void active.current?.resumeWatches(); } };
+    const refresh = (event: StorageEvent) => active.current?.refreshReadMarkers(event);
     window.addEventListener("hashchange", accept);
-    return () => window.removeEventListener("hashchange", accept);
-  }, [session]);
-  useEffect(() => {
-    session.start();
-    const close = () => session.close();
-    const restored = (event: PageTransitionEvent) => { if (event.persisted) session.start(); };
-    const returned = () => { if (document.visibilityState === "visible") { void session.resumeWatches(); } };
     window.addEventListener("pagehide", close);
     window.addEventListener("pageshow", restored);
     window.addEventListener("focus", returned);
-    window.addEventListener("storage", session.refreshReadMarkers);
+    window.addEventListener("storage", refresh);
     document.addEventListener("visibilitychange", returned);
-    if (import.meta.env.DEV) window.__channelGate = { session, snapshot: session.getSnapshot };
     return () => {
+      window.removeEventListener("hashchange", accept);
       window.removeEventListener("pagehide", close);
       window.removeEventListener("pageshow", restored);
       window.removeEventListener("focus", returned);
-      window.removeEventListener("storage", session.refreshReadMarkers);
+      window.removeEventListener("storage", refresh);
       document.removeEventListener("visibilitychange", returned);
-      if (window.__channelGate?.session === session) delete window.__channelGate;
-      session.close();
+      present.current = false;
+      restore.current = null;
+      active.current?.close();
     };
+  }, []);
+  useEffect(() => {
+    if (import.meta.env.DEV) window.__channelGate = { session, snapshot: session.getSnapshot };
+    return () => { if (window.__channelGate?.session === session) delete window.__channelGate; };
   }, [session]);
-  return { ...view,
+
+  async function restoring<T>(key: RestoreOperation["key"], work: (current: () => void) => Promise<T>): Promise<T> {
+    if (!present.current || session !== active.current) throw new Error("disconnected");
+    if (restore.current) throw new Error("operation_pending");
+    const op = { key };
+    restore.current = op;
+    setPendingRestore(op);
+    const current = () => { if (restore.current !== op) throw new Error("disconnected"); };
+    try { return await work(current); }
+    finally { if (restore.current === op) { restore.current = null; setPendingRestore(null); resumePage(); } }
+  }
+
+  const restoreDomainBackup: ChannelController["restoreDomainBackup"] = file => restoring("domain-backup", current =>
+    session.withDomainBackup(async () => {
+      const prepared = await session.prepareDomainRestore(file);
+      current();
+      retire();
+      try { await prepared.submit(); }
+      catch (error) {
+        current();
+        if (error instanceof Error && error.message === "domain_restore_unconfirmed") resume.current!.manualError = error.message;
+        throw error;
+      }
+      current();
+      resume.current = { account: prepared.account };
+      if (!present.current) throw new Error("domain_restored_connection_failed");
+      const next = install(prepared.account);
+      resume.current = null;
+      try {
+        await next.withDomainBackup(() => next.admitArchive(prepared.identity));
+        current();
+        if (active.current !== next) throw new Error("disconnected");
+      } catch {
+        current();
+        if (active.current === next) {
+          retire();
+          resume.current!.manualError = "domain_restored_connection_failed";
+        }
+        throw new Error("domain_restored_connection_failed");
+      }
+      const { name, icon, askUnnamedMemberName } = next.getSnapshot().state!.channel;
+      return { name, icon, askUnnamedMemberName };
+    }));
+
+  const restoreRoomBackup: ChannelController["restoreRoomBackup"] = (file, roomId) => restoring("room-backup", current => {
+    const asCreator: RestoreAsCreator = async (identity, installRoom) => {
+      current();
+      retire();
+      const next = install({ roomId: "" });
+      const retainCreator = () => {
+        current();
+        next.commitCreator();
+        resume.current = active.current === next ? null : { account: next.account() };
+      };
+      try {
+        return await next.roomArchiveAction(roomId, async () => {
+          await next.admitArchive(identity);
+          current();
+          if (active.current !== next) throw new Error("disconnected");
+          return installRoom(next, retainCreator);
+        });
+      } catch (error) {
+        current();
+        if (resume.current && active.current === next) retire();
+        throw error;
+      }
+    };
+    return session.installRoomBackup(file, roomId, asCreator);
+  });
+  const pending = pendingRestore ? new Set([...view.pending, pendingRestore.key]) : view.pending;
+  return { ...view, pending, error: resume.current?.manualError ?? view.error,
     prepareWatchPage: session.prepareWatchPage, watchPage: session.watchPage, selectWatchPage: session.selectWatchPage, selectWatchBrowserSource: session.selectWatchBrowserSource, focusWatch: session.focusWatch, focusWatchPage: session.focusWatchPage,
     inspectWatchMpdSource: session.inspectWatchMpdSource, selectWatchMpdSource: session.selectWatchMpdSource, selectWatchIndexedSource: session.selectWatchIndexedSource, selectWatchForwardSource: session.selectWatchForwardSource,
     watchMediaChoices: session.watchMediaChoices, setWatchByteSource: session.setWatchByteSource,
@@ -99,12 +219,12 @@ export function useChannel(): ChannelController {
     clearLocalRoomCache: session.clearLocalRoomCache,
     roomTopology: session.roomTopology, connectionMetrics: session.connectionMetrics, appConnectionMetrics: session.appConnectionMetrics,
     hostMediaTargets: session.hostMediaTargets, clearHostMedia: session.clearHostMedia,
-    exportDomainBackup: session.exportDomainBackup, restoreDomainBackup: session.restoreDomainBackup,
+    exportDomainBackup: session.exportDomainBackup, restoreDomainBackup,
     createRoom: session.createRoom, updateRoom: session.updateRoom, deleteRoom: session.deleteRoom, enterRoom: session.enterRoom,
     setForwardingLimit: session.setForwardingLimit,
     appRelayCapacity: session.appRelayCapacity, setAppRelayOverride: session.setAppRelayOverride,
     nativeRoomOpenFailure: session.nativeRoomOpenFailure,
-    roomBackupAvailable: session.roomBackupAvailable, exportRoomBackup: session.exportRoomBackup, restoreRoomBackup: session.restoreRoomBackup,
+    roomBackupAvailable: session.roomBackupAvailable, exportRoomBackup: session.exportRoomBackup, restoreRoomBackup,
     exportRoomCopy: session.exportRoomCopy, inspectRoomCopy: session.inspectRoomCopy, importRoomCopy: session.importRoomCopy,
     invitationPending: session.invitationPending, createRoomInvite: session.createRoomInvite, getRoomInvite: session.getRoomInvite, revokeRoomAccess: session.revokeRoomAccess,
     attachments: session.attachments, loadHistory: session.loadHistory, loadLatestHistory: session.loadLatestHistory,
@@ -126,6 +246,6 @@ export function useChannel(): ChannelController {
     setMicrophoneMode: session.setMicrophoneMode, setActivationThreshold: session.setActivationThreshold,
     talk: session.talk, microphoneLevel: session.microphoneLevel,
     setVoiceVolume: session.setVoiceVolume, setVoiceMuted: session.setVoiceMuted,
-    setDeafened: session.setDeafened, clearError: session.clearError, reconnect: session.reconnect, joinAsNewIdentity: session.joinAsNewIdentity,
+    setDeafened: session.setDeafened, clearError: session.clearError, reconnect, joinAsNewIdentity: session.joinAsNewIdentity,
   };
 }
