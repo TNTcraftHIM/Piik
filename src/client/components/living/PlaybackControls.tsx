@@ -19,6 +19,7 @@ import "./floating-panel.css";
 type PlaybackVisibility = ReturnType<typeof usePlaybackControlsVisibility>;
 export type SharingAudioControl = Pick<ViewerAudioSnapshot, "level" | "muted"> & {
   available: boolean;
+  switchingSource?: boolean;
   onChange: (level: number, muted: boolean) => void;
 };
 
@@ -135,6 +136,7 @@ export function PlaybackControls({
 
   return <PlaybackControlsView controlsRef={controlsRef} visibility={visibility} audio={displayedAudio}
     sharingAudio={controlsSharingAudio} audioControlAvailable={sharingAudio?.available}
+    switchingAudioSource={sharingAudio?.switchingSource}
     paused={paused} hasAudio={hasAudio && audioAvailable !== false} canPlay={canPlay} theaterMode={theaterMode}
     fullscreen={fullscreen} fullscreenFailed={fullscreenFailed} picture={picture}
     togglePlayback={togglePlayback} toggleFullscreen={toggleFullscreen}
@@ -155,7 +157,7 @@ export function PlaybackControlsView({
   controlsRef, visibility, audio, paused, hasAudio, canPlay, theaterMode,
   fullscreen, fullscreenFailed, picture, togglePlayback, toggleFullscreen,
   toggleMute, setLevel, onToggleTheater, onReconnect, reconnectAvailable, overlayAction, overlaySettings, remoteActions, settings,
-  sharingAudio = false, audioControlAvailable = true,
+  sharingAudio = false, audioControlAvailable = true, switchingAudioSource = false,
 }: {
   controlsRef?: RefObject<HTMLDivElement | null>; visibility?: PlaybackVisibility;
   audio: ViewerAudioSnapshot; paused: boolean; hasAudio: boolean; canPlay: boolean;
@@ -166,7 +168,7 @@ export function PlaybackControlsView({
   setLevel: (level: number) => void; onToggleTheater: () => void; onReconnect?: () => void;
   reconnectAvailable?: boolean; overlayAction?: ReactNode; overlaySettings?: ReactNode; remoteActions?: ReactNode;
   settings?: PlaybackSettingsProps;
-  sharingAudio?: boolean; audioControlAvailable?: boolean;
+  sharingAudio?: boolean; audioControlAvailable?: boolean; switchingAudioSource?: boolean;
 }) {
   const { t, vis, lang } = useCopy();
   const showSoundHelp = canPlay && !hasAudio && !sharingAudio;
@@ -180,7 +182,10 @@ export function PlaybackControlsView({
   }, [barRef]);
   const silent = audio.muted || audio.level === 0;
   const percent = Math.round(audio.level * 100);
-  const volumeTitle = !hasAudio ? "playback.noAudio" : sharingAudio ? !audioControlAvailable ? "host.shareVolume.unavailable" : "host.shareVolume"
+  const audioBlocked = switchingAudioSource || !hasAudio || !audioControlAvailable;
+  const audioBlockedTitle = switchingAudioSource ? "host.switchingSource"
+    : !hasAudio ? "playback.noAudio" : "host.shareVolume.unavailable";
+  const volumeTitle = audioBlocked ? audioBlockedTitle : sharingAudio ? "host.shareVolume"
     : audio.boostAvailable ? "playback.volume" : "playback.volumeBasic";
   const pipTitle = picture.failed ? "playback.pipFailed" : !picture.supported ? "playback.pipUnavailable"
     : picture.active ? "playback.exitPip" : !canPlay ? "playback.pipWaiting" : "playback.pip";
@@ -211,15 +216,15 @@ export function PlaybackControlsView({
             disabled={!canPlay} onClick={togglePlayback} />
           <Btn icon={!hasAudio || silent ? "speakerOff" : "speaker"}
             draw="playback-sound"
-            title={!hasAudio ? "playback.noAudio" : !audioControlAvailable ? "host.shareVolume.unavailable"
+            title={audioBlocked ? audioBlockedTitle
               : sharingAudio ? silent ? "host.shareVolume.unmute" : "host.shareVolume.mute" : silent ? "playback.unmute" : "playback.mute"}
-            hint={!hasAudio ? "hint-no-audio" : silent ? "hint-unmute" : "hint-mute"} disabled={!hasAudio || !audioControlAvailable}
+            hint={!hasAudio ? "hint-no-audio" : silent ? "hint-unmute" : "hint-mute"} disabled={audioBlocked}
             onClick={toggleMute} />
           <Tooltip kind={!hasAudio ? "hint-no-audio" : audio.boostAvailable ? "hint-volume" : "hint-volume-basic"}
             text={vis ? undefined : t(volumeTitle)}
             className="lr-playback-volume">
             <input type="range" min={0} max={audio.boostAvailable ? 200 : 100} step={1}
-              value={hasAudio ? percent : 0} disabled={!hasAudio || !audioControlAvailable}
+              value={hasAudio ? percent : 0} disabled={audioBlocked}
               aria-label={t(volumeTitle)}
               aria-valuetext={hasAudio ? `${percent}%` : t("playback.noAudio")}
               onChange={(event) => setLevel(Number(event.target.value) / 100)} />

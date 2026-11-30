@@ -405,6 +405,7 @@ export function HostPage({
   const [stream, setStream] = useState<MediaStream | null>(null);
   const hostAudioRef = useRef<HostAudio | null>(null);
   const [shareVolume, setShareVolume] = useState({ level: 1, muted: false });
+  const shareVolumeRef = useRef(shareVolume);
   const shareVolumeChangeRef = useRef<object | null>(null);
   const audioAvailableRef = useRef(false);
   const [commentary, setCommentary] = useState(false);
@@ -991,7 +992,7 @@ export function HostPage({
     setCommentary(false); setCommentaryBusy(false);
     setCommentaryInput({ deviceId: "", volume: 1, voiceProcessing: true });
     shareVolumeChangeRef.current = null;
-    setShareVolume({ level: 1, muted: false });
+    commitShareVolume({ level: 1, muted: false });
     streamRef.current?.getTracks().forEach((track) => track.stop());
     retiringStreamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -1487,7 +1488,8 @@ export function HostPage({
       if (replacement) {
         if (sharingPausedRef.current) await client.setPaused(nativeShareId, true);
         if (client.health.nativeMedia.shareVolume) {
-          await client.setShareVolume(nativeShareId, shareVolume.muted ? 0 : shareVolume.level);
+          const { muted, level } = shareVolumeRef.current;
+          await client.setShareVolume(nativeShareId, muted ? 0 : level);
         }
       }
       if (!isCurrentShare(generation, shareGeneration) || (replacement && sourceSwitchRef.current !== replacement)) {
@@ -2078,20 +2080,33 @@ export function HostPage({
     }
   }
 
+  function commitShareVolume(settings: typeof shareVolume): void {
+    shareVolumeRef.current = settings;
+    setShareVolume(settings);
+  }
+
   function changeShareVolume(level: number, muted: boolean): void {
     const generation = activeGenerationRef.current;
-    const shareId = nativeShareGenerationRef.current;
-    if (generation === null) return;
+    if (generation === null || sourceSwitchRef.current) return;
     const token = {};
     shareVolumeChangeRef.current = token;
     const volume = muted ? 0 : level;
-    const update = nativeModeRef.current && shareId
-      ? nativeConnection.current!.setShareVolume(shareId, volume)
-      : Promise.resolve(hostAudioRef.current?.setVolume(volume));
-    void update.then(() => {
-      if (isCurrentGeneration(generation) && shareVolumeChangeRef.current === token) setShareVolume({ level, muted });
+    if (!nativeModeRef.current) {
+      const audio = hostAudioRef.current;
+      if (!audio) return;
+      audio.setVolume(volume);
+      commitShareVolume({ level, muted });
+      return;
+    }
+    const client = nativeConnection.current;
+    const shareId = nativeShareGenerationRef.current;
+    if (!client || !shareId) return;
+    const current = () => isCurrentGeneration(generation) && shareVolumeChangeRef.current === token &&
+      nativeModeRef.current && nativeConnection.current === client && nativeShareGenerationRef.current === shareId;
+    void client.setShareVolume(shareId, volume).then(() => {
+      if (current()) commitShareVolume({ level, muted });
     }).catch(error => {
-      if (isCurrentGeneration(generation) && shareVolumeChangeRef.current === token) setNoticeError(error, "sourceAudio");
+      if (current()) setNoticeError(error, "sourceAudio");
     });
   }
 
@@ -3263,7 +3278,8 @@ export function HostPage({
     }, enabled => {
       if (isCurrentShare(generation, shareGeneration) && hostAudioRef.current === audio) setCommentary(enabled);
     });
-    audio.setVolume(shareVolume.muted ? 0 : shareVolume.level);
+    const { muted, level } = shareVolumeRef.current;
+    audio.setVolume(muted ? 0 : level);
     return audio;
   }
 
@@ -3438,6 +3454,8 @@ export function HostPage({
         delete token.retireNative;
         reboundPeerIds.push(...retireNativeSenderPeers());
         disposeNativeShare();
+        const { muted, level } = shareVolumeRef.current;
+        audio.setVolume(muted ? 0 : level);
         hostAudioRef.current = audio;
         audioAvailableRef.current = audio.audioAvailable;
         signalRef.current?.setAudioAvailable(audio.audioAvailable);
@@ -4042,7 +4060,7 @@ export function HostPage({
                 style={{ objectFit: pictureFit }} aria-label={t("host.stageAria")} />
             ) : null}
             {(stream || nativeActive) && <PlaybackControls videoRef={videoRef} stream={stream}
-              sharingAudio={{ ...shareVolume, available: nativeActive
+              sharingAudio={{ ...shareVolume, switchingSource, available: nativeActive
                 ? !!nativeConnection.current?.health.nativeMedia.shareVolume : hostAudioRef.current?.commentaryAvailable === true,
                 onChange: changeShareVolume }}
               audioAvailable={audioAvailableRef.current}

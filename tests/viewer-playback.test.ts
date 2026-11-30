@@ -1,8 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PlaybackControlsView } from "../src/client/components/living/PlaybackControls";
+import { setCopy } from "../src/client/ui/copy";
 
 import { mediaElementPlaybackFailed, nextViewerMediaBinding, playbackFailure, prepareViewerPlayback } from "../src/client/media/viewer-playback.ts";
 
 describe("Viewer playback binding", () => {
+  it("disables share volume during capture replacement and reports the current action", () => {
+    setCopy({ lang: "zh", vis: false });
+    const render = (switchingAudioSource: boolean) => renderToStaticMarkup(createElement(PlaybackControlsView, {
+      audio: { level: 1, muted: false, boostAvailable: true },
+      paused: false, hasAudio: true, canPlay: true, theaterMode: false,
+      fullscreen: { supported: false, ready: false, active: false },
+      picture: { active: false, supported: false, failed: false, toggle: vi.fn() },
+      togglePlayback: vi.fn(), toggleFullscreen: vi.fn(), toggleMute: vi.fn(), setLevel: vi.fn(), onToggleTheater: vi.fn(),
+      sharingAudio: true, switchingAudioSource,
+    }));
+    const busy = render(true);
+    expect(busy).toMatch(/<input[^>]+type="range"[^>]+disabled=""[^>]+aria-label="正在切换来源"/);
+    expect(busy).not.toContain("更新 Piik App 后可调节分享音量");
+    expect(render(false)).not.toMatch(/<input[^>]+type="range"[^>]+disabled=""/);
+  });
+
   it("recognizes decoding and unsupported media from the active element", () => {
     expect(mediaElementPlaybackFailed({ code: 3 })).toBe(true);
     expect(mediaElementPlaybackFailed({ code: 4 })).toBe(true);
