@@ -48,7 +48,7 @@ vi.mock("node:child_process", async (original) => ({
       if (source.scenario === "archive-failure") return { status: 1, stderr: "archive interrupted" };
     } else if (args[0] === "-tzf") {
       stdout = "LICENSE\nREVISION\nTHIRD-PARTY-NOTICES.txt\npiik-server\nweb/\nweb/index.html\nweb/assets/\nweb/assets/index-fixture.js\nweb/adapter.wasm\n";
-    } else if (args[0] === "-xzf") {
+    } else if (args[0] === "-xzf" || args[0] === "-xpzf") {
       cpSync(join(source.workspace, "runtime"), args[args.indexOf("-C") + 1]!, { recursive: true });
     } else {
       throw new Error(`Unexpected build operation: ${command} ${args.join(" ")}`);
@@ -56,6 +56,16 @@ vi.mock("node:child_process", async (original) => ({
     return { status: 0, stdout, stderr: "" };
   },
 }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, statSync: (path: Parameters<typeof fs.statSync>[0]) => {
+    const stat = fs.statSync(path);
+    if (path === join(source.workspace, "verify", "piik-server")) {
+      stat.mode = 0o100000 | (source.scenario === "archive-mode" ? 0o644 : 0o755);
+    }
+    return stat;
+  } };
+});
 vi.mock("../scripts/build-channel-web.mjs", () => ({
   buildChannelWeb: () => {
     source.webBuilds++;
@@ -72,7 +82,7 @@ vi.mock("../scripts/package-licenses.mjs", () => ({
 vi.mock("../scripts/release-version.mjs", () => ({ buildVersion: () => "development" }));
 vi.mock("../scripts/archive-tool.mjs", () => ({ tarExecutable: () => "fixture-tar" }));
 
-it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "existing", "dynamic-loader", "dynamic-library", "shared-web", "shared-replaced", "wrong-web"] as const)(
+it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "archive-mode", "existing", "dynamic-loader", "dynamic-library", "shared-web", "shared-replaced", "wrong-web"] as const)(
   "exports a Server release only after all tracked inputs are settled (%s)", async (scenario) => {
     const root = mkdtempSync(join(tmpdir(), "piik-server-package-"));
     const output = join(root, "release");
@@ -122,7 +132,7 @@ it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "exi
         expect(readFileSync(join(output, "user.txt"), "utf8")).toBe("keep");
       } else {
         const expected = { dirty: "clean Git checkout", revision: "package source",
-          "docker-failure": "container failed", "archive-failure": "archive interrupted",
+          "docker-failure": "container failed", "archive-failure": "archive interrupted", "archive-mode": "must have mode 0755",
           "dynamic-loader": "statically linked", "dynamic-library": "statically linked", "wrong-web": "Shared Web build identity mismatch" }[scenario];
         await expect(packaging).rejects.toThrow(expected);
         expect(existsSync(output)).toBe(false);

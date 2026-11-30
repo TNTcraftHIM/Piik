@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -201,7 +202,10 @@ try {
     run(tar, ["-czf", artifactPath, "-C", runtimeRoot, "."], repositoryRoot);
     validateArchiveEntries(run(tar, ["-tzf", artifactPath], repositoryRoot), paths);
     mkdirSync(verifyRoot);
-    run(tar, ["-xzf", artifactPath, "-C", verifyRoot], repositoryRoot);
+    run(tar, ["-xpzf", artifactPath, "-C", verifyRoot], repositoryRoot);
+    if ((statSync(join(verifyRoot, binaryName)).mode & 0o7777) !== 0o755) {
+      fail(`Archived ${binaryName} must have mode 0755`);
+    }
   }
   compareFileRecords(records, recordsFor(verifyRoot, paths));
 
