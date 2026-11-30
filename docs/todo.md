@@ -287,18 +287,20 @@ views follow during the feedback period; they do not delay that delivery.
 
 ## Next
 
-- [ ] **Desktop background presentation.** Add an explicit Windows tray action
-  through the existing window lifecycle and verify restore, exit and unavailable
-  tray behavior. Keep platform support explicit. Evaluate translucent floating
+- [ ] **Desktop background presentation.** Verify packaged Windows tray use during
+  active sharing and voice, including background playback. Keep platform support
+  explicit. Evaluate translucent floating
   surfaces with readable text; Browser picture-in-picture cannot promise desktop
   transparency.
 - [ ] **Signed App updates.** Verify a package built with the configured public
   key against the original signed update index and mirror copy before promising
   automatic updates. Private test packages still have no public beta update feed.
 - [ ] **Concurrent App invitation entries.** Let local and public entries reach
-  the same running authority. Define their startup, advertised addresses and
-  stop behavior through the existing launcher and listener owners before
-  replacing the current exclusive launch choice.
+  the same running authority. Keep the local site alive while a temporary public
+  address is acquired, replaced or lost. Finish the launcher's real check/replace
+  actions and live address updates through the existing invitation owner. Keep
+  the host's verification result distinct from the carrier's lifetime, and retire
+  old public origins without retiring local rooms.
 
 - [ ] **Quiet topology improvement.** Run the matched lab control for one additional
   child on unmet demand. Compare admissions that preserve and impair receiver
