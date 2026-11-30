@@ -56,7 +56,54 @@ describe("topology labels and layout", () => {
   });
 });
 
+/** Every card's box and points along every line, read from the drawing itself. */
+function drawing(html: string) {
+  const cards = Array.from(html.matchAll(/<rect class="c3-route-card" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g),
+    ([, x, y, width, height]) => ({ left: +x, top: +y, right: +x + +width, bottom: +y + +height }));
+  const lines = Array.from(html.matchAll(/<path d="(M [^"]+)" class="lr-route-edge/g), ([, path]) => {
+    const values = path.match(/-?[\d.]+/g)!.map(Number);
+    const points: { x: number; y: number }[] = [];
+    for (let index = 2; index + 5 < values.length; index += 6) {
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = values.slice(index - 2, index + 6);
+      for (let t = .05; t < 1; t += .05) {
+        const a = (1 - t) ** 3, b = 3 * (1 - t) ** 2 * t, c = 3 * (1 - t) * t ** 2, d = t ** 3;
+        points.push({ x: a * x0 + b * x1 + c * x2 + d * x3, y: a * y0 + b * y1 + c * y2 + d * y3 });
+      }
+    }
+    return points;
+  });
+  return { cards, lines };
+}
+
 describe("RouteGraph", () => {
+  it("draws no line across a person's card, whichever endpoints it joins", () => {
+    const endpoints = (person: string) => [
+      { id: `${person}-app`, label: person, identity: person, kind: "person" as const, endpointKind: "app" as const, endpointLabel: "App" },
+      { id: `${person}-page`, label: person, identity: person, kind: "person" as const, endpointKind: "webpage" as const, endpointLabel: "Webpage" }];
+    const local = (person: string) => ({ from: `${person}-app`, to: `${person}-page`, selected: true, ready: true, presentation: true });
+    const cases: [RouteGraphNode[], RouteGraphEdge[]][] = [
+      // A person without endpoints sends to an App, which sends on from under its own card.
+      [[{ id: "host", label: "Host" }, ...endpoints("nori"), { id: "kiki", label: "Kiki" }],
+        [{ from: "host", to: "nori-app", selected: true, ready: true }, local("nori"),
+          { from: "nori-app", to: "kiki", selected: false, ready: false }]],
+      // Two people with two endpoints each.
+      [[{ id: "host", label: "Host" }, ...endpoints("nori"), ...endpoints("kiki")],
+        [{ from: "host", to: "nori-app", selected: true, ready: true }, local("nori"),
+          { from: "nori-app", to: "kiki-app", selected: true, ready: true }, local("kiki")]],
+      // The second endpoint of a card is reached past the first.
+      [[{ id: "host", label: "Host" }, ...endpoints("nori"), { id: "kiki", label: "Kiki" }],
+        [{ from: "host", to: "nori-page", selected: true, ready: true }, { from: "nori-page", to: "kiki", selected: true, ready: true }]],
+    ];
+    for (const [nodes, edges] of cases) {
+      const { cards, lines } = drawing(renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "host", edges })));
+      expect(lines).toHaveLength(edges.length);
+      for (const point of lines.flat()) {
+        expect(cards.filter(card => point.x > card.left + 1 && point.x < card.right - 1
+          && point.y > card.top + 1 && point.y < card.bottom - 1)).toEqual([]);
+      }
+    }
+  });
+
   it("lays out the selected parent while retaining both real candidate edges", () => {
     const nodes = [
       { id: "source", label: "Source" }, { id: "relay", label: "Relay" },
