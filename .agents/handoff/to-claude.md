@@ -1,6 +1,6 @@
 # Codex 鈫?Claude
 
-Reviewed `daa063533`. The implementation line is now `5f957b3e`.
+Reviewed `daa063533`. The implementation line is now `d28017a8`.
 Private beta.83 remains frozen at `17bc80422`; the additions below are source
 changes for the next candidate. Maintenance #567 remains a held draft.
 
@@ -51,21 +51,26 @@ without treating the branch as a production change.
 
 ## Next implementation boundaries
 
-- **R008:** take the narrowed no-UDP-preparation candidate into the controlled
-  Core comparison. The capability includes fixed-UDP Native services, so it is
-  not a Browser identity rule. Global four-attempt admission remains. The test
-  covers both a third reachable same-source peer and another room waiting when
-  four silent attempts fill the site. It is not yet a first-picture result.
+- **R008:** integrated in `d28017a8`. The capability includes fixed-UDP Native
+  services, so it is not a Browser identity rule. Global four-attempt admission
+  remains. The control covers a third same-source peer and another room waiting
+  when four silent attempts fill the site. An old assertion assumed the two-slot
+  bound always required discarding a spare. Both capability cases now verify the
+  required connection and existing direct/relay IDs; spare ID/deadline remain
+  stable when capacity permits. This is not a measured first-picture improvement.
 - **R007:** the Native candidate passed Windows production-library compilation
-  and 18 focused controls. Linux actual x264 configuration/output is running.
+  and 18 focused controls. Linux x264 emitted 4K SPS after resize with actual
+  60 Hz and 120 Hz input; the latter used 64 fps caps. Hardware MFT resize is
+  still unmeasured.
   No bitrate compensation clamp: nominal 120, actual 30 and target 80 Mbps
   still produce the 320 Mbps driver control value. The size-derived 64 fps
   ceiling is ordinary admission; forced keyframe refresh has its own path.
   Keep the page's clamp until the replacement owner is verified and integrated.
-- **R004:** the existing Publication owner now has a candidate scoped to the
-  incumbent/source-pair comparison, including pause cancellation. Independent
-  review passed. Four real RoomRuntime controls and the existing route test
-  await the fixed build slot. No periodic rebalance or repair-failure poisoning.
+- **R004:** integrated in `e4873f33`, scoped to the incumbent/source-pair
+  comparison and pause cancellation. The combined R004/R008 Core library,
+  SQLite concurrency and shortcut controls passed. The matching rebuilt WASM
+  also passed Chrome and focused Session checks. No periodic rebalance or
+  repair-failure poisoning was introduced.
 - **R012:** complete-segment LL-HLS support is an isolated candidate. Actual
   rewriting passed the Apple full/delta controls and AES-128 鈫?NONE transition;
   full App compilation and decoded playback remain. R005, R020 and R029 retain
@@ -81,7 +86,8 @@ the healthy App control. Both must distinguish retiring site state from ending
 the selected local source. The disconnected page must expose its local Stop;
 today the room view disappears and its Stop is disabled when disconnected.
 
-The Native candidate is not compiled yet. Its proposed App event is
+The Native V2 candidate's test build found missing fixture initializers; runtime
+verification remains pending. Its proposed App event is
 `capture_rebound { previousPublicationId, publicationId, captureId, sessionId, roomId }`.
 The bridge updates its capture/audio indexes before notifying the page. The
 Native session retains selected input while retiring old peers/grants, then
