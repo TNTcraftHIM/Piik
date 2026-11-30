@@ -20,7 +20,6 @@ export function RemoteDirectionPad({ right = false, touchOnly = false, keyboard,
   const side = right ? "right" : "left";
   const [position, setPosition] = useState(() => readPosition?.());
   const drag = useRef<{ id: number; x: number; y: number; origin: Position; last?: Position } | null>(null);
-  const skipPointerClick = useRef(false);
   const [docked, setDocked] = useState(false);
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const park = useCallback(() => {
@@ -86,8 +85,8 @@ export function RemoteDirectionPad({ right = false, touchOnly = false, keyboard,
     const style = group.current!.style;
     style.removeProperty("--stick-grab-x");
     style.removeProperty("--stick-grab-top");
-    skipPointerClick.current = Boolean(current.last) || e.type !== "pointerup";
     if (current.last) { setDocked(false); onPositionChange?.(current.last); }
+    else if (e.type === "pointerup") { setDocked(false); toggleOpen(); }
     park();
   }
   return <div className="lr-remote-stick-area"><div ref={group} onFocus={() => clearTimeout(idle.current)} onBlur={park}
@@ -100,7 +99,6 @@ export function RemoteDirectionPad({ right = false, touchOnly = false, keyboard,
       onPointerDown={e => {
         if (e.button !== 0 || drag.current) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        skipPointerClick.current = false;
         const origin = shift(0, 0), style = group.current!.style;
         style.setProperty("--stick-grab-x", String(origin.x));
         style.setProperty("--stick-grab-top", `calc(${origin.y} * var(--stick-travel-y))`);
@@ -124,8 +122,7 @@ export function RemoteDirectionPad({ right = false, touchOnly = false, keyboard,
         setDocked(false); setPosition(next); onPositionChange?.(next);
       }}
       onClick={e => {
-        if (e.detail > 0 && skipPointerClick.current) return;
-        setDocked(false); toggleOpen(); park();
+        if (e.detail === 0) { setDocked(false); toggleOpen(); park(); }
       }}><Glyph name="gamepad" size={20} /><span aria-hidden="true">{right ? "R" : "L"}</span></button>
     {open && <div ref={pad} className="lr-remote-stick" role="group" aria-label={label}
       onPointerDown={e => {
