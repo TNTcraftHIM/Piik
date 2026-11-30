@@ -318,7 +318,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         { sessionId: "sample-ada-session", sending: true, receiving: false },
         { sessionId: "sample-dora-session", sending: false, receiving: true },
       ] : [],
-      participantSessionIds: (hostOffline && room.id === "friday") || (rosterSample === "empty" && room.id === "studio") ? [] : [...new Set([
+      participantSessionIds: (hostOffline && room.id === "friday") || (room.id === "studio" && (rosterSample === "empty" || rosterSample === "unadmitted")) ? [] : [...new Set([
         ...room.participantSessionIds,
         ...(audienceSample && (publications.some(source => source.roomId === room.id) || watchActivity?.roomId === room.id)
           ? ["sample-gia-session", "sample-hana-session"] : []),
