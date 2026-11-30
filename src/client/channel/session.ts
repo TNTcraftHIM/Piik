@@ -1235,10 +1235,10 @@ export class ChannelSession {
       // can still say "prompt" after a successful request, so do not repeat discovery.
       const health = verifiedHealth ?? await discoverChannelAppHealth({ waitForPermission: false, signal });
       signal?.throwIfAborted();
-      if (!health) throw new Error("app_disconnected");
       if (this.closed || this.view.connection !== "connected" || this.view.self?.id !== self.id
           || this.view.state?.channel.id !== state.channel.id) throw new Error("disconnected");
       if (!this.app) {
+        if (!health) throw new Error("app_disconnected");
         const app: ChannelApp = new ChannelApp(health, state.channel.id, self.id, this.credential, self.name, {
           onClose: () => {
             if (this.app !== app) return;
