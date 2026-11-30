@@ -70,6 +70,43 @@ test.each(["waiting", "closed"] as const)("OBS %s retires its preparation withou
   } finally { app.close(); }
 });
 
+test("an unreadable OBS permit is cancelled while unrelated App requests finish", async () => {
+  const { app, socket } = await setup();
+  try {
+    const publicationId = crypto.randomUUID();
+    const reading = app.relayCapacity();
+    const capacityRequest = socket.sent.at(-1)!;
+    const arming = expect(app.prepareExternalInput(publicationId, "room")).rejects.toThrow();
+    socket.reply({ type: "future_descriptor" });
+    const capacity = { sessionId: crypto.randomUUID(), relayOverride: null };
+    socket.receive({ id: capacityRequest.id, result: capacity });
+    await expect(reading).resolves.toEqual(capacity);
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "cancel_external_input", publicationId }));
+    socket.reply(null);
+    await arming;
+    expect(app.externalInput(publicationId)).toBeUndefined();
+    expect(app.hasCapture(publicationId)).toBe(false);
+  } finally { app.close(); }
+});
+
+test("a late OBS descriptor cannot cancel the next preparation for the same publication", async () => {
+  const { app, socket } = await setup();
+  try {
+    const publicationId = crypto.randomUUID();
+    const first = expect(app.prepareExternalInput(publicationId, "room")).rejects.toMatchObject({ name: "AbortError" });
+    const oldRequest = socket.sent.at(-1)!;
+    const cancelling = app.cancelCapture(publicationId);
+    socket.reply(null); await cancelling;
+    const next = app.prepareExternalInput(publicationId, "room");
+    socket.receive({ id: oldRequest.id, result: { type: "future_descriptor" } });
+    await first;
+    expect(socket.sent.at(-1)?.type).toBe("prepare_external_input");
+    socket.reply({ endpoint: "http://127.0.0.1:8793/whip/test", token: "test-input" });
+    await next;
+    expect(app.externalInput(publicationId)?.state).toBe("waiting");
+  } finally { app.close(); }
+});
+
 test("an unknown commit outcome leaves the capture unconfirmed", async () => {
   const { app, socket } = await setup();
   try {

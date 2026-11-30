@@ -232,3 +232,43 @@ it.each(["reselect", "close"])("clears one failed initial output on %s while kee
     expect(playbackOutput.failed).toBe(false);
   } finally { refused(); healthy(); await playbackOutput.choose(""); }
 });
+
+it("keeps a device choice when the prior voice stream on a reused element rejects late", async () => {
+  let entered!: () => void, reject!: (error: Error) => void;
+  const switching = new Promise<void>(resolve => { entered = resolve; });
+  const element = { setSinkId: vi.fn(async (_id: string) => {}) };
+  const healthy = { setSinkId: vi.fn(async (_id: string) => {}) };
+  const stopHealthy = playbackOutput.attach(healthy as unknown as HTMLMediaElement);
+  const stopOld = playbackOutput.attach(element as unknown as HTMLMediaElement);
+  let replacement: ReturnType<typeof playbackOutput.attach> | undefined;
+  try {
+    await playbackOutput.choose("A");
+    element.setSinkId.mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail; entered(); }));
+    const choice = playbackOutput.choose("B");
+    await switching;
+    stopOld();
+    replacement = playbackOutput.attach(element as unknown as HTMLMediaElement);
+    expect(replacement.getWaiting()).toBe(true);
+    reject(new Error("old stream retired"));
+    await choice;
+    await replacement.ready;
+    expect(playbackOutput.selected).toBe("B");
+    expect(playbackOutput.failed).toBe(false);
+    expect(healthy.setSinkId.mock.calls).toEqual([["A"], ["B"]]);
+    expect(element.setSinkId).toHaveBeenLastCalledWith("B");
+  } finally { replacement?.(); stopOld(); stopHealthy(); await playbackOutput.choose(""); }
+});
+
+it("applies system default before a returning element plays on its retained device", async () => {
+  const element = { sinkId: "", async setSinkId(id: string) { this.sinkId = id; } };
+  const stop = playbackOutput.attach(element as unknown as HTMLMediaElement);
+  await playbackOutput.choose("headset");
+  stop();
+  await playbackOutput.choose("");
+  const returning = playbackOutput.attach(element as unknown as HTMLMediaElement);
+  try {
+    expect(returning.getWaiting()).toBe(true);
+    await returning.ready;
+    expect(element.sinkId).toBe("");
+  } finally { returning(); }
+});

@@ -2204,19 +2204,33 @@ test.each(["replacement", "resume"])("a retained watch re-associates an App endp
 
 test.each([false, true])("local Native playback provenance follows endpoint lifetime, without ownership or user inference (endpoint absent: %s)", async absent => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
-  const applyBufferTarget = vi.spyOn(ChannelMedia.prototype, "setScreenBufferTarget");
   const native = crypto.randomUUID(), remote = crypto.randomUUID();
   vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockRejectedValue(new Error("hosting_unavailable"));
-  const { session, socket } = await setup();
-  session.setScreenBufferTarget(725); applyBufferTarget.mockClear();
-  const original = session.getSnapshot().state!, userId = session.getSnapshot().self!.id;
+  const { session, socket, media: unused, state } = await setupRoomMedia();
+  unused.reset();
+  session.setScreenBufferTarget(725);
+  const userId = session.getSnapshot().self!.id;
   const publications = [native, remote].map((sessionId, index) => ({ audience: [], id: `screen-${index}`, roomId: "first", sessionId, userId,
     kind: "screen" as const, source: { kind: "screen" as const, name: null }, title: null,
     videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }));
-  const state = { ...original, publications, sessions: [...original.sessions,
-    ...[native, remote].map(id => ({ id, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }))] };
-  socket.receive({ type: "state", state });
+  state.publications = publications;
+  state.sessions.push(...[native, remote].map(id => ({ id, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION })));
+  state.pairs[0].incoming = publications.map(({ id }) => ({ id: `${id}-flow`, publicationId: id, selected: true, inputFlowId: null }));
   try {
+    socket.receive({ type: "state", state });
+    const pc = RoomPeerConnection.instances.at(-1)!;
+    pc.connected();
+    const receivers = publications.map(() => ({ track: remoteTrack("video"), jitterBufferTarget: null as number | null,
+      getStats: async () => decodedReport(1) }));
+    pc.receivers = receivers as unknown as RTCRtpReceiver[];
+    const streams = receivers.map(({ track }, index) => remoteStream(publications[index].id, [track]));
+    const media = (session as unknown as { media: ChannelMedia }).media;
+    media.signal("pair", { exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "native-provenance" },
+      tracks: streams.map(({ id }, index) => ({ flowId: state.pairs[0].incoming[index].id, streamId: id })) });
+    await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("native-provenance"));
+    for (const stream of streams) pc.ontrack?.({ streams: [stream] });
+    expect(receivers.map(receiver => receiver.jitterBufferTarget)).toEqual([725, 725]);
+
     const connecting = session.activateApp();
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
@@ -2227,7 +2241,7 @@ test.each([false, true])("local Native playback provenance follows endpoint life
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "subscribe", publicationId: "screen-0" }));
     // The listening decision is known before subscription can deliver sound.
     expect([...session.getSnapshot().localScreens]).toEqual(absent ? [] : ["screen-0"]);
-    expect(applyBufferTarget.mock.calls).toEqual(absent ? [] : [[725]]);
+    expect(receivers.map(receiver => receiver.jitterBufferTarget)).toEqual([absent ? 725 : null, 725]);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
     expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
@@ -2237,11 +2251,13 @@ test.each([false, true])("local Native playback provenance follows endpoint life
     expect([...session.getSnapshot().localScreens]).toEqual(["screen-0"]);
     socket.receive({ type: "state", state: { ...state, sessions: state.sessions.map(endpoint => endpoint.id === native ? { ...endpoint, online: false } : endpoint) } });
     expect([...session.getSnapshot().localScreens]).toEqual(["screen-0"]);
+    expect(receivers.map(receiver => receiver.jitterBufferTarget)).toEqual([null, 725]);
     // Exact endpoint retirement clears provenance. A same-user successor is remote.
     socket.receive({ type: "state", state: { ...state, sessions: state.sessions.filter(endpoint => endpoint.id !== native),
       publications: publications.map(publication => ({ ...publication, sessionId: remote })) } });
     expect(session.getSnapshot().localScreens.size).toBe(0);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
+    expect(receivers.map(receiver => receiver.jitterBufferTarget)).toEqual([725, 725]);
   } finally { session.close(); }
 });
 
@@ -4816,7 +4832,7 @@ test("explicit source audio edits report sender rejection, restore sibling outpu
     expect([bitrate(firstSender), bitrate(secondSender), bitrate(otherSender)]).toEqual([128_000, 128_000, 96_000]);
     expect(session.sourceAudio(first.id)).toEqual(before);
     expect(session.sourceAudio(second.id)?.bitrate).toBe(96_000);
-    expect(session.getSnapshot().error).toBe("OperationError");
+    expect(session.getSnapshot().error).toBeNull();
     expect(session.getSnapshot().pending.has(`source-audio:${first.id}`)).toBe(false);
 
     const parameters = firstSender.getParameters.bind(firstSender);
@@ -13729,7 +13745,8 @@ test.each([
 
 test("screen buffering follows current and replaced receivers, late source audio, candidates and automatic reset", async () => {
   const status = vi.fn();
-  const fixture = await screenFixture({ target: null, changed: status });
+  let target: number | null = null;
+  const fixture = await screenFixture({ target: () => target, changed: status });
   const { media, pc, session, state } = fixture;
   const video = remoteTrack("video"), tracks = [video];
   const stream = remoteStream("buffered-screen", tracks);
@@ -13738,7 +13755,7 @@ test("screen buffering follows current and replaced receivers, late source audio
   pc.receivers = [first as unknown as RTCRtpReceiver];
   try {
     await receiveScreen(fixture, stream);
-    media.setScreenBufferTarget(300);
+    target = 300; media.refreshScreenBufferTarget();
     expect(first.jitterBufferTarget).toBe(300);
     const audio = remoteTrack("audio"), companion = receiver(audio);
     tracks.push(audio); pc.receivers.push(companion as unknown as RTCRtpReceiver);
@@ -13750,7 +13767,7 @@ test("screen buffering follows current and replaced receivers, late source audio
     pc.receivers = [replacement as unknown as RTCRtpReceiver];
     await receiveScreen(fixture, remoteStream("replacement-screen", [replacement.track]));
     expect(replacement.jitterBufferTarget).toBe(300);
-    media.setScreenBufferTarget(null);
+    target = null; media.refreshScreenBufferTarget();
     expect(replacement.jitterBufferTarget).toBeNull();
     expect(status).toHaveBeenLastCalledWith("supported");
   } finally { media.reset(); session.close(); }
@@ -13759,7 +13776,8 @@ test("screen buffering follows current and replaced receivers, late source audio
 test("screen buffering excludes a local Native preview but keeps the same user's remote screen", async () => {
   const status = vi.fn();
   let localPreview = false;
-  const fixture = await screenFixture({ target: 300, changed: status, isLocalScreen: id => localPreview && id === "screen" });
+  let target = 300;
+  const fixture = await screenFixture({ target: () => target, changed: status, isLocalScreen: id => localPreview && id === "screen" });
   const { media, pc, state, session } = fixture;
   state.publications[0] = { ...state.publications[0], userId: "self", sessionId: "native-endpoint" };
   media.update("a", state);
@@ -13770,11 +13788,11 @@ test("screen buffering excludes a local Native preview but keeps the same user's
     await receiveScreen(fixture, remoteStream("native-preview", [video, audio]));
     expect(receivers.map(receiver => receiver.jitterBufferTarget)).toEqual([300, 300]);
     // The source-location fact arrives after receivers, independently of its user identity.
-    localPreview = true; media.setScreenBufferTarget(300);
+    localPreview = true; media.refreshScreenBufferTarget();
     expect(receivers.map(receiver => receiver.jitterBufferTarget)).toEqual([null, null]);
     expect(status).toHaveBeenLastCalledWith(null);
     delete (receivers[0] as { jitterBufferTarget?: number | null }).jitterBufferTarget;
-    media.setScreenBufferTarget(725);
+    target = 725; media.refreshScreenBufferTarget();
     expect(status).toHaveBeenLastCalledWith(null);
     Object.assign(receivers[0], { jitterBufferTarget: null });
     localPreview = false;
@@ -13786,7 +13804,8 @@ test("screen buffering excludes a local Native preview but keeps the same user's
 });
 
 test("room voice restores a reused screen audio receiver to automatic without adopting screen buffering", async () => {
-  const fixture = await screenFixture({ target: 300, changed: vi.fn() });
+  let target = 300;
+  const fixture = await screenFixture({ target: () => target, changed: vi.fn() });
   const { media, pc, state, session } = fixture;
   const audio = remoteTrack("audio");
   const receiver = { track: audio, jitterBufferTarget: 300, getStats: async () => decodedReport(0) };
@@ -13796,14 +13815,15 @@ test("room voice restores a reused screen audio receiver to automatic without ad
   try {
     await receiveScreen(fixture, remoteStream("voice-reused", [audio]));
     expect(receiver.jitterBufferTarget).toBeNull();
-    media.setScreenBufferTarget(1000);
+    target = 1000; media.refreshScreenBufferTarget();
     expect(receiver.jitterBufferTarget).toBeNull();
   } finally { media.reset(); session.close(); }
 });
 
 test("optional screen buffering reports unsupported and rejected assignments without failing media", async () => {
   const status = vi.fn();
-  const fixture = await screenFixture({ target: 300, changed: status });
+  let target: number | null = 300;
+  const fixture = await screenFixture({ target: () => target, changed: status });
   const { media, pc, session } = fixture;
   try {
     expect(status).toHaveBeenLastCalledWith(null);
@@ -13813,9 +13833,10 @@ test("optional screen buffering reports unsupported and rejected assignments wit
     await receiveScreen(fixture, remoteStream("unsupported-buffer", [video]));
     expect(status).toHaveBeenLastCalledWith("unsupported");
     Object.defineProperty(receiver, "jitterBufferTarget", { configurable: true, get: () => null, set: () => { throw new Error("rejected"); } });
-    expect(() => media.setScreenBufferTarget(400)).not.toThrow();
+    target = 400;
+    expect(() => media.refreshScreenBufferTarget()).not.toThrow();
     expect(status).toHaveBeenLastCalledWith("failed");
-    media.setScreenBufferTarget(null);
+    target = null; media.refreshScreenBufferTarget();
     expect(status).toHaveBeenLastCalledWith("supported");
     expect(pc.connectionState).toBe("connected");
   } finally { media.reset(); session.close(); }
@@ -16735,6 +16756,21 @@ async function retryPictureFixture() {
   await vi.waitFor(() => expect(session.getSnapshot().streams.has("two")).toBe(true));
   return { session, socket, state, pc, streams };
 }
+
+test("screen buffering applies the latest local choice after a synchronous session update", async () => {
+  const { session, socket, pc } = await retryPictureFixture();
+  const receiver = Object.assign(pc.receivers[0], { jitterBufferTarget: null as number | null });
+  const before = socket.sent.length;
+  const unsubscribe = session.subscribe(() => {
+    if (session.getSnapshot().screenBufferTargetMs === 300) session.setScreenBufferTarget(725);
+  });
+  try {
+    session.setScreenBufferTarget(300);
+    expect(session.getSnapshot().screenBufferTargetMs).toBe(725);
+    expect(receiver.jitterBufferTarget).toBe(725);
+    expect(socket.sent).toHaveLength(before);
+  } finally { unsubscribe(); session.close(); }
+});
 
 test.each(["replacement", "retry", "new source", "new binding", "unwatch", "close"] as const)(
   "the selected screen error survives input retirement and clears on %s", async end => {

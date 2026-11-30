@@ -35,7 +35,7 @@ export class RemoteTouchpad {
 
   setMode(mode: PointerMode, position?: Point | null): void {
     if (this.mode === mode && (mode === "direct" || !position)) return;
-    this.reset();
+    this.cancelGesture();
     this.mode = mode;
     if (mode !== "direct") {
       const next = position ?? this.position;
@@ -236,11 +236,10 @@ export class RemoteTouchpad {
   }
 
   cancel(id: number): void {
-    if (this.contacts.has(id)) this.reset();
+    if (this.contacts.has(id)) this.cancelGesture();
   }
 
-  reset(): void {
-    this.direction(0, 0);
+  private cancelGesture(): void {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
     this.pair = null;
@@ -248,6 +247,11 @@ export class RemoteTouchpad {
     this.endDrag();
     this.directTarget = null;
     this.contacts.clear();
+  }
+
+  reset(): void {
+    this.cancelGesture();
+    this.direction(0, 0);
     for (const button of [...this.held]) this.button(button, false);
   }
 }

@@ -28,6 +28,7 @@ import { screenTitle, viewingAppearance, type AudiencePerson } from "../presenta
 import type { MessageReactions, ScreenSource } from "../protocol";
 import { ChannelContentReactions } from "./ChannelContentReactions";
 import { BrandLoader } from "../../components/living/BrandMark";
+import type { PublicationActions } from "./ChannelShareControl";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
@@ -58,12 +59,20 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
 interface SourceAudioControl {
   level: number; muted: boolean; hasAudio: boolean; available: boolean; busy: boolean;
   canMute?: boolean;
-  onChange(settings: { level?: number; muted?: boolean }): void;
+  onChange(settings: { level?: number; muted?: boolean }): Promise<void>;
 }
 
-function ScreenPauseControl({ source, onPause }: { source: ScreenStageSource; onPause: ChannelStageProps["onPause"] }) {
+function usePublicationControl(resultHost?: HTMLElement | null) {
+  const { run, error } = useSettingsAction(resultHost !== null, resultHost);
+  const feedback = error && <ChannelSettingsError error={error} />;
+  return { run, feedback: resultHost && feedback ? createPortal(feedback, resultHost) : feedback };
+}
+
+function ScreenPauseControl({ source, onPause, resultHost }: {
+  source: ScreenStageSource; onPause: ChannelStageProps["onPause"]; resultHost?: HTMLElement | null;
+}) {
   const { t } = useCopy();
-  const action = useSettingsAction(true, source.id);
+  const action = usePublicationControl(resultHost);
   return <><Btn icon={source.paused ? "play" : "pause"} quiet size="dense"
     title={{ text: source.pauseAvailable === false
       ? t("screen.actionAfterReconnect", { action: t(source.paused ? "host.resume" : "host.pause") })
@@ -71,25 +80,26 @@ function ScreenPauseControl({ source, onPause }: { source: ScreenStageSource; on
     disabled={source.pauseAvailable === false || source.pausePending}
     hint={source.paused ? "hint-resume" : "hint-pause"} busy={source.pausePending}
     onClick={() => { void action.run(() => onPause(source.id, !source.paused)); }} />
-    <ChannelSettingsError error={action.error} />
+    {action.feedback}
   </>;
 }
 
-function SourceSound({ sound, title }: { sound: SourceAudioControl; title: string }) {
+function SourceSound({ sound, title, resultHost }: { sound: SourceAudioControl; title: string; resultHost?: HTMLElement | null }) {
   const { t } = useCopy();
+  const action = usePublicationControl(resultHost);
   const silent = sound.muted || sound.level === 0;
   const available = sound.hasAudio && sound.available;
-  return <span className="c3-source-audio">
-    <AudioVolumeMenu volume={sound.level} onVolume={level => sound.onChange({ level, muted: false })}
+  return <><span className="c3-source-audio">
+    <AudioVolumeMenu volume={sound.level} onVolume={level => void action.run(() => sound.onChange({ level, muted: false }))}
       label="host.shareVolume" heading={t("screen.sharedSound", { title })}
       disabled={!available || sound.busy}>
       <Btn icon={!sound.hasAudio || silent ? "speakerOff" : "speaker"} quiet size="dense"
         title={!sound.hasAudio ? "playback.noAudio" : !sound.available ? "host.shareVolume.unavailable"
           : silent ? "host.shareVolume.unmute" : "host.shareVolume.mute"}
         disabled={!available || sound.busy && !(sound.canMute && !silent)} tone={silent ? "on" : undefined}
-        onClick={() => sound.onChange({ level: sound.level || 1, muted: !silent })} />
+        onClick={() => void action.run(() => sound.onChange({ level: sound.level || 1, muted: !silent }))} />
     </AudioVolumeMenu>
-  </span>;
+  </span>{action.feedback}</>;
 }
 
 export interface ScreenStageSource extends StagePictureSource {
@@ -122,7 +132,7 @@ export interface ScreenStageSource extends StagePictureSource {
   stage?: ScreenStageStatus;
   stream?: MediaStream;
   sourceAudio?: SourceAudioControl;
-  shareControls?: (actions: ReactNode, compact: boolean) => ReactNode;
+  shareControls?: (actions: PublicationActions, compact: boolean) => ReactNode;
   interaction?: RoomInteractionSession | null;
   sourceMicrophone?: { enabled: boolean; busy?: boolean; disabled?: boolean; canDisable?: boolean; error?: string; onEnabled: (enabled: boolean) => void };
   inputs?: readonly ChannelScreenInput[];
@@ -440,14 +450,14 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
             : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
             : source.deliveryFailed ? "recovering" : !failed && source.stage ? screenStageComic(source.stage) : undefined;
           const help = diagnosis && canSubscribe && !waiting && !source.pending && !source.hidden;
-          const publishingActions = !waiting && source.owned && <>
-            {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} />}
+          const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
+            {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
             {microphone && <VoiceMicrophoneButton draw="voice-microphone" active={microphone.enabled}
               quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
               hint={microphone.enabled ? "hint-microphone-off" : "hint-microphone-on"}
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
-            <ScreenPauseControl source={source} onPause={onPause} />
+            <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} />
           </>;
           return <article key={source.id} data-compact-caption={compactCaption || undefined} hidden={source.hidden} inert={source.hidden} className={`c3-monitor-tile${isFocused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
             style={tileStyle}
@@ -502,7 +512,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                       title={{ text: t("screen.focusNamed", { title }) }} onClick={() => onFocus(source.id)} /></Tooltip>}
                   {!waiting && source.owned && <div className="c3-monitor-publishing" role="group"
                     aria-label={t("screen.sharingControls", { title })}>
-                    {source.shareControls ? !source.hidden && source.shareControls(publishingActions, compactCaption) : publishingActions}
+                    {source.shareControls ? !source.hidden && source.shareControls(publishingActions, compactCaption) : publishingActions()}
                     {source.remoteControl && <SourceControl source={{ ...source, remoteControl: source.remoteControl }}
                       onInputPolicy={onInputPolicy} onInputDecide={onInputDecide} onInputSimultaneous={onInputSimultaneous} onInputShortcut={onInputShortcut} />}
                     <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"

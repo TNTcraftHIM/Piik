@@ -99,11 +99,13 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
   </details>;
 }
 
+export type PublicationActions = (resultHost?: HTMLElement | null) => ReactNode;
+
 export type WatchReplacement = { activityId: string; onOtherSources(): void };
 
 /** The picker closes before a start runs and this control can unmount with it, so a mounted owner supplies startAction. */
 export function ChannelShareControl({ channel, roomId, publicationId, watchActivityId, compact = false, variant, stopAction, publicationActions, compactCaption, disabled, openRequested, onPickerRequestHandled, onWatch, startAction, onStopScreen }: {
-  channel: ChannelController; roomId: string; publicationId?: string; watchActivityId?: string; compact?: boolean; variant?: "split"; publicationActions?: ReactNode; compactCaption?: boolean; disabled: boolean;
+  channel: ChannelController; roomId: string; publicationId?: string; watchActivityId?: string; compact?: boolean; variant?: "split"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
   stopAction?: { run(): void; busy: boolean; disabled: boolean };
   openRequested?: boolean; onPickerRequestHandled?(): void; onWatch(replacement?: WatchReplacement): void;
   onStopScreen(roomId: string, publicationId: string): Promise<void>;
@@ -333,7 +335,8 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
       className={split ? "is-split-more" + tonal : undefined} hint="hint-quality" size="compact" quiet={!split} tone={split ? actionTone : undefined}
       disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog" popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
   </span>;
-  return <>{actionsHost && createPortal(<>{sourceControl}{publicationActions}</>, actionsHost)}
+  const resultHost = panelHasActions ? (settingsOpen ? panelActions.current : null) : inlineActions.current?.closest("footer");
+  return <>{actionsHost && createPortal(<>{sourceControl}{publicationActions?.(resultHost ?? null)}</>, actionsHost)}
     <span className="c3-share-feedback" data-publication-actions={hasPublicationActions || undefined}><span className="c3-share-actions" role="group" aria-label={t("screen.screenSharing")}>
     {split ? <span ref={splitTrigger} className="lr-btn-split">{sourceControl}{captureRequest ? cancelButton : settingsControl || <span aria-hidden="true" className="c3-action-space" />}</span>
       : <>{hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}{settingsControl}</>}
@@ -405,7 +408,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
           <AudioBitrateControl value={sourceAudio?.bitrate ?? quality.maxAudioBitrate ?? 128_000}
           disabled={busy || qualityPending}
           onChange={bitrate => {
-            if (sharing) void channel.setSourceAudio(sharing.id, { bitrate }).catch(() => {});
+            if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
             else setQuality({ ...quality, maxAudioBitrate: bitrate });
           }} /></>} />}</>}
       </div>
