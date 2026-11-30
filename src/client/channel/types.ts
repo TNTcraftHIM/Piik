@@ -143,13 +143,6 @@ export interface ChatAttachmentPreparation {
   progress(percent: number | null): void;
 }
 
-/**
- * Whether the page banner reports an operation's failure. A control that shows
- * its own failure passes a function, asked when the failure happens, so a
- * result its owner can no longer receive still reaches the banner.
- */
-export type ReportError = boolean | (() => boolean);
-
 export type HostMediaTarget = "domain" | "app" | "browser";
 
 export interface ChannelActions {
@@ -168,7 +161,7 @@ export interface ChannelActions {
   selectWatchBrowserSource(roomId: string, choiceId: string | null): Promise<void>;
   focusWatch(id: string): Promise<void>;
   focusWatchPage(roomId: string, activityId?: string): Promise<void>;
-  joinWatch(id: string, mode?: WatchMode, reportError?: ReportError): Promise<void>;
+  joinWatch(id: string, mode?: WatchMode): Promise<void>;
   watchMediaChoices(id: string, signal: AbortSignal, onChange?: (sources: WatchMediaSources) => void): Promise<WatchMediaSources>;
   inspectWatchMpdSource(roomId: string, choiceId: string, signal: AbortSignal, activityId?: string): Promise<NativePageMpdCatalog>;
   selectWatchMpdSource(roomId: string, selection: NativePageMpdSelection): Promise<void>;
@@ -259,9 +252,9 @@ export interface ChannelActions {
   browserCapturePreparation(roomId: string): "picker" | "preparing" | undefined;
   cancelScreenSelection(roomId: string): Promise<void>;
   stopScreen(publicationId: string, successorWatchId?: string): Promise<void>;
-  watch(publicationId: string, reportError?: ReportError): Promise<void>;
+  watch(publicationId: string): Promise<void>;
   unwatch(publicationId: string): Promise<void>;
-  retryPicture(publicationId: string, reportError?: ReportError): Promise<void>;
+  retryPicture(publicationId: string): Promise<void>;
   screenPresentation(flowId: string, stream: MediaStream, state: ScreenPresentation, playbackError?: ScreenPlaybackError): void;
   screenPlaybackError(publicationId: string): ScreenPlaybackError | undefined;
   inputPolicy(publicationId: string, mode: RemoteControlMode, password?: string): Promise<void>;

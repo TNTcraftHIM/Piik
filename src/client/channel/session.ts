@@ -28,7 +28,7 @@ import { userProfile } from "./presentation";
 import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
-import { messageRemoved, type ChannelActions, type HostMediaTarget, type ReportError, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
+import { messageRemoved, type ChannelActions, type HostMediaTarget, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { BrowserHosting, browserRoomStorage } from "./browser-hosting";
 import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../prototype/channel-browser/src/hosting-contract";
@@ -175,7 +175,7 @@ function stored(key: string, value?: string): string | null {
   } catch { return null; }
 }
 
-type OwnerBootstrap = { key: string; parameter?: "launch" | "owner" };
+type OwnerBootstrap = { key: string; parameter?: "launch" | "owner"; restoredOwner?: { domainId: string; userId: string } };
 
 function ownerBootstrapFromLocation(): OwnerBootstrap | undefined {
   const parameters = new URLSearchParams(location.hash.slice(1));
@@ -286,11 +286,11 @@ export class ChannelSession {
     snapshot: () => this.roomSnapshot,
     lifetime: () => this.captureLifetime.signal,
     action: (key, work, reportError) => this.action(key, work, reportError),
-    request: command => this.request(command),
+    request: (command, signal) => this.request(command, undefined, undefined, { signal }),
     send: command => this.send(command),
     write: command => this.write(command),
     unpublishMissing: (state, scope) => this.unpublishMissing(state, scope),
-    publish: (roomId, stream, microphone, publicationId) => this.publish("voice", roomId, stream, { microphone, publicationId }),
+    publish: (roomId, stream, microphone, publicationId, signal) => this.publish("voice", roomId, stream, { microphone, publicationId, signal }),
     retire: id => this.retireCapture(id),
     refresh: () => this.refreshActivity(),
     levels: roomId => this.media.voiceActivity(roomId),
@@ -570,6 +570,13 @@ export class ChannelSession {
         const event = decoder.decode(raw, wireBytes);
         if (!event) return;
         if (event.type === "welcome") {
+          const restored = sentBootstrap?.restoredOwner;
+          if (restored && (event.state.channel.id !== restored.domainId || event.state.channel.ownerId !== restored.userId
+            || event.state.sessions.find(value => value.id === event.sessionId)?.userId !== restored.userId)) {
+            this.closeConnection();
+            this.patch({ error: "domain_restored_connection_failed" });
+            return;
+          }
           const skipRoom = acceptWelcome?.(event);
           const bootstrap = sentBootstrap;
           acceptWelcome = undefined;
@@ -657,7 +664,7 @@ export class ChannelSession {
           }
         }
         for (const id of this.watching.keys()) {
-          if (!event.state.subscriptions.includes(id) && !this.pendingActions.has(`watch:${id}`)) void this.watch(id).catch(() => {});
+          if (!event.state.subscriptions.includes(id) && !this.pendingActions.has(`watch:${id}`)) void this.openScreenWatch(id, undefined, undefined, true).catch(() => {});
         }
       }
       this.browse(this.roomId);
@@ -847,7 +854,7 @@ export class ChannelSession {
       }
       if (nextWatches.includes(next) || restoring && !player && (waiting.browser || !joined)) {
         const socket = this.socket;
-        const opening = waiting.browser ? this.joinWatch(id, waiting.preference) : this.request({ type: "join_watch", roomId: waiting.roomId, id, mode: "direct" }, undefined, waiting.roomId);
+        const opening = waiting.browser ? this.openWatchVideo(id, waiting.preference, true) : this.request({ type: "join_watch", roomId: waiting.roomId, id, mode: "direct" }, undefined, waiting.roomId);
         void opening.catch(error => {
           // The activity is gone: nothing to decline, and this record keeps the receiving method for the successor the room names next.
           if (error instanceof Error && error.message === "watch_unavailable") return;
@@ -861,7 +868,7 @@ export class ChannelSession {
       const before = previous?.watchActivities.find(activity => activity.id === id);
       if (before?.byteSource && previous?.watchSubscriptions.some(sub => sub.id === id)) continue;
       if (waiting.priorMode === "peer" || !(this.view.pagePlayer && originalWatchURL(next.source)) || next.playback.timeline === "program") {
-        if (waiting.preference === "peer") void this.joinWatch(id, "peer").catch(() => {});
+        if (waiting.preference === "peer") void this.openWatchVideo(id, "peer", true).catch(() => {});
         else {
           this.takeRoute(id, waiting.roomId, "peer");
           void this.action(`watch-video:${id}`, () => this.joinWatchRoute(id, "peer")).catch(() => {});
@@ -880,7 +887,7 @@ export class ChannelSession {
     }
     for (const next of nextScreens) {
       const socket = this.socket;
-      void this.watch(next.id, next.roomId).catch(() => {
+      void this.openScreenWatch(next.id, next.roomId, undefined, true).catch(() => {
         if (this.socket === socket && !this.watching.has(next.id)) this.declineSuccessor(next.roomId, { kind: "screen", id: next.id });
       });
     }
@@ -1326,7 +1333,7 @@ export class ChannelSession {
     return shortcut;
   };
 
-  private async action<T>(key: string, work: () => Promise<T>, reportError: ReportError = true, options: { clearError?: boolean } = {}): Promise<T> {
+  private async action<T>(key: string, work: () => Promise<T>, reportError: boolean | (() => boolean) = true, options: { clearError?: boolean } = {}): Promise<T> {
     if (this.pendingActions.has(key)) throw new Error("operation_pending");
     this.pendingActions.add(key);
     const failed = this.beginActionFeedback(reportError, options.clearError);
@@ -1335,7 +1342,7 @@ export class ChannelSession {
     finally { this.pendingActions.delete(key); this.patch({}); }
   }
 
-  private beginActionFeedback(reportError: ReportError = true, clearError = true): (error: unknown) => void {
+  private beginActionFeedback(reportError: boolean | (() => boolean), clearError = true): (error: unknown) => void {
     const socket = this.socket;
     const ownsError = () => typeof reportError === "function" ? reportError() : reportError;
     this.patch(ownsError() && clearError ? { error: null } : {});
@@ -1939,7 +1946,7 @@ export class ChannelSession {
     this.close();
     if (skipRoom) this.previousRoomAccount = { credential: this.credential, ownerBootstrap: this.ownerBootstrap, roomId: this.roomId };
     this.credential = identity.credential; this.roomId = "";
-    this.ownerBootstrap = identity.ownerKey === undefined ? undefined : { key: identity.ownerKey };
+    this.ownerBootstrap = identity.ownerKey === undefined ? undefined : { key: identity.ownerKey, restoredOwner: { domainId, userId } };
     const generation = this.identityGeneration;
     const lifetime = this.captureLifetime.signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1953,8 +1960,7 @@ export class ChannelSession {
         this.connect(event => {
           if (!waiting) throw new Error("backup_identity_required");
           const actual = event.state.sessions.find(value => value.id === event.sessionId)?.userId;
-          if (event.state.channel.id !== domainId || actual !== userId
-            || (identity.ownerKey !== undefined && event.state.channel.ownerId !== userId)) {
+          if (identity.ownerKey === undefined && (event.state.channel.id !== domainId || actual !== userId)) {
             reject(new Error("backup_identity_required")); throw new Error("backup_identity_required");
           }
           waiting = false; resolve(); return skipRoom;
@@ -2341,7 +2347,9 @@ export class ChannelSession {
     return this.roomInvitationURL(roomId, key);
   };
   revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => this.request({ type: "revoke_room_access", roomId, userId }), false);
-  watch = (publicationId: string, roomId?: string, signal?: AbortSignal, reportError: ReportError = true): Promise<void> => {
+  watch = (publicationId: string, roomId?: string, signal?: AbortSignal): Promise<void> =>
+    this.openScreenWatch(publicationId, roomId, signal, false);
+  private openScreenWatch(publicationId: string, roomId: string | undefined, signal: AbortSignal | undefined, reportError: boolean): Promise<void> {
     const watch: ScreenWatch = { controller: new AbortController() };
     const operation = this.action(`watch:${publicationId}`, async () => {
       const lifetime = AbortSignal.any([watch.controller.signal, this.captureLifetime.signal, ...(signal ? [signal] : [])]);
@@ -2376,7 +2384,7 @@ export class ChannelSession {
     }, reportError);
     watch.operation = operation;
     return operation.finally(() => { watch.operation = undefined; }).then(() => { void this.syncAppWatching(); });
-  };
+  }
   private retireWatch(publicationId: string): void {
     this.input.close(publicationId);
     const watch = this.watching.get(publicationId);
@@ -2398,7 +2406,7 @@ export class ChannelSession {
       if (this.view.connection === "connected") await this.request({ type: "subscribe", publicationId, enabled: false });
     }, false);
   };
-  retryPicture = (publicationId: string, reportError: ReportError = true): Promise<void> => this.action(`retry-picture:${publicationId}`, async () => {
+  retryPicture = (publicationId: string): Promise<void> => this.action(`retry-picture:${publicationId}`, async () => {
     const current = this.sessionContext();
     const publication = this.view.state?.publications.find(value => value.id === publicationId && value.kind === "screen");
     const watch = this.watching.get(publicationId);
@@ -2434,7 +2442,7 @@ export class ChannelSession {
       this.browseRooms();
     }
     void this.syncAppWatching();
-  }, reportError);
+  }, false);
   clearError = (): void => this.patch({ error: null });
 
   async publish(kind: "screen" | "voice", roomId: string, stream: MediaStream, { microphone, audio, profile, codec, camera, source, publicationId, signal }: { signal?: AbortSignal; microphone?: MicrophoneInput; audio?: HostAudio; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; camera?: boolean; source?: ScreenSource; publicationId?: string } = {}): Promise<string> {
@@ -3216,7 +3224,8 @@ export class ChannelSession {
     const successor = this.watchPlayer(id);
     if (successor && successor !== player) { successor.fallbackFrom = from; this.patch({}); }
   }
-  joinWatch = (id: string, mode?: WatchMode, reportError: ReportError = true): Promise<void> => this.action(`watch-video:${id}`, async () => {
+  joinWatch = (id: string, mode?: WatchMode): Promise<void> => this.openWatchVideo(id, mode, false);
+  private openWatchVideo = (id: string, mode: WatchMode | undefined, reportError: boolean): Promise<void> => this.action(`watch-video:${id}`, async () => {
     if (mode) {
       if (mode === "peer" && this.waitingFor(id)?.browser) {
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
@@ -3438,7 +3447,7 @@ export class ChannelSession {
   private async previewCommittedCapture(roomId: string, id: string, current: () => boolean, signal: AbortSignal): Promise<void> {
     // Room confirmation replaces the shared video even if the local preview fails.
     const retirement = this.finishScreenSelection(roomId, id);
-    const preview = this.watching.has(id) ? undefined : this.watch(id, roomId, signal, false);
+    const preview = this.watching.has(id) ? undefined : this.watch(id, roomId, signal);
     const results = await Promise.allSettled([retirement, preview]);
     if (!current()) throw new DOMException("Capture stopped", "AbortError");
     for (const result of results) if (result.status === "rejected") throw result.reason;

@@ -13,6 +13,7 @@ type VoiceTransmission = RoomPreferences["voiceTransmission"];
 
 /** This endpoint's voice in one room: what it asked for, and the publication carrying it. */
 interface VoiceIntent {
+  lifetime: AbortController;
   cancelInputWait?: () => void;
   publicationId: string | null;
   muted: boolean;
@@ -37,12 +38,12 @@ export interface VoiceSession {
   /** Aborts when the session releases its media. */
   lifetime(): AbortSignal;
   action<T>(key: string, work: () => Promise<T>, reportError?: boolean): Promise<T>;
-  request(command: ChannelCommand): Promise<void>;
+  request(command: ChannelCommand, signal?: AbortSignal): Promise<void>;
   send(command: ChannelCommand): void;
   write(command: ChannelCommand): void;
   /** Withdraws this endpoint's publications that no local capture carries, only in this room and kind. */
   unpublishMissing(state: ChannelSnapshot, scope: { roomId: string; kind: "voice" }): void;
-  publish(roomId: string, stream: MediaStream, microphone: MicrophoneInput | undefined, publicationId: string): Promise<string>;
+  publish(roomId: string, stream: MediaStream, microphone: MicrophoneInput | undefined, publicationId: string, signal: AbortSignal): Promise<string>;
   retire(publicationId: string): void;
   /** Republishes the local projection of the current snapshot. */
   refresh(): void;
@@ -105,20 +106,20 @@ export class VoiceParticipation {
 
   join = (roomId: string, listenOnly = false, reportError = true, providedStream?: MediaStream): Promise<void> => this.session.action(roomKey(roomId), async () => {
     if (this.rooms.has(roomId)) return;
-    const intent: VoiceIntent = { publicationId: null, muted: listenOnly, deafened: false };
+    const intent: VoiceIntent = { lifetime: new AbortController(), publicationId: null, muted: listenOnly, deafened: false };
     this.rooms.set(roomId, intent);
     let supplied = listenOnly ? undefined : providedStream;
     try {
       const microphone = !listenOnly && !supplied ? await this.waitForMicrophone(intent) : undefined;
-      if (this.rooms.get(roomId) !== intent) throw new DOMException("Voice left", "AbortError");
-      await this.session.request({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened });
-      if (this.rooms.get(roomId) !== intent) throw new DOMException("Voice left", "AbortError");
+      intent.lifetime.signal.throwIfAborted();
+      await this.session.request({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened }, intent.lifetime.signal);
+      intent.lifetime.signal.throwIfAborted();
       if (!intent.muted && (supplied || microphone)) {
         const capture = supplied ?? microphone!.stream.clone();
         supplied = undefined;
         const id = intent.publicationId = crypto.randomUUID();
-        await this.session.publish(roomId, capture, microphone, id);
-        if (this.rooms.get(roomId) !== intent) throw new DOMException("Voice left", "AbortError");
+        await this.session.publish(roomId, capture, microphone, id, intent.lifetime.signal);
+        intent.lifetime.signal.throwIfAborted();
         capture.getAudioTracks().forEach(track => { track.enabled = !intent.muted; });
         this.refresh();
       } else {
@@ -151,7 +152,9 @@ export class VoiceParticipation {
   };
 
   private forgetRoom(roomId: string): void {
-    this.rooms.get(roomId)?.cancelInputWait?.();
+    const intent = this.rooms.get(roomId);
+    intent?.lifetime.abort();
+    intent?.cancelInputWait?.();
     this.rooms.delete(roomId);
     this.lastOn.microphone.delete(roomId);
     this.lastOn.listening.delete(roomId);
@@ -234,11 +237,11 @@ export class VoiceParticipation {
         if (this.rooms.get(roomId) !== intent || intent.muted) return;
         const capture = microphone.stream.clone();
         const id = intent.publicationId = crypto.randomUUID();
-        await this.session.publish(roomId, capture, microphone, id);
-        if (this.rooms.get(roomId) !== intent) throw new DOMException("Voice left", "AbortError");
+        await this.session.publish(roomId, capture, microphone, id, intent.lifetime.signal);
+        intent.lifetime.signal.throwIfAborted();
         capture.getAudioTracks().forEach(track => { track.enabled = !intent.muted; });
         this.refresh();
-        await this.session.request({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened });
+        await this.session.request({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened }, intent.lifetime.signal);
       } catch (error) {
         const left = this.rooms.get(roomId) !== intent;
         if (intent.publicationId) this.session.retire(intent.publicationId);
@@ -389,9 +392,7 @@ export class VoiceParticipation {
 
   close(): void {
     this.talkPressed = false;
-    this.rooms.clear();
-    this.lastOn.microphone.clear();
-    this.lastOn.listening.clear();
+    for (const roomId of this.rooms.keys()) this.forgetRoom(roomId);
     this.release();
   }
 
@@ -410,7 +411,7 @@ export class VoiceParticipation {
       return Promise.resolve();
     }
     return this.session.action(roomKey(roomId), async () => {
-      try { await this.session.request(command); }
+      try { await this.session.request(command, intent?.lifetime.signal); }
       catch (error) { if (!(error instanceof Error) || error.message !== "disconnected") throw error; }
     });
   }

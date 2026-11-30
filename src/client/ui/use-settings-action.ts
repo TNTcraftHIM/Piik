@@ -39,7 +39,7 @@ type ActionFailure = { code: string; label?: string; retry(): Promise<void> };
 
 /** A surface owns keyed results; optional rows limit them to entities still present. */
 export function useKeyedSettingsAction(owner: string, rows?: readonly { id: string }[]): {
-  errors: ReadonlyMap<string, ActionFailure>; run(key: string, work: (reportError: () => boolean) => Promise<unknown>, label?: string): Promise<void>; clearError(key: string): void;
+  errors: ReadonlyMap<string, ActionFailure>; run(key: string, work: () => Promise<unknown>, label?: string): Promise<void>; clearError(key: string): void;
 } {
   const [errors, setErrors] = useState<ReadonlyMap<string, ActionFailure>>(new Map());
   const lifetime = useRef<object | null>(null);
@@ -63,15 +63,15 @@ export function useKeyedSettingsAction(owner: string, rows?: readonly { id: stri
     next.delete(key);
     return next;
   }), []);
-  const run = useCallback(async function attempt(key: string, work: (reportError: () => boolean) => Promise<unknown>, label?: string): Promise<void> {
+  const run = useCallback(async function attempt(key: string, work: () => Promise<unknown>, label?: string): Promise<void> {
     const current = lifetime.current;
     if (!current) return;
     clearError(key);
-    const reportError = () => lifetime.current !== current || liveRows.current?.some(row => row.id === key) === false;
-    try { await work(reportError); }
+    const isCurrent = () => lifetime.current === current && (liveRows.current?.some(row => row.id === key) ?? true);
+    try { await work(); }
     catch (error) {
       const failure = settingsActionFailure(error);
-      if (!reportError() && failure) setErrors(previous => new Map(previous).set(key, { code: failure, label, retry: async () => { if (!reportError()) await attempt(key, work, label); } }));
+      if (isCurrent() && failure) setErrors(previous => new Map(previous).set(key, { code: failure, label, retry: async () => { if (isCurrent()) await attempt(key, work, label); } }));
     }
   }, [clearError]);
   return { errors, run, clearError };

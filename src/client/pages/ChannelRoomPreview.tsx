@@ -133,11 +133,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const samplePictureId = "sample-screen-0";
   const sampleFlowsShown = picture === "candidate" || picture === "handoff";
   const omitSamplePicture = !sharingRoom && (sampleFlowsShown || picture === "paused" || pictureSamples.some(([mode]) => mode !== "playing" && mode === picture));
-  const [watchError, setWatchError] = useState<string | null>(null);
-  const watchFailure = async (name: string, report: boolean | (() => boolean) = true) => {
+  const watchFailure = async (name: string) => {
     if (new URLSearchParams(location.search).get("fails") !== name) return;
     await new Promise(resolve => setTimeout(resolve, 900));
-    if (typeof report === "function" ? report() : report) setWatchError("request_timeout");
     throw new Error("request_timeout");
   };
   const actionFails = (name: string) => { if (new URLSearchParams(location.search).get("fails") === name) throw new Error("request_timeout"); };
@@ -396,7 +394,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   if (pendingScreenRoom) pending.add(`screen:${pendingScreenRoom}`);
   if (requesting) pending.add(`watch:${samplePictureId}`);
   const channel = { ...sample.channel, state, self: profiles.get(users[0].id)!, profiles, streams: omitSamplePicture ? new Map([...[...streams].filter(([id]) => id !== samplePictureId),
-      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : streams, error: watchError, siteURL: "https://friends.example/",
+      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : streams, siteURL: "https://friends.example/",
     pending,
     watchPlayers, roomOpenFailures: unopened && hostOffline ? new Map([["friday", unopened]]) : sample.channel.roomOpenFailures,
     watchMediaChoices: async () => new URLSearchParams(location.search).has("mpd-tracks") ? { choices: [], indexed: [], mpd: mpdSample.map(({ candidate }) => ({ candidate })) }
@@ -498,10 +496,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       setWatchMode("owner"); setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "media", url },
         userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 } });
     },
-    joinWatch: async (_id, mode = "direct", report) => { await watchFailure("watch-join", report); setReceiveMode(mode); setWatchMode(watchActivity?.playback.timeline === "program" ? "live-viewer" : "viewer"); },
+    joinWatch: async (_id, mode = "direct") => { await watchFailure("watch-join"); setReceiveMode(mode); setWatchMode(watchActivity?.playback.timeline === "program" ? "live-viewer" : "viewer"); },
     watchEmbedPreparation: () => undefined, cancelWatchPage: () => setPageSample(undefined),
-    leaveWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-leave", false); setWatchMode("available"); setPageSample(undefined); },
-    stopWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-stop", false); setWatchActivity(null); },
+    leaveWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-leave"); setWatchMode("available"); setPageSample(undefined); },
+    stopWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-stop"); setWatchActivity(null); },
     resumeWatch: async id => {
       const player = watchPlayers.get(id);
       if (!player) return;
@@ -569,7 +567,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setScreenTitle: async (id, title) => { if (ownedScreens.has(id)) setTitles(previous => ({ ...previous, [id]: title })); },
     inputPolicy: async () => sample.received(), inputDecide: async () => sample.received(), inputSimultaneous: async () => sample.received(),
     inputShortcut: async () => { throw new Error("No input device in this preview"); },
-    screenPresentation: () => {}, screenPlaybackError: () => undefined, reconnect: sample.received, clearError: () => setWatchError(null),
+    screenPresentation: () => {}, screenPlaybackError: () => undefined, reconnect: sample.received,
     setVoiceMuted: () => sample.received(), setVoiceVolume: () => sample.received(),
     updateProfile: sample.channel.updateProfile, updateDomain: sample.channel.updateDomain,
     setRoomCreationPolicy: async policy => setRoomCreationPolicy(policy),
