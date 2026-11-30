@@ -360,7 +360,17 @@ describe("publisher recovery", () => {
       expect(notes).not.toHaveBeenCalled();
       expect(updated).toBe(reviewed.replace(oldDigest, newDigest));
       expect(updated.match(/piik-build-checksums:start/g)).toHaveLength(1);
-      const published = await publish([{ ...release(false), body: reviewed }], "annotated");
+      const stalePublished = await publish([{ ...release(false), body: reviewed }], "annotated");
+      expect(stalePublished).toEqual({
+        failure: "Published release is incomplete; publish a new version instead of modifying it",
+        mutations: [],
+      });
+      const rebuiltAssets = completeAssets.map(asset => {
+        if (!names.includes(asset.name)) return asset;
+        const bytes = readFileSync(join(directory, asset.name));
+        return { ...asset, size: bytes.length, digest: `sha256:${hash(bytes)}` };
+      });
+      const published = await publish([{ ...release(false), body: updated, assets: rebuiltAssets }], "annotated");
       expect(published).toEqual({ failure: undefined, mutations: [] });
     } finally {
       names.forEach((name, index) => writeFileSync(join(directory, name), original[index]!));

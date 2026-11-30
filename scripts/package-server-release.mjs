@@ -176,6 +176,9 @@ const target = SERVER_PACKAGE_TARGETS.find(
 if (positionals.length !== 1 || !target) {
   fail("Usage: node scripts/package-server-release.mjs <new-output-directory> [--os linux|windows] [--arch amd64|arm64] [--container-image <tag>]");
 }
+if (target.goos === "linux" && process.platform === "win32") {
+  fail("Run the packager on Linux (including WSL or a VM) to preserve the Server executable mode.");
+}
 const containerImage = values["container-image"];
 if (containerImage && target.goos !== "linux") {
   fail("--container-image requires a linux target");
@@ -261,7 +264,10 @@ try {
     run(tar, ["-czf", artifactPath, "-C", runtimeRoot, "."], repositoryRoot);
     validateArchiveEntries(run(tar, ["-tzf", artifactPath], repositoryRoot), paths);
     mkdirSync(verifyRoot);
-    run(tar, ["-xzf", artifactPath, "-C", verifyRoot], repositoryRoot);
+    run(tar, ["-xpzf", artifactPath, "-C", verifyRoot], repositoryRoot);
+    if ((statSync(join(verifyRoot, binaryName)).mode & 0o7777) !== 0o755) {
+      fail(`Archived ${binaryName} must have mode 0755`);
+    }
   }
   compareRecords(records, recordsFor(verifyRoot, paths));
 

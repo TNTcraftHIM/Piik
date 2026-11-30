@@ -33,6 +33,8 @@ backup; Git and immutable artifacts own history.
 
 ## Build Host
 
+On Windows, build Linux packages with Linux tools in WSL or a VM, using the
+Linux filesystem for the checkout so it can preserve executable modes.
 Start from a clean exact revision using Node from [`.node-version`](../.node-version),
 npm from [`package.json`](../package.json), and Go from [`go.mod`](../go.mod):
 
@@ -45,7 +47,8 @@ node scripts/package-server-release.mjs <output-directory-outside-repository>
 The packager refuses a dirty tree, builds the Browser assets and the
 linux/amd64 server binary (or linux/arm64 with `--arch arm64`) from that exact revision without cgo, records the
 full revision, emits a runtime archive plus path/size/SHA-256 manifest and release descriptor, and
-extracts its own artifact to verify it. The archive contains exactly
+extracts its own artifact to verify its contents and the Server executable mode.
+The archive contains exactly
 `piik-server`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and `REVISION`. Upload
 the archive, manifest, and descriptor together to `/opt/piik/uploads`.
 ARM64 file names include `-linux-arm64` after the revision; x64 names stay
