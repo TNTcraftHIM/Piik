@@ -66,7 +66,7 @@ impl Console {
         eprintln!("\n {}", self.paint(34, &label));
     }
 
-    pub fn ready(&self, local: &str, invitation: &str, configured_public: bool) {
+    pub fn ready(&self, local: &str, invitation: Option<&str>, configured_public: bool) {
         eprintln!(
             "\n {}",
             self.paint(32, &self.text("Site ready", "站点已就绪"))
@@ -74,13 +74,42 @@ impl Console {
         for address in site_addresses(
             self.language,
             Some(local),
-            Some(invitation),
+            invitation,
             configured_public,
         )
         .into_iter()
         .flatten()
         {
             eprintln!("{address}");
+        }
+    }
+
+    /// A site that stays up says in its terminal when it has a public address and when it has none.
+    pub fn invitation(&self, address: &super::tunnel::Address) {
+        use super::tunnel::Address;
+        match address {
+            Address::Published { origin, reachable } => {
+                eprintln!("\n {}", self.paint(32, &self.text("Public address", "公网地址")));
+                eprintln!("  {origin}");
+                if !reachable {
+                    eprintln!(" {}", self.text(
+                        "It has not answered from this computer. It may still work for others.",
+                        "从这台电脑还打不开它，别人仍可能打得开。",
+                    ));
+                }
+            }
+            Address::Acquiring => eprintln!(
+                "\n {}",
+                self.paint(34, &self.text("Getting a public address...", "正在获取公网地址…"))
+            ),
+            Address::Unavailable(_) => eprintln!(
+                "\n {}\n {}",
+                self.paint(31, &self.text("No public address", "暂无公网地址")),
+                self.text(
+                    "The site is still running here. Ask for an address in the App launcher.",
+                    "站点仍在本机运行。请在 App 启动页重新获取地址。",
+                )
+            ),
         }
     }
 

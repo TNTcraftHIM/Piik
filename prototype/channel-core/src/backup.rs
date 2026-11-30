@@ -260,7 +260,6 @@ fn validate_files(files: &[RetainedFile]) -> Result<(), &'static str> {
     }
     let mut identities = BTreeSet::new();
     let mut sizes = BTreeMap::new();
-    let mut bytes = 0;
     for file in files {
         file.attachment.validate()?;
         if file.message_seq == 0
@@ -275,9 +274,8 @@ fn validate_files(files: &[RetainedFile]) -> Result<(), &'static str> {
         {
             return Err("invalid_backup_content");
         }
-        bytes += file.attachment.size;
     }
-    if bytes > ATTACHMENT_LIMITS.max_retained_bytes {
+    if sizes.values().sum::<u64>() > ATTACHMENT_LIMITS.max_retained_bytes {
         return Err("backup_content_limit");
     }
     Ok(())

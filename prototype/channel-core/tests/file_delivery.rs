@@ -743,8 +743,7 @@ fn request_ownership_survives_retry_coalescing_and_late_adapter_results() {
     assert!(chunks.iter().any(|effect| matches!(effect, FileEffect::SendChunk { peer, request_id, .. } if *peer == id(3) && *request_id == sibling)));
 }
 
-#[test]
-fn busy_upstream_range_preserves_a_siblings_download() {
+fn staggered_downloads() -> Network {
     let mut network = Network::new();
     network.fanout();
     network.hold_write = Some(id(4));
@@ -768,6 +767,56 @@ fn busy_upstream_range_preserves_a_siblings_download() {
     }
     assert_eq!(network.pending_reads.len(), 1);
     network.start(3);
+    network
+}
+
+#[test]
+fn relay_serves_staggered_downloads_and_scopes_cancellation_to_one_range() {
+    for cancel_late_receiver in [false, true] {
+        let mut network = staggered_downloads();
+        network.run();
+        let tail_offset = (2 * FILE_RANGE_BYTES) as u64;
+        let reads = std::mem::take(&mut network.pending_reads);
+        assert_eq!(
+            reads
+                .iter()
+                .map(|read| (read.0, read.2))
+                .collect::<Vec<_>>(),
+            [(id(1), tail_offset), (id(1), 0)]
+        );
+        if cancel_late_receiver {
+            let effects = network.nodes.get_mut(&id(3)).unwrap().cancel(&key());
+            network.push(id(3), effects);
+            network.run();
+        }
+        network.hold_read = None;
+        // Complete the late receiver's outstanding source read first.
+        for (node, key, offset, request, length) in reads.into_iter().rev() {
+            network.read(node, key, offset, request, length);
+            if cancel_late_receiver && offset == 0 {
+                assert!(
+                    network.queue.is_empty(),
+                    "the cancelled read must be retired at the source"
+                );
+            }
+            network.run();
+        }
+        assert!(network.failed.is_empty());
+        assert_eq!(network.sinks[&id(4)], network.bytes);
+        network.complete.sort();
+        if cancel_late_receiver {
+            assert!(!network.sinks.contains_key(&id(3)));
+            assert_eq!(network.complete, [id(4)]);
+        } else {
+            assert_eq!(network.sinks[&id(3)], network.bytes);
+            assert_eq!(network.complete, [id(3), id(4)]);
+        }
+    }
+}
+
+#[test]
+fn busy_upstream_range_preserves_a_siblings_download() {
+    let mut network = staggered_downloads();
     let (from, FileEffect::SendControl { peer, control }) = network.queue.pop_front().unwrap()
     else {
         panic!("expected receiver pull");

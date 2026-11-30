@@ -273,7 +273,6 @@ export class ChannelSession {
   private feedbackImports = new Map<FeedbackCue, symbol>();
   private reactionNonce = 0;
   private credential = stored(credentialKey) ?? undefined;
-  private invitationOrigin = location.origin;
   private ownerBootstrap = ownerBootstrapFromLocation();
   private roomId = selectedRoom();
   private requests = new Map<string, {
@@ -674,7 +673,6 @@ export class ChannelSession {
           }
         }
       }
-      this.invitationOrigin = event.invitationOrigin ?? location.origin;
       this.profileLoads.clear(); this.missingProfiles.clear();
       const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
       const forwardingLimit = resumed ? this.view.forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
@@ -687,7 +685,7 @@ export class ChannelSession {
         this.patch({ ...this.historyView(removed), readByRoom: {}, voicePlaybackByUser: new Map(), publicationReactions: new Map() });
       }
       this.historyOwner = identityKey;
-      this.patch({ sessionId: event.sessionId, self: event.selfProfile, profiles: new Map([[event.selfProfile.id, event.selfProfile]]), connection: "connected", error: null, siteURL: this.siteURL(), forwardingLimit });
+      this.patch({ sessionId: event.sessionId, self: event.selfProfile, profiles: new Map([[event.selfProfile.id, event.selfProfile]]), connection: "connected", error: null, siteURL: this.siteURL(event.state), forwardingLimit });
       for (const room of event.state.channel.rooms) if (room.reading) this.readingRooms.add(room.id);
       for (const stage of this.stages.values()) stage.retireJoiningCandidates();
       this.applyState(event.state, true);
@@ -878,7 +876,7 @@ export class ChannelSession {
     }
     const profiles = invalidated ?? this.view.profiles;
     this.patch({ state: visible, profiles, self: userId ? userProfile(state, profiles, userId) ?? null : null, readByRoom,
-      siteURL: this.siteURL(),
+      siteURL: this.siteURL(state),
       voicePlaybackByUser: sameChannel ? new Map([...this.view.voicePlaybackByUser].filter(([id]) => state.users.some(user => user.id === id))) : new Map(),
       ...this.historyView(dropped),
       publicationReactions: new Map([...this.view.publicationReactions].filter(([id]) => state.publications.some(publication => publication.id === id
@@ -986,8 +984,9 @@ export class ChannelSession {
     for (const command of result.commands) this.send(command);
   }
 
-  private siteURL(): string {
-    return new URL(location.pathname, this.invitationOrigin).href;
+  /** The site's address for other people, which the site states and may be without. */
+  private siteURL(state: Pick<ChannelSnapshot, "invitationOrigin"> | null | undefined = this.view.state): string | null {
+    return state?.invitationOrigin ? new URL(location.pathname, state.invitationOrigin).href : null;
   }
 
   private write(command: ChannelCommand & { requestId?: string }): void {
@@ -2352,7 +2351,9 @@ export class ChannelSession {
 
   enterRoom = (roomId: string, password: string): Promise<void> => this.action(`enter:${roomId}`, () => this.request({ type: "enter_room", roomId, password }), false);
   private roomInvitationURL(roomId: string, key: string): string {
-    const url = new URL(location.pathname, this.invitationOrigin);
+    const site = this.siteURL();
+    if (!site) throw new Error("site_address_unavailable");
+    const url = new URL(site);
     url.hash = new URLSearchParams({ room: roomId, invite: key }).toString();
     return url.href;
   }

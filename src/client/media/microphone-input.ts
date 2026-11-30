@@ -8,10 +8,7 @@ export function supportsStrongerSuppression(): boolean {
   return typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined' && 'audioWorklet' in AudioContext.prototype;
 }
 
-/**
- * The rate the suppressor's model was trained at, and the rate Opus sends at. The room's voice
- * input asks for its context at this rate, and the Browser resamples a device at another rate into it.
- */
+/** The suppression model's input rate; Web Audio resamples captured devices. */
 export const VOICE_INPUT_SAMPLE_RATE = 48_000;
 
 function retireWorklet(node: AudioWorkletNode): void {

@@ -85,7 +85,7 @@ function collect(node: ts.Node): void {
   if (ts.isVariableDeclaration(node) && /^(?:launcher.*|localCertificate)Schema$/.test(node.name.getText(source))) {
     declarations.push(`const ${node.getText(source)};`);
   }
-  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen"].includes(node.name?.text ?? "")) {
+  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "manageSite", "approveSite", "launchURL", "enterOwnedSite", "launch", "openForm", "startSite", "reopen", "askAddress"].includes(node.name?.text ?? "")) {
     declarations.push(node.getText(source));
   }
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
@@ -102,7 +102,7 @@ if (!diagnosticControl) throw new Error("Missing App launcher diagnostic control
 const diagnosticExecutable = ts.transpileModule(`(${diagnosticControl})`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText;
-const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, launch, reopen, openForm});`, {
+const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, manageSite, approveSite, launch, reopen, openForm, askAddress});`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -145,7 +145,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
   const timers = new Map<number, { callback: () => void; delay: number }>();
   let nextTimer = 0;
   const actions = runInNewContext(executable, {
-    ...setters, z, fetch, window, URLSearchParams, AbortController,
+    ...setters, z, fetch, window, URLSearchParams, AbortController, AbortSignal,
     stateRead: { current: null }, pendingStateChanges: { current: 0 },
     windowNavigation: false, siteBusy: false, debugBusy: false, starting: false, sites: saved.sites, startupSite: saved.startupSite, openOnApproval: false,
     mode: initialMode, lang: "en", roomLayout, lan: saved.lan, sitePort: saved.sitePort,
@@ -157,7 +157,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
       return nextTimer;
     },
     clearTimeout: (id: number) => timers.delete(id),
-  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void };
+  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site" | "website-permissions", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", allowed?: boolean): Promise<void>; approveSite(site: string): Promise<void>; launch(event: { preventDefault(): void }): Promise<void>; reopen(): Promise<void>; openForm(state: object): void; askAddress(action: "check" | "replace"): Promise<void> };
   return { state, setters, ...actions, navigate: window.location.replace, focus: () => window.dispatchEvent(new Event("focus")),
     notifyApproval: (site: string, postMessage: ReturnType<typeof vi.fn>) => runInNewContext(`(${approvalEffect})()`, {
       approvalCurrent: (state.Sites as string[]).includes(site), requestedSite: site,
@@ -175,6 +175,14 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
       const [id, { callback }] = entry!;
       timers.delete(id);
       callback();
+    },
+    /** The read that watches a published address, when one is waiting. */
+    watchAddress: () => {
+      const entry = [...timers].find(([, timer]) => timer.delay === 5_000);
+      if (!entry) return false;
+      timers.delete(entry[0]);
+      entry[1].callback();
+      return true;
     },
     expireRequest: () => {
       const entry = [...timers].find(([, timer]) => timer.delay > 750);
@@ -631,6 +639,61 @@ describe("App launcher state recovery", () => {
     page.retry();
     await settle();
     expect(fetch).toHaveBeenCalledTimes(4);
+    page.cleanup();
+  });
+
+  it("asks about a temporary address as the App takes a request, and fails when the App refuses", async () => {
+    const origin = "https://weekend-couch-sample.trycloudflare.com";
+    const running = { ...saved, target: "http://127.0.0.1:8787/", invitation: { state: "published", origin, reachable: true } };
+    let taken = false;
+    const fetch = vi.fn(async (_url: string, options?: { method?: string }) => options?.method !== "POST" ? response(running)
+      : { ok: taken, status: taken ? 200 : 403, json: async () => ({ asked: true }) });
+    const page = mount(fetch);
+    await settle();
+    // Refused: the request fails for the control that made it, and the state is read again.
+    await expect(page.askAddress("check")).rejects.toThrow("address_request_refused");
+    expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/address/check", expect.objectContaining({
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    }));
+    expect(page.setters.setReload).toHaveBeenCalledTimes(1);
+    taken = true;
+    await expect(page.askAddress("replace")).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenLastCalledWith("/api/client-launcher/address/replace", expect.objectContaining({
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    }));
+    expect(page.setters.setReload).toHaveBeenCalledTimes(2);
+    page.cleanup();
+  });
+
+  it("keeps reading a published address, and takes such a read only when the address is another", async () => {
+    const origin = "https://weekend-couch-sample.trycloudflare.com";
+    const running = { ...saved, target: "http://127.0.0.1:8787/" };
+    let invitation: object = { state: "published", origin, reachable: true };
+    const fetch = vi.fn(async () => response({ ...running, invitation } as typeof saved));
+    const page = mount(fetch);
+    await settle();
+    expect(page.setters.setServerState).toHaveBeenCalledTimes(1);
+    // What the person was told meanwhile stays: the same address is no news.
+    page.state.Error = { kind: "launch" };
+    expect(page.watchAddress()).toBe(true);
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(page.setters.setServerState).toHaveBeenCalledTimes(1);
+    expect(page.state.Error).toEqual({ kind: "launch" });
+    // A read the person asked for is taken whole.
+    page.focus();
+    await settle();
+    expect(page.setters.setServerState).toHaveBeenCalledTimes(2);
+    // Another launcher can lose an address and acquire a new one while this one stays focused.
+    invitation = { state: "unavailable", reason: "tunnel-exited", status: 3 };
+    expect(page.watchAddress()).toBe(true);
+    await settle();
+    expect(page.setters.setServerState).toHaveBeenCalledTimes(3);
+    expect((page.state.ServerState as { invitation: object }).invitation).toEqual(invitation);
+    invitation = { state: "published", origin: "https://replacement.example", reachable: true };
+    expect(page.watchAddress()).toBe(true);
+    await settle();
+    expect((page.state.ServerState as { invitation: object }).invitation).toEqual(invitation);
     page.cleanup();
   });
 });

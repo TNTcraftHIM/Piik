@@ -219,6 +219,14 @@ impl Authority {
         }
     }
 
+    /// The site's state again for every connected session, after whoever runs the site changed
+    /// a fact it adds to that state.
+    pub fn announce(&mut self) -> Effects {
+        let mut effects = Effects::default();
+        self.broadcast_state(None, &mut effects);
+        effects
+    }
+
     /// The storage owner has confirmed that the retired room's records are gone.
     pub fn finish_hosted_deletion(&mut self, id: &str) -> Effects {
         let mut effects = Effects::default();
@@ -741,7 +749,6 @@ impl Authority {
                         session_id,
                         connection_id: connection,
                         state: self.channel.snapshot(session_id),
-                        invitation_origin: None,
                     },
                     SnapshotForm::Conversation => Event::ConversationWelcome {
                         version: PRODUCT_VERSION,
@@ -750,7 +757,6 @@ impl Authority {
                         session_id,
                         connection_id: connection,
                         state: self.channel.conversation_snapshot(session_id),
-                        invitation_origin: None,
                     },
                 };
                 effects.events.push((connection, welcome));

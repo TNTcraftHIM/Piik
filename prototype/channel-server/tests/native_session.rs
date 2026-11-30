@@ -1661,6 +1661,102 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// A site started for a temporary public address is this device's site first. Without the tunnel
+/// program it runs, says that it has no address and why, is entered as any site of this device,
+/// and takes the launcher's requests about its address through the App's own check.
+#[tokio::test]
+async fn app_site_runs_without_the_tunnel_program_and_says_it_has_no_address() {
+    use piik_channel_prototype::app;
+
+    let folder = std::env::temp_dir().join(format!("piik-app-link-{}", Uuid::new_v4()));
+    let assets = folder.join("web");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(
+        assets.join("index.html"),
+        "<!doctype html><title>App</title>",
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let local = format!("http://{address}");
+    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let site_port = free.local_addr().unwrap().port();
+    drop(free);
+    let (stop, stopped) = oneshot::channel();
+    let (entry_ready, entry) = oneshot::channel();
+    let service = tokio::spawn(app::serve(
+        listener,
+        app::Config {
+            data_root: folder.clone(),
+            assets: assets.clone(),
+            open_browser: false,
+            terminal_notice: None,
+            window_navigation: None,
+            website_permission_reset: None,
+            page_player: None,
+            cloudflared: folder.join("missing-cloudflared"),
+            ice_servers: vec![],
+            update: Default::default(),
+        },
+        async {
+            let _ = stopped.await;
+        },
+        Some(entry_ready),
+    ));
+    entry.await.unwrap();
+    let (status, launched) = app_http(
+        address,
+        "POST",
+        "/api/client-launcher/launch",
+        Some(&local),
+        Some(json!({"mode":"link","port":site_port})),
+    )
+    .await;
+    assert_eq!(status, 200, "{launched}");
+    let target = url::Url::parse(launched["target"].as_str().unwrap()).unwrap();
+    assert_eq!(target.port(), Some(site_port));
+    let state = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+            if state["invitation"]["state"] == "unavailable" {
+                break state;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a site without the tunnel program says it has no address");
+    assert_eq!(state["invitation"]["reason"], "tunnel-unavailable");
+    assert!(state["target"].is_string(), "the site is running: {state}");
+    let (status, entry) = app_http(
+        address,
+        "POST",
+        "/api/client-launcher/owner-entry",
+        Some(&local),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        url::Url::parse(entry["target"].as_str().unwrap()).unwrap().port(),
+        Some(site_port)
+    );
+    // With no address there is nothing to check. Asking for one is taken, and leaves the site
+    // running when it fails again.
+    let ask = |path: &'static str| app_http(address, "POST", path, Some(&local), Some(json!({})));
+    assert_eq!(ask("/api/client-launcher/address/check").await.0, 409);
+    assert_eq!(ask("/api/client-launcher/address/replace").await.0, 200);
+    let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+    assert!(state["target"].is_string() && state["invitation"]["state"] != "published", "{state}");
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[tokio::test]
 async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
     use piik_channel_core::conversation::SessionSigner;
@@ -1782,19 +1878,23 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             failure_db
                 .execute_batch("DROP TRIGGER reject_port")
                 .unwrap();
+            // A different retry fails for a reason of its own: a port that is taken.
+            let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let (status, failure) = app_http(
                 address,
                 "POST",
                 "/api/client-launcher/launch",
                 Some(&local),
-                Some(json!({"mode":"link","port":selected_port})),
+                Some(json!({"mode":"link","port":taken.local_addr().unwrap().port()})),
             )
             .await;
             assert_eq!(status, 503);
             assert_eq!(
-                failure["reason"], "tunnel-unavailable",
+                failure["reason"], "local-port",
                 "the failed Local attempt must be retired before a different retry"
             );
+            assert_eq!(saved_port(), None);
+            drop(taken);
         }
         let Some(lan) = &lan else {
             // A machine without an eligible adapter cannot offer Local mode.
@@ -2051,7 +2151,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
         );
         let welcome: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(welcome["type"], "welcome");
-        assert_eq!(welcome["invitationOrigin"], invitation);
+        assert_eq!(welcome["state"]["invitationOrigin"], invitation);
         let stun_url = welcome["state"]["iceServers"][0]["urls"][0]
             .as_str()
             .unwrap();
@@ -2477,7 +2577,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
             serde_json::from_str(&viewer.next().await.unwrap().unwrap().into_text().unwrap())
                 .unwrap();
         assert_eq!(welcome["type"], "welcome");
-        assert_eq!(welcome["invitationOrigin"], public);
+        assert_eq!(welcome["state"]["invitationOrigin"], public);
         if let Some(previous) = &identity {
             assert_eq!(&welcome["state"]["channel"]["id"], previous);
         } else {

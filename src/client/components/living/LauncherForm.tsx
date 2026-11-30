@@ -1,4 +1,4 @@
-import { Fragment, useId, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { Tooltip } from "./Tooltip";
 import { NumberControl } from "./NumberControl";
 import { Btn, Pill } from "./primitives";
@@ -7,6 +7,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
+import { LoadingStatus } from "./WaitingStatus";
 import "./launcher-form.css";
 
 export interface LocalCertificate { origin: string; sha256Fingerprint: string }
@@ -27,6 +28,80 @@ export function LocalConnectionDetails({ certificate }: { certificate: LocalCert
         size="dense" quiet onClick={clipboard.copy} />
     </div>
   </details>;
+}
+
+/** The temporary public address of this device's site, as the App states it. */
+export type TemporaryAddress = { state: "acquiring" }
+  | { state: "published"; origin: string; reachable: boolean }
+  | { state: "unavailable"; reason: string; status?: number | null };
+
+const ADDRESS_REASONS: Record<string, CopyKey> = {
+  "tunnel-exited": "client.launch.address.reason.exited",
+  "tunnel-timeout": "client.launch.address.reason.timeout",
+  "tunnel-unavailable": "client.launch.address.reason.unavailable",
+};
+
+/**
+ * A site outlives its temporary address, so the address has a state of its own here: on its way,
+ * there with what asking it found, or gone with the reason. Another address is only ever acquired
+ * by the person, and replacing one that works is confirmed because it ends every visit made through it.
+ */
+export function LauncherTemporaryAddress({ address, onCheck, onReplace }: {
+  address: TemporaryAddress;
+  onCheck(): Promise<void>;
+  onReplace(): Promise<void>;
+}) {
+  const { t } = useCopy();
+  const [busy, setBusy] = useState<"check" | "replace">();
+  const [replaceOrigin, setReplaceOrigin] = useState<string>();
+  const confirmId = useId();
+  const origin = address.state === "published" ? address.origin : "";
+  const clipboard = useClipboardResult(origin);
+  if (replaceOrigin && replaceOrigin !== origin) setReplaceOrigin(undefined);
+  const [refused, setRefused] = useState(false);
+  const run = (action: "check" | "replace", task: () => Promise<void>) => {
+    setBusy(action);
+    setRefused(false);
+    void task().catch(() => setRefused(true)).finally(() => setBusy(undefined));
+  };
+  // The App did not take the last request: nothing about the address changed because of it.
+  const refusal = refused && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.refused")}</span></p>;
+  if (address.state === "acquiring") {
+    return <div className="lr-launcher-address"><LoadingStatus label="client.launch.address.acquiring" /></div>;
+  }
+  if (address.state === "unavailable") {
+    return <div className="lr-launcher-address" data-state="unavailable">
+      <p role="status"><Glyph name="alert" size={16} /><span>{t("client.launch.address.unavailable")}</span></p>
+      <p>{t(ADDRESS_REASONS[address.reason] ?? "client.launch.address.reason.other", { status: String(address.status ?? "") })}</p>
+      <div className="lr-launcher-address-actions">
+        <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
+          busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
+      </div>
+      {refusal}
+    </div>;
+  }
+  const copyLabel = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
+  return <div className="lr-launcher-address" data-state="published">
+    <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
+      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>
+    <p role="status" data-reachable={address.reachable}>
+      <Glyph name={address.reachable ? "check" : "alert"} size={16} />
+      <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span></p>
+    <div className="lr-launcher-address-actions">
+      <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
+      <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
+        busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />
+      <Btn icon="link" size="dense" quiet title="client.launch.address.replace" cap="client.launch.address.replace"
+        expanded={!!replaceOrigin} controls={confirmId} disabled={!!busy} onClick={() => setReplaceOrigin(replaceOrigin ? undefined : origin)} />
+    </div>
+    {/* Replacing an address that works ends every visit made through it, so it is said before it is done. */}
+    {replaceOrigin && <div id={confirmId} className="lr-launcher-address-confirm">
+      <p>{t("client.launch.address.replaceNote")}</p>
+      <Btn icon="link" size="dense" tone="danger" title="client.launch.address.confirmReplace" cap="client.launch.address.confirmReplace"
+        busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
+    </div>}
+    {refusal}
+  </div>;
 }
 
 const MODES: Array<{

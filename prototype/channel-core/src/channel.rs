@@ -2402,6 +2402,7 @@ impl Channel {
                 },
             ),
             ice_servers: self.ice_servers.clone(),
+            invitation_origin: None,
         }
     }
 }

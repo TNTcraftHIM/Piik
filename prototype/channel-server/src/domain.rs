@@ -124,12 +124,9 @@ impl Hub {
         if matches!(event, Event::Deferred { .. }) {
             return;
         }
-        if let Some(origin) = &self.invitation_origin {
-            if let Event::Welcome { invitation_origin, .. }
-            | Event::ConversationWelcome { invitation_origin, .. } = &mut event
-            {
-                *invitation_origin = Some(origin.clone());
-            }
+        // Where the site is reached from outside is known to whoever runs it, not to the Core.
+        if let Event::Welcome { state, .. } | Event::State { state } = &mut event {
+            state.invitation_origin = self.invitation_origin.clone();
         }
         if let Some(client) = self.clients.get(&connection) {
             if client.events.try_send(event).is_err() {
@@ -535,10 +532,11 @@ impl Domain {
         server_mode: Option<HostingMode>,
     ) -> anyhow::Result<Self> {
         let origin = crate::web::origin(&origin)?;
-        let invitation_origin = invitation_origin
-            .as_deref()
-            .map(crate::web::origin)
-            .transpose()?;
+        // A site with no other address to give invites people to the one it is served at.
+        let invitation_origin = Some(match invitation_origin {
+            Some(invitation) => crate::web::origin(&invitation)?,
+            None => origin.clone(),
+        });
         anyhow::ensure!(
             directory != Path::new(":memory:"),
             "PIIK_CHANNEL_DATA_DIR must be a real directory"
@@ -685,6 +683,23 @@ impl Domain {
     pub(crate) fn allows_origin(&self, origin: &str) -> bool {
         origin == self.origin
             || self.hub.lock().unwrap().invitation_origin.as_deref() == Some(origin)
+    }
+
+    pub(crate) fn invitation_origin(&self) -> Option<String> {
+        self.hub.lock().unwrap().invitation_origin.clone()
+    }
+
+    /// The address people outside are invited to changed, or there is none for now. The old one
+    /// stops being admitted and every connected session learns the new state in the same turn.
+    pub(crate) fn set_invitation_origin(&self, invitation: Option<&str>) -> anyhow::Result<()> {
+        let invitation = invitation.map(crate::web::origin).transpose()?;
+        let mut hub = self.hub.lock().unwrap();
+        if hub.invitation_origin != invitation {
+            hub.invitation_origin = invitation;
+            let effects = hub.authority.announce();
+            hub.apply(effects);
+        }
+        Ok(())
     }
 
     pub fn owner_name(&self) -> Option<String> {

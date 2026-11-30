@@ -292,16 +292,18 @@ The attachment contains no capture start, so it cannot diagnose the separately
 reported H.264 failure.
 
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
-means Cloudflare cannot find a healthy tunnel connector. App readiness requires
-both the assigned origin and a registered connection; later reconnection belongs
-to cloudflared, while process exit ends that App's public-link runtime. This
+means Cloudflare cannot find a healthy tunnel connector. A temporary public
+entry is published after Cloudflared assigns an origin and registers a connection.
+Cloudflared owns reconnection. Its process exit withdraws the public address
+while the local App site and room authority continue. This
 HTTP failure precedes WebRTC candidate exchange and is distinct from media-route
 exhaustion on an already reachable site.
 The pinned [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)
 uses [indefinite retries with bounded exponential backoff](https://github.com/cloudflare/cloudflared/blob/2026.8.3/retry/backoffhandler.go)
 for recoverable edge disconnects. Piik's four-start acquisition limit is not a
-four-reconnect limit after readiness. Restarting the Quick Tunnel process would
-allocate a new public address rather than repair the old invitation.
+four-reconnect limit after readiness. Explicit replacement withdraws the current
+public origin and requests a new allocation. The Host's reachability check
+reports a separate result from the tunnel process lifetime.
 
 ### Alternative Invitation Providers
 
@@ -481,9 +483,9 @@ process and the same room server. Its Android PIE executable is installed in
 the APK native-library directory; temporary configuration uses the Android
 cache directory rather than a process-wide temporary-path override. Runtime
 shutdown joins startup work, ends the room server, then joins the sidecar.
-A room-server or sidecar failure retires that local room and returns its launcher
-to retry. The resident capability service and approved external Site sessions
-continue independently; failure of the launcher or capability service ends the runtime.
+A room-server failure retires the local room and returns its launcher to retry.
+The resident capability service and approved external Site sessions continue
+independently. Failure of the launcher or capability service ends the runtime.
 
 A `mediaProjection` foreground service owns the approved Projection, VirtualDisplay,
 MediaCodec and AudioRecord. A narrow

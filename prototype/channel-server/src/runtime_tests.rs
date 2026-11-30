@@ -1213,6 +1213,44 @@ async fn wildcard_listeners_host_native_rooms_and_retire_on_stop() {
     }
 }
 
+#[test]
+fn an_invitation_that_changes_reaches_connected_sessions_and_closes_its_old_origin() {
+    let folder = tempfile::tempdir().unwrap();
+    let (first, second) = ("https://first.example", "https://second.example");
+    let own = "http://localhost";
+    let open = |invitation: Option<&str>| {
+        Domain::open(&folder.path().join(invitation.unwrap_or("own").replace([':', '/'], "-")),
+            Some("owner"), own.into(), invitation.map(str::to_owned), vec![]).unwrap()
+    };
+    let domain = open(Some(first));
+    let mut owner = Endpoint::connect(&mut domain.hub.lock().unwrap());
+    owner.request(&mut domain.hub.lock().unwrap(), json!({"type":"join", "ownerKey":"owner", "name":"Owner"}));
+    let invited = |events: Vec<Value>| events.into_iter()
+        .filter(|event| event["type"] == "welcome" || event["type"] == "state")
+        .map(|event| event["state"]["invitationOrigin"].clone()).collect::<Vec<_>>();
+    assert_eq!(invited(owner.drain()), [json!(first)]);
+    assert!(domain.allows_origin(own) && domain.allows_origin(first));
+
+    // None for now: every session is told, with no address in the place of the one that went.
+    domain.set_invitation_origin(None).unwrap();
+    assert_eq!(invited(owner.drain()), [Value::Null]);
+    assert!(domain.allows_origin(own) && !domain.allows_origin(first));
+    // Saying the same again says nothing.
+    domain.set_invitation_origin(None).unwrap();
+    assert!(owner.drain().is_empty());
+
+    domain.set_invitation_origin(Some(second)).unwrap();
+    assert_eq!(invited(owner.drain()), [json!(second)]);
+    assert!(domain.allows_origin(second) && !domain.allows_origin(first));
+    assert!(domain.set_invitation_origin(Some("https://second.example/path")).is_err());
+
+    // A site given no other address invites people to the one it is served at.
+    let plain = open(None);
+    let mut alone = Endpoint::connect(&mut plain.hub.lock().unwrap());
+    alone.request(&mut plain.hub.lock().unwrap(), json!({"type":"join", "name":"Friend"}));
+    assert_eq!(invited(alone.drain()), [json!(own)]);
+}
+
 #[tokio::test]
 async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     use crate::web::LanHttps;
@@ -1267,17 +1305,12 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     .await
     .unwrap();
     send_request(&mut guest, json!({"type":"join", "name":"LAN guest"})).await;
-    let Event::Welcome {
-        state,
-        invitation_origin,
-        ..
-    } = event(&mut guest).await
-    else {
+    let Event::Welcome { state, .. } = event(&mut guest).await else {
         panic!("authenticated HTTPS welcome")
     };
     assert_eq!(state.channel.id, identity);
     assert_eq!(state.sessions.len(), 2);
-    assert_eq!(invitation_origin, Some(invitation));
+    assert_eq!(state.invitation_origin, Some(invitation));
     state_when(&mut owner, |state| state.sessions.len() == 2).await;
 
     // Trust only this runtime's exact certificate; verify its IP SAN and the
@@ -1457,7 +1490,7 @@ async fn invitation_origin_is_only_a_second_exact_http_entry() {
         .unwrap();
         let welcome: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(welcome["type"], "welcome");
-        assert_eq!(welcome["invitationOrigin"], invitation);
+        assert_eq!(welcome["state"]["invitationOrigin"], invitation);
         assert_eq!(welcome["state"]["channel"]["id"], identity.to_string());
         assert_eq!(
             welcome["state"]["sessions"].as_array().unwrap().len(),
