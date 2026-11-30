@@ -1,0 +1,23 @@
+import { createRoot } from "react-dom/client";
+import { DOMImplementation } from "@xmldom/xmldom";
+import { vi } from "vitest";
+
+export function mountReactDOM() {
+  const page = new DOMImplementation().createDocument("http://www.w3.org/1999/xhtml", "div");
+  Object.assign(page, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const create = page.createElement.bind(page);
+  const createNS = page.createElementNS.bind(page);
+  const element = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, matches: () => false, style: { setProperty() {} } };
+  vi.spyOn(page, "createElement").mockImplementation(name => Object.assign(create(name), element));
+  vi.spyOn(page, "createElementNS").mockImplementation((ns, name) => Object.assign(createNS(ns, name), element));
+  const listen = vi.fn(), container = Object.assign(page.documentElement!, { addEventListener: listen });
+  vi.stubGlobal("window", { document: page, HTMLIFrameElement: class {} });
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(container as unknown as HTMLElement);
+  const dispatch = (type: "click" | "change", target: unknown) => {
+    const listener = listen.mock.calls.find(([name, , capture]) => name === type && !capture)![1];
+    listener({ type, target, button: 0 });
+  };
+  return { container, root, dispatch };
+}

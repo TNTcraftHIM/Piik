@@ -163,9 +163,10 @@ export function ChannelRoomCreateDialog({ channel, initialName = "", initialInte
   const [completed, setCompleted] = useState<"uncached" | "restored-uncached" | RoomRestoreRecovery | RoomCreationInterrupted | null>(initialInterruption);
   const interrupted = completed instanceof RoomCreationInterrupted ? completed : null;
   const [creating, setCreating] = useState(false);
+  const [restoreStarted, setRestoreStarted] = useState(false);
   const connected = channel.connection === "connected";
   const inviteOnly = creationPolicy === "invite_only";
-  const serverHosted = channel.state?.channel.hostingMode === "hosted";
+  const canRestore = creationPolicy !== "owner_only" && channel.state?.channel.hostingMode !== "hosted";
   const busy = channel.pending.has("create-room");
   const backupBusy = channel.pending.has("room-backup");
   const canLoadCopy = connected && !busy && !backupBusy && !inspecting && !imageBusy;
@@ -187,7 +188,8 @@ export function ChannelRoomCreateDialog({ channel, initialName = "", initialInte
           message={completed === "room_restore_unconfirmed" ? channelErrorPresentation(completed, t).message ?? ""
             : t(completed === "room_restored_connection_failed" ? "room.create.reconnect"
             : completed === "restored-uncached" ? "room.create.restoredUncached" : "room.create.createdUncached")} />
-        : creationPolicy === "owner_only" ? <div className="c3-backup-confirm">
+        : <>
+        {creationPolicy === "owner_only" ? !restoreStarted && <div className="c3-backup-confirm">
           <p role="status">{t("channel.previewPage.ownerCreatesRooms")}</p>
           <ChannelAction icon="x" quiet label={t("room.action.cancel")} onClick={onClose} />
         </div> : <>
@@ -226,10 +228,11 @@ export function ChannelRoomCreateDialog({ channel, initialName = "", initialInte
             <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
           </details>
         </RoomForm>
-        {!serverHosted && <details className="c3-settings-details"><summary>{t("room.backup.restore")}</summary>
+        </>}
+        {(canRestore || restoreStarted) && <details className="c3-settings-details"><summary>{t("room.backup.restore")}</summary>
           {inviteOnly && <p>{t("room.backup.inviteOnlyNote")}</p>}
-          <BackupControls onClose={onClose} disabled={!connected || busy} busy={backupBusy} replacing={false}
-            onRecovery={setCompleted} onRestore={file => channel.restoreRoomBackup(file)} onRestored={result => {
+          <BackupControls onClose={onClose} available={canRestore} disabled={!canRestore || !connected || busy} busy={backupBusy} replacing={false}
+            onRecovery={setCompleted} onRestore={file => { setRestoreStarted(true); return channel.restoreRoomBackup(file); }} onRestored={result => {
               if (!result) return;
               onCreated(result.roomId);
               if (result.cached) onClose(); else setCompleted("restored-uncached");

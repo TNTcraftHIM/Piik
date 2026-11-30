@@ -35,13 +35,14 @@ function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
 }
 
 /** Site connection precedes Welcome; room access stays with the room entry. */
-export function ChannelSiteEntry({ channel, failure, diagnosticAppPort }: {
+export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restoring = false }: {
+  restoring?: boolean;
   diagnosticAppPort?: number;
   channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "joinAsNewIdentity">;
   failure: ChannelErrorPresentation;
 }) {
   const { t } = useCopy();
-  const connecting = channel.connection === "connecting" || channel.connection === "reconnecting";
+  const connecting = restoring || channel.connection === "connecting" || channel.connection === "reconnecting";
   // A first join retries before it has a session ID, returning briefly to "connecting".
   const [retried, setRetried] = useState(false);
   if (!retried && channel.connection === "reconnecting") setRetried(true);
@@ -52,7 +53,7 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort }: {
   const checkSite = unknownFailure && (retried || slow || channel.connection === "closed");
   const showConnectionHelp = checkSite || (!connecting && failure.connectionHelp);
   const showFailure = !connecting || channel.error === "session_expired";
-  const title = t(!connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
+  const title = t(restoring ? "channel.backupControls.restoreBackup" : !connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
   return <main className="c3-locked-room c3-site-entry" aria-labelledby="c3-site-entry-title">
     {connecting ? <BrandLoader /> : <Glyph name="signal" size={46} />}
     <h1 id="c3-site-entry-title">{title}</h1>

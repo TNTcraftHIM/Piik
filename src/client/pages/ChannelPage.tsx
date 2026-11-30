@@ -630,8 +630,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <button ref={siteHome} className="lr-btn is-compact is-quiet c3-site-home" type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
             <span className="c3-site-home-baseline"><span className="c3-site-home-anchor"><BrandMark size={30} motion="once" /></span></span>
         </button>
-        <div className="c3-site-name">{self && self.id === state?.channel.ownerId ? <ChannelSiteSettings channel={channel} />
-          : <Tooltip overflow={{ text: state?.channel.name ?? "Piik", selector: "strong" }}><span className="c3-site-name-readonly"><ChannelIdentityMark icon={state?.channel.icon ?? "couch"} size={22} /><strong>{state?.channel.name ?? "Piik"}</strong></span></Tooltip>}</div>
+        <div className="c3-site-name"><ChannelSiteSettings channel={channel} /></div>
         {!connected && <LedStrip state={connection === "closed" ? "bad" : "busy"}
           label={connectionLabel} comic={connection === "closed" ? "signal-failed"
             : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
@@ -707,7 +706,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             </div>;
           })}
         </div>}
-          {!state ? <ChannelSiteEntry channel={channel} failure={failure} diagnosticAppPort={channel.appPort ?? lastAppPort} /> : unlistedRoom
+          {!state ? <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")} failure={failure} diagnosticAppPort={channel.appPort ?? lastAppPort} /> : unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
             {minimal && canCreateRoom ? <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">

@@ -24,6 +24,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
   const name = nameDraft ?? current?.name ?? "";
   const icon = iconDraft ?? current?.icon ?? "couch";
   const [open, setOpen] = useState(false), [imageBusy, setImageBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [task, setTask] = useState<"site" | "rooms" | "backup">("site");
   const [submittedForm, setSubmittedForm] = useState<"site" | "rooms">();
   const [policyDraft, setPolicyDraft] = useState<RoomCreationPolicy | null>(null);
@@ -52,24 +53,24 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
   const canSaveSite = !disabled && !imageBusy && !!name.trim() &&
     (changedName !== undefined || changedIcon !== undefined || changedAskName !== undefined);
   const canSaveRooms = !disabled && policyChanged;
-  const close = () => { setOpen(false); setPolicyDraft(null); };
+  const close = () => { setOpen(false); setRestoring(false); setPolicyDraft(null); };
+  useLayoutEffect(() => { if (!owner && !restoring) setOpen(false); }, [owner, restoring]);
   const tasks = [
     { value: "site", label: t("channel.siteSettings.site"), icon: "globe", hint: "hint-advanced" },
     { value: "rooms", label: t("channel.siteSettings.rooms"), icon: "couch" },
     { value: "backup", label: t("channel.siteSettings.backup"), icon: "save", hint: "hint-advanced" },
   ] as const;
-  if (!owner) return null;
   return <>
-    <Tooltip overflow={{ text: current?.name ?? title, selector: ".lr-cap" }} disabled={open}>
+    {owner ? <Tooltip overflow={{ text: current?.name ?? title, selector: ".lr-cap" }} disabled={open}>
       <Btn icon="chevron" size="dense" quiet title={{ text: title }} cap={{ text: current?.name ?? title }} expanded={open}
         iconOverlay={<ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} />}
         onClick={() => { resetDraft(); setTask("site"); setOpen(true); }} />
-    </Tooltip>
-    {open && <ChannelSettingsDialog title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={close}>
+    </Tooltip> : <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}><span className="c3-site-name-readonly"><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></span></Tooltip>}
+    {open && (owner || restoring) && <ChannelSettingsDialog title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={close}>
       <div className="c3-settings-body">
-        <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={setTask} />
+        {owner && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
         <div className="c3-settings-panels">
-          <section id={`${id}-site`} role="tabpanel" aria-labelledby={`${id}-site-tab`} hidden={task !== "site"}>
+          {owner && <section id={`${id}-site`} role="tabpanel" aria-labelledby={`${id}-site-tab`} hidden={task !== "site"}>
             <form className="c3-room-form" onKeyDown={event => {
               if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
             }} onSubmit={event => {
@@ -89,8 +90,8 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "site"} disabled={!canSaveSite} />
               </div>
             </form>
-          </section>
-          <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
+          </section>}
+          {owner && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
             <form className="c3-room-form" onSubmit={event => {
               event.preventDefault();
               if (!canSaveRooms) return;
@@ -112,11 +113,11 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
               </div>
             </form>
             {task === "rooms" && <ChannelRoomDirectory channel={channel} disabled={disabled} />}
-          </section>
-          <section id={`${id}-backup`} role="tabpanel" aria-labelledby={`${id}-backup-tab`} hidden={task !== "backup"}>
+          </section>}
+          <section id={`${id}-backup`} role={owner ? "tabpanel" : undefined} aria-labelledby={owner ? `${id}-backup-tab` : undefined} hidden={task !== "backup"}>
             <h3>{t("channel.siteSettings.siteBackup")}</h3>
             <BackupControls kind="domain" busy={backupBusy} disabled={unavailable || busy}
-              onExport={channel.exportDomainBackup} onRestore={async file => { await channel.restoreDomainBackup(file); }}
+              onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await channel.restoreDomainBackup(file); }}
               onRestoreCommitted={resetDraft} />
           </section>
         </div>

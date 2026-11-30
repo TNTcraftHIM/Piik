@@ -1,4 +1,5 @@
-import { createElement, type KeyboardEvent, type ReactNode } from "react";
+import { mountReactDOM } from "./fixtures/react-dom";
+import { act, createElement, type KeyboardEvent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
@@ -90,4 +91,39 @@ test("unlisted admission keeps its form mounted and hidden while the room opens"
   expect(submitButton(opening)).toHaveLength(1);
   expect(submitButton(opening)?.[0]).toContain("disabled");
   expect(render(new Set())).not.toContain('<form hidden=""');
+});
+
+test("a submitted room backup keeps its result through creator admission", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onCreated = vi.fn(), onClose = vi.fn();
+  let finish!: (result: { roomId: string; cached: boolean }) => void;
+  const restoreRoomBackup = vi.fn(() => new Promise<{ roomId: string; cached: boolean }>(resolve => { finish = resolve; }));
+  const render = (self: string | null, creationPolicy: "ordinary" | "owner_only", pending = new Set<string>()) => act(() => {
+    const channel = { connection: self ? "connected" : "connecting", self: self && { id: self },
+      state: self && { channel: { hostingMode: "lightweight" } }, pending, restoreRoomBackup } as unknown as ChannelController;
+    root.render(createElement(ChannelRoomCreateDialog, { channel, creationPolicy, onClose, onCreated }));
+  });
+  const backupControls = () => Array.from(container.getElementsByTagName("section")).find(node => node.getAttribute("class") === "c3-backup-controls");
+  try {
+    await render("visitor", "ordinary");
+    const section = backupControls()!;
+    const input = section.getElementsByTagName("input")[0]!;
+    const archive = new File(["fixture"], "portable.zip");
+    Object.assign(input, { type: "file", files: [archive] });
+    await act(() => dispatch("change", input));
+    const confirm = Array.from(section.getElementsByTagName("button")).find(button => button.textContent === say("channel.backupControls.confirm"));
+    expect(confirm).toBeDefined();
+    await act(() => dispatch("click", confirm));
+    expect(restoreRoomBackup).toHaveBeenCalledExactlyOnceWith(archive);
+
+    for (const self of [null, "creator"]) {
+      await render(self, "owner_only", new Set(["room-backup"]));
+      expect(backupControls() === section, "restore controls remain mounted during creator admission").toBe(true);
+      expect(container.getElementsByTagName("form")).toHaveLength(0);
+      expect(confirm!.hasAttribute("disabled")).toBe(true);
+    }
+    await act(async () => finish({ roomId: "restored", cached: true }));
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith("restored");
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
