@@ -3,6 +3,40 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 #[test]
+fn archive_byte_budget_counts_each_digest_once() {
+    use piik_channel_core::backup::{RetainedFile, RoomCopyMetadata};
+    use piik_channel_core::AttachmentDescriptor;
+
+    let attachment = AttachmentDescriptor {
+        id: Uuid::new_v4(),
+        name: "video.bin".into(),
+        size: 129 * 1024 * 1024,
+        sha256: "a".repeat(64),
+        media_type: "application/octet-stream".into(),
+    };
+    let mut copy = RoomCopyMetadata {
+        version: 2,
+        room_info: None,
+        authors: Default::default(),
+        retained_files: [1, 2]
+            .into_iter()
+            .map(|message_seq| RetainedFile {
+                message_seq,
+                attachment: attachment.clone(),
+            })
+            .collect(),
+    };
+    copy.retained_files[1].attachment.sha256.make_ascii_uppercase();
+    assert_eq!(copy.validate(), Ok(()));
+
+    copy.retained_files[1].attachment.size += 1;
+    assert_eq!(copy.validate(), Err("invalid_backup_content"));
+
+    copy.retained_files[1].attachment.sha256 = "b".repeat(64);
+    assert_eq!(copy.validate(), Err("backup_content_limit"));
+}
+
+#[test]
 fn live_messages_and_archived_history_share_fields_with_different_extension_rules() {
     let user = Uuid::new_v4();
     let image = Uuid::new_v4().to_string();
