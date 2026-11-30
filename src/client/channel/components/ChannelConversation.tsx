@@ -174,6 +174,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   useLayoutEffect(() => { setEdit(null); }, [conversationScope, bindingId, !!onEditMessage]);
   useEffect(() => {
     setEdit(current => current && messageRemoved(historyChanges, current.message.seq) ? null : current);
+    setDeleteTarget(current => current && messageRemoved(historyChanges, current.message.seq) ? null : current);
   }, [historyChanges]);
   const draft = drafts[conversationScope] ?? emptyDraft;
   const editingMessage = edit !== null;
