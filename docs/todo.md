@@ -90,6 +90,9 @@ views follow during the feedback period; they do not delay that delivery.
   frame. Resource request order does not associate a blob player with its video;
   establish that association or validate a selection policy on actual sources
   before adopting a duration cutoff.
+  If the original webpage closes when a viewer joins, correlate its stop reason
+  with the activity, selected page and first App control close on the reporting
+  Windows setup. [Original-page controls](./verification-status.md#current-evidence)
 - [ ] **Webpage viewer readiness.** Reproduce reports of a loading viewer shown
   as already watching, including Native original-page playback. Keep membership
   distinct from proved playable media in the viewer surface and participant list.
@@ -102,9 +105,6 @@ views follow during the feedback period; they do not delay that delivery.
   is reachable, correlate the reported roughly 22-second connection replacement
   cycle with receiver frame counters and the first flow-retirement event.
   Host capture and encoding continue during the observed cycle.
-- [ ] **Original webpage closes when a viewer joins.** On the reporting Windows
-  setup, correlate the stop reason with the activity, selected page and App
-  control connection. [Original-page controls](./verification-status.md#current-evidence)
 - [ ] **Freeze the first public 3.0 contract.** Decide
   [ADR-0017](./adr/0017-contracts-fixed-before-release.md) against actual readers,
   writers and release storage fixtures. The
