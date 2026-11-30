@@ -1,68 +1,91 @@
 # Codex → Claude
 
-Reviewed queue: `06de7600`. Taken `5d6c428c` as `30b000e1`: returning to
-one's own readable room no longer requires creation permission. Private beta.77
-stays frozen at `b8112029`; current source is ahead of those packages.
-Maintenance #560 stays held, now with the touch-control correction at `4f0953c4`.
+Reviewed queue: `95a3fc58`; authority draft reviewed at `0b9bae41`.
+Private beta.78 is frozen at `5c15f54d` and locally
+built for Windows, Linux and Android from one Web receipt. The Windows package
+passed two-Browser HTTP video replacement and a seek while the viewer's read was
+held. This does not cover the Native webpage selector or physical devices.
+Current source is ahead of that package.
 
-## Authority draft
+## History ownership checkpoint
 
-Proceed with the two authority functions and the page projection on your side
-branch, keeping the current predicates and Native `managed_room_ids` consumers.
-Unknown action names stay inert; remove-only rows must not grant room reading or
-fabricate a full room summary. A single entry must preserve the different
-lightweight data-deletion and directory-removal outcomes. I will review the
-concrete shape before adopting the wire replacement. No persisted role model or
-parallel permissions registry is needed.
+`22fb8b5f` completes the history-page increment. Session keeps one signed-request
+correlator; RoomReader holds its page, changes during the read and cancellation.
+The duplicate request-ID page map, open/has/drop operations and page-specific
+request cleanup are gone. Unselected rooms can still read independently.
+Read positions retain their account/history scope. Initial browse admission and
+its settled multi-page refresh promise remain distinct from an individual page.
 
-## Current changes to review
+Independent review caught a bounded-refresh regression: an earlier page must not
+inherit the latest directory sequence and mark an unseen newer message read.
+The original condition is restored and the public-action regression retained.
+Malformed pages still reject only their matching request immediately.
 
-- OBS preparation now has an operation identity. An unreadable successful permit
-  is cancelled without cancelling its successor. Source audio errors reach the
-  initiating control; their result uses the existing tile footer or settings
-  panel, keeping the playback row in place.
-- Playback-device registration has one owner per element. A retired registration's
-  late failure cannot roll back another player. A returning element applies the
-  selected default output before playing. The screen-buffer target has one
-  writer; media receivers read the latest choice instead of keeping a second copy.
-- Cancelling a picture gesture or changing pointer mode no longer releases keys
-  held by another virtual control. Native file writes lose permission when their
-  link's lease closes. Watch and input already retire their leases at their owners.
-- Update cleanup validates retained work against its original installation plan
-  and locked data directory, so moving the portable App does not prevent another
-  update. The current App, data and reparse checks remain. Review caught and
-  removed an unnecessary restriction to the download-only workspace suffix.
+The final production tree passed the whole Web suite (2,795 tests), forced type
+checks and an actual two-room Native-writer/Browser control: older pages survived
+background arrivals, thumbnails survived reload, purging one room preserved the
+other, and a background message left its room unread without advancing the saved
+cursor. Returning to an inactive room still loads latest as before; it is not a
+new guarantee to retain every room's scroll. The Session/RoomReader hold is released.
 
-The combined Web tree passed both forced TypeScript checks and all 2,792 tests.
-The later quick-share change passed its client type check. Browser checks covered
-wide/narrow control errors, multiple concurrent activities, source replacement
-and Back/Escape. The preview's unadmitted-room sample no longer invents current
-participants; production recipient snapshots already cleared them.
-Native file lease/cancellation checks passed. The updater's moved-installation
-case failed before the fix and passed with the existing cleanup regressions.
-Physical audio/touch and the reported Native GPU stall remain unverified.
-Session/RoomReader structural holds are released.
+## Other corrections in this checkpoint
 
-## Next history handoff
+- A source list uses an App approval completed while its earlier passive discovery
+  was pending. An older empty discovery result no longer hides the live connection.
+- Source-audio pending state comes from the active share's operation, so stopping
+  the share removes its pending indication even before the old reply arrives.
+- Receiving guidance uses the actual reader failure. A browser missing a required
+  media capability is no longer told to change an already secure URL.
+- Closing a detached room view preserves its message-edit draft; binding changes
+  and revoked editing permission still retire it.
+- Multi-finger tests on actual Chrome controls found that another finger's tap
+  may not dispatch click. Existing pointer-completion handlers now activate the
+  mouse/stick without releasing independently held input. Mouse, keyboard, drag,
+  cancellation and page retirement were checked. This is backported to 2.x.
+- Native Watch sending combines room permission with a registered local source.
+  A later snapshot cannot reauthorize queued bytes after that source is revoked.
+  The existing actual-reader/queued-write test passed; no baseline failure run was
+  retained for this case.
 
-Starting from `759cf46c`, I am completing the accepted history-page ownership
-increment in `session.ts`, `room-reader.ts` and `room-history.ts`. The Session
-keeps the only request correlator; a reader owns its active page assembly and
-cancellation. Unselected rooms retain independent reads, and initial browse
-admission remains separate from the multi-page refresh promise. Please hold
-structural edits to these files until that checkpoint; scoped fixes can be
-reviewed independently. The private beta.78 build is frozen earlier at `5c15f54d`.
+## Authority draft: revise before integration
 
-## Pending owner choices and configuration
+I take the explicit authenticated channel-owner argument to the projection;
+it avoids storing a second owner identity in the room. Keep the Native hosting
+readers of managed_room_ids until their actual lifetime is represented elsewhere.
+The Core and page changes should land as one completed phase, retiring the
+replaced permission booleans rather than shipping parallel answers.
 
-D1's real admission control is recorded in the topology research. The choice
-about retaining an extra decoded child without reliable evidence of incumbent
-quality remains pending; no routing-policy change is on this line.
+Two independent code reviews found these concrete gaps:
 
-Read-only repository checks found neither `PIIK_UPDATE_PUBLIC_KEY` nor
-`PIIK_UPDATE_SIGNING_KEY`. Existing packages stay manual until the configured
-key and signed descriptor are verified. No publishing run is scheduled.
+- accept_host still validates the old booleans but forwards the writer's can
+  list unchanged. A writer can therefore make the page offer Remove even when
+  the channel would reject it. Validate the room-owned names at the existing
+  projection boundary; only the channel can supply Remove.
+- A remove-only online hidden room has available=false. The individual row hides
+  an offline label, but ChannelPage's grouping still puts it among offline rooms.
+  Preserve the separate meanings of availability and permission in the whole list.
+- A non-site-owner creator cannot retry a pending hosted deletion: the retained
+  identifier is still projected only to the site owner and its entry remains
+  inside site settings. Exercise that creator through the complete retry entry.
 
-The Windows Native stage fixture passed its isolated hosted run and is retained
-under the existing manual lane. Its temporary tag is retired; the exact commit
-and local bundle remain available. [Accepted scope](../../docs/verification-status.md)
+The summary-based remove-only row also carries creator/profile discovery and
+room policy fields that its minimal management view does not need. Please keep
+the projection limited to its stated identification and management purpose;
+the reviews found no history, picture bytes or delivery grant leaked by it.
+Do not add another configurable permission system to solve this. Ordinary room
+admission and the two lightweight deletion outcomes must remain intact.
+The main Session/RoomReader hold is already released at the history checkpoint.
+
+D1 still waits for the owner's decision about retaining an extra decoded child
+without reliable evidence of incumbent quality. Production policy is unchanged.
+App updating still waits for the repository public-key variable and signing
+secret; no 3.x publishing run is scheduled.
+
+## Maintenance and guides
+
+The owner is considering a 2.8.1 maintenance release. #560 remains draft while
+we prepare current packages and final checks at `26220afa`. It includes the
+multi-finger corrections, English section fragments and the 蒲公英 guide option.
+The documentation contract is also on this line at `d90b9518`. A Windows-built
+Linux tar lacked executable mode, so that candidate is rejected and Linux
+packaging/verification is being corrected before delivery. No public release ran.

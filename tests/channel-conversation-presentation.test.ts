@@ -9,6 +9,7 @@ import * as hosting from "../src/client/channel/hosting";
 import type { ChannelMessage, ProfilePage } from "../src/client/channel/protocol";
 import { useProfileDirectory } from "../src/client/channel/use-channel";
 import { setCopy } from "../src/client/ui/copy";
+import { SurfaceDocument } from "../src/client/ui/panel-window";
 
 function conversationProps(times: number[]) {
   setCopy({ lang: "en" });
@@ -67,6 +68,35 @@ function mountComposer() {
   const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === label);
   return { container, root, button, retry: () => act(() => dispatch("click", button("Retry"))) };
 }
+
+test("returning a detached conversation to collapsed chat preserves its message edit until the room binding changes", async () => {
+  const { container, root, dispatch } = mountReactDOM();
+  const popout = Object.assign(new EventTarget(), { defaultView: null }) as unknown as Document;
+  const props = { ...conversationProps([1]), selfUserId: "author", onEditMessage: vi.fn() };
+  const render = (owner: Document | null, hidden: boolean, bindingId = "binding") => act(() =>
+    root.render(createElement(SurfaceDocument.Provider, { value: owner },
+      createElement(ConversationView, { ...props, bindingId, hidden, floating: owner !== null }))));
+  const composer = () => container.getElementsByTagName("textarea")[0] as unknown as HTMLTextAreaElement;
+  try {
+    await render(popout, false);
+    const edit = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === "Edit message");
+    expect(edit).toBeDefined();
+    (edit as unknown as HTMLButtonElement).blur = vi.fn();
+    composer().focus = vi.fn();
+    await act(() => dispatch("click", edit));
+    expect(composer().getAttribute("aria-label")).toBe("Editing message");
+
+    await render(null, true);
+    await render(null, false);
+    expect(composer().getAttribute("aria-label")).toBe("Editing message");
+    expect(composer().value).toBe("Message 1");
+    expect(props.onEditMessage).not.toHaveBeenCalled();
+
+    await render(null, false, "replacement");
+    expect(composer().getAttribute("aria-label")).toBe("Message");
+    expect(composer().value).toBe("");
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
 
 const fileLimits = { maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,
   maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 };

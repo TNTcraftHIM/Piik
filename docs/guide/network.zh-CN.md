@@ -87,6 +87,7 @@ STUN 服务会收到参与者的公网 IP，请选择信任的服务。
 选择朋友们都能使用的工具：
 
 - **[UU](https://uu.163.com/blog/lan-multiplayer-guide-net.html)：** 使用通用局域网组网入口，加入同一房间；在 Piik 中选择 App 所在设备的 UU 虚拟 IPv4 地址。
+- **[贝锐蒲公英](https://service.oray.com/question/10258.html)：** 电脑和手机安装客户端，加入同一个对等网络。手机按系统提示允许 VPN 连接；朋友可用单独分配的[成员账号](https://service.oray.com/question/36199.html)加入。在 Piik 中选择成员列表里运行 Piik App 的设备的虚拟 IPv4 地址。
 - **[Tailscale](https://tailscale.com/docs/how-to/quickstart)（英文教程）：** 各设备安装后，邀请朋友加入同一个私有网络（tailnet）；选择 App 所在设备的 Tailscale IPv4 地址（`100.x.y.z`）。
 - **[ZeroTier](https://docs.zerotier.com/quickstart/)（英文教程）：** 各设备加入同一个网络 ID，再到管理页面授权设备；选择 App 所在设备分配到的虚拟 IPv4 地址。
 
