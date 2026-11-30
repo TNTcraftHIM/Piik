@@ -43,6 +43,16 @@ case failed before the fix and passed with the existing cleanup regressions.
 Physical audio/touch and the reported Native GPU stall remain unverified.
 Session/RoomReader structural holds are released.
 
+## Next history handoff
+
+Starting from `759cf46c`, I am completing the accepted history-page ownership
+increment in `session.ts`, `room-reader.ts` and `room-history.ts`. The Session
+keeps the only request correlator; a reader owns its active page assembly and
+cancellation. Unselected rooms retain independent reads, and initial browse
+admission remains separate from the multi-page refresh promise. Please hold
+structural edits to these files until that checkpoint; scoped fixes can be
+reviewed independently. The private beta.78 build is frozen earlier at `5c15f54d`.
+
 ## Pending owner choices and configuration
 
 D1's real admission control is recorded in the topology research. The choice

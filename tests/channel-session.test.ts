@@ -3588,6 +3588,27 @@ test("a reopened source list survives the retired reader's deadline", async () =
   } finally { session.close(); }
 });
 
+test("source discovery uses the connection approved while its passive permission check was pending", async () => {
+  const { session, socket } = await setup();
+  let finishDiscovery!: (health: null) => void;
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockReturnValue(new Promise(resolve => { finishDiscovery = resolve; }));
+  const listing = session.nativeSources().catch(error => error);
+  try {
+    const activating = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const app = ChannelSocket.current;
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await activating;
+    finishDiscovery(null);
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("targets"));
+    const catalog = { sources: [], codecs: [], softwareEncodingCodecs: [], videoAdaptation: false,
+      processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false };
+    app.receive({ id: app.sent.at(-1)!.id, result: catalog });
+    expect(await listing).toEqual(catalog);
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+  } finally { session.close(); }
+});
+
 test("cancelling one native source picker during App admission leaves the other reader connected", async () => {
   const { session } = await setup();
   const approval = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
