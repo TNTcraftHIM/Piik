@@ -293,6 +293,8 @@ export class WatchPlayer {
   private async alignCurrent(force: boolean, explicit: boolean): Promise<boolean> {
     const state = await this.media.read(), now = performance.now();
     if (this.failure === retiredSource) return false;
+    // A host command received during this periodic read owns the next alignment.
+    if (!force && this.alignmentRequest?.force) return false;
     const previous = this.localState, ready = state.readyState >= HAVE_FUTURE_DATA;
     const driftTolerance = this.media.seekTolerance ?? DRIFT_TOLERANCE_SECONDS;
     const bothPaused = previous?.paused && state.paused;

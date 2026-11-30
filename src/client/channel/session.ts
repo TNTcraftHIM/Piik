@@ -3906,6 +3906,7 @@ export class ChannelSession {
         await this.request({ type: "unpublish", publicationId, successorWatchId }, undefined, local.roomId);
         if (this.local.get(publicationId) !== local) throw new DOMException("Capture replaced", "AbortError");
         this.retireCapture(publicationId);
+        await this.app?.cancelExternalInput(publicationId);
       } else {
         if (!this.app) throw new Error("capture_unavailable");
         await this.app.stopCapture(publicationId, successorWatchId);

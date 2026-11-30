@@ -900,6 +900,7 @@ export class ChannelApp {
   async stopCapture(publicationId: string, successorWatchId?: string): Promise<void> {
     if (successorWatchId) {
       const captureId = this.captures.get(publicationId)?.id;
+      if (!captureId && this.externalInputs.has(publicationId)) return this.cancelExternalInput(publicationId);
       if (!captureId) throw new Error("capture_unavailable");
       await this.request({ type: "stop_capture", publicationId, captureId, successorWatchId });
       if (this.captures.get(publicationId)?.id !== captureId) throw new DOMException("Capture replaced", "AbortError");
