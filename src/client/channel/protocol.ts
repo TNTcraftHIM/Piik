@@ -131,6 +131,8 @@ export const snapshotSchema = z.object({
     id, name: identityNameSchema, icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema).max(CHANNEL_ROOM_LIMIT), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(),
     roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
     can: permissionsSchema,
+    // The operator's inventory. The Core leaves it out for everyone else, and the page hands it back.
+    managedRoomIds: z.array(id).max(CHANNEL_ROOM_LIMIT).default([]),
     // What the site lets this viewer remove and shows no row for: a name where the site holds one, else only the identifier.
     removableRooms: z.array(z.object({ id, name: identityNameSchema.optional(), icon: roomIconSchema.optional() })).max(CHANNEL_ROOM_LIMIT).default([]),
   }),

@@ -35,7 +35,7 @@ interface Output {
     lastMessageSeq: number;
     publications: unknown[];
     voice: unknown[];
-    views: Record<string, { authorized: boolean; canManage: boolean }>;
+    views: Record<string, { can?: string[] }>;
   };
   reply: { result: { type: string; code?: string; key?: string; invitation?: { state: string; key?: string } } } | null;
 }
@@ -522,11 +522,11 @@ window.runBrowserRoomCheck = async () => {
     const initial = await dispatch({ type: "browse", active: true, roomId: host.roomId });
     check(initial.reply?.result.type === "done", "browse confirms activity without reading history");
     check((await history()).messages.length === 0, "history is an explicit independent read");
-    check(initial.projection.views[session].canManage, "room owner view comes from shared Rust");
+    check(initial.projection.views[session].can?.includes("manage"), "room owner view comes from shared Rust");
     check(initial.projection.lastMessageSeq === 0, "a fresh Browser owner seeds an empty confirmed history");
     check(initial.projection.participantSessionIds.join() === session
       && initial.projection.publications.length === 0 && initial.projection.voice.length === 0
-      && initial.projection.views[session].authorized && initial.projection.views[peerSession].authorized,
+      && initial.projection.views[session].can?.includes("read") && initial.projection.views[peerSession].can?.includes("read"),
     "shared Rust projects reading activity to every authorized view without inventing a seat for an idle endpoint");
     check(Object.values(initial.projection.views).every(view => !('room' in view) && !('publications' in view) && !('voice' in view)),
       "recipient projections retain their scoped facts without duplicated room/live state");

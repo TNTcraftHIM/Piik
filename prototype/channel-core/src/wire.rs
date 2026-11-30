@@ -1190,7 +1190,7 @@ pub struct ChannelInfo {
     pub room_creation_policy: RoomCreationPolicy,
     pub ask_unnamed_member_name: bool,
     /// The operator's inventory of the site's bindings; absent for everyone else.
-    /// A page that hands its snapshot back for routing does not carry it.
+    /// A page hands it back with its snapshot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub managed_room_ids: Vec<String>,
     /// What this viewer may ask of the site itself.

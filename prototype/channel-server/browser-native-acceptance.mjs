@@ -105,7 +105,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     assert(!invite.includes(token), "room invitations never carry the local App token");
     await browser(2, "open", invite);
     await until("invited reader enters App-owned room", () => view(2), value => value.connection === "connected"
-      && value.state.channel.rooms.some(entry => entry.id === room && entry.authorized));
+      && value.state.channel.rooms.some(entry => entry.id === room && entry.can.includes("read")));
     await action(2, `sendMessage(${JSON.stringify(room)}, 'Saved by the linked Rust App')`);
     await until("App room confirmation reaches its owner", () => evaluate(1,
       `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}]`), messages => messages?.some(message => message.text === "Saved by the linked Rust App"));

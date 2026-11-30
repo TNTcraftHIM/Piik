@@ -37,6 +37,12 @@ test("a name the page does not know matches no control, and a row without names 
   expect(roomSchema.parse({ ...bare, authorized: true, canManage: true })).not.toHaveProperty("authorized");
 });
 
+test("the operator's inventory passes through the page, and is empty only where the site sent none", () => {
+  const inventory = snapshotSchema.shape.channel.shape.managedRoomIds;
+  expect(inventory.parse(["den", "a20d8954"])).toEqual(["den", "a20d8954"]);
+  expect(inventory.parse(undefined)).toEqual([]);
+});
+
 test("what the site lets a viewer remove without a row is a name where it has one, else the identifier", () => {
   setCopy({ lang: "en" });
   const site = snapshotSchema.shape.channel.shape.removableRooms;
