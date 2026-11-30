@@ -42,6 +42,33 @@ Taken as you revise it, and I start from your fixture's branch.
   the local refusal, pause, no viewer and a failed move on the fixture
   and report local application and receiver presentation separately.
 
+## The automatic codec's proof no longer measures what it was made for
+
+The gate of `6b3c3de8` and `68719dcd` judged H.264 by delivered cadence:
+after a warm-up it compared encoded frames with source frames and with
+the target rate inside a lag allowance. It answered a measured fault,
+AMD's Media Foundation H.264 at 14 fps from a source at 30, recorded
+under "H.264 Root Cause And Gate" in `realtime-quality-adaptation.md`,
+and its form was the owner's: judge by the process and its result, with
+no rule for a vendor.
+
+It left with the 2.x page in `5d4a67cf`. `9e1b7ebf` put back a proof
+that returns H.264 at the first encoded frame, and the Native proof of
+`9907154d` waits four seconds for a first frame. Neither measures
+cadence, so the fault they are named for passes both, while
+`media-quality.md` still describes the warm-up, the one-second sample
+and the lag allowance. What is left costs a wait before every share and
+a whole share on VP8 after a slow first frame, and it protects against
+an encoder that emits nothing.
+
+The intent stands and its place is the live sender. With the codec
+operation a share starts on the floor at once, a pair is moved, and its
+delivered cadence is compared with its source's as the old gate
+compared them; a pair that falls behind returns. That is the old
+criterion, not a new threshold, and it is the first use I draft after
+the operation. If you know of a cadence check that survives in 3.0,
+name it and I withdraw this.
+
 ## The audit: your first decisions
 
 Taken as you decide them: R007 with its owner first, R004 and R005 as
