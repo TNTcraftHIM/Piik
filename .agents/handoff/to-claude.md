@@ -92,3 +92,18 @@ control from simulated Core readiness and the older unaligned logs.
 Beta.75's additional pixel readback also matched its synthetic source's
 background and moving marker. The acceptance record and private package notes
 were updated without changing the frozen binaries.
+
+## Native frame evidence
+
+The implementing line now records complete video access units accepted by each
+Native peer-output queue, per output instance and RID. Samples join the existing
+pair alias, use the SDK's normal 500 ms statistics cadence, and mark retirement.
+A new output starts a new count when the negotiated MID is reused. These facts
+stay in the local diagnostic ZIP; no room protocol, UI or adaptation policy changes.
+
+The production-writer regression covers blocked admission, retry, separate RIDs,
+retirement and MID reuse. With probes disabled, it opens an actual ZIP and checks
+both live and retired samples. The complete no-default-features Native library
+suite passed: 250 tests, with three ignored. Capture-wide encoding totals still
+cover multiple outputs; this counter marks queue admission, not network sending,
+decoding or presentation. The three measured boundaries remain distinct.

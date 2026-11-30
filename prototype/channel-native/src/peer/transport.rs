@@ -322,6 +322,7 @@ struct Outgoing {
     reusable: bool,
     feedback: mpsc::Sender<String>,
     seq: HashMap<String, SeqNo>,
+    admitted_video_aus: HashMap<String, u64>,
     writable: Arc<Notify>,
     waiting: HashSet<String>,
 }
@@ -1598,6 +1599,7 @@ impl Transport {
                     reusable: false,
                     feedback: tx,
                     seq: HashMap::new(),
+                    admitted_video_aus: HashMap::new(),
                     writable: writable.clone(),
                     waiting: HashSet::new(),
                 },
@@ -1645,6 +1647,12 @@ impl Transport {
             if e.outputs.get(&id).is_some_and(|out| out.mid.is_none()) {
                 e.outputs.remove(&id);
             } else if let Some(out) = e.outputs.get_mut(&id) {
+                if !out.retired && out.kind == MediaKind::Video {
+                    for rid in &out.rids {
+                        let count = out.admitted_video_aus.get(rid).copied().unwrap_or(0);
+                        crate::diagnostics::video_admission(e.handle.pair, id, rid, count, out.since.elapsed(), true);
+                    }
+                }
                 out.retired = true;
                 if let Some(mid) = out.mid {
                     let mut direct = e.rtc.direct_api();
@@ -1729,6 +1737,7 @@ impl Transport {
                 out.waiting.insert(rid);
                 return Ok(Some(packets));
             }
+            let count_video = out.kind == MediaKind::Video && !packets.is_empty();
             for packet in packets {
                 let seq = out
                     .seq
@@ -1747,6 +1756,9 @@ impl Transport {
                     .marker(packet.header.marker)
                     .nackable(out.kind == MediaKind::Video),
                 );
+            }
+            if count_video {
+                *out.admitted_video_aus.entry(rid).or_default() += 1;
             }
             Ok(None)
         })
@@ -2394,6 +2406,13 @@ impl Engine {
             }
             RtcEvent::MediaEgressStats(stats) => {
                 if self.active_egress(&stats) {
+                    if let Some((id, out)) = self.outputs.iter().find(|(_, out)| {
+                        !out.retired && out.mid == Some(stats.mid) && out.kind == MediaKind::Video
+                    }) {
+                        let rid = stats.rid.map(|rid| rid.to_string()).unwrap_or_default();
+                        let count = out.admitted_video_aus.get(&rid).copied().unwrap_or(0);
+                        crate::diagnostics::video_admission(self.handle.pair, *id, &rid, count, out.since.elapsed(), false);
+                    }
                     self.egress_stats.insert((stats.mid, stats.rid), stats);
                 }
             }
