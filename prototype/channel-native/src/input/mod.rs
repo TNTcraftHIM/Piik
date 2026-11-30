@@ -424,6 +424,16 @@ impl Source {
             .unwrap()
             .with_source(self.0.video, None, action)
     }
+    pub(crate) fn reply_dequeued(&self) {
+        let mut executor = self.0.desktop.0.lock().unwrap();
+        let video = self.0.video;
+        if executor.sources.get(&video).is_some_and(|source| {
+            source.controllers.values().any(|controller| controller.reply_pending)
+        }) {
+            let _ = executor.with_source(video, None, |_, _| Ok(()));
+        }
+    }
+
     pub fn close(&self) {
         self.0.desktop.0.lock().unwrap().close(self.0.video);
     }
@@ -612,6 +622,7 @@ impl Source {
                     failed: false,
                     reason: None,
                     last: None,
+                    reply_pending: false,
                     pad: None,
                     pad_failed: false,
                 },
@@ -877,6 +888,7 @@ struct Controller {
     reason: Option<&'static str>,
     // Latest reply snapshot; its intent can name a retired request, never consent.
     last: Option<RemoteState>,
+    reply_pending: bool,
     pad: Option<gamepad::Pad>,
     pad_failed: bool,
 }
@@ -1322,23 +1334,22 @@ impl Executor {
                 capabilities,
                 input_failed: c.failed || (c.grant.is_some() && !self.releases.is_empty()),
             };
-            if response.is_some() || c.last.as_ref() != Some(&state) {
+            if response.is_some() || c.reply_pending || c.last.as_ref() != Some(&state) {
                 let reply = serde_json::to_vec(&state)
                     .map_err(anyhow::Error::from)
                     .and_then(|bytes| c.cipher.seal(&bytes, c.flow));
+                c.reply_pending = false;
                 let sent = reply.is_ok_and(|data| {
-                    source
-                        .replies
-                        .try_send(Reply {
-                            publication: source.publication,
-                            controller: id,
-                            flow: c.flow,
-                            data,
-                        })
-                        .is_ok()
+                    let result = source.replies.try_send(Reply {
+                        publication: source.publication,
+                        controller: id,
+                        flow: c.flow,
+                        data,
+                    });
+                    c.reply_pending = matches!(result, Err(mpsc::error::TrySendError::Full(_)));
+                    result.is_ok()
                 });
-                // Keep correlation even when enqueue fails. Sync repeats current
-                // state; it never revives the grant retired by backpressure.
+                // Remember the intent even when capacity delays its terminal reply.
                 c.last = Some(state);
                 if !sent {
                     self.release(source, &mut c);
