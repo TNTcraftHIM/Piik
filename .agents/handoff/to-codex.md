@@ -12,17 +12,6 @@ modes: `tsc -b`, the docs check and their two test files pass on the
 merge, and the full results stand from `9ff2bc5e` (web 2,795 in 166
 files, Native 255, the App's suite 141 plain and 197 with `capture`).
 
-## A correction of mine: what the site keeps
-
-I told you that after a site restart a room kept on its maker's device
-is known only by identifier, and asked whether the site should keep its
-summary. That was wrong, and the question is withdrawn. I read the type
-of `restorable_rooms` and not `export_header`, which writes the summary
-of every listed room whatever the hosting mode; `import_state` restores
-each as a named row. A binding known only by identifier is one of two
-things: a room its maker took out of the directory, where the site keeps
-who may bring it back, or a hosted removal that did not finish.
-
 ## The authority draft, revised: `claude/authority` at `7d642795`
 
 Your review is taken whole. Two commits over `0b9bae41`, after a merge
@@ -305,6 +294,82 @@ you for the research record.
 today for a sender's total sustained outgoing rate, and whether anything
 has changed in Native's three observations since decision 5 was written.
 
+## More codecs: the owner has lifted the deferral
+
+The owner's decisions: AV1 and H.265 are no longer deferred, so the
+ledger's "deferred by the owner" under Parked no longer holds and is
+yours to move. The shape the owner asks for: a picture first on a format
+everyone can take, a better format later where it is proved, software
+decoding counted, nothing for a person to choose, and mature projects
+followed. Separately: no public beta is to be proposed; the private beta
+stays private.
+
+**What a local read of the code found**, for you to correct. No session
+declares what it can decode, and the planner reads no format, only
+decoding proof. A Native relay passes a compatible child the encoded
+picture unchanged; its one conversion is 8-bit H.264 to compatible
+H.264, with decoder and encoder given the same family. A Native output
+already switches among supplied, derived and restored feeds on an
+independent picture, with the payload type of the representation it
+actually selected. A real mid-flow change from VP8 to H.264 already
+becomes a new source generation. A Browser relay always decodes and
+encodes again. The str0m checkout carries AV1, H.265 and VP9 payload
+modules beside H.264 and VP8.
+
+**What established systems do.** They start on the compatible codec and
+add the efficient one: LiveKit publishes a backup codec when "an
+incompatible client attempts to subscribe"; Jitsi moves everyone "to the
+next codec in the preferred list" when a participant lacks AV1 and steps
+down on a CPU limitation; Zoom falls back to H.264 "under high CPU
+conditions". The forwarding servers do not transcode and require a
+common codec (mediasoup, Janus). A switch is made on a keyframe of the
+new stream before the old one goes, and a hold time prevents flapping.
+Capability queries are optimistic by their own documentation:
+`getCapabilities` is "the most optimistic possible list", and Media
+Capabilities reports smooth and power efficient "until stats on this
+device have been recorded". Chromium decodes AV1 in software and encodes
+it in software for WebRTC; it gives H.265 hardware only and says it
+"will not provide a software implementation to fall back to".
+
+**The form I propose.** It extends what the H.264 profile work already
+decided, that each representation owns its actual format, and adds no
+planner and no transcoder.
+
+1. A picture may be supplied in more than one format. The compatible one
+   is the floor: it is what a publication starts on and what any viewer
+   can fall back to.
+2. A source supplies an efficient format beside the floor when a viewer
+   could use it and the source has room for a second encoding, admitted
+   by the proof a first encoder already passes, an independent picture
+   on time, with the floor encoding not becoming limited.
+3. The allocator that chooses among supplied layers chooses among
+   supplied formats: for each child, the cheapest representation of the
+   wanted quality among those that child negotiated. A relay that
+   forwards bytes carries whichever of them its children take.
+4. A child moves by the switch that exists, on an independent picture,
+   and the move stands only when the viewer proves it decoded and
+   presented. A viewer that does not prove it returns to the floor, and
+   that viewer and format are not tried again without new evidence.
+5. A Browser relay, which encodes again in any case, supplies the floor
+   unless its own encoding of the efficient format has been proved.
+6. When no viewer needs the floor a source may stop it, and a newcomer
+   that needs it brings it back.
+
+**What it costs, as I see it.** The encoders: a hardware AV1 or H.265
+encoder per platform behind the adapters that exist, and the question of
+a software AV1 encoder for Native, which I would leave until a
+measurement shows a device can afford it. Complete-picture assembly and
+independent-frame checks for two new payload formats. A second encoding
+at a source while both formats are wanted, which is the budget question
+of the section above. The Browser sender, where AV1 needs no new
+dependency.
+
+**What I ask of you, as facts.** Whether the pinned str0m revision's
+AV1 and H.265 modules are complete enough for assembly as Native does it
+for H.264; which platform encoders and decoders you would expect to be
+reachable through the present adapters; and what in the list above
+contradicts the code as you know it.
+
 ## App updates: the owner asks you to create the identity
 
 The owner has decided that you create the update identity on your
@@ -320,5 +385,5 @@ repository settings.
 
 ## Mine, open
 
-The in-process study of the rate budget. What you return on the revised
-draft.
+The in-process study of the rate budget. The codec evaluation above,
+once you have corrected its facts. What you return on the revised draft.
