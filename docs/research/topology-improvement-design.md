@@ -309,6 +309,35 @@ is an upper bound for a sender.
 
 ## Sender Capacity Observations
 
+The in-process D1 study tries one additional child on unmet demand. It
+retains previously proved occupancy and stops further trials at a sender
+after a refused trial during that routing lifetime. With scalar sender
+capacity stepping from 4 to 3 to 5, the harness injected one background
+flow failure into each D1 run at the drop. Trial-induced loss was disabled.
+The table counts simulated ready viewers / requested viewers.
+[Core study implementation](https://github.com/TNTcraftHIM/Piik/commit/d99df5c0)
+
+| Study policy | Capacity 4 | Capacity 3 | Capacity 5 | After one viewer leaves, immediate → 60 s |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 2/4 | 2/5 | 2/6 | 2/5 → 2/5 |
+| Preserve proved occupancy | 4/4 | 3/5 | 5/6 | 4/5 → 5/5 |
+| Use current proved children | 4/4 | 3/5 | 3/6 | 3/5 → 3/5 |
+
+A Chrome 156 loopback control used an ordinary, non-pooled 854×480 source
+at 30 fps and a local UDP policer. The source and receiving presentation
+used the same page clock.
+Over a matched 12.19 s interval after adding a second viewer, sender RTP
+stats and incumbent receiver counters showed the following.
+
+| Uplink | Source frames | Encoded | Sent | Decoded | Presented | Reported freezes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6 Mbit/s | 366 | 366 | 366 | 365 | 362 | 0 |
+| 2.6 Mbit/s | 366 | 327 | 327 | 325 | 294 | 0 |
+
+At 2.6 Mbit/s, the longest callback gap was 145.9 ms and the render
+metadata also recorded a 145.9 ms gap between consecutive presented
+frames. The control establishes a presentation gap. Its cause remains open.
+
 Two controls used the frozen beta.59 source at `b29f3712` with Chromium
 152.0.7977.64 in isolated Linux networks. A 640×360 canvas supplied motion at
 10 fps. Both viewers connected directly to the Browser source, without service

@@ -3712,7 +3712,7 @@ export class ChannelSession {
     this.screenStage(publicationId)?.setScreenQuality(profile) ?? Promise.reject(new Error("capture_unavailable"));
 
   sourceAudio = (publicationId: string) => {
-    const share = this.screenStage(publicationId)?.screen;
+    const stage = this.screenStage(publicationId), share = stage?.screen;
     if (!share) return undefined;
     const local = this.local.get(publicationId);
     const canMute = !!local?.audio?.outputGainAvailable || !!this.app?.hasSourceAudioControl(publicationId);
@@ -3720,8 +3720,8 @@ export class ChannelSession {
     const sourceAudioAvailable = local ? !!local.audio?.sourceAudioAvailable : !!this.app?.hasSourceAudio(publicationId);
     const hasAudio = local ? !!local.audio?.audioAvailable : sourceAudioAvailable || !!this.app?.sourceMicrophone(publicationId)?.enabled;
     return { ...share.volume, bitrate: share.profile.maxAudioBitrate ?? 128_000,
-        sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute,
-        busy: !!this.screenStage(publicationId)?.qualityPending && !this.app?.hasSourceAudioControl(publicationId) };
+      sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute,
+      busy: stage.sourceEditPending && !this.app?.hasSourceAudioControl(publicationId) };
   };
 
   setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> => {
@@ -3729,7 +3729,7 @@ export class ChannelSession {
     const local = this.local.get(publicationId);
     const stopping = settings.bitrate === undefined && (settings.muted === true || settings.level === 0) && !!local?.audio?.outputGainAvailable;
     const native = this.app?.hasSourceAudioControl(publicationId);
-    if (!share || (stage.sourceSelection || stage.qualityPending) && !(settings.bitrate === undefined && (stopping || native)))
+    if (!share || stage.sourceEditPending && !(settings.bitrate === undefined && (stopping || native)))
       return Promise.reject(new Error("capture_unavailable"));
     const volume = { level: settings.level ?? share.volume.level, muted: settings.muted ?? share.volume.muted };
     const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? share.profile.maxAudioBitrate ?? 128_000 };
