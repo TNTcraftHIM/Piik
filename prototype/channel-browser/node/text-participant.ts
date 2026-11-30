@@ -331,11 +331,11 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
   private receive(event: TextEvent) {
     if (event.type === 'welcome') {
       this.credential = event.credential;
-      this.emit('credential', event.credential);
       if (this.sessionId !== event.sessionId) this.reactionNonce = 0;
       this.sessionId = event.sessionId;
       this.userId = event.selfProfile.id;
       this.state = event.state;
+      this.emit('credential', event.credential);
       return;
     }
     if (event.type === 'state') {
