@@ -297,8 +297,7 @@ async function browserMediaGate(input: {
   try {
     const healthResponse = await fetch(input.endpoint.url + "/health", {
       cache: "no-store",
-      targetAddressSpace: "loopback",
-    } as RequestInit);
+    });
     const health = await healthResponse.json();
     if (
       health.protocol !== input.protocol ||

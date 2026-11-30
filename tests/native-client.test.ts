@@ -59,9 +59,11 @@ describe("native App private wire", () => {
     expect(fetcher).toHaveBeenCalled();
   });
 
-  it.each(["localhost", "127.0.0.1", "[::1]"])("discovers and updates presentation from %s without an address-space hint", async hostname => {
-    vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL(`http://${hostname}:8787/`) });
-    const query = vi.fn().mockResolvedValue({ state: "prompt" });
+  it.each([
+    "http://localhost:8787/", "http://127.0.0.1:8787/", "http://[::1]:8787/", "https://piik.example/",
+  ])("discovers the App and accesses presentation and quality preferences from %s", async origin => {
+    vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL(origin) });
+    const query = vi.fn().mockResolvedValue({ state: "granted" });
     vi.stubGlobal("navigator", { permissions: { query } });
     const fetcher = vi.fn((url: string, init: RequestInit) => {
       if ("targetAddressSpace" in init) throw new TypeError("loopback is not a valid IPAddressSpace enum value");
@@ -75,27 +77,19 @@ describe("native App private wire", () => {
     await notifyNativePresentation("en", new AbortController().signal);
     const preference = await AppQualityPreference.connect(new AbortController().signal);
     await expect(preference!.read()).resolves.toEqual(DEFAULT_QUALITY_SETTINGS);
-    expect(query).not.toHaveBeenCalled();
+    if (origin.startsWith("https:")) expect(query).toHaveBeenCalled();
+    else expect(query).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledWith(`http://127.0.0.1:${health.port}/presentation`, expect.objectContaining({ method: "POST" }));
-    expect(fetcher.mock.calls.every(([, init]) => !("targetAddressSpace" in init))).toBe(true);
+    expect(fetcher.mock.calls.every(([url]) => new URL(url).hostname === "127.0.0.1")).toBe(true);
   });
 
-  it("retains the address-space hint for hosted discovery and presentation without a no-hint fallback", async () => {
+  it("stops hosted discovery after every port rejects", async () => {
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
     vi.stubGlobal("navigator", { permissions: { query: vi.fn().mockResolvedValue({ state: "granted" }) } });
-    const fetcher = vi.fn(async (url: string, _init: RequestInit) => new Response(JSON.stringify(
-      url.endsWith("quality-preference") ? DEFAULT_QUALITY_SETTINGS : { ...health, qualityPreference: true })));
+    const fetcher = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
     vi.stubGlobal("fetch", fetcher);
-    await notifyNativePresentation("en", new AbortController().signal);
-    const preference = await AppQualityPreference.connect(new AbortController().signal);
-    await expect(preference!.read()).resolves.toEqual(DEFAULT_QUALITY_SETTINGS);
-    expect(fetcher.mock.calls.every(call => (call[1] as RequestInit & { targetAddressSpace: string }).targetAddressSpace === "loopback")).toBe(true);
-    expect(fetcher).toHaveBeenCalledWith(`http://127.0.0.1:${health.port}/presentation`, expect.objectContaining({ targetAddressSpace: "loopback" }));
-    fetcher.mockImplementation(() => { throw new TypeError("Unsupported IPAddressSpace"); });
-    fetcher.mockClear();
     await expect(discoverNativeHealth()).resolves.toBeNull();
     expect(fetcher).toHaveBeenCalledTimes(NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1);
-    expect(fetcher.mock.calls.every(call => (call[1] as RequestInit & { targetAddressSpace: string }).targetAddressSpace === "loopback")).toBe(true);
   });
 
   it("requires the controlled App platform in remote-control state", () => {

@@ -57,7 +57,7 @@ interface NativeDiscoveryOptions {
   port?: number;
 }
 
-export function isLoopbackPage(): boolean {
+function isLoopbackPage(): boolean {
   return ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 }
 
@@ -175,8 +175,7 @@ async function discoverNative<T>(
       const response = await fetch(`http://127.0.0.1:${port}/${path}`, {
         cache: "no-store",
         signal: controller.signal,
-        ...(isLoopbackPage() ? {} : { targetAddressSpace: "loopback" }),
-      } as RequestInit);
+      });
       startDeadline();
       if (!response.ok) throw new Error("Piik App discovery was not accepted");
       const body: unknown = await response.json();
@@ -223,8 +222,7 @@ export async function notifyNativePresentation(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ language }),
     signal,
-    ...(isLoopbackPage() ? {} : { targetAddressSpace: "loopback" }),
-  } as RequestInit);
+  });
 }
 
 export class NativeClient {

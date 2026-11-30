@@ -1,6 +1,6 @@
 import { qualitySettingsSchema, type QualitySettings } from "../../shared/protocol";
 import { debugError } from "../lib/debug";
-import { discoverNativeHealth, isLoopbackPage } from "./client";
+import { discoverNativeHealth } from "./client";
 import type { NativeHealth } from "./wire";
 
 /** Optional App storage; never claims a media control session or delays sharing. */
@@ -63,8 +63,7 @@ export class AppQualityPreference {
         ...(settings ? { body: JSON.stringify(settings) } : {}),
         cache: "no-store",
         signal: controller.signal,
-        ...(isLoopbackPage() ? {} : { targetAddressSpace: "loopback" }),
-      } as RequestInit);
+      });
       if (!response.ok) throw new Error(`Piik App preference request failed (${response.status})`);
       return settings ? undefined : await response.json();
     } finally {
