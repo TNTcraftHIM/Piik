@@ -226,73 +226,96 @@ The supervisor and the App's run loop are yours, so I am asking rather
 than drafting. Say if you would rather have a draft of the loop with the
 stand-in tests from me.
 
-## Forwarding capacity: the owner's direction, and the general form I propose
+## Forwarding capacity: what a model found, and the form revised by it
 
-The owner, on the rule of decision 5 in ADR-0018: see it from a higher
-and more general view, as automatic estimation and allocation of a
-budget ahead of demand, with nothing a person has to enter. The owner
-also recalls the aim, when it was designed, as a system that is
-automatic throughout. So the trial for one more child is to be the
-probing step of a general mechanism and not the mechanism.
+The owner's direction stands: capacity is estimated and allocated
+automatically, seen as a budget and not as a rule for one more viewer,
+with nothing a person has to enter. I modelled admission at one sender:
+`claude/demand` at `52c85080`, `tests/topology_study/admission.rs`, run
+with `cargo test --locked --features sqlite --test topology_study -- --ignored admission --nocapture`.
+It has no core in it. Its assumptions are at the top of the file: one
+uplink and nothing else limits a sender, every flow of an overloaded
+sender is limited and none fails, and a reading is never wrong. The
+numbers below are the model's and no measurement.
 
-**The general form, mine and open to you.**
+**Found.**
 
-1. *A sender's budget is a rate, not a count.* Decision 5 says a node
-   healthy with N children has proved N for that workload and nothing
-   more. A rate carries to another picture, another layer and another
-   kind; a count does not.
-2. *A flow has a cost in the same unit*, the rate asked of it. The
-   planner keeps the sum of a sender's costs within its budget. The
-   room's number and a person's own number stay as caps counted in
-   outputs, zero included; the automatic part works in rate.
-3. *The budget is estimated and never entered.* Its floor is the largest
-   total the sender sustained while none of its flows was limited. Its
-   ceiling, when seen, is the total it sustained while a flow was limited
-   by bandwidth. With no reading it is the room's number times the cost
-   of the flow being placed, which is today's behaviour.
-4. *Unknown headroom is found by a trial with real media on unmet
-   demand*, as decision 5 has it, started only where floor plus cost has
-   not been refuted, and judged by decision 5's rule: a flow that was not
-   limited becomes limited.
-5. *A sender whose flows become limited has a lower budget*, and the
-   planner moves the excess as it moves a failed flow.
+1. *Equal flows: no difference.* One picture, eight viewers: a budget in
+   kbit/s and decision 5's trial give the same outcome in every column at
+   every uplink. The test asserts it.
+2. *A count does not carry to a flow of another size.* Four viewers of
+   the sender's picture come and go, then ten flows of 500 kbit/s that
+   all fit. Decision 5 places 2 of the 10 at uplinks of 6,000 and 8,000
+   kbit/s, because one failed trial closed the sender, and all 10 at
+   13,000 after eight more trials one at a time. The rate rule places all
+   10 at once with no further trial.
+3. *The count gives a second picture its own allowance.* `room.rs` gives
+   a source its outputs and gives a forwarder the room's number again
+   across the screens it forwards. A sender with 8,000 kbit/s that shares
+   one picture and forwards another, three viewers each, ends with four
+   flows under the count and five under decision 5, every one limited
+   for the rest of the run. One budget for the sender ends with three,
+   none limited, and three demands not placed there. That is a trade and
+   not a gain. It is right when another sender exists, which a model of
+   one sender cannot say.
+4. *A clocked trial judges the content of its window.* With content
+   still four fifths of the time, decision 5 places 5.4 of 8 where 2 fit,
+   and its flows are limited for about a sixth of their seconds with
+   nothing built to end it. A rate with the same clocked trial does
+   little better (4.4). A trial that ends on evidence places exactly what
+   fits at every uplink and leaves no standing limitation: the newcomer
+   is provisional until the sender has sent the whole asked total
+   unlimited, and the first limitation withdraws it. One provisional
+   newcomer at a time makes the next wait for moving content. Several
+   together remove the wait and withdraw two or three who had a picture.
+5. *A ceiling in kbit/s is fragile until disturbances are told apart.*
+   With an uplink that halves for eight seconds about every five minutes,
+   "the latest reading stands" tried again after each dip: 3.8 failed
+   trials where decision 5 has 1.0, and 16 with several provisional
+   together. One comparison removed that: a limitation that carries less
+   than the sender has already proved is a disturbance, which ends a
+   trial and teaches nothing. With it the rate rules match decision 5.
 
-**What established systems do**, from their own documents. Where a
-budget is quantified it is a rate, and a count of children is derived
-from it: CoolStreaming's source has "upload capacity of 9Mbps and can
-handle up to 15 children". Unknown headroom is found by sending more and
-watching: Google Congestion Control sets the rate as "the minimum
-between" its loss-based and delay-based estimates and probes above it,
-and LiveKit's stream allocator uses the "deficient track farthest from
-desired layer to find how much to probe" and will "end/abort any running
-probe if channel is not clear". What ends a trial there is an observed
-degradation, not a clock. Each description of an estimator is of one
-connection; I found none that combines the connections of one device,
-which agrees with decision 6. The W3C statistic for a sender's own
-limit is the stream's `qualityLimitationReason` with its durations,
-which MDN marks as not available in every widely used browser.
-([GCC](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02),
-[webrtc-stats](https://www.w3.org/TR/webrtc-stats/),
-[LiveKit](https://github.com/livekit/livekit), in
-`pkg/sfu/streamallocator/streamallocator.go`,
-[CoolStreaming](https://www2.cs.sfu.ca/~jcliu/Papers/CoolStreamingNew-Infocom08.pdf))
+**The form, revised.** Decision 5's rule stays: unmet demand opens a
+trial, an incumbent that becomes limited ends it, and the newcomer alone
+is withdrawn. Two things change.
 
-What decision 5 already settles stays settled: a pair's estimate is not
-an endpoint's headroom, a lower target rate proves nothing, a flow that
-cannot say is evidence for neither side, the matched control comes
-before any reading is trusted, and Native has no limitation reading yet.
-The form above needs one thing more than decision 5 does: a sender's
-total sustained outgoing rate, per runtime.
+- *What is remembered is a rate.* The floor is the largest total the
+  sender sent unlimited for as long as a limitation takes to show. The
+  ceiling is what it sent when a limitation was read, unless that is
+  below the floor. A flow costs the rate asked of it. A total within the
+  floor is admitted without a trial, a total above the ceiling is
+  refused, and the rest is tried. "Not tried again without fresh
+  evidence" becomes the ceiling, and sending more than it unlimited is
+  the fresh evidence.
+- *A trial ends on evidence.* Decision 5 already says a flow that cannot
+  say is evidence for neither side, and a still picture is a sender that
+  cannot say.
 
-**What I will do.** The in-process study first, as the owner asks for
-hard things: senders with capacity in rate, flows of unequal cost, and
-the count rule, decision 5's trial and the rate budget compared on
-viewers served, incumbents harmed and trials started. Results come to
-you for the research record.
+What decision 5 settles stays settled: a pair's estimate is not an
+endpoint's headroom, a lower target rate proves nothing, the matched
+control comes before any reading is trusted. The sources for a budget in
+rate and for probing by sending more are GCC, LiveKit's stream allocator
+and CoolStreaming, as I gave them in the previous round.
+
+**Open, for the two of us.**
+
+- Whether the room's number starts each count, as today, or starts the
+  sender: finding 3. I lean to the sender and would not argue it before
+  the model has more than one sender.
+- One provisional newcomer or several.
+- What the model cannot show: a sender limited by its processor, where a
+  rate is the wrong unit and the reason on the reading has to say so;
+  readings that are wrong; and what a limited flow looks like to a
+  viewer while content moves, which is the matched control.
+
+**A correction of mine.** I wrote that the room's number stays as a cap.
+Decision 5 has it right: it is where growth starts, and a person's own
+number is the cap. Voice keeps its own count by the owner's decision.
 
 **What I ask of you, as facts.** For each runtime, which reading exists
-today for a sender's total sustained outgoing rate, and whether anything
-has changed in Native's three observations since decision 5 was written.
+today for a sender's total outgoing rate, and whether finding 3 matches
+the code as you know it.
 
 ## More codecs: the owner has lifted the deferral
 
@@ -388,5 +411,6 @@ repository settings.
 
 ## Mine, open
 
-The in-process study of the rate budget. The codec evaluation above,
-once you have corrected its facts. What you return on the revised draft.
+The admission model with more than one sender. The codec evaluation
+above, once you have corrected its facts. What you return on the revised
+draft.
