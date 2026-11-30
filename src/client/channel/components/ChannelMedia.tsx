@@ -188,7 +188,8 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     setSoundFailure(null);
     void player.setListening(value).catch(() => { if (!player.signal.aborted) setSoundFailure(player); });
   };
-  const localVolume = listening && audioAvailable ? {
+  const volumeLocked = !!player.video && globalThis.CSS?.supports("selector(:volume-locked)") && player.video.matches(":volume-locked");
+  const localVolume = listening && audioAvailable && !volumeLocked ? {
     volume: silent ? 0 : listening.volume, label: "playback.volumeBasic" as const, max: 1,
     onVolume: (volume: number) => setSound({ volume, muted: false }),
   } : undefined;
@@ -330,7 +331,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
         </div>}
         {soundFailure === player && <small role="alert">{t("playback.volumeFailed")}</small>}
         {localControls && <div className="c3-watch-local">
-          {localVolume &&
+          {listening && audioAvailable &&
             <Btn icon={silent ? "speakerOff" : "speaker"} quiet size="dense" title={silent ? "playback.unmute" : "playback.mute"}
               onClick={() => setSound({ ...(listening?.volume === 0 && { volume: 1 }), muted: !silent })} />}
           {localVolume && !thumbnail && <span className="c3-watch-inline-volume">
@@ -340,6 +341,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
             timelineControls={showTimeline ? controls : undefined}
             playback={owned && !embedded ? { rate: media.rate, rates: player.media.playbackRates?.() ?? [0.5, 0.75, 1, 1.25, 1.5, 2], disabled,
               onRate: rate => onPlayback({ rate }) } : undefined}>
+            {volumeLocked && audioAvailable && <p>{t("playback.deviceVolume")}</p>}
             {settingsOriginal && <Btn icon="window" quiet title="watch.openPage" cap="watch.openPage" size="compact"
               disabled={disabled || receiving?.disabled || receiving?.pending} onClick={settingsOriginal} />}
             {(surface.kind === "embed" || surface.kind === "external") && <small>{t("voice.output.external")}</small>}

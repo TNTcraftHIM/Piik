@@ -378,7 +378,7 @@ impl WorkspaceOrigins {
                     fragment.append_pair(&key, &value);
                 }
                 "invite" => { fragment.append_pair(&key, &value); }
-                "piik-client" | "piik-lang" | "piik-theme" => {}
+                "piik-client" | "piik-lang" | "piik-theme" | "piik-layout" => {}
                 _ => return None,
             }
         }
@@ -432,7 +432,7 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
         site: Some(url::Url::parse(current).unwrap().origin()),
         ..WorkspaceOrigins::default()
     };
-    let target = "https://site.example/view?layout=screen&label=two%20words&piik-client-port=19883&piik-preferences=theme#room=two&invite=key&piik-client=1&piik-theme=dark";
+    let target = "https://site.example/view?layout=screen&label=two%20words&piik-client-port=19883&piik-preferences=theme#room=two&invite=key&piik-client=1&piik-theme=dark&piik-layout=minimal";
     assert_eq!(
         origins.room_navigation(current, target).unwrap().as_str(),
         "https://site.example/view?layout=screen&label=two+words#room=two&invite=key"

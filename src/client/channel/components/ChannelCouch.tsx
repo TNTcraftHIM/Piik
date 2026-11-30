@@ -26,9 +26,9 @@ export interface ChannelCouchPerson extends Partial<ParticipantActivity> {
   collaboration?: boolean;
 }
 
-// People on the couch sit close together. A name that does not fit its seat is shortened, never the reverse.
-const SEAT_WIDTH = 72;
-const MIN_SEAT_WIDTH = 48;
+// Give each name a readable place before deciding how many guests fit.
+const SEAT_WIDTH = 120;
+const MIN_SEAT_WIDTH = 96;
 const SEAT_GUTTER = 24;
 const noSubscription = () => () => {};
 const noSnapshot = () => null;
@@ -55,8 +55,9 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
   const previewPerson = people.find(person => person.userId === avatarPreview?.userId);
   const width = Math.min(availableWidth, Math.max(144, people.length * SEAT_WIDTH + 2 * SEAT_GUTTER));
   const seatingWidth = width - 2 * SEAT_GUTTER;
-  const seats = Math.max(1, Math.min(people.length, Math.floor(seatingWidth / MIN_SEAT_WIDTH)));
-  const seatWidth = Math.min(SEAT_WIDTH, Math.max(MIN_SEAT_WIDTH, seatingWidth / seats));
+  const minimumSeats = self && others.length > 0 ? 2 : 1;
+  const seats = Math.max(minimumSeats, Math.min(people.length, Math.floor(seatingWidth / MIN_SEAT_WIDTH)));
+  const seatWidth = Math.min(SEAT_WIDTH, seatingWidth / seats);
   const guestSeats = Math.max(1, seats - Number(Boolean(self)));
   const guestWidth = Math.min(others.length, guestSeats) * seatWidth;
   const overflow = others.length * seatWidth > guestWidth;
@@ -81,7 +82,6 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
   const duplicates = duplicateMemberNames(people);
   function seat(person: ChannelCouchPerson, clipped = false) {
     const name = memberName(person.userId, person.name, duplicates.has(person.name));
-    const guestTagStart = person.name === "" ? name.lastIndexOf(" ") : -1;
     const active = target?.userId === person.userId;
     const action = t(person.userId === selfUserId ? "interaction.express" : "interaction.withPerson", { name });
     const { voice, ...activity } = person;
@@ -95,9 +95,7 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
       <PawnSvg color={participantColor(person.userId)} identity={person.userId} host={person.owner}
         avatar={person.avatar} voice={voice} collaboration={person.collaboration} activity={primary?.status ?? primary?.icon}
         additionalActivity={badges.length > (person.collaboration ? 0 : 1)} />
-      <span className="lr-pawn-name" data-guest={guestTagStart >= 0 || undefined}>
-        {guestTagStart >= 0 ? <>{name.slice(0, guestTagStart + 1)}<span>{name.slice(guestTagStart + 1)}</span></> : name}
-      </span>
+      <span className="lr-pawn-name">{name}</span>
     </>;
     const pawnClass = `lr-pawn${person.userId === selfUserId ? " is-you" : ""}${session ? "" : " is-static"}`;
     const overflow = { text: name, selector: ".lr-pawn-name" };

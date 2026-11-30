@@ -2,7 +2,7 @@ import { PRODUCT_VERSION } from "../channel/product-version";
 import { useState } from "react";
 import type { z } from "zod";
 import { ChannelConnectionReport } from "../channel/components/ChannelConnections";
-import { snapshotSchema, type ChannelTopology } from "../channel/protocol";
+import { snapshotSchema, type ChannelTopology, type ChannelUser } from "../channel/protocol";
 import type { ChannelConnectionSample } from "../channel/types";
 import { Chip } from "../components/living/primitives";
 import { EMPTY_METRICS } from "../types";
@@ -126,7 +126,12 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
   const room = state.channel.rooms[0];
   topology.sessionIds = [...new Set([...room.participantSessionIds, room.delivery!.hostSessionId,
     ...topology.pairs.flatMap(pair => [pair.first, pair.second])])].sort();
-  return { state, topology, metrics: mode === "host-endpoints" || mode === "multiple-endpoints" ? [] : metrics, roomId: "room", sessionId: "self" };
+  const profiles = new Map<string, ChannelUser>();
+  if (mode === "multiple-endpoints") {
+    const friend = state.users.find(user => user.id === "friend-user")!;
+    profiles.set(friend.id, { ...friend, avatar: "/favicon.png" });
+  }
+  return { state, topology, profiles, metrics: mode === "host-endpoints" || mode === "multiple-endpoints" ? [] : metrics, roomId: "room", sessionId: "self" };
 }
 
 export function ChannelConnectionsPreview() {

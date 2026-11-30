@@ -1,5 +1,6 @@
 import { memberName, duplicateMemberNames } from "../member-name";
-import type { ChannelSnapshot, ChannelTopology } from "../protocol";
+import type { ChannelSnapshot, ChannelTopology, ChannelUser } from "../protocol";
+import { profileAvatar } from "../presentation";
 import type { ChannelConnectionSample } from "../types";
 import type { ConnectionDetail } from "../../components/living/ConnectionDetails";
 import type { RouteGraphEdge, RouteGraphNode } from "../../components/living/RouteGraph";
@@ -31,7 +32,7 @@ function connectionSessionName(state: ChannelSnapshot, sessionId: string, t: Tra
 }
 
 export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, sessionId: string,
-  topology: ChannelTopology, t: Translate) {
+  topology: ChannelTopology, t: Translate, profiles?: ReadonlyMap<string, ChannelUser>) {
   const screen = topology.screen;
   const rootId = screen?.sourceSessionId ?? null;
   const edges: RouteGraphEdge[] = screen ? screen.edges.map(edge => ({
@@ -49,17 +50,18 @@ export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, s
   const people = ids.filter(id => id !== topology.transitSession && sessionUsers.has(id));
   const userIds = [...new Set(people.map(identity))];
   const names = connectionMemberNames(state.users, userIds);
-  const groups = userIds.map(userId => ({ userId,
-    name: names.get(userId) ?? t("voice.participant"),
-    ids: people.filter(id => identity(id) === userId).sort(),
-  }));
+  const users = new Map(state.users.map(user => [user.id, user]));
+  const groups = new Map(userIds.map(userId => [userId, people.filter(id => identity(id) === userId).sort()]));
   const endpointKind = (id: string) => apps.has(id) ? "app" as const
     : display.has(id) || id === sessionId ? "webpage" as const : undefined;
   const endpoint = (id: string) => {
     const kind = endpointKind(id);
-    if (kind) return kind === "app" ? "App" : t("connection.webpage");
-    const group = groups.find(group => group.userId === identity(id));
-    return t("connection.endpoint", { number: String((group?.ids.indexOf(id) ?? 0) + 1) });
+    const siblings = groups.get(identity(id)) ?? [];
+    const label = kind === "app" ? "App" : kind === "webpage" ? t("connection.webpage") : undefined;
+    const number = String(siblings.indexOf(id) + 1);
+    if (label && siblings.filter(sibling => endpointKind(sibling) === kind).length === 1) return { endpointLabel: label };
+    return { endpointLabel: label ? t("connection.typedEndpoint", { type: label, number }) : t("connection.endpoint", { number }),
+      endpointNumber: number };
   };
   const roomMembers = new Set(room?.participantSessionIds);
   const nodes = ids.map((id, index): RouteGraphNode => {
@@ -68,17 +70,17 @@ export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, s
     if (!userId) return { id, kind: "endpoint", you: id === sessionId,
       label: t("connection.endpoint", { number: String(index + 1) }) };
     const name = names.get(userId) ?? t("voice.participant");
-    const multiple = groups.some(group => group.userId === identity(id) && group.ids.length > 1);
+    const multiple = groups.get(userId)!.length > 1;
     const host = id === room?.delivery?.hostSessionId && userId === room?.creatorId;
     const kind = endpointKind(id);
     const showEndpoint = multiple || !!kind || !host && !roomMembers.has(id);
-    return { id, identity: userId ?? id,
-      kind: showEndpoint ? "endpoint" : "person", endpointKind: kind,
-      endpointLabel: showEndpoint ? endpoint(id) : undefined,
+    const user = users.get(userId);
+    return { id, identity: userId, avatar: user ? profileAvatar(user, profiles?.get(userId)) ?? undefined : undefined,
+      kind: "person", endpointKind: kind,
+      ...(showEndpoint ? endpoint(id) : {}),
       you: id === sessionId, host, label: name };
   });
-  return { nodes, rootId, edges, endpointGroups: groups.filter(group => group.ids.length > 1)
-    .map(group => ({ ...group, endpoints: group.ids.map(endpoint) })) };
+  return { nodes, rootId, edges };
 }
 
 export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,

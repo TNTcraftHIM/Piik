@@ -47,6 +47,13 @@ export function hasWatchMediaSource(): boolean {
   return typeof MediaSource !== "undefined" && typeof MediaSource.isTypeSupported === "function";
 }
 
+/** Shaka prefers the managed constructor for both DASH playback and codec checks. */
+export function watchDashMediaSource(): typeof MediaSource | undefined {
+  const platform = globalThis as typeof globalThis & { ManagedMediaSource?: typeof MediaSource };
+  const source = platform.ManagedMediaSource ?? platform.MediaSource;
+  return typeof source?.isTypeSupported === "function" ? source : undefined;
+}
+
 const workerPath = "/watch-media-worker.js";
 const resourceIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 

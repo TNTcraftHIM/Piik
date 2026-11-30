@@ -5,6 +5,7 @@ import { M3U8Parser, watchHlsFailure } from "../src/client/channel/watch-hls";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { t } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
+import { supportsWatchTrack } from "../src/client/channel/watch-plan";
 
 function video() {
   return Object.assign(new EventTarget(), { src: "", readyState: 0, buffered: { length: 0, start: vi.fn(), end: vi.fn() }, error: null,
@@ -233,6 +234,17 @@ test("HLS can receive through the Reader when Service Workers are unavailable", 
   const v = video(); vi.stubGlobal("document", { createElement: () => v });
   const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "hls" }, vi.fn(), { hlsDeadlineOwner: "reader" });
   await expect(media.ready(new AbortController().signal)).rejects.toThrow("watch_peer_requires_secure_context"); media.close();
+});
+
+test("managed-only DASH reaches its reader and uses the player's codec probe", () => {
+  const isTypeSupported = vi.fn(() => false);
+  vi.stubGlobal("MediaSource", undefined);
+  vi.stubGlobal("ManagedMediaSource", { isTypeSupported });
+  vi.stubGlobal("isSecureContext", false);
+  expect(canReceivePeerWatch("dash")).toBe(true);
+  expect(supportsWatchTrack("video/mp4", "avc1.640028")).toBe(false);
+  expect(isTypeSupported).toHaveBeenCalledWith('video/mp4; codecs="avc1.640028"');
+  expect(canReceivePeerWatch("file")).toBe(false);
 });
 
 test("DASH requires MSE even when the worker can receive HLS and files", () => {
