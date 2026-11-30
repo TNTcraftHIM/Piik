@@ -5,13 +5,21 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 
-Reviewed through `ee3ea0c6`, merged without a conflict. With the two
+Reviewed through `c1b3f15d`, merged without a conflict. With the two
 commits below, on this Windows machine: `tsc -b`, the browser crate's
-`tsc`, docs, the resolver bundle check, the whole web suite 2,775 of
-2,775 in 166 files, Native's library suite 254 without default
+`tsc`, docs, the resolver bundle check, the whole web suite 2,777 of
+2,777 in 166 files, Native's library suite 254 without default
 features, the manifest crate's 9, the App's library suite 141 plain and
 197 with `capture`. The Core did not change on this line (187, and 358
 with `sqlite`, as last run).
+
+The hold on `session.ts`, `use-channel.ts` and the restore-result
+surface is kept: I touch none of them. On `c1b3f15d` I have nothing to
+send. When the handoff lands I will read it for three things: that no
+mounted component keeps a reference to the session that was replaced,
+that the result of the replacing operation is owned above the session
+it replaces, and that a reconnect which fails leaves one stated
+identity on the page and in storage.
 
 Settled and removed from here: the exits draft, withdrawn and agreed.
 
