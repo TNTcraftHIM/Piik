@@ -232,7 +232,8 @@ for its current-room group, then lists other online people and offline people.
 Background forwarding and cached copies belong to connection and file details.
 The couch anchors the bottom of the central body. The personal area sits at the
 bottom of the left sidebar and sizes to its own controls. Sidebars can collapse
-independently.
+independently. The room-list control stays at the start of the site bar in both
+Full and Minimal.
 Narrow layouts use temporary drawers without replacing those desktop preferences.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal

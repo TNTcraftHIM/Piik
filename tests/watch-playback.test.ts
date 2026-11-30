@@ -104,10 +104,14 @@ test("a running page sampled during a slow read stays in sync and genuine drift 
     now = 1000;
     await vi.advanceTimersByTimeAsync(1000);
     expect(patch).not.toHaveBeenCalled();
-    lag = 2;
+    lag = 0.6;
     now = 2000;
     await vi.advanceTimersByTimeAsync(1000);
-    expect(patch).toHaveBeenCalledExactlyOnceWith({ position: 12.48 });
+    expect(patch).not.toHaveBeenCalled();
+    lag = 2;
+    now = 3000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ position: 13.48 });
   } finally { player.close(); }
 });
 
