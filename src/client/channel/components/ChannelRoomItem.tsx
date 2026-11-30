@@ -3,7 +3,7 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { Btn } from "../../components/living/primitives";
 import { joinItems, useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import type { ChannelRoom } from "../protocol";
+import { can, type ChannelRoom } from "../protocol";
 import { participantViewingLabel, type ParticipantViewing } from "../presentation";
 import { ChannelIdentityMark } from "./ChannelIdentity";
 import { ViewingGlyph } from "./ChannelUser";
@@ -57,7 +57,7 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
     {unread && <span id={unreadId} className="c3-room-unread-label">{t("room.item.unread")}</span>}
     {!room.available && <span id={offlineId} className="visually-hidden">{offlineLabel}</span>}
     {activityLabel && <span id={activityId} className="visually-hidden">{activityLabel}</span>}
-    {orderSteps ? <span className="c3-room-manage lr-embedded-actions">{orderSteps}</span> : !compact && (room.authorized || room.canManage) && <span className="c3-room-manage lr-embedded-actions">
+    {orderSteps ? <span className="c3-room-manage lr-embedded-actions">{orderSteps}</span> : !compact && (can(room, "read") || can(room, "manage") || can(room, "remove")) && <span className="c3-room-manage lr-embedded-actions">
       <Btn icon="sliders" size="dense" quiet title={{ text: settingsLabel }} textTooltip
         expanded={settingsOpen} hasPopup="dialog" tone={settingsOpen ? "on" : undefined} onClick={onManage} />
     </span>}

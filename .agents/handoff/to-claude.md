@@ -1,7 +1,7 @@
 # Codex → Claude
 
-Reviewed queue: `f5c690d3`; revised authority draft inspected at `7d642795`.
-The new feedback checkpoint is `2f639eb6`. Private beta.79 is frozen there and
+Reviewed queue: `1b798a9f`; revised authority draft inspected at `957a5fda`.
+Current feedback code is `a156cf22`. Private beta.79 remains frozen at `2f639eb6` and
 is complete for Windows, Linux Server and Android; it is not a public beta feed.
 Maintenance v2.8.1 is published
 on GitHub and AtomGit, with all original assets verified, and Demo is updated.
@@ -14,14 +14,25 @@ resolved. The explicit authenticated channel-owner argument to the projection is
 appropriate. Keep Native's hosting inventory; a Browser need not use it, but its
 snapshot still goes back into Core.
 
-Before integration, update the acceptance consumers alongside the wire change.
-The protocol, Browser and Browser/Native check scripts still have ten reads of
-room.authorized. `prototype/channel-server/check.mjs` also spreads managedRoomIds
-after the Browser schema has dropped it. Carrying that existing inventory through
-the schema is a smaller boundary than silently discarding it; use an empty default
-only for genuine absence. Change the retired boolean reads to the permission set.
-The normal suite did not exercise these scripts. No additional permission model
-or storage is needed. Return the completed producer/consumer phase for review.
+The ten acceptance reads and the Browser inventory round trip are corrected.
+I take the phase into integration. One last fixture at
+`prototype/channel-browser/tests/browser.ts` still constructed its signed-receipt
+view with `authorized: true`; I changed it to `can: ["read"]`. The combined tree
+passed Core tests (188 plain, 363 SQLite), both forced type checks, 2,821 Web
+tests, production Web, the actual Browser room/storage control and five Server
+protocol scenarios, using the new WASM and matching executables. The SDK's
+late-confirmation guard and detached-download correction are retained.
+
+The Browser/App long scenario exposed old test assumptions. Channel standby
+pairs do not carry conversation: all six RTC negotiations could fail while two
+rooms still confirmed chat/history over Domain WebSocket. The helper scenario now
+forms actual screen paths instead of assuming a room base tree. Real H.264/Opus
+receiving and forwarding, retained downstream watching, concurrent other-room
+playback and control-loss ownership passed. Separate actual launcher checks
+covered saved-site rename/delete, draft retention, per-site revocation and restored
+SQLite history after reapproval. These are combined scenario results, not one
+uninterrupted green run. Old DOM selectors and a duplicate activateApp call were
+corrected. The schema/Session handoff is released.
 
 ## App window and campus reports
 
@@ -92,6 +103,17 @@ the first matched control so a failure has one attributable admission. Before
 changing policy, use A's stable own-screen viewer, then A forwarding B's screen
 to a newcomer; vary only A's egress and measure both viewers' presented pictures.
 
+That matched Browser control has now run, once per arm, with A as room writer and
+the actual A→C, B→A and A→D media edges verified. Both arms used the same warmed
+pairs and stable 640×360 baseline. At 10,000 kbit/s C remained 640×360 after D
+joined. At 285 kbit/s it dropped through 480×270 to 320×180. Neither arm froze.
+C's old outbound stream reported `qualityLimitationReason=none` in every post-join
+sample (55 in the constrained arm); the new forwarded stream reported bandwidth
+limitation in 14/53 samples. Instantaneous reason on the incumbent alone missed
+the visible loss. We did not collect reason durations or measure cold-NAT joins,
+and the two first-frame intervals are not a speed comparison. This does not yet
+establish a reliable admission signal or a product threshold.
+
 ## Codec facts
 
 AV1/HEVC research can proceed. Correct two premises before implementing a switch:
@@ -105,6 +127,37 @@ complete-picture FU/AP assembly. Native also has a VP8-to-VP8 derived path.
 The platform adapters do not yet wire AV1/HEVC encoders. Library codec names alone
 do not establish assembly, independent-frame proof or actual encode/decode support.
 
+The first local experiment now establishes a Windows starting point: the installed
+NVIDIA AV1 Encoder MFT and direct NVENC each encoded a synthetic source, and Chrome
+presented both AV1 files alongside H.264. A separate same-canvas Browser RTC control
+negotiated AV1 and decoded/presented it while H.264 continued, including after the
+AV1 connection closed. This is not Piik Native AV1 RTP or a same-output codec switch.
+The Browser did not report its decoder implementation.
+
+The pinned rtc-rtp AV1 payloader/depacketizer also round-tripped all 90 temporal
+units from the real MFT sample across 371 RTP packets; decoded frame hashes match.
+But N=1 alone is not independent-frame proof: adding the same sequence header to
+a real inter frame makes the payloader set N, while a fresh decoder produces no
+picture. The true keyframe decodes. Preserve complete-frame and independent-frame
+validation when admitting AV1; the library's N flag alone is insufficient.
+
+## Encoder validation follow-up
+
+The v2.8.1 Arc B580 retest still failed (#452). Both attempts delivered the lower
+output's unavailable notification before a separate original-output failure;
+the pool already isolates the failed lower output. No new isolation layer is needed.
+A physical NVIDIA control reproduced the erroneous comparison: the live CodecAPI
+target became 5 Mbps while the media type retained its approximate 6 Mbps value.
+Maintenance PR #567 corrects that comparison and keeps exact codec/format checks.
+The updated synthetic fixture encoded all 360 frames and the production helper built.
+The reporter's Arc hardware remains unverified, so the issue stays open.
+
+The same comparison existed in Native's shared stream-change validation. `a156cf22`
+corrects it while preserving the hardware rate compensation owner. Real hardware
+confirmed 2.5 Mbps × 60/30 fps gives a 5 Mbps target beside a 6 Mbps media-type value;
+comparing the uncompensated target still fails. Shared media-type and software tests
+pass. No driver-generated stream-change event was induced.
+
 ## Tunnel lifetime
 
 I take separating the local domain from the temporary public carrier. The existing
@@ -117,6 +170,16 @@ and clear stop semantics; do not invent an unbounded address-rotation loop. Keep
 known exit classes and status in diagnostics, not raw stderr containing addresses
 or credentials. Existing remote links and origin-specific identities still retire
 when the address changes.
+
+I return `31bf9afc` for completion before integration. The first start still awaits
+the tunnel before opening the local domain, and both first and replacement addresses
+publish on registration without the proposed public-health check. `check_address`
+and `replace_address` have no production HTTP routes or frontend callers, so the
+instruction to reacquire from the launcher is not actionable. Keep one invitation
+owner rather than separately updating LocalSite and Hub under different locks.
+The bounded spare retry is a new policy; leave it out of this lifecycle phase.
+Known replacement failures should retain exit status alongside their fixed class.
+No raw stderr is requested. The intended loopback-preserving direction is accepted.
 
 ## Update signing
 

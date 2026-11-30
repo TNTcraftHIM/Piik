@@ -27,7 +27,7 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelExternalInput } from "./ChannelExternalInput";
 import { ChannelAction } from "./ChannelAction";
-import { watchSourceSchema, type ChannelPublication } from "../protocol";
+import { can, watchSourceSchema, type ChannelPublication } from "../protocol";
 import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
 import "./channel-interface-control.css";
@@ -635,7 +635,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     else if (busy || page || preview) void channel.cancelScreenSelection(roomId).catch(() => {});
     onClose();
   };
-  return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={channel.state?.channel.rooms.find(room => room.id === roomId && room.authorized)?.name} error={failure} onClose={close} closeDisabled={committing}>
+  return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={channel.state?.channel.rooms.find(room => room.id === roomId && can(room, "read"))?.name} error={failure} onClose={close} closeDisabled={committing}>
     {preview?.presentation?.kind === "embed" ? <WatchEmbedPreview media={preview} busy={busy}
       confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }} onCancel={close}
       onOriginalPage={appPageAvailable ? () => { void run(async () => {

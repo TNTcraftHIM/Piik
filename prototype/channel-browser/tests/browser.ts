@@ -35,7 +35,7 @@ interface Output {
     lastMessageSeq: number;
     publications: unknown[];
     voice: unknown[];
-    views: Record<string, { authorized: boolean; canManage: boolean }>;
+    views: Record<string, { can?: string[] }>;
   };
   reply: { result: { type: string; code?: string; key?: string; invitation?: { state: string; key?: string } } } | null;
 }
@@ -408,7 +408,7 @@ window.runBrowserRoomCheck = async () => {
       request.onsuccess = () => resolve(); request.onerror = () => reject(request.error); }); }
   }
   try {
-    const previousDatabase = `${database}-schema-6`;
+    const previousDatabase = `${database}-schema-previous`;
     const old = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(previousDatabase, 8);
       request.onupgradeneeded = () => { request.result.createObjectStore("retained").put("original", "marker"); };
@@ -436,8 +436,10 @@ window.runBrowserRoomCheck = async () => {
       });
     }
     const newerDatabase = `${database}-schema-newer`;
+    const currentVersion = (await indexedDB.databases()).find(entry => entry.name === database)?.version;
+    check(currentVersion !== undefined, "the current room database has a schema version");
     await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open(newerDatabase, 10);
+      const request = indexedDB.open(newerDatabase, currentVersion + 1);
       request.onsuccess = () => { request.result.close(); resolve(); }; request.onerror = () => reject(request.error);
     });
     try {
@@ -522,11 +524,11 @@ window.runBrowserRoomCheck = async () => {
     const initial = await dispatch({ type: "browse", active: true, roomId: host.roomId });
     check(initial.reply?.result.type === "done", "browse confirms activity without reading history");
     check((await history()).messages.length === 0, "history is an explicit independent read");
-    check(initial.projection.views[session].canManage, "room owner view comes from shared Rust");
+    check(initial.projection.views[session].can?.includes("manage"), "room owner view comes from shared Rust");
     check(initial.projection.lastMessageSeq === 0, "a fresh Browser owner seeds an empty confirmed history");
     check(initial.projection.participantSessionIds.join() === session
       && initial.projection.publications.length === 0 && initial.projection.voice.length === 0
-      && initial.projection.views[session].authorized && initial.projection.views[peerSession].authorized,
+      && initial.projection.views[session].can?.includes("read") && initial.projection.views[peerSession].can?.includes("read"),
     "shared Rust projects reading activity to every authorized view without inventing a seat for an idle endpoint");
     check(Object.values(initial.projection.views).every(view => !('room' in view) && !('publications' in view) && !('voice' in view)),
       "recipient projections retain their scoped facts without duplicated room/live state");
@@ -734,7 +736,7 @@ window.runBrowserRoomCheck = async () => {
     const confirmation = replies[0];
     check(replies.length === 1 && confirmation.record.type === "confirmed" && confirmation.record.message.seq === 112 && confirmation.record.inserted,
       "signed peer send confirms persisted room sequence");
-    const receiptView = JSON.stringify({ channel: { rooms: [{ id: host.roomId, authorized: true, available: true,
+    const receiptView = JSON.stringify({ channel: { rooms: [{ id: host.roomId, can: ["read"], available: true,
       delivery: { hostSessionId: session, bindingId } }] }, sessions: [{ id: session, signingKey }] });
     const verifiedReply = (reply: object) => JSON.parse(verify_conversation(signer.sign(session, JSON.stringify(reply)), peerSession, receiptView));
     const earlier = (await host.dispatchPeer(peerPacket({ type: "history", before: 3 }), Date.now())).replies;

@@ -15,7 +15,7 @@ import { z } from "zod";
 import { WatchPlayer } from "./watch-playback";
 import { Stage, type SourceSelection, type ScreenShare } from "./stage";
 import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, needsPeerWatchProbe, probeWatchHls, waitForWatchMedia, type WatchMedia } from "./watch-media";
-import { watchSourceSchema, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
+import { can, watchSourceSchema, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
 import { ChannelMedia } from "./media";
 import { ChannelInput } from "./input";
@@ -445,7 +445,7 @@ export class ChannelSession {
 
   private scopedNativePreparation(state: ChannelView["state"] | undefined) {
     return this.app?.nativePreparation?.filter(attempt => state?.channel.rooms.some(room =>
-      room.id === attempt.roomId && room.authorized && room.available && room.delivery?.bindingId === attempt.bindingId)
+      room.id === attempt.roomId && can(room, "read") && room.available && room.delivery?.bindingId === attempt.bindingId)
       && state?.publications.some(publication => publication.roomId === attempt.roomId && publication.id === attempt.publicationId));
   }
 
@@ -576,7 +576,7 @@ export class ChannelSession {
           helperOnline: watch.helperSessionId ? state.sessions.some(endpoint => endpoint.id === watch.helperSessionId && endpoint.online) : null })),
         subscriptions: state.subscriptions,
         publications: state.publications.map(({ id, roomId, sessionId, kind }) => ({ id, roomId, sessionId, kind })),
-        rooms: state.channel.rooms.filter(room => room.authorized).map(room => ({ roomId: room.id, bindingId: room.delivery?.bindingId ?? null })),
+        rooms: state.channel.rooms.filter(room => can(room, "read")).map(room => ({ roomId: room.id, bindingId: room.delivery?.bindingId ?? null })),
         pairs: state.pairs.map(({ id, peerId, rooms, incoming, outgoing }) => ({ pairId: id, peerId, rooms, incoming, outgoing })),
       }));
     });
@@ -759,7 +759,7 @@ export class ChannelSession {
     // Keep room facts independently of the current view.
     this.roomSnapshot = withoutRoomPictures(state);
     for (const [roomId, stage] of this.stages) {
-      stage.updateAvailability(state.channel.rooms.some(room => room.id === roomId && room.authorized && room.available));
+      stage.updateAvailability(state.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available));
       if (stage.empty && !state.channel.rooms.some(room => room.id === roomId)) this.stages.delete(roomId);
     }
     for (const id of this.localNativeEndpoints) if (!state.sessions.some(endpoint => endpoint.id === id)) this.localNativeEndpoints.delete(id);
@@ -768,7 +768,7 @@ export class ChannelSession {
     for (const activity of state.watchActivities) {
       if (this.watchPlayer(activity.id) || this.waitingFor(activity.id)) continue;
       const room = state.channel.rooms.find(room => room.id === activity.roomId);
-      if (!room?.available || !room.authorized || (!restoring && !previousRooms?.some(previous =>
+      if (!room?.available || !can(room, "read") || (!restoring && !previousRooms?.some(previous =>
         previous.id === room.id && !previous.available))) continue;
       if (activity.sessionId === sessionId) this.write({ type: "stop_watch", roomId: room.id, id: activity.id });
       else if (state.watchSubscriptions.some(value => value.id === activity.id))
@@ -798,7 +798,7 @@ export class ChannelSession {
         if (local.audio) setMediaPaused(local.audio.sourceStream, paused);
       }
     }
-    const canFollow = (roomId: string) => state.channel.rooms.some(room => room.id === roomId && room.authorized && room.available);
+    const canFollow = (roomId: string) => state.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available);
     // A room names a predecessor only in the snapshot of a viewer that watched it, until that viewer joins or
     // declines the successor, so a named successor is followed unless this page holds, opens or declined it.
     // A named predecessor never returns: a declined source that is neither present nor named is settled.
@@ -841,7 +841,7 @@ export class ChannelSession {
         const before = previous?.publications.find(value => value.id === id);
         const room = state.channel.rooms.find(value => value.id === publication?.roomId);
         if (!state.subscriptions.includes(id) || publication?.kind !== "screen" || before?.kind !== "screen"
-          || !room?.authorized || !room.available || room.delivery?.bindingId !== previousRooms?.find(value => value.id === room.id)?.delivery?.bindingId
+          || !room || !can(room, "read") || !room.available || room.delivery?.bindingId !== previousRooms?.find(value => value.id === room.id)?.delivery?.bindingId
           || publication.sessionId !== before.sessionId || publication.source.kind !== before.source.kind || publication.source.name !== before.source.name) {
           delete watch.playbackError;
         }
@@ -852,12 +852,12 @@ export class ChannelSession {
     const visible = this.projectActivity(state);
     const sameChannel = !previous || previous.channel.id === state.channel.id;
     if (!sameChannel) this.clearReadings();
-    const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && room.authorized);
+    const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
     const freshBindings = new Set(state.channel.rooms.filter(room => room.delivery
       && previousRooms?.find(previous => previous.id === room.id)?.delivery?.bindingId !== room.delivery.bindingId).map(room => room.id));
     for (const id of freshBindings) this.readers.get(id)?.close(new Error("room_unavailable"));
     for (const [id, request] of this.requests) if (request.bindingId
-      && !state.channel.rooms.some(room => room.id === request.roomId && room.authorized
+      && !state.channel.rooms.some(room => room.id === request.roomId && can(room, "read")
         && room.available && room.delivery?.bindingId === request.bindingId)) {
       this.retireRequest(id);
       request.reject(new Error("room_unavailable"));
@@ -939,7 +939,7 @@ export class ChannelSession {
     this.hosting.update(state);
     if (this.view.connection === "connected") for (const room of state.channel.rooms) {
       if (!restoring && room.available && previousRooms?.some(previous => previous.id === room.id && !previous.available)) this.voice.resumed(state, room.id);
-      if (room.id !== this.roomId && room.reading && room.authorized && room.available
+      if (room.id !== this.roomId && room.reading && can(room, "read") && room.available
         && previousRooms?.some(previous => previous.id === room.id && !previous.available)) {
         this.readingRooms.add(room.id);
       }
@@ -1007,7 +1007,7 @@ export class ChannelSession {
   }
 
   private conversationBinding(roomId: string | undefined): string | undefined {
-    return this.view.state?.channel.rooms.find(room => room.id === roomId && room.authorized && room.available)?.delivery?.bindingId;
+    return this.view.state?.channel.rooms.find(room => room.id === roomId && can(room, "read") && room.available)?.delivery?.bindingId;
   }
 
   private async request(command: ChannelCommand, result?: (event: ChannelReply) => void, roomId = this.commandRoom(command), options: {
@@ -1092,14 +1092,14 @@ export class ChannelSession {
       return;
     }
     if (record.type === "message_deleted" || record.type === "history_cleared" || record.type === "room_media_cleared") {
-      if (!this.view.state?.channel.rooms.some(room => room.id === reply.roomId && room.authorized && room.delivery?.bindingId === reply.bindingId)) return;
+      if (!this.view.state?.channel.rooms.some(room => room.id === reply.roomId && can(room, "read") && room.delivery?.bindingId === reply.bindingId)) return;
       if (record.type === "room_media_cleared") {
         this.roomReader(reply.roomId, reply.bindingId).history.clearMedia(record.throughSeq);
         this.patch(this.historyView([reply.roomId]));
       } else this.applyHistoryRemoval(reply.roomId, reply.bindingId, record);
     }
     if (record.type === "message_edited") {
-      if (!this.view.state?.channel.rooms.some(room => room.id === reply.roomId && room.authorized && room.delivery?.bindingId === reply.bindingId)) return;
+      if (!this.view.state?.channel.rooms.some(room => room.id === reply.roomId && can(room, "read") && room.delivery?.bindingId === reply.bindingId)) return;
       const history = this.roomReader(reply.roomId, reply.bindingId).history;
       history.applyEdit(reply.bindingId, record);
       this.patch(this.historyView([reply.roomId]));
@@ -1155,7 +1155,7 @@ export class ChannelSession {
 
   private applyReactionSnapshot(roomId: string, bindingId: string, snapshot: MessageReactionSnapshot): void {
     const state = this.view.state;
-    if (!state?.channel.rooms.some(room => room.id === roomId && room.authorized && room.delivery?.bindingId === bindingId)) return;
+    if (!state?.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.delivery?.bindingId === bindingId)) return;
     const history = this.readers.get(roomId)?.history, messages = history?.messages;
     if (!history) return;
     history.applyReactions(bindingId, snapshot);
@@ -1171,7 +1171,7 @@ export class ChannelSession {
 
   private applyHistory(roomId: string, history: RoomHistory, page: CompletedPage): void {
     const state = this.view.state;
-    if (!state?.channel.rooms.some(room => room.id === roomId && room.authorized)) return;
+    if (!state?.channel.rooms.some(room => room.id === roomId && can(room, "read"))) return;
     // Rows missing from a refreshed range leave with their effects before the rest of the page merges.
     if (page.missing.length) this.applyHistoryRemovals(roomId, history, 0, page.missing);
     if (!history.mergePage(page, state.channel.historyWindow)) return;
@@ -1181,7 +1181,7 @@ export class ChannelSession {
 
   private applyMessage(roomId: string, bindingId: string, message: ChannelMessage, live: boolean): void {
     const state = this.view.state;
-    if (!state?.channel.rooms.some(room => room.id === roomId && room.authorized)) return;
+    if (!state?.channel.rooms.some(room => room.id === roomId && can(room, "read"))) return;
     const history = this.roomReader(roomId, bindingId).history, visible = history.visible(message);
     if (!visible) return;
     message = visible;
@@ -1434,12 +1434,12 @@ export class ChannelSession {
     const wanted = this.wantedReadings();
     for (const [id, reading] of this.readings) {
       const room = this.view.state?.channel.rooms.find(room => room.id === id);
-      if (!room?.authorized || !room.available || room.delivery?.bindingId !== reading.reader.bindingId || reading.socket !== this.socket && !wanted.has(id)) {
+      if (!room || !can(room, "read") || !room.available || room.delivery?.bindingId !== reading.reader.bindingId || reading.socket !== this.socket && !wanted.has(id)) {
         reading.reader.close(); this.readings.delete(id);
       }
     }
     for (const id of wanted) {
-      const room = this.view.state?.channel.rooms.find(room => room.id === id && room.authorized && room.available);
+      const room = this.view.state?.channel.rooms.find(room => room.id === id && can(room, "read") && room.available);
       if (!room?.delivery) continue;
       let reading = this.readings.get(id);
       if (!reading || reading.socket !== this.socket) {
@@ -1497,8 +1497,8 @@ export class ChannelSession {
     for (const id of this.readingRooms) {
       if (keep.has(id) && this.readings.has(id)) continue;
       const room = this.view.state?.channel.rooms.find(room => room.id === id);
-      if (room?.authorized && !room.available) continue;
-      if (room?.authorized) this.write({ type: "browse", roomId: id, active: false });
+      if (room && can(room, "read") && !room.available) continue;
+      if (can(room, "read")) this.write({ type: "browse", roomId: id, active: false });
       this.readingRooms.delete(id);
     }
   }
@@ -1608,7 +1608,7 @@ export class ChannelSession {
   deleteMessage = (roomId: string, messageSeq: number, messageId: string): Promise<void> =>
     this.action(`delete-message:${roomId}:${messageId}`, () => this.request({ type: "delete_message", roomId, messageSeq, messageId }), false);
   purgeRoomHistory = (roomId: string): Promise<void> => this.action(`clear-history:${roomId}`, () => {
-    const room = this.view.state?.channel.rooms.find(value => value.id === roomId && value.authorized && value.available);
+    const room = this.view.state?.channel.rooms.find(value => value.id === roomId && can(value, "read") && value.available);
     if (!room) throw new Error("room_unavailable");
     return this.request({ type: "clear_history", roomId, throughSeq: room.lastMessageSeq });
   }, false);
@@ -1650,7 +1650,7 @@ export class ChannelSession {
       signal.throwIfAborted();
       if (this.view.connection !== "connected" || this.view.sessionId !== sessionId) throw new Error("disconnected");
       if (this.readings.get(roomId) !== reading || !this.wantedReadings().has(roomId)) throw new DOMException("Read cancelled", "AbortError");
-      if (!bindingId || !this.view.state?.channel.rooms.some(room => room.id === roomId && room.authorized
+      if (!bindingId || !this.view.state?.channel.rooms.some(room => room.id === roomId && can(room, "read")
         && room.available && room.delivery?.bindingId === bindingId && room.historyLineage)) throw new Error("room_unavailable");
     };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1785,14 +1785,14 @@ export class ChannelSession {
   private connectionContext(roomId: string, publicationId?: string) {
     const selection = this.roomId;
     const room = this.view.state?.channel.rooms.find(room => room.id === roomId);
-    if (!room?.authorized || !room.available || !room.delivery) throw new Error("room_unavailable");
+    if (!room || !can(room, "read") || !room.available || !room.delivery) throw new Error("room_unavailable");
     const bindingId = room.delivery.bindingId;
     const publication = publicationId ? this.view.state?.publications.find(value => value.id === publicationId
       && value.roomId === roomId && value.kind === "screen") : undefined;
     if (publicationId && !publication) throw new Error("publication_unavailable");
     const available = () => {
       const actual = this.view.state?.channel.rooms.find(room => room.id === roomId);
-      return !!actual?.authorized && actual.available && actual.delivery?.bindingId === bindingId
+      return !!actual && can(actual, "read") && actual.available && actual.delivery?.bindingId === bindingId
         && (!publicationId || !!this.view.state?.publications.some(value => value.id === publicationId
           && value.roomId === roomId && value.sessionId === publication?.sessionId && value.kind === "screen"));
     };
@@ -1857,7 +1857,7 @@ export class ChannelSession {
           native: { snapshot: (signal?: AbortSignal) => app.snapshotRoom(roomId, signal), restore: (blob: Blob) => app.restoreRoom(blob) } };
       }
     }
-    if (state.channel.ownerId === self.id && this.credential) {
+    if (can(state.channel, "manage_site") && this.credential) {
       const native = new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${this.credential}` }, "/prototype/channel/hosting");
       const description = await native.describe().catch(() => undefined); current();
       if (description && description.sessionId === delivery.hostSessionId && description.roomIds.includes(roomId)) {
@@ -1871,18 +1871,18 @@ export class ChannelSession {
     const current = this.sessionContext();
     const { self, state } = this.view;
     const eligible = () => this.view.state?.channel.rooms.some(room =>
-      room.id === roomId && room.authorized && !room.available && (operator === "domain" || room.creatorId === self?.id));
+      room.id === roomId && can(room, "read") && !room.available && (operator === "domain" || room.creatorId === self?.id));
     if (!eligible() || (operator === "app" && state?.channel.hostingMode === "hosted")) return;
     const app = this.app;
     const credential = this.credential;
-    const native = operator === "domain" && self?.id === state?.channel.ownerId && credential
+    const native = operator === "domain" && can(state?.channel, "manage_site") && credential
       ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
       : undefined;
     const description = operator === "app" && app?.connected ? await app.describeHosting(signal)
       : await native?.describe(signal);
     current();
     if (signal.aborted || !eligible() || (operator === "app" && (app !== this.app || !app?.connected))
-      || (operator === "domain" && (credential !== this.credential || self?.id !== this.view.state?.channel.ownerId))) return;
+      || (operator === "domain" && (credential !== this.credential || !can(this.view.state?.channel, "manage_site")))) return;
     return description?.unavailable?.find(entry => entry.roomId === roomId)?.reason;
   };
 
@@ -2028,14 +2028,14 @@ export class ChannelSession {
 
   private domainBackupOwner(): { current(): void; native: NativeDomainHosting } {
     const current = this.sessionContext();
-    if (this.view.state!.channel.ownerId !== this.view.self!.id || !this.credential) throw new Error("forbidden");
+    if (!can(this.view.state!.channel, "manage_site") || !this.credential) throw new Error("forbidden");
     return { current, native: new NativeDomainHosting({ Authorization: `Bearer ${this.credential}` }) };
   }
 
   private async nativeMediaHosts(target?: HostMediaTarget, signal?: AbortSignal) {
-    const current = this.sessionContext(), { self, state } = this.view, credential = this.credential;
+    const current = this.sessionContext(), { state } = this.view, credential = this.credential;
     const hosted = state!.channel.hostingMode === "hosted";
-    const site = self!.id === state!.channel.ownerId && credential
+    const site = can(state!.channel, "manage_site") && credential
       ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
       : undefined;
     const app = target !== "domain" && !hosted && this.app?.connected ? this.app : undefined;
@@ -2161,7 +2161,7 @@ export class ChannelSession {
     try {
       current();
       await this.waitForState(() => this.view.state?.channel.rooms.some(candidate =>
-        candidate.id === room.id && candidate.authorized && candidate.available && !!candidate.delivery) ?? false);
+        candidate.id === room.id && can(candidate, "read") && candidate.available && !!candidate.delivery) ?? false);
       current();
       this.browse(room.id);
       await this.readings.get(room.id)?.ready;
@@ -3612,7 +3612,7 @@ export class ChannelSession {
     const input = app.externalInput(share.id);
     const prepared = () => this.app === app && this.stages.get(roomId)?.screen === share
       && app.externalInput(share.id) === input && input?.state === "prepared" && input.captureId === event.captureId
-      && this.view.state?.channel.rooms.some(room => room.id === roomId && room.authorized && room.available);
+      && this.view.state?.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available);
     const busy = () => stage.sourceSelection || this.pendingActions.has(`screen:${roomId}`)
       || (this.local.has(share.id) && stage.qualityPending);
     while (prepared() && busy()) {

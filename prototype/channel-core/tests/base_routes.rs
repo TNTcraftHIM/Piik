@@ -2979,7 +2979,9 @@ fn publication_completion_waits_for_installed_projection_and_keeps_request_owner
                     .views
                     .get_mut(&_publisher_session)
                     .unwrap();
-                view.authorized = authorized;
+                if !authorized {
+                    view.can.clear();
+                }
                 view.reading = reading;
                 view.file_availability = Some(FileAvailability {
                     observation_id: Uuid::new_v4(),
@@ -3500,7 +3502,7 @@ fn unrelated_leave_does_not_invalidate_an_earlier_browse_reply_or_revive_retired
         .channel
         .rooms
         .iter()
-        .any(|view| view.id == room && view.authorized && view.available && view.reading));
+        .any(|view| view.id == room && view.reads() && view.available && view.reading));
     assert!(!current
         .sessions
         .iter()
@@ -5914,7 +5916,7 @@ fn resuming_without_peer_transport_retires_media_and_file_routes_but_keeps_room_
         assert!(state.publications.iter().all(|p| p.session_id != participant));
         assert!(state.voice.iter().all(|v| v.session_id != participant));
         assert!(state.files.iter().all(|f| f.upstream.is_none() && f.downstream.is_empty() && f.source_id.is_none()));
-        assert!(state.channel.rooms.iter().any(|r| r.id == room && r.authorized && r.reading));
+        assert!(state.channel.rooms.iter().any(|r| r.id == room && r.reads() && r.reading));
     }
     assert!(net.peer_request(resumed, &room, ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] }).result.is_ok());
 }

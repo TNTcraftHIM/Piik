@@ -45,10 +45,11 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
     let restrict = json!({"type":"set_room_creation_policy","policy":"invite_only"});
     denied(site.command(guest, restrict.clone()), "forbidden");
     site.command(owner, restrict);
+    // A paused room leaves the directory, except for whoever the site lets remove it.
+    assert!(site.only_removable(owner, &guest_public));
+    assert!(!site.state(stranger).channel.rooms.iter().any(|room| room.id == guest_public));
     for connection in [owner, stranger] {
-        let channel = &site.state(connection).channel;
-        assert!(!channel.rooms.iter().any(|room| room.id == guest_public));
-        assert!(channel.rooms.iter().any(|room| room.id == public));
+        assert!(site.state(connection).channel.rooms.iter().any(|room| room.id == public));
     }
     assert!(site
         .state(owner)
@@ -102,14 +103,13 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
         .rooms
         .iter()
         .any(|room| room.name == "Guest secret"));
-    for connection in [owner, stranger] {
-        assert!(site
-            .state(connection)
-            .channel
-            .rooms
-            .iter()
-            .all(|room| room.id != private));
-    }
+    assert!(site.only_removable(owner, &private));
+    assert!(site
+        .state(stranger)
+        .channel
+        .rooms
+        .iter()
+        .all(|room| room.id != private));
     let key = site
         .command(guest, json!({"type":"room_invite","roomId":private,"requestId":"invite"}))
         .events
@@ -128,7 +128,7 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
         .channel
         .rooms
         .iter()
-        .any(|room| room.id == private && room.authorized));
+        .any(|room| room.id == private && room.reads()));
     let binding = site
         .state(guest)
         .channel

@@ -14,7 +14,7 @@ vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOr
 test("room settings give the reason a room could not open here in place of offline", () => {
   setCopy({ lang: "en" });
   const room = { id: "room", name: "Own room", creatorId: "self", icon: "couch", access: "public", hasPassword: false,
-    authorized: false, canManage: true, available: false, fileActivity: [], participantSessionIds: [], lastMessageSeq: 0,
+    can: ["manage", "remove"], available: false, fileActivity: [], participantSessionIds: [], lastMessageSeq: 0,
     hidden: false, voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, reading: false, capabilities: { attachments: true } } as ChannelRoom;
   const settings = (roomOpenFailures: ChannelController["roomOpenFailures"]) => renderToStaticMarkup(createElement(ChannelRoomSettingsDialog, {
     channel: { connection: "connected", pending: new Set(), profiles: new Map(), messagesByRoom: {}, roomOpenFailures,

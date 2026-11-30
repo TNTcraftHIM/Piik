@@ -45,14 +45,14 @@ function setup(command = async (_command: ChannelCommand) => {}, confirmedMessag
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   const files = new ChannelAttachments(command, async () => {}, undefined, undefined, () => 2, confirmedMessage, fileDataReady);
   files.update("endpoint", { domainId: "domain", userId: "self" }, [],
-    [{ id: key.roomId, authorized: true, available: true }] as ChannelRoom[], []);
+    [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[], []);
   return files;
 }
 
 function setupObservations() {
   const command = vi.fn(async (_command: ChannelCommand) => {});
   const files = setup(command);
-  const room = { id: key.roomId, authorized: true, available: true, reading: true,
+  const room = { id: key.roomId, can: ["read"], available: true, reading: true,
     historyLineage: crypto.randomUUID(), capabilities: { attachments: true },
     delivery: { bindingId: "binding" } } as ChannelRoom;
   const update = (changes: Partial<ChannelRoom> = {}) =>
@@ -172,7 +172,7 @@ test("local originals remain available when the host is offline", async () => {
     const inline = await files.content(inlineKey, attachment, signal, inlineImage);
     expect(await inline.text()).toBe("GIF89a");
     expect(visibleAvailability).toBe(true);
-    update({ available: false, authorized: false });
+    update({ available: false, can: [] });
     expect(visibleAvailability).toBeUndefined();
   } finally { files.reset(); }
 });
@@ -182,10 +182,10 @@ test("gaining access to another room reads only its cached attachments and downl
   const receipts = vi.spyOn(FileStore.prototype, "receipts").mockResolvedValue([]);
   const files = setup();
   try {
-    const room = { id: key.roomId, authorized: true, available: true } as ChannelRoom;
+    const room = { id: key.roomId, can: ["read"], available: true } as ChannelRoom;
     const second = { ...room, id: "second" };
     const scope = { domainId: "domain", userId: "self" };
-    files.update("endpoint", scope, [], [room, { ...second, authorized: false }], []);
+    files.update("endpoint", scope, [], [room, { ...second, can: [] }], []);
     files.update("endpoint", scope, [], [room, second], []);
     files.update("endpoint", scope, [], [room, second], []);
     const expected = [[[room.id]], [[second.id]]];
@@ -244,7 +244,7 @@ test("confirmed message removal discards its retained copy and blocks stale atta
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([entry, sibling]);
   const drop = vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
   files.update("endpoint", { domainId: "domain", userId: "self" }, [],
-    [{ id: key.roomId, authorized: true, available: true }] as ChannelRoom[], []);
+    [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[], []);
   try {
     await expect(files.content(key, attachment, new AbortController().signal, inlineImage)).resolves.toBeInstanceOf(File);
     removed.add(key.messageSeq);
@@ -270,7 +270,7 @@ test("background downloads follow the removed message sequence and room", async 
   const sibling = { ...key, messageSeq: key.messageSeq + 1 }, other = { ...key, roomId: "second" };
   const keys = [key, sibling, other];
   files.update("endpoint", { domainId: "domain", userId: "self" }, [],
-    [key.roomId, other.roomId].map(id => ({ id, authorized: true, available: true, reading: false })) as ChannelRoom[], []);
+    [key.roomId, other.roomId].map(id => ({ id, can: ["read"], available: true, reading: false })) as ChannelRoom[], []);
   const downloads = keys.map(fileKey => files.download(fileKey, attachment).catch(error => error));
   try {
     await vi.waitFor(() => expect(command.mock.calls.filter(([event]) => event.type === "file_receive" && event.enabled)).toHaveLength(3));
@@ -292,7 +292,7 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
   const stale = { ...entry, key: { ...key, messageSeq: 2 } };
   const selected = { ...entry, key: { ...key, messageSeq: 3 } };
   const scope = { domainId: "domain", userId: "self" };
-  const rooms = ["room", "second"].map(id => ({ id, available: true, authorized: true })) as ChannelRoom[];
+  const rooms = ["room", "second"].map(id => ({ id, available: true, can: ["read"] })) as ChannelRoom[];
   let readOlderSnapshot!: (files: typeof entry[]) => void;
   let loadOlderSnapshot!: (files: typeof entry[]) => void;
   let finishRetain!: (result: Awaited<ReturnType<FileStore["retain"]>>) => void;
@@ -346,7 +346,7 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
 
 test("a host cleanup invalidates older reads and restores only through its confirmed sequence", async () => {
   const files = setup(), lineage = crypto.randomUUID(), scope = { domainId: "domain", userId: "self" };
-  const room = { id: key.roomId, authorized: true, available: true, historyLineage: lineage } as ChannelRoom;
+  const room = { id: key.roomId, can: ["read"], available: true, historyLineage: lineage } as ChannelRoom;
   files.update("endpoint", scope, [], [room], []);
   const file = new File(["GIF89a"], attachment.name);
   const rows = [1, 2, 3].map(messageSeq => ({ key: { ...key, messageSeq }, attachment, file }));
@@ -377,7 +377,7 @@ test("a host cleanup invalidates older reads and restores only through its confi
 
 test("an old session cleanup failure cannot release the replacement session pending cache guard", async () => {
   const files = setup(), lineage = crypto.randomUUID(), scope = { domainId: "domain", userId: "self" };
-  const rooms = [{ id: key.roomId, available: true, authorized: true, historyLineage: lineage }] as ChannelRoom[];
+  const rooms = [{ id: key.roomId, available: true, can: ["read"], historyLineage: lineage }] as ChannelRoom[];
   let failFirst!: (error: Error) => void, finishSecond!: () => void;
   const first = new Promise<void>((_resolve, reject) => { failFirst = reject; });
   const second = new Promise<void>(resolve => { finishSecond = resolve; });
@@ -407,7 +407,7 @@ test("host cleanup switches a cached upload to the selected file and permits a l
   vi.spyOn(FileStore.prototype, "retain").mockResolvedValue({ file: copy, evicted: [] });
   vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
   try {
-    files.update("endpoint", scope, [], [{ id: key.roomId, available: true, authorized: true, historyLineage: lineage }] as ChannelRoom[], []);
+    files.update("endpoint", scope, [], [{ id: key.roomId, available: true, can: ["read"], historyLineage: lineage }] as ChannelRoom[], []);
     files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: original }]);
     await vi.waitFor(async () => expect(await files.content(key, attachment, signal)).toBe(copy));
     await files.clearRetainedFor(key.roomId, lineage, key.messageSeq);
@@ -449,7 +449,7 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
     const lineage = crypto.randomUUID();
     if (kind === "host") {
       files.update("endpoint", { domainId: "domain", userId: "self" }, [],
-        [{ id: key.roomId, available: true, authorized: true, historyLineage: lineage }] as ChannelRoom[], []);
+        [{ id: key.roomId, available: true, can: ["read"], historyLineage: lineage }] as ChannelRoom[], []);
     }
     const clear = () => kind === "host" ? files.clearRetainedFor(key.roomId, lineage, selected.messageSeq) : files.clearLocalCache(key.roomId);
     command.mockClear();
@@ -551,7 +551,7 @@ test.each(["attachment_unavailable", "disconnected"])("a reopened room reconcile
   }, async () => {});
   try {
     files.update("new-endpoint", { domainId: "domain", userId: "reader" }, [],
-      [{ id: key.roomId, authorized: true, available: true }] as ChannelRoom[], []);
+      [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[], []);
     await vi.waitFor(() => expect(files.hasSavedCopy(key, attachment)).toBe(true));
     rejectOffer(new Error(code));
     if (code === "attachment_unavailable") {
@@ -576,7 +576,7 @@ test("a rejection from the old room writer cannot discard a source offered to it
   const files = new ChannelAttachments(async command => {
     if (command.type === "file_offer" && command.available && ++offers === 1) await oldOffer;
   }, async () => {});
-  const room = { id: key.roomId, authorized: true, available: true, delivery: { bindingId: "old-writer" } } as ChannelRoom;
+  const room = { id: key.roomId, can: ["read"], available: true, delivery: { bindingId: "old-writer" } } as ChannelRoom;
   const scope = { domainId: "domain", userId: "reader" };
   try {
     files.update("endpoint", scope, [], [room], []);
@@ -619,7 +619,7 @@ test("a platform save follows its participant across room views and ignores resu
     reports.push(options!); options?.outcome?.("requested");
   });
   const scope = { domainId: "domain", userId: "self" };
-  const room = { id: key.roomId, authorized: true, available: true, reading: true } as ChannelRoom;
+  const room = { id: key.roomId, can: ["read"], available: true, reading: true } as ChannelRoom;
   const other = { ...room, id: "other", reading: false };
   try {
     files.update("endpoint", scope, [], [room, other], []);
@@ -699,7 +699,7 @@ test.each(["in progress", "completed without retention"])("restore replaces a re
   const save = vi.spyOn(downloads, "downloadBlob").mockImplementation(() => {});
   stubTransferStorage({ getFileHandle, removeEntry: async () => {} });
   const update = (bindingId: string) => files.update("endpoint", { domainId: "domain", userId: "self" }, [],
-    [{ id: key.roomId, authorized: true, available: true, delivery: { bindingId } }] as ChannelRoom[], []);
+    [{ id: key.roomId, can: ["read"], available: true, delivery: { bindingId } }] as ChannelRoom[], []);
   const read = (descriptor: ChannelAttachment) => files.content(key, descriptor, new AbortController().signal).then(file => file.text());
   try {
     update("old");
@@ -850,7 +850,7 @@ test.each(["before", "after"])("a new room writer completes a pending download w
   const retain = vi.spyOn(FileStore.prototype, "retain");
   if (timing === "after") retain.mockRejectedValue(new DOMException("Cache full", "QuotaExceededError"));
   else retain.mockResolvedValue({ file, evicted: [] });
-  const room = (bindingId: string) => ({ id: key.roomId, authorized: true, available: true, delivery: { bindingId } }) as ChannelRoom;
+  const room = (bindingId: string) => ({ id: key.roomId, can: ["read"], available: true, delivery: { bindingId } }) as ChannelRoom;
   const scope = { domainId: "domain", userId: "self" };
   const controller = new AbortController();
   try {
@@ -937,7 +937,7 @@ test.each([false, true])("cancel while waiting for a source permits retry before
     getFileHandle: async () => ({ createWritable: async () => ({ abort: async () => {} }) }),
     removeEntry,
   });
-  const room = { id: key.roomId, authorized: true, available: true } as ChannelRoom;
+  const room = { id: key.roomId, can: ["read"], available: true } as ChannelRoom;
   const scope = { domainId: "domain", userId: "self" };
   const plan = { roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author",
     sourceId: null, upstream: null, downstream: [], receiving: true };
@@ -996,7 +996,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
   }, removeSession);
   const first = new AbortController();
   const scope = { domainId: "domain", userId: "self" };
-  const room = { id: key.roomId, authorized: true, available: true } as ChannelRoom;
+  const room = { id: key.roomId, can: ["read"], available: true } as ChannelRoom;
   const plan = { roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author",
     sourceId: "source", upstream: "source", downstream: [], receiving: true };
   files.update("endpoint", scope, [plan], [room], []);
@@ -1058,7 +1058,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     const unsubscribe = files.subscribe(() => cancellationSnapshots.push(files.status(key).busy));
     try {
       if (retirement === "cancel") files.cancelDownload(key);
-      else if (retirement === "revoke") files.update("endpoint", scope, [], [{ ...room, authorized: false, available: false }], []);
+      else if (retirement === "revoke") files.update("endpoint", scope, [], [{ ...room, can: [], available: false }], []);
       else files.update("new-endpoint", { ...scope, userId: "successor" }, [alternate], [room], []);
     } finally { unsubscribe(); }
     const retiredCancels = retirement === "identity switch" ? 0 : 1;
@@ -1115,7 +1115,7 @@ test.each(["cancel", "revoke"])("a retired download cannot retain its OPFS file 
   } as never);
   stubTransferStorage({ getFileHandle, removeEntry });
   const scope = { domainId: "domain", userId: "self" };
-  const room = { id: key.roomId, authorized: true, available: true } as ChannelRoom;
+  const room = { id: key.roomId, can: ["read"], available: true } as ChannelRoom;
   const pending = files.download(key, attachment);
   void pending.catch(() => {});
   try {
@@ -1125,7 +1125,7 @@ test.each(["cancel", "revoke"])("a retired download cannot retain its OPFS file 
     expect(files.progress(key)?.state).toBe("finishing");
     if (retirement === "cancel") files.cancelDownload(key);
     else {
-      files.update("endpoint", scope, [], [{ ...room, authorized: false }], []);
+      files.update("endpoint", scope, [], [{ ...room, can: [] }], []);
       files.update("endpoint", scope, [], [room], []);
     }
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
@@ -1219,7 +1219,7 @@ test("a late receive timeout preserves the completed session file until cache cl
     files.update("endpoint", { domainId: "domain", userId: "self" }, [{
       roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author",
       sourceId: "source", upstream: "source", downstream: [], receiving: true,
-    }], [{ id: key.roomId, authorized: true, available: true }] as ChannelRoom[], []);
+    }], [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[], []);
     files.data("source", "control", "verified-range");
     await expect(read).resolves.toBe(file);
     rejectReceive(new Error("request_timeout"));

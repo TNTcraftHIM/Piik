@@ -78,7 +78,7 @@ test.each(['welcome', 'admission', 'browse'] as const)('stop fences the pending 
   const receive = (event: object) => socket.emit('message', Buffer.from(JSON.stringify(event)));
   socket.readyState = 1; socket.emit('open');
   receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local, selfProfile: { id: user },
-    state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
+    state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
       delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] } });
   if (phase !== 'welcome') await Promise.resolve();
   if (phase === 'browse') {
@@ -112,7 +112,7 @@ test.each(['revoked', 'rebound'] as const)('a %s room retires signed requests wh
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', name: 'Fixture', roomId: 'room' });
   const connected = client.connect(), socket = boundary.socket;
   const receive = (event: object) => socket.emit('message', Buffer.from(JSON.stringify(event)));
-  const room = { id: 'room', authorized: true, available: true, reading: true, delivery: { hostSessionId: host, bindingId: binding } };
+  const room = { id: 'room', can: ["read"], available: true, reading: true, delivery: { hostSessionId: host, bindingId: binding } };
   const state = { channel: { hostingMode: 'lightweight', rooms: [room] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] };
   socket.readyState = 1; socket.emit('open');
   receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture', sessionId: local, selfProfile: { id: user }, state });
@@ -140,7 +140,7 @@ test.each(['revoked', 'rebound'] as const)('a %s room retires signed requests wh
   expect(observed).not.toHaveBeenCalled();
 
   const changedRoom = change === 'revoked'
-    ? { ...room, authorized: false, delivery: undefined }
+    ? { ...room, can: [], delivery: undefined }
     : { ...room, delivery: { ...room.delivery, bindingId: randomUUID() } };
   receive({ type: 'state', state: { ...state, channel: { ...state.channel, rooms: [changedRoom] } } });
   await vi.advanceTimersByTimeAsync(0);
@@ -187,7 +187,7 @@ test('concurrent stop callers await the same leave and socket retirement, includ
   const receive = (event: object) => socket.emit('message', Buffer.from(JSON.stringify(event)));
   socket.readyState = 1; socket.emit('open');
   receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local, selfProfile: { id: user },
-    state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
+    state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
       delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] } });
   await Promise.resolve();
   receive({ type: 'reply', requestId: socket.sent.at(-1)!.requestId, result: { type: 'done' } });
@@ -224,7 +224,7 @@ test.each(['receipt-first', 'close-first'] as const)('browse readiness follows %
   vi.useFakeTimers();
   const [local, host, binding, user] = Array.from({ length: 4 }, () => randomUUID());
   const welcome = { type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local, selfProfile: { id: user },
-    state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', authorized: true, available: true, reading: true,
+    state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
       delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] } };
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', roomId: 'room', name: 'Fixture' });
   const ready = vi.fn(); client.on('ready', ready);

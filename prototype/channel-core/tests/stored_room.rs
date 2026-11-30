@@ -1250,7 +1250,7 @@ fn failed_storage_withholds_grant_and_confirmation_then_retry_survives_reopen() 
     assert!(
         matches!(failed.reply.unwrap().result, RoomResult::Error { code } if code == "storage_failed")
     );
-    assert!(!failed.projection.views[&viewer].authorized);
+    assert!(!failed.projection.views[&viewer].reads());
     assert!(host.policy().grants.is_empty());
     assert!(StoredRoomHost::open(&path)
         .unwrap()
@@ -1263,7 +1263,7 @@ fn failed_storage_withholds_grant_and_confirmation_then_retry_survives_reopen() 
         .unwrap();
     let granted = enter(&mut host, owner, viewer, &key);
     assert!(matches!(granted.reply.unwrap().result, RoomResult::Done));
-    assert!(granted.projection.views[&viewer].authorized);
+    assert!(granted.projection.views[&viewer].reads());
     // Fail COMMIT after the message INSERT succeeded, using the production SQLite transaction.
     database.execute_batch("CREATE TABLE commit_failure (id TEXT REFERENCES message(id) DEFERRABLE INITIALLY DEFERRED);
         CREATE TRIGGER reject_message AFTER INSERT ON message BEGIN INSERT INTO commit_failure VALUES('missing'); END;").unwrap();

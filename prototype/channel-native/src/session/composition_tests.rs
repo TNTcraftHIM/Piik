@@ -48,7 +48,7 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
     ensure!(restored.channel.rooms.len() == 32);
     ensure!(
         restored.channel.rooms.iter().all(|room| {
-            room.authorized
+            room.reads()
                 && room.reading
                 && room.available
                 && room.picture.as_ref().is_some_and(|picture| {
@@ -1078,7 +1078,7 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
     let mut view = snapshot.borrow().as_ref().unwrap().clone();
     for room in &mut view.channel.rooms {
         room.available = true;
-        room.authorized = true;
+        room.can = vec![piik_channel_core::wire::Permission::Read];
         room.delivery = Some(RoomDelivery { host_session_id: core.session, binding_id: Uuid::new_v4() });
     }
     let peer = Uuid::new_v4();
@@ -1095,7 +1095,7 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
             presentation: false, selected: true,
         }).into(), outgoing: vec![],
     };
-    view.channel.rooms.iter_mut().find(|room| &room.id == b).unwrap().authorized = false;
+    view.channel.rooms.iter_mut().find(|room| &room.id == b).unwrap().can.clear();
     view.pairs = vec![pair];
     view.publications = vec![screen.clone(), other.clone()];
     snapshot.send_replace(Some(view.clone()));
@@ -1137,7 +1137,7 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
         ensure!(latest.len() == 1 && latest[0].room_id == *a && latest[0].publication_id == screen.id);
     }
     snapshot.send_modify(|view| {
-        view.as_mut().unwrap().channel.rooms.iter_mut().find(|room| &room.id == a).unwrap().authorized = false;
+        view.as_mut().unwrap().channel.rooms.iter_mut().find(|room| &room.id == a).unwrap().can.clear();
     });
     time::timeout(Duration::from_secs(2), attempts.wait_for(|rows| rows.is_empty())).await??;
     native.live.as_mut().unwrap().peers.close().await?;

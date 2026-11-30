@@ -244,7 +244,7 @@ test("Server-owned private invitations admit new users, conceal content and revo
   const guest = await connect(t);
   assert.equal(guest.welcome.type, "welcome");
   assert.equal((await guest.request({ type: "enter_room", roomId, inviteKey: invitation.result.key })).result.type, "done");
-  await guest.wait(event => event.type === "state" && event.state.channel.rooms.some(room => room.id === roomId && room.authorized), "private room grant after site Welcome");
+  await guest.wait(event => event.type === "state" && event.state.channel.rooms.some(room => room.id === roomId && room.can.includes("read")), "private room grant after site Welcome");
   const guestUser = guest.welcome.state.sessions.find(session => session.id === guest.welcome.sessionId).userId;
   const privatePublication = randomUUID();
   assert.equal((await creator.request({ type: "publish", publication: { id: privatePublication, roomId, kind: "screen", videoSettings, source } })).result.type, "done");

@@ -40,7 +40,9 @@ test("Browser WASM saves room consent, keeps Read separate and derives fresh ser
     expect(turn({ type: "sync" }, failedPairs).projection.flows).toEqual([]);
     confirmedPairs = [[owner, service].sort(), [service, viewer].sort()];
     const repairing = turn({ type: "sync" }, failedPairs);
-    expect(repairing.projection.views[service]).toMatchObject({ authorized: false, transitEndpoint: serviceEndpoint, canManage: false, reading: false, subscriptions: [], watchSubscriptions: [] });
+    expect(repairing.projection.views[service]).toMatchObject({ transitEndpoint: serviceEndpoint, reading: false, subscriptions: [], watchSubscriptions: [] });
+    // A view that permits nothing carries no names.
+    expect(repairing.projection.views[service]).not.toHaveProperty("can");
     expect(repairing.projection.views[service]).not.toHaveProperty("transit");
     expect(JSON.parse(host.policy()).grants).toEqual([viewerUser]);
     expect(repairing.projection.flows).toContainEqual(expect.objectContaining({ sender: owner, receiver: service }));
@@ -89,7 +91,7 @@ test("public Read does not retain pure site forwarding after the saved preferenc
     expect(current.projection.views[service].transitEndpoint.sessionId).toBe(service);
     const off = turn(preference(false));
     expect(off.projection.flows).toEqual([]);
-    expect(off.projection.views[service]).toMatchObject({ authorized: true });
+    expect(off.projection.views[service]).toMatchObject({ can: ["read"] });
     expect(off.projection.views[service]).not.toHaveProperty("transitEndpoint");
     expect(off.projection.views[service]).not.toHaveProperty("transit");
     expect(JSON.parse(host.policy()).allowServiceRelay).toBe(false);

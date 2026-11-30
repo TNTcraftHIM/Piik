@@ -12,6 +12,7 @@ import type { WatchMediaSources, observeWatchSources } from "./watch-page-media"
 import { debugEvent } from "../lib/debug";
 import type { ChannelSnapshot, WatchSource } from "./protocol";
 import { sameWatchByteSource } from "./watch-bytes";
+import { can } from "./protocol";
 
 export interface SourceSelection {
   readonly replaceWatchId?: string;
@@ -282,14 +283,14 @@ export class Stage {
   reconcileWatches(state: ChannelSnapshot, previous: ChannelSnapshot | undefined,
     restoring: boolean, stopOwner: (id: string) => void): void {
     const room = state.channel.rooms.find(room => room.id === this.roomId);
-    const available = room?.authorized && room.available;
+    const available = !!room && can(room, "read") && room.available;
     for (const [id] of this.preparations) {
       if (!available || !state.watchActivities.some(activity => activity.id === id)) this.retireCandidate(id);
     }
     for (const [id, player] of this.players) {
       const activity = state.watchActivities.find(value => value.id === id);
       const previousActivity = previous?.watchActivities.find(value => value.id === id);
-      if (!room?.authorized || (!activity && (!available || previousActivity || this.selection?.watchCandidate !== player))) {
+      if (!can(room, "read") || (!activity && (!available || previousActivity || this.selection?.watchCandidate !== player))) {
         this.retireWatch(id, "activity-removed");
       } else if (!player.owner && (!restoring || player.signal.aborted) && !state.watchSubscriptions.some(value => value.id === id)
         && previous?.watchSubscriptions.some(value => value.id === id)) this.retireWatch(id);

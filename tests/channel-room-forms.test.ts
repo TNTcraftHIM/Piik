@@ -45,7 +45,7 @@ test("room creation keeps its optional forwarding default and validates the crea
 test.each([
   [false, false, "room.create.unconfirmed"], [true, false, "room.create.committedReconnect"], [true, true, "room.create.recovered"],
 ] as const)("shows the creation result for committed=%s, recovered=%s", (committed, recovered, key) => {
-  const rooms = recovered ? [{ id: "garden", authorized: true, available: true }] : [];
+  const rooms = recovered ? [{ id: "garden", can: ["read"], available: true }] : [];
   const html = renderToStaticMarkup(createElement(ChannelRoomCreateDialog, {
     channel: { connection: "connected", pending: new Set(), state: { channel: { rooms } } } as unknown as ChannelController,
     initialInterruption: new RoomCreationInterrupted("garden", committed), creationPolicy: "ordinary", onClose() {}, onCreated() {},
@@ -55,8 +55,8 @@ test.each([
 });
 
 test("room settings group identity and network fields into their respective edit forms", () => {
-  const room = { id: "garden", name: "Garden", icon: "couch", access: "public", authorized: true,
-    canManage: true, available: true, voiceBitrate: 64000, relayCapacity: 2,
+  const room = { id: "garden", name: "Garden", icon: "couch", access: "public",
+    can: ["read", "manage", "moderate", "remove"], available: true, voiceBitrate: 64000, relayCapacity: 2,
     serviceRelay: { enabled: true, available: false } } as ChannelRoom;
   const render = (pending = new Set<string>()) => renderToStaticMarkup(createElement(ChannelRoomSettingsDialog, {
     channel: { connection: "connected", pending, roomOpenFailures: new Map(), messagesByRoom: {}, profiles: new Map() } as unknown as ChannelController,

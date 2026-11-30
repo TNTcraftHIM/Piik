@@ -47,7 +47,7 @@ test("policy changes discard admission drafts and send only necessary invitation
 });
 
 test("simple sharing returns to its own authorized room even while its host is offline", () => {
-  const room = (id: string, creatorId: string, authorized = true, available = true) => ({ id, creatorId, authorized, available });
+  const room = (id: string, creatorId: string, authorized = true, available = true) => ({ id, creatorId, can: authorized ? ["read"] : [], available });
   const rooms = [room("work", "me"), room("friend", "friend"), room("offline", "me", true, false), room("locked", "me", false), room("shared", "me")];
   expect(simpleShareRoom(rooms, "me", null)).toBeUndefined();
   expect(simpleShareRoom(rooms, "me", "shared")?.id).toBe("shared");
