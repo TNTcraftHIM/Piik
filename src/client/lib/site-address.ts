@@ -1,3 +1,4 @@
+import { launcherPost } from "./launcher-request";
 export type SiteBookmark = { id: string; name: string; origin: string };
 
 /** Explicit HTTP(S) entries may include an invitation path, query and fragment. */
@@ -30,9 +31,7 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
 }
 
 export async function openLauncherSite(url: string): Promise<void> {
-  const response = await fetch("/api/client-launcher/open", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
-  });
+  const response = await launcherPost("open", { url });
   const result = await response.json();
   if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
   if (!result.opened) location.assign(url);

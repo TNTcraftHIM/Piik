@@ -1,6 +1,7 @@
 import { clientRuntimePort } from "./app-launch";
 import { debugError, exportBrowserDebug } from "./debug";
 import { downloadBlob, type DownloadOutcome } from "./download";
+import { launcherPost } from "./launcher-request";
 
 export type DiagnosticExportOutcome = DownloadOutcome | "app-saved" | "app-pending" | "app-failed";
 
@@ -10,9 +11,7 @@ export async function exportDiagnostics(
 ): Promise<void> {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   if (launcher) {
-    const response = await fetch("/api/client-launcher/debug/export", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,
-    });
+    const response = await launcherPost("debug/export", {}, signal);
     if (!response.ok) throw new Error("app_export_failed");
     downloadBlob(await response.blob(), `piik-app-${timestamp}.zip`, { signal, outcome });
     return;

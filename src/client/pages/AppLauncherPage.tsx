@@ -25,6 +25,7 @@ import { AppSiteBookmarks } from "./AppSiteBookmarks";
 import type { SiteManagementProps } from "../components/living/SiteManagement";
 import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
+import { launcherPost } from "../lib/launcher-request";
 
 const localCertificateSchema = z.object({ origin: z.string().url(), sha256Fingerprint: z.string().regex(/^[A-Fa-f0-9]{64}$/) });
 const launcherStateSchema = z.object({
@@ -203,9 +204,7 @@ export function AppLauncherPage() {
 
   async function enterOwnedSite(integrated: boolean, port = controlPort): Promise<void> {
     try {
-      const response = await fetch("/api/client-launcher/owner-entry", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-      });
+      const response = await launcherPost("owner-entry");
       if (!response.ok) throw new Error("site_unavailable");
       const { target } = launcherResultSchema.parse(await response.json());
       const url = launchURL(target, port);
@@ -231,11 +230,7 @@ export function AppLauncherPage() {
     setLaunching(true);
     setError(null);
     try {
-      const response = await fetch(`/api/client-launcher/${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request ?? {}),
-      });
+      const response = await launcherPost(path, request);
       if (response.status === 409) {
         setLoading(true);
         setReload(value => value + 1);
@@ -292,11 +287,8 @@ export function AppLauncherPage() {
     let savingStartup = setting === "startup-site";
     async function save(setting: "site" | "startup-site" | "website-permissions"): Promise<boolean> {
       savingStartup = setting === "startup-site";
-      const response = await fetch(`/api/client-launcher/${setting}`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ site: setting === "startup-site" && !enabled ? "" : nextSite, ...(setting === "site" ? { allowed: enabled } : {}) }),
-        signal: controller.signal,
-      });
+      const response = await launcherPost(setting,
+        { site: setting === "startup-site" && !enabled ? "" : nextSite, ...(setting === "site" ? { allowed: enabled } : {}) }, controller.signal);
       const result = launcherStateSchema.pick({ sites: true, startupSite: true, startupMode: true, ownedSites: true, localSite: true }).safeParse(await response.json().catch(() => null));
       if (result.success) {
         setServerState(previous => previous && { ...previous, ...result.data, startupMode: result.data.startupMode, localSite: result.data.localSite });

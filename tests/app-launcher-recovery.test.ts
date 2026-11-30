@@ -95,6 +95,8 @@ function collect(node: ts.Node): void {
   ts.forEachChild(node, collect);
 }
 collect(source);
+// Run the shared request function with the page's fetch.
+declarations.push(readFileSync(new URL("../src/client/lib/launcher-request.ts", import.meta.url), "utf8").replace("export function", "function"));
 if (!effect) throw new Error("Missing App launcher state-read owner");
 if (!diagnosticControl) throw new Error("Missing App launcher diagnostic control");
 const diagnosticExecutable = ts.transpileModule(`(${diagnosticControl})`, {

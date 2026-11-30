@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { launcherPost } from "./launcher-request";
 
 export const appUpdateSchema = z.object({
   state: z.enum(["unavailable", "idle", "downloading", "ready", "installing", "failed"]),
@@ -66,9 +67,7 @@ export function useAppUpdate() {
     pending.current = true;
     setBusy(true); setError(undefined);
     try {
-      const response = await fetch("/api/client-launcher/update", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
-      });
+      const response = await launcherPost("update", command);
       if (!response.ok) throw new Error();
       const next = appUpdateSchema.parse(await response.json());
       if (mounted.current && started === generation.current) acceptView(next);
