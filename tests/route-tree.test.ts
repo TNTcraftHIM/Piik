@@ -24,7 +24,6 @@ describe("topology labels and layout", () => {
       hostX: 65,
       columnGap: 130,
       rightLabelReserve: 65,
-      maxVisibleLabelCodePoints: 10,
     });
     expect(
       narrow.hostX + narrow.columnGap + narrow.rightLabelReserve,
@@ -82,19 +81,18 @@ describe("RouteGraph", () => {
     expect(html).not.toContain("SFU");
   });
 
-  it("keeps distinct endpoint controls with their stable participant identity color", () => {
+  it("keeps distinct connection labels under one participant identity and color", () => {
     const nodes = [{ id: "source", label: "Source", host: true },
-      { id: "app", label: "Friend App", identity: "friend-user" },
-      { id: "page", label: "Friend Browser", identity: "friend-user", you: true }];
+      { id: "app", label: "Friend", identity: "friend-user", kind: "person" as const, endpointKind: "app" as const, endpointLabel: "App" },
+      { id: "page", label: "Friend", identity: "friend-user", kind: "person" as const, endpointKind: "webpage" as const, endpointLabel: "Webpage", you: true }];
     const edges = [{ from: "source", to: "app", selected: true, ready: true },
       { from: "app", to: "page", selected: true, ready: true, presentation: true }];
-    const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "source", edges,
-      selectedId: "page", selectableIds: ["app", "page"], onSelect: () => undefined }));
-    expect(html.match(/class="lr-person"/g)).toHaveLength(3);
-    expect(html.split(participantColor("friend-user"))).toHaveLength(3);
-    expect(html.match(/class="lr-route-hit"/g)).toHaveLength(2);
-    expect(html).toContain('class="lr-route-node is-selected"');
-    expect(html).toContain('class="lr-route-you"');
+    const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "source", edges }));
+    expect(html.match(/class="c3-route-card"/g)).toHaveLength(2);
+    expect(html.split(participantColor("friend-user"))).toHaveLength(2);
+    expect(html.match(/class="c3-route-endpoint"/g)).toHaveLength(2);
+    expect(html).toContain('title="Webpage" data-you="true"');
+    expect(html).toContain('tabindex="0"');
     expect(html).toContain('class="lr-route-edge is-p2p is-presentation"');
   });
 
@@ -114,7 +112,7 @@ describe("RouteGraph", () => {
     expect(html).not.toMatch(/NaN|undefined/);
   });
 
-  it("shares the solid SFU rail only between ready branches without widening the panel", () => {
+  it("keeps the forwarding service's actual edges and their readiness without widening the panel", () => {
     const nodes = [{ id: "host", label: "Host", host: true }, { id: "sfu", label: "SFU", kind: "sfu" as const },
       { id: "a", label: "A" }, { id: "b", label: "B" }, { id: "c", label: "C" }];
     const edges: RouteGraphEdge[] = [{ from: "host", to: "sfu", selected: true, ready: true, route: "sfu" },
@@ -126,8 +124,8 @@ describe("RouteGraph", () => {
     edges[1].ready = edges[2].ready = true;
     const html = render();
     expect(html).toContain('viewBox="0 0 640 ');
-    expect(html.match(/class="lr-route-sfu"/g)).toHaveLength(1);
-    expect(html.match(/class="lr-route-edge is-sfu"/g)).toHaveLength(5);
-    expect(html.match(/d="M [^"]+ Q [^"]+" class="lr-route-edge is-sfu is-pending"/g)).toHaveLength(1);
+    expect(html.match(/data-service="true"/g)).toHaveLength(1);
+    expect(html.match(/class="lr-route-edge is-sfu"/g)).toHaveLength(3);
+    expect(html.match(/class="lr-route-edge is-sfu is-pending"/g)).toHaveLength(1);
   });
 });

@@ -305,7 +305,9 @@ export function ConnectionSummaryCells({ samples, direction, media }: {
     { label: connectionFpsLabel(direction, !!summary.framesPerSecond, !!fpsRange), value: summary.framesPerSecond
       ? `${fpsRange ? summary.framesPerSecond.map(value => value.toFixed(1)).join("–") : summary.framesPerSecond[0].toFixed(1)} fps` : t("stats.unknown") },
   ] : [{ label: "stats.avgRtt", value: number(summary.rttMs, "ms") }];
-  values.splice(media === "video" ? 2 : 0, 0, { label: "stats.totalBitrate", value: number(summary.bitrateKbps, "kbps") });
+  values.splice(media === "video" ? 2 : 0, 0, {
+    label: media === "video" ? "stats.totalVideoBitrate" : "stats.totalVoiceBitrate", value: number(summary.bitrateKbps, "kbps"),
+  });
   values.push({ label: direction === "send" ? "stats.avgLoss" : "stats.loss", value: formatPacketLossPercent(summary.packetLossPercent, t("stats.unknown")) });
   if (media === "audio") values.push({ label: "stats.avgJitter", value: number(summary.jitterMs, "ms", 1) });
   return <><div className="lr-meter" role="group" aria-label={t("stats.title")}>

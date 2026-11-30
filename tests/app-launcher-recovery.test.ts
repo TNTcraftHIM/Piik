@@ -19,6 +19,7 @@ import * as files from "../src/client/lib/download";
 import { Btn } from "../src/client/components/living/primitives";
 import { isQuickTunnelAddress, publicSiteOrigin, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { clientLaunchURL, type AppMode } from "../src/client/lib/app-launch";
+import type { RoomLayout } from "../src/client/lib/room-preferences";
 import { appUpdateSchema } from "../src/client/lib/use-app-update";
 import { say } from "../src/client/ui/copy";
 
@@ -111,7 +112,9 @@ const saved = {
 const response = (state: typeof saved & { detail?: string; target?: string; localCertificate?: LocalCertificate; startupMode?: "local" | "link" | "external"; publicOrigin?: string;
   publication?: { mode: "local" | "link" | "external"; publicOrigin?: string; lanAddress?: string } } = saved) => ({ ok: true, status: 200, json: async () => state });
 
-function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicOrigin }: { mode?: AppMode; startup?: boolean; publicOrigin?: string } = {}) {
+function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicOrigin, roomLayout }: {
+  mode?: AppMode; startup?: boolean; publicOrigin?: string; roomLayout?: RoomLayout;
+} = {}) {
   const initialMode: AppMode = mode ?? "link";
   const state: Record<string, unknown> = { Mode: initialMode };
   // Keep assertions about the rendered facts while the page owns one snapshot.
@@ -143,7 +146,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
     ...setters, z, fetch, window, URLSearchParams, AbortController,
     stateRead: { current: null }, pendingStateChanges: { current: 0 },
     windowNavigation: false, siteBusy: false, debugBusy: false, starting: false, sites: saved.sites, startupSite: saved.startupSite, openOnApproval: false,
-    mode: initialMode, lang: "en", lan: saved.lan, sitePort: saved.sitePort,
+    mode: initialMode, lang: "en", roomLayout, lan: saved.lan, sitePort: saved.sitePort,
     publicEntry: { existing: publicOrigin !== undefined, origin: publicOrigin ?? "" }, publicSiteOrigin,
     chineseOrEnglish: () => "en", clientLaunchURL, currentThemePreference: () => null, hasCopyPreference: () => false,
     controlPort: undefined, t: (key: string) => key,
@@ -336,10 +339,10 @@ describe("App launcher state recovery", () => {
     } finally { later.cleanup(); }
   });
 
-  it("launches with no diagnostic flag in the room command or the destination", async () => {
+  it.each([undefined, "minimal"] as const)("carries the saved layout (%s) only in the destination fragment and omits diagnostic flags", async roomLayout => {
     const target = "http://127.0.0.1:41234/#piik-client=1";
     const fetch = vi.fn(async () => response(saved));
-    const page = mount(fetch, { mode: "local" });
+    const page = mount(fetch, { mode: "local", roomLayout });
     vi.stubGlobal("window", { location: { href: "http://127.0.0.1:39722/client" } });
     try {
       await settle();
@@ -352,7 +355,9 @@ describe("App launcher state recovery", () => {
       const destination = new URL(page.navigate.mock.calls[0]![0] as string);
       expect(destination.origin).toBe(new URL(target).origin);
       expect(destination.searchParams.has("debug")).toBe(false);
-      expect(new URLSearchParams(destination.hash.slice(1)).get("piik-client")).toBe("1");
+      const fragment = new URLSearchParams(destination.hash.slice(1));
+      expect(fragment.get("piik-client")).toBe("1");
+      expect(fragment.get("piik-layout")).toBe(roomLayout ?? null);
     } finally {
       page.cleanup();
       vi.unstubAllGlobals();

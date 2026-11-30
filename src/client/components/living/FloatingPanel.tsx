@@ -15,14 +15,13 @@ type PanelChange = { x: number; y: number } | { rect: DOMRect; corner: "nw" | "s
 
 /** Native visibility owns the shell; content owns its session, draft and reading position. */
 export interface PanelWindowControl { open(): Promise<boolean>; close(): void }
-export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn = false, windowControl, id, trigger, title, compact = false, anchorOnOpen = false, placementArea, detachable = false, directWindow = false, detachedAction = directWindow ? "return" : "focus", className = "", children, onOpenChange }: {
+export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn = false, windowControl, id, trigger, title, compact = false, anchorOnOpen = false, detachable = false, directWindow = false, detachedAction = directWindow ? "return" : "focus", className = "", children, onOpenChange }: {
   id: string; trigger: string | RefObject<HTMLElement | null>; title: string; compact?: boolean; className?: string;
   onDetachedTrigger?: () => void;
   onNativeReady?: (owner: Document) => void;
   closeOnReturn?: boolean;
   windowControl?: RefObject<PanelWindowControl | null>;
   anchorOnOpen?: boolean;
-  placementArea?: (trigger: HTMLElement) => HTMLElement | undefined;
   detachable?: boolean;
   directWindow?: boolean;
   detachedAction?: "focus" | "return";
@@ -153,26 +152,14 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     // The visual viewport keeps the composer above a phone's keyboard without
     // resizing the living room or taking ownership of scrolling/focus.
     const viewport = window.visualViewport;
-    let area: HTMLElement | undefined;
     const observer = new ResizeObserver(() => place({ x: panel.offsetLeft, y: panel.offsetTop }));
     const place = (change?: PanelChange) => {
       // Native hiding/adoption can precede React's effect cleanup. Only this
       // document's visible panel can update its remembered in-page position.
       if (panel.ownerDocument !== document || !panel.matches(":popover-open")) return;
       const bounds = surfaceViewport(panel.ownerDocument);
-      const invoker = getTrigger();
-      const nextArea = invoker ? placementArea?.(invoker) : undefined;
-      if (nextArea !== area) {
-        if (area) observer.unobserve(area);
-        area = nextArea;
-        if (area) observer.observe(area);
-      }
-      const region = area?.getBoundingClientRect();
-      const visible = region && region.width > 0 && region.height > 0;
-      const left = Math.max(bounds.left, visible ? region.left : bounds.left) + 12;
-      const top = Math.max(bounds.top, visible ? region.top : bounds.top) + 12;
-      const right = Math.min(bounds.right, visible ? region.right : bounds.right) - 12;
-      const bottom = Math.min(bounds.bottom, visible ? region.bottom : bounds.bottom) - 12;
+      const left = bounds.left + 12, top = bounds.top + 12;
+      const right = bounds.right - 12, bottom = bounds.bottom - 12;
       const maxWidth = Math.max(0, right - left), maxHeight = Math.max(0, bottom - top);
       let point = change && "x" in change ? change : undefined;
       if (change && "corner" in change) {
@@ -228,7 +215,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
       document.removeEventListener("fullscreenchange", resize);
       observer.disconnect();
     };
-  }, [open, trigger, compact, anchorOnOpen, placementArea, detached]);
+  }, [open, trigger, compact, anchorOnOpen, detached]);
 
   const panel = <SurfaceDocument.Provider value={surfaceDocument}>
     <section id={id} ref={panelRef} popover="manual" role="dialog" tabIndex={-1} className={`lr-floating-surface lr-floating-panel ${className}`}

@@ -641,6 +641,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
       </div><div className="c3-heading-column">{roomHeading}</div>
       </header>
+      <div className="c3-room-sidebar">
       <aside id="c3-room-list" className="c3-sidebar" aria-label={t("channel.previewPage.rooms")}
         hidden={bar && !roomListOpen} inert={bar && !roomListOpen || undefined}>
         <div className="c3-sidebar-browse">
@@ -683,6 +684,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         </div>
         </div>
       </aside>
+      {personal}
+      </div>
       <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={(phone && roomListOpen) || peopleCoverRoom || undefined}>
         <div className="c3-main-body">
         {state && !connected && <div className="c3-notice" role="status"><Glyph name="signal" size={20} /><span className="c3-notice-message">{connectionLabel}</span>
@@ -718,6 +721,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           {!state ? <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")} failure={failure} diagnosticAppPort={channel.appPort ?? lastAppPort} /> : unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
+            {(!offerLayout || rooms.length > 0) && <div className="c3-overview-layout">
+              <ChannelInterfaceControl value={layout} onChange={onLayoutChange} />
+            </div>}
             {quickShare ? <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
               {rememberedShareRoom
                 ? <p>{t(rememberedShareRoom.available ? "channel.previewPage.quickReuseHint" : "channel.previewPage.quickOfflineHint", { name: rememberedShareRoom.name })}</p>
@@ -834,7 +840,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} /></>} />
         <div ref={couchSlot} className="c3-room-slot" />
       </div>
-      {personal}
     </main>
   </div>;
 }

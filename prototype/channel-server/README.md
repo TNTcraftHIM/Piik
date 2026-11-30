@@ -534,6 +534,18 @@ and Android. Restarting the service in the same process preserves it. Choose
 The terminal also provides App export. The ZIP includes build metadata, recent
 events and the latest stages of up to 256 connection pairs.
 
+Desktop Apps keep a checkpoint under the profile's `diagnostics` directory.
+It contains the build, start time and most recent 128 connection stages, capture
+configuration changes, capture catalog failures, encoder process exit codes,
+page/control retirements and component warning locations.
+Updates run once a second when these facts change. Each checkpoint fits in
+128 KiB. A clean service shutdown removes the current checkpoint. After an
+interrupted service, the next start keeps its checkpoint as `previous-session.json`
+and includes it in manually exported ZIPs until a later interruption replaces it.
+The recorded outcome distinguishes a service or window error, an observed
+panic that unwound, and an unconfirmed exit. An abrupt process exit can lose the
+events since the last write. WebView player exits appear as page events.
+
 UDP send failures are summarized against the most recent ICE path observation,
 separating other candidates and unresolved paths without retaining endpoint addresses.
 Windows shared-sound configuration records distinguish default-output, process-tree

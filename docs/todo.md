@@ -1,6 +1,6 @@
 # Current TODO Ledger
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-11-30
 
 This ledger contains unfinished work and explicit owner holds. Product modules
 own behavior; research and Git/PRs own evidence and completed history.
@@ -15,6 +15,18 @@ views follow during the feedback period; they do not delay that delivery.
 
 ### Active work
 
+- [ ] **beta.78 Windows process exit.** Retest the corrected child-output reads
+  with physical capture and the reporting environment. Verify the next package's
+  interrupted-session record and manual export. Keep the beta.71 overnight
+  sharing failure separate: identify which live resource stopped before restarting.
+- [ ] **Native-window App connection.** Compare WebView2's reported loopback
+  permission with an actual request to the selected local App, before and after
+  site approval. An installed shell, an approved site and a ready Native link
+  are separate facts; ordinary Browser consent remains unchanged.
+- [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
+  reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
+  format, playback mode, reads and seek events. Check element-volume restrictions
+  against audible output without switching media routes to provide a slider.
 - [ ] **Unified diagnostic export.** Verify combined-archive saving from the
   Windows native window and in Android's system Downloads. Linked Browser
   combined saving and page-only export after App disconnection are verified.
@@ -166,6 +178,9 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Shared-screen blur, stalls and Native performance.** On the affected
   setups, correlate capture, conversion, encoding, applied quality, selected
   route and received, decoded and presented frames during an actual episode.
+  For the low-upload report, compare the pair estimate, source audio and actual
+  video grant on the same output and interval. Add measured output dimensions or
+  frame counters only at their actual owner; local preview is not remote output.
   Compare normal load and contention before changing quality policy. Keep 2.x
   timeout analysis with its own runtime. [H.264 controls](./research/network-lab.md#hosted-h264-with-two-viewers)
 - [ ] **Windows H.264 format changes.** Verify hardware output renegotiation on
@@ -272,6 +287,14 @@ views follow during the feedback period; they do not delay that delivery.
 
 ## Next
 
+- [ ] **Desktop background presentation.** Add an explicit Windows tray action
+  through the existing window lifecycle and verify restore, exit and unavailable
+  tray behavior. Keep platform support explicit. Evaluate translucent floating
+  surfaces with readable text; Browser picture-in-picture cannot promise desktop
+  transparency.
+- [ ] **Signed App updates.** Verify a package built with the configured public
+  key against the original signed update index and mirror copy before promising
+  automatic updates. Private test packages still have no public beta update feed.
 - [ ] **Concurrent App invitation entries.** Let local and public entries reach
   the same running authority. Define their startup, advertised addresses and
   stop behavior through the existing launcher and listener owners before
@@ -437,11 +460,10 @@ views follow during the feedback period; they do not delay that delivery.
 
 - **First-Join pacing.** Reopen only on an observed admission burst that closes a room writer; review
   the directory visibility and synchronization contract before adding a queue.
-- **NDI and additional codecs (#535, #530).** Assess NDI through the existing
+- **NDI (#535).** Assess NDI through the existing
   OBS/DistroAV-to-WHIP input before considering another native dependency.
-  VP9/AV1/SVC support needs a concrete interoperability and resource decision.
-  AV1 and H.265 implementation is deferred by the owner; compare hardware
-  efficiency, frame delivery and compatible fallback before proposing adoption.
+- **VP9/SVC (#530).** Additional coding forms need a concrete interoperability
+  and resource decision alongside the active codec assessment.
   Transport feedback and retransmission remain with the existing RTC owner;
   investigate a demonstrated defect there separately from codec expansion.
 - **Native H264 scene-change latency.** Revisit an encoder or SDK improvement

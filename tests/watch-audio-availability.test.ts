@@ -12,7 +12,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("only a known silent source hides local volume for either role; unknown page or file audio preserves it", () => {
   setCopy({ lang: "en" }); vi.stubGlobal("document", { fullscreenEnabled: false });
-  const video = { ownerDocument: document, readyState: 4, videoWidth: 320, parentElement: null };
+  vi.stubGlobal("CSS", { supports: (query: string) => query === "selector(:volume-locked)" });
+  let volumeLocked = false;
+  const video = { ownerDocument: document, readyState: 4, videoWidth: 320, parentElement: null, matches: (selector: string) => selector === ":volume-locked" && volumeLocked };
   const render = (availability: boolean | undefined, owned: boolean) => {
     const player = { video, presentation: { kind: "video", element: video }, media: { audioAvailable: () => availability },
       mediaState: { readyState: 4 }, localListening: { volume: 0.75, muted: false }, waitingForPicture: false, error: null } as unknown as WatchPlayer;
@@ -33,6 +35,13 @@ test("only a known silent source hides local volume for either role; unknown pag
       expect(html).toContain('aria-label="Mute"');
       expect(html).not.toContain("No audio in this share");
     }
+    volumeLocked = true;
+    const locked = render(true, owned);
+    expect(locked).toContain("Adjust the volume on your device.");
+    expect(locked).toContain('aria-label="Mute"');
+    expect(locked).not.toMatch(volumeSlider);
+    expect(render(false, owned)).not.toContain("Adjust the volume on your device.");
+    volumeLocked = false;
     if (owned) expect(silent).toContain('aria-label="Playback speed for everyone"');
   }
 });

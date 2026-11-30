@@ -83,6 +83,34 @@ test("program anchors use the domain clock and wait for the sharer when a paused
   } finally { player.close(); }
 });
 
+test("a running page sampled during a slow read stays in sync and genuine drift still seeks to the current target", async () => {
+  vi.useFakeTimers();
+  let now = 0, lag = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const patch = vi.fn(async () => {});
+  const media: WatchMedia = {
+    read: async () => {
+      const position = 10 + now / 1000 - lag;
+      now += 480;
+      return { position, paused: false, rate: 1, duration: 120, readyState: 4, ended: false, buffered: [[0, 120]] };
+    },
+    patch, ready: async () => {}, listen: () => () => {}, close() {},
+  };
+  const player = new WatchPlayer("room", false, media, vi.fn());
+  try {
+    player.calibrate(0, 0, 0);
+    player.update({ timeline: "media", position: 10, paused: false, rate: 1, anchorTime: 0 });
+    await player.serialize(async () => {});
+    now = 1000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(patch).not.toHaveBeenCalled();
+    lag = 2;
+    now = 2000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ position: 12.48 });
+  } finally { player.close(); }
+});
+
 test("unknown iframe buffering applies explicit updates without inventing periodic safe ranges", async () => {
   vi.useFakeTimers();
   const state: WatchMediaState = { position: 0, paused: true, rate: 1, duration: 120, readyState: 3, ended: false, buffered: null };

@@ -3,6 +3,8 @@ import { AppHeader } from "../components/living/Header";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { BrandLockup } from "../components/living/BrandMark";
 import { Btn } from "../components/living/primitives";
+import { LauncherInterfaceControl } from "../channel/components/ChannelInterfaceControl";
+import type { RoomLayout } from "../lib/room-preferences";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { SiteStartControls } from "../components/living/LauncherForm";
 import { SiteManagement } from "../components/living/SiteManagement";
@@ -35,6 +37,7 @@ export function LauncherDesignPreview() {
     health: async () => ({}), compatibilityIssue: () => null,
   }} /> : null;
   const sidebarId = useId();
+  const [roomLayout, setRoomLayout] = useState<RoomLayout>();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sites, setSites] = useState<SiteBookmark[]>(query.get("state") === "empty" ? [] : samples);
   const [ready, setReady] = useState(query.get("state") === "ready");
@@ -56,6 +59,7 @@ export function LauncherDesignPreview() {
   }
   return <div className="lr-app lr-launcher-page">
     <AppHeader homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null}
+      personalControls={<LauncherInterfaceControl value={roomLayout} onChange={setRoomLayout} />}
       leadingControl={<Btn icon="sidebar" quiet size="compact" title="client.bookmarks.title"
         expanded={sidebarOpen} controls={sidebarId} onClick={() => setSidebarOpen(open => !open)} />} />
     <main><LauncherWorkspace sidebarId={sidebarId} sidebarOpen={sidebarOpen} bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}

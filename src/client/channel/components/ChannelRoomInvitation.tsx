@@ -17,17 +17,26 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess }: {
 }) {
   const { t } = useCopy();
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
+  const scrollContent = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const label = t("invite.room.title", { name: room.name });
-  const panelRef = useAnchoredPopover(trigger, panel, { align: "start", maxHeight: 560 });
+  const panelRef = useAnchoredPopover(trigger, panel, { align: "start", maxHeight: 560, scrollContent });
+  const close = () => panel.current?.hidePopover();
   return <span className="c3-room-invitation-entry" ref={trigger}>
     <Btn icon="link" title={{ text: label }} textTooltip quiet size="compact" expanded={open} controls={id} popoverTarget={id} />
     <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
-      className="lr-anchored-card c3-room-invitation" onToggle={event => {
+      className="lr-anchored-card lr-anchored-dialog c3-room-invitation" onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>
-      {open && <RoomInvitation channel={channel} room={room} onClose={() => panel.current?.hidePopover()}
-        onManageAccess={onManageAccess} />}
+      <header className="lr-anchored-dialog-heading"><h3>{room.name}</h3>
+        <ChannelAction icon="x" iconOnly quiet label={t("room.action.close")} onClick={close} />
+      </header>
+      <div className="lr-anchored-dialog-body">
+        <div ref={scrollContent} className="c3-room-invitation-content">
+          {open && <RoomInvitation channel={channel} room={room} onClose={close}
+            onManageAccess={onManageAccess} />}
+        </div>
+      </div>
     </div>
   </span>;
 }
@@ -65,7 +74,6 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     busy={busy} disabled={!available || busy || invitation.state === "loading"}
     onClick={() => { void run(() => channel.createRoomInvite(room.id)); }} />;
   return <>
-    <header><strong>{room.name}</strong><ChannelAction icon="x" iconOnly quiet label={t("room.action.close")} onClick={onClose} /></header>
     <p>{room.access === "public" ? t("invite.room.publicNote")
       : room.hasPassword ? t("invite.room.passwordNote")
         : t("invite.room.privateNote")}

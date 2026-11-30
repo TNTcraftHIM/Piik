@@ -560,7 +560,19 @@ export class ChannelSession {
       debugSample("channel", "media-snapshot", () => ({ sessionId, connection: this.view.connection,
         appControlReady: this.app?.connected ?? false, nativeSessionIds: [...this.localNativeEndpoints],
         nativePublicationIds: [...(this.app?.screens ?? [])],
-        watches: [...this.watching].map(([publicationId, watch]) => ({ publicationId, helperSessionId: watch.helperSessionId ?? null,
+        watchActivities: state.watchActivities.map(activity => {
+          const stage = this.stages.get(activity.roomId);
+          const player = stage?.watch(activity.id), candidate = stage?.candidate(activity.id);
+          const plan = state.watchBytes.find(value => value.activityId === activity.id);
+          return { activityId: activity.id, sourceKind: activity.source.kind, byteFormat: activity.byteSource?.format ?? null,
+            directMediaAvailable: activity.source.kind === "media" || !!activity.source.mediaUrl,
+            timeline: activity.playback.timeline, waitingForReplacement: !!this.waitingFor(activity.id),
+            subscriptionMode: state.watchSubscriptions.find(value => value.id === activity.id)?.mode ?? null,
+            peerPlan: plan ? { receiving: plan.receiving, hasUpstream: plan.upstream !== null } : null,
+            player: player?.diagnosticState ?? null,
+            preparingPlayer: candidate && candidate !== player ? candidate.diagnosticState : null };
+        }),
+        screenWatches: [...this.watching].map(([publicationId, watch]) => ({ publicationId, helperSessionId: watch.helperSessionId ?? null,
           helperOnline: watch.helperSessionId ? state.sessions.some(endpoint => endpoint.id === watch.helperSessionId && endpoint.online) : null })),
         subscriptions: state.subscriptions,
         publications: state.publications.map(({ id, roomId, sessionId, kind }) => ({ id, roomId, sessionId, kind })),
@@ -2750,12 +2762,14 @@ export class ChannelSession {
       catch { /* Session recovery owns disconnection and authority retirement. */ }
     }));
   };
-  private makeWatchPlayer(id: string, roomId: string, owner: boolean, media: WatchMedia): WatchPlayer {
+  private makeWatchPlayer(id: string, roomId: string, owner: boolean, media: WatchMedia,
+    sourceKind: WatchSource["kind"], mode: WatchMode): WatchPlayer {
     const player = new WatchPlayer(roomId, owner, media, () => { this.patch({}); void this.followWatchFailure(id, player); }, () => {
       if (this.watchPlayer(id) === player)
         void (owner ? this.stopWatchResource(id, "media-closed") : this.leaveWatchResource(id)).catch(() => {});
       else if (this.pendingWatchPlayer(id) === player) this.cancelWatchPage(id);
-    });
+    }, { activityId: id, sourceKind, route: media instanceof AppPageMedia ? "original-page"
+      : media instanceof PageSuppliedMedia ? "app-resource" : mode });
     return player;
   }
   watchPreview = (roomId: string): WatchMedia | undefined => this.stages.get(roomId)?.sourceSelection?.prepared?.media;
@@ -3099,7 +3113,7 @@ export class ChannelSession {
         return app.preparePage(url, () => this.patch({}), signal);
       });
       this.cancelWatchPage(id);
-      const player = this.makeWatchPlayer(id, activity.roomId, false, media);
+      const player = this.makeWatchPlayer(id, activity.roomId, false, media, activity.source.kind, "direct");
       this.stage(player.roomId).prepareWatch(id, player);
       this.patch({});
       try {
@@ -3141,7 +3155,7 @@ export class ChannelSession {
   private async commitWatch(roomId: string, source: WatchSource, media: WatchMedia, selection: SourceSelection, byteSource?: WatchByteSource, confirmPage?: () => Promise<void>): Promise<void> {
     const current = () => this.stages.get(roomId)?.sourceSelection === selection;
     const id = crypto.randomUUID();
-    const player = this.makeWatchPlayer(id, roomId, true, media);
+    const player = this.makeWatchPlayer(id, roomId, true, media, source.kind, "direct");
     selection.watchCandidate = player;
     let canRetry = true;
     let committed = false;
@@ -3282,9 +3296,15 @@ export class ChannelSession {
     if (mode === "peer") {
       const source = activity.byteSource;
       if (!source) throw new Error("watch_source_unavailable");
-      await this.joinWatchMedia(id, createResourceWatchMedia(source, (resourceId, offset, length, signal) =>
-        this.watchBytes.read(activity.roomId, id, source, resourceId, offset, length, signal),
-      { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode, manual);
+      let receivedBytes = false;
+      await this.joinWatchMedia(id, createResourceWatchMedia(source, async (resourceId, offset, length, signal) => {
+        const result = await this.watchBytes.read(activity.roomId, id, source, resourceId, offset, length, signal);
+        if (!receivedBytes && result.bytes.length) {
+          receivedBytes = true;
+          debugEvent("watch", "first-peer-bytes", { activityId: id });
+        }
+        return result;
+      }, { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode, manual);
       return;
     }
     const url = activity.source.kind === "media" ? activity.source.url : activity.source.mediaUrl;
@@ -3302,7 +3322,7 @@ export class ChannelSession {
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) { media.close(); throw new Error("watch_unavailable"); }
     const previous = this.watchPlayer(id);
-    const player = this.makeWatchPlayer(id, activity.roomId, false, media);
+    const player = this.makeWatchPlayer(id, activity.roomId, false, media, activity.source.kind, mode);
     player.inheritListening(previous);
     if (previous && (previous.presentation.kind === "external" && previous.mode === mode
       || previous.mode !== mode && !previous.error && !previous.signal.aborted)) {
@@ -3526,7 +3546,7 @@ export class ChannelSession {
       try {
         const source = this.view.state?.watchActivities.find(value => value.id === id);
         if (!source) throw new Error("watch_unavailable");
-        next = this.makeWatchPlayer(id, player.roomId, true, new PageSuppliedMedia(media.page, media.retainedByteSource, source.playback.timeline));
+        next = this.makeWatchPlayer(id, player.roomId, true, new PageSuppliedMedia(media.page, media.retainedByteSource, source.playback.timeline), source.source.kind, "direct");
         await next.ready(player.signal);
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
         if (!activity) throw new Error("watch_unavailable");

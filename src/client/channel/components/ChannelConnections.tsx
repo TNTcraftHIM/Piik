@@ -1,15 +1,13 @@
-import { udpPreparationCopy } from "../presentation";
+import { participantViewingLabel, roomSessionViewing, udpPreparationCopy } from "../presentation";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ChannelController, ChannelConnectionSample } from "../types";
-import type { ChannelSnapshot, ChannelTopology } from "../protocol";
+import type { ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
 import { Btn } from "../../components/living/primitives";
 import { FloatingPanel } from "../../components/living/FloatingPanel";
 import { ConnectionDetails } from "../../components/living/ConnectionDetails";
-import { RouteGraph } from "../../components/living/RouteGraph";
+import { RouteGraph, connectionEndpointIcon, type RouteGraphNode } from "../../components/living/RouteGraph";
 import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { Glyph } from "../../ui/icons";
-import { PawnSvg } from "../../components/living/Pawn";
-import { participantColor } from "../../components/living/participant-color";
 import { useCopy } from "../../ui/copy";
 import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, hasSelectedLocalDisplay } from "./channel-connection-data";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../native-connection-metrics";
@@ -17,6 +15,20 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import "./channel-connections.css";
 import "./channel-room-controls.css";
 import { can } from "../protocol";
+
+function WatchConnectionStatus({ channel, watch }: { channel: ChannelController; watch: WatchActivity }) {
+  const { t } = useCopy();
+  const mode = channel.watchPlayers.get(watch.id)?.mode
+    ?? channel.state?.watchSubscriptions.find(subscription => subscription.id === watch.id)?.mode;
+  const bytes = channel.state?.watchBytes.find(plan => plan.roomId === watch.roomId && plan.activityId === watch.id);
+  const viewing = roomSessionViewing([], [watch], [], channel);
+  return <div className="c3-connection-report">
+    <p className="c3-connection-note">{t(mode === "peer"
+      ? bytes?.upstream ? "connection.watchRoomPath" : "watch.forward.connecting"
+      : mode === "direct" || !watch.byteSource ? "connection.watchDirect" : "connection.watchRoomAvailable")}</p>
+    {viewing && <p className="c3-connection-note">{participantViewingLabel(viewing, t)}</p>}
+  </div>;
+}
 
 interface Observations {
   scope: string;
@@ -26,24 +38,26 @@ interface Observations {
 }
 
 /** Both kinds of media retain the shared four-group metric presentation. */
-export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, showEmpty = true }: {
+export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, profiles, showEmpty = true }: {
   state: ChannelSnapshot; roomId: string; sessionId: string; topology: ChannelTopology | null;
-  metrics: readonly ChannelConnectionSample[]; showEmpty?: boolean;
+  metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean;
 }) {
   const { t } = useCopy();
-  const graph = topology ? channelConnectionGraph(state, roomId, sessionId, topology, t) : null;
+  const graph = topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
+  const endpointKinds = new Set(graph?.nodes.filter(node => node.kind === "person" && node.endpointLabel).map(node => node.endpointKind));
+  const endpointLegend: [RouteGraphNode["endpointKind"], string][] = [
+    ["app", "App"], ["webpage", t("connection.webpage")], [undefined, t("connection.endpoint", { number: "1" })],
+  ];
   const rows = channelConnectionRows(state, sessionId, topology, metrics, t);
   return <div className="c3-connection-report">
-    {!!graph?.endpointGroups.length && <details open className="c3-connection-identities c3-settings-details">
-      <summary>{t("connection.samePersonEndpoints")}</summary>
-      <dl>{graph.endpointGroups.map(group => <div key={group.userId} style={{ borderInlineStartColor: participantColor(group.userId) }}>
-        <dt><PawnSvg color={participantColor(group.userId)} identity={group.userId} /><span>{group.name}</span></dt>
-        <dd>{group.endpoints.join(" / ")}</dd>
-      </div>)}</dl>
-    </details>}
     {graph && <RouteGraph {...graph} label={topology?.screen ? undefined : t("connection.room")}
       emptyLabel={t(topology?.screen ? "connection.noScreenPath" : "connection.noRoomLinks")} />}
     {!!graph?.edges.length && <p className="c3-connection-note">{t(topology?.screen ? "connection.pathLegend" : "connection.roomLinkLegend")}</p>}
+    {endpointKinds.size > 0 && <ul className="c3-connection-note c3-route-legend">
+      {endpointLegend.filter(([kind]) => endpointKinds.has(kind)).map(([kind, name]) => <li key={name}>
+        <Glyph name={connectionEndpointIcon(kind)} size={14} />{name}
+      </li>)}
+    </ul>}
     {hasSelectedLocalDisplay(topology, sessionId)
       && <p className="c3-connection-note">{t("connection.localDisplayHint")}</p>}
     {metrics.some(sample => sample.ownerSessionId !== sessionId && sample.media === "video")
@@ -56,20 +70,29 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
 function ConnectionBody({ channel, roomId, active }: { channel: ChannelController; roomId: string; active: boolean }) {
   const { t } = useCopy();
   const ownerDocument = useSurfaceDocument();
-  const [publication, setPublication] = useState<string>();
+  const [selection, setSelection] = useState<string>();
   const [result, setResult] = useState<Observations>();
   const current = useRef(channel);
   current.current = channel;
   const state = channel.state, sessionId = channel.sessionId;
   const room = state?.channel.rooms.find(room => room.id === roomId);
-  const screens = state?.publications.filter(publication => publication.roomId === roomId && publication.kind === "screen") ?? [];
-  const screenNames = connectionMemberNames(state?.users ?? [], screens.map(screen => screen.userId));
+  const available = !!(room && can(room, "read") && room.available && room.delivery);
+  const screens = available ? state?.publications.filter(publication => publication.roomId === roomId && publication.kind === "screen") ?? [] : [];
+  const watches = available ? state?.watchActivities.filter(watch => watch.roomId === roomId) ?? [] : [];
+  const voices = available ? state?.voice.filter(voice => voice.roomId === roomId) ?? [] : [];
+  const files = available ? room?.fileActivity.filter(file => file.sending || file.receiving) ?? [] : [];
+  const names = connectionMemberNames(state?.users ?? [], [...screens, ...watches].map(activity => activity.userId));
   const initial = screens.find(screen => channel.screenInputs.has(screen.id)) ?? screens.find(screen => channel.ownedScreens.has(screen.id)) ?? screens[0];
-  const selected = publication === undefined ? initial?.id ?? "" : screens.some(screen => screen.id === publication) ? publication : "";
+  const screen = selection === undefined ? initial : screens.find(screen => screen.id === selection);
+  const watch = watches.find(watch => `watch:${watch.id}` === selection);
+  const voice = selection === "voice" && voices.length > 0;
+  const file = selection === "files" && files.length > 0;
+  const selected = screen?.id ?? (watch ? `watch:${watch.id}` : voice ? "voice" : file ? "files" : "");
+  const publicationId = screen?.id;
   const scope = JSON.stringify([state?.channel.id, channel.self?.id, sessionId, roomId, room?.delivery?.bindingId,
-    selected, screens.find(screen => screen.id === selected)?.sessionId]);
+    selected, screen?.sessionId]);
   useEffect(() => {
-    if (!active || !ownerDocument || !room || !can(room, "read") || !room.available || !room.delivery) return;
+    if (!active || !ownerDocument || !available || watch || file) return;
     let stop = () => {};
     // Retain this scope's observations while a read fails.
     let graph: ChannelTopology | null = null, browser: ChannelConnectionSample[] = [], app: ChannelConnectionSample[] = [];
@@ -82,9 +105,9 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
       const read = async () => {
         const owner = current.current;
         const [topology, metrics, native] = await Promise.allSettled([
-          owner.roomTopology(roomId, selected || undefined, lifetime.signal),
-          owner.connectionMetrics(roomId, selected || undefined),
-          owner.appConnected ? owner.appConnectionMetrics(roomId, selected || undefined, lifetime.signal) : Promise.resolve(null),
+          owner.roomTopology(roomId, publicationId, lifetime.signal),
+          owner.connectionMetrics(roomId, publicationId),
+          owner.appConnected ? owner.appConnectionMetrics(roomId, publicationId, lifetime.signal) : Promise.resolve(null),
         ]);
         if (lifetime.signal.aborted) return;
         if (topology.status === "fulfilled") graph = topology.value;
@@ -98,14 +121,14 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
           nativePrevious.clear();
         }
         if (denied) browser = [];
-        const samples = [...browser, ...app].filter(sample => selected || owner.state?.publications.some(publication =>
+        const samples = [...browser, ...app].filter(sample => publicationId || owner.state?.publications.some(publication =>
           publication.id === sample.publicationId && publication.kind === "voice"));
         const appExpected = hasSelectedLocalDisplay(graph, sessionId!);
         const unavailable: Observations["unavailable"] = [];
         if (topology.status === "rejected") unavailable.push("connection.topologyUnavailable");
         if (metrics.status === "rejected" || metrics.value.unavailable) unavailable.push("connection.browserMetricsUnavailable");
         if (native.status === "rejected" || appExpected && !owner.appConnected) unavailable.push("connection.appMetricsUnavailable");
-        setResult({ scope, topology: graph, metrics: samples, unavailable });
+        setResult({ scope, topology: voice ? null : graph, metrics: samples, unavailable });
         timer = setTimeout(read, 1000);
       };
       void read();
@@ -114,45 +137,60 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
     ownerDocument.addEventListener("visibilitychange", refresh);
     refresh();
     return () => { stop(); ownerDocument.removeEventListener("visibilitychange", refresh); };
-  }, [active, scope, can(room, "read"), room?.available, ownerDocument]);
+  }, [active, scope, available, publicationId, !!watch, file, voice, ownerDocument]);
   const preparation = [...new Map((channel.nativePreparation ?? [])
-    .filter(attempt => attempt.roomId === roomId && (!selected || attempt.publicationId === selected))
+    .filter(attempt => attempt.roomId === roomId && (!selected || (voice
+      ? state?.publications.some(publication => publication.id === attempt.publicationId && publication.kind === "voice")
+      : attempt.publicationId === publicationId)))
     .map(attempt => [attempt.connectionId, attempt])).values()];
   const peerUsers = new Map(state?.sessions.map(session => [session.id, session.userId]));
   const peerNames = connectionMemberNames(state?.users ?? [], [...new Set(preparation.flatMap(attempt => {
     const userId = peerUsers.get(attempt.peerId);
     return userId ? [userId] : [];
   }))]);
+  const fileNames = connectionMemberNames(state?.users ?? [], files.flatMap(({ sessionId }) => {
+    const userId = peerUsers.get(sessionId);
+    return userId ? [userId] : [];
+  }));
   const observation = result?.scope === scope ? result : null;
   return <>
     <label className="c3-connection-scope"><span>{t("connection.scope")}</span>
-      <select className="lr-select" aria-label={t("connection.scope")} value={selected} onChange={event => setPublication(event.target.value)}>
+      <select className="lr-select" aria-label={t("connection.scope")} value={selected} onChange={event => setSelection(event.target.value)}>
         <option value="">{t("connection.room")}</option>
         {screens.map(screen => <option key={screen.id} value={screen.id}>
-          {screenNames.get(screen.userId) ?? t("voice.participant")}
+          {names.get(screen.userId) ?? t("voice.participant")} · {t("channel.screen.shared")}
         </option>)}
+        {watches.map(watch => <option key={watch.id} value={`watch:${watch.id}`}>
+          {names.get(watch.userId) ?? t("voice.participant")} · {t("watch.start")}
+        </option>)}
+        {voices.length > 0 && <option value="voice">{t("connection.voice")}</option>}
+        {files.length > 0 && <option value="files">{t("connection.files")}</option>}
       </select>
     </label>
-    {!room?.available || !can(room, "read") || !room.delivery
+    {!available
       ? <p className="c3-connection-note" role="status"><Glyph name="alert" size={16} />
         <span>{t("connection.unavailable")}</span></p>
-      : !observation && <LoadingStatus label="connection.loading" />}
-    {room && can(room, "read") && room.available && room.delivery && preparation.map(attempt => {
+      : !watch && !file && !observation && <LoadingStatus label="connection.loading" />}
+    {watch && <WatchConnectionStatus channel={channel} watch={watch} />}
+    {voice && <p className="c3-connection-note">{t("connection.voicePresent", { count: String(new Set(voices.map(voice =>
+      peerUsers.get(voice.sessionId) ?? voice.sessionId)).size) })}</p>}
+    {file && <ul className="c3-connection-note c3-route-legend">{files.map(entry => {
+      const userId = peerUsers.get(entry.sessionId);
+      return <li key={entry.sessionId}>{userId && fileNames.get(userId) || t("voice.participant")} · {
+        t(entry.sending && entry.receiving ? "channel.roomParticipants.sendingAndReceivingFiles"
+          : entry.sending ? "channel.roomParticipants.sendingFiles" : "channel.roomParticipants.receivingFiles")}</li>;
+    })}</ul>}
+    {available && preparation.map(attempt => {
       const userId = peerUsers.get(attempt.peerId);
       return <p className="c3-connection-note" key={attempt.connectionId}>
         {userId && peerNames.get(userId) || t("voice.participant")} · {t(udpPreparationCopy[attempt.state])}
       </p>;
     })}
-    {observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
+    {available && observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
-    {room && can(room, "read") && room.available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
-      topology={observation.topology} metrics={observation.metrics} showEmpty={!observation.unavailable.length} />}
+    {available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
+      topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} showEmpty={!observation.unavailable.length} />}
   </>;
-}
-
-function connectionPlacementArea(trigger: HTMLElement) {
-  return Array.from(trigger.closest(".c3-shell")?.querySelectorAll<HTMLElement>(".c3-workspace, .c3-message-log") ?? [])
-    .find(area => area.clientHeight > 0 && area.clientWidth > 0);
 }
 
 export function ChannelConnections({ channel, roomId }: { channel: ChannelController; roomId: string }) {
@@ -164,7 +202,7 @@ export function ChannelConnections({ channel, roomId }: { channel: ChannelContro
   return <>
     <Btn id={trigger} icon="gauge" quiet size="compact" title={{ text: title }}
       hint="hint-details" expanded={open} controls={id} popoverTarget={id} />
-    <FloatingPanel id={id} trigger={trigger} title={title} detachable anchorOnOpen placementArea={connectionPlacementArea} className="c3-connections"
+    <FloatingPanel id={id} trigger={trigger} title={title} detachable anchorOnOpen className="c3-connections"
       onOpenChange={setOpen}>
       <ConnectionBody channel={channel} roomId={roomId} active={open} />
     </FloatingPanel>

@@ -419,7 +419,7 @@ async fn launch_helper(
         .creation_flags(0x08000000);
     let mut child = command.spawn().context("Start update helper")?;
     let launch = async {
-        let mut output = BufReader::new(child.stdout.take().context("Update helper stdout")?);
+        let mut output = BufReader::new(piik_channel_native::child_output::stdout(&mut child).context("Update helper stdout")?);
         let mut line = String::new();
         let ready = tokio::select! {
             biased;

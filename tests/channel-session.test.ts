@@ -18564,6 +18564,60 @@ test.each(["surface", "session"])("export retires the ZIP reader when its %s clo
   } finally { session.close(); }
 });
 
+test.each(["peer", "direct"] as const)("exports the %s watch and its first ready and presented milestones without the media address", async route => {
+  const video = new WatchTestVideo();
+  video.readyState = 0;
+  vi.stubGlobal("document", { documentElement: { lang: "" }, createElement: () => video });
+  const { session, socket, exportBrowserDebug } = await debugChannelSession();
+  const byteSource = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
+  let reader: import("../src/client/channel/watch-resource").WatchByteReader | undefined;
+  if (route === "peer") {
+    const { WatchBytes } = await import("../src/client/channel/watch-bytes");
+    vi.spyOn(WatchBytes.prototype, "read").mockResolvedValue({ bytes: Uint8Array.of(1), eof: true, mimeType: "video/mp4", totalSize: 1 });
+    const media = await import("../src/client/channel/watch-media");
+    vi.spyOn(media, "createResourceWatchMedia").mockImplementation((_source, read) => {
+      reader = read;
+      return new media.HTMLVideoMedia("https://fixture.test/video.mp4", "file");
+    });
+  }
+  const activity = { id: crypto.randomUUID(), roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other", byteSource,
+    source: { kind: "website", url: "https://private-site.test/secret-page", mediaUrl: "https://private-site.test/private-movie.mp4?query=secret" },
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  try {
+    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    const joined = session.joinWatch(activity.id, route);
+    confirmWatchJoinOrLeave(socket);
+    await joined;
+    const read = async () => {
+      const report = await exportBrowserDebug();
+      expect(report).not.toContain("private-site");
+      expect(report).not.toContain("private-movie");
+      const { state, events } = JSON.parse(report);
+      return { context: state.find((e: { event: string }) => e.event === "media-snapshot").details,
+        milestones: events.filter((e: { scope: string }) => e.scope === "watch").map((e: { event: string }) => e.event) };
+    };
+    const pending = await read();
+    expect(pending.context).toMatchObject({ screenWatches: [], watchActivities: [{ activityId: activity.id,
+      sourceKind: "website", directMediaAvailable: true, peerPlan: null,
+      player: { route, phase: "preparing", startedAt: expect.any(String), readyAt: null, readyState: 0 } }] });
+    expect(pending.milestones).toEqual(["player-created"]);
+    if (reader) {
+      const { signal } = new AbortController();
+      await reader(byteSource.resourceId, 0, 1, signal);
+      await reader(byteSource.resourceId, 1, 1, signal);
+    }
+    video.readyState = 2;
+    video.dispatchEvent(new Event("loadeddata"));
+    const player = session.getSnapshot().watchPlayers.get(activity.id)!;
+    await player.ready();
+    player.presentFrame();
+    player.presentFrame();
+    const ready = await read();
+    expect(ready.context.watchActivities[0].player).toMatchObject({ phase: "ready", readyAt: expect.any(String), presentedFrame: true });
+    expect(ready.milestones).toEqual(["player-created", ...(route === "peer" ? ["first-peer-bytes"] : []), "media-ready", "first-presented-frame"]);
+  } finally { session.close(); }
+});
+
 test("records flow reports and plan retirement with nothing switched on", async () => {
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   vi.stubGlobal("document", { documentElement: { lang: "" }, body: { append: vi.fn() }, createElement: (tag: string) => new RoomAudio(tag.toUpperCase()) });

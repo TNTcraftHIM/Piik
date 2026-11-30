@@ -1,3 +1,4 @@
+import { debugEvent } from "../lib/debug";
 import { watchPlaybackSchema, type WatchPlayback, type WatchMode } from "./protocol";
 import { watchSeekPosition, type WatchListening, type WatchMedia, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
 
@@ -47,6 +48,14 @@ export class WatchPlayer {
   private playback: WatchPlayback | null = null;
   private alignedPlayback: WatchPlayback | null = null;
   private prepared = false;
+  private readonly startedAt = new Date().toISOString();
+  private readyAt: string | null = null;
+  get diagnosticState() {
+    return { route: this.diagnostic?.route, surface: this.presentation.kind,
+      phase: this.error ? "failed" : this.prepared ? "ready" : "preparing",
+      startedAt: this.startedAt, readyAt: this.readyAt, presentedFrame: this.presented,
+      readyState: this.video?.readyState ?? this.localState?.readyState ?? null };
+  }
   private presented = false;
   get hasPresentedFrame(): boolean { return this.presented; }
   get waitingForPicture(): boolean {
@@ -61,7 +70,9 @@ export class WatchPlayer {
   }
   presentFrame(): void {
     if (this.signal.aborted || this.presented) return;
-    this.presented = true; this.changed();
+    this.presented = true;
+    if (this.diagnostic) debugEvent("watch", "first-presented-frame", this.diagnostic);
+    this.changed();
   }
   private lifetime = new AbortController();
   get signal(): AbortSignal { return this.lifetime.signal; }
@@ -76,7 +87,9 @@ export class WatchPlayer {
   private ownerWaiting = false;
 
   constructor(readonly roomId: string, readonly owner: boolean, readonly media: WatchMedia,
-    private changed: () => void, private closed: () => void = () => {}) {
+    private changed: () => void, private closed: () => void = () => {},
+    private readonly diagnostic?: { activityId: string; sourceKind: "website" | "media"; route: WatchMode | "original-page" | "app-resource" }) {
+    if (diagnostic) debugEvent("watch", "player-created", diagnostic);
     this.unlisten = media.listen(event => {
       if (event === "closed") { this.close(); this.closed(); return; }
       if (event === "volumechange") {
@@ -123,6 +136,10 @@ export class WatchPlayer {
   async ready(signal: AbortSignal = this.lifetime.signal): Promise<void> {
     await this.media.ready(signal);
     if (this.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+    if (!this.prepared) {
+      this.readyAt = new Date().toISOString();
+      if (this.diagnostic) debugEvent("watch", "media-ready", this.diagnostic);
+    }
     this.prepared = true;
     await this.align(true);
   }
@@ -291,6 +308,7 @@ export class WatchPlayer {
     return operation;
   }
   private async alignCurrent(force: boolean, explicit: boolean): Promise<boolean> {
+    const readStart = performance.now();
     const state = await this.media.read(), now = performance.now();
     if (this.failure === retiredSource) return false;
     // A host command received during this periodic read owns the next alignment.
@@ -318,7 +336,9 @@ export class WatchPlayer {
     const buffered = state.buffered?.some(([start, end]) => start <= target && target < end);
     // A paused anchor identifies a fixed position, including one keyboard seek step.
     const tolerance = !force ? driftTolerance : playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
-    const displaced = Math.abs(state.position - target) > tolerance;
+    // A running page can sample anywhere between sending the read and receiving its reply.
+    const earliestTarget = state.paused ? target : Math.min(watchPosition(playback, readStart + this.offset), end);
+    const displaced = state.position < earliestTarget - tolerance || state.position > target + tolerance;
     const resumed = this.stall === "waiting" && ready;
     if (playback.paused) this.stall = null;
     else if (this.stall && this.stall !== "waiting") {

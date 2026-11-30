@@ -10,10 +10,12 @@ const roomWorkspace = (anchor: HTMLElement) => anchor.closest<HTMLElement>('[dat
 export function useAnchoredPopover(
   trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
   { side = "below", align = "end", maxHeight = Infinity, preferredHeight, minVisibleHeight = Infinity, enabled = true,
-    closeWhenAnchorClipped = false, returnFocus }: {
+    closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
     side?: "above" | "below"; align?: "start" | "end" | "center";
     maxHeight?: number; preferredHeight?: number; minVisibleHeight?: number; enabled?: boolean; closeWhenAnchorClipped?: boolean;
     returnFocus?: () => HTMLElement | null | undefined;
+    /** A content wrapper whose parent is the popover's scrollport. */
+    scrollContent?: RefObject<HTMLElement | null>;
   } = {},
 ) {
   const ownerDocument = useSurfaceDocument();
@@ -51,7 +53,10 @@ export function useAnchoredPopover(
       const above = Math.max(0, rect.top - top - 8), below = Math.max(0, bottom - rect.bottom - 8);
       // Expanding the live scrollport to measure content would clamp its scroll offset.
       menu.style.maxWidth = `${right - left}px`;
-      const height = Math.min(preferredHeight ?? menu.scrollHeight, maxHeight);
+      // The body scrolls independently of its heading, so include its clipped content.
+      const scrollport = scrollContent?.current?.parentElement;
+      const bodyOverflow = scrollport ? scrollport.scrollHeight - scrollport.clientHeight : 0;
+      const height = Math.min(preferredHeight ?? menu.scrollHeight + bodyOverflow, maxHeight);
       // Scrollable palettes can prefer their requested side without requiring
       // every row to fit; compact menus retain the full-content threshold.
       const visibleHeight = Math.min(height, minVisibleHeight);
@@ -96,6 +101,7 @@ export function useAnchoredPopover(
         return;
       }
       place(); observer.observe(menu);
+      if (scrollContent?.current) observer.observe(scrollContent.current);
       const anchor = trigger.current;
       if (anchor) {
         observer.observe(anchor);
@@ -126,7 +132,7 @@ export function useAnchoredPopover(
       viewport?.removeEventListener("resize", schedule);
       viewport?.removeEventListener("scroll", schedule);
     };
-  }, [trigger, panel, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, ownerDocument]);
+  }, [trigger, panel, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, scrollContent, ownerDocument]);
   return useCallback((element: HTMLElement | null) => {
     panel.current = element;
     if (!element) return;

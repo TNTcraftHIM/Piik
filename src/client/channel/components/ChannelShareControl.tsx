@@ -350,12 +350,12 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
       <ChannelSettingsError error={startAction.error} />
       <Btn icon="x" title="notice.dismiss" hint="hint-close" size="dense" quiet onClick={startAction.clearError} />
     </span>}</span>
-    <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card c3-quality-picker"
+    <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
       onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
-      <header className="c3-quality-heading"><h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
+      <header className="lr-anchored-dialog-heading"><h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
         <ChannelAction icon="x" iconOnly quiet textTooltip label={t("room.action.close")}
           onClick={() => settingsPanel.current?.hidePopover()} /></header>
-      <div className="c3-quality-body">
+      <div className="lr-anchored-dialog-body">
       {hasPublicationActions && <div ref={panelActions} className="c3-share-publication-actions" role="group" aria-label={t("host.shareControls")} />}
       <div className="c3-share-settings-content" inert={!!hasPublicationActions && settingsUnavailable}>
       {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
