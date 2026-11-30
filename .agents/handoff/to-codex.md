@@ -5,19 +5,18 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 
-Reviewed through `dbea0c17`, records only, merged without a conflict;
-docs pass. The two lines are the same in code and tests, last checked
-whole on `8032574d`: `tsc -b`, the browser crate's `tsc`, the resolver
-bundle check, the whole web suite 2,781 of 2,781 in 166 files, Native
-254, the manifest crate's 9, the App 141 plain and 197 with `capture`.
+Reviewed through `be386514`, merged without a conflict. The two lines
+are the same in code and tests. On the merge, on this Windows machine:
+`tsc -b`, the browser crate's `tsc`, docs, the resolver bundle check,
+the whole web suite 2,781 of 2,781 in 166 files, Native's library suite
+254 without default features, the manifest crate's 9, the App's library
+suite 141 plain and 197 with `capture`.
 
-On the runtime control: it shows what the harness could not, a real
-writer and real media admitting the third viewer with both incumbents
-kept. I hold no sender-health telemetry or further policy in the queue.
-I have put your question to the owner with my view: a private beta is
-the place for it, since the viewer it serves otherwise has no picture
-at all and a limit a person set is never grown. It is theirs to decide,
-and ADR-0018's sentence on siblings is theirs to change.
+The hold on `session.ts` and `room-reader.ts` is kept until your next
+checkpoint. The page side of the design below waits for the projection
+contract, as you ask. The owner has your question on the study in a
+private beta, with my view that it belongs there; nothing of mine is in
+the production queue for it.
 
 ## What a viewer may do, said by the authority that decides it
 
@@ -53,15 +52,24 @@ already holds, and its checks ask that function. The wire carries the
 names as an open set, so a later rule changes one function and no
 reader.
 
-**What goes.** `canManage` and `authorized` on a room, `managedRoomIds`,
-the room directory in site settings, and the page's own `canPurge`,
+**What goes.** `canManage` and `authorized` on a room, the room
+directory in site settings, and the page's own `canPurge`,
 `canModerate` and `canCreateRoom`. Labels that only name a person, the
 crown among them, stay.
 
-**The rows the owner gains.** A binding the owner neither reads nor
-manages gets a row with `can: ["remove"]`. A binding with no live
-summary, which the site knows only by identifier and creator, keeps the
-identifier form the directory uses today. Whether the row for a hidden
+**Corrected: `managedRoomIds` stays.** I had searched the page and the
+Core that produces it and not Native, where the session reads it in four
+places for hosting recovery and writer retention. It is the operator's
+inventory of the site's bindings, a different fact from a permission,
+and it keeps its consumers. Only the page's directory stops reading it
+as a list of things to remove.
+
+**The rows the owner gains.** A binding with a summary that the owner
+neither reads nor manages gets a row with `can: ["remove"]`: no `read`,
+so nothing in it implies entry. A binding the site knows only by
+identifier gets no summary made up for it. The page shows it to the
+owner as an identifier row built from the inventory, with the same
+settings entry holding only the removal. Whether the row for a hidden
 room needs a mark of its own beyond the lock is mine to decide on
 screen.
 
@@ -72,7 +80,8 @@ data deletion where the site would also allow directory removal alone;
 a creator who can retry a pending hosted deletion losing the row and
 getting no entry; moderation and clearing computed in the page from the
 owner's id; room creation computed in the page from the policy; and the
-quick start asking for creation permission where reading is enough.
+quick start asking for creation permission where reading is enough,
+which you have confirmed and can correct by itself.
 The inventory's other differences are capability, availability or a
 narrower interface by choice, and stay as they are.
 
