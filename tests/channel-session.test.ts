@@ -4406,6 +4406,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const coalesced = session.setSourceAudio(publication.id, { level: 1.0 });
     const latest = session.setSourceAudio(publication.id, { level: 1.5 });
     expect(coalesced).toBe(audioSettings); expect(latest).toBe(audioSettings);
+    expect(session.getSnapshot().pending.has(`source-audio:${publication.id}`)).toBe(true);
     expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(1);
     await expect(session.startScreen("first")).rejects.toThrow("operation_pending");
     appReply();
@@ -4435,6 +4436,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       const before = app.sent.filter(command => command.type === "capture_audio_settings").length;
       const stopping = session.stopScreen(publication.id);
       expect(app.sent.at(-1)?.type).toBe("stop_capture"); appReply(); await stopping;
+      expect(session.getSnapshot().pending.has(`source-audio:${publication.id}`)).toBe(false);
       app.receive({ id: pending.id, result: null }); await retired;
       expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(before);
       expect(session.sourceAudio(publication.id)).toBeUndefined();

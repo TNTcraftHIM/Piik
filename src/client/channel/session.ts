@@ -461,6 +461,7 @@ export class ChannelSession {
     for (const stage of this.stages.values()) {
       if (!stage.screen) continue;
       ownedScreens.add(stage.screen.id);
+      if (stage.screen.audioChange) pending.add(`source-audio:${stage.screen.id}`);
       if (stage.screen.microphoneChange?.current()) pending.add(`source-microphone:${stage.screen.id}`);
       if (stage.qualityPending) pending.add(`quality:${stage.screen.id}`);
     }
@@ -3762,10 +3763,12 @@ export class ChannelSession {
     if (settings.bitrate !== undefined) share.requestedAudioBitrate = settings.bitrate;
     share.profile = profile; share.volume = volume;
     if (stopping) local!.audio!.setVolume(0);
-    this.patch({});
-    if (share.audioChange) return share.audioChange;
+    if (share.audioChange) {
+      this.patch({});
+      return share.audioChange;
+    }
     const current = () => stage.screen === share;
-    share.audioChange = this.action(`source-audio:${publicationId}`, async () => {
+    const apply = async () => {
       try {
         do {
           const volume = share.volume, profile = share.profile;
@@ -3810,7 +3813,9 @@ export class ChannelSession {
         }
         throw error;
       }
-    }, false).finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
+    };
+    share.audioChange = apply().finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
+    this.patch({});
     return share.audioChange;
   };
   startNativeScreen = (roomId: string, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(`screen:${roomId}`, async () => {
