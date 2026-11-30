@@ -60,36 +60,40 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher }: Pick<Compo
   const appWaitStarted = useMemo(() => debugExport === "app-pending" ? performance.now() : undefined, [debugExport]);
   const offerPageOnly = useLongWait(appWaitStarted);
   const busy = (debugExport === "app-pending" && !offerPageOnly) || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
+  const failed = debugExport === "failed" || debugExport === "app-failed";
   const result = debugExport === "app-saved" ? "debug.appSaved"
     : debugExport === "saved" ? "debug.saved"
     : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
     : debugExport === "dispatched" ? "channel.attachment.downloadSent"
     : debugExport === "unconfirmed" ? "channel.attachment.downloadUnconfirmed" : null;
-  const exportTitle = offerPageOnly ? "debug.appUnconfirmed" : debugExport === "failed" ? "debug.exportFailed" : "debug.exportHint";
+  const exportTitle = offerPageOnly ? "debug.appUnconfirmed" : failed ? "debug.exportFailed" : "debug.exportHint";
+  function beginExport(pageOnly: boolean) {
+    request.current?.abort();
+    const controller = request.current = new AbortController();
+    setDebugExport("busy");
+    setAppMissing(false);
+    void exportDiagnostics(appPort, launcher, controller.signal, state => {
+      if (controller.signal.aborted) return;
+      setDebugExport(state);
+    }, () => setAppMissing(true), pageOnly).catch((error) => {
+      if (controller.signal.aborted) return;
+      debugError("export", "collector-failed", error, { collector: "download" });
+      setDebugExport("failed");
+    });
+  }
   return (
     <>
-      <Tooltip kind={debugExport === "failed" ? "debug-export-failed" : "hint-debug-export"}
-        tone={debugExport === "failed" ? "bad" : busy ? "busy" : "off"}
-        motion={debugExport === "failed" ? "still" : busy ? "progress" : "demo"}
+      <Tooltip kind={failed ? "debug-export-failed" : "hint-debug-export"}
+        tone={failed ? "bad" : busy ? "busy" : "off"}
+        motion={failed ? "still" : busy ? "progress" : "demo"}
         text={t(exportTitle)} place="below" align="end">
         <Btn size={size} quiet={quiet} title={offerPageOnly ? "debug.pageOnly" : exportTitle} disabled={busy} busy={busy}
-          icon={debugExport === "failed" ? "alert" : "arrowDown"} cap={offerPageOnly ? "debug.pageOnly" : debugExport === "failed" ? "common.retry" : "debug.export"}
-          onClick={() => {
-            request.current?.abort();
-            const controller = request.current = new AbortController();
-            setDebugExport("busy");
-            setAppMissing(false);
-            void exportDiagnostics(appPort, launcher, controller.signal, state => {
-              if (controller.signal.aborted) return;
-              setDebugExport(state);
-            }, () => setAppMissing(true), offerPageOnly).catch((error) => {
-              if (controller.signal.aborted) return;
-              debugError("export", "collector-failed", error, { collector: "download" });
-              setDebugExport("failed");
-            });
-          }} />
+          icon={failed ? "alert" : "arrowDown"} cap={offerPageOnly ? "debug.pageOnly" : failed ? "common.retry" : "debug.export"}
+          onClick={() => beginExport(offerPageOnly)} />
       </Tooltip>
-      {debugExport === "failed" && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert label={t("debug.exportFailed")} />}
+      {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert label={t("debug.exportFailed")} />}
+      {debugExport === "app-failed" && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
+        onClick={() => beginExport(true)} />}
       {result && <Pill icon={debugExport === "app-saved" || debugExport === "saved" ? "check" : "arrowDown"}
         tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" label={t(result)} />}
       {(offerPageOnly || appMissing) && <Pill icon="alert" tone="warn" comic="warning"

@@ -525,7 +525,7 @@ pub(in crate::peer) async fn send_rid(
         tokio::pin!(ready);
         ready.as_mut().enable();
         match transport
-            .write_au(id, rid.clone(), actual_codec.clone(), packets, at)
+            .write_au(id, rid.clone(), actual_codec.clone(), packets, at, None)
             .await?
         {
             None => return Ok(()),

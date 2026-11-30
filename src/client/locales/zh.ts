@@ -1151,7 +1151,7 @@ export const zh = {
   "stats.outputFps": "输出帧率",
   "stats.outputFpsRange": "输出帧率范围",
   "stats.receiveFpsHint": "最近一秒的解码帧数，或两次采样之间的平均解码帧率。",
-  "stats.sendFpsHint": "浏览器编码帧的速率，或 Piik 共享编码器向发送流写入帧的速率。",
+  "stats.sendFpsHint": "浏览器每秒编码的帧数，或 Piik 每秒写入此发送流的完整视频帧数。",
   "stats.freezeDurationHint": "最近采样间新增的卡顿时长，画面恢复后计入；不能据此判断丢包或编码原因。",
   "stats.pictureSend": "画面发送",
   "stats.pictureReceive": "画面接收",

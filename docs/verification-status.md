@@ -39,13 +39,8 @@ hosted desktop, not composed pixels or the reported physical-device latency.
 
 The Windows x64 review builds opened WebView2, created a room and
 decoded a synthetic screen from an independent Browser on loopback. Main-window
-closure released the observed WebView processes and listeners. The native room
-tool retained simulated microphone voice between panel and compact overlay.
-Settings accepted pointer input, Escape dismissed settings before pinning, and
-the underlying desktop window received clicks and scrolling through the pinned
-overlay. A native file save continued after the panel closed and reported the verified
-saved file and receipt. Cancelling the native download reported cancellation.
-The matching protocol-47 Windows review also exercised single-use owner entry
+closure released the observed WebView processes and listeners. The matching protocol-47 Windows review
+also exercised single-use owner entry
 through WebView and an external Browser, storage-denied same-page reconnection,
 and narrow-window controls. Its Android APK passed two-ABI compilation and
 static package checks; device behavior was not inferred from that build.
@@ -135,8 +130,7 @@ Chrome viewer decoded its moving marker. The package's diagnostic action saved
 a combined ZIP with page and Native records, including output admission samples
 with probes disabled. Native caption interaction, physical audio, independent
 networks and Android's system download saving were outside that control.
-The linked-Browser export and Windows save path are unchanged in beta.77.
-That package also saved a page-only report after its App disconnected.
+Windows beta.77 saved a page-only report after its App disconnected.
 
 The beta.50 Android APK opened its system-browser interface on an isolated API 35
 x86_64 emulator. Local room chat, an independent matching text participant,
@@ -160,10 +154,12 @@ input to an owned window, WebView fallback, saved-site navigation, local HTTPS
 entry, orderly shutdown and a signed update using a temporary identity and
 local providers. WebView permission and speaking-indicator controls used fake
 devices. Closing a detached room panel preserved an actual attachment save and
-its room-owned progress; saved bytes matched the source. Native download
-cancellation left no saved file. Pinned voice overlays passed native pointer
-hit testing, focus return, title-bar dragging and dismissal while voice stayed
-joined. Background opening preserved another owned window's foreground state.
+its room-owned progress and receipt. Saved bytes matched the source and
+cancellation left no saved file. Simulated microphone voice continued between
+the panel and pinned overlay. Settings accepted pointer input and Escape
+dismissed them before pinning. The underlying window received clicks and
+scrolling through the pinned overlay. Focus return, title-bar dragging and
+dismissal also passed. Background opening preserved another owned window's foreground state.
 Physical microphone/camera behavior, permission reset across process
 restart or active capture, protected/admin windows, manual source selection on
 the reporter's setup, window audio and production update distribution remain

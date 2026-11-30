@@ -377,6 +377,30 @@ describe("channel connection presentation", () => {
     expect(previous.size).toBe(0);
   });
 
+  it("keeps Native output size and admission cadence on the measured output", () => {
+    const history: NativeMetricSamples = new Map();
+    const stream: NativeConnectionMetrics["connections"][number]["streams"][number] = {
+      publicationId: "screen", flowId: "flow", selected: true, direction: "send", media: "video",
+      outputId: "first", mid: "picture", rid: "h", codec: "video/H264", sampleTimestampMs: 1000,
+      bytes: 10, packets: 1, rttMs: null, jitterMs: null, lossFraction: null, ageMs: 2,
+      videoOutput: { frames: 100, dimensions: [1920, 1080] },
+    };
+    const report = { sessionId: "app", bindingId: "bind", connections: [{ connectionId: "physical",
+      pairId: "pair", peerId: "viewer", sampleTimestampMs: 1000, ageMs: 2, rttMs: null,
+      bweBps: 16_000, streams: [stream] }] };
+    const read = () => collectNativeConnectionMetrics(report, history)[0]!.metrics;
+    expect(read()).toMatchObject({ resolution: "1920x1080", framesPerSecond: null });
+    stream.sampleTimestampMs += 1000;
+    stream.videoOutput = { frames: 124, dimensions: [640, 360] };
+    expect(read()).toMatchObject({ resolution: "640x360", framesPerSecond: 24 });
+    expect(read().framesPerSecond).toBe(24);
+    stream.sampleTimestampMs += 1000;
+    expect(read().framesPerSecond).toBe(0);
+    stream.outputId = "replacement";
+    stream.videoOutput = { frames: 1, dimensions: null };
+    expect(read()).toMatchObject({ resolution: null, framesPerSecond: null });
+  });
+
   it("starts a fresh egress baseline when the same flow reuses its MID with a new output", () => {
     const previous: NativeMetricSamples = new Map();
     const report: NativeConnectionMetrics = { sessionId: "app", bindingId: "binding", connections: [{

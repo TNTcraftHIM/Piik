@@ -991,6 +991,7 @@ export const ko = {
   "stats.totalBitrateHint": "이 그룹의 각 스트림에서 측정한 비트레이트의 합계예요.",
   "stats.avgLossHint": "이 스트림들의 최신 패킷 손실 보고서 평균이에요.",
   "stats.droppedHint": "현재 측정 구간에 누락된 영상 프레임 수예요.",
+  "stats.sendFpsHint": "브라우저가 초당 인코딩한 프레임 수 또는 Piik이 이 송신 스트림에 초당 기록한 완전한 영상 프레임 수예요.",
   "stats.inputFpsHint": "인코더에 도달하는 프레임 레이트예요.",
   "stats.pictureSend": "화면 송신",
   "stats.pictureReceive": "화면 수신",

@@ -2,7 +2,7 @@ import { clientRuntimePort } from "./app-launch";
 import { debugError, exportBrowserDebug } from "./debug";
 import { downloadBlob, type DownloadOutcome } from "./download";
 
-export type DiagnosticExportOutcome = DownloadOutcome | "app-saved" | "app-pending";
+export type DiagnosticExportOutcome = DownloadOutcome | "app-saved" | "app-pending" | "app-failed";
 
 export async function exportDiagnostics(
   appPort: number | undefined, launcher: boolean | undefined, signal: AbortSignal,
@@ -33,6 +33,7 @@ export async function exportDiagnostics(
           targetAddressSpace: "loopback",
         } as RequestInit);
         if (response.status === 204) { outcome("app-saved"); return; }
+        if (response.status === 500) { outcome("app-failed"); return; }
       } catch (error) {
         signal.throwIfAborted();
         debugError("export", "app-unavailable", error);

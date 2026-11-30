@@ -1153,7 +1153,7 @@ export const en: Record<CopyKey, string> = {
   "stats.outputFps": "Output FPS",
   "stats.outputFpsRange": "Output FPS range",
   "stats.receiveFpsHint": "Decoded frames in the last second, or the average between samples.",
-  "stats.sendFpsHint": "Rate of frames encoded by the browser or written to the outgoing stream by Piik’s shared encoder.",
+  "stats.sendFpsHint": "Frames per second encoded by the browser or written as complete frames to this outgoing stream by Piik.",
   "stats.freezeDurationHint": "Freeze time newly reported since the previous sample, counted when the picture resumes. It does not identify packet loss or encoder problems.",
   "stats.pictureSend": "Picture sent",
   "stats.pictureReceive": "Picture received",

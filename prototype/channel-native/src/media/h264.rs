@@ -152,6 +152,41 @@ impl ParameterSets {
     }
 }
 
+/// Piik's Annex B producers place the active parameter sets before the IDR.
+pub(super) fn keyframe_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut sequence = None;
+    let mut picture = None;
+    for nal in nals(bytes).ok()? {
+        match nal[0] & 31 {
+            7 => sequence = Some(nal),
+            8 => {
+                let mut bits = RefNal::new(nal, &[], true).rbsp_bits();
+                picture = Some((pps_id(&mut bits)?, sps_id(&mut bits)?));
+            }
+            5 => {
+                let (pps, seq) = picture?;
+                if slice_pps(nal)? != pps {
+                    return None;
+                }
+                let parsed = h264_reader::nal::sps::SeqParameterSet::from_bits(
+                    RefNal::new(sequence?, &[], true).rbsp_bits(),
+                )
+                .ok()?;
+                if parsed.seq_parameter_set_id.id() != seq {
+                    return None;
+                }
+                return parsed
+                    .pixel_dimensions()
+                    .ok()
+                    .filter(|(w, h)| *w > 0 && *h > 0);
+            }
+            1..=4 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 pub(crate) fn nals(bytes: &[u8]) -> Result<impl Iterator<Item = &[u8]>> {
     let mut remaining = if bytes.is_empty() {
         bytes
@@ -207,6 +242,7 @@ mod tests {
             0x00, 0x00, 0x01, 0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0, 0x00, 0x00, 0x01, 0x65, 0x88,
             0x84, 0x00, 0x15, 0xff, 0xfe, 0xf7, 0xad, 0xfe, 0x65, 0x97, 0x61, 0x0f, 0x0d,
         ];
+        assert_eq!(keyframe_dimensions(&color), Some((16, 16)));
         let mut sets = ParameterSets {
             external_input: true,
             ..Default::default()

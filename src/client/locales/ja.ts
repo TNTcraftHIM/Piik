@@ -985,6 +985,7 @@ export const ja = {
   "stats.totalBitrateHint": "このグループの各ストリームで計測したビットレートの合計です。",
   "stats.avgLossHint": "各ストリームの最新のパケット損失報告の平均です。",
   "stats.droppedHint": "現在の計測区間で欠落した映像フレーム数です。",
+  "stats.sendFpsHint": "ブラウザーが毎秒符号化したフレーム数、または Piik がこの送信ストリームに毎秒書き込んだ完全な映像フレーム数です。",
   "stats.inputFpsHint": "エンコーダーに入力されるフレームレートです。",
   "stats.pictureSend": "映像送信",
   "stats.pictureReceive": "映像受信",

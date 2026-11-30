@@ -1,6 +1,8 @@
 import { act, createElement, type ReactNode } from "react";
 import { expect, test, vi } from "vitest";
 import { AppConnectionButton } from "../src/client/components/living/AppConnectionButton";
+import { takeClientLaunchBootstrap } from "../src/client/lib/app-launch";
+import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { setCopy, t } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
@@ -15,28 +17,30 @@ test("the App window opens the site's approval page from its toolbar, then recon
   const approval = "http://127.0.0.1:39721/client?site=" + encodeURIComponent(site);
   const popup = { closed: false, close: vi.fn() };
   const open = vi.fn(() => popup);
-  Object.assign(window, { piikNativeWindow: "integrated", location: new URL(site), open,
+  Object.assign(window, { piikNativeWindow: "integrated", top: window, open, setTimeout, clearTimeout,
+    location: new URL(site + "/?piik-client-port=39721#piik-client=1"), history: { replaceState: vi.fn() },
     addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
     dispatchEvent: events.dispatchEvent.bind(events) });
-  const health = { port: 39721, version: undefined };
-  let permission = false, approved = false;
-  const discovery = {
-    connect: vi.fn(async (options?: { waitForPermission?: boolean }) => {
-      if (options?.waitForPermission) permission = true;
-      return permission ? approval : null;
-    }),
-    health: vi.fn(async () => approved ? health : null),
-    compatibilityIssue: () => null,
-  };
+  takeClientLaunchBootstrap();
+  vi.stubGlobal("navigator", { permissions: { query: async () => Object.assign(new EventTarget(), { state: "prompt" }) } });
+  let approved = false;
+  const identity = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 39721 };
+  const launcher = new URL(approval).origin;
+  const fetcher = vi.fn(async (input: string) => {
+    const url = new URL(input);
+    if (url.origin !== launcher) throw new Error("Unexpected App port");
+    if (url.pathname === "/connect-discovery") return Response.json({ ...identity, connectURL: launcher + "/client" });
+    if (url.pathname !== "/health") throw new Error("Unexpected App request");
+    return approved ? Response.json({ ...identity, token: "fixture" }) : new Response(null, { status: 403 });
+  });
+  vi.stubGlobal("fetch", fetcher);
   const onConnected = vi.fn();
   const render = (key: string) => act(async () => {
-    dom.root.render(createElement(AppConnectionButton, { key, discovery, onConnected }));
+    dom.root.render(createElement(AppConnectionButton, { key, onConnected }));
   });
   const button = () => dom.container.getElementsByTagName("button")[0]!;
   try {
     await render("first-entry");
-    expect(button().textContent).toBe(t("en", "client.connect.thisSite"));
-    await act(async () => dom.dispatch("click", button()));
     expect(button().textContent).toBe(t("en", "client.connect.reviewAccess"));
     expect(open).not.toHaveBeenCalled();
     await act(async () => dom.dispatch("click", button()));
@@ -49,8 +53,12 @@ test("the App window opens the site's approval page from its toolbar, then recon
     await render("return");
     expect(onConnected).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls.every(([url]) => new URL(url).origin === launcher)).toBe(true);
   } finally {
     await act(() => dom.root.unmount());
+    window.location.hash = "piik-client=1";
+    window.location.search = "";
+    takeClientLaunchBootstrap();
     vi.unstubAllGlobals();
   }
 });

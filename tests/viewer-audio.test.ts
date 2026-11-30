@@ -129,6 +129,27 @@ describe("Viewer local audio", () => {
     } finally { audio.dispose(); await playbackOutput.choose(""); }
   });
 
+  it("restores native volume adjusted while the selected screen output is unavailable", async () => {
+    await playbackOutput.choose("headphones");
+    let available = false;
+    const video = Object.assign(new PlaybackVideo(), {
+      async setSinkId() { if (!available) throw new DOMException("Unplugged", "NotFoundError"); },
+    });
+    const element = video as unknown as HTMLVideoElement;
+    const audio = new ViewerAudio(element, vi.fn());
+    try {
+      await vi.waitFor(() => expect(playbackOutput.failedFor(element)).toBe(true));
+      expect(video.muted).toBe(true);
+      video.volume = 0.4;
+      video.dispatchEvent(new Event("volumechange"));
+      expect(video.muted).toBe(true);
+      available = true;
+      await playbackOutput.choose("headphones");
+      expect(video.volume).toBe(0.4);
+      expect(video.muted).toBe(false);
+    } finally { audio.dispose(); await playbackOutput.choose(""); }
+  });
+
   it("retains gain on its mute echo when the system ignores volume writes", () => {
     const video = new PlaybackVideo();
     Object.defineProperty(video, "volume", { get: () => 1, set: () => {} });

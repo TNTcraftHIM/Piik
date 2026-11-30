@@ -155,15 +155,29 @@ async fn missing_document(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().append(
+        header::VARY,
+        HeaderValue::from_static("Accept, Sec-Fetch-Mode"),
+    );
     let accepts_html = headers
-        .get(header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value.split(',').any(|item| {
-                item.split(';')
-                    .next()
-                    .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/html"))
-            })
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|item| {
+            let mut parts = item.split(';');
+            let html = parts
+                .next()
+                .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/html"));
+            html && parts
+                .filter_map(|parameter| parameter.split_once('='))
+                .filter(|(name, _)| name.trim().eq_ignore_ascii_case("q"))
+                .all(|(_, quality)| {
+                    quality
+                        .trim()
+                        .parse::<f64>()
+                        .is_ok_and(|weight| weight > 0.0 && weight <= 1.0)
+                })
         });
     let navigation = headers
         .get("sec-fetch-mode")
@@ -558,6 +572,12 @@ mod tests {
         let document_headers =
             "Accept: text/html; charset=utf-8,*/*\r\nSec-Fetch-Mode: navigate\r\n";
         let navigation = request_bytes(address, "/assets/new.js", document_headers).await;
+        let refused = request_bytes(
+            address,
+            "/assets/new.js",
+            "Accept: text/html;q=0,*/*\r\nSec-Fetch-Mode: navigate\r\n",
+        )
+        .await;
         let head = request_with_method(address, "HEAD", "/assets/new.js", document_headers).await;
         let unknown_api = request(address, "/api/unknown", None).await;
         stop.send(()).unwrap();
@@ -581,6 +601,9 @@ mod tests {
         assert!(missing.2.is_empty());
         assert_eq!(navigation.0, 404);
         assert_eq!(navigation.1["cache-control"], "no-store");
+        assert_eq!(navigation.1["vary"], "Accept, Sec-Fetch-Mode");
+        assert_eq!(refused.0, 404);
+        assert!(refused.2.is_empty());
         assert_eq!(head.0, 404);
         assert!(head.2.is_empty());
         assert_eq!(head.1["content-length"], navigation.2.len().to_string());

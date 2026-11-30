@@ -45,6 +45,7 @@ const nativeStreamMetricSchema = z.object({
   direction: z.enum(["send", "receive"]), media: z.enum(["audio", "video"]),
   outputId: z.uuid().nullable(), mid: z.string(), rid: z.string().nullable(), codec: z.string().nullable(),
   sampleTimestampMs: measured, ageMs: measured, bytes: measured, packets: measured,
+  videoOutput: z.object({ frames: measured.int(), dimensions: z.tuple([z.number().int().positive(), z.number().int().positive()]).nullable() }).optional(),
   rttMs: measured.nullable(), lossFraction: measured.max(1).nullable(), jitterMs: measured.nullable(),
 });
 const nativeMetricStreamsSchema = z.array(z.union([

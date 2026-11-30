@@ -1014,7 +1014,7 @@ async fn negotiated_profiles_map_actual_au_codec_on_one_sender() -> Result<()> {
                     tokio::pin!(ready);
                     ready.as_mut().enable();
                     match tx
-                        .write_au(id, String::new(), actual.clone(), packets, Instant::now())
+                        .write_au(id, String::new(), actual.clone(), packets, Instant::now(), None)
                         .await?
                     {
                         None => break,
@@ -1098,7 +1098,7 @@ async fn restricted_profile_confirmation_retains_alternatives_but_rejects_wrong_
         ensure!(alternatives.len() == 1);
         ensure!(!crate::media::compatible(&high, &alternatives[0].rtp_codec));
         ensure!(
-            tx.write_au(id, String::new(), high, vec![], Instant::now())
+            tx.write_au(id, String::new(), high, vec![], Instant::now(), None)
                 .await
                 .is_err(),
             "High AU was labeled with the Baseline payload type"

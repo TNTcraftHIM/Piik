@@ -31,6 +31,7 @@ pub(crate) struct Packetizer {
     time: SourceTime,
     previous_ticks: i128,
     source: Option<Video>,
+    pub(super) dimensions: Option<(u32, u32)>,
     offset: i128,
     report: SourceReport,
 }
@@ -71,6 +72,7 @@ impl Packetizer {
             time,
             previous_ticks: 0,
             source: None,
+            dimensions: None,
             offset: 0,
             report,
         })
@@ -97,6 +99,14 @@ impl Packetizer {
                 0
             };
             self.source = Some(video.clone());
+            self.dimensions = None;
+        }
+        if frame.keyframe {
+            self.dimensions = if self.vp8.is_some() {
+                super::incoming::vp8_keyframe_dimensions(&frame.bytes)
+            } else {
+                super::h264::keyframe_dimensions(&frame.bytes)
+            };
         }
         // H264 can retain NAL slices in packets and in its parameter-set cache.
         let bytes = Bytes::from_owner(SharedFrame(Arc::clone(frame)));
@@ -218,6 +228,40 @@ mod tests {
             intervals,
             [1, 1500, 1500, 9000, 4_500_000_000u64 as u32, 1800]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn vp8_output_size_follows_the_packetized_representation() -> Result<()> {
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let high = Video::new(time.clone(), Default::default());
+        let low = Video::new(time.clone(), Default::default());
+        let codec = RtpCodec {
+            mime_type: "video/VP8".into(),
+            clock_rate: 90_000,
+            ..Default::default()
+        };
+        let mut sender = Packetizer::new(&codec, 96, 42, time, Default::default())?;
+        let mut write = |video: &Video, ms: u64, keyframe: bool, width: u16| -> Result<_> {
+            let mut bytes = super::super::vp8::KEYFRAME_16X16.to_vec();
+            bytes[6..8].copy_from_slice(&width.to_le_bytes());
+            if !keyframe {
+                bytes[0] |= 1;
+            }
+            let frame = Arc::new(EncodedFrame {
+                bytes,
+                keyframe,
+                vp8: None,
+                presentation_time: epoch + Duration::from_millis(ms),
+            });
+            assert!(!sender.packetize_source(video, &frame)?.is_empty());
+            Ok(sender.dimensions)
+        };
+        assert_eq!(write(&high, 0, true, 320)?, Some((320, 16)));
+        assert_eq!(write(&high, 20, false, 0)?, Some((320, 16)));
+        assert_eq!(write(&low, 40, true, 0)?, None);
+        assert_eq!(write(&low, 60, true, 160)?, Some((160, 16)));
         Ok(())
     }
 
