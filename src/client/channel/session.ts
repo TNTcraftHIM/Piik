@@ -4043,14 +4043,16 @@ export class ChannelSession {
 
   private projectWatches(state: ChannelSnapshot) {
     const sessionId = this.view.sessionId;
+    const watchSubscriptions = state.watchSubscriptions.filter(value => {
+      const current = this.watchPlayer(value.id);
+      return current && (current.mode === value.mode || this.pendingWatchPlayer(value.id)?.mode === value.mode)
+        || value.mode === "direct" && !!this.waitingFor(value.id);
+    });
     return {
       watchActivities: state.watchActivities.filter(activity => activity.sessionId !== sessionId || this.watchPlayer(activity.id))
-        .map(activity => ({ ...activity, viewerSessionIds: activity.viewerSessionIds.filter(id => id !== sessionId || this.watchPlayer(activity.id)) })),
-      watchSubscriptions: state.watchSubscriptions.filter(value => {
-        const current = this.watchPlayer(value.id);
-        return current && (current.mode === value.mode || this.pendingWatchPlayer(value.id)?.mode === value.mode)
-          || value.mode === "direct" && !!this.waitingFor(value.id);
-      }),
+        .map(activity => ({ ...activity, viewerSessionIds: activity.viewerSessionIds.filter(id =>
+          id !== sessionId || watchSubscriptions.some(sub => sub.id === activity.id)) })),
+      watchSubscriptions,
     };
   }
 
