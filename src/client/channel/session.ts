@@ -654,7 +654,7 @@ export class ChannelSession {
     if (event.type === "welcome") {
       this.endRecovery();
       const resumed = this.view.sessionId === event.sessionId;
-      if (this.view.sessionId && !resumed) this.releaseMedia();
+      if (this.view.sessionId && !resumed) this.releaseSessionResources();
       if (!resumed) this.releaseHosts();
       this.credential = event.credential;
       const saved = !this.provisionalCreator && stored(credentialKey, event.credential) === event.credential;
@@ -4018,7 +4018,7 @@ export class ChannelSession {
     for (const [requestId, request] of this.requests) { this.retireRequest(requestId); request.reject(new Error(message)); }
   }
 
-  private releaseMedia(): void {
+  private releaseSessionResources(): void {
     this.forwardingBudget?.free();
     this.forwardingBudget = undefined;
     this.roomSnapshot = undefined;
@@ -4098,7 +4098,7 @@ export class ChannelSession {
     if (!this.view.sessionId || this.recoveryDeadline !== null) return;
     this.recoveryDeadline = setTimeout(() => {
       this.recoveryDeadline = null;
-      this.releaseMedia();
+      this.releaseSessionResources();
       this.releaseHosts();
       this.patch({ sessionId: null, state: null, self: null, error: "session_expired" });
       // An in-flight Join can still name the session whose media just expired.
@@ -4132,7 +4132,7 @@ export class ChannelSession {
     socket?.close();
     this.rejectRequests("closed");
     this.outgoingMessages.clear();
-    this.releaseMedia();
+    this.releaseSessionResources();
     this.conversation.close();
     this.profileLoads.clear(); this.missingProfiles.clear();
     this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map() });
