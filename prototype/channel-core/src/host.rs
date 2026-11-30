@@ -487,12 +487,6 @@ impl DeliveryFrontier {
         })
     }
 
-    pub(crate) fn live_crossing(&self, from: Uuid, to: Uuid) -> Option<(Uuid, Uuid, bool)> {
-        let row = self.before.keys().position(|&v| v == from)?;
-        let column = self.after.binary_search(&to).ok()?;
-        self.crossing(row, column).map(|leaf| (from, to, leaf))
-    }
-
     #[cfg(test)]
     pub(crate) fn candidates(&self, target: Uuid) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
         self.crossings().filter_map(move |(from, to, terminal)| {

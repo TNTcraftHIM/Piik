@@ -147,7 +147,6 @@ impl DiscoveryPlan {
                 transports: book,
                 confirmed,
             };
-            let only_pending = book.only_pending_completions(protected);
             let mut choices = Vec::new();
             let mut tails = Vec::new();
             for f in &projection.delivery_frontiers {
@@ -164,7 +163,7 @@ impl DiscoveryPlan {
                 let tail = discovery.suffix(f, target, &scope, projection);
                 let index = tails.len();
                 for (rank, edge, prefix, to, terminal) in
-                    discovery.crossings(f, &scope, only_pending)
+                    discovery.crossings(f, &scope)
                 {
                     if edge.endpoints != direct.endpoints
                         && edge.endpoints != preferred.endpoints
@@ -251,24 +250,10 @@ impl Discovery<'_> {
         &'a self,
         frontier: &'a DeliveryFrontier,
         scope: &'a BTreeSet<Uuid>,
-        only_pending: bool,
     ) -> impl Iterator<Item = (CrossingRank, DiscoveryEdge, Rc<BTreeSet<Pair>>, Uuid, bool)> + 'a
     {
-        let edges: Box<dyn Iterator<Item = (Uuid, Uuid, bool)> + 'a> = if only_pending {
-            Box::new(
-                self.transports
-                    .pending_edges()
-                    .flat_map(|e| {
-                        let (a, b) = e.endpoints;
-                        [(a, b), (b, a)]
-                    })
-                    .filter_map(|(a, b)| frontier.live_crossing(a, b)),
-            )
-        } else {
-            Box::new(frontier.crossings())
-        };
         let mut prefixes = BTreeMap::new();
-        edges.filter_map(move |(from, to, terminal)| {
+        frontier.crossings().filter_map(move |(from, to, terminal)| {
             if !scope.contains(&from) || !scope.contains(&to) {
                 return None;
             }
@@ -407,7 +392,7 @@ impl Discovery<'_> {
             }
             // Keep one extra option because a receiver's direct pair has its own request.
             let mut entering = BTreeMap::<(Uuid, bool), Vec<_>>::new();
-            for (rank, edge, prefix, to, terminal) in self.crossings(frontier, scope, false) {
+            for (rank, edge, prefix, to, terminal) in self.crossings(frontier, scope) {
                 let edges = entering.entry((to, terminal)).or_default();
                 let pos = edges.partition_point(|(r, _, _)| *r <= rank);
                 if pos < 2 {
@@ -1478,7 +1463,6 @@ mod tests {
                 .id;
             assert_eq!(*attempt.get_or_insert(id), id);
             assert_eq!(stable_ids(&channel.transports), occupied);
-            assert!(channel.transports.pending_edges().count() <= 4);
             assert!(
                 channel
                     .transports

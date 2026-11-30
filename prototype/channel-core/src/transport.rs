@@ -17,7 +17,6 @@ pub(crate) enum Interest {
 /// Distinct pending or established peer connections per ordinary endpoint.
 pub(crate) const PAIR_DEGREE_LIMIT: usize = 64;
 
-const CHANNEL_ATTEMPT_LIMIT: usize = 4;
 const ENDPOINT_ATTEMPT_LIMIT: usize = 2;
 type PairKey = (Uuid, Uuid);
 
@@ -479,11 +478,6 @@ impl TransportBook {
         true
     }
 
-    pub(crate) fn only_pending_completions(&self, protected: &BTreeSet<PairKey>) -> bool {
-        self.discovery.len() == CHANNEL_ATTEMPT_LIMIT
-            && self.discovery.keys().all(|key| protected.contains(key))
-    }
-
     pub(crate) fn finish_completions(
         &mut self,
         temporary: &BTreeSet<PairKey>,
@@ -547,7 +541,6 @@ impl TransportBook {
     ) -> bool {
         let replace_partial = discovery.is_none_or(|(_, completes, _)| completes);
         let replace_pending = discovery.is_none_or(|(rank, _, _)| rank <= DiscoveryRank::Completion);
-        let channel_full = discovery.is_some() && self.discovery.len() == CHANNEL_ATTEMPT_LIMIT;
         let reclaimable = |key: &PairKey, pair: &Pair| {
             let replace_activity = if self.discovery.contains_key(key) {
                 replace_pending
@@ -568,9 +561,6 @@ impl TransportBook {
             })
             .collect();
         reclaimable_trials.sort_unstable();
-        if channel_full && reclaimable_trials.is_empty() {
-            return false;
-        }
 
         let mut victims = BTreeSet::new();
         if discovery.is_some() && priority <= Interest::Room {
@@ -613,30 +603,17 @@ impl TransportBook {
             if needed == 0 {
                 continue;
             }
-            let needs_trial_slot =
-                channel_full && !victims.iter().any(|key| self.discovery.contains_key(key));
             let mut available: Vec<_> = incident
                 .filter_map(|(&key, pair)| {
                     let no_trial = !self.discovery.contains_key(&key);
-                    reclaimable(&key, pair).then_some((
-                        needs_trial_slot && no_trial,
-                        pair.interest,
-                        no_trial,
-                        key,
-                    ))
+                    reclaimable(&key, pair).then_some((pair.interest, no_trial, key))
                 })
                 .collect();
             if available.len() < needed {
                 return false;
             }
             available.sort_unstable();
-            victims.extend(available.into_iter().take(needed).map(|(_, _, _, key)| key));
-        }
-        if channel_full && !victims.iter().any(|key| self.discovery.contains_key(key)) {
-            let Some(&(_, victim)) = reclaimable_trials.first() else {
-                return false;
-            };
-            victims.insert(victim);
+            victims.extend(available.into_iter().take(needed).map(|(_, _, key)| key));
         }
         for victim in victims {
             self.release(victim);
@@ -1641,7 +1618,7 @@ mod tests {
     }
 
     #[test]
-    fn required_restoration_reclaims_only_the_pending_pair_needed_by_both_budgets() {
+    fn required_restoration_reclaims_only_what_its_endpoints_degree_needs() {
         let mut book = TransportBook::default();
         let trial = edge(1, 2);
         let idle = edge(1, 3);
@@ -1692,7 +1669,7 @@ mod tests {
             vec![grant.clone()],
             1,
         );
-        assert_eq!(book.discovery.len(), CHANNEL_ATTEMPT_LIMIT);
+        assert_eq!(book.discovery.len(), siblings.len() + 1);
         let trial_id = book.pairs[&trial.endpoints].id;
         let siblings_ids = siblings.each_ref().map(|e| book.pairs[&e.endpoints].id);
         update(
@@ -1719,13 +1696,14 @@ mod tests {
             vec![],
             REQUIRED_RETRY_MS + 1,
         );
-        assert_eq!(book.discovery.len(), CHANNEL_ATTEMPT_LIMIT);
+        // Only endpoint 1's degree decides now: the restoration takes the place of that
+        // endpoint's lowest interest, and every attempt elsewhere goes on.
         assert!(book.pending(&restoration));
         assert!(book.previously_confirmed(&restoration));
-        assert!(!book.has_pair(trial.endpoints));
+        assert!(!book.has_pair(idle.endpoints));
+        assert!(book.peer(idle.endpoints.0, idle_id).is_none());
+        assert_eq!(book.pairs[&trial.endpoints].id, trial_id);
         assert!(!book.rejected(&trial));
-        assert!(book.peer(trial.endpoints.0, trial_id).is_none());
-        assert_eq!(book.pairs[&idle.endpoints].id, idle_id);
         for (edge, id) in siblings.iter().zip(siblings_ids) {
             assert_eq!(book.pairs[&edge.endpoints].id, id);
             assert_eq!(

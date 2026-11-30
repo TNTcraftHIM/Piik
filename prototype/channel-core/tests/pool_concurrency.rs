@@ -158,16 +158,12 @@ fn unrelated_cold_rooms_get_connections_while_the_first_pair_is_silent() {
         check_incumbent(room.subscribe(&mut net, true, 100));
     }
     let silent = rooms[0].pair(&net).unwrap();
-    for room in &rooms[1..4] {
+    for room in &rooms[1..] {
         assert!(
             room.pair(&net).is_some(),
             "independent room must get a trial at the request timestamp"
         );
     }
-    assert!(
-        rooms[4].pair(&net).is_none(),
-        "channel has four active trial slots"
-    );
     for room in &rooms[1..] {
         for effects in room.confirm(&mut net, 200) {
             check_incumbent(effects);
@@ -241,27 +237,6 @@ fn ordinary_viewer_connects_while_two_other_viewers_stay_silent() {
     assert_eq!(rooms[0].pair(&net), Some(silent[0]));
     assert_eq!(rooms[1].pair(&net), Some(silent[1]));
     assert!(rooms[0].input(&net).is_none() && rooms[1].input(&net).is_none());
-}
-
-#[test]
-fn four_unanswered_ordinary_viewers_hold_the_channel_slots_until_one_leaves() {
-    let mut net = RoomNetwork::new();
-    let source = join(&mut net);
-    let rooms: Vec<_> = (0..4).map(|_| {
-        let viewer = join(&mut net);
-        Viewing::new(&mut net, source, viewer)
-    }).collect();
-    let other_source = join(&mut net);
-    let other_viewer = join(&mut net);
-    let other = Viewing::new(&mut net, other_source, other_viewer);
-    for room in &rooms {
-        room.subscribe(&mut net, true, 100);
-        assert!(room.pair(&net).is_some());
-    }
-    other.subscribe(&mut net, true, 1_000);
-    assert!(other.pair(&net).is_none());
-    rooms[0].subscribe(&mut net, false, 1_100);
-    other.confirm(&mut net, 1_200);
 }
 
 #[test]
