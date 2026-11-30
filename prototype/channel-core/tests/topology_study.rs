@@ -1296,3 +1296,41 @@ fn admission_uplink_dips() {
         }
     }
 }
+
+#[test]
+#[ignore = "study: admission in a room of several senders"]
+fn admission_room() {
+    use admission::*;
+    let (people, seconds, every) = (12, 300, 5);
+    let seeds = seeds(8) as u64;
+    let rules = [Rule::Count, Rule::Trial, Rule::RateOverCount, Rule::Rate, Rule::RateThenCount];
+    for (name, uplinks, model) in [
+        ("all five uplinks", &UPLINKS[..], BASE),
+        ("the three smallest uplinks", &UPLINKS[..3], BASE),
+        ("all five uplinks", &UPLINKS[..], PESSIMISTIC),
+    ] {
+        header(
+            &format!("Admission in a room: {people} people, every sharer watched by all the others, one arrival every {every} s. {seconds} s, content always moving, {name}, {} connectivity, mean of {seeds} seeds", model.name),
+            &["pictures", "rule", "placed at end / wanted", "picture-seconds clean", "limited", "none", "trials started", "failed"],
+        );
+        for pictures in [1, 2] {
+            for rule in rules {
+                let mut sum = [0.0; 7];
+                for seed in 0..seeds {
+                    let drawn = drawn_room(seed, people, pictures, every, uplinks, &model);
+                    let o = room(rule, &drawn, seconds);
+                    if pictures == 1 && rule != Rule::Count {
+                        // The control: one picture, and every rule with a trial agrees.
+                        assert_eq!(o, room(Rule::Trial, &drawn, seconds), "seed {seed} {rule:?}");
+                    }
+                    let values = [o.wanted, o.placed, o.clean as usize, o.limited as usize, o.none as usize, o.started, o.failed];
+                    for (total, value) in sum.iter_mut().zip(values) {
+                        *total += value as f64;
+                    }
+                }
+                let [wanted, placed, clean, limited, none, started, failed] = sum.map(|total| total / seeds as f64);
+                println!("| {pictures} | {rule:?} | {placed:.1} / {wanted:.0} | {clean:.0} | {limited:.0} | {none:.0} | {started:.1} | {failed:.1} |");
+            }
+        }
+    }
+}
