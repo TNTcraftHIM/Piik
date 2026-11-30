@@ -59,6 +59,40 @@ async fn established_input_lane_reopens_after_peer_close_while_video_is_playing(
 }
 
 #[tokio::test]
+async fn saturated_channel_announcement_closes_only_the_unclaimed_input() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, exchange, open};
+
+    let runtime = Runtime::ipv4_loopback();
+    let result = async {
+        let (left, _left_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (right, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (room, remote_room) = open(&left, &right, &mut events).await?;
+        right.call(|engine| {
+            let EventTarget::Peer(events) = &engine.events else { unreachable!() };
+            while events.try_send(Event::Negotiate(engine.handle.pair)).is_ok() {}
+            Ok(())
+        }).await?;
+
+        let input = left.create_channel("piik-input").await?;
+        ensure!(left.offer().await?.is_none());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            ensure!(matches!(input.poll().await, Some(ChannelEvent::Open)));
+            ensure!(matches!(input.poll().await, Some(ChannelEvent::Close)));
+            Ok::<_, anyhow::Error>(())
+        }).await.context("creator did not observe the rejected channel close")??;
+        right.call(|engine| {
+            ensure!(engine.channels.len() == 1);
+            ensure!(!engine.overflow.load(Ordering::Acquire));
+            Ok(())
+        }).await?;
+        exchange(&room, &remote_room, "room survived input rejection").await?;
+        Ok(())
+    }.await;
+    runtime.close().await;
+    result
+}
+
+#[tokio::test]
 async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
     use crate::{
         media::MediaKind,

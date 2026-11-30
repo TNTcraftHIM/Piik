@@ -1283,13 +1283,15 @@ fn local_stop_requires_fresh_consent_and_reply_backpressure_cleans_up_holds() {
             false
         ))
     );
-    while replies.try_recv().is_ok() {}
-    c.send(&s, json!({"type":"sync"}));
+    // Local stop changes the terminal snapshot while the reply queue is still full.
+    d.revoke();
+    replies.try_recv().unwrap();
+    s.reply_dequeued();
     let state = c.state(&mut replies);
+    assert_eq!(state["mode"], "ask");
     assert_eq!(state["state"], "ready");
     assert_eq!(state["intent"], intent.simple().to_string());
     assert!(state.get("grant").is_none());
-    d.revoke();
     assert_eq!(view.borrow().mode, Mode::Ask);
     c.send(&s, json!({"type":"request","intent":Uuid::new_v4()}));
     assert_eq!(c.state(&mut replies)["state"], "pending");

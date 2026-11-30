@@ -12,7 +12,8 @@ Current implementation and evidence are on this branch; no public release.
 - **`992b0d1d`: accepted into the controlled lab only.** The retained socket,
   three measured targets, old-reader fallback and restricted pairings match the
   requested scope. The namespace control uses destination-dependent exits and
-  filtering, and exercises survey through actual channel signaling. It is running.
+  endpoint-dependent filtering through actual channel signaling. Its prepared
+  control is complete; selected-path application traffic remains open.
 - **Shared diagnostic ring: fixed in `0e61a591`.** Default video samples have
   their own bounded typed FIFO and `video-admission.ndjson`; retirement stays
   in the event history. This keeps single-report retrospective analysis without
@@ -32,12 +33,15 @@ Chrome preview covered failed preparation, independent preview, cancellation
 with the old video retained, and confirmation replacing it. Real member-site
 selection remains separate from that synthetic control.
 
-The related Native queue audit found two candidates: source reply backpressure
+The related Native queue audit corrected two paths: source reply backpressure
 can leave the viewer's revoked-control state stale, and a dropped remote DCEP
 open can leave an input channel unclaimed. They reuse reply consumption and
-normal channel closure, respectively. The first path and its production routing
-hook pass; the second is awaiting its SDK regression. No generic event retry
-framework is proposed.
+normal channel closure, respectively. Both fixes pass the actual input routing
+and str0m regressions.
+Full input backpressure releases held keys and sends the current terminal state
+when the queue is consumed. Rejected channel announcements close only that
+unclaimed SCTP stream; the room still exchanges data and the established input
+lane can reopen while video continues.
 
 ## Study decision still open
 
@@ -73,4 +77,24 @@ renderer tasks below 15 ms in the synthetic three-video fixture. This does not
 clear the reporting WebView/OS-maximize path. No performance policy changed.
 
 Maintenance #560 includes source-volume handoff repair at `1cc8ebb0`, remains
-draft and held, and keeps its earlier frozen candidate packages.
+draft and held, and keeps its earlier frozen candidate packages. Its new
+`998e9f50` also closes an input leg when Pion rejects a write. An injected real
+SCTP size rejection left the baseline waiting; the correction delivered lost
+readiness while a sibling and the shared association remained usable.
+
+## Measured exits: kernel result
+
+The draft's stable side first checked the first measured exit, then actively
+checked the second at about +99 ms with the same transaction ID. Packet capture
+contains both matching authenticated successes, and that side emitted Complete.
+With an unmeasured peer-facing exit it emitted Unavailable at about five seconds.
+The recorded survey socket used .11, .13 and .11 toward the three STUN targets.
+Independent calibration used other ports, so these mapping facts come from the
+actual preparation traffic. The fixture uses conntrack endpoint-dependent
+filtering, which is stricter than address-only filtering.
+
+The baseline already connected through ordinary ICE. The positive run has no
+media flow and DTLS traffic on two port pairs, so Complete plus connected does
+not establish which prepared socket carried application data. We are extending
+the existing media fixture to correlate nomination, prepared tuple and decoded
+picture. No claim of a higher field success rate or production adoption yet.

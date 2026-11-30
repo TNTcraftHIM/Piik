@@ -2310,6 +2310,20 @@ impl Engine {
                 if let Some(channel) = self.channels.values().find(|c| c.id == Some(id)) {
                     let _ = channel.push(ChannelEvent::Open, &self.receive_memory);
                 } else {
+                    // A remote DCEP open is announced once. Reset an unclaimed stream
+                    // so its creator observes closure and can reopen the lane.
+                    let EventTarget::Peer(events) = &self.events else {
+                        self.rtc.direct_api().close_data_channel(id);
+                        return;
+                    };
+                    let Ok(slot) = events.try_reserve() else {
+                        use crate::data::Lane;
+                        if matches!(Lane::from_label(&label), Some(Lane::Control | Lane::Bulk)) {
+                            self.overflow.store(true, Ordering::Release);
+                        }
+                        self.rtc.direct_api().close_data_channel(id);
+                        return;
+                    };
                     let token = Uuid::new_v4();
                     let (tx, rx) = mpsc::unbounded_channel();
                     let low = Arc::new(Notify::new());
@@ -2323,7 +2337,7 @@ impl Engine {
                     };
                     let _ = state.push(ChannelEvent::Open, &self.receive_memory);
                     self.channels.insert(token, state);
-                    self.emit(Event::Channel(
+                    slot.send(Event::Channel(
                         self.handle.pair,
                         Arc::new(Channel {
                             transport: self.handle.clone(),

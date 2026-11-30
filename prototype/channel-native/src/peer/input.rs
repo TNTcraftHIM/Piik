@@ -278,9 +278,11 @@ impl Inputs {
     }
 
     pub fn reply(&self, video: Uuid, reply: Reply) -> Option<Outgoing> {
-        if self.sources.get(&reply.publication)?.video() != video {
+        let source = self.sources.get(&reply.publication)?;
+        if source.video() != video {
             return None;
         }
+        source.reply_dequeued();
         let binding = self.bindings.get(&(reply.publication, reply.controller))?;
         if binding.route_id != reply.flow {
             return None;
@@ -626,6 +628,19 @@ pub(super) mod tests {
             input.registrations(vec![registration.clone()]).is_empty(),
             "unchanged registration has no retry loop"
         );
+        // Exhaust the source reply queue, then let the peer owner dequeue one.
+        for _ in 0..40 {
+            source.set_mode(crate::input::Mode::Room).unwrap();
+            source.set_mode(crate::input::Mode::Ask).unwrap();
+        }
+        use futures_util::{FutureExt, StreamExt};
+        let mut routed = 0;
+        while let Some(Some((video, reply))) = input.replies.next().now_or_never() {
+            assert!(input.reply(video, reply).is_some());
+            routed += 1;
+            assert!(routed <= 65);
+        }
+        assert_eq!(routed, 65, "one current state follows the 64 queued replies");
         source.set_mode(crate::input::Mode::Room).unwrap();
         for paused in [true, false] {
             snapshot.send_modify(|state| state.as_mut().unwrap().publications[0].paused = paused);
