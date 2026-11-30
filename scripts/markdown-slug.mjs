@@ -1,4 +1,4 @@
-// Repository links and the generated documentation use the same heading IDs.
+// Repository links and legacy documentation anchors use the same heading slugs.
 export function githubSlug(heading) {
   return decodeHtmlEntities(heading)
     .toLowerCase()

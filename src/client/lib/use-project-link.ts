@@ -40,8 +40,10 @@ export type GuideAnchors = { en: string; zh: string };
 export function guidePaths(lang: Lang, article: string, anchors?: GuideAnchors) {
   const chinese = lang === "zh" || lang === "zh-Hant";
   const fragment = anchors ? `#${chinese ? anchors.zh : anchors.en}` : "";
+  // Published guides use the English section IDs for both languages.
+  const websiteFragment = anchors ? `#${anchors.en}` : "";
   return {
-    path: `/docs/${chinese ? "zh/" : ""}${article}.html${fragment}`,
+    path: `/docs/${chinese ? "zh/" : ""}${article}.html${websiteFragment}`,
     fallback: `https://github.com/TNTcraftHIM/Piik/blob/main/docs/guide/${article}${chinese ? ".zh-CN" : ""}.md${fragment}`,
   };
 }

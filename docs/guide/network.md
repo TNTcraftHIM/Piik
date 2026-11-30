@@ -106,6 +106,7 @@ Friends in different places can use a virtual LAN to connect their devices and s
 - **[Tailscale](https://tailscale.com/docs/how-to/quickstart):** install it on each device and invite friends to the same private network (*tailnet*). In Piik, select the Host's Tailscale IPv4 address (`100.x.y.z`).
 - **[ZeroTier](https://docs.zerotier.com/quickstart/):** join the same network ID on each device, then authorize those devices in its management console. In Piik, select the Host's assigned virtual IPv4 address.
 - **[UU (Chinese guide)](https://uu.163.com/blog/lan-multiplayer-guide-net.html):** use the general-purpose LAN option and join the same room. In Piik, select the Host's UU virtual IPv4 address.
+- **[Oray 蒲公英 (Chinese guide)](https://service.oray.com/question/10258.html):** install the client on the computer and phone, then join the same peer network. Allow the phone's VPN request; friends can join with their own [member credentials](https://service.oray.com/question/36199.html). In Piik, select the Host computer's virtual IPv4 address from the member list.
 
 ![Virtual LAN in three steps: join the same virtual network, choose its address in Local room, then send the complete invitation and confirm the certificate.](../assets/guide/virtual-lan.en.svg)
 

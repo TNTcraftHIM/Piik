@@ -50,6 +50,20 @@ describe("reader documentation publication", () => {
     }
   });
 
+  it("uses public section IDs in the main website’s documentation links", () => {
+    const homepage = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+    const origin = "https://piik.tv";
+    const links = [...homepage.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)]
+      .map(([, href]) => new URL(href, origin))
+      .filter(url => url.origin === origin && url.pathname.startsWith("/docs/") && url.hash);
+    expect(links.some(url => url.search)).toBe(true);
+    for (const url of links) {
+      const path = url.pathname.slice("/docs/".length).replace(/\.html$/, ".md");
+      const fragment = url.hash.slice(1);
+      const page = pages.find(page => page.path === path);
+      expect(page?.anchors.get(fragment), url.href).toBe(fragment);
+    }
+  });
 
   it("uses the shared appearance key before the native documentation runtime starts", () => {
     const config = readFileSync(new URL("../site/docs/.vitepress/config.mjs", import.meta.url), "utf8");
@@ -83,13 +97,17 @@ describe("reader documentation publication", () => {
 
   it("keeps translated guides and anchors local, while linking unpublished references to their source", () => {
     const guide = "docs/guide/getting-started.zh-CN.md";
-    expect(documentLink("../../cmd/piik-app/README.zh-CN.md#诊断", guide)).toBe("./app.html#诊断");
+    expect(documentLink("../../cmd/piik-app/README.zh-CN.md#诊断", guide)).toBe("./app.html#diagnostics");
+    expect(documentLink("./sharing.zh-CN.md?lang=zh#iphone-与-ipad-屏幕分享", guide))
+      .toBe("./sharing.html?lang=zh#iphone-and-ipad-screen-sharing");
+    expect(documentLink("#" + encodeURIComponent("选择-app-模式"), guide)).toBe("#choose-an-app-mode");
+    expect(documentLink("#choose-an-app-mode", guide)).toBe("#choose-an-app-mode");
     expect(documentLink("./getting-started.md#share-with-piik-app", guide)).toBe("./../getting-started.html#share-with-piik-app");
     expect(documentLink("/docs/operations/self-hosting.zh-CN.md", guide)).toBe("./self-hosting.html");
     expect(documentLink("../standards/configuration.md#diagnostics", guide))
       .toBe("https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/configuration.md#diagnostics");
     expect(documentLink("../todo.md", guide)).toBe("https://github.com/TNTcraftHIM/Piik/blob/main/docs/todo.md");
-    for (const href of ["#选择-app-模式", "?lang=en", "https://demo.piik.tv", "mailto:example@example.com"]) {
+    for (const href of ["?lang=en", "https://demo.piik.tv", "mailto:example@example.com"]) {
       expect(documentLink(href, guide)).toBe(href);
     }
   });
