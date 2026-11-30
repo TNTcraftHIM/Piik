@@ -1,6 +1,6 @@
 import type { BrowserCaptureSource } from "./quality";
 import { audioInputConstraints } from "./audio-capture";
-import { MicrophoneInput, microphoneContext } from "./microphone-input";
+import { MicrophoneInput } from "./microphone-input";
 import { acquireUserMedia } from "./capture-stream";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { debugOperation } from "../lib/debug";
@@ -86,7 +86,7 @@ export class HostAudio {
     if (!enabled) { this.clearMicrophone(); return; }
     if (!this.context || !this.destination || this.closed) throw new Error("Shared audio is unavailable");
     const request = this.microphoneRequest = new AbortController();
-    const context = microphoneContext();
+    const context = new AudioContext();
     let stream: MediaStream | undefined, input: MicrophoneInput | undefined;
     try {
       const resumed = Promise.all([context.resume(), this.context.resume()]).then(() => true, () => false);

@@ -9,12 +9,10 @@ export function supportsStrongerSuppression(): boolean {
 }
 
 /**
- * A microphone's graph runs at 48 kHz: the rate the suppressor's model was trained at and the rate
- * Opus sends at. The Browser resamples a device that runs at another rate into it.
+ * The rate the suppressor's model was trained at, and the rate Opus sends at. The room's voice
+ * input asks for its context at this rate, and the Browser resamples a device at another rate into it.
  */
-export function microphoneContext(): AudioContext {
-  return new AudioContext({ sampleRate: 48_000 });
-}
+export const VOICE_INPUT_SAMPLE_RATE = 48_000;
 
 function retireWorklet(node: AudioWorkletNode): void {
   node.port.postMessage('close'); node.disconnect(); node.port.close();
