@@ -13925,14 +13925,18 @@ test.each(["only grant", "left", "revoked", "App page", "direct failure"] as con
     expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: "direct" });
     if (route !== "direct failure") expect(session.getSnapshot().waitingWatchPages?.has(next.id)).toBe(true);
     reply();
-    const joined = { ...base, watchActivities: [next], watchSubscriptions: [{ id: next.id, mode: "direct" }] };
+    const joined = { ...base, watchActivities: [{ ...next, viewerSessionIds: ["endpoint"] }], watchSubscriptions: [{ id: next.id, mode: "direct" }] };
     socket.receive({ type: "state", state: joined });
     expect(session.getSnapshot().state!.watchSubscriptions).toEqual(joined.watchSubscriptions);
     if (route === "direct failure") {
       const player = session.getSnapshot().watchPlayers.get(next.id)!;
       player.video!.dispatchEvent(new Event("error"));
       await vi.waitFor(() => expect(player.error).toBeTruthy());
-    } else expect(session.getSnapshot().watchPlayers.has(next.id)).toBe(false);
+    } else {
+      const view = session.getSnapshot();
+      expect(view.watchPlayers.has(next.id)).toBe(false);
+      expect(roomSessionViewing([], view.state!.watchActivities, [], view)).toBe("joined");
+    }
     if (route === "left") { const leaving = session.leaveWatch(next.id); reply(); await leaving; }
     if (route === "revoked") socket.receive({ type: "state", state: { ...base, watchActivities: [] } });
     if (route === "App page") Object.assign(session, { app: { pagePlayer: true, connected: true, close() {}, stopCaptures() {} } });

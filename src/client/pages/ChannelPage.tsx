@@ -689,10 +689,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             const ended = !("source" in source);
             const owned = watch ? ownsWatch(source.id) : channel.ownedScreens.has(source.id), title = ended ? source.title : watch ? watchTitle(source.source.url) : screenTitle(source, t);
             const viewing = !ended && !owned ? roomSessionViewing(watch ? [] : [source], watch ? [source] : [], state?.subscriptions ?? [], channel) : undefined;
-            const appearance = viewing && viewingAppearance[viewing];
+            const appearance = viewingAppearance[viewing ?? "preparing"];
             const failure = sourceAction.errors.get(`${watch ? "watch" : "picture"}:${source.id}`);
-            return <div key={source.id} className="c3-other-activity"><Glyph name={owned ? "cast" : appearance?.icon ?? "eye"} size={17} />
-              <div className="c3-activity-description"><small>{ended ? t("screen.shareEnded", { name: source.name }) : owned ? t("channel.previewPage.stillSharing") : t(appearance?.label ?? "watch.joined")}</small>
+            return <div key={source.id} className="c3-other-activity"><Glyph name={owned ? "cast" : ended ? "eye" : appearance.icon} size={17} />
+              <div className="c3-activity-description"><small>{ended ? t("screen.shareEnded", { name: source.name }) : owned ? t("channel.previewPage.stillSharing") : t(appearance.label)}</small>
                 <strong>{title}</strong><span className="c3-activity-room">{nameOfRoom(source.roomId)}</span>
                 {failure && <ChannelSettingsError error={failure.code} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
