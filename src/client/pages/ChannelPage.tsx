@@ -260,14 +260,16 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   };
   const busy = (action: string, id?: string) => pending.has(action) || pending.has(`${action}:${id}`);
   const simpleShareKey = simpleShareRoomKey(state?.channel.id, self?.id);
-  const rememberedShareRoom = minimal && canCreateRoom && self
+  const rememberedShareRoom = minimal && self
     ? simpleShareRoom(rooms, self.id, readSimpleShareRoom(simpleShareKey)) : undefined;
+  // Returning to one's own room needs no permission to make another.
+  const quickShare = minimal && (canCreateRoom || !!rememberedShareRoom);
   const rememberedRoomOffline = rememberedShareRoom?.available === false;
   const quickStartLabel = rememberedRoomOffline ? "channel.previewPage.openRoom" : "channel.previewPage.startSharing";
   // The quick-start button shows its own failure; another site retires it.
   const quickStart = useSettingsAction(true, simpleShareKey ?? state?.channel.id);
   const prepareShare = async () => {
-    if (!canCreateRoom || preparingShare.current || pending.has("create-room")) return;
+    if (!quickShare || preparingShare.current || pending.has("create-room")) return;
     quickStart.clearError();
     if (rememberedShareRoom) {
       selectRoom(rememberedShareRoom.id);
@@ -709,7 +711,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           {!state ? <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")} failure={failure} diagnosticAppPort={channel.appPort ?? lastAppPort} /> : unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
-            {minimal && canCreateRoom ? <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
+            {quickShare ? <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
               {rememberedShareRoom
                 ? <p>{t(rememberedShareRoom.available ? "channel.previewPage.quickReuseHint" : "channel.previewPage.quickOfflineHint", { name: rememberedShareRoom.name })}</p>
                 : <p>{t("channel.previewPage.quickCreateHint", {
