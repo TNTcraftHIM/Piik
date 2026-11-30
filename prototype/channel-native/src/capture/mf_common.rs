@@ -61,6 +61,34 @@ pub(super) fn h264_output(settings: Settings) -> Result<IMFMediaType> {
     }
 }
 
+pub(super) fn verify_h264_bitrate(api: &ICodecAPI, target: u32) -> Result<()> {
+    let value = unsafe { api.GetValue(&CODECAPI_AVEncCommonMeanBitRate)? };
+    let actual = u32::try_from(&value)?;
+    anyhow::ensure!(
+        actual == target,
+        "H264 codec bitrate {actual} differs from target {target}"
+    );
+    Ok(())
+}
+
+fn validate_h264_output(required: IMFMediaType, actual: &IMFMediaType) -> Result<()> {
+    unsafe {
+        // The media type describes an approximate average. CodecAPI owns the live target.
+        anyhow::ensure!(
+            actual.GetUINT32(&MF_MT_AVG_BITRATE)? > 0,
+            "zero H264 average bitrate"
+        );
+        required.DeleteItem(&MF_MT_AVG_BITRATE)?;
+        anyhow::ensure!(
+            required
+                .Compare(actual, MF_ATTRIBUTES_MATCH_OUR_ITEMS)?
+                .as_bool(),
+            "H264 output type differs from configured format"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn renegotiate_h264_output(
     transform: &IMFTransform,
     settings: Settings,
@@ -80,12 +108,7 @@ pub(super) fn renegotiate_h264_output(
                 result => result?,
             }
             let actual = transform.GetOutputCurrentType(0)?;
-            anyhow::ensure!(
-                required
-                    .Compare(&actual, MF_ATTRIBUTES_MATCH_OUR_ITEMS)?
-                    .as_bool(),
-                "H264 output type differs from configured format"
-            );
+            validate_h264_output(required, &actual)?;
             return Ok(transform.GetOutputStreamInfo(0)?);
         }
     }
@@ -128,6 +151,38 @@ mod tests {
         Foundation::{E_FAIL, E_INVALIDARG},
         Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED,
     };
+
+    #[test]
+    fn negotiated_h264_average_may_differ_from_target() -> Result<()> {
+        let _com = Com::start()?;
+        let settings = Settings {
+            width: 960,
+            height: 540,
+            fps: 60,
+            bitrate: 5_000_000,
+            degradation_preference: super::super::DegradationPreference::Balanced,
+        };
+        let actual = h264_output(Settings {
+            bitrate: 6_000_000,
+            ..settings
+        })?;
+        validate_h264_output(h264_output(settings)?, &actual)?;
+        assert!(validate_h264_output(
+            h264_output(Settings {
+                width: 480,
+                ..settings
+            })?,
+            &actual
+        )
+        .is_err());
+        unsafe {
+            actual.SetUINT32(&MF_MT_AVG_BITRATE, 0)?;
+            assert!(validate_h264_output(h264_output(settings)?, &actual).is_err());
+            actual.DeleteItem(&MF_MT_AVG_BITRATE)?;
+            assert!(validate_h264_output(h264_output(settings)?, &actual).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_unexpected_encode_failure_gets_the_replacement_marker() {

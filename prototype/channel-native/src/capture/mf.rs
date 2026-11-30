@@ -189,14 +189,15 @@ impl Encoder {
     // Chromium MFVEA keeps media-type FPS fixed and compensates the hardware
     // bitrate in both directions instead of restarting for cadence changes:
     // https://chromium.googlesource.com/chromium/src/+/6ffa76bb4156526eb14d582183f2bd725e3cd262/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc#119
-    fn bitrate(&self, bitrate: u32, configured_fps: u32, input_fps: u32) -> Result<()> {
+    fn bitrate(&self, bitrate: u32, configured_fps: u32, input_fps: u32) -> Result<u32> {
         let adjusted = (u64::from(bitrate) * u64::from(configured_fps) / u64::from(input_fps))
             .clamp(1, u64::from(u32::MAX)) as u32;
         unsafe {
             self.api
                 .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(adjusted))
-                .context("hardware H264 live bitrate")
+                .context("hardware H264 live bitrate")?;
         }
+        Ok(adjusted)
     }
 
     /// Called only after DrainComplete has delivered every old-format output.
@@ -283,7 +284,8 @@ impl Encoder {
             {
                 drop(sample);
                 self.info = super::mf_common::renegotiate_h264_output(&self.transform, settings)?;
-                self.bitrate(settings.bitrate, settings.fps, input_fps)?;
+                let target = self.bitrate(settings.bitrate, settings.fps, input_fps)?;
+                super::mf_common::verify_h264_bitrate(&self.api, target)?;
                 return Ok(None);
             }
             result
