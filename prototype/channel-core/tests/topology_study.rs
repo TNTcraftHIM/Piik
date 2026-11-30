@@ -256,6 +256,8 @@ fn d1_driver(
 ) -> driver::Driver {
     piik_channel_core::study::D1.set(d1);
     piik_channel_core::study::D1_TRIALS.set((0, 0, 0));
+    // `D1_PAIR=1` runs every D1 table with the sender closed only to the newcomer that failed at it.
+    piik_channel_core::study::D1_NEWCOMER_CLOSES.set(std::env::var_os("D1_PAIR").is_none());
     let mut driver = driver::Driver::new(script, None, timing, false);
     driver.capacity = vec![capacity; script.people];
     driver.capacity[script.source] = source_capacity;
@@ -331,7 +333,7 @@ fn d1_newcomer() {
         ("capacity 2 of 19, quiet", 19, 2, false, false),
         ("capacity 2 of 19, harmful", 19, 2, false, true),
     ] {
-        for (rule, closes) in [("closes the sender", true), ("turns away that viewer", false)] {
+        for (rule, closes) in [("closes the sender", true), ("closes the sender to that viewer", false)] {
             let script = source_only_script(viewers);
             let mut driver = d1_driver(&script, 2, cap, true, harmful, Some(timing));
             D1_NEWCOMER_CLOSES.set(closes);

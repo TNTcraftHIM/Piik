@@ -27,7 +27,8 @@ pub(crate) struct Publication {
     #[cfg(feature = "study")]
     proved_limits: BTreeMap<Uuid, usize>,
     #[cfg(feature = "study")]
-    refused: BTreeSet<Uuid>,
+    /// A sender closed to further trials, or closed to the one newcomer that failed at it.
+    refused: BTreeSet<(Uuid, Option<Uuid>)>,
 }
 
 #[derive(Clone)]
@@ -125,7 +126,9 @@ impl Publication {
         #[cfg(feature = "study")]
         {
             self.proved_limits.retain(|id, _| authorized.contains(id));
-            self.refused.retain(|id| authorized.contains(id));
+            self.refused.retain(|(sender, newcomer)| {
+                authorized.contains(sender) && newcomer.is_none_or(|id| authorized.contains(&id))
+            });
         }
         self.transit_helpers.retain(|id| authorized.contains(id));
         self.direct_attempted
@@ -628,11 +631,10 @@ impl Publication {
         if waiting.is_empty() {
             return;
         }
-        let screen = crate::routes::ScreenDemand { order: &waiting, neighbors, relays };
         let eligible = |sender| {
             room.automatic(sender, self.plan.source)
                 && (sender == self.plan.source || relays.contains(&sender))
-                && !self.refused.contains(&sender)
+                && !self.refused.contains(&(sender, None))
                 && self.plan.at_limit(sender, helpers, limits)
                 && self.sender_proved(sender, requested)
         };
@@ -655,6 +657,9 @@ impl Publication {
                 continue;
             }
             let raised = self.demand_limits(room, Some(sender));
+            let order: Vec<_> = waiting.iter().copied()
+                .filter(|viewer| !self.refused.contains(&(sender, Some(*viewer)))).collect();
+            let screen = crate::routes::ScreenDemand { order: &order, neighbors, relays };
             let Some((root, parents)) = self.plan.extra_child(sender, &screen, helpers, &raised) else {
                 continue;
             };
@@ -680,9 +685,8 @@ impl Publication {
         let (sender, receiver) = (flow.sender, flow.receiver);
         self.operation = None;
         // A sibling that fails is the sender's own evidence. A newcomer that fails may be the newcomer's.
-        if !child_failed || crate::study::D1_NEWCOMER_CLOSES.get() {
-            self.refused.insert(sender);
-        }
+        let closes = !child_failed || crate::study::D1_NEWCOMER_CLOSES.get();
+        self.refused.insert((sender, (!closes).then_some(receiver)));
         if child_failed {
             self.fail_delivery(receiver);
             self.plan.reject_parent(receiver, sender);

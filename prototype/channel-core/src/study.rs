@@ -30,7 +30,7 @@ thread_local! {
     /// Measurement only: D1 generations started, proved and failed on this thread.
     pub static D1_TRIALS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
     /// D1: whether a trial that ends by its own newcomer, with no sibling failing, closes the
-    /// sender for the publication. When false only that newcomer is turned away from it.
+    /// sender for the publication. When false the sender is closed to that newcomer alone.
     pub static D1_NEWCOMER_CLOSES: Cell<bool> = const { Cell::new(true) };
 }
 
