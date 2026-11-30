@@ -112,7 +112,8 @@ fn write_new(path: &Path, value: &impl Serialize) -> Result<()> {
 
 fn matching_workspace(workspace: &Path, plan: &Plan) -> Result<()> {
     ensure!(plan.schema == 1, "Invalid update workspace schema");
-    matching_workspace_path(workspace, plan.operation, &plan.root, &plan.data_root)?;
+    check_workspace_name(workspace, plan.operation)?;
+    matching_workspace_path(workspace, &plan.root, &plan.data_root)?;
     ensure_directory(&fs::symlink_metadata(workspace)?)
 }
 
@@ -124,25 +125,27 @@ fn ensure_directory(metadata: &fs::Metadata) -> Result<()> {
     Ok(())
 }
 
-fn matching_workspace_path(
-    workspace: &Path,
-    operation: uuid::Uuid,
-    root: &Path,
-    data_root: &Path,
-) -> Result<()> {
+fn check_workspace_name(workspace: &Path, operation: uuid::Uuid) -> Result<()> {
+    ensure!(
+        workspace
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&format!(".piik-update-{operation}-"))),
+        "Update workspace does not match the operation"
+    );
+    Ok(())
+}
+
+fn matching_workspace_path(workspace: &Path, root: &Path, data_root: &Path) -> Result<()> {
     ensure!(
         workspace.is_absolute() && root.is_absolute() && data_root.is_absolute(),
         "Invalid update workspace"
     );
     ensure!(
         workspace
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(&format!(".piik-update-{operation}-")))
-            && workspace
-                .parent()
-                .zip(root.parent())
-                .is_some_and(|(a, b)| package::same_path(a, b))
+            .parent()
+            .zip(root.parent())
+            .is_some_and(|(a, b)| package::same_path(a, b))
             && package::outside(workspace, data_root),
         "Update workspace does not belong to this installation"
     );
@@ -161,43 +164,51 @@ fn download_workspace(installation: &Installation, operation: uuid::Uuid) -> Res
     Ok(parent.join(download_name(operation)))
 }
 
+fn recorded_workspace_exists(workspace: &Path, installation: &Installation) -> Result<bool> {
+    // Portable installs can move while retaining the same locked data directory.
+    ensure!(
+        workspace.is_absolute()
+            && package::outside(workspace, &installation.data_root)
+            && package::outside(workspace, &installation.root)
+            && package::outside(&installation.root, workspace),
+        "Invalid recorded update workspace"
+    );
+    match fs::symlink_metadata(workspace) {
+        Ok(metadata) => ensure_directory(&metadata)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    ensure!(
+        package::same_path(workspace, &fs::canonicalize(workspace)?),
+        "Recorded update workspace path changed"
+    );
+    Ok(true)
+}
+
 pub(super) fn retire_download(installation: &Installation) -> Result<()> {
     let pending = installation.data_root.join(PENDING_DOWNLOAD);
     if !pending.try_exists()? {
         return Ok(());
     }
     let record: Record = read_json(&pending)?;
-    // Portable installs can move while retaining the same locked data directory.
-    let workspace = record.workspace;
+    let workspace = &record.workspace;
     let expected_name = download_name(record.operation);
     ensure!(
-        workspace.is_absolute()
-            && workspace.file_name() == Some(std::ffi::OsStr::new(&expected_name))
-            && package::outside(&workspace, &installation.data_root)
-            && package::outside(&workspace, &installation.root)
-            && package::outside(&installation.root, &workspace),
+        workspace.file_name() == Some(std::ffi::OsStr::new(&expected_name)),
         "Invalid pending download workspace"
     );
     if let Ok(retained) = read_json::<Record>(&installation.data_root.join(RECORD)) {
         ensure!(
-            !package::same_path(&workspace, &retained.workspace),
+            !package::same_path(workspace, &retained.workspace),
             "Pending download matches the retained update"
         );
     }
-    match fs::symlink_metadata(&workspace) {
-        Ok(metadata) => ensure_directory(&metadata)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::remove_file(pending)?;
-            return Ok(());
-        }
-        Err(error) => return Err(error.into()),
+    if !recorded_workspace_exists(workspace, installation)? {
+        fs::remove_file(pending)?;
+        return Ok(());
     }
-    ensure!(
-        package::same_path(&workspace, &fs::canonicalize(&workspace)?),
-        "Pending download workspace path changed"
-    );
     let allowed = ["update.json", "update.json.sig", "package.zip", "plan.json"];
-    for entry in fs::read_dir(&workspace)? {
+    for entry in fs::read_dir(workspace)? {
         let entry = entry?;
         ensure!(
             entry
@@ -209,7 +220,7 @@ pub(super) fn retire_download(installation: &Installation) -> Result<()> {
             "Pending download contains unknown files",
         );
     }
-    fs::remove_dir_all(&workspace)?;
+    fs::remove_dir_all(workspace)?;
     fs::remove_file(pending)?;
     Ok(())
 }
@@ -276,19 +287,10 @@ fn retire_previous(installation: &Installation) -> Result<()> {
         return Ok(());
     }
     let record: Record = read_json(&record_path)?;
-    matching_workspace_path(
-        &record.workspace,
-        record.operation,
-        &installation.root,
-        &installation.data_root,
-    )?;
-    match fs::symlink_metadata(&record.workspace) {
-        Ok(metadata) => ensure_directory(&metadata)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::remove_file(record_path)?;
-            return Ok(());
-        }
-        Err(error) => return Err(error.into()),
+    check_workspace_name(&record.workspace, record.operation)?;
+    if !recorded_workspace_exists(&record.workspace, installation)? {
+        fs::remove_file(record_path)?;
+        return Ok(());
     }
     // A directory handle or process exit can interrupt the last remove_dir.
     if fs::read_dir(&record.workspace)?.next().is_none() {
@@ -301,10 +303,10 @@ fn retire_previous(installation: &Installation) -> Result<()> {
     ensure!(
         plan.schema == 1
             && record.operation == plan.operation
-            && package::same_path(&plan.root, &installation.root)
             && package::same_path(&plan.data_root, &installation.data_root),
         "Previous update record does not match this App"
     );
+    matching_workspace_path(&record.workspace, &plan.root, &plan.data_root)?;
     let allowed = [
         HELPER,
         "plan.json",
@@ -629,9 +631,10 @@ mod tests {
 
     fn fixture() -> (tempfile::TempDir, Plan, PathBuf) {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("app");
-        let data = directory.path().join("data");
-        let workspace = directory.path().join("work");
+        let parent = fs::canonicalize(directory.path()).unwrap();
+        let root = parent.join("app");
+        let data = parent.join("data");
+        let workspace = parent.join("work");
         fs::create_dir(&root).unwrap();
         fs::create_dir(&data).unwrap();
         fs::create_dir(&workspace).unwrap();
@@ -679,16 +682,16 @@ mod tests {
     }
     #[test]
     fn retire_previous_after_interrupted_cleanup() {
-        let (dir, plan, _) = fixture();
-        let installation = Installation {
+        let (dir, mut plan, _) = fixture();
+        let mut installation = Installation {
             root: plan.root.clone(),
             data_root: plan.data_root.clone(),
             working_directory: dir.path().into(),
         };
         let marker = plan.data_root.join(RECORD);
-        let workspace = dir
-            .path()
-            .join(format!(".piik-update-{}-test", plan.operation));
+        let workspace = plan
+            .root
+            .with_file_name(format!(".piik-update-{}-test", plan.operation));
         let record = Record {
             operation: plan.operation,
             workspace: workspace.clone(),
@@ -719,10 +722,26 @@ mod tests {
         assert!(marker.exists());
         assert!(unknown.is_file());
         fs::remove_file(unknown).unwrap();
-        write_new(&workspace.join("plan.json"), &plan).unwrap();
+        let portable = plan.root.with_file_name("portable");
+        fs::create_dir(&portable).unwrap();
+        installation.root = portable.join("renamed");
+        fs::rename(&plan.root, &installation.root).unwrap();
+        let previous = workspace.join("previous");
+        fs::create_dir(&previous).unwrap();
+        fs::write(previous.join("version.txt"), "old").unwrap();
+        let installed_at = std::mem::replace(&mut plan.root, installation.root.clone());
+        let plan_path = workspace.join("plan.json");
+        write_new(&plan_path, &plan).unwrap();
+        assert!(retire_previous(&installation).is_err());
+        assert!(previous.join("version.txt").is_file());
+        plan.root = installed_at;
+        fs::remove_file(&plan_path).unwrap();
+        write_new(&plan_path, &plan).unwrap();
         retire_previous(&installation).unwrap();
         assert!(!workspace.exists());
         assert!(!marker.exists());
+        assert!(installation.root.join("piik-app.exe").is_file());
+        assert!(plan.data_root.join("state.txt").is_file());
     }
     #[test]
     fn retire_partly_removed_previous_after_file_unlock() {
