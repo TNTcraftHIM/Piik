@@ -2019,6 +2019,41 @@ async fn initial_candidate_overflow_retires_only_its_pair() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn saturated_connection_transition_retires_only_its_pair() -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+    use crate::peer::NativeEvent;
+    use piik_channel_core::wire::{Command as WireCommand, LinkState};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        f.until(|f| f.driver.pairs.values().all(|pair| pair.connected() && pair.data.control_open())).await?;
+        let pair = f.parents[0].pair;
+        let sibling = f.sink;
+        f.driver.pairs[&pair].pc.call(|engine| {
+            engine.event(RtcEvent::IceConnectionStateChange(str0m::IceConnectionState::Disconnected));
+            Ok(())
+        }).await?;
+        f.until(|f| f.reported.iter().any(|command| matches!(command,
+            WireCommand::LinkState { pair_id, state: LinkState::Disconnected } if *pair_id == pair))).await?;
+        while f.driver.events.try_send(Event::Negotiate(pair)).is_ok() {}
+        ensure!(f.events.len() == 1024);
+        f.driver.pairs[&pair].pc.call(|engine| {
+            engine.event(RtcEvent::Connected);
+            Ok(())
+        }).await?;
+        while f.events.try_recv().is_ok() {}
+        f.driver.deadlines().await;
+        ensure!(!f.driver.pairs.contains_key(&pair));
+        ensure!(f.driver.pairs[&sibling].connected() && f.driver.pairs[&sibling].data.control_open());
+        ensure!(std::iter::from_fn(|| f.commands.try_recv().ok()).any(|event|
+            matches!(event, NativeEvent::Command(WireCommand::LinkState { pair_id, state: LinkState::Failed }) if pair_id == pair)));
+        Ok(())
+    }.await;
+    f.close().await;
+    result
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
     use crate::peer::{preparation::loopback_winners, tests::{driver, support::exchange}, ChannelEvent, Deadline};
@@ -2124,6 +2159,23 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
                 anyhow::bail!("missing selected prepared path")
             }).await??;
             selected(&b,lb,la).await?;
+            // Suppress one deselection notification, then repeat the same SDK observation.
+            let alternate = a.call(move |engine| {
+                let mut stats = engine.peer_stats.clone().context("selected pair stats")?;
+                stats.selected_candidate_pair = None;
+                let EventTarget::Peer(events) = &engine.events else { unreachable!() };
+                while events.try_send(Event::Negotiate(id)).is_ok() {}
+                engine.event(RtcEvent::PeerStats(stats.clone()));
+                ensure!(!engine.overflow.load(Ordering::Acquire));
+                Ok(stats)
+            }).await?;
+            while local_events.try_recv().is_ok() {}
+            a.call(move |engine| {
+                engine.event(RtcEvent::PeerStats(alternate));
+                Ok(())
+            }).await?;
+            ensure!(std::iter::from_fn(|| local_events.try_recv().ok()).any(|event|
+                matches!(event, Event::PreparedPath(pair, instance, false) if pair == id && instance == a.instance)));
         }
         ensure!(identities == (identity(&a).await?, identity(&b).await?));
         for (handle, expected) in [(&a,identities.1.5.clone()),(&b,identities.0.5.clone())] {

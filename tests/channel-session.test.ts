@@ -13751,6 +13751,34 @@ test("viewers join the exact confirmed screen and watch successor through normal
     reply("join_watch");
   } finally { session.close(); }
 });
+test("dismissing a screen successor withdraws its pending Browser subscription before a late confirmation", async () => {
+  const { session, socket } = await setup(1000, false);
+  const base = session.getSnapshot().state!;
+  const screen = { id: "old", userId: "other", sessionId: "source", roomId: "first", kind: "screen", paused: false,
+    audience: [], source: { kind: "screen", name: "Display" }, title: null };
+  const next = { ...screen, id: "next", predecessor: { kind: "screen", id: screen.id } };
+  const reply = (command: Record<string, unknown>) => socket.receive({ type: "reply", roomId: "first", requestId: command.requestId, result: { type: "done" } });
+  try {
+    socket.receive({ type: "state", state: { ...base, publications: [screen] } });
+    const watching = session.watch(screen.id);
+    reply(socket.sent.at(-1)!); await watching;
+    socket.receive({ type: "state", state: { ...base, publications: [screen], subscriptions: [screen.id] } });
+    socket.receive({ type: "state", state: { ...base, publications: [next] } });
+    const commands = () => socket.sent.filter(c => c.type === "subscribe" && c.publicationId === next.id);
+    const [enable] = commands();
+    expect(enable).toMatchObject({ enabled: true });
+
+    const dismissed = session.unwatch(next.id).catch(error => error);
+    await vi.waitFor(() => expect(commands().map(c => c.enabled)).toEqual([true, false]));
+    reply(commands()[1]); expect(await dismissed).toBeUndefined();
+    reply(enable);
+    socket.receive({ type: "state", state: { ...base, publications: [next], subscriptions: [next.id] } });
+    expect(session.getSnapshot().state?.subscriptions).not.toContain(next.id);
+    expect(session.getSnapshot().error).toBeNull();
+    expect(commands().map(c => c.enabled)).toEqual([true, false]);
+  } finally { session.close(); }
+});
+
 function confirmWatchJoinOrLeave(socket: ChannelSocket) {
   const command = socket.sent.findLast(c => c.type === "join_watch")!;
   socket.receive({ type: "reply", roomId: command.roomId, requestId: command.requestId,

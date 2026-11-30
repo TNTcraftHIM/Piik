@@ -104,6 +104,7 @@ pub(crate) enum TransportFailure {
     SendSourceUnavailable,
     RtcOutputFailed,
     DeadlineWaitFailed,
+    ConnectionEventUnavailable,
 }
 #[derive(Clone, Copy, Default, Serialize)]
 pub(crate) struct PreparationChecks {
@@ -876,6 +877,7 @@ mod tests {
             TransportFailure::SendSourceUnavailable,
             TransportFailure::RtcOutputFailed,
             TransportFailure::DeadlineWaitFailed,
+            TransportFailure::ConnectionEventUnavailable,
         ] {
             recorder.rtc_pair(first, RtcPairEvent::TransportFailed { reason });
         }
@@ -920,7 +922,7 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(events.len(), 14);
+        assert_eq!(events.len(), 15);
         assert!(events
             .iter()
             .all(|event| event["level"] == "INFO" && event["target"] == "piik.rtc"));
@@ -964,6 +966,7 @@ mod tests {
             "send_source_unavailable",
             "rtc_output_failed",
             "deadline_wait_failed",
+            "connection_event_unavailable",
         ]) {
             assert_eq!(
                 *record,
