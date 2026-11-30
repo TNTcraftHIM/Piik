@@ -9,9 +9,10 @@ The [canon](../canon.md#media-and-network) asks that the topology keep
 improving by itself, judged by how playback goes, until every node has its
 best upstream and downstream, and that it never disturb what works.
 
-Today a viewer is placed by fewest hops and stays there. Core tries one
-shortcut to the source per publication and session, and time alone never
-produces another attempt. A parent that plays badly is not replaced until it
+When this decision was made, Core placed a viewer by fewest hops and tried one
+shortcut to the source per publication and session. The
+[network model](../research/channel-network-design.md) owns the current retry rule.
+A parent that plays badly is not replaced until it
 fails, and forwarding capacity is a peer count with a default of two. See the [topology research](../research/topology-improvement-design.md) and
 [network measurements](../research/network-lab.md#playable-route-improvement).
 

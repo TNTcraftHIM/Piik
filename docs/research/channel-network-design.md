@@ -614,8 +614,11 @@ Both stages belong to one publication. A viewer stays connecting until its selec
 Reconcile on relevant demand, connectivity or capacity changes. A new viewer adds
 a branch; stopping viewing removes only demand that no downstream still needs;
 a departed relay repairs only affected paths. Preserve healthy unrelated branches.
-Each admitted session gets one direct attempt per publication. Viewing toggles
-and unrelated membership updates must not reset spent candidate opportunities.
+Each publication compares a viewer's relay parent with the confirmed source
+pair once. A different parent or a newly confirmed source pair opens another
+comparison. Resuming a share can finish a comparison interrupted by its pause.
+Viewing toggles and unrelated membership updates preserve the previous attempt
+when the parent and source pair stay the same.
 Once useful attempts finish, the present runtime keeps the working route: it
 reconciles on events and does not probe periodically. This describes current
 behaviour and not the intent. The [canon](../canon.md#media-and-network) asks
