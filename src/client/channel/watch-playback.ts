@@ -339,7 +339,12 @@ export class WatchPlayer {
     const buffered = state.buffered?.some(([start, end]) => start <= target && target < end);
     // A paused anchor identifies a fixed position, including one keyboard seek step.
     const periodicTolerance = playback.paused ? driftTolerance : Math.max(driftTolerance, PLAYING_DRIFT_TOLERANCE_SECONDS);
-    const tolerance = !force ? periodicTolerance : playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
+    const commandTolerance = playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
+    const prior = this.alignedPlayback;
+    // A host may refresh the same running clock after reconnecting or receiving playing.
+    const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, clock), end) - target) > commandTolerance;
+    const runningRefresh = prior && !prior.paused && !playback.paused && prior.rate === playback.rate && !seekChanged;
+    const tolerance = !force || !explicit && runningRefresh ? periodicTolerance : commandTolerance;
     // A running page can sample anywhere between sending the read and receiving its reply.
     const earliestTarget = state.paused ? target : Math.min(watchPosition(playback, readStart + this.offset), end);
     const displaced = state.position < earliestTarget - tolerance || state.position > target + tolerance;
@@ -350,9 +355,6 @@ export class WatchPlayer {
       if (ready && (Math.abs(state.position - this.stall.position) <= tolerance ||
         previous && state.position > previous.position)) this.stall = null;
     } else this.stall = ready ? null : "waiting";
-    const prior = this.alignedPlayback;
-    // A new anchor supersedes the issued command even while the provider reports an older sample.
-    const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, clock), end) - target) > tolerance;
     const pauseChanged = force && prior && prior.paused !== playback.paused;
     if (!displaced && this.blockedReason === "local-seek") {
       this.blockedReason = null; this.changed();
