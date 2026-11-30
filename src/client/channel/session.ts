@@ -714,7 +714,7 @@ export class ChannelSession {
       if (stage.empty && !state.channel.rooms.some(room => room.id === roomId)) this.stages.delete(roomId);
     }
     for (const id of this.localNativeEndpoints) if (!state.sessions.some(endpoint => endpoint.id === id)) this.localNativeEndpoints.delete(id);
-    const previousRooms = this.view.state?.channel.rooms;
+    const previousRooms = previous?.channel.rooms;
     // A room writer can resume while this endpoint's channel socket stays connected.
     for (const activity of state.watchActivities) {
       if (this.watchPlayer(activity.id) || this.waitingFor(activity.id)) continue;
@@ -729,7 +729,7 @@ export class ChannelSession {
     // Native can resume or replace its Domain endpoint while App control stays connected.
     const refreshHelper = !restoring && this.app?.connected
       && state.sessions.some(endpoint => endpoint.userId === userId && endpoint.online
-        && !this.view.state?.sessions.some(previous => previous.id === endpoint.id && previous.online)
+        && !previous?.sessions.some(prior => prior.id === endpoint.id && prior.online)
         && [...this.watching.values()].some(({ helperSessionId }) => helperSessionId
           && (helperSessionId === endpoint.id || !state.sessions.some(other => other.id === helperSessionId && other.online))));
     const readByRoom = this.readMarkers.project(state.channel.id, userId, state.channel.rooms);
@@ -788,7 +788,7 @@ export class ChannelSession {
       const publication = state.publications.find(value => value.id === id);
       if (!publication && (watch.query || !this.pendingActions.has(`watch:${id}`))) this.retireWatch(id);
       if (watch.playbackError !== undefined) {
-        const before = this.view.state?.publications.find(value => value.id === id);
+        const before = previous?.publications.find(value => value.id === id);
         const room = state.channel.rooms.find(value => value.id === publication?.roomId);
         if (!state.subscriptions.includes(id) || publication?.kind !== "screen" || before?.kind !== "screen"
           || !room?.authorized || !room.available || room.delivery?.bindingId !== previousRooms?.find(value => value.id === room.id)?.delivery?.bindingId
