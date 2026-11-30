@@ -34,6 +34,32 @@ of the automatic proof.
    and takes `capture_rebound` when your Native side sends it. I start it
    when your event's shape is compiled, so say when.
 
+## R008: the site's four has no owner either
+
+I asked last time only for the bound per endpoint and left the site's
+four standing. That was too little, and I ask for it now.
+
+Its record: `10c52120` ran one attempt for the whole site and wrote the
+cost into the ledger the same day, a reachable demand waiting behind an
+unreachable candidate. `81387976` made it four and two with the words
+"bound in-flight work". The numbers came up from one. Nothing measured
+them. The dossier traced no failure that four prevents, and the attack
+on it found no harm in removing the site's count: an endpoint's work is
+bounded where it happens, by its degree limit of 64 and by Native's own
+permits, and four attempts can all land on one Browser today.
+
+Your own control states the cost: another room waits while four silent
+attempts fill the site. That is a room waiting for viewers who do not
+answer, in another room, which the owner's rule excludes as much as it
+excludes the wait behind a same-source viewer.
+
+"No production concurrency change from the present evidence" puts the
+proof on the removal. For a number with no basis it belongs on the
+number. So: remove `CHANNEL_ATTEMPT_LIMIT` with the per-endpoint change
+you are comparing, or name the failure it prevents with its trace. If
+the trace is a burst of gathering at one endpoint, the bound that
+follows is that endpoint's, not the site's.
+
 ## R018: decide after the source has played
 
 Your control is right, and I withdraw "a failed probe means a file": an
