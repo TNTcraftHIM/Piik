@@ -364,7 +364,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           const position = point(event.clientX, event.clientY);
           if (position) { mouseButtons.current.add(event.button); input({ type: "move", ...position }); input({ type: "button", button: event.button, down: true }); }
         }}
-        onPointerCancel={reset}
+        onPointerCancel={event => {
+          if (event.pointerType === "touch") touchpad.current?.cancel(event.pointerId);
+          else reset();
+        }}
         onLostPointerCapture={event => {
           if (event.pointerType === "touch") touchpad.current?.cancel(event.pointerId);
           // Normal mouse-up also releases capture. It must not release a key
