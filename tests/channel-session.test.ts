@@ -12275,7 +12275,7 @@ test("room backup exports its actual Browser host snapshot, full nonce/reactions
   } finally { session.close(); }
 });
 
-test("backup WASM failures preserve operation error copy and allow the next valid archive", async () => {
+test("backup failures preserve operation error copy and allow the next valid archive", async () => {
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   const { readFile } = await import("node:fs/promises");
   await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
@@ -12296,6 +12296,11 @@ test("backup WASM failures preserve operation error copy and allow the next vali
     expect(channelErrorPresentation(error.message, key => en[key]).message).toBe(en["channel.error.unsupportedBackupVersion"]);
   }
   expect(visitor.metadata).not.toHaveBeenCalled(); expect(visitor.row).not.toHaveBeenCalled(); expect(visitor.content).not.toHaveBeenCalled();
+  for (const wrongFile of [new Blob(["text"]), new Blob(["This is an ordinary file containing only text."])]) {
+    const error = await backupArchive.readBackup(wrongFile, visitor).catch(error => error);
+    expect(error.message).toBe("invalid_backup");
+    expect(channelErrorPresentation(error.message, key => en[key]).message).toBe(en["channel.error.backupInvalid"]);
+  }
   const valid = await backupArchive.writeBackup(metadata, emptyRows());
   await expect(backupArchive.readBackup(valid)).resolves.toEqual(metadata);
   const existing = new Error("owned private archive detail", { cause: new Error("owned cause") });

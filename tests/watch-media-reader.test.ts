@@ -58,8 +58,87 @@ test("an opaque manifest accepts a normal GET and cancels its body after inspect
   vi.stubGlobal("fetch", fetcher);
   const viewer = new HTMLVideoMedia("https://media.test/opaque", undefined, "program");
   await expect(viewer.read()).rejects.toThrow("watch_live_timeline_unsupported");
+  expect(fetcher).toHaveBeenCalledOnce();
   expect(cancel).toHaveBeenCalledOnce();
   viewer.close();
+});
+
+test.each(["application/vnd.apple.mpegurl", "application/octet-stream"])(
+  "native HLS proves an opaque VOD from one %s response", async (contentType) => {
+    vi.spyOn(Hls, "isSupported").mockReturnValue(false);
+    const v = Object.assign(video(), { currentTime: 0, duration: 2, paused: true, playbackRate: 1, readyState: 2 });
+    vi.stubGlobal("document", { createElement: () => v });
+    const encoder = new TextEncoder();
+    const fetcher = vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode("#EXT"));
+        controller.enqueue(encoder.encode("M3U\n#" + " ".repeat(512) + "\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts\n"));
+        controller.enqueue(encoder.encode("#EXT-X-ENDLIST\n"));
+        controller.close();
+      },
+    }), { headers: { "content-type": contentType } }));
+    vi.stubGlobal("fetch", fetcher);
+    const url = "https://media.test/opaque";
+    const media = new HTMLVideoMedia(url);
+    try {
+      await expect(media.read()).resolves.toMatchObject({ readyState: 2 });
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(v.src).toBe(url);
+      expect((await fetcher.mock.results[0].value).body?.locked).toBe(false);
+    } finally { media.close(); }
+  },
+);
+
+test("native HLS bounds and cancels an oversized chunk already read during format inspection", async () => {
+  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
+  const v = video();
+  vi.stubGlobal("document", { createElement: () => v });
+  const cancel = vi.fn();
+  const fetcher = vi.fn(async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("#EXTM3U\n".padEnd(1024 * 1024 + 1)));
+    },
+    cancel,
+  })));
+  vi.stubGlobal("fetch", fetcher);
+  const media = new HTMLVideoMedia("https://media.test/opaque");
+  try {
+    await expect(media.read()).rejects.toThrow("watch_manifest_limit");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(v.src).toBe("");
+  } finally { media.close(); }
+});
+
+test("closing during native HLS proof aborts the original response and releases its reader", async () => {
+  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
+  const v = video();
+  vi.stubGlobal("document", { createElement: () => v });
+  let started!: () => void;
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  const aborted = vi.fn();
+  let fail!: (reason: unknown) => void;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) { fail = reason => controller.error(reason); },
+    pull: started,
+  }, { highWaterMark: 0 });
+  const manifest = new Response(stream, { headers: { "content-type": "application/vnd.apple.mpegurl" } });
+  const fetcher = vi.fn(async (_url: string, { signal }: RequestInit) => {
+    signal?.addEventListener("abort", () => { aborted(); fail(signal.reason); }, { once: true });
+    return manifest;
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const media = new HTMLVideoMedia("https://media.test/opaque");
+  try {
+    const waiting = media.read();
+    await Promise.race([reading, waiting]);
+    media.close();
+    await waiting;
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+    expect(v.src).toBe("");
+  } finally { media.close(); }
 });
 
 test("failed format inspection remains unknown for a creator while explicit files and declared viewers remain usable", async () => {

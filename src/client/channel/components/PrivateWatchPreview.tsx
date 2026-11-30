@@ -47,38 +47,40 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
   }, [video]);
 
   return <div className="c3-settings-panels c3-private-watch-preview">
-    <h3 ref={heading} tabIndex={-1}>{t("screen.localPreview")}</h3>
-    <p>{t("watch.privatePreviewHelp")}</p>
-    {video && <>
-      <div className="c3-private-watch-picture" ref={container} />
-      <div className="c3-watch-timeline">
-        <input type="range" aria-label={t("watch.privatePreviewPosition")} min={seekWindow.start}
-          max={seekWindow.end} step="any" value={position} disabled={busy || seekWindow.end <= seekWindow.start}
-          onChange={event => {
-            const time = Number(event.currentTarget.value);
-            void run(async () => {
-              const seekable = video.seekable;
-              const ranges = Array.from({ length: seekable.length }, (_, index) =>
-                [seekable.start(index), seekable.end(index)] as const);
-              video.currentTime = watchSeekPosition(time, ranges, time - video.currentTime);
-            });
-          }} />
-      </div>
-      <div className="c3-private-watch-transport">
-        <Btn icon={paused ? "play" : "pause"} title={paused ? "playback.play" : "playback.pause"}
-          quiet size="compact" disabled={busy} onClick={() => { void run(() => media.patch({ paused: !video.paused })); }} />
-        <Btn icon={muted ? "speakerOff" : "speaker"} title={muted ? "playback.unmute" : "playback.mute"}
-          quiet size="compact" disabled={busy} onClick={() => { video.muted = !video.muted; }} />
-        <span className="c3-private-watch-volume">
-          <AudioVolumeControl label="playback.volumeBasic" max={1} compact disabled={busy} volume={volume}
-            onVolume={level => { video.volume = level; video.muted = false; }} />
-        </span>
-        <span className="c3-watch-time">{formatMediaTime(position - seekWindow.start)}{seekWindow.end > seekWindow.start &&
-          " / " + formatMediaTime(seekWindow.end - seekWindow.start)}</span>
-      </div>
-    </>}
-    {error && <ChannelSettingsError error={error} />}
-    {children}
+    <div className="c3-private-watch-content">
+      <h3 ref={heading} tabIndex={-1}>{t("screen.localPreview")}</h3>
+      <p>{t("watch.privatePreviewHelp")}</p>
+      {video && <>
+        <div className="c3-private-watch-picture" ref={container} />
+        <div className="c3-watch-timeline">
+          <input type="range" aria-label={t("watch.privatePreviewPosition")} min={seekWindow.start}
+            max={seekWindow.end} step="any" value={position} disabled={busy || seekWindow.end <= seekWindow.start}
+            onChange={event => {
+              const time = Number(event.currentTarget.value);
+              void run(async () => {
+                const seekable = video.seekable;
+                const ranges = Array.from({ length: seekable.length }, (_, index) =>
+                  [seekable.start(index), seekable.end(index)] as const);
+                video.currentTime = watchSeekPosition(time, ranges, time - video.currentTime);
+              });
+            }} />
+        </div>
+        <div className="c3-private-watch-transport">
+          <Btn icon={paused ? "play" : "pause"} title={paused ? "playback.play" : "playback.pause"}
+            quiet size="compact" disabled={busy} onClick={() => { void run(() => media.patch({ paused: !video.paused })); }} />
+          <Btn icon={muted ? "speakerOff" : "speaker"} title={muted ? "playback.unmute" : "playback.mute"}
+            quiet size="compact" disabled={busy} onClick={() => { video.muted = !video.muted; }} />
+          <span className="c3-private-watch-volume">
+            <AudioVolumeControl label="playback.volumeBasic" max={1} compact disabled={busy} volume={volume}
+              onVolume={level => { video.volume = level; video.muted = false; }} />
+          </span>
+          <span className="c3-watch-time">{formatMediaTime(position - seekWindow.start)}{seekWindow.end > seekWindow.start &&
+            " / " + formatMediaTime(seekWindow.end - seekWindow.start)}</span>
+        </div>
+      </>}
+      {error && <ChannelSettingsError error={error} />}
+      {children}
+    </div>
     <div className="c3-private-watch-actions">
       <Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
         disabled={busy} onClick={onDiscard} />

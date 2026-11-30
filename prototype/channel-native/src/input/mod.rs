@@ -338,7 +338,7 @@ impl Desktop {
                         c.fail_pad();
                     }
                 }
-                e.observe(source);
+                e.observe(video, source);
                 Ok(())
             });
         }
@@ -1043,13 +1043,12 @@ impl Executor {
         }
     }
 
-    fn observe(&mut self, source: &mut SourceState) -> Option<Bounds> {
+    fn observe(&mut self, video: Uuid, source: &mut SourceState) {
         match source.endpoint.observe(self.sink.as_mut(), &source.target) {
-            TargetState::Ready(bounds) => {
+            TargetState::Ready(_) => {
                 for c in source.controllers.values_mut() {
                     c.suspended = false;
                 }
-                Some(bounds)
             }
             TargetState::Suspended => {
                 let ids: Vec<_> = source.controllers.keys().copied().collect();
@@ -1064,13 +1063,8 @@ impl Executor {
                     }
                     source.controllers.insert(id, c);
                 }
-                None
             }
-            TargetState::Lost => {
-                source.availability = Availability::Retired;
-                self.revoke_all(source);
-                None
-            }
+            TargetState::Lost => self.retire_capture(video, source),
         }
     }
 
@@ -1099,9 +1093,8 @@ impl Executor {
             TargetState::Ready(_) => c.suspended = false,
             TargetState::Suspended => c.suspended = true,
             TargetState::Lost => {
-                source.availability = Availability::Retired;
                 self.release(source, c);
-                self.revoke_all(source);
+                self.retire_capture(video, source);
             }
         }
         Ok(())
@@ -1189,9 +1182,8 @@ impl Executor {
                         return Ok(());
                     }
                     TargetState::Lost => {
-                        source.availability = Availability::Retired;
                         self.release(source, c);
-                        self.revoke_all(source);
+                        self.retire_capture(video, source);
                         return Ok(());
                     }
                 };

@@ -204,7 +204,6 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
       else target.prepend(element);
     }
     if (surface.kind === "embed" && element.parentNode === target) surface.mounted();
-    if (surface.kind === "embed") surface.setVisible(presentation !== "background" && element.ownerDocument.visibilityState === "visible", automaticPlayback);
     if (surface.kind === "video") {
       element.setAttribute("aria-label", label); element.dataset.selected = "true"; element.tabIndex = -1;
       stopDebug = observeDebugPlayback(surface.element, () => ({
@@ -225,7 +224,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     if (presentation !== "full" || surface.kind !== "video") return;
     return bindPlaybackGestures(surface.element, toggleFullscreen);
   }, [presentation, surface, toggleFullscreen]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (surface.kind !== "embed") return;
     const ownerDocument = surface.element.ownerDocument;
     let visible = false;
@@ -237,7 +236,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     observer.observe(surface.element);
     ownerDocument.addEventListener("visibilitychange", sync);
     sync();
-    return () => { observer.disconnect(); ownerDocument.removeEventListener("visibilitychange", sync); if (surface.element.parentNode === slot.current) surface.setVisible(false); };
+    return () => { observer.disconnect(); ownerDocument.removeEventListener("visibilitychange", sync); };
   }, [player, presentation, automaticPlayback]);
   useEffect(() => { player.video?.setAttribute("aria-label", label); }, [player, label]);
   useEffect(() => {

@@ -814,7 +814,7 @@ test.each(["en", "zh", "zh-Hant", "ja", "ko"] as const)("archive budget guidance
   expect(budget).toEqual({ message: copy("channel.error.backupContentLimit", { option: copy("room.backup.includeFiles") }), connectionHelp: false });
   expect(budget.message).toContain(copy("room.backup.includeFiles"));
   expect(budget.message).not.toBe(copy("channel.error.actionFailed"));
-  expect(channelErrorPresentation("invalid_backup_content", copy).message).toBe(copy("channel.error.actionFailed"));
+  expect(channelErrorPresentation("invalid_backup_content", copy).message).toBe(copy("channel.error.backupInvalid"));
 });
 
 

@@ -545,6 +545,52 @@ fn focus_suspend_releases_and_resume_retains_grant_but_target_loss_retires() {
     assert!(state.get("grant").is_none());
 }
 
+#[test]
+fn target_loss_cancels_pending_permission_and_releases_all_controllers() {
+    use futures_util::FutureExt;
+
+    enum During {
+        Tick,
+        Grant,
+        Input,
+    }
+    for during in [During::Tick, During::Grant, During::Input] {
+        let (d, recording) = desktop();
+        let (s, mut replies, view) = source(&d);
+        s.set_mode(Mode::Ask).unwrap();
+        s.set_simultaneous(true).unwrap();
+        let mut active = Client::new(&s);
+        let grant = active.approve(&s, &mut replies);
+        active.send(&s, json!({"type":"button","button":0,"down":true,"grant":grant}));
+        let mut waiting = Client::new(&s);
+        let intent = Uuid::new_v4();
+        waiting.send(&s, json!({"type":"request","intent":intent}));
+        let permission = s
+            .configure(Mode::Ask, None, Some(false), |_| std::future::pending())
+            .unwrap();
+        let mut permission = std::pin::pin!(permission);
+        assert!(permission.as_mut().now_or_never().is_none());
+
+        recording.lock().unwrap().lost = true;
+        match during {
+            During::Tick => d.tick(),
+            During::Grant => s.decide(waiting.id, intent, true).unwrap(),
+            During::Input => active.send(&s, json!({"type":"wheel","delta":120,"grant":grant})),
+        }
+        let state = active.state(&mut replies);
+        assert_eq!(state["state"], "unavailable");
+        assert!(state.get("grant").is_none());
+        assert!(view.borrow().requests.is_empty());
+        assert!(d.0.lock().unwrap().owner.is_none());
+        assert_eq!(
+            recording.lock().unwrap().events,
+            [Action::Held(Held::Button(0), true), Action::Held(Held::Button(0), false)]
+        );
+        let result = permission.now_or_never().expect("permission still pending");
+        assert_eq!(result.unwrap_err().to_string(), "input_authorization_cancelled");
+    }
+}
+
 #[tokio::test]
 async fn share_pause_releases_input_and_only_fresh_consent_resumes() {
     let (desktop, recording) = desktop();

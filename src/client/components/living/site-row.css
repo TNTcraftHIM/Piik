@@ -5,7 +5,7 @@
 .lr-site-row-open:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .lr-site-row-open:disabled { cursor: default; opacity: .6; }
 .lr-site-row-symbol { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--paper); }
-.lr-site-row-identity { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
-.lr-site-row-identity > strong { font-size: 13px; font-weight: 650; }
-.lr-site-row-address { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.lr-site-row-identity { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.lr-site-row-identity > strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.lr-site-row-address { overflow: hidden; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 .lr-site-row-manage { flex: none; }

@@ -84,7 +84,7 @@ describe("diagnosis using the current operation", () => {
     [["voice_noise_processing_failed"], "voice.noise.failed"],
     [["voice_noise_processing_unsupported"], "voice.noise.unsupported"],
     [["voice_gate_failed"], "voice.mode.failed"],
-    [["voice_microphone_permission_denied"], "voice.error.microphoneDenied"],
+    [["voice_microphone_permission_denied", "microphone_authorization_cancelled"], "voice.error.microphoneDenied"],
     [["unsupported_encoding_execution"], "channel.error.captureEncodingUnsupported"],
     [["capture_codec_unsupported"], "channel.error.captureCodecUnsupported"],
     [["video_codec_unsupported"], "channel.error.videoCodecUnsupported"],

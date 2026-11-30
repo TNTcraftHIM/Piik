@@ -80,11 +80,8 @@ impl Driver {
                             .values()
                             .filter(|source| source.matches(flow, source.kind))
                             .collect();
-                        let primary = match self.publications[&flow.publication_id].kind {
-                            piik_channel_core::wire::Kind::Voice => MediaKind::Audio,
-                            piik_channel_core::wire::Kind::Screen => MediaKind::Video,
-                        };
-                        let mut measured = sources.iter().any(|s| s.kind == primary);
+                        let mut measured = sources.iter()
+                            .any(|source| establishes_flow(publication.kind, source.kind));
                         if !measured {
                             desired = desired.zip(video_intent).map(|(total, bps)| total + bps);
                         }

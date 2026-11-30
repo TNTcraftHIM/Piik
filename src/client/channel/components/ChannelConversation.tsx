@@ -55,6 +55,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   onBack?: () => void;
 }) {
   const { lang, t } = useCopy();
+  const hasRoom = !!roomId;
   const surfaceDocument = useSurfaceDocument();
   const [{ today, timeZone }, setCalendar] = useState(() => ({
     today: new Date(), timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -113,9 +114,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       ? { scope: conversationScope, bindingId, after: unreadAfter } : previous);
   }, [conversationScope, bindingId, hidden]);
   const [failedByRoom, setFailedByRoom] = useState<Partial<Record<string, FailedSend>>>({});
-  const [limits, setLimits] = useState<AttachmentLimits | null>(null);
-  const [mentionLimit, setMentionLimit] = useState<number | null>(null);
-  const [limitsFailed, setLimitsFailed] = useState(false);
+  const [limits, setLimits] = useState<AttachmentLimits | null>();
+  const [mentionLimit, setMentionLimit] = useState<number | null>();
   const [limitsRetry, setLimitsRetry] = useState(0);
   const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
   const [preparations, setPreparations] = useState<Record<string, { percent: number; cancel: () => void }>>({});
@@ -199,7 +199,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   }, [quoteUnavailable, quote, clearReply]);
   const text = composerDraft.text;
   const hasText = text.trim().length > 0;
-  const query = selection && !edit?.saving && !composing.current && mentionLimit !== null && composerDraft.mentions.length < mentionLimit
+  const belowMentionLimit = composerDraft.mentions.length < (mentionLimit ?? 0);
+  const query = selection && !edit?.saving && !composing.current && belowMentionLimit
     && !composerDraft.mentions.some(mention => selection.start > mention.start && selection.start <= mention.end)
     ? mentionQuery(composerDraft.text, selection.start, selection.end) : null;
   const queryText = query && !hidden ? query.query : null;
@@ -355,17 +356,21 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   }, [conversationScope, hidden, available, unreadBoundary, findUnreadMessage, surfaceDocument]);
   useLayoutEffect(() => setUnreadLookupResult(null), [unreadBoundary]);
   useEffect(() => {
+    setLimits(undefined);
+    setMentionLimit(undefined);
+    if (!hasRoom) return;
     const request = new AbortController();
     void loadRoomHosting().then(async runtime => {
       await runtime.initializeRuntime();
-      if (!request.signal.aborted) setMentionLimit(runtime.message_mention_limit());
-    }).catch(() => { if (!request.signal.aborted) setMentionLimit(null); });
-    if (!attachmentsAvailable) { setLimits(null); setLimitsFailed(false); return () => request.abort(); }
-    setLimitsFailed(false);
-    void attachments.limits(request.signal).then(value => { if (!request.signal.aborted) setLimits(value); })
-      .catch(() => { if (!request.signal.aborted) setLimitsFailed(true); });
-    return () => { request.abort(); };
-  }, [attachments, attachmentsAvailable, limitsRetry]);
+      request.signal.throwIfAborted();
+      return runtime.message_mention_limit();
+    }).catch(() => null).then(value => { if (!request.signal.aborted) setMentionLimit(value); });
+    if (attachmentsAvailable) {
+      void attachments.limits(request.signal).catch(() => null)
+        .then(value => { if (!request.signal.aborted) setLimits(value); });
+    }
+    return () => request.abort();
+  }, [attachments, attachmentsAvailable, hasRoom, limitsRetry]);
   useLayoutEffect(() => {
     const request = identityLifetime.current = new AbortController();
     setFailedByRoom({});
@@ -508,7 +513,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     setFileError("");
     updateDraft(value => ({ ...value, files: value.files.filter(file => file.id !== entry.id) }));
   }
-  const canMention = available && mentionLimit !== null && composerDraft.mentions.length < mentionLimit;
+  const canMention = available && belowMentionLimit;
+  const fileLimitsFailed = attachmentsAvailable && limits === null;
   const replyToMessage = useCallback((reply: NonNullable<Draft["reply"]>) => {
     cancelUnreadLookup();
     updateDraft(value => ({ ...value, reply }));
@@ -621,7 +627,11 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     </div>}
     {fileError && <p className="c3-file-error" role="status">{fileError}</p>}
     {textTooLong && <p id={textErrorId} className="c3-file-error" role="status">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
-    {limitsFailed && <div className="c3-file-retry"><span>{t("conversation.filesUnavailable")}</span>
+    {hasRoom && (mentionLimit === null || fileLimitsFailed) && <div className="c3-file-retry">
+      <div role="status">
+        {mentionLimit === null && <div>{t("conversation.mentionsUnavailable")}</div>}
+        {fileLimitsFailed && <div>{t("conversation.filesUnavailable")}</div>}
+      </div>
       <ChannelAction icon="refresh" quiet label={t("conversation.retry")} onClick={() => setLimitsRetry(value => value + 1)} /></div>}
     {roomId && <form ref={composer} className="c3-composer" onSubmit={event => { void send(event); }}>
       {edit && <div className="c3-compose-reply">

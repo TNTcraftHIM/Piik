@@ -217,6 +217,24 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         payload,
     };
     let result = tokio::time::timeout(Duration::from_secs(2), async {
+        let reported = |event, flow, expected| matches!(event, Ok(NativeEvent::Command(WireCommand::FlowState {
+            pair_id, flow_id, state,
+        })) if pair_id == pair && flow_id == flow && state == expected);
+        // The transport gets the track kind from its media line and the codec from its payload.
+        let (unusable, _) = track("voice", MediaKind::Audio, vp8());
+        driver.event(Event::Track(pair, unusable)).await?;
+        ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Failed), "selected voice audio rejection must report Failed");
+        for (stream, kind) in [("voice", MediaKind::Video), ("screen", MediaKind::Audio)] {
+            let (extra, _) = track(stream, kind, vp8());
+            driver.event(Event::Track(pair, extra)).await?;
+        }
+        ensure!(reports.try_recv().is_err(), "extra media failed a selected flow");
+        driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = false;
+        let (trial_audio, _) = track("screen", MediaKind::Audio, vp8());
+        driver.event(Event::Track(pair, trial_audio)).await?;
+        ensure!(reported(reports.try_recv(), flows[0].id, FlowState::Failed));
+        driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = true;
+
         let (audio, audio_packets) = track("voice", MediaKind::Audio, crate::peer::codec());
         driver.track(pair, audio).await?;
         audio_packets.send(TrackEvent::Rtp(packet(vec![0xf8, 0xff, 0xfe].into(), 1, true), 1, 3000, crate::peer::codec())).await?;
@@ -224,7 +242,9 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         let audio_id = audio.source.id;
         driver.source_ready(audio).await;
         let audio_reader = driver.pairs[&pair].latest[&(flows[1].id, MediaKind::Audio)];
-        while reports.try_recv().is_ok() {}
+        ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Forwardable));
+        driver.resync().await;
+        ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Forwardable));
 
         let (video, video_packets) = track("screen", MediaKind::Video, vp8());
         driver.track(pair, video).await?;
@@ -1870,6 +1890,75 @@ async fn rebinding_writer_preserves_messages_queued_for_current_channel() -> Res
     right.close().await?;
     runtime.close().await;
     result
+}
+
+#[tokio::test]
+async fn full_driver_queue_retries_track_on_the_next_rtp_packet() -> Result<()> {
+    use crate::peer::tests::support::{send, vp8, Fixture};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        // Establish the pairs before sending any media.
+        f.tick.reset_after(Duration::from_secs(30));
+        f.until(|f| f.driver.pairs.values().all(|p| p.connected() && p.data.control_open()))
+            .await?;
+        let pair = f.parents[0].pair;
+        let audio = f.parents[0].audio;
+        let sender = &f.remote[&pair];
+        let receiver = &f.driver.pairs[&pair].pc;
+        let mid = sender
+            .call(move |e| e.outputs[&audio].mid.context("audio MID"))
+            .await?;
+        let send_packet = async |timestamp: u32| -> Result<()> {
+            let packet = rtp::Packet {
+                header: rtp::header::Header {
+                    version: 2,
+                    marker: true,
+                    timestamp,
+                    ..Default::default()
+                },
+                payload: vec![0xf8, 0xff, 0xfe].into(),
+            };
+            send(sender, audio, vec![packet], Instant::now(), &f.writable[&audio]).await?;
+            // Wait for this packet at the SDK even when its Track event was dropped.
+            let received = move |engine: &mut Engine| {
+                Ok(engine.rtc.direct_api().stream_rx_by_mid(mid, None)
+                    .and_then(|stream| stream.last_time())
+                    .is_some_and(|time| time.numer() == u64::from(timestamp)))
+            };
+            while !receiver.call(received).await? {
+                tokio::task::yield_now().await;
+            }
+            Ok(())
+        };
+        let next_track = |events: &mut mpsc::Receiver<Event>| {
+            std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+                Event::Track(id, track) if id == pair => Some(track),
+                _ => None,
+            })
+        };
+
+        while f.driver.events.try_send(Event::Negotiate(pair)).is_ok() {}
+        send_packet(960).await?;
+        assert!(next_track(&mut f.events).is_none());
+        send_packet(1920).await?;
+        let track = next_track(&mut f.events)
+            .context("second RTP packet did not announce its track")?;
+        assert!(matches!(track.poll().await,
+            Some(TrackEvent::Rtp(packet, ..)) if packet.header.timestamp == 1920));
+        send_packet(2880).await?;
+        assert!(next_track(&mut f.events).is_none());
+        assert!(!f.driver.pairs[&pair].overflow.load(Ordering::Acquire));
+
+        f.driver.event(Event::Track(pair, track)).await?;
+        let p = &f.driver.pairs[&pair];
+        let reader = p.latest[&(p.plan.incoming[0].id, MediaKind::Audio)];
+        assert!(p.tasks.contains_key(&reader));
+        Ok(())
+    })
+    .await;
+    f.close().await;
+    result?
 }
 
 #[tokio::test]
