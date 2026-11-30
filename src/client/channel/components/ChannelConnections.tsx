@@ -38,12 +38,12 @@ interface Observations {
 }
 
 /** Both kinds of media retain the shared four-group metric presentation. */
-export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, profiles, showEmpty = true }: {
+export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, profiles, showEmpty = true, showGraph = true }: {
   state: ChannelSnapshot; roomId: string; sessionId: string; topology: ChannelTopology | null;
-  metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean;
+  metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean; showGraph?: boolean;
 }) {
   const { t } = useCopy();
-  const graph = topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
+  const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
   const endpointKinds = new Set(graph?.nodes.filter(node => node.kind === "person" && node.endpointLabel).map(node => node.endpointKind));
   const endpointLegend: [RouteGraphNode["endpointKind"], string][] = [
     ["app", "App"], ["webpage", t("connection.webpage")], [undefined, t("connection.endpoint", { number: "1" })],
@@ -189,7 +189,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
     {available && observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
     {available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
-      topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} showEmpty={!observation.unavailable.length} />}
+      showGraph={active} topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} showEmpty={!observation.unavailable.length} />}
   </>;
 }
 
