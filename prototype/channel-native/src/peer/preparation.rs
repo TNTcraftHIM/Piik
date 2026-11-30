@@ -362,7 +362,22 @@ async fn observe(
     }
     let mut addresses = observations.iter().flatten().map(SocketAddrV4::ip);
     let first = addresses.next().ok_or_else(|| anyhow::anyhow!("no observed endpoint"))?;
-    ensure!(addresses.all(|address| address == first), "mapping addresses differ");
+    if !addresses.all(|address| address == first) {
+        // More than one exit. The socket is kept: whichever exit serves the peer maps this socket.
+        let mut measured: Vec<SocketAddrV4> = Vec::with_capacity(3);
+        for endpoint in observations.into_iter().flatten() {
+            if !measured.contains(&endpoint) {
+                measured.push(endpoint);
+            }
+        }
+        let exits = Observation::Exits {
+            first: measured[0],
+            second: measured[1],
+            third: measured.get(2).copied(),
+        };
+        ensure!(exits.valid(), "mapping addresses differ");
+        return Ok((local, exits, Some(socket)));
+    }
     let [Some(a), Some(b), Some(c)] = observations else {
         let mut replies = observations.into_iter().flatten().filter(|endpoint| {
             (Observation::Observed { address: *endpoint.ip(), port: endpoint.port() }).valid()
@@ -419,6 +434,18 @@ impl ProbePlan {
                 random: Some(RandomRole::Pool),
             }),
             (Observation::Irregular { .. }, _) | (_, Observation::Irregular { .. }) => {
+                bail!("unsupported mapping observations")
+            }
+            // Each measured exit is a target; the one that serves this side answers.
+            (Observation::Observed { .. } | Observation::Stable { .. }, Observation::Exits { .. }) => Ok(Self {
+                targets: remote.exits().collect(),
+                random: None,
+            }),
+            (Observation::Exits { .. }, Observation::Observed { .. } | Observation::Stable { .. }) => Ok(Self {
+                targets: vec![remote.target().unwrap()],
+                random: None,
+            }),
+            (Observation::Exits { .. }, _) | (_, Observation::Exits { .. }) => {
                 bail!("unsupported mapping observations")
             }
             _ => {
@@ -510,6 +537,7 @@ impl Survey {
             Observation::Stable { .. } => MappingKind::Stable,
             Observation::Sequential { .. } => MappingKind::Sequential,
             Observation::Irregular { .. } => MappingKind::Irregular,
+            Observation::Exits { .. } => MappingKind::Exits,
             Observation::Unknown => bail!("unsupported UDP observation"),
         });
         rtc_pair(
@@ -2013,6 +2041,145 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn measured_exits_are_targets_only_opposite_a_stable_or_observed_endpoint() -> Result<()> {
+        let exit = |address: &str| address.parse::<SocketAddrV4>().unwrap();
+        let (a, b, c) = (exit("203.0.113.5:42000"), exit("198.51.100.2:43000"), exit("203.0.113.9:44000"));
+        let exits = Observation::Exits { first: a, second: b, third: Some(c) };
+        let peer = Ipv4Addr::new(192, 0, 2, 7);
+        for single in [
+            Observation::Stable { address: peer, port: 45000 },
+            Observation::Observed { address: peer, port: 45000 },
+        ] {
+            let toward = ProbePlan::new(single, exits)?;
+            assert!(toward.random.is_none());
+            assert_eq!(toward.targets, [a, b, c]);
+            let from = ProbePlan::new(exits, single)?;
+            assert!(from.random.is_none());
+            assert_eq!(from.targets, [SocketAddrV4::new(peer, 45000)]);
+        }
+        for other in [
+            Observation::Sequential { address: peer, port: 45000, step: 2 },
+            Observation::Irregular { address: peer },
+            exits,
+        ] {
+            assert!(ProbePlan::new(exits, other).is_err());
+            assert!(ProbePlan::new(other, exits).is_err());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_survey_that_meets_several_exits_keeps_each_measured_endpoint_and_its_socket() -> Result<()> {
+        let exit = |address: &str| address.parse::<SocketAddrV4>().unwrap();
+        for (mapped, measured) in [
+            (["203.0.113.5:42000", "198.51.100.2:43000", "203.0.113.5:42000"],
+                Some(vec!["203.0.113.5:42000", "198.51.100.2:43000"])),
+            (["203.0.113.5:42000", "198.51.100.2:43000", "203.0.113.5:42002"],
+                Some(vec!["203.0.113.5:42000", "198.51.100.2:43000", "203.0.113.5:42002"])),
+            // An exit no peer could reach ends preparation, as differing addresses did before.
+            (["203.0.113.5:42000", "10.0.0.1:43000", "203.0.113.5:42000"], None),
+        ] {
+            let mut addresses = Vec::new();
+            let mut tasks = Vec::new();
+            for mapped in mapped {
+                let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+                let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+                addresses.push(address);
+                tasks.push(tokio::spawn(reply_with(socket, exit(mapped))));
+            }
+            let observed = observe(Uuid::new_v4(), stream::iter(addresses),
+                Instant::now() + Duration::from_secs(3)).await;
+            match measured {
+                Some(measured) => {
+                    let (_, observation, retained) = observed?;
+                    assert!(matches!(observation, Observation::Exits { .. }));
+                    assert_eq!(observation.exits().collect::<Vec<_>>(),
+                        measured.into_iter().map(exit).collect::<Vec<_>>());
+                    assert!(retained.is_some(), "the surveyed socket is the one the exits map");
+                }
+                None => assert!(observed.is_err()),
+            }
+            for task in tasks {
+                task.await??;
+            }
+        }
+        Ok(())
+    }
+
+    /// On loopback an "exit" is only an address the peer aims at. With the usable one second, the
+    /// checks must select it, authenticate both ways and carry a datagram each way on the sockets
+    /// handed over. With none of the aimed-at addresses being the real one, nothing may complete.
+    #[tokio::test]
+    async fn checks_select_the_measured_exit_that_answers_and_end_when_none_does() -> Result<()> {
+        async fn side(pair: Uuid, deadline: Instant) -> Result<(Survey, SocketAddrV4)> {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+            Ok((Survey {
+                preparation: Preparation::new(pair, [31; 32], Ipv4Addr::LOCALHOST, deadline)?,
+                observation: Observation::Stable { address: *address.ip(), port: address.port() },
+                retained: Some(socket),
+            }, address))
+        }
+        async fn relay(pair: Uuid, mut events: mpsc::Receiver<NativeEvent>, input: mpsc::Sender<UdpSignal>) -> Result<()> {
+            let Some(NativeEvent::Command(Command::Signal { pair_id, payload })) = events.recv().await else { bail!("missing signal") };
+            ensure!(pair_id == pair && matches!(payload.udp, Some(UdpSignal::Complete)));
+            input.send(UdpSignal::Complete).await?;
+            Ok(())
+        }
+        // Bound and silent: an exit that was measured and does not serve this peer.
+        let silent = [UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?, UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?];
+        let aim = |index: usize| -> SocketAddrV4 {
+            let SocketAddr::V4(address) = silent[index].local_addr().unwrap() else { unreachable!() };
+            address
+        };
+
+        let pair = Uuid::new_v4();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (several, several_addr) = side(pair, deadline).await?;
+        let (single, single_addr) = side(pair, deadline).await?;
+        let (several_tx, several_rx) = mpsc::channel(4);
+        let (single_tx, single_rx) = mpsc::channel(4);
+        let (several_in, mut several_msgs) = mpsc::channel(4);
+        let (single_in, mut single_msgs) = mpsc::channel(4);
+        let (several, single, (), ()) = tokio::try_join!(
+            several.check_target(single_addr, &several_tx, &mut several_msgs),
+            single.check_targets(aim(0), Some(several_addr), &single_tx, &mut single_msgs),
+            relay(pair, several_rx, single_in),
+            relay(pair, single_rx, several_in),
+        )?;
+        assert!(several.checks.authenticated_reply && single.checks.authenticated_reply);
+        let (several, toward_single) = several.commit(pair)?;
+        let (single, toward_several) = single.commit(pair)?;
+        assert_eq!((toward_single, toward_several), (single_addr, several_addr));
+        for socket in [&several, &single] {
+            socket.set_nonblocking(false)?;
+            socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+        }
+        let mut bytes = [0; 16];
+        single.send_to(b"picture", toward_several)?;
+        assert_eq!(several.recv_from(&mut bytes)?, (7, single_addr.into()));
+        several.send_to(b"voice", toward_single)?;
+        assert_eq!(single.recv_from(&mut bytes)?, (5, several_addr.into()));
+
+        let pair = Uuid::new_v4();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let (several, _) = side(pair, deadline).await?;
+        let (single, single_addr) = side(pair, deadline).await?;
+        let (several_tx, _several_rx) = mpsc::channel(4);
+        let (single_tx, _single_rx) = mpsc::channel(4);
+        let (_several_in, mut several_msgs) = mpsc::channel(4);
+        let (_single_in, mut single_msgs) = mpsc::channel(4);
+        let (several, single) = tokio::join!(
+            several.check_target(single_addr, &several_tx, &mut several_msgs),
+            single.check_targets(aim(0), Some(aim(1)), &single_tx, &mut single_msgs),
+        );
+        for outcome in [several.map(|_| ()), single.map(|_| ())] {
+            assert!(outcome.unwrap_err().is::<tokio::time::error::Elapsed>());
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn partial_survey_keeps_the_socket_for_an_observed_target() -> Result<()> {
         let public = Ipv4Addr::new(203, 0, 113, 5);
@@ -2061,7 +2228,14 @@ mod tests {
                 Instant::now() + Duration::from_secs(5),
             ).await;
             if conflicting_ips {
-                assert_eq!(result.unwrap_err().to_string(), "mapping addresses differ");
+                // Two addresses are two measured exits, and the surveyed socket is theirs.
+                let (_, observation, retained) = result?;
+                assert_eq!(observation.exits().collect::<Vec<_>>(), [
+                    SocketAddrV4::new(public, 42000),
+                    SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 6), 42004),
+                ]);
+                assert!(retained.is_some());
+                drop(retained);
                 while let Some(result) = responders.join_next().await { std::net::UdpSocket::bind(result??)?; }
                 continue;
             }
@@ -2125,6 +2299,10 @@ mod tests {
     }
 
     async fn reply_with_mapping(socket: UdpSocket, port: u16) -> Result<SocketAddr> {
+        reply_with(socket, SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 5), port)).await
+    }
+
+    async fn reply_with(socket: UdpSocket, mapped: SocketAddrV4) -> Result<SocketAddr> {
         let mut bytes = [0; 1024];
         let (n, peer) = socket.recv_from(&mut bytes).await?;
         let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
@@ -2133,7 +2311,7 @@ mod tests {
         response.build(&[
             Box::new(BINDING_SUCCESS),
             Box::new(request.transaction_id),
-            Box::new(XorMappedAddress { ip: Ipv4Addr::new(203, 0, 113, 5).into(), port }),
+            Box::new(XorMappedAddress { ip: (*mapped.ip()).into(), port: mapped.port() }),
         ])?;
         socket.send_to(&response.raw, peer).await?;
         Ok(peer)

@@ -750,6 +750,14 @@ pub enum UdpObservation {
     Irregular {
         address: std::net::Ipv4Addr,
     },
+    /// The answers named more than one public address. Each distinct measured endpoint, in
+    /// request order: no port of one address says anything about another's.
+    Exits {
+        first: std::net::SocketAddrV4,
+        second: std::net::SocketAddrV4,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        third: Option<std::net::SocketAddrV4>,
+    },
     #[serde(other, skip_serializing)]
     Unknown,
 }
@@ -760,10 +768,28 @@ impl UdpObservation {
             | Self::Stable { address, .. }
             | Self::Sequential { address, .. }
             | Self::Irregular { address } => Some(address),
-            Self::Unknown => None,
+            Self::Exits { .. } | Self::Unknown => None,
         }
     }
+    /// The measured endpoints of [`Self::Exits`], in request order; empty for every other kind.
+    pub fn exits(&self) -> impl Iterator<Item = std::net::SocketAddrV4> {
+        let endpoints = match *self {
+            Self::Exits { first, second, third } => [Some(first), Some(second), third],
+            _ => [None; 3],
+        };
+        endpoints.into_iter().flatten()
+    }
     pub fn valid(&self) -> bool {
+        if let Self::Exits { first, second, third } = *self {
+            // Each endpoint is a target by the rule of an observed one, and they are exits of
+            // more than one address: equal addresses belong to the single-address kinds.
+            return first != second
+                && third.is_none_or(|third| third != first && third != second)
+                && self.exits().any(|endpoint| endpoint.ip() != first.ip())
+                && self.exits().all(|endpoint| {
+                    Self::Observed { address: *endpoint.ip(), port: endpoint.port() }.valid()
+                });
+        }
         let Some(address) = self.address() else { return false };
         if address.is_private()
             || address.is_loopback()
@@ -783,7 +809,7 @@ impl UdpObservation {
                     && (1024..=65535).contains(&(i32::from(port) + 4 * i32::from(step)))
             }
             Self::Irregular { .. } => true,
-            Self::Unknown => false,
+            Self::Exits { .. } | Self::Unknown => false,
         }
     }
     pub fn target(&self) -> Option<std::net::SocketAddrV4> {
@@ -793,7 +819,7 @@ impl UdpObservation {
         let port = match *self {
             Self::Observed { port, .. } | Self::Stable { port, .. } => port,
             Self::Sequential { port, step, .. } => (i32::from(port) + 4 * i32::from(step)) as u16,
-            Self::Irregular { .. } | Self::Unknown => return None,
+            Self::Irregular { .. } | Self::Exits { .. } | Self::Unknown => return None,
         };
         Some(std::net::SocketAddrV4::new(self.address()?, port))
     }

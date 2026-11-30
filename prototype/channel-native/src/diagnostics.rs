@@ -72,6 +72,7 @@ pub(crate) enum MappingKind {
     Stable,
     Sequential,
     Irregular,
+    Exits,
 }
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]

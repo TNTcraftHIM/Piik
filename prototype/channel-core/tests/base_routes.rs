@@ -5110,6 +5110,26 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
         json!({"kind":"observed","address":"203.0.113.5"})).is_err());
     assert!(UdpObservation::Irregular { address }.valid());
     assert!(UdpObservation::Irregular { address }.target().is_none());
+    let exit = |address: &str| address.parse::<std::net::SocketAddrV4>().unwrap();
+    let (a, b, c) = (exit("203.0.113.5:42000"), exit("198.51.100.2:43000"), exit("203.0.113.5:42002"));
+    let exits = UdpObservation::Exits { first: a, second: b, third: Some(c) };
+    assert!(exits.valid() && exits.target().is_none() && exits.address().is_none());
+    assert_eq!(exits.exits().collect::<Vec<_>>(), [a, b, c]);
+    assert_eq!(serde_json::to_value(UdpObservation::Exits { first: a, second: b, third: None }).unwrap(),
+        json!({"kind":"exits","first":"203.0.113.5:42000","second":"198.51.100.2:43000"}));
+    assert!(serde_json::from_value::<UdpObservation>(
+        json!({"kind":"exits","first":"203.0.113.5:42000","second":"198.51.100.2:43000"})).unwrap().valid());
+    for (first, second, third) in [
+        (a, c, None),                                  // one address: a single-address kind
+        (a, a, Some(b)),                               // an endpoint twice
+        (a, b, Some(b)),
+        (a, exit("198.51.100.2:1023"), None),          // a port no observed endpoint may have
+        (a, exit("192.168.1.2:43000"), None),          // an address no peer can reach
+        (exit("127.0.0.1:42000"), b, None),
+    ] {
+        assert!(!UdpObservation::Exits { first, second, third }.valid(), "{first} {second} {third:?}");
+    }
+    assert!(UdpObservation::Stable { address, port: 42000 }.exits().next().is_none());
     for address in [
         "0.0.0.0",
         "10.0.0.1",
