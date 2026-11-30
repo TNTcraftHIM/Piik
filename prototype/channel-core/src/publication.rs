@@ -20,7 +20,8 @@ pub(crate) struct Publication {
     leases: BTreeMap<Uuid, Flow>,
     operation: Option<RouteOperation>,
     pub(crate) watch_order: Vec<Uuid>,
-    direct_attempted: BTreeSet<Uuid>,
+    // Viewer -> incumbent parent compared with the confirmed source pair.
+    shortcut_incumbents: BTreeMap<Uuid, Uuid>,
     transit_helpers: BTreeSet<Uuid>,
     // A route retry does not erase the watching page's last delivery result.
     failed_receivers: BTreeSet<Uuid>,
@@ -96,7 +97,7 @@ impl Publication {
             leases: BTreeMap::new(),
             operation: None,
             watch_order: Vec::new(),
-            direct_attempted: BTreeSet::new(),
+            shortcut_incumbents: BTreeMap::new(),
             transit_helpers: BTreeSet::new(),
             failed_receivers: BTreeSet::new(),
         }
@@ -104,15 +105,15 @@ impl Publication {
 
     pub fn retain_sessions(&mut self, authorized: &BTreeSet<Uuid>) {
         self.transit_helpers.retain(|id| authorized.contains(id));
-        self.direct_attempted
-            .retain(|child| authorized.contains(child));
+        self.shortcut_incumbents
+            .retain(|child, parent| authorized.contains(child) && authorized.contains(parent));
     }
 
     pub fn reset_routes(&mut self) {
         self.plan = Plan::new(self.info.session_id);
         self.operation = None;
         self.leases.clear();
-        self.direct_attempted.clear();
+        self.shortcut_incumbents.clear();
         self.failed_receivers.clear();
         self.transit_helpers.clear();
     }
@@ -133,6 +134,12 @@ impl Publication {
             // A deliberate pause withdraws an unproved change, not the live tree.
             match self.operation.as_mut().map(|op| &mut op.kind) {
                 Some(OperationKind::Reduce { legs, .. }) => legs.clear(),
+                Some(OperationKind::Switch {
+                    root, helper: None, ..
+                }) => {
+                    self.shortcut_incumbents.remove(root);
+                    self.operation = None;
+                }
                 _ => self.operation = None,
             }
         }
@@ -375,6 +382,11 @@ impl Publication {
             }
         }
         self.plan.parents.retain(|child, _| needed.contains(child));
+        let source = self.plan.source;
+        self.shortcut_incumbents.retain(|child, incumbent| {
+            confirmed(source, *child)
+                && self.plan.parents.get(child).is_none_or(|parent| *parent == *incumbent)
+        });
         self.reconcile_leases();
         let recovery_pending = recovery_placement.is_some()
             && self
@@ -509,7 +521,7 @@ impl Publication {
             .into_iter()
             .find(|root| {
                 confirmed(self.plan.source, *root)
-                    && !self.direct_attempted.contains(root)
+                    && !self.shortcut_incumbents.contains_key(root)
                     && self.plan.subtree(*root).iter().all(|receiver| {
                         connected.contains(receiver)
                             && (!requested.contains(receiver)
@@ -520,7 +532,7 @@ impl Publication {
         let mut parents = self.plan.parents.clone();
         parents.insert(root, self.plan.source);
         let legs = self.branch(&parents, requested);
-        self.direct_attempted.insert(root);
+        self.shortcut_incumbents.insert(root, self.plan.parents[&root]);
         self.operation = Some(RouteOperation {
             deadline: now.saturating_add(SCREEN_PREPARE_MS),
             kind: OperationKind::Switch {
@@ -811,6 +823,11 @@ impl Publication {
     }
 
     pub fn failed_pair(&mut self, first: Uuid, second: Uuid) {
+        if first == self.plan.source {
+            self.shortcut_incumbents.remove(&second);
+        } else if second == self.plan.source {
+            self.shortcut_incumbents.remove(&first);
+        }
         if self.operation.as_ref().is_some_and(|op| match &op.kind {
             OperationKind::Switch { legs, .. } | OperationKind::Reduce { legs, .. } => {
                 legs.values().any(|leg| {

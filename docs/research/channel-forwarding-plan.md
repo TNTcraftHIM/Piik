@@ -98,8 +98,9 @@ These slots bound assigned peer connections, not the sockets used inside a
 Native preparation attempt; the transport adapter owns those existing limits.
 [Connection resource accounting](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md#the-transient-scope)
 
-The scheduler allows four simultaneous attempts per
-channel and two per endpoint. Standby discovery remains serial. Each attempt
+The scheduler allows four simultaneous discovery attempts per channel.
+An attempt involving UDP preparation also observes two attempts per endpoint;
+ordinary ICE-only attempts share the channel allowance. Standby discovery remains serial. Each attempt
 keeps its own socket generations, deadline and recovery evidence in TransportBook.
 Admission reserves both endpoints and attempt allowances before releasing any
 lower-priority resource. In-flight completions protect their confirmed prefixes

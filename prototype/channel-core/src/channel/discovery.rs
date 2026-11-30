@@ -103,6 +103,10 @@ struct DiscoveryPlan {
     spare: Vec<(DiscoveryEdge, DiscoveryEdge, BTreeSet<Pair>)>,
     temporary: BTreeSet<Pair>,
 }
+fn limit_endpoint_attempts(identity: &Identity, (a, b): Pair) -> bool {
+    [a, b].into_iter().any(|id| identity.sessions[&id].capabilities.can_prepare_udp)
+}
+
 impl DiscoveryPlan {
     fn keep(&mut self, edge: DiscoveryEdge, interest: Interest) {
         self.interests
@@ -175,7 +179,7 @@ impl DiscoveryPlan {
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
                 let prefix = path_segments(&prefix, to, &tails[index]);
-                if book.try_completion(&edge, &prefix, protected, now, &limit) {
+                if book.try_completion(&edge, &prefix, protected, now, &limit, limit_endpoint_attempts(identity, edge.endpoints)) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
                         .into_iter()
@@ -779,6 +783,7 @@ impl Channel {
             &self.transports.recovering_pairs(&self.identity),
             now,
             limit,
+            |pair| limit_endpoint_attempts(&self.identity, pair),
             |book, protected| {
                 plan.finish_admission(
                     book,
@@ -808,6 +813,7 @@ impl Channel {
                         &mut occupied,
                         now,
                         &limit,
+                        limit_endpoint_attempts(&self.identity, missing.endpoints),
                     );
                 }
             }
@@ -847,12 +853,13 @@ mod tests {
     fn pending_direct_delivery_uses_either_confirmed_relay_leg() {
         use crate::{access::RoomState, room::RoomRuntime, wire::{HostingMode, Kind, RoomAccess}};
 
-        for source_leg_confirmed in [false, true] {
+        for (source_leg_confirmed, can_prepare_udp) in [(true, false), (false, false), (false, true)] {
             let mut ch = Channel::new(String::new(), vec![]);
             let mut peers = join(&mut ch.identity, ["writer", "source", "relay", "viewer", "display", "publisher"]);
             peers.sort();
             let [writer, relay, source, viewer, publisher, display] = peers;
             let helper = if source_leg_confirmed { viewer } else { source };
+            ch.identity.sessions.get_mut(&helper).unwrap().capabilities.can_prepare_udp = can_prepare_udp;
             let user = ch.identity.sessions[&helper].user_id;
             ch.identity.sessions.get_mut(&display).unwrap().user_id = user;
             let ep = ch.identity.endpoints();
@@ -928,8 +935,16 @@ mod tests {
             let second = publish(&mut room, publisher);
             room.subscribe(ep[&display].member, display, second, true, Some((helper, &ep[&helper]))).unwrap();
             turn(&mut ch, &mut room, 3);
-            assert!(row(&ch, required).is_some());
-            assert!(row(&ch, spare).is_none());
+            let required_id = row(&ch, required).expect("necessary display connection admitted");
+            if can_prepare_udp {
+                assert!(row(&ch, spare).is_none());
+            } else {
+                assert_eq!(row(&ch, spare), Some(spare_id));
+                assert_eq!(ch.transports.pending_deadline(&spare_edge), Some(deadline));
+            }
+            let (a, b) = DiscoveryEdge::current(required, &ch.identity).unwrap().sockets;
+            assert!(!ch.transports.connected(required.0, a, Some(b), required_id));
+            assert!(ch.transports.connected(required.1, b, Some(a), required_id));
             assert_eq!(row(&ch, direct), Some(direct_id));
             assert_eq!(row(&ch, support), Some(support_id));
         }

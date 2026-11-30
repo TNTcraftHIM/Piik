@@ -39,8 +39,8 @@ views follow during the feedback period; they do not delay that delivery.
   and tunnels in regional reachability measurements.
   Trace the reported sequential streamless Browser attempts against standby
   admission, business demand and the App's own preparation before tuning concurrency.
-  Compare admission without a per-endpoint preparation limit when neither peer
-  prepares UDP, including a separate room competing for the site-wide slots.
+  Verify first-picture latency with ordinary ICE trials sharing the channel
+  allowance, including separate rooms competing for its pending slots.
   Repeat the same-egress Android run and capture whether peer datagrams
   arrive after the STUN replies.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
