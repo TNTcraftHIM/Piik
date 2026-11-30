@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RouteGraph } from "../src/client/components/living/RouteGraph.tsx";
 import { participantColor } from "../src/client/components/living/participant-color.ts";
 import { routeGraphLayout, topologyLayoutForWidth, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
+import { routeGraphDrawing } from "../src/client/components/living/route-graph-drawing.ts";
 import { setCopy } from "../src/client/ui/copy.ts";
 
 afterEach(() => setCopy({ lang: "zh" }));
@@ -56,51 +57,60 @@ describe("topology labels and layout", () => {
   });
 });
 
-/** Every card's box and points along every line, read from the drawing itself. */
-function drawing(html: string) {
-  const cards = Array.from(html.matchAll(/<rect class="c3-route-card" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g),
-    ([, x, y, width, height]) => ({ left: +x, top: +y, right: +x + +width, bottom: +y + +height }));
-  const lines = Array.from(html.matchAll(/<path d="(M [^"]+)" class="lr-route-edge/g), ([, path]) => {
-    const values = path.match(/-?[\d.]+/g)!.map(Number);
-    const points: { x: number; y: number }[] = [];
-    for (let index = 2; index + 5 < values.length; index += 6) {
-      const [x0, y0, x1, y1, x2, y2, x3, y3] = values.slice(index - 2, index + 6);
-      for (let t = .05; t < 1; t += .05) {
-        const a = (1 - t) ** 3, b = 3 * (1 - t) ** 2 * t, c = 3 * (1 - t) * t ** 2, d = t ** 3;
-        points.push({ x: a * x0 + b * x1 + c * x2 + d * x3, y: a * y0 + b * y1 + c * y2 + d * y3 });
-      }
-    }
-    return points;
-  });
-  return { cards, lines };
+/** How many of a drawing's lines pass through the inside of a card, each stretch walked a pixel at a time. */
+function linesThroughCards(drawing: ReturnType<typeof routeGraphDrawing>): number {
+  return drawing.lines.filter(points => points.slice(1).some((to, index) => {
+    const from = points[index];
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y)));
+    return Array.from({ length: steps + 1 }, (_, step) => ({
+      x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps,
+    })).some(point => drawing.cards.some(({ box }) => point.x > box.left + .5 && point.x < box.right - .5
+      && point.y > box.top + .5 && point.y < box.bottom - .5));
+  })).length;
 }
 
+const endpoint = (person: string, kind: "app" | "webpage" | undefined, number?: string): RouteGraphNode => ({
+  id: `${person}-${kind ?? "link"}${number ?? ""}`, label: person, identity: person, kind: "person", endpointKind: kind,
+  endpointLabel: kind === "app" ? "App" : kind === "webpage" ? "Webpage" : `Connection ${number}`, endpointNumber: number,
+});
+const joined = (from: string, to: string, more: Partial<RouteGraphEdge> = {}): RouteGraphEdge => ({ from, to, selected: true, ready: true, ...more });
+
 describe("RouteGraph", () => {
-  it("draws no line across a person's card, whichever endpoints it joins", () => {
-    const endpoints = (person: string) => [
-      { id: `${person}-app`, label: person, identity: person, kind: "person" as const, endpointKind: "app" as const, endpointLabel: "App" },
-      { id: `${person}-page`, label: person, identity: person, kind: "person" as const, endpointKind: "webpage" as const, endpointLabel: "Webpage" }];
-    const local = (person: string) => ({ from: `${person}-app`, to: `${person}-page`, selected: true, ready: true, presentation: true });
-    const cases: [RouteGraphNode[], RouteGraphEdge[]][] = [
-      // A person without endpoints sends to an App, which sends on from under its own card.
-      [[{ id: "host", label: "Host" }, ...endpoints("nori"), { id: "kiki", label: "Kiki" }],
-        [{ from: "host", to: "nori-app", selected: true, ready: true }, local("nori"),
-          { from: "nori-app", to: "kiki", selected: false, ready: false }]],
-      // Two people with two endpoints each.
-      [[{ id: "host", label: "Host" }, ...endpoints("nori"), ...endpoints("kiki")],
-        [{ from: "host", to: "nori-app", selected: true, ready: true }, local("nori"),
-          { from: "nori-app", to: "kiki-app", selected: true, ready: true }, local("kiki")]],
-      // The second endpoint of a card is reached past the first.
-      [[{ id: "host", label: "Host" }, ...endpoints("nori"), { id: "kiki", label: "Kiki" }],
-        [{ from: "host", to: "nori-page", selected: true, ready: true }, { from: "nori-page", to: "kiki", selected: true, ready: true }]],
+  it.each([260, 390, 640, 1500])("draws no line through any card at %i wide, whatever it joins", width => {
+    const person = (id: string): RouteGraphNode => ({ id, label: id });
+    const rooms: [string, RouteGraphNode[], string | null, RouteGraphEdge[]][] = [
+      // Six people and eight endpoints, every one connected to the next two: lines in every direction.
+      ["a room's connections", (() => [person("ada"), endpoint("bo", "app"), endpoint("bo", "webpage"), person("cy"), person("dee"),
+        endpoint("eli", "app"), endpoint("eli", "webpage"), person("fay")])(), null, []],
+      // Two rows of endpoints in one card, beside neighbours that have one row and none.
+      ["a person with four endpoints", [person("host"), endpoint("nori", "app"), endpoint("nori", "webpage"),
+        endpoint("nori", undefined, "1"), endpoint("nori", undefined, "2"), endpoint("kiki", "webpage"), person("rin")], null, []],
+      // A picture's tree with a local display and a candidate that is not selected.
+      ["a picture's paths", [person("host"), endpoint("nori", "app"), endpoint("nori", "webpage"), endpoint("kiki", "app"),
+        endpoint("kiki", "webpage"), person("rin"), person("sol")], "host", [
+        joined("host", "nori-app"), joined("nori-app", "nori-webpage", { presentation: true }),
+        joined("nori-app", "kiki-app"), joined("kiki-app", "kiki-webpage", { presentation: true }),
+        joined("kiki-app", "rin"), joined("host", "sol"), joined("host", "rin", { selected: false, ready: false }),
+        joined("sol", "nori-webpage", { selected: false, ready: false })]],
     ];
-    for (const [nodes, edges] of cases) {
-      const { cards, lines } = drawing(renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "host", edges })));
-      expect(lines).toHaveLength(edges.length);
-      for (const point of lines.flat()) {
-        expect(cards.filter(card => point.x > card.left + 1 && point.x < card.right - 1
-          && point.y > card.top + 1 && point.y < card.bottom - 1)).toEqual([]);
+    for (const [name, nodes, root, given] of rooms) {
+      const edges = given.length ? given : nodes.flatMap((node, index) => [1, 2].map(step =>
+        joined(node.id, nodes[(index + step) % nodes.length].id, { ready: step === 1 })));
+      const drawing = routeGraphDrawing(nodes, root, edges, width);
+      expect(drawing.lines, name).toHaveLength(edges.length);
+      expect(drawing.unrouted, `${name}: lines with no way round`).toBe(0);
+      expect(linesThroughCards(drawing), `${name}: lines through a card`).toBe(0);
+      // Every line ends on the edge of the card it joins, not inside it and not short of it.
+      for (const [index, points] of drawing.lines.entries()) {
+        for (const [end, id] of [[points[0], edges[index].from], [points[points.length - 1], edges[index].to]] as const) {
+          const { box } = drawing.ports.get(id)!.card;
+          const onEdge = Math.min(Math.abs(end.x - box.left), Math.abs(end.x - box.right), Math.abs(end.y - box.top), Math.abs(end.y - box.bottom));
+          expect(onEdge, `${name}: ${edges[index].from} to ${edges[index].to}`).toBeLessThan(.01);
+        }
       }
+      expect(Math.max(...drawing.lines.flat().map(point => point.x))).toBeLessThanOrEqual(drawing.width);
+      expect(Math.min(...drawing.lines.flat().flatMap(point => [point.x, point.y]))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...drawing.lines.flat().map(point => point.y))).toBeLessThanOrEqual(drawing.height);
     }
   });
 
