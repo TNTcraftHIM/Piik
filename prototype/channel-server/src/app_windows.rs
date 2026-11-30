@@ -910,7 +910,10 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     config.open_browser = false;
     let controls: WindowControls =
         serde_json::from_str(CONTROLS).context("Read window controls")?;
-    let mut events = EventLoopBuilder::<ServiceEvent>::with_user_event().build();
+    let mut event_builder = EventLoopBuilder::<ServiceEvent>::with_user_event();
+    #[cfg(test)]
+    tao::platform::windows::EventLoopBuilderExtWindows::with_any_thread(&mut event_builder, true);
+    let mut events = event_builder.build();
     let pending: PendingPermissions = Rc::default();
     let popups: Popups = Rc::default();
     let mut context = WebContext::new(Some(config.data_root.join("webview")));
@@ -1364,7 +1367,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 } else if let Some(main) = &window {
                     main.window.set_visible(true);
                     match tray::Tray::install(&main.window, language) {
-                        Ok(icon) => tray = Some(icon),
+                        Ok(icon) => {
+                            tray = Some(icon);
+                            #[cfg(test)]
+                            tray::fixture::installed(main);
+                        }
                         Err(error) => eprintln!("Enable Piik tray icon: {error:#}"),
                     }
                 }

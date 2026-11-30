@@ -226,6 +226,10 @@ impl Drop for Tray {
 }
 
 #[cfg(test)]
+#[path = "tray_fixture.rs"]
+pub(super) mod fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
