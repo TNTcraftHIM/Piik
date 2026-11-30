@@ -43,22 +43,38 @@ interface Exit { at: Point; out: Point }
 const wall = ({ box, contacts }: RouteCard): Box => ({ left: box.left - CLEARANCE, top: box.top - CLEARANCE,
   right: box.right + CLEARANCE, bottom: box.bottom + (contacts.length ? UNDER_ENDPOINTS : CLEARANCE) });
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const within = (point: Point, box: Box) => point.x > box.left + EDGE && point.x < box.right - EDGE
-  && point.y > box.top + EDGE && point.y < box.bottom - EDGE;
 
-/** Whether the stretch between two points passes through the inside of a box. */
-function crosses(a: Point, b: Point, box: Box): boolean {
+/** Where the stretch between two points is inside a box: the two fractions of the way, or null when it stays out. */
+function inside(a: Point, b: Point, box: Box, edge = EDGE): [number, number] | null {
   let enter = 0, leave = 1;
   const dx = b.x - a.x, dy = b.y - a.y;
-  const sides: [number, number][] = [[-dx, a.x - box.left - EDGE], [dx, box.right - EDGE - a.x],
-    [-dy, a.y - box.top - EDGE], [dy, box.bottom - EDGE - a.y]];
+  const sides: [number, number][] = [[-dx, a.x - box.left - edge], [dx, box.right - edge - a.x],
+    [-dy, a.y - box.top - edge], [dy, box.bottom - edge - a.y]];
   for (const [direction, room] of sides) {
     if (direction === 0) {
-      if (room < 0) return false;
+      if (room < 0) return null;
     } else if (direction < 0) enter = Math.max(enter, room / direction);
     else leave = Math.min(leave, room / direction);
   }
-  return enter < leave;
+  return enter < leave ? [enter, leave] : null;
+}
+const crosses = (a: Point, b: Point, box: Box) => inside(a, b, box) !== null;
+
+/** The corners passed on the way along a box's edge from one point on it to another: clockwise, the other way, or by the shorter side. */
+function around(box: Box, from: Point, to: Point, clockwise?: boolean): Point[] {
+  const width = box.right - box.left, height = box.bottom - box.top, all = 2 * (width + height);
+  // How far along the edge a point is, clockwise from the top left corner.
+  const place = (point: Point) => Math.abs(point.y - box.top) < EDGE ? point.x - box.left
+    : Math.abs(point.x - box.right) < EDGE ? width + point.y - box.top
+    : Math.abs(point.y - box.bottom) < EDGE ? width + height + box.right - point.x
+    : all - (point.y - box.top);
+  const start = place(from), span = (place(to) - start + all) % all;
+  const corners = ([[0, box.left, box.top], [width, box.right, box.top], [width + height, box.right, box.bottom],
+    [2 * width + height, box.left, box.bottom]] as const)
+    .map(([at, x, y]) => ({ after: (at - start + all) % all, x, y })).sort((a, b) => a.after - b.after);
+  const passed = (clockwise ?? span <= all - span) ? corners.filter(corner => corner.after > 0 && corner.after < span)
+    : corners.filter(corner => corner.after > span).reverse();
+  return passed.map(({ x, y }) => ({ x, y }));
 }
 
 /** The point where the way from a box's centre toward another point leaves the box. */
@@ -91,46 +107,36 @@ function exits(port: Port, toward: Point): Exit[] {
 
 /**
  * One rule for every line. Where nothing is in the way it is straight from one card's edge to the
- * other's. Where a card is in the way it leaves by a short stub, keeps a clearance from every card,
- * and goes round by the shortest way past the corners of the cards.
+ * other's. Where a card is in the way it leaves by a short stub, goes straight toward its other end,
+ * and passes each card on that way along the card's clearance. A line's work grows with the cards
+ * on its way: nothing is searched, and nothing is prepared for all lines.
  */
-function router(cards: readonly RouteCard[], bounds: Box) {
+function router(cards: readonly RouteCard[]) {
   const walls = cards.map(wall);
-  // A straight line may touch the two cards it joins, and keeps the clearance from every other.
-  const straight = (from: Exit, to: Exit, ends: readonly RouteCard[]) => !cards.some((card, index) =>
-    crosses(from.at, to.at, ends.includes(card) ? card.box : walls[index]));
-  const open = (point: Point) => point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top
-    && point.y <= bounds.bottom && !walls.some(wall => within(point, wall));
   const clear = (a: Point, b: Point) => !walls.some(wall => crosses(a, b, wall));
-  const corners = walls.flatMap(wall => [{ x: wall.left, y: wall.top }, { x: wall.right, y: wall.top },
-    { x: wall.right, y: wall.bottom }, { x: wall.left, y: wall.bottom }]).filter(open);
-  // The cards do not move between lines, so which corners see each other is found once.
-  const seen = corners.map((a, i) => corners.map((b, j) => i !== j && clear(a, b)));
-  return (start: Exit, end: Exit, ends: readonly RouteCard[]): Point[] | null => {
-    if (straight(start, end, ends)) return [start.at, end.at];
-    const from = start.out, to = end.out;
-    const round = (turns: Point[]) => [start.at, ...turns, end.at];
-    if (!open(from) || !open(to)) return null;
-    if (clear(from, to)) return round([from, to]);
-    const reach = corners.map(corner => clear(from, corner) ? distance(from, corner) : Infinity);
-    const finish = corners.map(corner => clear(corner, to) ? distance(corner, to) : Infinity);
-    const before = corners.map(() => -1), settled = corners.map(() => false);
-    let best = Infinity, last = -1;
-    for (;;) {
-      let next = -1;
-      for (let i = 0; i < corners.length; i++) if (!settled[i] && (next < 0 || reach[i] < reach[next])) next = i;
-      if (next < 0 || reach[next] >= best) break;
-      settled[next] = true;
-      if (reach[next] + finish[next] < best) { best = reach[next] + finish[next]; last = next; }
-      for (let i = 0; i < corners.length; i++) {
-        const through = reach[next] + distance(corners[next], corners[i]);
-        if (seen[next][i] && through < reach[i]) { reach[i] = through; before[i] = next; }
-      }
+  return (start: Exit, end: Exit, ends: readonly RouteCard[]): Point[] => {
+    // A straight line may touch the two cards it joins, and keeps the clearance from every other.
+    if (!cards.some((card, index) => crosses(start.at, end.at, ends.includes(card) ? card.box : walls[index]))) {
+      return [start.at, end.at];
     }
-    if (last < 0) return null;
-    const turns = [to];
-    for (let corner = last; corner >= 0; corner = before[corner]) turns.unshift(corners[corner]);
-    return round([from, ...turns]);
+    const from = start.out, to = end.out;
+    const along = (part: number): Point => ({ x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part });
+    const hit = walls.flatMap(wall => crosses(from, to, wall) ? [{ wall, span: inside(from, to, wall, 0)! }] : [])
+      .sort((a, b) => a.span[0] - b.span[0]);
+    // Each card by its shorter side, or every card on one side of the line: the shortest of the three.
+    return [undefined, true, false].map(clockwise => {
+      const way = [from, ...hit.flatMap(({ wall, span }) => {
+        const into = along(span[0]), out = along(span[1]);
+        return [into, ...around(wall, into, out, clockwise), out];
+      }), to];
+      // A turn the line can do without is not drawn: from each point it goes on to the furthest it can reach.
+      for (let index = 0; index + 2 < way.length; index++) {
+        let next = way.length - 1;
+        while (next > index + 1 && !clear(way[index], way[next])) next--;
+        way.splice(index + 1, next - index - 1);
+      }
+      return [start.at, ...way, end.at];
+    }).reduce((shortest, points) => length(points) < length(shortest) ? points : shortest);
   };
 }
 
@@ -206,8 +212,7 @@ export function routeGraphDrawing(nodes: readonly RouteGraphNode[], rootId: stri
     });
   }
   const height = Math.max(0, ...cards.map(card => wall(card).bottom + 2));
-  const route = router(cards, { left: 0, top: 0, right: width, bottom: height });
-  let unrouted = 0;
+  const route = router(cards);
   const lines = drawable.map(edge => {
     const from = ports.get(edge.from)!, to = ports.get(edge.to)!;
     if (from.card === to.card && from.badge?.last && to.badge?.last) {
@@ -215,17 +220,9 @@ export function routeGraphDrawing(nodes: readonly RouteGraphNode[], rootId: stri
       return [{ x: from.badge.x, y: from.card.box.bottom }, { x: from.badge.x, y: under },
         { x: to.badge.x, y: under }, { x: to.badge.x, y: to.card.box.bottom }];
     }
-    let shortest: Point[] | null = null;
-    for (const start of exits(from, reference(to))) {
-      for (const end of exits(to, reference(from))) {
-        const points = route(start, end, [from.card, to.card]);
-        if (points && (!shortest || length(points) < length(shortest))) shortest = points;
-      }
-    }
-    if (shortest) return shortest;
-    // No way round was found. The straight line still says what is connected.
-    unrouted++;
-    return [leaving(from.card.box, reference(to)), leaving(to.card.box, reference(from))];
+    const ways = exits(from, reference(to)).flatMap(start => exits(to, reference(from)).map(end =>
+      route(start, end, [from.card, to.card])));
+    return ways.reduce((shortest, points) => length(points) < length(shortest) ? points : shortest);
   });
-  return { width, height, people, cards, ports, drawable, lines, unrouted };
+  return { width, height, people, cards, ports, drawable, lines };
 }
