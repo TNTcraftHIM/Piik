@@ -210,6 +210,7 @@ impl TransportBook {
             recovering,
             now,
             degree_limit,
+            |_| true,
             |_, _| {},
         );
     }
@@ -224,6 +225,7 @@ impl TransportBook {
         recovering: &BTreeSet<(Uuid, Uuid)>,
         now: u64,
         degree_limit: impl Fn(Uuid) -> usize,
+        limit_endpoint_attempts: impl Fn(PairKey) -> bool,
         alternatives: impl FnOnce(&mut Self, &mut BTreeSet<PairKey>),
     ) {
         let mut needed = BTreeMap::<_, Directions>::new();
@@ -398,7 +400,7 @@ impl TransportBook {
                         edge.endpoints,
                         interest,
                         Directions::default(),
-                        Some((rank, completes)),
+                        Some((rank, completes, limit_endpoint_attempts(edge.endpoints))),
                         &reserved,
                         &degree_limit,
                     )
@@ -437,6 +439,7 @@ impl TransportBook {
         protected: &mut BTreeSet<PairKey>,
         now: u64,
         degree_limit: &impl Fn(Uuid) -> usize,
+        limit_endpoint_attempts: bool,
     ) -> bool {
         if let Some(deadline) = self.retry_after(edge).filter(|&deadline| deadline > now) {
             self.next_required_retry = Some(
@@ -460,7 +463,7 @@ impl TransportBook {
                 edge.endpoints,
                 Interest::Activity,
                 Directions::default(),
-                Some((rank, true)),
+                Some((rank, true, limit_endpoint_attempts)),
                 &reserved,
                 degree_limit,
             ) {
@@ -538,12 +541,12 @@ impl TransportBook {
         key: PairKey,
         priority: Interest,
         flows: Directions,
-        discovery: Option<(DiscoveryRank, bool)>,
+        discovery: Option<(DiscoveryRank, bool, bool)>,
         protected: &BTreeSet<PairKey>,
         degree_limit: &impl Fn(Uuid) -> usize,
     ) -> bool {
-        let replace_partial = discovery.is_none_or(|(_, completes)| completes);
-        let replace_pending = discovery.is_none_or(|(rank, _)| rank <= DiscoveryRank::Completion);
+        let replace_partial = discovery.is_none_or(|(_, completes, _)| completes);
+        let replace_pending = discovery.is_none_or(|(rank, _, _)| rank <= DiscoveryRank::Completion);
         let channel_full = discovery.is_some() && self.discovery.len() == CHANNEL_ATTEMPT_LIMIT;
         let reclaimable = |key: &PairKey, pair: &Pair| {
             let replace_activity = if self.discovery.contains_key(key) {
@@ -583,14 +586,14 @@ impl TransportBook {
             }
         }
         let incident = |key: PairKey, endpoint| key.0 == endpoint || key.1 == endpoint;
-        if discovery.is_some() {
+        if discovery.is_some_and(|(_, _, limited)| limited) {
             for endpoint in [key.0, key.1] {
                 let occupied = self
                     .discovery
                     .keys()
                     .filter(|&&key| incident(key, endpoint) && !victims.contains(&key))
                     .count();
-                if occupied >= ENDPOINT_ATTEMPT_LIMIT {
+                for _ in ENDPOINT_ATTEMPT_LIMIT..=occupied {
                     let Some(&(_, victim)) = reclaimable_trials
                         .iter()
                         .find(|(_, key)| incident(*key, endpoint) && !victims.contains(key))
