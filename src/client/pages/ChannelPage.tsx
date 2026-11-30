@@ -527,11 +527,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {/* A phone's header keeps the room's name, so the room's window opens from beside the couch it lifts out. */}
     {connections}{can(room, "read") && !phone && <div ref={setToolTriggerHome} />}
   </div>;
-  // In the bar forms the control that opens the room list begins the top row, before the site's cell, so it keeps
-  // its place when the list opens.
-  const paneNavigation = bar && <span className="c3-pane-navigation" data-tooltip-controls><Btn id="c3-rooms-trigger" icon="sidebar" quiet size="compact"
-    title={{ text: t("channel.previewPage.roomList") }} hint="hint-room-list" controls="c3-room-list" expanded={mobilePane === "rooms"}
-    onClick={toggleRoomList} /></span>;
   const roomHeading = <div className="c3-room-heading" data-tooltip-controls>
   <div className="c3-room-name"><ChannelIdentityMark icon={room?.icon ?? "couch"} picture={room?.picture} size={25} />
     <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
@@ -631,15 +626,22 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
       data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
       data-companion={visibleCompanion}>
-      <header className="c3-site-bar">{paneNavigation}<div className="c3-site-identity">
-        <button ref={siteHome} className="lr-btn is-compact is-quiet c3-site-home" type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
+      <header className="c3-site-bar">
+        <span className="c3-pane-navigation lr-embedded-actions" data-tooltip-controls>
+          <Btn id="c3-rooms-trigger" icon="sidebar" quiet size={phone ? "compact" : "dense"} hint="hint-room-list"
+            title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
+            expanded={roomListForced ? roomListOpen : !roomListFolded} onClick={toggleRoomList} />
+        </span>
+        <div className="c3-site-identity lr-embedded-actions">
+          <button ref={siteHome} className={`lr-btn ${phone ? "is-compact" : "is-dense"} is-quiet c3-site-home`} type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
             <span className="c3-site-home-baseline"><span className="c3-site-home-anchor"><BrandMark size={30} motion="once" /></span></span>
-        </button>
-        <div className="c3-site-name"><ChannelSiteSettings channel={channel} /></div>
-        {!connected && <LedStrip state={connection === "closed" ? "bad" : "busy"}
-          label={connectionLabel} comic={connection === "closed" ? "signal-failed"
-            : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
-      </div><div className="c3-heading-column">{roomHeading}</div>
+          </button>
+          <div className="c3-site-name"><ChannelSiteSettings channel={channel} /></div>
+          {!connected && <LedStrip state={connection === "closed" ? "bad" : "busy"}
+            label={connectionLabel} comic={connection === "closed" ? "signal-failed"
+              : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
+        </div>
+        <div className="c3-heading-column">{roomHeading}</div>
       </header>
       <div className="c3-room-sidebar">
       <aside id="c3-room-list" className="c3-sidebar" aria-label={t("channel.previewPage.rooms")}
@@ -647,9 +649,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <div className="c3-sidebar-browse">
         <div className={`c3-room-navigation${!rooms.length ? " is-empty" : ""}`}>
           <div className="c3-section-label">
-            {!bar && <Btn id="c3-rooms-trigger" icon="sidebar" size="dense" quiet textTooltip
-              title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
-              expanded={!roomListCompact} onClick={toggleRoomList} />}
             <span id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "c3-section-caption"}><Cap k={{ text: t("channel.previewPage.rooms") }} /></span>
             <div className="c3-room-list-actions">{!roomListCompact && self && (canOrderRooms || orderingRooms) && <Btn icon={orderingRooms ? "check" : "grip"} size="dense" quiet textTooltip
               title={orderingRooms ? "room.order.done" : "room.order.edit"} pressed={orderingRooms}
