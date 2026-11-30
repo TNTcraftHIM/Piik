@@ -265,6 +265,16 @@ jobs:
           # The hosted MSVC linker exceeds its PDB symbol limit for this test binary.
           _LINK_: '/DEBUG:NONE'
         run: cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib --no-run
+      - name: Bundle the shared controls for the Windows stage regression
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundle = Join-Path $env:RUNNER_TEMP 'stage.js'
+          node tests/build-native-stage-window.mjs $bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PIIK_NATIVE_STAGE_BUNDLE=$bundle" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
       - name: Run the Windows WebView2 window lifecycle regression
         if: runner.os == 'Windows'
         env:

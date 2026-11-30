@@ -29,6 +29,14 @@ It exercised media readiness loss and restoration with a synthetic video loaded
 through the real HTTP webpage entry. The run covered App control 28.
 [Windows CI](https://github.com/TNTcraftHIM/Piik/actions/runs/45987669686/job/140467319818)
 
+A Windows-only check of the beta.77 product code mounted a real original-page
+WebView2 child under the shared room controls. More and playback popovers
+detached and restored that child as expected; both theme changes reached the
+caption document. The lifecycle, source selection, system-menu maximize/restore
+and stop-control checks passed. This verifies functional transitions on the
+hosted desktop, not composed pixels or the reported physical-device latency.
+[Windows Native acceptance](https://github.com/TNTcraftHIM/Piik/actions/runs/46357847260/job/141646016293)
+
 The Windows x64 review builds opened WebView2, created a room and
 decoded a synthetic screen from an independent Browser on loopback. Main-window
 closure released the observed WebView processes and listeners. The native room
