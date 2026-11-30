@@ -281,6 +281,8 @@ views follow during the feedback period; they do not delay that delivery.
   child on unmet demand. Compare admissions that preserve and impair receiver
   playback. Measure forwarding cost, silent relay loss and control recovery.
   Calibrate benefit and budgets on independent networks.
+  Keep D1 in the lab pending the owner's choice on retaining a decoded extra
+  child without a reliable check for quality loss in the existing flows.
   [ADR-0018](./adr/0018-quiet-topology-improvement.md)
 - [ ] **Remote-writer route continuity.** Measure writer round-trip time and
   cold repair on independent networks. The
