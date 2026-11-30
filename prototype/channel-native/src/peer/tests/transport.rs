@@ -633,7 +633,7 @@ async fn aborted_runtimes_release_their_sockets_and_server_udp_lease() -> Result
 
     let successor = Runtime::new(Some(fixed));
     let remote = Runtime::ipv4_loopback();
-    let (server, _) = endpoint(&successor, Uuid::new_v4())
+    let (server, _server_events) = endpoint(&successor, Uuid::new_v4())
         .await
         .context("successor runtime did not acquire the released lease")?;
     let (client, mut events) = endpoint(&remote, Uuid::new_v4()).await?;
@@ -656,7 +656,7 @@ async fn source_checks_preserve_current_paths_and_shared_socket_siblings() -> Re
     let (first, mut first_events) = endpoint(&server, Uuid::new_v4()).await?;
     let (first_peer, mut first_peer_events) = endpoint(&remote, Uuid::new_v4())
     .await?;
-    let (second, _) = endpoint(&server, Uuid::new_v4()).await?;
+    let (second, _second_events) = endpoint(&server, Uuid::new_v4()).await?;
     let (second_peer, mut second_peer_events) = endpoint(&remote, Uuid::new_v4())
     .await?;
     let (first_send, first_receive) = open(&first, &first_peer, &mut first_peer_events)
@@ -965,7 +965,7 @@ async fn negotiated_profiles_map_actual_au_codec_on_one_sender() -> Result<()> {
     let high = codec(&profiles.params()[1]).rtp_codec;
     let left = Runtime::new(None).with_codecs(profiles.clone());
     let right = Runtime::new(None).with_codecs(profiles);
-    let (tx, _) = endpoint(&left, Uuid::new_v4()).await?;
+    let (tx, _tx_events) = endpoint(&left, Uuid::new_v4()).await?;
     let (rx, mut events) = endpoint(&right, Uuid::new_v4()).await?;
     let result = async {
         let id = Uuid::new_v4();
@@ -1070,8 +1070,8 @@ async fn restricted_profile_confirmation_retains_alternatives_but_rejects_wrong_
     let high = codec(&h264_profiles(&[0x64001f]).params()[0]).rtp_codec;
     let left = Runtime::new(None).with_codecs(transport_codecs(false, true));
     let right = Runtime::new(None).with_codecs(transport_codecs(false, false));
-    let (tx, _) = endpoint(&left, Uuid::new_v4()).await?;
-    let (rx, _) = endpoint(&right, Uuid::new_v4()).await?;
+    let (tx, _tx_events) = endpoint(&left, Uuid::new_v4()).await?;
+    let (rx, _rx_events) = endpoint(&right, Uuid::new_v4()).await?;
     let result = async {
         let id = Uuid::new_v4();
         tx.add_output(
@@ -1819,7 +1819,7 @@ async fn rebinding_writer_preserves_messages_queued_for_current_channel() -> Res
     use crate::peer::tests::support::{endpoint, message, open};
 
     let runtime = Runtime::new(None);
-    let (left, _) = endpoint(&runtime, Uuid::new_v4()).await?;
+    let (left, _left_events) = endpoint(&runtime, Uuid::new_v4()).await?;
     let (right, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
     let (old, _) = open(&left, &right, &mut events).await?;
     let next = left.create_channel("piik-room").await?;

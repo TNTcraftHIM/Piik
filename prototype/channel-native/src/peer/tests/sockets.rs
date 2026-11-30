@@ -39,7 +39,7 @@ async fn fixed_and_ordinary_udp_keep_pair_ownership_and_ipv6() -> Result<()> {
     let client6 = Runtime::new(Some(v6_service.clone()));
     let pair4 = Uuid::new_v4();
     let pair6 = Uuid::new_v4();
-    let (server4, _) = endpoint(&server, pair4).await?;
+    let (server4, _server4_events) = endpoint(&server, pair4).await?;
     let (remote4, mut events4) = endpoint(&client4, pair4).await?;
     let announced: Vec<_> = std::iter::from_fn(|| events4.try_recv().ok())
         .filter_map(|event| match event {
@@ -47,7 +47,7 @@ async fn fixed_and_ordinary_udp_keep_pair_ownership_and_ipv6() -> Result<()> {
             _ => None,
         })
         .collect();
-    let (server6, _) = endpoint(&server, pair6).await?;
+    let (server6, _server6_events) = endpoint(&server, pair6).await?;
     let (remote6, mut events6) = endpoint(&client6, pair6).await?;
     let (left4, right4, sdp) = open_with_answer(&server4, &remote4, &mut events4)
         .await

@@ -259,7 +259,7 @@ mod tests {
         use uuid::Uuid;
         let left_runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
         let right_runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
-        let (left, _) = endpoint(&left_runtime, Uuid::new_v4()).await?;
+        let (left, _left_events) = endpoint(&left_runtime, Uuid::new_v4()).await?;
         let (right, mut events) = endpoint(&right_runtime, Uuid::new_v4()).await?;
         left.call(|engine| {
             let mut bootstrap = Bootstrap::new(true);
