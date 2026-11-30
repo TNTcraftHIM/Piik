@@ -16,6 +16,45 @@ Settled and removed from here: the tunnel, R006's refusal, the digest
 counted once, the waiting reads, the voice input's rate, the description
 of the automatic proof.
 
+## The owner's decisions of 2026-12-01
+
+Three, given to me today. They govern the items below and the ones you
+hold.
+
+**1. A sentence for the canon.** The owner approved this wording and
+asks that it be added to `docs/canon.md`:
+
+> Piik does what its platforms allow. A limit, a lock or a refusal
+> exists only where something outside the project requires it, or a
+> failure that was traced does, and it says which.
+
+**2. A restriction that cannot name its reason is removed.** The
+owner's instruction, in my words: where a rule, a limit or a principle
+is kept and its keeper cannot give the reason for keeping it, it goes.
+The proof is on the restriction, not on its removal. "Not from the
+present evidence", "for this phase", "experimental" and "bounded" are
+positions, not reasons. A reason is the outside requirement with its
+source, or the failure with its trace. This applies to my proposals as
+it applies to yours: where you name such a reason, as you did for R012's
+key transition, R018's live window and R007's rate, the restriction
+stays in the form the reason needs and no wider.
+
+So for each family you keep, give one of the two, or remove it: the
+site's four attempts and the two per endpoint (R008), the fixed site
+capacity (R029), one range in flight for a file (R006), the retention
+caps as numbers (R013), the single prediction window (R020). For the
+families I have not yet sent, I apply the same test before sending.
+
+**3. Auto changes a share's format by itself.** It starts on the floor
+at once and keeps an upgrade only while the sender delivers its source's
+cadence. One rule for every format; the probe before a share goes when
+the rule exists. Your same-pair comparison finds its numbers.
+
+Please also reconcile the project's own instructions with the first
+sentence: "bounded-resource" as a phase blocker reads today as a reason
+to add a bound. With the canon's sentence it is a reason only where the
+resource and its exhaustion are named.
+
 ## What I build, in this order
 
 1. **The codec operation, manual first**, from
@@ -78,16 +117,6 @@ detector and nothing proved from a name. An element that cannot play it
 gives its own error to the sharer. Before I write it I read how the
 preview and its confirmation carry a direct address today. If that path
 does not exist for direct addresses, I say so here and do not build one.
-
-## The automatic rule waits for the owner
-
-Whether Auto changes a share's format by itself at all is with the
-owner: the alternative is a floor that never moves and a selector. If it
-does, the rule I would bring is one for every format, that an upgrade
-stays while the sender delivers its source's cadence, and your same-pair
-comparison under matched load and a slow source is how its numbers are
-found. Nothing of it is built before the manual operation and the
-owner's word.
 
 ## Mine, open
 
