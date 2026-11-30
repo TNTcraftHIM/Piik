@@ -1334,3 +1334,24 @@ fn admission_room() {
         }
     }
 }
+
+/// Which viewer lacked which picture and when, for one drawn room: `STUDY_SEED` (default 19).
+#[test]
+#[ignore = "study: admission in one room, the seconds without a picture"]
+fn admission_room_gaps() {
+    use admission::*;
+    let seed = std::env::var("STUDY_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(19);
+    let drawn = drawn_room(seed, 12, 2, 5, &UPLINKS, &BASE);
+    println!("
+seed {seed}, uplinks {:?}", drawn.uplinks);
+    for rule in [Rule::Count, Rule::Trial, Rule::Rate, Rule::RateThenCount] {
+        let mut gaps = std::collections::BTreeMap::<(usize, usize), Vec<u64>>::new();
+        let o = room_with(rule, &drawn, 300, |second, viewer, picture| {
+            gaps.entry((viewer, picture)).or_default().push(second);
+        });
+        println!("{rule:?}: placed {} / {}, trials {} failed {}", o.placed, o.wanted, o.started, o.failed);
+        for ((viewer, picture), seconds) in gaps {
+            println!("  viewer {viewer} picture {picture}: {} s without, {}..={}", seconds.len(), seconds[0], seconds[seconds.len() - 1]);
+        }
+    }
+}

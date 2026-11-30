@@ -402,6 +402,16 @@ pub struct RoomOutcome {
 /// reachable sender of its picture that admits it, lower numbers first among
 /// equals, and to a trial only when none admits it.
 pub fn room(rule: Rule, room: &Room, seconds: u64) -> RoomOutcome {
+    room_with(rule, room, seconds, |_, _, _| {})
+}
+
+/// `room`, telling `missing` each second, viewer and picture that had none.
+pub fn room_with(
+    rule: Rule,
+    room: &Room,
+    seconds: u64,
+    mut missing: impl FnMut(u64, usize, usize),
+) -> RoomOutcome {
     let mut senders: Vec<_> = room.uplinks.iter().map(|&uplink| Sender::new(rule, uplink)).collect();
     // The sender each placed want takes its picture from.
     let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
@@ -475,7 +485,10 @@ pub fn room(rule: Rule, room: &Room, seconds: u64) -> RoomOutcome {
             }
             let _ = want;
             match path(&parent, viewer, picture) {
-                None => out.none += 1,
+                None => {
+                    out.none += 1;
+                    missing(now, viewer, picture);
+                }
                 Some(path) if path.iter().any(|&sender| limited[sender]) => out.limited += 1,
                 Some(_) => out.clean += 1,
             }
