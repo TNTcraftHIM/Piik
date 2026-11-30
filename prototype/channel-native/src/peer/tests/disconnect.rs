@@ -180,7 +180,7 @@ async fn queued_input_is_discarded_at_the_serialized_disconnected_write_boundary
     use crate::peer::tests::support::{endpoint, message, open};
     use piik_channel_core::input::{InputBinding, InputHop};
     let runtime = Runtime::ipv4_loopback();
-    let (left, _) = endpoint(&runtime, Uuid::new_v4())
+    let (left, _left_events) = endpoint(&runtime, Uuid::new_v4())
     .await?;
     let (right, mut events) = endpoint(&runtime, Uuid::new_v4())
     .await?;
@@ -319,7 +319,7 @@ async fn consent_expiry_retires_established_transport_while_ice_checks_an_altern
 async fn healthy_ice_restart_keeps_the_established_transport_while_consent_is_retained() -> Result<()> {
     use crate::peer::tests::support::{endpoint, exchange, open};
     let runtime = Runtime::ipv4_loopback();
-    let (left, _) = endpoint(&runtime, Uuid::new_v4()).await?;
+    let (left, _left_events) = endpoint(&runtime, Uuid::new_v4()).await?;
     let (right, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
     let (send, receive) = open(&left, &right, &mut events).await?;
     let result = async {

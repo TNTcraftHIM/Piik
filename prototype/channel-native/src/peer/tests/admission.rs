@@ -95,7 +95,7 @@ pub async fn run() -> Result<serde_json::Value> {
     let left = Runtime::new(None);
     let right = Runtime::new(None);
     let pair = Uuid::new_v4();
-    let (tx, _) = add(&left, pair).await?;
+    let (tx, _tx_events) = add(&left, pair).await?;
     let (rx, mut events) = add(&right, pair).await?;
     let now = Instant::now();
     let time = SourceTime::local(now, SystemInstant::now(now));
