@@ -13841,6 +13841,9 @@ test.each(["explicit", "automatic", "unsupported", "removed"] as const)("browser
     await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: old.id, mode: "peer" }));
     reply(old.id, "peer");
     await joining;
+    // The route becomes the person's when its player is ready, which the join does not wait for.
+    await session.getSnapshot().watchPlayers.get(old.id)!.ready();
+    await new Promise(resolve => setTimeout(resolve, 0));
     socket.receive({ type: "state", state: { ...base, watchActivities: [initial], watchSubscriptions: [{ id: old.id, mode: "peer" }] } });
     const successor = { ...first, source: { kind: "media", url: "https://media.test/next.mp4" }, byteSource: choice === "unsupported" ? undefined : grant() };
     socket.receive({ type: "state", state: { ...base, watchActivities: [successor] } });
@@ -19329,6 +19332,9 @@ test("a replacement inherits the confirmed peer while direct media is pending af
     const joining = session.joinWatch(source.id, "peer");
     reply(source.id, "peer");
     await joining;
+    // The route becomes the person's when its player is ready, which the join does not wait for.
+    await session.getSnapshot().watchPlayers.get(source.id)!.ready();
+    await new Promise(resolve => setTimeout(resolve, 0));
     socket.receive({ type: "state", state: { ...base, watchActivities: [source], watchSubscriptions: [{ id: source.id, mode: "peer" }] } });
     session.getSnapshot().watchPlayers.get(source.id)!.error = "watch_media_failed";
     readyState = 0;
