@@ -18971,6 +18971,23 @@ test('a watch that ends during source selection does not block the new share', a
   } finally { releaseReady(); session.close(); }
 });
 
+test("an unfamiliar invitation state ends only its matching read", async () => {
+  const { session, socket } = await setup();
+  try {
+    const first = session.getRoomInvite("first").catch(error => error);
+    const firstId = socket.sent.at(-1)!.requestId;
+    const second = session.getRoomInvite("second").catch(error => error);
+    const secondId = socket.sent.at(-1)!.requestId;
+    socket.receive({ type: "reply", roomId: "first", requestId: firstId,
+      result: { type: "invite_state", invitation: { state: "future_state", key: "unusable" } } });
+    expect(await first).toEqual(new Error("unknown_outcome"));
+    socket.receive({ type: "reply", roomId: "second", requestId: secondId,
+      result: { type: "invite_state", invitation: { state: "missing", futureHint: true } } });
+    expect(await second).toEqual({ state: "missing" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
+  } finally { session.close(); }
+});
+
 test("a notification leaves an invitation pending until its correlated result", async () => {
   const { session, socket } = await setup();
   try {

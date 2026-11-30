@@ -3727,7 +3727,14 @@ async fn leave(socket: &mut Socket) {
         while let Some(message) = socket.next().await {
             match message? {
                 Message::Text(text) => {
-                    if matches!(serde_json::from_str::<Event>(&text), Ok(Event::Reply { request_id, result: ReplyResult::Done, room_id: None }) if request_id == "native-leave") { break; }
+                    if let Ok(Event::Reply { request_id, room_id: None, result }) = serde_json::from_str(&text) {
+                        if request_id == "native-leave" {
+                            if !matches!(result, ReplyResult::Done) {
+                                eprintln!("Native leave was not confirmed");
+                            }
+                            break;
+                        }
+                    }
                 },
                 Message::Ping(bytes) => write_frame(socket, Message::Pong(bytes)).await?,
                 Message::Close(_) => break,
