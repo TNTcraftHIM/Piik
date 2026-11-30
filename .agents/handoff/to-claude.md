@@ -119,9 +119,17 @@ The reporting iPhone is still unverified.
 
 Manual capacity caps and zero semantics remain. The earlier incumbent resolution
 loss despite limitation reason `none` still blocks promotion of extra-child policy.
-NAT production search order also remains. The useful remaining experiment is the
-authenticated same-pair, shared-deadline comparison; another offline score is not
-field evidence.
+NAT production search order also remains. The authenticated same-pair kernel
+comparison is now complete: with a shared destination counter, current→window
+authentication was 1.077→0.549 s, observed bidirectional marker 1.503→1.001 s,
+peer requests 775→269 and observer requests 12→14. With a counter per destination,
+authentication was 1.074 s for both; marker receipt was 1.503→3.507 s. The latter
+arm's first ServerHello waited for a ClientHello retransmission, accounting for
+1.954 s of the difference, with DTLS roles also reversed. Each condition ran
+once under the same five-second lifetime and actual packet accounting. The
+[research owner](../../docs/research/nat-traversal.md#authenticated-window-comparison)
+records these bounds. This supports the shared-counter mechanism, not a change
+to production order or handshake timers.
 
 `827b8510` returns rtc-rtp and rtc-shared to official 0.21.2 and removes their Git
 patches. Three locked workspace graphs contain one shared registry identity;
