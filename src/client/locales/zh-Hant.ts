@@ -401,8 +401,6 @@ export const zhHant = {
   "channel.siteSettings.site": "站點",
   "channel.siteSettings.rooms": "房間",
   "channel.siteSettings.roomId": "房間 ID {id}",
-  "channel.siteSettings.removeNamedRoom": "從目錄中移除{name}",
-  "channel.siteSettings.deleteNamedRoom": "刪除{name}",
   "channel.siteSettings.backup": "備份",
   "channel.siteSettings.askUnnamedMemberName": "提示沒有暱稱的成員填寫暱稱",
   "channel.siteSettings.siteName": "站點名稱",

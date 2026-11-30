@@ -7,6 +7,7 @@ import type { MicrophoneMode } from "../media/voice-gate";
 import type { ChannelCommand, ChannelSnapshot } from "./protocol";
 import type { ChannelView } from "./types";
 import type { VoiceToggleAction } from "./voice-shortcut-binding";
+import { can } from "./protocol";
 
 type VoiceInput = RoomPreferences["voiceInput"];
 type VoiceTransmission = RoomPreferences["voiceTransmission"];
@@ -187,7 +188,7 @@ export class VoiceParticipation {
     const intent = this.rooms.get(roomId);
     const view = this.session.view();
     const room = view.state?.channel.rooms.find(room => room.id === roomId);
-    if (!intent || !room?.authorized) return false;
+    if (!intent || !room || !can(room, "read")) return false;
     const stream = intent.publicationId ? this.session.local.get(intent.publicationId)?.stream : undefined;
     return !!stream?.getAudioTracks().some(track => track.readyState === "live")
       || view.connection === "connected" && room.available && !this.busy(roomId);
@@ -197,11 +198,11 @@ export class VoiceParticipation {
     let view = this.session.view();
     const sessionId = view.sessionId;
     const intent = this.rooms.get(roomId);
-    if (!sessionId || !intent || !view.state?.channel.rooms.some(room => room.id === roomId && room.authorized)) return new Map();
+    if (!sessionId || !intent || !view.state?.channel.rooms.some(room => room.id === roomId && can(room, "read"))) return new Map();
     const levels = new Map(localOnly ? [] : await this.session.levels(roomId));
     view = this.session.view();
     if (view.sessionId !== sessionId || this.rooms.get(roomId) !== intent
-      || !view.state?.channel.rooms.some(room => room.id === roomId && room.authorized)) return new Map();
+      || !view.state?.channel.rooms.some(room => room.id === roomId && can(room, "read"))) return new Map();
     for (const id of levels.keys()) if (id === sessionId || intent.deafened
       || !view.state.voice.some(voice => voice.roomId === roomId && voice.sessionId === id && !voice.muted)) levels.delete(id);
     const capture = intent.publicationId ? this.session.local.get(intent.publicationId) : undefined;
@@ -320,7 +321,7 @@ export class VoiceParticipation {
       const { publicationId } = intent;
       const stream = publicationId ? this.session.local.get(publicationId)?.stream : undefined;
       if (member && stream) stream.getAudioTracks().forEach(track => { track.enabled = !intent.muted; });
-      if (!state.channel.rooms.some(room => room.id === roomId && room.authorized) || !member && !this.busy(roomId)) {
+      if (!state.channel.rooms.some(room => room.id === roomId && can(room, "read")) || !member && !this.busy(roomId)) {
         this.forgetRoom(roomId);
         if (publicationId) this.session.retire(publicationId);
       }

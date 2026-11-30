@@ -21,7 +21,7 @@ impl Images {
                 .channel
                 .rooms
                 .iter()
-                .filter(|room| room.available && room.authorized && room.reading)
+                .filter(|room| room.available && room.reads() && room.reading)
                 .filter_map(|room| {
                     let picture = room.picture.as_ref()?;
                     Some((room.id.clone(), Value::String(picture.clone())))
@@ -57,9 +57,14 @@ impl Images {
                 .and_then(Value::as_str)
                 .and_then(|id| self.rooms.get(id))
                 .filter(|_| same_domain);
-            let reading = ["available", "authorized", "reading"]
-                .iter()
-                .all(|flag| room.get(*flag).and_then(Value::as_bool) == Some(true));
+            let reads = room
+                .get("can")
+                .and_then(Value::as_array)
+                .is_some_and(|names| names.iter().any(|name| name == "read"));
+            let reading = reads
+                && ["available", "reading"]
+                    .iter()
+                    .all(|flag| room.get(*flag).and_then(Value::as_bool) == Some(true));
             if !reading {
                 room.remove("picture");
             }
@@ -320,7 +325,7 @@ mod tests {
             let room = &mut without_access.channel.rooms[0];
             match flag {
                 "reading" => room.reading = false,
-                "authorized" => room.authorized = false,
+                "authorized" => room.can.clear(),
                 "available" => room.available = false,
                 _ => room.picture = None,
             }

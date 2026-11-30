@@ -26,7 +26,7 @@ export type TextReactionResult = {
   event: (ReactionEvent & { target: Extract<ReactionTarget, { type: 'message' }> }) | null;
 };
 
-const conversationRoomSchema = roomSchema.pick({ id: true, authorized: true, available: true, reading: true })
+const conversationRoomSchema = roomSchema.pick({ id: true, can: true, available: true, reading: true })
   .extend({ delivery: roomSchema.shape.delivery.unwrap().pick({ hostSessionId: true, bindingId: true }).optional() });
 const conversationStateSchema = z.object({
   channel: snapshotSchema.shape.channel.pick({ hostingMode: true })
@@ -343,7 +343,7 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
       this.state = event.state;
       const room = this.state.channel.rooms.find(room => room.id === this.roomId);
       // All pending conversation records belong to the one selected room and its previous binding.
-      if (!room?.authorized || !room.available || room.delivery?.bindingId !== previous) {
+      if (!room?.can.includes('read') || !room.available || room.delivery?.bindingId !== previous) {
         for (const [id, pending] of this.pending) {
           if (expectsWriterResult(pending.expects))
             this.complete(id, undefined, new Error('room_unavailable'));

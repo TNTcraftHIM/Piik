@@ -401,8 +401,6 @@ export const ja = {
   "channel.siteSettings.site": "サイト",
   "channel.siteSettings.rooms": "部屋",
   "channel.siteSettings.roomId": "部屋 ID {id}",
-  "channel.siteSettings.removeNamedRoom": "「{name}」を一覧から削除",
-  "channel.siteSettings.deleteNamedRoom": "「{name}」を削除",
   "channel.siteSettings.backup": "バックアップ",
   "channel.siteSettings.askUnnamedMemberName": "ニックネーム未設定のメンバーに入力を案内する",
   "channel.siteSettings.siteName": "サイト名",

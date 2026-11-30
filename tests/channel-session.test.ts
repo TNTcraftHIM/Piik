@@ -172,9 +172,9 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
   const socket = ChannelSocket.current;
   await socket.onopen?.();
   socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: {
-    channel: { id: "domain", name: "Friends", icon: "future-domain_7", ownerId: "self", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: window, userCount: 1, managedRoomIds: roomIds,
+    channel: { id: "domain", name: "Friends", icon: "future-domain_7", ownerId: "self", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: window, userCount: 1,
       rooms: roomIds.map(id => ({ id, name: id, icon: "couch", creatorId: "self", access: "public",
-        hidden: false, hasPassword: false, authorized: true, canManage: true,
+        hidden: false, hasPassword: false, can: ["read", "manage", "moderate", "remove"],
         participantSessionIds: id === "first" ? ["endpoint"] : [],
         historyLineage: crypto.randomUUID(), lastMessageSeq: 0, fileActivity: [],
         available: true, reading: id === "first", capabilities: { attachments: true },
@@ -1587,7 +1587,7 @@ test("a resumed site closes the selected room's interaction when admission was r
     expect(interaction.getSnapshot().messages).toHaveLength(1);
     const state = structuredClone(session.getSnapshot().state!);
     const room = state.channel.rooms[0];
-    room.authorized = false;
+    room.can = [];
     room.reading = false;
     room.participantSessionIds = [];
     delete room.delivery;
@@ -1596,7 +1596,7 @@ test("a resumed site closes the selected room's interaction when admission was r
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
     resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
-    expect(session.getSnapshot().state?.channel.rooms[0].authorized).toBe(false);
+    expect(session.getSnapshot().state?.channel.rooms[0].can).not.toContain("read");
     expect(session.getSnapshot().interactionsByRoom.has("first")).toBe(false);
     expect(interaction.getSnapshot()).toMatchObject({ peerId: null, messages: [] });
   } finally { session.close(); }
@@ -1947,7 +1947,7 @@ test("App hosting uses its own participant while Browser rooms retain their page
     expect(session.getSnapshot().appConnected).toBe(true);
     const late = session.appConnectionMetrics("first"), rejectedLate = expect(late).rejects.toThrow("room_context_changed");
     const lateReply = app.sent.at(-1)!;
-    metricsState.channel.rooms[0].authorized = false;
+    metricsState.channel.rooms[0].can = [];
     socket.receive({ type: "state", state: metricsState });
     app.receive({ id: lateReply.id, result: metrics });
     await rejectedLate;
@@ -2041,7 +2041,7 @@ test("unfamiliar screen audience readiness preserves the Domain connection and t
     expect(close).not.toHaveBeenCalled();
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null, state: {
       subscriptions: ["screen"], users: [{ name: "Renamed" }],
-      channel: { rooms: expect.arrayContaining([expect.objectContaining({ id: "first", authorized: true })]) },
+      channel: { rooms: expect.arrayContaining([expect.objectContaining({ id: "first", can: expect.arrayContaining(["read"]) })]) },
     } });
     const state = session.getSnapshot().state!;
     const screen = state.publications[0];
@@ -6342,7 +6342,6 @@ test.each(["room_already_hosted", "room_creation_restricted", "storage_failed"])
     socket.receive({ type: "reply", requestId: register.requestId, result: { type: "done" } });
     const state = structuredClone(session.getSnapshot().state!);
     state.channel.ownerId = "operator";
-    state.channel.managedRoomIds = [];
     state.channel.rooms[1].access = "private";
     state.channel.rooms[1].hidden = true;
     if (denial === "room_creation_restricted") {
@@ -6711,20 +6710,21 @@ test("hosted storage failure preserves directory access for a deletion retry", a
   const { session, socket } = await setup();
   try {
     const state = session.getSnapshot().state!;
-    const channel = { ...state.channel, hostingMode: "hosted" as const, managedRoomIds: ["first", "second"] };
+    const channel = { ...state.channel, hostingMode: "hosted" as const };
     socket.receive({ type: "state", state: { ...state, channel } });
 
     const surface = new AbortController();
     const deleting = session.deleteRoom("first", true, surface.signal);
     const failure = expect(deleting).rejects.toThrow("hosted_room_deletion_failed");
     const request = socket.sent.at(-1)!;
-    const hidden = { ...channel, rooms: channel.rooms.filter(room => room.id !== "first") };
+    // The removal is pending at the site: no row, and the identifier among what this viewer may remove.
+    const hidden = { ...channel, rooms: channel.rooms.filter(room => room.id !== "first"), removableRooms: [{ id: "first" }] };
     socket.receive({ type: "state", state: { ...state, channel: hidden } });
     surface.abort();
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code: "storage_failed" } });
     await failure;
     expect(session.getSnapshot()).toMatchObject({
-      error: "hosted_room_deletion_failed", errorRoomId: "first", state: { channel: { managedRoomIds: expect.arrayContaining(["first"]) } },
+      error: "hosted_room_deletion_failed", errorRoomId: "first", state: { channel: { removableRooms: [{ id: "first" }] } },
     });
     expect(session.getSnapshot().pending.has("delete:first")).toBe(false);
 
@@ -6737,11 +6737,11 @@ test("hosted storage failure preserves directory access for a deletion retry", a
     const retry = session.deleteRoom("first", true);
     const retryRequest = socket.sent.at(-1)!;
     expect(retryRequest).toMatchObject({ type: "delete_room", roomId: "first", deleteData: true });
-    socket.receive({ type: "state", state: { ...state, channel: { ...hidden, managedRoomIds: hidden.managedRoomIds.filter(id => id !== "first") } } });
+    socket.receive({ type: "state", state: { ...state, channel: { ...hidden, removableRooms: [] } } });
     socket.receive({ type: "reply", roomId: "first", requestId: retryRequest.requestId, result: { type: "deleted", dataRemoved: true } });
     await expect(retry).resolves.toEqual({ dataRemoved: true });
     expect(session.getSnapshot().error).toBeNull();
-    expect(session.getSnapshot().state?.channel.managedRoomIds).not.toContain("first");
+    expect(session.getSnapshot().state?.channel.removableRooms).toEqual([]);
   } finally { session.close(); }
 });
 
@@ -6928,7 +6928,7 @@ test("topology reads reject late data after binding access account or selection 
       const request = socket.sent.at(-1)!;
       const state = structuredClone(initial);
       if (change === "binding") state.channel.rooms[0].delivery!.bindingId = "replacement";
-      else if (change === "access") state.channel.rooms[0].authorized = false;
+      else if (change === "access") state.channel.rooms[0].can = [];
       else if (change === "account") {
         state.sessions[0].userId = "replacement-user";
         state.users = [{ id: "replacement-user", name: "Other account", version: profileVersion }];
@@ -7538,7 +7538,7 @@ test.each(["revoked access", "changed binding", "closed session"] as const)("%s 
     const rejected = expect(sending).rejects.toThrow(code);
     const state = structuredClone(session.getSnapshot().state!);
     if (changed === "revoked access") {
-      state.channel.rooms[0].authorized = false;
+      state.channel.rooms[0].can = [];
       delete state.channel.rooms[0].delivery;
       socket.receive({ type: "state", state });
     } else if (changed === "changed binding") {
@@ -10241,7 +10241,7 @@ test("cancelled and failed file responses retire queued chunks under backpressur
     pc.connected();
     const control = new RoomDataChannel("piik-room", { ordered: true });
     pc.ondatachannel!({ channel: control }); control.open();
-    files.update(holder, { domainId: "test", userId: holder }, [plan], [{ id: "first", authorized: true, available: true }] as never,
+    files.update(holder, { domainId: "test", userId: holder }, [plan], [{ id: "first", can: ["read"], available: true }] as never,
       [{ peerId: viewer, rooms: ["first"] }]);
     files.confirmed("first", { seq: 1, attachments: [attachment] } as never,
       [{ id: attachment.id, file: new File([bytes], attachment.name), attachment }]);
@@ -10324,7 +10324,7 @@ test("rejected file admission cancels its shared-core consumer and releases the 
   const files = new ChannelAttachments(async command => { if (command.type === "file_receive" && command.enabled) throw new Error("forbidden"); }, async () => {});
   const key = { roomId: "room", messageSeq: 1, attachmentId: crypto.randomUUID() };
   files.update("session", { domainId: "domain", userId: "user" }, [],
-    [{ id: key.roomId, authorized: true, available: true }] as import("../src/client/channel/protocol").ChannelRoom[], []);
+    [{ id: key.roomId, can: ["read"], available: true }] as import("../src/client/channel/protocol").ChannelRoom[], []);
   const attachment = { id: key.attachmentId, name: "file", size: 1, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   try {
     await expect(files.download(key, attachment)).rejects.toThrow("forbidden");
@@ -10369,7 +10369,7 @@ test.each(["initial", "resume"])("a stale %s file admission cannot retire a repl
   });
   const upstream = new rust.FileDelivery(source);
   upstream.update(JSON.stringify([{ ...plan, upstream: null, downstream: [receiver], receiving: false }]), JSON.stringify([[receiver, ["room"]]]), 0n);
-  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", authorized: true, available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
+  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
   const oldAbort = new AbortController(), newAbort = new AbortController();
   const first = files.content(key, attachment, oldAbort.signal);
   void first.catch(() => {});
@@ -11502,7 +11502,7 @@ test.each(["reconnected", "cancelled", "rejected", "revoked", "rebound"] as cons
       await stopping;
       expect(await completion).toMatchObject({ name: "AbortError" });
     } else if (outcome === "revoked" || outcome === "rebound") {
-      if (outcome === "revoked") state.channel.rooms[0].authorized = false;
+      if (outcome === "revoked") state.channel.rooms[0].can = [];
       else state.channel.rooms[0].delivery!.bindingId = "new-binding";
       socket.receive({ type: "state", state });
       expect(session.getSnapshot().interactionsByRoom.has("first")).toBe(false);
@@ -11884,7 +11884,7 @@ test.each(["error", "unavailable", "unauthorized"])("failed browse acquisition r
     if (failure === "error") socket.receive({ type: "reply", requestId: second.requestId, result: { type: "error", code: "room_forbidden" } });
     else {
       if (failure === "unavailable") state.channel.rooms[1].available = false;
-      else state.channel.rooms[1].authorized = false;
+      else state.channel.rooms[1].can = [];
       socket.receive({ type: "state", state });
     }
     await vi.waitFor(() => expect(socket.sent.slice(start)).toContainEqual({ type: "browse", roomId: "first", active: false }));
@@ -13212,7 +13212,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
     admission.receive({ type: "reply", requestId: registration.requestId, result: { type: "done" } });
     const restored = structuredClone(state);
     restored.channel.rooms = [{ id: "imported", name: "First", creatorId: "archived-user", icon: "couch", access: "public", hidden: false, hasPassword: false,
-      authorized: true, canManage: true, can: [], voiceBitrate: 64_000, relayCapacity: 2, relayOverride: null, participantSessionIds: [], lastMessageSeq: 0, fileActivity: [], available: true, reading: false, capabilities: { attachments: true },
+      can: ["read", "manage", "moderate", "remove"], voiceBitrate: 64_000, relayCapacity: 2, relayOverride: null, participantSessionIds: [], lastMessageSeq: 0, fileActivity: [], available: true, reading: false, capabilities: { attachments: true },
       delivery: { hostSessionId: "new-endpoint", bindingId: "imported-binding" } }];
     admission.receive({ type: "state", state: restored });
     await vi.waitFor(() => expect(admission.sent.some(command => command.type === "browse" && command.roomId === "imported")).toBe(true));
@@ -13267,7 +13267,7 @@ test.each(["tail", "first"])("late bulk %s fragments from a cancelled file canno
       return output.filter((next: { type: string }) => next.type === "send_chunk").map((next: { frame: number[] }) => Uint8Array.from(next.frame));
     });
   };
-  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", authorized: true, available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
+  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
   const old = new AbortController(), next = new AbortController();
   const first = files.content(key, attachment, old.signal); void first.catch(() => {});
   try {
@@ -13318,7 +13318,7 @@ test("a delayed source busy error cannot fail a cancelled file's successful retr
   const pulls: string[] = [], files = new ChannelAttachments(async () => {}, async (_peer, kind, data, allowed) => {
     if (allowed() && kind === "control" && JSON.parse(data as string).type === "pull") pulls.push(data as string);
   });
-  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", authorized: true, available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
+  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
   const old = new AbortController(), next = new AbortController();
   const first = files.content(key, attachment, old.signal); void first.catch(() => {});
   try {
@@ -14257,7 +14257,7 @@ test.each([
   const screen = { id: latest.id, userId: original.userId, sessionId: original.sessionId, roomId: original.roomId, kind: "screen",
     predecessor: middle.predecessor, paused: false, audience: [], source: { kind: "screen", name: "Display" }, title: null };
   const channel = mode === "revoked" ? {
-    ...base.channel, rooms: base.channel.rooms.map(room => room.id === original.roomId ? { ...room, authorized: false } : room),
+    ...base.channel, rooms: base.channel.rooms.map(room => room.id === original.roomId ? { ...room, can: [] } : room),
   } : base.channel;
   const final = { ...base, channel, watchActivities: kind === "watch" ? [latest] : [], publications: kind === "screen" ? [screen] : [] };
   try {
@@ -14379,7 +14379,7 @@ test.each(["watching", "left", "revoked"] as const)("watch replacement obtains a
       await left;
     }
     const successor = { ...activity, id: "watch-two", predecessor: { kind: "watch", id: activity.id }, source: { kind: "media", url: "https://media.test/two.mp4" } };
-    const channel = { ...snapshot.channel, rooms: snapshot.channel.rooms.map(room => status === "revoked" && room.id === "first" ? { ...room, authorized: false } : room) };
+    const channel = { ...snapshot.channel, rooms: snapshot.channel.rooms.map(room => status === "revoked" && room.id === "first" ? { ...room, can: [] } : room) };
     socket.receive({ type: "state", state: { ...snapshot, channel, watchActivities: [successor], watchSubscriptions: [] } });
     const joins = socket.sent.filter(c => c.type === "join_watch" && c.id === successor.id);
     expect(joins).toHaveLength(status === "watching" ? 1 : 0);
@@ -16989,7 +16989,7 @@ test.each(["unwatch", "closed", "disconnected", "replaced", "revoked", "removed"
     else {
       if (mode === "replaced") state.publications[0].sessionId = "replacement-source";
       if (mode === "removed") state.publications.shift();
-      if (mode === "revoked") state.channel.rooms[0].authorized = false;
+      if (mode === "revoked") state.channel.rooms[0].can = [];
       if (mode === "rebound") state.channel.rooms[0].delivery!.bindingId = "new-binding";
       socket.receive({ type: "state", state });
     }
@@ -17118,7 +17118,7 @@ test.each(["leave", "revoke"])("%s ends one pending room's join before its sibli
     if (end === "leave") await session.leaveVoice("first");
     else {
       const state = structuredClone(session.getSnapshot().state!);
-      state.channel.rooms.find(room => room.id === "first")!.authorized = false;
+      state.channel.rooms.find(room => room.id === "first")!.can = [];
       socket.receive({ type: "state", state });
     }
     expect(await first).toMatchObject({ name: "AbortError" });
@@ -17308,7 +17308,7 @@ test("revoked access retires a Browser capture awaiting its first publish confir
     const id = (publish.publication as { id: string }).id;
     const snapshot = session.getSnapshot().state!;
     socket.receive({ type: "state", state: { ...snapshot, channel: { ...snapshot.channel,
-      rooms: snapshot.channel.rooms.map(room => room.id === "first" ? { ...room, authorized: false } : room) } } });
+      rooms: snapshot.channel.rooms.map(room => room.id === "first" ? { ...room, can: [] } : room) } } });
     await vi.waitFor(() => expect(video.stop).toHaveBeenCalled());
     expect(sound.stop).toHaveBeenCalled();
     expect(await result).toMatchObject({ name: "AbortError" });
@@ -18486,7 +18486,7 @@ test("a full upstream control queue preserves an admitted sibling file range", a
   try {
     pc.connected();
     const control = pc.channels[0]; control.open();
-    files.update(relay, { domainId: "test", userId: relay }, [plan], [{ id: "first", available: true, authorized: true }] as never,
+    files.update(relay, { domainId: "test", userId: relay }, [plan], [{ id: "first", available: true, can: ["read"] }] as never,
       [holder, fast, slow].map(peerId => ({ peerId, rooms: ["first"] })));
     source.update(JSON.stringify([{ ...plan, upstream: null, downstream: [relay] }]), JSON.stringify([[relay, ["first"]]]), 0n);
     pull(fast, 65536);

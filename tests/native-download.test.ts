@@ -88,7 +88,7 @@ test("confirmed attachment receipts restore only for the current identity and or
   const reveal = vi.fn().mockResolvedValue("unavailable");
   Object.assign(f.view, { piikRevealDownload: reveal });
   const scope = { domainId: "domain", userId: "alice" };
-  const rooms = [{ id: "room", authorized: true }] as ChannelRoom[];
+  const rooms = [{ id: "room", can: ["read"] }] as ChannelRoom[];
   const key = { roomId: "room", messageSeq: 1, attachmentId: "file" };
   const receipt = "a2ba9eea-8aa4-4ce9-97f2-3ff030242412";
   const file = { id: key.attachmentId, name: "saved.txt", size: 5, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
@@ -191,7 +191,7 @@ test("same-named saves keep their results across room switches, retries, and his
   const inline = { data: btoa("GIF89a"), mediaType: file.mediaType, original: true, width: 1, height: 1 };
   const scope = { domainId: "domain", userId: "reader" };
   const select = (roomId: string) => files.update("endpoint", scope, [], [first, second].map(key => ({
-    id: key.roomId, authorized: true, available: true, reading: key.roomId === roomId,
+    id: key.roomId, can: ["read"], available: true, reading: key.roomId === roomId,
   })) as ChannelRoom[], []);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
@@ -239,7 +239,7 @@ test("closing a panel or revealing an obsolete receipt cannot release the room's
   vi.spyOn(files, "content").mockResolvedValue(new File(["owned"], file.name));
 
   try {
-    files.update("session", { domainId: "domain", userId: "reader" }, [], [{ id: key.roomId, authorized: true }] as ChannelRoom[], []);
+    files.update("session", { domainId: "domain", userId: "reader" }, [], [{ id: key.roomId, can: ["read"] }] as ChannelRoom[], []);
     await vi.waitFor(() => expect(files.hasSavedCopy(key, file)).toBe(true));
     const surface = { ownerDocument: panel.document } as Element;
     const locating = files.revealSavedCopy(key, file, surface);
@@ -338,7 +338,7 @@ test("a cancelled repeat save preserves the first confirmed receipt while Indexe
     return new Promise(resolve => { commit = resolve; });
   });
   try {
-    files.update("session", {domainId: "domain", userId: "reader"}, [], [{id: key.roomId, authorized: true}] as ChannelRoom[], []);
+    files.update("session", {domainId: "domain", userId: "reader"}, [], [{id: key.roomId, can: ["read"]}] as ChannelRoom[], []);
     await files.download(key, file);
     f.report(f.clicked[0].href, {status: "saved", receipt});
     await files.download(key, file);

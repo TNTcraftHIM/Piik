@@ -1,12 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { can, roomCreationPolicySchema, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
-import { ChannelSettingsDialog, ChannelSettingsError, ChannelSettingsTabs } from "./ChannelSettingsDialog";
+import { ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
 import { BackupControls } from "./BackupControls";
@@ -112,7 +111,6 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
                   disabled={!canSaveRooms} />
               </div>
             </form>
-            {task === "rooms" && <ChannelUnopenedRooms channel={channel} disabled={disabled} />}
           </section>}
           <section id={`${id}-backup`} role={manages ? "tabpanel" : undefined} aria-labelledby={manages ? `${id}-backup-tab` : undefined} hidden={task !== "backup"}>
             <h3>{t("channel.siteSettings.siteBackup")}</h3>
@@ -124,59 +122,4 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
       </div>
     </ChannelSettingsDialog>}
   </>;
-}
-
-/** A room with a row is removed in its own settings. What is left here is what the site lists and cannot show as a room. */
-function ChannelUnopenedRooms({ channel, disabled }: { channel: ChannelController; disabled: boolean }) {
-  const { t } = useCopy();
-  const headingId = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
-  const directory = channel.state?.channel;
-  const deleteData = directory?.hostingMode === "hosted";
-  const shown = new Set(directory?.rooms.map(room => room.id));
-  const ids = (directory?.managedRoomIds ?? []).filter(id => !shown.has(id)).sort();
-  const failed = channel.errorRoomId && !shown.has(channel.errorRoomId) && !ids.includes(channel.errorRoomId) ? channel.errorRoomId : null;
-  if (ids.length === 0 && !failed) return null;
-  return <section className="c3-site-room-directory" aria-labelledby={headingId}>
-    <h3 ref={heading} id={headingId} tabIndex={-1}>{t("channel.siteSettings.unopenedRooms")}</h3>
-    <p>{t("channel.siteSettings.unopenedRoomsNote")}</p>
-    <ul>
-      {ids.map(id => <DirectoryRoom key={id} id={id} label={t("channel.siteSettings.roomId", { id })} channel={channel}
-        directoryHeading={heading} deleteData={deleteData} disabled={disabled} />)}
-    </ul>
-    {failed && <div>
-      <span>{t("channel.siteSettings.roomId", { id: failed })}</span>
-      <ChannelSettingsError error={channel.error} />
-    </div>}
-  </section>;
-}
-
-function DirectoryRoom({ id, label, channel, directoryHeading, deleteData, disabled }: {
-  id: string; label: string; channel: ChannelController; directoryHeading: RefObject<HTMLHeadingElement | null>;
-  deleteData: boolean; disabled: boolean;
-}) {
-  const { t } = useCopy();
-  const { error, run } = useSettingsAction();
-  const removing = channel.pending.has(`delete:${id}`);
-  const row = useRef<HTMLLIElement>(null);
-  useLayoutEffect(() => {
-    const element = row.current;
-    return () => {
-      if (element?.contains(element.ownerDocument.activeElement)) directoryHeading.current?.focus();
-    };
-  }, [directoryHeading]);
-  return <li ref={row}>
-    <span>{label}</span>
-    <ChannelInlineConfirm key={String(deleteData)} label={t(deleteData ? "room.action.delete" : "room.action.remove")}
-      accessibleLabel={t(deleteData ? "channel.siteSettings.deleteNamedRoom" : "channel.siteSettings.removeNamedRoom", { name: label })}
-      question={t(deleteData ? "room.settings.confirmHostedDelete" : "room.settings.confirmRemove", { name: label })}
-      busy={removing} disabled={disabled}
-      onConfirm={() => {
-        void run(async signal => {
-          const result = await channel.deleteRoom(id, deleteData, signal);
-          if (deleteData && !result.dataRemoved) throw new Error("room_data_removal_unconfirmed");
-        });
-      }} />
-    <ChannelSettingsError error={error ?? (channel.errorRoomId === id ? channel.error : null)} />
-  </li>;
 }

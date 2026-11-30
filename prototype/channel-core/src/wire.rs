@@ -927,8 +927,6 @@ pub struct Room {
     pub relay_override: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_relay: Option<ServiceRelay>,
-    pub authorized: bool,
-    pub can_manage: bool,
     /// What this viewer may ask for here: its writer's names, then the site's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub can: Vec<Permission>,
@@ -943,6 +941,29 @@ pub struct Room {
     pub delivery: Option<RoomDelivery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<Uuid>>,
+}
+
+impl Room {
+    pub fn reads(&self) -> bool {
+        self.can.contains(&Permission::Read)
+    }
+
+    pub fn manages(&self) -> bool {
+        self.can.contains(&Permission::Manage)
+    }
+}
+
+/// A room the site lets this viewer remove and that has no row for them:
+/// enough to recognise it, and nothing about who is in it or how it is entered.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovableRoom {
+    pub id: String,
+    /// Absent where the site keeps only the identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<RoomIcon>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -1168,10 +1189,15 @@ pub struct ChannelInfo {
     pub hosting_mode: HostingMode,
     pub room_creation_policy: RoomCreationPolicy,
     pub ask_unnamed_member_name: bool,
+    /// The operator's inventory of the site's bindings; absent for everyone else.
+    /// A page that hands its snapshot back for routing does not carry it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub managed_room_ids: Vec<String>,
     /// What this viewer may ask of the site itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub can: Vec<Permission>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removable_rooms: Vec<RemovableRoom>,
     pub user_count: usize,
     pub history_window: usize,
     pub id: Uuid,
@@ -1237,7 +1263,9 @@ pub struct ConversationChannelInfo {
 #[derive(Clone, Serialize)]
 pub struct ConversationRoomInfo {
     pub id: String,
-    pub authorized: bool,
+    /// The same names the full row carries.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<Permission>,
     pub available: bool,
     pub reading: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

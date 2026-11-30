@@ -10,6 +10,7 @@ import { channelConnectionGraph, channelConnectionRows, connectionMemberNames } 
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
 import type { NativeConnectionMetrics } from "../src/client/channel/app-link";
+import { can } from "../src/client/channel/protocol";
 import { say, type CopyKey } from "../src/client/ui/copy";
 import { screenAudience } from "../src/client/channel/presentation";
 
@@ -42,7 +43,7 @@ describe("connection sampling lifetime", () => {
     const cleanup = runInNewContext(ts.transpileModule(`(${effect})()`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText, {
-      active: true, ownerDocument, room: { authorized: true, available: true, delivery: {} },
+      active: true, ownerDocument, can, room: { can: ["read"], available: true, delivery: {} },
       current: { current: channel }, roomId: "room", selected: "", scope: "scope", sessionId: "self",
       AbortController, Map, Promise, collectNativeConnectionMetrics, hasSelectedLocalDisplay: () => false,
       setResult: (value: typeof updates[number]) => updates.push(value),

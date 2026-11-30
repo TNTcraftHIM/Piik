@@ -402,8 +402,6 @@ export const ko = {
   "channel.siteSettings.site": "사이트",
   "channel.siteSettings.rooms": "방",
   "channel.siteSettings.roomId": "방 ID {id}",
-  "channel.siteSettings.removeNamedRoom": "목록에서 {name} 제거",
-  "channel.siteSettings.deleteNamedRoom": "{name} 삭제",
   "channel.siteSettings.backup": "백업",
   "channel.siteSettings.askUnnamedMemberName": "닉네임이 없는 멤버에게 입력 안내 표시",
   "channel.siteSettings.siteName": "사이트 이름",

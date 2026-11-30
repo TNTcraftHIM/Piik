@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { ChannelRoom } from "./protocol";
+import { can } from "./protocol";
 
-type Room = Pick<ChannelRoom, "id" | "authorized" | "available" | "lastMessageSeq" | "historyLineage" | "delivery">;
+type Room = Pick<ChannelRoom, "id" | "can" | "available" | "lastMessageSeq" | "historyLineage" | "delivery">;
 type Positions = Record<string, number>;
 const sequence = z.number().int().nonnegative();
 const savedMarkers = z.record(z.string(), z.object({ seq: sequence, lineage: z.string() }));
@@ -27,7 +28,7 @@ export class RoomReadMarkers {
       this.observed.clear();
     }
     if (!key) return this.positions;
-    if (changedIdentity || rooms.some(room => room.authorized && room.available && room.delivery
+    if (changedIdentity || rooms.some(room => can(room, "read") && room.available && room.delivery
       && this.observed.get(room.id)?.lineage !== room.historyLineage)) this.load(key);
     return this.update(rooms, true);
   }
@@ -39,7 +40,7 @@ export class RoomReadMarkers {
   }
 
   advance(rooms: readonly Room[], roomId: string, seq: number): Positions {
-    const room = rooms.find(room => room.id === roomId && room.authorized);
+    const room = rooms.find(room => room.id === roomId && can(room, "read"));
     if (!this.key || !room?.available || !room.delivery || !room.historyLineage || Math.min(seq, room.lastMessageSeq) <= (this.positions[roomId] ?? 0)) return this.positions;
     this.load(this.key);
     return this.update(rooms, false, { roomId, seq });
@@ -54,7 +55,7 @@ export class RoomReadMarkers {
     let changed = false;
     const next: Positions = {};
     for (const room of rooms) {
-      if (!room.authorized) continue;
+      if (!can(room, "read")) continue;
       const id = room.id, record = this.saved[id];
       const lineage = room.available && room.delivery ? room.historyLineage : undefined;
       const observed = this.observed.get(id);

@@ -1041,7 +1041,7 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
     let room = |id, available, delivery| {
         json!({
             "id":id,"name":id,"icon":"couch","creatorId":owner,"access":"private","hidden":true,
-            "hasPassword":false,"voiceBitrate":64_000,"authorized":true,"canManage":false,"available":available,
+            "hasPassword":false,"voiceBitrate":64_000,"can":["read"],"available":available,
             "reading":false,"lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":false},"delivery":delivery
         })
     };
@@ -1564,7 +1564,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
             let room = |id| {
                 json!({
                     "id":id,"name":id,"icon":"couch","creatorId":user,"access":"public","hidden":false,
-                    "hasPassword":false,"voiceBitrate":64_000,"authorized":true,"canManage":true,"available":true,
+                    "hasPassword":false,"voiceBitrate":64_000,"can":["read","manage"],"available":true,
                     "reading":false,"lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":false},
                     "delivery":{"hostSessionId":Uuid::new_v4(),"bindingId":binding}
                 })
@@ -1651,7 +1651,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 "replaced" => {
                     state.channel.rooms[0].delivery.as_mut().unwrap().binding_id = Uuid::new_v4()
                 }
-                "revoked" => state.channel.rooms[0].authorized = false,
+                "revoked" => state.channel.rooms[0].can.clear(),
                 _ => unreachable!(),
             }
             session.state(state.clone(), &mut socket, BTreeSet::new()).await.unwrap();
@@ -1669,7 +1669,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
             );
 
             state.channel.rooms[0].available = true;
-            state.channel.rooms[0].authorized = true;
+            state.channel.rooms[0].can = vec![piik_channel_core::wire::Permission::Read];
             state.publications = requests
                 .iter()
                 .map(|(id, _, _)| piik_channel_core::wire::PublicationInfo {

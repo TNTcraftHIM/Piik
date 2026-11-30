@@ -244,18 +244,16 @@ impl RoomNetwork {
         &self.states[&connection]
     }
 
-    /// The row of someone the site lets remove a room they do not read:
-    /// it says the room exists, and nothing in it lets them in.
+    /// What someone the site lets remove a room they do not read is told of it:
+    /// an entry with its name, and no row.
     #[allow(dead_code)]
     pub fn only_removable(&self, connection: Uuid, room: &str) -> bool {
-        self.state(connection).channel.rooms.iter().any(|row| {
-            row.id == room
-                && row.can == [piik_channel_core::wire::Permission::Remove]
-                && !row.authorized
-                && !row.can_manage
-                && !row.available
-                && row.delivery.is_none()
-        })
+        let channel = &self.state(connection).channel;
+        channel.rooms.iter().all(|row| row.id != room)
+            && channel
+                .removable_rooms
+                .iter()
+                .any(|entry| entry.id == room && entry.name.is_some() && entry.icon.is_some())
     }
 
     /// Screens whose delivery failed to this endpoint: its own audience entries,

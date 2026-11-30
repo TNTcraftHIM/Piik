@@ -454,7 +454,7 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
         300,
     );
     let revoked = finish(&mut core, &mut host, resumed_connection, revoke, 300);
-    assert!(!state(&revoked, native_connection).channel.rooms[0].authorized);
+    assert!(!state(&revoked, native_connection).channel.rooms[0].reads());
     assert!(state(&revoked, native_connection).channel.rooms[0]
         .delivery
         .is_none());

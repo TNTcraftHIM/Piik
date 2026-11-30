@@ -16,6 +16,7 @@ import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../nat
 import { useSurfaceDocument } from "../../ui/panel-window";
 import "./channel-connections.css";
 import "./channel-room-controls.css";
+import { can } from "../protocol";
 
 interface Observations {
   scope: string;
@@ -68,7 +69,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
   const scope = JSON.stringify([state?.channel.id, channel.self?.id, sessionId, roomId, room?.delivery?.bindingId,
     selected, screens.find(screen => screen.id === selected)?.sessionId]);
   useEffect(() => {
-    if (!active || !ownerDocument || !room?.authorized || !room.available || !room.delivery) return;
+    if (!active || !ownerDocument || !room || !can(room, "read") || !room.available || !room.delivery) return;
     let stop = () => {};
     // Retain this scope's observations while a read fails.
     let graph: ChannelTopology | null = null, browser: ChannelConnectionSample[] = [], app: ChannelConnectionSample[] = [];
@@ -113,7 +114,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
     ownerDocument.addEventListener("visibilitychange", refresh);
     refresh();
     return () => { stop(); ownerDocument.removeEventListener("visibilitychange", refresh); };
-  }, [active, scope, room?.authorized, room?.available, ownerDocument]);
+  }, [active, scope, can(room, "read"), room?.available, ownerDocument]);
   const preparation = [...new Map((channel.nativePreparation ?? [])
     .filter(attempt => attempt.roomId === roomId && (!selected || attempt.publicationId === selected))
     .map(attempt => [attempt.connectionId, attempt])).values()];
@@ -132,11 +133,11 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
         </option>)}
       </select>
     </label>
-    {!room?.available || !room.authorized || !room.delivery
+    {!room?.available || !can(room, "read") || !room.delivery
       ? <p className="c3-connection-note" role="status"><Glyph name="alert" size={16} />
         <span>{t("connection.unavailable")}</span></p>
       : !observation && <LoadingStatus label="connection.loading" />}
-    {room?.authorized && room.available && room.delivery && preparation.map(attempt => {
+    {room && can(room, "read") && room.available && room.delivery && preparation.map(attempt => {
       const userId = peerUsers.get(attempt.peerId);
       return <p className="c3-connection-note" key={attempt.connectionId}>
         {userId && peerNames.get(userId) || t("voice.participant")} · {t(udpPreparationCopy[attempt.state])}
@@ -144,7 +145,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
     })}
     {observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
-    {room?.authorized && room.available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
+    {room && can(room, "read") && room.available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
       topology={observation.topology} metrics={observation.metrics} showEmpty={!observation.unavailable.length} />}
   </>;
 }

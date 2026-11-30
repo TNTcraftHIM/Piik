@@ -8,9 +8,9 @@ import { ChannelEventDecoder, eventSchema, attachmentSchema, messageSchema, sign
 const picture = "data:image/png;base64,YWJj";
 const version = "a".repeat(64);
 const snapshot = () => ({
-  channel: { id: "domain", name: "Friends", icon: picture, ownerId: null, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 1, managedRoomIds: [], rooms: [{
+  channel: { id: "domain", name: "Friends", icon: picture, ownerId: null, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 1, rooms: [{
     id: "room", name: "Room", icon: "couch", picture: picture as string | null, creatorId: "user", access: "public", hidden: false,
-    hasPassword: false, authorized: true, canManage: false, participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
+    hasPassword: false, can: ["read"], participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
     available: true, reading: true, capabilities: { attachments: true },
   }] },
   users: [{ id: "user", name: "Friend", version }], sessions: [], publications: [], voice: [],
@@ -193,9 +193,10 @@ describe("physical socket site and room pictures", () => {
     expect(decode(decoder, omitted())).not.toHaveProperty("state.channel.rooms[0].picture");
   });
 
-  it.each(["authorized", "available", "reading"] as const)("drops room pictures when %s becomes false", flag => {
+  it.each(["can", "available", "reading"] as const)("drops room pictures when %s is withdrawn", flag => {
     const decoder = new ChannelEventDecoder(); decode(decoder, welcome());
-    const unavailable = snapshot(); unavailable.channel.rooms[0][flag] = false;
+    const unavailable = snapshot();
+    if (flag === "can") unavailable.channel.rooms[0].can = []; else unavailable.channel.rooms[0][flag] = false;
     expect(decode(decoder, { type: "state", state: unavailable })).not.toHaveProperty("state.channel.rooms[0].picture");
     const restored = decode(decoder, omitted());
     if (restored?.type !== "state") throw new Error("Unexpected event");

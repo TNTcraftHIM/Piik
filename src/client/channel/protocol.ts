@@ -43,7 +43,7 @@ export function can(subject: { can: readonly string[] } | null | undefined, perm
 }
 export const roomSchema = z.object({
   id, name: identityNameSchema, icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
-  hidden: z.boolean(), hasPassword: z.boolean(), authorized: z.boolean(), canManage: z.boolean(), can: permissionsSchema,
+  hidden: z.boolean(), hasPassword: z.boolean(), can: permissionsSchema,
   voiceBitrate: z.number().int().min(MIN_AUDIO_BITRATE).max(MAX_AUDIO_SEND_BITRATE).default(DEFAULT_ROOM_VOICE_BITRATE),
   relayCapacity: z.number().int().min(1).max(MAX_RELAY_CAPACITY).default(DEFAULT_RELAY_CAPACITY),
   relayOverride: z.number().int().min(0).max(MAX_RELAY_CAPACITY).nullable().default(null),
@@ -130,7 +130,9 @@ export const snapshotSchema = z.object({
   channel: z.object({
     id, name: identityNameSchema, icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema).max(CHANNEL_ROOM_LIMIT), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(),
     roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
-    managedRoomIds: z.array(id).max(CHANNEL_ROOM_LIMIT), can: permissionsSchema,
+    can: permissionsSchema,
+    // What the site lets this viewer remove and shows no row for: a name where the site holds one, else only the identifier.
+    removableRooms: z.array(z.object({ id, name: identityNameSchema.optional(), icon: roomIconSchema.optional() })).max(CHANNEL_ROOM_LIMIT).default([]),
   }),
   users: z.array(userSummarySchema),
   sessions: z.array(z.object({ id, userId: id, online: z.boolean(), signingKey, ...productVersionSchema.shape })).max(CHANNEL_SESSION_LIMIT),
@@ -254,10 +256,10 @@ export type ChannelUserSummary = z.infer<typeof userSummarySchema>;
 export type ChannelRoom = z.infer<typeof roomSchema>;
 
 export function requireConversationDelivery(
-  room: Pick<ChannelRoom, "authorized" | "available" | "delivery"> | undefined,
+  room: Pick<ChannelRoom, "can" | "available" | "delivery"> | undefined,
 ): NonNullable<ChannelRoom["delivery"]> {
   if (!room) throw new Error("room_unavailable");
-  if (!room.authorized) throw new Error("room_access_required");
+  if (!can(room, "read")) throw new Error("room_access_required");
   if (!room.available) throw new Error("room_host_offline");
   if (!room.delivery) throw new Error("room_unavailable");
   return room.delivery;
@@ -297,7 +299,8 @@ export class ChannelEventDecoder {
         if (sameDomain) inherit(channel, "icon", this.channelIcon);
         if (Array.isArray(channel.rooms)) for (const room of channel.rooms) {
           if (!record(room)) continue;
-          if (room.authorized !== true || room.available !== true || room.reading !== true || room.picture === null) delete room.picture;
+          const reads = Array.isArray(room.can) && room.can.includes("read");
+          if (!reads || room.available !== true || room.reading !== true || room.picture === null) delete room.picture;
           else if (sameDomain && typeof room.id === "string") inherit(room, "picture", this.roomPictures.get(room.id));
         }
       }

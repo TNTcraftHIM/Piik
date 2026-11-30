@@ -9,6 +9,7 @@ import type { ChannelRoom } from "../protocol";
 import { ChannelRoomItem } from "./ChannelRoomItem";
 import { ChannelUser } from "./ChannelUser";
 import { roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
+import { can } from "../protocol";
 
 const MAX_FACES = 4;
 
@@ -23,7 +24,7 @@ export function ChannelRoomListItem({ channel, room, selected, settingsOpen, uno
   const id = useId();
   const state = channel.state;
   const voices = state?.voice.filter(voice => voice.roomId === room.id) ?? [];
-  const present = state && !ordering && room.authorized && room.available
+  const present = state && !ordering && can(room, "read") && room.available
     ? roomPeople(state, room.id, channel.profiles, channel) : [];
   const duplicates = duplicateMemberNames(present);
   const shownFaces = present.length > MAX_FACES ? MAX_FACES - 1 : present.length;
@@ -76,7 +77,7 @@ export function ChannelRoomListItem({ channel, room, selected, settingsOpen, uno
         </span> : undefined}
         voice={voices.some(voice => voice.sessionId === channel.sessionId)} sourceCount={screens.length + watches.length}
         sharing={screens.some(source => channel.ownedScreens.has(source.id)) || watches.some(source => source.sessionId === channel.sessionId)}
-        viewing={state && room.authorized && room.available ? roomSessionViewing(screens, watches, state.subscriptions, channel) : undefined}
+        viewing={state && can(room, "read") && room.available ? roomSessionViewing(screens, watches, state.subscriptions, channel) : undefined}
         onSelect={onSelect} onManage={onManage} />
     {showPeople && <div id={id} className="c3-room-people" role="group" aria-label={room.name} hidden={!peopleOpen}>
       {peopleOpen && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}

@@ -128,7 +128,7 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
         .channel
         .rooms
         .iter()
-        .any(|room| room.id == private && room.authorized));
+        .any(|room| room.id == private && room.reads()));
     let binding = site
         .state(guest)
         .channel

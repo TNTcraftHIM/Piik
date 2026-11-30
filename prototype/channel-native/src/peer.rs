@@ -328,7 +328,7 @@ impl CaptureScope {
     fn is_current(&self, state: &Snapshot) -> bool {
         state.channel.rooms.iter().any(|room| {
             room.id == self.room_id
-                && room.authorized
+                && room.reads()
                 && room
                     .delivery
                     .as_ref()
@@ -1279,7 +1279,7 @@ impl Driver {
                 for (direction, flows) in [("send", &plan.outgoing), ("receive", &plan.incoming)] {
                     for flow in flows.iter().filter(|flow| flow.selected) {
                         let Some(publication) = view.publications.iter().find(|p| p.id == flow.publication_id) else { continue };
-                        let Some(delivery) = view.channel.rooms.iter().find(|r| r.id == publication.room_id && r.authorized && r.available)
+                        let Some(delivery) = view.channel.rooms.iter().find(|r| r.id == publication.room_id && r.reads() && r.available)
                             .and_then(|r| r.delivery.as_ref()) else { continue };
                         rows.push(PreparationAttempt { flow_id: flow.id, room_id: publication.room_id.clone(), binding_id: delivery.binding_id,
                             publication_id: publication.id, pair_id: plan.id, connection_id: pair.pc.instance,

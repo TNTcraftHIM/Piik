@@ -153,11 +153,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       return { ...room, ...settings, serviceRelay: { enabled: settings?.allowServiceRelay ?? room.serviceRelay?.enabled ?? true, available: false }, picture: settings?.picture === undefined ? room.picture : settings.picture ?? undefined };
     })].filter(room => !removedRooms.has(room.id));
   const roomIds = new Set(rooms.map(room => room.id));
-  // Another member's hidden room: the site's owner may remove it and cannot read it.
-  const unreadRoom = query.has("unread-room") && !guestPreview && !removedRooms.has("den") && rooms[0] ? { ...rooms[0],
-    id: "den", name: zh ? "Bo 的小屋" : "Bo’s den", icon: "star", creatorId: "sample-bo", access: "private" as const, hidden: true, hasPassword: false,
-    authorized: false, canManage: false, available: false, reading: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
-    participantSessionIds: [], fileActivity: [], lastMessageSeq: 0 } : null;
+  // What the site's owner may remove and has no row for: another member's hidden room by name, a room
+  // its maker took off the list by identifier, and hosted removals that did not finish.
+  const removableRooms = guestPreview ? [] : [
+    ...(query.has("unread-room") ? [{ id: "den", name: zh ? "Bo 的小屋" : "Bo’s den", icon: "star" }] : []),
+    ...(extraRoomId ? [{ id: extraRoomId }] : []),
+  ].filter(room => !removedRooms.has(room.id)).concat(
+    query.has("hosted") && query.get("fails") === "room-data-removal" ? [...removedRooms].map(id => ({ id })) : []);
+  // A sample this person is not admitted to: the site's owner may still remove it.
+  const lockedCan = guestPreview ? [] : ["remove"];
   const publications = (sharingRoom ? [{ audience: [], id: "sample-screen-2", roomId: sharingRoom,
     sessionId: sample.channel.sessionId!, userId: users[0].id, kind: "screen" as const, paused: false,
     source: { kind: "screen" as const, name: "A little place to stay" }, title: null,
@@ -312,13 +316,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ownerId: guestPreview ? "sample-bo" : sample.channel.state!.channel.ownerId, roomCreationPolicy,
     hostingMode: query.has("hosted") || siteForwarding ? "hosted" as const : "lightweight" as const,
     can: [...(!guestPreview || roomCreationPolicy !== "owner_only" ? ["create_room"] : []), ...(guestPreview ? [] : ["manage_site"])],
-    managedRoomIds: guestPreview ? [] : [...roomIds, ...(unreadRoom ? [unreadRoom.id] : []),
-      ...(new URLSearchParams(location.search).has("hosted") && new URLSearchParams(location.search).get("fails") === "room-data-removal" ? removedRooms : []),
-      ...(extraRoomId && !removedRooms.has(extraRoomId) ? [extraRoomId] : [])],
+    removableRooms,
     rooms: [...rooms.map(room => ({ ...room, ...(hostOffline && room.id === "friday" ? { available: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
-      ...(new URLSearchParams(location.search).has("offline-locked") ? { authorized: false, canManage: false } : {}) } : {}),
+      ...(new URLSearchParams(location.search).has("offline-locked") ? { can: lockedCan } : {}) } : {}),
       ...(siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true } } : {}),
-      ...(rosterSample === "unadmitted" && room.id === "studio" ? { authorized: false, canManage: false, reading: false } : {}),
+      ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
       name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
       fileActivity: fileSample && room.id === "friday" && !hostOffline ? [
         { sessionId: "sample-ada-session", sending: true, receiving: false },
@@ -333,10 +335,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           : []),
         ...publications.filter(publication => publication.roomId === room.id).flatMap(publication => [publication.sessionId, ...publication.audience.map(viewer => viewer.sessionId)]),
         ...(watchActivity?.roomId === room.id ? watchSessions : []),
-      ])] })), ...(unreadRoom ? [unreadRoom] : [])]
-      // The preview stands in for both authorities: the names the Core lists from the same facts.
-      .map(room => ({ ...room, can: [...(room.authorized ? ["read"] : []), ...(room.canManage ? ["manage"] : []),
-        ...(room.authorized && (room.canManage || !guestPreview) ? ["moderate"] : []), ...(room.canManage || !guestPreview ? ["remove"] : [])] })),
+      ])] }))],
   }, publications: [...sample.channel.state!.publications.filter(publication => roomIds.has(publication.roomId) && (!watchOnly || publication.kind !== "voice")), ...publications, ...sampleVoice],
     voice: sample.channel.state!.voice.filter(voice => !watchOnly && roomIds.has(voice.roomId) && !(hostOffline && voice.roomId === "friday")),
     users,

@@ -1,5 +1,6 @@
 import type { ChannelRoom, ChannelSnapshot, RoomCreationPolicy, RoomSettings } from "./protocol";
 import { DEFAULT_RELAY_CAPACITY } from "../../shared/core-limits";
+import { can } from "./protocol";
 
 export class RoomCreationInterrupted extends Error {
   constructor(readonly roomId: string | undefined, readonly committed: boolean) {
@@ -29,9 +30,9 @@ export function rememberSimpleShareRoom(key: string | null, roomId: string): voi
 }
 
 /** A temporarily offline host or an ongoing share still belongs to the same room. */
-export function simpleShareRoom<T extends Pick<ChannelRoom, "id" | "creatorId" | "authorized">>(rooms: readonly T[], userId: string,
+export function simpleShareRoom<T extends Pick<ChannelRoom, "id" | "creatorId" | "can">>(rooms: readonly T[], userId: string,
   rememberedId: string | null): T | undefined {
-  return rooms.find(room => room.id === rememberedId && room.creatorId === userId && room.authorized);
+  return rooms.find(room => room.id === rememberedId && room.creatorId === userId && can(room, "read"));
 }
 
 export type RoomDraft = Pick<RoomSettings, "name" | "icon" | "picture" | "access" | "hidden" | "voiceBitrate" | "allowServiceRelay"> & { password: string; removePassword: boolean; relayCapacity: number };

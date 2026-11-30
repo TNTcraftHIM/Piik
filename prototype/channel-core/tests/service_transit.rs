@@ -973,7 +973,7 @@ fn public_read_alone_does_not_keep_withdrawn_service_work() {
         .find(|value| value.id == room)
         .unwrap();
     assert!(
-        service_room.authorized,
+        service_room.reads(),
         "the room setting does not revoke public Read"
     );
     assert!(!service_room.participant_session_ids.contains(&relay));

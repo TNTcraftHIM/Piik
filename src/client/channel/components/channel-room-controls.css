@@ -13,12 +13,6 @@
 .c3-site-creation-options { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .c3-site-creation-options legend { margin-bottom: 8px; padding: 0; font-size: 14px; font-weight: 600; }
 .c3-site-creation-options label { min-height: var(--control-size); }
-.c3-site-room-directory { display: grid; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
-.c3-site-room-directory ul { margin: 0; padding: 0; list-style: none; }
-.c3-site-room-directory li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding-block: 8px; font-size: 13px; }
-.c3-site-room-directory li + li { border-top: 1px solid var(--line); }
-.c3-site-room-directory li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.c3-site-room-directory li > :is(.c3-inline-confirm:has(.c3-inline-confirm-panel), .c3-settings-error) { grid-column: 1 / -1; }
 .c3-check { display: flex; align-items: center; gap: 8px; cursor: pointer; line-height: 1.5; }
 .c3-check input { flex: none; accent-color: var(--action); cursor: pointer; }
 .c3-room-removal { display: grid; gap: 8px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }

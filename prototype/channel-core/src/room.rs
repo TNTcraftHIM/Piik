@@ -7,7 +7,7 @@ use crate::{
     transport::Flow,
     wire::{
         ViewSource, validate_video_settings, AudienceState, FlowState, Kind, PublicationAudience,
-        PublicationInfo, Room, RoomAccess, VideoSettings, VoiceInfo,
+        Permission, PublicationInfo, Room, RoomAccess, VideoSettings, VoiceInfo,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -98,10 +98,9 @@ pub struct RoomRecipient {
     pub transit_endpoint: Option<crate::host::ServiceEndpoint>,
     pub watch_subscriptions: Vec<crate::wire::WatchSubscription>,
     pub watch_bytes: Vec<crate::watch_delivery::WatchBytePlan>,
-    pub authorized: bool,
-    pub can_manage: bool,
+    /// What the room's writer lets this recipient ask for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub can: Vec<crate::wire::Permission>,
+    pub can: Vec<Permission>,
     pub reading: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_availability: Option<crate::wire::FileAvailability>,
@@ -110,6 +109,16 @@ pub struct RoomRecipient {
     pub members: Option<Vec<Uuid>>,
     pub files: Vec<crate::file_room::FilePlan>,
     pub subscriptions: Vec<Uuid>,
+}
+
+impl RoomRecipient {
+    pub fn reads(&self) -> bool {
+        self.can.contains(&Permission::Read)
+    }
+
+    pub fn manages(&self) -> bool {
+        self.can.contains(&Permission::Manage)
+    }
 }
 
 impl RoomRuntime {
@@ -295,8 +304,6 @@ impl RoomRuntime {
             } else {
                 vec![]
             },
-            authorized,
-            can_manage,
             can: self.policy.permissions(member.user_id, site_owner),
             members: can_manage.then(|| self.policy.grants.iter().copied().collect()),
             reading: authorized && self.reading(session),
@@ -343,7 +350,7 @@ impl RoomRuntime {
                     viewer_session_ids: views
                         .iter()
                         .filter_map(|(session, view)| {
-                            (view.authorized
+                            (view.reads()
                                 && view
                                     .watch_subscriptions
                                     .iter()
@@ -356,7 +363,7 @@ impl RoomRuntime {
             history_lineage: self.history_lineage,
             last_message_seq: self.last_message_seq,
             summary: crate::host::RoomSummary::from_policy(&self.policy),
-            picture: if views.values().any(|view| view.authorized && view.reading) {
+            picture: if views.values().any(|view| view.reads() && view.reading) {
                 self.policy.appearance.picture.clone()
             } else {
                 None
@@ -5577,7 +5584,7 @@ mod tests {
             .unwrap();
 
         let admitted = room.snapshot(viewer, viewer_session).unwrap();
-        assert!(admitted.room.authorized);
+        assert!(admitted.room.reads());
         assert!(admitted.room.history_lineage.is_some());
         let projection = room.project(BTreeMap::from([(
             viewer_session,
@@ -5643,9 +5650,9 @@ mod tests {
             0,
         );
         let locked = room.snapshot(viewer, viewer_session).unwrap();
-        assert!(!locked.room.authorized);
+        assert!(!locked.room.reads());
         assert!(locked.room.history_lineage.is_none());
-        assert!(!locked.room.can_manage);
+        assert!(!locked.room.manages());
         assert!(locked.room.participant_session_ids.is_empty());
         assert!(locked.room.file_activity.is_empty());
         assert!(locked.publications.is_empty());
@@ -5664,7 +5671,7 @@ mod tests {
         .unwrap();
         assert!(room.snapshot(viewer, viewer_session).is_none());
         let own = room.snapshot(owner, owner_session).unwrap();
-        assert!(own.room.authorized && own.room.can_manage);
+        assert!(own.room.reads() && own.room.manages());
         assert_eq!(own.publications.len(), 2);
         assert!(own
             .publications

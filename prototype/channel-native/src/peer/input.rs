@@ -371,6 +371,7 @@ pub(super) mod tests {
                 ask_unnamed_member_name: false,
                 managed_room_ids: vec![],
                 can: vec![],
+                removable_rooms: vec![],
                 user_count: 0,
                 history_window: 100,
                 id: id(10),
