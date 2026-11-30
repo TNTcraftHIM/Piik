@@ -37,8 +37,10 @@ export function limitWatchReads(read: WatchByteReader): WatchByteReader {
   };
 }
 
-export function canReadWatchResources(): boolean {
-  return globalThis.isSecureContext === true && "serviceWorker" in navigator && typeof MessageChannel !== "undefined" && typeof ReadableStream !== "undefined";
+export function watchResourceUnavailable() {
+  if (globalThis.isSecureContext !== true) return "watch_peer_requires_secure_context";
+  if (!("serviceWorker" in navigator) || typeof MessageChannel === "undefined" || typeof ReadableStream === "undefined")
+    return "watch_media_unsupported";
 }
 
 export function hasWatchMediaSource(): boolean {
@@ -51,7 +53,8 @@ const resourceIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 /** A page owns the reader lease; the worker holds only the current fetch's port. */
 export async function openWatchResource(resourceId: string, read: WatchByteReader, signal: AbortSignal): Promise<WatchResourceLease> {
   signal.throwIfAborted();
-  if (!canReadWatchResources()) throw new Error("watch_peer_requires_secure_context");
+  const unavailable = watchResourceUnavailable();
+  if (unavailable) throw new Error(unavailable);
   if (!resourceIdPattern.test(resourceId)) throw new Error("watch_media_failed");
   await new Promise<void>((resolve, reject) => {
     let finished = false, registered = false;

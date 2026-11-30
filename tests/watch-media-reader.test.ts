@@ -1,6 +1,6 @@
 import Hls from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
-import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, needsPeerWatchProbe, probeWatchHls, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
+import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
 import { M3U8Parser, watchHlsFailure } from "../src/client/channel/watch-hls";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { t } from "../src/client/ui/copy";
@@ -238,6 +238,7 @@ test("HLS can receive through the Reader when Service Workers are unavailable", 
 test("DASH requires MSE even when the worker can receive HLS and files", () => {
   vi.stubGlobal("isSecureContext", true); vi.stubGlobal("navigator", { serviceWorker: {} });
   vi.stubGlobal("MediaSource", {});
+  expect(peerWatchUnavailable("dash")).toBe("watch_media_unsupported");
   expect(canReceivePeerWatch("dash")).toBe(false);
   expect(canReceivePeerWatch("hls")).toBe(true);
   expect(needsPeerWatchProbe("hls")).toBe(false);

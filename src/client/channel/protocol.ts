@@ -306,7 +306,7 @@ export class ChannelEventDecoder {
   }
 }
 export type DomainReplyResult = Extract<ChannelEvent, { type: "reply" }>["result"];
-export type ChannelReply = DomainReplyResult | Extract<ConversationReply["record"], { type: "confirmed" | "history_seek_result" }>;
+export type ChannelReply = DomainReplyResult | Extract<ConversationReply["record"], { type: "confirmed" | "history_seek_result" | "history_page" }>;
 export const HISTORY_INLINE_IMAGES = "inlineImages";
 export type SignedConversationPacket = z.infer<typeof signedConversationPacketSchema>;
 export type RoomInvitationState = { state: "available"; url: string } | { state: "missing" };

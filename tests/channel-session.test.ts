@@ -472,6 +472,34 @@ test("an empty latest history page confirms only the sequence visible when reque
   } finally { session.close(); }
 });
 
+test("bounded refresh cannot mark an unseen newer room head as read", async () => {
+  const { session, socket, peer } = await setup();
+  try {
+    await peer.history([message(1), message(5)]);
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.rooms[0].lastMessageSeq = 5;
+    socket.close(); session.reconnect();
+    const resumed = ChannelSocket.current; await resumed.onopen?.();
+    resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    const browse = resumed.sent.findLast(command => command.type === "browse" && command.active)!;
+    resumed.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
+    const first = await peer.next();
+    expect(first).toMatchObject({ type: "history" });
+    expect(first).not.toHaveProperty("before");
+    const updated = structuredClone(state);
+    updated.channel.rooms[0].lastMessageSeq = 6;
+    resumed.receive({ type: "state", state: updated });
+    peer.page(first, [message(5)], true, 1);
+    const earlier = await peer.next();
+    expect(earlier).toMatchObject({ type: "history", before: 5 });
+    peer.reply({ ...earlier, requestId: "purge-through-5" }, { type: "history_cleared", throughSeq: 5 });
+    peer.page(earlier, []);
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has("history:first")).toBe(false));
+    expect(session.getSnapshot().messagesByRoom.first).toEqual([]);
+    expect(session.getSnapshot().historyByRoom.first.emptyThrough).toBeUndefined();
+  } finally { session.close(); }
+});
+
 test("a history clear waiting for browse cannot apply its previous range to a new binding", async () => {
   const { session, socket, peer } = await setup();
   const send = vi.mocked((session as unknown as { conversation: ChannelConversation }).conversation.send);
@@ -4406,6 +4434,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const coalesced = session.setSourceAudio(publication.id, { level: 1.0 });
     const latest = session.setSourceAudio(publication.id, { level: 1.5 });
     expect(coalesced).toBe(audioSettings); expect(latest).toBe(audioSettings);
+    expect(session.getSnapshot().pending.has(`source-audio:${publication.id}`)).toBe(true);
     expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(1);
     await expect(session.startScreen("first")).rejects.toThrow("operation_pending");
     appReply();
@@ -4435,6 +4464,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       const before = app.sent.filter(command => command.type === "capture_audio_settings").length;
       const stopping = session.stopScreen(publication.id);
       expect(app.sent.at(-1)?.type).toBe("stop_capture"); appReply(); await stopping;
+      expect(session.getSnapshot().pending.has(`source-audio:${publication.id}`)).toBe(false);
       app.receive({ id: pending.id, result: null }); await retired;
       expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(before);
       expect(session.sourceAudio(publication.id)).toBeUndefined();

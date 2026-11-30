@@ -46,7 +46,7 @@ import { formatMediaTime } from "../../media/media-time";
 import { mediaLanguageLabel } from "../../media/media-language";
 
 export interface WatchReceiving {
-  peerAvailable: boolean; peerSupported: boolean; mode: "direct" | "peer"; browserSource: boolean;
+  peerAvailable: boolean; peerUnavailable?: "watch_media_unsupported" | "watch_peer_requires_secure_context"; mode: "direct" | "peer"; browserSource: boolean;
   failed?: boolean;
   /** This endpoint moved to the sharer's bytes by itself after the site did not play. */
   fellBack?: boolean;
@@ -60,9 +60,9 @@ export function WatchPeerAction({ receiving }: { receiving: WatchReceiving }) {
   if (!receiving.peerAvailable && receiving.mode !== "peer" || receiving.mode === "peer" && !receiving.failed) return null;
   const retry = receiving.mode === "peer";
   const label = retry ? "common.retry" : "watch.forward.peer";
-  return receiving.peerSupported ? <Btn icon={retry ? "refresh" : "share"} title={label} cap={label} size="compact"
+  return !receiving.peerUnavailable ? <Btn icon={retry ? "refresh" : "share"} title={label} cap={label} size="compact"
     disabled={!receiving.peerAvailable || receiving.disabled || receiving.pending} busy={receiving.pending} onClick={receiving.onPeer} />
-    : <small>{t("watch.forward.secure")}</small>;
+    : <small>{channelErrorPresentation(receiving.peerUnavailable, t).message}</small>;
 }
 
 function WatchPlaybackSettings({ receiving, originalPage, playback, children, audio, audioAvailable, timelineControls }: {
@@ -89,10 +89,10 @@ function WatchPlaybackSettings({ receiving, originalPage, playback, children, au
       {!audioAvailable && <p>{t("playback.noAudio")}</p>}
       {receiving && <><b>{t("watch.forward.viewing")}</b>
       <p role={receiving.fellBack ? "status" : undefined}>{t(receiving.fellBack ? "watch.forward.fallback" : "watch.forward.receiveHelp")}</p>
-      {(receiving.peerAvailable || receiving.mode === "peer") && (receiving.peerSupported ? <Btn icon="share" title="watch.forward.peer" cap="watch.forward.peer" size="compact"
+      {(receiving.peerAvailable || receiving.mode === "peer") && (!receiving.peerUnavailable ? <Btn icon="share" title="watch.forward.peer" cap="watch.forward.peer" size="compact"
         pressed={receiving.mode === "peer"} disabled={!receiving.peerAvailable || receiving.disabled || receiving.pending
           || receiving.mode === "peer"} busy={receiving.pending} onClick={receiving.onPeer} />
-        : <small>{t("watch.forward.secure")}</small>)}
+        : <small>{channelErrorPresentation(receiving.peerUnavailable, t).message}</small>)}
       {receiving.browserSource && <Btn icon="globe" quiet title="watch.forward.direct" cap="watch.forward.direct" pressed={directSelected}
         disabled={receiving.disabled || receiving.pending || directSelected && !receiving.failed} onClick={receiving.onDirect} />}</>}
       {children}
@@ -288,7 +288,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
           cap={player.media.retainedByteSource ? "watch.openedPage" : "watch.focusWindow"} onClick={onFocusWindow} />}
         {!owned && website && !returnToSource && (openOriginal
           ? <Btn icon="window" title="watch.openPage" cap="watch.openPage" disabled={disabled || receiving?.pending} onClick={openOriginal} />
-          : !(receiving?.peerAvailable && receiving.peerSupported) && (originalPageUnavailable
+          : !(receiving?.peerAvailable && !receiving.peerUnavailable) && (originalPageUnavailable
             ? <small>{originalPageUnavailable}</small> : originalPageAvailable && <small>{t("watch.connectApp")}</small>))}
         {receiving && <WatchPeerAction receiving={{ ...receiving, failed: true, disabled: disabled || receiving.disabled }} />}
         {showDiagnosis && <ChannelDiagnosisHelp key={`${player.error}:${player.media.page?.id ?? ""}`} diagnosis={showDiagnosis}

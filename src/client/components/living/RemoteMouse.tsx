@@ -63,7 +63,6 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
   const leftButton = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef<"mini" | "expanded" | null>(null);
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const suppressClick = useRef(false);
   const heldButtons = () => [...contacts.current.values()].flatMap(contact => contact.button === undefined ? [] : [contact.button]);
   const syncHeld = () => setHeld([...heldButtons(), ...(wheel.current?.phase === "middle" ? [1] : [])]);
   const finishWheel = useCallback((cancelled: boolean) => {
@@ -105,9 +104,6 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
   };
   const release = useCallback(() => {
     clearIdle();
-    for (const contact of contacts.current.values()) {
-      if (contact.kind === "widget" && contact.moved) suppressClick.current = true;
-    }
     for (const button of new Set(heldButtons())) pointer.button(button, false);
     finishWheel(true);
     widget.current?.removeAttribute("data-dragging");
@@ -161,8 +157,8 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
       if (current.button !== undefined && !heldButtons().includes(current.button)) pointer.button(current.button, false);
       if (current.kind === "widget") {
         widget.current?.removeAttribute("data-dragging");
-        suppressClick.current ||= current.moved || cancelled;
-        if (current.moved || (cancelled && mode === "mini")) park();
+        if (!current.moved && !cancelled) expand();
+        else if (mode === "mini") park();
       }
     }
     if (wheel.current?.id === id) finishWheel(cancelled);
@@ -230,7 +226,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
     onFocus={event => event.stopPropagation()}
     onBlur={event => {
       event.stopPropagation();
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      if (event.relatedTarget !== event.currentTarget.parentElement && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
         release();
         if (mode === "mini") park();
       }
@@ -251,13 +247,12 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
         inert={expanded} aria-hidden={expanded}
         onPointerDown={event => {
           if (contacts.current.size || !capture(event)) return;
-          clearIdle(); suppressClick.current = false;
+          clearIdle();
           contacts.current.set(event.pointerId, { x: event.clientX, y: event.clientY, moved: false, kind: "widget" });
           widget.current?.setAttribute("data-dragging", "");
         }}
         onClick={event => {
-          if (suppressClick.current && event.detail > 0) { suppressClick.current = false; return; }
-          expand();
+          if (event.detail === 0) expand();
         }}
         onKeyDown={event => {
           const dx = event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0;

@@ -60,7 +60,7 @@ owner per lifetime. This decision applies that rule to the Browser session.
 | Step | Owner | Lifetime it owns | Leaves the class |
 | --- | --- | --- | --- |
 | 0 | First RoomReader test seam, if needed | First binding-scoped history scenario | Its private test setup |
-| 1 | `RoomReader` per room binding | History pages, follow-latest, the interaction session and the read cursor | `PendingHistory` in the request map, three loops that walk every request, `readings` and `historyChannel` bookkeeping |
+| 1 | `RoomReader` per room binding | History pages, follow-latest and the interaction session | `PendingHistory` in the request map, three loops that walk every request, `readings` and `historyChannel` bookkeeping |
 | 2 | Initiating dialog or page control | One result per started operation | The flags that arbitrate the global error slot |
 | 3 | `VoiceParticipation` | Participation, mute, deafen and the voice publication per room, and the microphone the rooms share | `voiceParticipation`, `microphone` and `microphoneRequest`, the voice arms of `applyState`, `reconcileLocalMedia` and `projectActivity`, and the microphone release in `action()`, `refreshActivity` and `applyState` |
 | 4 | `Stage` per room | Source selection, screen share and watch-together, which share one stage slot | `sourceSelections`, `screenShares`, both watch-player maps and the three per-share setting loops |
@@ -73,6 +73,9 @@ dependency needed by the first RoomReader test.
 Request correlation stays with the session. RoomReader projects confirmed pages
 and applies live changes within the binding. Optimistic updates keep their
 operation identity until confirmation or failure.
+Personal read positions retain their
+[account and history-lineage lifecycle](../research/channel-storage-and-identity.md#messages-and-attachments),
+independently of a reader's active page.
 Room voice and share commentary capture separate microphones. The voice rooms
 share one microphone, which `VoiceParticipation` releases after its last
 consumer, and commentary stays with its share in step 4. The session keeps the

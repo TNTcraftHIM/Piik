@@ -161,10 +161,7 @@ impl Watches {
                     Input::Update(next, peers, done) => {
                         plans = next;
                         room_peers = peers;
-                        for (peer, link) in &links {
-                            link.lease
-                                .send_replace(peer_lease(&plans, &room_peers, *peer));
-                        }
+                        refresh_leases(&links, &plans, &room_peers, session, &readers);
                         let effects = core.update(plans.clone(), room_peers.clone());
                         let _ = done.send(());
                         effects
@@ -174,6 +171,7 @@ impl Watches {
                             Err(anyhow::anyhow!("watch_source_busy"))
                         } else {
                             readers.insert(resource, reader);
+                            refresh_leases(&links, &plans, &room_peers, session, &readers);
                             Ok(())
                         };
                         let _ = done.send(result);
@@ -184,14 +182,11 @@ impl Watches {
                         plans.retain(|p| {
                             p.source.session_id != session || p.source.resource_id != resource
                         });
-                        for (peer, link) in &links {
-                            link.lease
-                                .send_replace(peer_lease(&plans, &room_peers, *peer));
-                        }
+                        refresh_leases(&links, &plans, &room_peers, session, &readers);
                         core.update(plans.clone(), room_peers.clone())
                     }
                     Input::Attach(peer, senders) => {
-                        let (lease, _) = watch::channel(peer_lease(&plans, &room_peers, peer));
+                        let (lease, _) = watch::channel(peer_lease(&plans, &room_peers, peer, session, &readers));
                         links.insert(peer, Link { senders, lease });
                         vec![]
                     }
@@ -383,7 +378,25 @@ impl Watches {
         let _ = self.task.await;
     }
 }
-fn peer_lease(plans: &[WatchBytePlan], room_peers: &[(Uuid, Vec<String>)], peer: Uuid) -> Lease {
+fn refresh_leases(
+    links: &BTreeMap<Uuid, Link>,
+    plans: &[WatchBytePlan],
+    room_peers: &[(Uuid, Vec<String>)],
+    session: Uuid,
+    readers: &BTreeMap<Uuid, Arc<dyn Reader>>,
+) {
+    for (peer, link) in links {
+        link.lease
+            .send_replace(peer_lease(plans, room_peers, *peer, session, readers));
+    }
+}
+fn peer_lease(
+    plans: &[WatchBytePlan],
+    room_peers: &[(Uuid, Vec<String>)],
+    peer: Uuid,
+    session: Uuid,
+    readers: &BTreeMap<Uuid, Arc<dyn Reader>>,
+) -> Lease {
     Lease {
         rooms: room_peers
             .iter()
@@ -393,6 +406,7 @@ fn peer_lease(plans: &[WatchBytePlan], room_peers: &[(Uuid, Vec<String>)], peer:
         plans: plans
             .iter()
             .filter(|p| p.upstream == Some(peer) || p.downstream.contains(&peer))
+            .filter(|p| p.source.session_id != session || readers.contains_key(&p.source.resource_id))
             .cloned()
             .collect(),
     }

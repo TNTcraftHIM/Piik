@@ -295,7 +295,7 @@ export class ChannelSession {
   private signals: Extract<ChannelCommand, { type: "signal" }>[] = [];
   private watching = new Map<string, ScreenWatch>();
   private historyOwner: string | undefined;
-  private histories = new Map<string, RoomHistory>();
+  private readers = new Map<string, RoomReader>();
   private readings = new Map<string, RoomReading>();
   private get reading(): RoomReading | undefined { return this.readings.get(this.roomId); }
   private readingRooms = new Set<string>();
@@ -368,9 +368,9 @@ export class ChannelSession {
   private watchBytes = new WatchBytes((peer, kind, data, allowed) => this.media.sendData(peer, kind, data, allowed));
   readonly attachments = new ChannelAttachments(command => this.request(command), async (peer, kind, data, allowed, request) =>
     this.media.sendData(peer, kind, kind === "control" ? await this.conversation.fileFrame(data as string) : data, allowed, request),
-    key => messageRemoved(this.histories.get(key.roomId)?.changes, key.messageSeq),
+    key => messageRemoved(this.readers.get(key.roomId)?.history.changes, key.messageSeq),
     (peer, request) => this.media.cancelChunks(peer, request), () => this.conversation.fileAvailabilityLimit(),
-    key => this.histories.get(key.roomId)?.messages?.find(message => message.seq === key.messageSeq),
+    key => this.readers.get(key.roomId)?.history.messages?.find(message => message.seq === key.messageSeq),
     (peer, roomId) => this.media.fileDataReady(peer, roomId));
 
   getSnapshot = (): ChannelView => this.view;
@@ -461,6 +461,7 @@ export class ChannelSession {
     for (const stage of this.stages.values()) {
       if (!stage.screen) continue;
       ownedScreens.add(stage.screen.id);
+      if (stage.screen.audioChange) pending.add(`source-audio:${stage.screen.id}`);
       if (stage.screen.microphoneChange?.current()) pending.add(`source-microphone:${stage.screen.id}`);
       if (stage.qualityPending) pending.add(`quality:${stage.screen.id}`);
     }
@@ -540,7 +541,7 @@ export class ChannelSession {
     if ((document.hidden && !popoutFocused) || !isThrow(event.payload.reaction)) return;
     const target = event.contentTarget;
     const recipient = target ? "messageSeq" in target
-      ? this.histories.get(roomId)?.messages?.find(message => message.seq === target.messageSeq && message.id === target.messageId)?.userId
+      ? this.readers.get(roomId)?.history.messages?.find(message => message.seq === target.messageSeq && message.id === target.messageId)?.userId
       : this.view.state?.publications.find(source => source.id === target.publicationId)?.userId
       : event.payload.targetPeerId ?? event.sender.peerId;
     if (event.sender.peerId === self || recipient === self) this.feedbackAudio.play("throw");
@@ -669,8 +670,8 @@ export class ChannelSession {
       if (resumed) this.forwardingBudget?.reconnected();
       if (this.historyOwner !== undefined && this.historyOwner !== identityKey) {
         this.clearReadings();
-        const removed = [...this.histories.keys()];
-        this.histories.clear();
+        const removed = [...this.readers.keys()];
+        this.readers.clear();
         this.patch({ ...this.historyView(removed), readByRoom: {}, voicePlaybackByUser: new Map(), publicationReactions: new Map() });
       }
       this.historyOwner = identityKey;
@@ -842,15 +843,15 @@ export class ChannelSession {
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && room.authorized);
     const freshBindings = new Set(state.channel.rooms.filter(room => room.delivery
       && previousRooms?.find(previous => previous.id === room.id)?.delivery?.bindingId !== room.delivery.bindingId).map(room => room.id));
-    for (const id of freshBindings) this.readings.get(id)?.reader.close();
+    for (const id of freshBindings) this.readers.get(id)?.close(new Error("room_unavailable"));
     for (const [id, request] of this.requests) if (request.bindingId
       && !state.channel.rooms.some(room => room.id === request.roomId && room.authorized
         && room.available && room.delivery?.bindingId === request.bindingId)) {
       this.retireRequest(id);
       request.reject(new Error("room_unavailable"));
     }
-    const dropped = [...this.histories.keys()].filter(id => !canRead(id) || freshBindings.has(id));
-    for (const id of dropped) this.histories.delete(id);
+    const dropped = [...this.readers.keys()].filter(id => !canRead(id) || freshBindings.has(id));
+    for (const id of dropped) this.readers.delete(id);
     for (const [id, attempt] of this.outgoingMessages) {
       const bindingId = state.channel.rooms.find(room => room.id === id)?.delivery?.bindingId;
       if (!canRead(id) || (bindingId && bindingId !== attempt.bindingId)) this.outgoingMessages.delete(id);
@@ -920,7 +921,7 @@ export class ChannelSession {
         if (this.socket === socket && !this.watching.has(next.id)) this.declineSuccessor(next.roomId, { kind: "screen", id: next.id });
       });
     }
-    const historyProfiles = [...this.histories.values()].flatMap(history => historyProfileIds(history.messages ?? []));
+    const historyProfiles = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
     void this.loadProfiles([...state.users.map(user => user.id), ...historyProfiles]).catch(() => {});
     if (refreshHelper) void this.syncAppWatching(true);
     this.hosting.update(state);
@@ -998,9 +999,9 @@ export class ChannelSession {
   }
 
   private async request(command: ChannelCommand, result?: (event: ChannelReply) => void, roomId = this.commandRoom(command), options: {
-    signal?: AbortSignal; replaceHistory?: boolean; refresh?: HistoryRefresh; bindingId?: string;
+    signal?: AbortSignal; bindingId?: string; begin?: () => void;
   } = {}): Promise<void> {
-    const { signal, replaceHistory = false, refresh, bindingId } = options;
+    const { signal, bindingId } = options;
     const reading = roomId ? this.readings.get(roomId) : undefined, socket = this.socket;
     const conversation = signedConversationRequest(command);
     const expectedBinding = conversation ? bindingId ?? this.conversationBinding(roomId) : undefined;
@@ -1037,8 +1038,7 @@ export class ChannelSession {
         },
         ...(replyBinding ? { bindingId: replyBinding } : {}),
         ...(command.type === "history_seek" ? { seekAfter: command.after } : {}) });
-      if (command.type === "history") this.roomHistory(command.roomId).openPage(requestId, { bindingId: replyBinding, before: command.before, replace: replaceHistory,
-        refresh, latestThrough: this.view.state?.channel.rooms.find(room => room.id === roomId)?.lastMessageSeq });
+      options.begin?.();
       signal?.addEventListener("abort", abort, { once: true });
       if (conversation) void this.conversation.send(conversation.command, requestId, expectedBinding).catch(error => {
         if (!this.retireRequest(requestId)) return;
@@ -1082,14 +1082,14 @@ export class ChannelSession {
     if (record.type === "message_deleted" || record.type === "history_cleared" || record.type === "room_media_cleared") {
       if (!this.view.state?.channel.rooms.some(room => room.id === reply.roomId && room.authorized && room.delivery?.bindingId === reply.bindingId)) return;
       if (record.type === "room_media_cleared") {
-        this.roomHistory(reply.roomId).clearMedia(record.throughSeq);
+        this.roomReader(reply.roomId, reply.bindingId).history.clearMedia(record.throughSeq);
         this.patch(this.historyView([reply.roomId]));
-      } else this.applyHistoryRemoval(reply.roomId, record);
+      } else this.applyHistoryRemoval(reply.roomId, reply.bindingId, record);
     }
     if (record.type === "message_edited") {
       if (!this.view.state?.channel.rooms.some(room => room.id === reply.roomId && room.authorized && room.delivery?.bindingId === reply.bindingId)) return;
-      const history = this.roomHistory(reply.roomId);
-      for (const id of history.applyEdit(reply.bindingId, record)) this.rejectRequest(id, "incomplete_history");
+      const history = this.roomReader(reply.roomId, reply.bindingId).history;
+      history.applyEdit(reply.bindingId, record);
       this.patch(this.historyView([reply.roomId]));
     }
     if (record.type === "reaction" && record.snapshot?.type === "message") {
@@ -1100,7 +1100,7 @@ export class ChannelSession {
     }
     if (reply.role === "notice" && record.type === "live_message") {
       if (this.view.state?.channel.rooms.some(room => room.id === reply.roomId && room.delivery?.bindingId === reply.bindingId)) {
-        this.applyMessage(reply.roomId, record.message, true);
+        this.applyMessage(reply.roomId, reply.bindingId, record.message, true);
       }
       return;
     }
@@ -1113,34 +1113,28 @@ export class ChannelSession {
       }
       request.result?.(record);
     }
-    const history = this.histories.get(reply.roomId);
-    if (record.type === "history_page" && history?.hasPage(reply.requestId)) {
-      const page = history.completePage(reply.requestId, record);
-      if (!page) {
-        this.rejectRequest(reply.requestId, "incomplete_history");
-        return;
-      }
-      this.applyHistory(reply.roomId, history, page);
-    } else if (record.type === "confirmed" && !messageRemoved(history?.changes, record.message.seq)) {
+    const history = this.readers.get(reply.roomId)?.history;
+    if (record.type === "history_page") request.result?.(record);
+    else if (record.type === "confirmed" && !messageRemoved(history?.changes, record.message.seq)) {
       request.result?.(record);
       const { id, seq, reactions } = record.message;
       if (reactions.revision > 0) this.applyReactionSnapshot(reply.roomId, reply.bindingId, {
         messageId: id, messageSeq: seq, ...reactions,
       });
-      this.applyMessage(reply.roomId, record.message, record.inserted);
+      this.applyMessage(reply.roomId, reply.bindingId, record.message, record.inserted);
     }
     this.retireRequest(reply.requestId);
     if (record.type === "error") request.reject(new Error(record.code));
     else request.resolve();
   }
 
-  private applyHistoryRemoval(roomId: string, record: Extract<ConversationReply["record"], { type: "message_deleted" | "history_cleared" }>): void {
-    this.applyHistoryRemovals(roomId, record.type === "history_cleared" ? record.throughSeq : 0,
+  private applyHistoryRemoval(roomId: string, bindingId: string, record: Extract<ConversationReply["record"], { type: "message_deleted" | "history_cleared" }>): void {
+    this.applyHistoryRemovals(roomId, this.roomReader(roomId, bindingId).history, record.type === "history_cleared" ? record.throughSeq : 0,
       record.type === "message_deleted" ? [record.messageSeq] : []);
   }
 
-  private applyHistoryRemovals(roomId: string, throughSeq: number, messageSeqs: number[]): void {
-    const removed = this.roomHistory(roomId).remove(throughSeq, messageSeqs, this.view.state?.channel.historyWindow ?? 1000);
+  private applyHistoryRemovals(roomId: string, history: RoomHistory, throughSeq: number, messageSeqs: number[]): void {
+    const removed = history.remove(throughSeq, messageSeqs, this.view.state?.channel.historyWindow ?? 1000);
     this.patch(this.historyView([roomId]));
     this.attachments.removeMessages(roomId, removed);
     this.readings.get(roomId)?.reader.removeMessages(removed);
@@ -1150,9 +1144,9 @@ export class ChannelSession {
   private applyReactionSnapshot(roomId: string, bindingId: string, snapshot: MessageReactionSnapshot): void {
     const state = this.view.state;
     if (!state?.channel.rooms.some(room => room.id === roomId && room.authorized && room.delivery?.bindingId === bindingId)) return;
-    const history = this.histories.get(roomId), messages = history?.messages;
+    const history = this.readers.get(roomId)?.history, messages = history?.messages;
     if (!history) return;
-    for (const requestId of history.applyReactions(bindingId, snapshot)) this.rejectRequest(requestId, "incomplete_history");
+    history.applyReactions(bindingId, snapshot);
     if (history.messages !== messages) this.patch(this.historyView([roomId]));
   }
 
@@ -1167,16 +1161,16 @@ export class ChannelSession {
     const state = this.view.state;
     if (!state?.channel.rooms.some(room => room.id === roomId && room.authorized)) return;
     // Rows missing from a refreshed range leave with their effects before the rest of the page merges.
-    if (page.missing.length) this.applyHistoryRemovals(roomId, 0, page.missing);
+    if (page.missing.length) this.applyHistoryRemovals(roomId, history, 0, page.missing);
     if (!history.mergePage(page, state.channel.historyWindow)) return;
     this.patch(this.historyView([roomId]));
     void this.loadProfiles(historyProfileIds(history.messages!)).catch(() => {});
   }
 
-  private applyMessage(roomId: string, message: ChannelMessage, live: boolean): void {
+  private applyMessage(roomId: string, bindingId: string, message: ChannelMessage, live: boolean): void {
     const state = this.view.state;
     if (!state?.channel.rooms.some(room => room.id === roomId && room.authorized)) return;
-    const history = this.roomHistory(roomId), visible = history.visible(message);
+    const history = this.roomReader(roomId, bindingId).history, visible = history.visible(message);
     if (!visible) return;
     message = visible;
     void this.loadProfiles(historyProfileIds([message])).catch(() => {});
@@ -1184,8 +1178,26 @@ export class ChannelSession {
     if (history.receiveMessage(message, live, state.channel.historyWindow)) this.patch(this.historyView([roomId]));
   }
 
-  private roomHistory(roomId: string): RoomHistory {
-    return this.histories.get(roomId) ?? this.histories.set(roomId, new RoomHistory()).get(roomId)!;
+  private roomReader(id: string, bindingId: string): RoomReader {
+    const existing = this.readers.get(id);
+    if (existing?.bindingId === bindingId) return existing;
+    const reader = new RoomReader(id, bindingId, {
+      requestPage: (before, signal, begin, receive) => this.request(fullHistoryCommand(id, before), record => {
+        if (record.type === "history_page") receive(record);
+      }, id, {
+        signal, bindingId,
+        begin: () => begin(this.view.state?.channel.rooms.find(room => room.id === id)?.lastMessageSeq),
+      }),
+      applyPage: (history, page) => this.applyHistory(id, history, page),
+      send: (command, requestId) => this.conversation.send(command, requestId, bindingId),
+      nextReactionNonce: () => ++this.reactionNonce,
+      interactionChanged: () => this.publishInteractions(),
+      feedback: event => this.playFeedback(id, event),
+      userName: userId => this.view.state?.users.find(user => user.id === userId)?.name ?? this.view.profiles.get(userId)?.name,
+      publicationReactions: snapshot => this.applyPublicationReactionSnapshot(id, snapshot),
+    });
+    this.readers.set(id, reader);
+    return reader;
   }
 
   /** The only writer of the view's history maps, which project each listed room's RoomHistory. */
@@ -1193,7 +1205,7 @@ export class ChannelSession {
     if (!roomIds.length) return {};
     const messagesByRoom = { ...this.view.messagesByRoom }, historyByRoom = { ...this.view.historyByRoom }, historyChangesByRoom = { ...this.view.historyChangesByRoom };
     for (const id of roomIds) {
-      const history = this.histories.get(id);
+      const history = this.readers.get(id)?.history;
       if (history?.messages) messagesByRoom[id] = history.messages; else delete messagesByRoom[id];
       if (history?.paging) historyByRoom[id] = history.paging; else delete historyByRoom[id];
       if (history?.changes) historyChangesByRoom[id] = history.changes; else delete historyChangesByRoom[id];
@@ -1201,12 +1213,10 @@ export class ChannelSession {
     return { messagesByRoom, historyByRoom, historyChangesByRoom };
   }
 
-  /** Removes a request together with its page under assembly, so no page outlives its request. */
   private retireRequest(requestId: string): boolean {
     const request = this.requests.get(requestId);
     if (!request) return false;
     this.requests.delete(requestId);
-    if (request.roomId) this.histories.get(request.roomId)?.dropPage(requestId);
     if (request.kind === "room_invite") this.patch({});
     return true;
   }
@@ -1422,14 +1432,7 @@ export class ChannelSession {
       let reading = this.readings.get(id);
       if (!reading || reading.socket !== this.socket) {
         const bindingId = room.delivery.bindingId;
-        const reader = reading?.reader ?? new RoomReader(id, bindingId, {
-          send: (command, requestId) => this.conversation.send(command, requestId, bindingId),
-          nextReactionNonce: () => ++this.reactionNonce,
-          interactionChanged: () => this.publishInteractions(),
-          feedback: event => this.playFeedback(id, event),
-          userName: userId => this.view.state?.users.find(user => user.id === userId)?.name ?? this.view.profiles.get(userId)?.name,
-          publicationReactions: snapshot => this.applyPublicationReactionSnapshot(id, snapshot),
-        });
+        const reader = this.roomReader(id, bindingId);
         reading = { reader, socket: this.socket, ready: this.request({ type: "browse", roomId: id, active: true }) };
         this.readings.set(id, reading);
       }
@@ -1439,7 +1442,7 @@ export class ChannelSession {
         this.retireReadings();
         if (this.view.self && this.conversationBinding(id) === current.reader.bindingId) current.reader.admit(this.view.self.id);
         if (this.roomId !== id || current.history || this.pendingActions.has(`history:${id}`)) return;
-        const history = this.histories.get(id), rows = history?.messages;
+        const history = this.readers.get(id)?.history, rows = history?.messages;
         const latest = history?.paging?.atLatest !== false;
         const refresh: HistoryRefresh | undefined = rows?.length ? { from: rows[0].seq,
           through: latest ? Math.max(room.lastMessageSeq, rows.at(-1)!.seq) : rows.at(-1)!.seq, latest, window: [] } : undefined;
@@ -1447,8 +1450,7 @@ export class ChannelSession {
         current.history = this.action(`history:${id}`, async () => {
           try {
             do {
-              await this.request(fullHistoryCommand(id, before), undefined, id,
-                { replaceHistory: before !== undefined, refresh, bindingId: current.reader.bindingId });
+              await current.reader.readPage({ before, replace: before !== undefined, refresh });
               before = refresh?.before;
             } while (before !== undefined && this.roomId === id && this.readings.get(id) === current);
             // An overlay can keep a reader alive after selection leaves this room.
@@ -1473,11 +1475,11 @@ export class ChannelSession {
     const keep = this.wantedReadings();
     for (const [id, { reader }] of this.readings) if (!keep.has(id)) {
       reader.close(); this.readings.delete(id);
-      for (const [requestId, request] of this.requests) if (request.roomId === id && (request.kind === "browse" || this.histories.get(id)?.hasPage(requestId) || request.seekAfter !== undefined)) {
+      for (const [requestId, request] of this.requests) if (request.roomId === id && (request.kind === "browse" || request.seekAfter !== undefined)) {
         this.retireRequest(requestId);
         request.reject(new DOMException("Read cancelled", "AbortError"));
       }
-      this.histories.get(id)?.resetWindow();
+      this.readers.get(id)?.history.resetWindow();
       this.patch(this.historyView([id]));
     }
     for (const id of this.readingRooms) {
@@ -1544,7 +1546,7 @@ export class ChannelSession {
     if (reading) void reading.reader.followAfterSend(sent,
       () => this.pendingActions.has(`history:${roomId}`) ? reading.history : undefined,
       follow => {
-        if (this.readings.get(roomId) === reading && this.wantedReadings().has(roomId) && this.histories.get(roomId)?.paging?.atLatest === false)
+        if (this.readings.get(roomId) === reading && this.wantedReadings().has(roomId) && this.readers.get(roomId)?.history.paging?.atLatest === false)
           return this.requestHistory(roomId, undefined, false, { clearError: false, signal: follow, reportError: () => !follow.aborted });
       }).catch(() => {});
     return sent;
@@ -1600,7 +1602,7 @@ export class ChannelSession {
   }, false);
   clearLocalRoomCache = (roomId: string): Promise<void> =>
     this.action(`clear-local-cache:${roomId}`, () => this.attachments.clearLocalCache(roomId), false);
-  loadHistory = (roomId: string): Promise<void> => this.navigateHistory(roomId, this.histories.get(roomId)?.paging?.before);
+  loadHistory = (roomId: string): Promise<void> => this.navigateHistory(roomId, this.readers.get(roomId)?.history.paging?.before);
   loadLatestHistory = (roomId: string): Promise<void> => this.navigateHistory(roomId);
   private async navigateHistory(roomId: string, before?: number): Promise<void> {
     const retired = this.readings.get(roomId)?.reader.cancelFollow();
@@ -1614,11 +1616,11 @@ export class ChannelSession {
   };
 
   private async ensureMessage(roomId: string, seq: number, options: { signal?: AbortSignal; bindingId?: string } = {}): Promise<ChannelMessage> {
-    if (!this.histories.get(roomId)?.messages?.some(message => message.seq === seq)) {
+    if (!this.readers.get(roomId)?.history.messages?.some(message => message.seq === seq)) {
       await this.requestHistory(roomId, seq + 1, true, { ...options, clearError: !options.signal });
     }
     options.signal?.throwIfAborted();
-    const message = this.histories.get(roomId)?.messages?.find(message => message.seq === seq);
+    const message = this.readers.get(roomId)?.history.messages?.find(message => message.seq === seq);
     if (!message) throw new Error("message_unavailable");
     return message;
   }
@@ -1676,11 +1678,16 @@ export class ChannelSession {
   private requestHistory(roomId: string, before?: number, replace = false, options: { clearError?: boolean; reportError?: () => boolean; signal?: AbortSignal; bindingId?: string } = {}): Promise<void> {
     const reading = this.readings.get(roomId);
     const pending = this.pendingActions.has(`history:${roomId}`);
-    const loading = this.action(`history:${roomId}`, () => this.request(
-      fullHistoryCommand(roomId, before), undefined, roomId, { signal: options.signal, replaceHistory: replace, bindingId: options.bindingId }), options.reportError ?? !options.signal, options);
+    const loading = this.action(`history:${roomId}`, async () => {
+      if (this.view.connection !== "connected") throw new Error("disconnected");
+      const bindingId = options.bindingId ?? this.conversationBinding(roomId);
+      if (!bindingId) throw new Error("room_unavailable");
+      await this.roomReader(roomId, bindingId).readPage({ before, replace }, options.signal);
+    }, options.reportError ?? !options.signal, options);
     if (reading && !pending) reading.history = loading;
     return loading;
   }
+
   updateProfile = ({ name, avatar }: ProfileUpdate): Promise<void> => this.action("profile", async () => {
     await this.request({ type: "set_profile", name, avatar });
     if (name !== undefined) stored(nameKey, name.trim());
@@ -3762,10 +3769,12 @@ export class ChannelSession {
     if (settings.bitrate !== undefined) share.requestedAudioBitrate = settings.bitrate;
     share.profile = profile; share.volume = volume;
     if (stopping) local!.audio!.setVolume(0);
-    this.patch({});
-    if (share.audioChange) return share.audioChange;
+    if (share.audioChange) {
+      this.patch({});
+      return share.audioChange;
+    }
     const current = () => stage.screen === share;
-    share.audioChange = this.action(`source-audio:${publicationId}`, async () => {
+    const apply = async () => {
       try {
         do {
           const volume = share.volume, profile = share.profile;
@@ -3810,7 +3819,9 @@ export class ChannelSession {
         }
         throw error;
       }
-    }, false).finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
+    };
+    share.audioChange = apply().finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
+    this.patch({});
     return share.audioChange;
   };
   startNativeScreen = (roomId: string, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(`screen:${roomId}`, async () => {

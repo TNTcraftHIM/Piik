@@ -127,7 +127,7 @@ describe("Webpage watch presentation", () => {
       player: { video: null, presentation: { kind: "external" }, media: {} } as unknown as WatchPlayer,
       owned: false, paused: false, label: "Page", presentation: "full", theaterMode: false, disabled: false,
       website: true, originalPageAvailable: true, onFocusWindow: vi.fn(), onToggleTheater: vi.fn(),
-      onResume: vi.fn(), onPlayback: vi.fn(), receiving: { peerAvailable: false, peerSupported: true,
+      onResume: vi.fn(), onPlayback: vi.fn(), receiving: { peerAvailable: false,
         mode: "direct", browserSource: true, onDirect, onPeer: vi.fn() },
     })));
     const direct = html.match(/<button[^>]*aria-label="Play directly from website"[^>]*>/)?.[0];
@@ -184,7 +184,7 @@ describe("Webpage watch presentation", () => {
       player, owned, paused: true, label: "Owned source", presentation: "full", disabled: false,
       website: true, originalPageAvailable: true, theaterMode: false, onToggleTheater: vi.fn(),
       onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
-      receiving: { peerAvailable: true, peerSupported: true, mode: "direct", browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() },
+      receiving: { peerAvailable: true, mode: "direct", browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() },
     }));
     const owner = render(true), viewer = render(false);
     expect(owner).toContain('aria-label="Playback progress for everyone"');
@@ -377,7 +377,7 @@ describe("Webpage watch presentation", () => {
     const html = renderToStaticMarkup(createElement(ChannelWatchVideo, {
       player, owned: false, paused: true, label: "Video", presentation: "full", disabled: false, website: true, originalPageAvailable: true,
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
-      receiving: { peerAvailable: true, peerSupported: true, mode: "peer", browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() },
+      receiving: { peerAvailable: true, mode: "peer", browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() },
     }));
     expect(html).toContain("could not decode"); expect(html).not.toContain("Check the room connection");
     expect(channelErrorPresentation("https://media.test/private?grant=secret", key => locales.en.copy[key]).message).not.toContain("secret");
@@ -391,7 +391,7 @@ describe("Webpage watch presentation", () => {
     const render = (connecting: boolean) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
       player, owned: false, paused: false, label: "Video", presentation: "full", disabled: false, website: true, originalPageAvailable: false,
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
-      receiving: { peerAvailable: true, peerSupported: true, mode: "peer", browserSource: false, connecting, onPeer: vi.fn(), onDirect: vi.fn() },
+      receiving: { peerAvailable: true, mode: "peer", browserSource: false, connecting, onPeer: vi.fn(), onDirect: vi.fn() },
     }));
     expect(render(true)).toContain("Waiting for a video connection.");
     // With a connection in place the wait is the ordinary one for a picture.
@@ -401,15 +401,15 @@ describe("Webpage watch presentation", () => {
 
   it("offers peer reception only for an enabled source and a supported browser", () => {
     setCopy({ lang: "en" });
-    const receiving = { peerAvailable: true, peerSupported: true, mode: "direct" as const, browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() };
+    const receiving = { peerAvailable: true, mode: "direct" as const, browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() };
     const render = (patch = {}) => renderToStaticMarkup(createElement(WatchPeerAction, { receiving: { ...receiving, ...patch } }));
     expect(render()).toContain('aria-label="Receive from sharer"');
     expect(render({ peerAvailable: false })).toBe("");
     expect(render({ mode: "peer" })).toBe("");
     expect(render({ mode: "peer", failed: true })).toContain('aria-label="Retry"');
     expect(render({ mode: "peer", failed: true, peerAvailable: false })).toMatch(/<button\b[^>]*disabled/);
-    expect(render({ peerSupported: false })).toContain("trusted HTTPS address");
-    expect(render({ peerSupported: false })).not.toContain("<button");
+    expect(render({ peerUnavailable: "watch_peer_requires_secure_context" })).toContain("trusted HTTPS address");
+    expect(render({ peerUnavailable: "watch_peer_requires_secure_context" })).not.toContain("<button");
   });
 
   it("lets a browser viewer retry a failed direct source in place", () => {
@@ -419,7 +419,7 @@ describe("Webpage watch presentation", () => {
       player, owned: false, paused: true, label: "Source", presentation: "full", disabled: false,
       website: false, originalPageAvailable: false, theaterMode: false, onToggleTheater: vi.fn(),
       onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
-      receiving: { peerAvailable: false, peerSupported: true, mode: "direct", browserSource: true, failed: true,
+      receiving: { peerAvailable: false, mode: "direct", browserSource: true, failed: true,
         onPeer: vi.fn(), onDirect: vi.fn() },
     }));
     expect(html).toContain('aria-label="Retry"');
@@ -441,7 +441,7 @@ describe("Webpage watch presentation", () => {
   it("offers an already available peer source without also asking the viewer to connect App", () => {
     setCopy({ lang: "en" });
     const player = { video: null, presentation: { kind: "embed" }, media: {}, error: "watch_media_unavailable" } as unknown as WatchPlayer;
-    const receiving = { peerAvailable: true, peerSupported: true, mode: "direct" as const, browserSource: true, failed: true, onPeer: vi.fn(), onDirect: vi.fn() };
+    const receiving = { peerAvailable: true, mode: "direct" as const, browserSource: true, failed: true, onPeer: vi.fn(), onDirect: vi.fn() };
     const render = (onAppWatch?: () => void) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
       player, owned: false, paused: true, label: "Source", presentation: "full", disabled: false, website: true, originalPageAvailable: true,
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(), receiving, onAppWatch,
@@ -543,7 +543,7 @@ describe("Webpage watch presentation", () => {
     const disconnected = render({ ...source, onAppWatch: undefined });
     expect(disconnected).toContain(t("en", "watch.connectApp"));
     expect(disconnected).not.toContain('aria-label="Open webpage and select video"');
-    const receiving = { peerAvailable: true, peerSupported: true, mode: "direct" as const, browserSource: false, onPeer: vi.fn(), onDirect: vi.fn() };
+    const receiving = { peerAvailable: true, mode: "direct" as const, browserSource: false, onPeer: vi.fn(), onDirect: vi.fn() };
     const unsupported = { ...source, onAppWatch: undefined, originalPageAvailable: false, originalPageUnavailable: t("en", "watch.pageUnsupported") };
     expect(render(unsupported)).toContain(t("en", "watch.pageUnsupported"));
     expect(render(unsupported)).not.toContain("Connect Piik App");
@@ -561,9 +561,12 @@ describe("Webpage watch presentation", () => {
     const directAndForwarded = render({ ...source, browserSource: true, receiving: { ...receiving, browserSource: true } });
     expect(directAndForwarded).toContain('aria-label="Watch"');
     expect(directAndForwarded).not.toContain('aria-label="Receive from sharer"');
-    const insecure = render({ ...source, onAppWatch: undefined, receiving: { ...receiving, peerSupported: false } });
+    const insecure = render({ ...source, onAppWatch: undefined, receiving: { ...receiving, peerUnavailable: "watch_peer_requires_secure_context" } });
     expect(insecure).toContain(t("en", "watch.forward.secure"));
     expect(insecure).not.toContain('aria-label="Watch"');
+    const dash = render({ ...source, onAppWatch: undefined, receiving: { ...receiving, peerUnavailable: "watch_media_unsupported" } });
+    expect(dash).toContain(t("en", "watch.playbackUnsupported"));
+    expect(dash).not.toContain("HTTPS");
   });
 });
 

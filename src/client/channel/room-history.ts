@@ -12,13 +12,23 @@ export interface HistoryRefresh {
 }
 
 export type HistoryPaging = ChannelView["historyByRoom"][string];
-type HistoryPage = Extract<ConversationReply["record"], { type: "history_page" }>;
+export type HistoryPage = Extract<ConversationReply["record"], { type: "history_page" }>;
 
-interface PendingPage {
-  bindingId?: string;
+export interface PageRead {
   before?: number;
   replace: boolean;
   refresh?: HistoryRefresh;
+}
+
+export function beginHistoryPage(read: PageRead, bindingId: string, controller: AbortController,
+  window: ChannelMessage[] | undefined, latestThrough?: number): PendingPage {
+  return { ...read, bindingId, controller, ...(read.before === undefined && { latestThrough }), edits: new Map(), reactions: new Map(),
+    window: read.refresh?.window ?? (read.before !== undefined && !read.replace ? window ?? [] : []) };
+}
+
+export interface PendingPage extends PageRead {
+  bindingId: string;
+  controller: AbortController;
   latestThrough?: number;
   reactions: Map<number, MessageReactionSnapshot>;
   edits: Map<number, MessageEdit>;
@@ -44,27 +54,18 @@ function withPageEdits(row: ChannelMessage, page: PendingPage): ChannelMessage {
   return quoteEdit ? applyMessageEdit(updated, quoteEdit) : updated;
 }
 
-/** One room's history under its current binding: the confirmed window, paging facts, removal markers and pending
- * page reads. Pure state; the session correlates requests and performs effects. */
+/** Confirmed room history and its reconciliation with the reader's in-flight page. */
 export class RoomHistory {
   private window?: ChannelMessage[];
   private info?: HistoryPaging;
   private markers?: RoomHistoryChanges;
   private mediaClearedThrough = 0;
-  private readonly pages = new Map<string, PendingPage>();
+  constructor(private readonly pending: () => PendingPage | undefined) {}
 
   get messages(): ChannelMessage[] | undefined { return this.window; }
   get paging(): HistoryPaging | undefined { return this.info; }
   get changes(): RoomHistoryChanges | undefined { return this.markers; }
 
-  /** Tracks the requested page while live changes continue to arrive. */
-  openPage(requestId: string, { bindingId, before, replace, refresh, latestThrough }: Pick<PendingPage, "bindingId" | "before" | "replace" | "refresh" | "latestThrough">): void {
-    this.pages.set(requestId, { bindingId, before, replace, refresh, reactions: new Map(), edits: new Map(), ...(before === undefined && { latestThrough }),
-      window: refresh?.window ?? (before !== undefined && !replace ? this.window ?? [] : []) });
-  }
-  hasPage(requestId: string): boolean { return this.pages.has(requestId); }
-  /** Retires a page with its request. */
-  dropPage(requestId: string): void { this.pages.delete(requestId); }
   /** Forgets the window and its paging facts; removal markers outlive the reading. */
   resetWindow(): void { this.window = undefined; this.info = undefined; }
 
@@ -80,7 +81,8 @@ export class RoomHistory {
     this.mediaClearedThrough = throughSeq;
     const strip = (rows: ChannelMessage[]) => rows.map(message => this.retainedMedia(message));
     if (this.window) this.window = strip(this.window);
-    for (const page of this.pages.values()) {
+    const page = this.pending();
+    if (page) {
       page.window = strip(page.window);
       if (page.refresh) page.refresh.window = strip(page.refresh.window);
     }
@@ -102,7 +104,8 @@ export class RoomHistory {
     const removedSeqs = new Set(messageSeqs);
     const removed = (seq: number) => seq <= throughSeq || removedSeqs.has(seq);
     const remaining = (rows: ChannelMessage[]) => rows.filter(message => !removed(message.seq)).map(message => redactReply(message, changes));
-    for (const page of this.pages.values()) page.window = remaining(page.window);
+    const page = this.pending();
+    if (page) page.window = remaining(page.window);
     const messages = this.window = remaining(this.window ?? []);
     const history = this.info;
     if (history) this.info = { ...history, hasMore: history.hasMore && (history.before ?? 0) > clearedThrough + 1,
@@ -110,48 +113,42 @@ export class RoomHistory {
     return removed;
   }
 
-  /** Applies a reaction snapshot; returns the requests whose pages it proves incomplete. */
-  applyReactions(bindingId: string, snapshot: MessageReactionSnapshot): string[] {
+  /** Applies a reaction snapshot; cancels a page that cannot retain another change. */
+  applyReactions(bindingId: string, snapshot: MessageReactionSnapshot): void {
     const project = (messages: ChannelMessage[]) => {
       const index = messages.findIndex(message => message.id === snapshot.messageId && message.seq === snapshot.messageSeq);
       if (index < 0 || (messages[index].reactions?.revision ?? -1) >= snapshot.revision) return messages;
       return messages.with(index, withReactionSnapshot(messages[index], snapshot));
     };
-    const incomplete: string[] = [];
-    for (const [requestId, page] of this.pages) {
-      if (page.bindingId !== bindingId) continue;
+    const page = this.pending();
+    if (page?.bindingId === bindingId) {
       page.window = project(page.window);
-      if (page.before !== undefined && snapshot.messageSeq >= page.before) continue;
-      const reactions = page.reactions, previous = reactions.get(snapshot.messageSeq);
-      if (!previous && reactions.size + page.edits.size >= pageChangeLimit) {
-        incomplete.push(requestId);
-        continue;
+      if (page.before === undefined || snapshot.messageSeq < page.before) {
+        const previous = page.reactions.get(snapshot.messageSeq);
+        if (!previous && page.reactions.size + page.edits.size >= pageChangeLimit) page.controller.abort(new Error("incomplete_history"));
+        else if (!previous || previous.revision < snapshot.revision) page.reactions.set(snapshot.messageSeq, snapshot);
       }
-      if (!previous || previous.revision < snapshot.revision) reactions.set(snapshot.messageSeq, snapshot);
     }
     if (this.window) this.window = project(this.window);
-    return incomplete;
   }
 
-  applyEdit(bindingId: string, edit: MessageEdit): string[] {
-    if (messageRemoved(this.markers, edit.messageSeq)) return [];
+  applyEdit(bindingId: string, edit: MessageEdit): void {
+    if (messageRemoved(this.markers, edit.messageSeq)) return;
     const project = (rows: ChannelMessage[]) => rows.map(message => applyMessageEdit(message, edit));
-    const incomplete: string[] = [];
-    for (const [requestId, page] of this.pages) {
-      if (page.bindingId !== bindingId) continue;
+    const page = this.pending();
+    if (page?.bindingId === bindingId) {
       page.window = project(page.window);
       if (page.refresh) page.refresh.window = project(page.refresh.window);
       const previous = page.edits.get(edit.messageSeq);
-      if (!previous && page.edits.size + page.reactions.size >= pageChangeLimit) incomplete.push(requestId);
+      if (!previous && page.edits.size + page.reactions.size >= pageChangeLimit) page.controller.abort(new Error("incomplete_history"));
       else if (!previous || previous.editedAt < edit.editedAt) page.edits.set(edit.messageSeq, edit);
     }
     if (this.window) this.window = project(this.window);
-    return incomplete;
   }
 
   /** Combines one complete writer page with newer changes received while it was loading. */
-  completePage(requestId: string, end: HistoryPage): CompletedPage | undefined {
-    const page = this.pages.get(requestId);
+  completePage(end: HistoryPage): CompletedPage | undefined {
+    const page = this.pending();
     if (!page || end.before !== (page.before ?? null) || !end.parts?.includes(HISTORY_INLINE_IMAGES)
       || (end.hasMore && !end.messages.length)) return undefined;
     const rows = end.messages.map(row => {
@@ -219,15 +216,17 @@ export class RoomHistory {
     // A replayed confirmation can finish a send for a message preceding this reading window.
     if (!live && history?.hasMore && messages.length && message.seq < messages[0].seq) return false;
     let projected = message.reactions ? message : { ...message, reactions: { revision: 0, counts: {} } };
-    for (const page of this.pages.values()) projected = withPageEdits(projected, page);
-    for (const page of this.pages.values()) {
+    const page = this.pending();
+    if (page) {
+      projected = withPageEdits(projected, page);
       const snapshot = page.reactions.get(message.seq);
       if (snapshot?.messageId === message.id) projected = mergeMessage(projected,
         withReactionSnapshot(projected, snapshot));
-      if (page.replace || (page.before !== undefined && history?.atLatest === false)) continue;
-      const merged = mergeMessages([...page.window, projected]);
-      page.window = readingWindow(merged, historyWindow, page.before === undefined);
-      if (page.window.length < merged.length) page.clipped = true;
+      if (!page.replace && (page.before === undefined || history?.atLatest !== false)) {
+        const merged = mergeMessages([...page.window, projected]);
+        page.window = readingWindow(merged, historyWindow, page.before === undefined);
+        if (page.window.length < merged.length) page.clipped = true;
+      }
     }
     if (history?.atLatest === false) return false;
     const merged = mergeMessages([...messages, projected]);

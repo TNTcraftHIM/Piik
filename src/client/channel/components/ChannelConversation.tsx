@@ -171,7 +171,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     }
   }, [messages, conversationScope, hidden, loadingHistory, history?.atLatest]);
   const [edit, setEdit] = useState<{ message: ChannelMessage; trigger: HTMLButtonElement; draft: Draft; saving?: boolean; failed?: boolean } | null>(null);
-  useLayoutEffect(() => { setEdit(null); }, [conversationScope, bindingId, hidden, !!onEditMessage]);
+  useLayoutEffect(() => { setEdit(null); }, [conversationScope, bindingId, !!onEditMessage]);
   useEffect(() => {
     setEdit(current => current && messageRemoved(historyChanges, current.message.seq) ? null : current);
   }, [historyChanges]);

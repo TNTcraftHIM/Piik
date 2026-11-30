@@ -1,3 +1,4 @@
+import { beginHistoryPage, RoomHistory, type CompletedPage, type HistoryPage, type PageRead, type PendingPage } from "./room-history";
 import { memberName } from "./member-name";
 import { RoomInteractionSession, type Rejection, type RoomInteraction } from "../lib/room-interactions";
 import { MAX_CHAT_CODE_POINTS, type ReactionId } from "../../shared/room-interactions";
@@ -7,6 +8,9 @@ type InteractionCommand = Extract<ChannelCommand, { type: "interaction_ready" | 
 type InteractionReply = Extract<ConversationReply["record"], { type: "interaction_ready" | "reaction" | "error" }>;
 
 interface RoomReaderOptions {
+  requestPage(before: number | undefined, signal: AbortSignal, begin: (latestThrough?: number) => void,
+    receive: (record: HistoryPage) => void): Promise<void>;
+  applyPage(history: RoomHistory, page: CompletedPage): void;
   send(command: InteractionCommand, requestId: string): Promise<void>;
   nextReactionNonce(): number;
   interactionChanged(): void;
@@ -17,6 +21,29 @@ interface RoomReaderOptions {
 
 /** One reader per room binding, re-admitted on each connection. */
 export class RoomReader {
+  private page?: PendingPage;
+  readonly history = new RoomHistory(() => this.page);
+
+  async readPage(read: PageRead, signal?: AbortSignal): Promise<void> {
+    const controller = new AbortController();
+    const lifetime = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const finish = () => { if (this.page?.controller === controller) this.page = undefined; };
+    lifetime.addEventListener("abort", finish, { once: true });
+    try {
+      await this.options.requestPage(read.before, lifetime, latestThrough => {
+        this.page = beginHistoryPage(read, this.bindingId, controller, this.history.messages, latestThrough);
+      }, record => {
+        const complete = this.history.completePage(record);
+        if (!complete) throw new Error("incomplete_history");
+        this.options.applyPage(this.history, complete);
+        finish();
+      });
+    } finally {
+      finish();
+      lifetime.removeEventListener("abort", finish);
+    }
+  }
+
   private follow?: { controller: AbortController; page?: Promise<void> };
 
   cancelFollow(): Promise<void> | undefined {
@@ -161,7 +188,8 @@ export class RoomReader {
     this.interactionSession?.disconnected();
   }
 
-  close(): void {
+  close(reason?: Error): void {
+    this.page?.controller.abort(reason);
     this.cancelFollow();
     this.clearInteraction();
   }
