@@ -1,3 +1,4 @@
+import { channelErrorPresentation } from "../../ui/error-presentation";
 import { udpPreparationCopy } from "../presentation";
 import { memberName, duplicateMemberNames } from "../member-name";
 import { createPortal } from "react-dom";
@@ -182,11 +183,11 @@ function SourceOfferAction({ source, disabled, onWatch }: {
   let join = () => onWatch(source.id);
   if (source.kind === "watch") {
     const { receiving } = source;
-    if (source.browserSource || receiving?.peerAvailable && receiving.peerSupported) join = source.onJoin;
+    if (source.browserSource || receiving?.peerAvailable && !receiving.peerUnavailable) join = source.onJoin;
     else if (source.onAppWatch) return <ChannelAction icon="window" label={t("watch.openPage")}
       disabled={disabled} busy={source.pending} onClick={source.onAppWatch} />;
     else {
-      const hint = receiving?.peerAvailable ? t("watch.forward.secure")
+      const hint = receiving?.peerAvailable && receiving.peerUnavailable ? channelErrorPresentation(receiving.peerUnavailable, t).message
         : source.originalPageUnavailable ?? (source.originalPageAvailable ? t("watch.connectApp") : undefined);
       return hint ? <small>{hint}</small> : null;
     }
@@ -590,7 +591,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
       : <div className="c3-monitor-wait" role="status">{source.actionFailure ? <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} /> : source.website && !source.pending ? <><Glyph name="globe" size={25} /><span>{t(source.awaitingSource ? "watch.waiting" : "watch.browserFailed")}</span>
         {!source.owned && (source.onAppWatch
           ? <Btn icon="window" title="watch.openPage" cap="watch.openPage" disabled={source.available === false} onClick={source.onAppWatch} />
-          : !(source.receiving?.peerAvailable && source.receiving.peerSupported) && (source.originalPageUnavailable
+          : !(source.receiving?.peerAvailable && !source.receiving.peerUnavailable) && (source.originalPageUnavailable
             ? <small>{source.originalPageUnavailable}</small> : source.originalPageAvailable && <small>{t("watch.connectApp")}</small>))}
         {source.receiving && <WatchPeerAction receiving={source.receiving} />}</>
         : <><BrandLoader /><span>{t("watch.waiting")}</span></>}</div>}

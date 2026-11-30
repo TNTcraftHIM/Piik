@@ -58,7 +58,7 @@ import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { useElementWidthLayout } from "../lib/use-element-width";
 import type { ChannelController } from "../channel/types";
-import { canReceivePeerWatch, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
+import { peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
 import "../channel/bootstrap";
 import "./channel-living.css";
 
@@ -487,7 +487,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       } : undefined,
       roomName: nameOfRoom(activity.roomId), avatar: userProfile(state, channel.profiles, activity.userId)?.avatar ?? undefined,
       owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state ? watchAudience(state, activity, channel.profiles) : [],
-      receiving: !owned ? { peerAvailable: !!activity.byteSource, peerSupported: canReceivePeerWatch(activity.byteSource?.format),
+      receiving: !owned ? { peerAvailable: !!activity.byteSource, peerUnavailable: peerWatchUnavailable(activity.byteSource?.format),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
         fellBack: player?.mode === "peer" && player.fallbackFrom === "direct",
         connecting: player?.mode === "peer" && state?.watchBytes.some(plan => plan.roomId === activity.roomId
