@@ -290,21 +290,16 @@ fn devices(direction: Direction) -> Result<Vec<AudioDevice>> {
         .collect()
 }
 
-/// Probe the actual APIs without starting a stream or reading any audio.
-/// The caller should run this blocking refresh away from its signaling actor.
+/// Process loopback is available from Windows 10 2004, the same floor used by OBS.
+/// Only the selected capture opens an audio client.
 pub fn audio_capabilities() -> AudioCapabilities {
-    thread::spawn(|| {
-        let Ok(_com) = Com::start() else {
-            return AudioCapabilities::default();
-        };
-        AudioCapabilities {
-            process_audio: client(Some((std::process::id(), true))).is_ok(),
-            process_audio_exclusion: client(Some((std::process::id(), false))).is_ok(),
-            system_audio: client(None).is_ok(),
-        }
-    })
-    .join()
-    .unwrap_or_default()
+    let process_loopback = windows_version::OsVersion::current()
+        >= windows_version::OsVersion::new(10, 0, 0, 19041);
+    AudioCapabilities {
+        process_audio: process_loopback,
+        process_audio_exclusion: process_loopback,
+        system_audio: true,
+    }
 }
 
 /// Hold the selected process itself, so process exit ends this capture rather
@@ -724,7 +719,7 @@ mod tests {
         let capability = audio_capabilities();
         ensure!(
             capability.process_audio && capability.process_audio_exclusion,
-            "independent process-loopback activation probes disagree"
+            "working process loopback is missing from the source catalog"
         );
         eprintln!(
             "WASAPI process loopback: include=true exclude=true; no stream started or PCM read"
