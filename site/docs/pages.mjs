@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
+import { sectionAnchors } from './section-anchors.mjs';
 
 export const hostingGroups = { en: 'Self-hosting', zh: '自部署' };
 
@@ -31,7 +32,18 @@ export const pages = [
   const markdown = readFileSync(new URL('../../' + source, import.meta.url), 'utf8');
   const text = /^# (.+)$/m.exec(markdown)?.[1].trim();
   if (!text) throw new Error('Missing help page title in ' + source);
-  return { source, path, text, group };
+  const chinese = path.startsWith('zh/');
+  const anchors = new Map();
+  for (const [id, zh] of sectionAnchors[path.replace(/^zh\//, '')]) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('Invalid public anchor in ' + source + ': ' + id);
+    if (chinese && !zh) continue;
+    const legacy = chinese ? zh : id;
+    for (const key of new Set([id, legacy])) {
+      if (anchors.has(key)) throw new Error('Duplicate anchor in ' + source + ': ' + key);
+      anchors.set(key, id);
+    }
+  }
+  return { source, path, text, group, anchors };
 });
 
 export const repository = 'https://github.com/TNTcraftHIM/Piik';
@@ -61,6 +73,14 @@ function repositoryReference(href, source) {
 
 // Markdown keeps repository-relative links; only the generated view uses web routes.
 export function documentLink(href, source) {
+  const rewriteFragment = (suffix, page) => suffix.replace(/#(.+)$/, (original, fragment) => {
+    const anchor = page.anchors.get(decodeURIComponent(fragment));
+    return anchor ? '#' + anchor : original;
+  });
+  if (href.startsWith('#')) {
+    const page = pages.find(page => page.source === source);
+    return page ? rewriteFragment(href, page) : href;
+  }
   const reference = repositoryReference(href, source);
   if (!reference) return href;
   const { target, suffix } = reference;
@@ -68,7 +88,7 @@ export function documentLink(href, source) {
   if (page) {
     const current = pages.find(page => page.source === source);
     const relative = posix.relative(posix.dirname(current.path), page.path).replace(/\.md$/, '.html');
-    return `./${relative}${suffix}`;
+    return `./${relative}${rewriteFragment(suffix, page)}`;
   }
   return `${repository}/blob/${documentationBranch}/${target}${suffix}`;
 }

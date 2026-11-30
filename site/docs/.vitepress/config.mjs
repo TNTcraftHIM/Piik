@@ -109,6 +109,26 @@ export default defineConfig({
           if (token.type === 'image') token.attrSet('src', documentImage(token.attrGet('src'), page.source));
         }
       });
+      // VitePress supplies the old IDs first. Keep them as static deep-link targets and
+      // publish the shared IDs through its heading links, outline, and local search.
+      md.core.ruler.after('anchor', 'piik-section-anchors', state => {
+        const page = pages.find(page => page.path === state.env.relativePath);
+        if (!page) return;
+        for (const [index, heading] of state.tokens.entries()) {
+          if (heading.type !== 'heading_open') continue;
+          const legacy = heading.attrGet('id');
+          const id = page.anchors.get(legacy);
+          if (!id) throw new Error('Missing public section anchor in ' + page.source + ': ' + legacy);
+          if (id === legacy) continue;
+          heading.attrSet('id', id);
+          const children = state.tokens[index + 1].children;
+          const permalink = children.find(token => token.type === 'link_open' && token.attrGet('class') === 'header-anchor');
+          permalink.attrSet('href', '#' + id);
+          const alias = new state.Token('html_inline', '', 0);
+          alias.content = `<span id="${md.utils.escapeHtml(legacy)}" aria-hidden="true"></span>`;
+          children.unshift(alias);
+        }
+      });
     },
   },
   transformPageData(data) {
