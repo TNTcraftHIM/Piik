@@ -54,11 +54,19 @@ impl AudioCapture {
                 let mut ready = Some(ready);
                 let result = run(&worker, clock, frames, &mut ready);
                 if let Some(ready) = ready {
-                    let _ = ready.send(Err(anyhow!(result
-                        .as_ref()
-                        .err()
-                        .map(|e| format!("{e:#}"))
-                        .unwrap_or_else(|| "audio stopped before startup".into()))));
+                    let error = match result.as_ref().err() {
+                        Some(error) => match error.downcast_ref::<jni::errors::Error>() {
+                            Some(jni::errors::Error::CaughtJavaException { name, msg, .. })
+                                if name == "java.lang.IllegalStateException"
+                                    && msg == "java.lang.IllegalStateException: microphone_authorization_cancelled" =>
+                            {
+                                anyhow!("microphone_authorization_cancelled")
+                            }
+                            _ => anyhow!(format!("{error:#}")),
+                        },
+                        None => anyhow!("audio stopped before startup"),
+                    };
+                    let _ = ready.send(Err(error));
                 }
                 worker.stopped.store(true, Ordering::Release);
                 let released = worker.platform.with(|env, object| {

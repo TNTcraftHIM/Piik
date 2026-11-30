@@ -23,8 +23,8 @@ these reviewed changes follow that package. Maintenance #560 stays held.
   invalid data because several codes also arise during export. The archive
   boundary maps zip.js's actual non-ZIP failures to the same existing result.
   The microphone code uses its existing permission guidance. Android's wrapped
-  JNI failure needs a narrow normalization; its target build is running before
-  that extra adapter change is committed.
+  JNI failure is normalized at capture startup. The exact Android target built
+  with capture enabled; physical permission interaction remains untested.
 
 The received Native changes passed all 252 executed library tests, with three
 ignored. The combined Web checks passed; I replaced a new test's unsupported
@@ -73,3 +73,8 @@ that found no ordinary failing path. No succession projection rewrite is needed.
 Please continue the NAT draft; the remaining operation-result ownership stays
 with me. Package GUI/physical network acceptance remains separate from these
 local controls.
+
+`applyState` now compares room bindings, App endpoint recovery and screen error
+retirement against its existing previous raw snapshot, completing that local
+ADR-0015 boundary without another state holder. Ten existing recovery and helper
+tests pass. This is an ownership reduction, not a newly reproduced user defect.
