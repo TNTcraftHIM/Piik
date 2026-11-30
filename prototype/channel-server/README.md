@@ -485,7 +485,7 @@ remains supported. Other distribution packages still need their own runtime chec
 
 ## Watching video together
 
-Choose **Start sharing → Browser → Watch together**. Paste a playable video link and select
+Choose **Start sharing → Browser → Watch together**. Paste the address. For a direct link or supported embedded player, select
 **Start watching together**. Direct links can point to video files,
 supported HLS streams or clear static DASH (`.mpd`) streams.
 For a YouTube video or Short, play the preview in the official
@@ -496,8 +496,10 @@ webpage entry remains available. A hidden embedded player pauses locally;
 
 With the Windows App connected, **Open webpage and select video**
 opens a separate website window. After loading or signing in, choose the video
-if Piik finds more than one. Open **Playback method** to change how viewers receive
-the selected video, or **Track options** to choose video and audio tracks when offered. Select **Start watching together** to share, or
+you want to share. To pick a source or tracks yourself, expand **Choose the
+playback method yourself** and select the video there. When offered, **Playback
+method** changes delivery and **Track options** lets you choose video and audio
+tracks. Select **Start watching together** to share, or
 **Switch video** to replace your current share. For **Sync video on its webpage**,
 viewers open the same page in their App, select the matching video and confirm
 with **Watch together**. Sources with a direct link let browser viewers try the

@@ -46,7 +46,7 @@ export function ChannelInviteQrCode({ url, disabled = false, label }: {
       context.imageSmoothingEnabled = false;
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("image_unavailable")), "image/png"));
-      if (panel.current?.querySelector("svg[data-invitation-code]") === svg) downloadBlob(png, "piik-invitation.png");
+      downloadBlob(png, "piik-invitation.png");
     } catch {
       if (panel.current?.querySelector("svg[data-invitation-code]") === svg) setSaveFailed(true);
     } finally { URL.revokeObjectURL(imageURL); setSaving(false); }

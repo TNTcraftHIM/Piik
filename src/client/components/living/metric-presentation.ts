@@ -25,7 +25,7 @@ export const METRIC_PRESENTATION = {
   "stats.avgJitter": { icon: "jitter", hint: "hint-metric-jitter" },
   "stats.codec": { icon: "puzzle", hint: "hint-codec" },
   "voice.details.codec": { icon: "puzzle", hint: "hint-codec" },
-  "stats.outgoing": { icon: "gauge", hint: "hint-metric-outgoing" },
+  "stats.outgoing": { icon: "gauge", hint: "hint-metric-outgoing", description: "stats.outgoingHint" },
   "stats.qualityState": { icon: "sliders", hint: "hint-metric-quality", wrap: true },
   "stats.capture": { icon: "share", hint: "hint-metric-capture", wrap: true },
   "stats.inputFps": { icon: "frames", hint: "hint-metric-input-fps", description: "stats.inputFpsHint" },
