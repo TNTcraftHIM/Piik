@@ -31,6 +31,7 @@ impl FileScope {
         self.retired
             .as_ref()
             .is_none_or(|epoch| matches!(epoch.has_changed(), Ok(false)))
+            && self.lease.has_changed().is_ok()
             && lease.rooms.contains(&self.key.room_id)
             && (self.allow_unplanned || lease.keys.contains(&self.key))
     }
@@ -65,6 +66,25 @@ pub(crate) fn scope_fixture(key: FileKey) -> (FileScope, impl Clone) {
     };
     (scope, lease)
 }
+
+#[cfg(test)]
+#[test]
+fn detaching_a_file_link_retires_its_queued_writes() {
+    let key = FileKey {
+        room_id: "room".into(),
+        message_seq: 1,
+        attachment_id: Uuid::new_v4(),
+    };
+    let (old, lease) = scope_fixture(key.clone());
+    let (fresh, _fresh_lease) = scope_fixture(key);
+    let mut cancel = old.clone();
+    cancel.allow_unplanned = true;
+    drop(lease);
+    assert!(!old.allowed());
+    assert!(!cancel.allowed());
+    assert!(fresh.allowed());
+}
+
 struct Link {
     senders: Senders,
     lease: watch::Sender<Lease>,
