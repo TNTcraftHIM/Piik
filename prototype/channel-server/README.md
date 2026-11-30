@@ -566,11 +566,12 @@ count covers all encoder outputs attached to that source. Counting starts with
 the capture. When the source ends, its final counters appear under the same
 number in `events.ndjson`.
 
-Video-output samples in `events.ndjson` count complete access units accepted
-by the RTC sender queue for each output and RID. The pair alias joins the
-connection record; a new output starts a fresh count even when it reuses a MID.
-The final sample marks retirement. Network transmission, decoding and
-presentation use their respective sender and Viewer measurements.
+`video-admission.ndjson` keeps the latest 8,192 SDK samples across video outputs
+and RIDs. Each sample gives the cumulative number of complete access units
+accepted by that sender queue, the sample time and the output age. The pair
+alias joins the connection record. A new output starts a fresh count even when
+it reuses a MID. Retirement writes the final count to `events.ndjson`. Network
+transmission, decoding and presentation use their respective measurements.
 
 Pair preparation records its existing stages and terminal outcome. A single
 check summary also records opened and primed pool sockets, sent checks and

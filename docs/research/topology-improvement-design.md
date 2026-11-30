@@ -323,6 +323,31 @@ The table counts simulated ready viewers / requested viewers.
 | Preserve proved occupancy | 4/4 | 3/5 | 5/6 | 4/5 → 5/5 |
 | Use current proved children | 4/4 | 3/5 | 3/6 | 3/5 → 3/5 |
 
+The source-only Rust D1 study compared refusals after a newcomer failed
+to prove its trial flow. Each run observed eight viewers over 300 seconds.
+Cells show viewers served at the end and trials started.
+
+| Sender capacity and failure | Sender-wide refusal | Temporary viewer refusal | Sender–receiver refusal |
+| --- | ---: | ---: | ---: |
+| Enough for all eight, third viewer fails | 2 / 1 | 7 / 17 | 7 / 6 |
+| 4, quiet | 4 / 3 | 4 / 17 | 4 / 6 |
+| 4, incumbent picture lost | 4 / 3 | 4 / 3 | 4 / 3 |
+
+With spare capacity, the pair policy served seven viewers and finished its last
+trial at 23.5 s. At capacity 4 in the quiet case, it kept trying through 82 s,
+compared with 22 s for sender-wide refusal. Each harmful run lost one
+incumbent picture.
+
+The study stores a sender or a sender–receiver pair in the publication's
+existing refusal set. A newcomer failure excludes that pair from extra-child
+trials. Ordinary routing still considers it. An incumbent failure closes the
+sender to further trials. For a fixed cohort of N routable sessions, the set can
+hold at most N(N−1) pair refusals and N sender refusals before pruning or
+reset. This bounds stored refusals for that cohort. Cancellations and
+participant churn leave total trials over the publication lifetime unbounded
+by this calculation. Quiet quality degradation before a flow failure remains
+outside the study. The policy is study-only.
+
 A Chrome 156 loopback control used an ordinary, non-pooled 854×480 source
 at 30 fps and a local UDP policer. The source and receiving presentation
 used the same page clock.

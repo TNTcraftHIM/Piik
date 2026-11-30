@@ -1650,7 +1650,7 @@ impl Transport {
                 if !out.retired && out.kind == MediaKind::Video {
                     for rid in &out.rids {
                         let count = out.admitted_video_aus.get(rid).copied().unwrap_or(0);
-                        crate::diagnostics::video_admission(e.handle.pair, id, rid, count, out.since.elapsed(), true);
+                        crate::diagnostics::video_output_retired(e.handle.pair, id, rid, count, out.since.elapsed());
                     }
                 }
                 out.retired = true;
@@ -2409,9 +2409,14 @@ impl Engine {
                     if let Some((id, out)) = self.outputs.iter().find(|(_, out)| {
                         !out.retired && out.mid == Some(stats.mid) && out.kind == MediaKind::Video
                     }) {
-                        let rid = stats.rid.map(|rid| rid.to_string()).unwrap_or_default();
-                        let count = out.admitted_video_aus.get(&rid).copied().unwrap_or(0);
-                        crate::diagnostics::video_admission(self.handle.pair, *id, &rid, count, out.since.elapsed(), false);
+                        let rid = stats.rid.as_deref().unwrap_or("");
+                        crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
+                            pair: self.handle.pair,
+                            output: *id,
+                            rid: stats.rid,
+                            output_elapsed_ms: out.since.elapsed().as_millis() as u64,
+                            admitted_video_aus: out.admitted_video_aus.get(rid).copied().unwrap_or(0),
+                        });
                     }
                     self.egress_stats.insert((stats.mid, stats.rid), stats);
                 }

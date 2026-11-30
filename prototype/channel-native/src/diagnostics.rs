@@ -167,13 +167,28 @@ pub(crate) fn rtc_pair(pair: Uuid, event: RtcPairEvent) {
     RECORDER.rtc_pair(pair, event);
 }
 
-pub(crate) fn video_admission(pair: Uuid, output: Uuid, rid: &str, count: u64, elapsed: std::time::Duration, retired: bool) {
+#[derive(Clone, Copy)]
+pub(crate) struct VideoAdmission {
+    pub pair: Uuid,
+    pub output: Uuid,
+    pub rid: Option<str0m::media::Rid>,
+    pub output_elapsed_ms: u64,
+    pub admitted_video_aus: u64,
+}
+
+pub(crate) fn video_admission(sample: VideoAdmission) {
+    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+        buffer.sample_video(sample);
+    }
+}
+
+pub(crate) fn video_output_retired(pair: Uuid, output: Uuid, rid: &str, count: u64, elapsed: std::time::Duration) {
     let mut state = RECORDER.0.lock().unwrap();
     if let Some(buffer) = state.buffer.as_mut() {
         buffer.push(
             &Record::builder()
                 .level(log::Level::Info)
-                .args(format_args!("Video output: pair={} output={output} rid={rid} elapsed_ms={} admitted_video_aus={count} retired={retired}", pair_alias(pair), elapsed.as_millis()))
+                .args(format_args!("Video output: pair={} output={output} rid={rid} elapsed_ms={} admitted_video_aus={count} retired=true", pair_alias(pair), elapsed.as_millis()))
                 .build(),
             "piik.rtc",
         );
@@ -270,6 +285,7 @@ pub fn snapshot() -> Snapshot {
             .map(|buffer| buffer.events.iter().cloned().collect())
             .unwrap_or_default(),
         pairs: state.pairs.snapshot(),
+        video_samples: buffer.map(|buffer| buffer.video_samples.clone()).unwrap_or_default(),
     }
 }
 
@@ -286,6 +302,7 @@ struct Buffer {
     started: Instant,
     started_at_ms: u64,
     events: VecDeque<Event>,
+    video_samples: VecDeque<(u64, VideoAdmission)>,
     bytes: usize,
     sequence: u64,
     evicted: u64,
@@ -297,12 +314,20 @@ impl Buffer {
             started: Instant::now(),
             started_at_ms: now_ms(),
             events: VecDeque::new(),
+            video_samples: VecDeque::new(),
             bytes: 0,
             sequence: 0,
             evicted: 0,
             truncated: 0,
         }
     }
+    fn sample_video(&mut self, sample: VideoAdmission) {
+        if self.video_samples.len() == MAX_RECORDS {
+            self.video_samples.pop_front();
+        }
+        self.video_samples.push_back((now_ms(), sample));
+    }
+
     fn push(&mut self, record: &Record<'_>, target: &'static str) {
         let mut text = LimitedText::default();
         let _ = write!(text, "{}", record.args());
@@ -526,6 +551,7 @@ pub struct Snapshot {
     truncated: u64,
     retained_bytes: usize,
     events: Vec<Event>,
+    video_samples: VecDeque<(u64, VideoAdmission)>,
     pairs: Vec<(Uuid, Vec<RtcPairEvent>)>,
 }
 impl Snapshot {
@@ -569,6 +595,20 @@ impl Snapshot {
                 .map(|(pair, facts)| serde_json::json!({"pair": pair_alias(*pair), "facts": facts}))
                 .collect::<Vec<_>>(),
         )?;
+        if !self.video_samples.is_empty() {
+            zip.start_file("video-admission.ndjson", options)?;
+            for (at_ms, sample) in self.video_samples {
+                serde_json::to_writer(&mut zip, &serde_json::json!({
+                    "pair": pair_alias(sample.pair),
+                    "output": sample.output,
+                    "rid": technical_text(sample.rid.as_deref().unwrap_or("")),
+                    "at_ms": at_ms,
+                    "output_elapsed_ms": sample.output_elapsed_ms,
+                    "admitted_video_aus": sample.admitted_video_aus,
+                }))?;
+                zip.write_all(b"\n")?;
+            }
+        }
         zip.start_file("events.ndjson", options)?;
         for event in self.events {
             serde_json::to_writer(&mut zip, &event)?;
@@ -839,8 +879,23 @@ mod tests {
         ] {
             recorder.rtc_pair(first, RtcPairEvent::TransportFailed { reason });
         }
-        let state = recorder.0.lock().unwrap();
-        let buffer = state.buffer.as_ref().unwrap();
+        let mut state = recorder.0.lock().unwrap();
+        let buffer = state.buffer.as_mut().unwrap();
+        // Six minutes of SDK observations across twelve single-RID outputs.
+        for tick in 0..720 {
+            for output in 0..12 {
+                buffer.sample_video(VideoAdmission {
+                    pair: first,
+                    output: Uuid::from_u128(output),
+                    rid: None,
+                    output_elapsed_ms: tick * 500,
+                    admitted_video_aus: tick * 15,
+                });
+            }
+        }
+        assert_eq!(buffer.video_samples.len(), MAX_RECORDS);
+        assert_eq!(buffer.video_samples[0].1.output_elapsed_ms, 18_500);
+        assert_eq!(buffer.evicted, 0);
         let snapshot = Snapshot {
             #[cfg(all(feature = "capture", windows))]
             capture_sources: Vec::new(),
@@ -850,6 +905,7 @@ mod tests {
             truncated: buffer.truncated,
             retained_bytes: buffer.bytes,
             events: buffer.events.iter().cloned().collect(),
+            video_samples: buffer.video_samples.clone(),
         };
         drop(state);
         let mut bytes = Vec::new();
@@ -1009,6 +1065,7 @@ mod tests {
             truncated: buffer.truncated,
             retained_bytes: buffer.bytes,
             events: buffer.events.iter().cloned().collect(),
+            video_samples: buffer.video_samples.clone(),
         };
         drop(state);
         let mut bytes = Vec::new();
