@@ -1,6 +1,6 @@
 # Verification Status
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 Internal 3.0 evidence spans several revisions. Each package receipt identifies the
 build and workload it covers. Delivery readiness and published 2.x verification
@@ -17,8 +17,11 @@ ticket.
 On Linux, packaged beta.70 and beta.71 Sites connected to the opposite App
 version through real Browser discovery, launcher approval and authenticated
 control. After beta.71 reopened the beta.70 App data, a fresh Browser reused the
-saved site grant. The first public baseline and its full mixed-version acceptance
-remain open. [Open work](./todo.md#now)
+saved site grant. Windows beta.75 and beta.76 passed both Browser/App directions
+through discovery, launcher approval, room creation and a fresh invitee reading
+chat history. These used headless Apps and local origins; public entry, in-place
+storage upgrade and the first public baseline remain separate.
+[Open work](./todo.md#now)
 
 An isolated Windows WebView2 run at `56092074` verified window and process
 retirement, the local remote-control stop shortcut and release of held input.
@@ -55,6 +58,10 @@ static package checks; device behavior was not inferred from that build.
   access on restore, and assigned fresh ownership on room copy. These used
   synthetic local data. Protocol-55 loopback covered media clearing and receipt
   of a new thumbnail while preserving text and attachment details.
+  Windows beta.76 verified image upload, thumbnail decoding and restoration from
+  history after a Browser refresh. A file download could be cancelled and retried
+  with matching saved bytes. After all original holders withdrew, a fresh Browser
+  retained the file metadata and displayed its unavailability.
   [Room data](./research/channel-storage-and-identity.md) · [Field checks](./todo.md#now)
 - **Concurrent activities.** Local Browser and App controls covered source
   replacement and cancellation with the viewer still receiving, voice and drafts
@@ -108,6 +115,12 @@ from users' networks remain open. [Website and field checks](./todo.md)
 ## Device Evidence Boundary
 
 ### Windows And Android
+
+Windows beta.76 captured only an isolated synthetic window, and an independent
+Chrome viewer decoded its moving marker. The package's diagnostic action saved
+a combined ZIP with page and Native records, including output admission samples
+with probes disabled. Native caption interaction, physical audio, independent
+networks and Android's system download saving were outside that control.
 
 The beta.50 Android APK opened its system-browser interface on an isolated API 35
 x86_64 emulator. Local room chat, an independent matching text participant,

@@ -2548,7 +2548,7 @@ export class ChannelSession {
     this.patch({});
   };
 
-  startScreen = (roomId: string, source: BrowserCaptureSource = "browser", deviceId = "", reportError: ReportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  startScreen = (roomId: string, source: BrowserCaptureSource = "browser", deviceId = ""): Promise<void> => this.action(`screen:${roomId}`, async () => {
     if (source === "camera" ? !navigator.mediaDevices?.getUserMedia : !navigator.mediaDevices?.getDisplayMedia) throw new Error("capture_unavailable");
     const { share, selection, current } = this.selectScreen(roomId);
     let context = this.local.get(share.id)?.audio?.outputGainAvailable ? null : HostAudio.activate();
@@ -2694,7 +2694,7 @@ export class ChannelSession {
       releaseCandidate();
       this.finishSourceSelection(roomId, selection);
     }
-  }, reportError);
+  }, false);
   private retireWatchPlayer(id: string, reason?: string): void { this.watchStage(id)?.retireWatch(id, reason); }
   private async joinWatchAndSyncClock(id: string, player: WatchPlayer, mode: WatchMode): Promise<void> {
     player.mode = mode;
@@ -3439,7 +3439,7 @@ export class ChannelSession {
   private async previewCommittedCapture(roomId: string, id: string, current: () => boolean, signal: AbortSignal): Promise<void> {
     // Room confirmation replaces the shared video even if the local preview fails.
     const retirement = this.finishScreenSelection(roomId, id);
-    const preview = this.watching.has(id) ? undefined : this.watch(id, roomId, signal);
+    const preview = this.watching.has(id) ? undefined : this.watch(id, roomId, signal, false);
     const results = await Promise.allSettled([retirement, preview]);
     if (!current()) throw new DOMException("Capture stopped", "AbortError");
     for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -3544,7 +3544,7 @@ export class ChannelSession {
       this.patch({});
     });
   };
-  startExternalScreen = (roomId: string, reportError: ReportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  startExternalScreen = (roomId: string): Promise<void> => this.action(`screen:${roomId}`, async () => {
     const { share, selection, current } = this.selectScreen(roomId);
     try {
       const app = await this.connectApp(selection.controller.signal);
@@ -3553,7 +3553,7 @@ export class ChannelSession {
       if (!current()) throw new DOMException("Input cancelled", "AbortError");
       this.patch({});
     } finally { this.finishSourceSelection(roomId, selection); }
-  }, reportError);
+  }, false);
   private async commitExternalScreen(app: ChannelApp, event: Extract<NativeExternalInputState, { state: "prepared" | "live" }>): Promise<void> {
     const stage = this.screenStage(event.publicationId);
     if (!stage?.screen) return;
@@ -3789,7 +3789,7 @@ export class ChannelSession {
     }).finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
     return share.audioChange;
   };
-  startNativeScreen = (roomId: string, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection, reportError: ReportError = true): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  startNativeScreen = (roomId: string, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(`screen:${roomId}`, async () => {
     const { share, selection, current } = this.selectScreen(roomId);
     const signal = selection.controller.signal;
     const native = { target, audio, renderEndpointId, excludeAudio: target.kind === "display" ? excludeAudio : undefined, showCaptureBorder };
@@ -3829,7 +3829,7 @@ export class ChannelSession {
       if (ownsPreparation) await app?.cancelCapture(share.id).catch(() => {});
       throw error;
     } finally { this.finishSourceSelection(roomId, selection); }
-  }, reportError);
+  }, false);
   setScreenDirectLimit = async (publicationId: string, limit: number | null): Promise<void> => {
     const publication = this.view.state?.publications.find(value => value.id === publicationId && value.kind === "screen");
     if (!publication) throw new Error("publication_unavailable");

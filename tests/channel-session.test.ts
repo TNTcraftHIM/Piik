@@ -3806,12 +3806,13 @@ test("screen commentary owns a separate microphone and keeps its mixed track acr
   } finally { session.close(); }
 });
 
-test.each([[false, null], [true, "NotAllowedError"]] as const)("a share start owned by its control reaches the banner only once that owner is gone (gone: %s)", async (gone, banner) => {
-  const { session } = await setup();
+test("a rejected camera start preserves the current session error", async () => {
+  const { session, socket } = await setup();
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn().mockRejectedValue(new DOMException("Declined", "NotAllowedError")) } });
   try {
-    await expect(session.startScreen("first", "camera", "front", () => gone)).rejects.toMatchObject({ name: "NotAllowedError" });
-    expect(session.getSnapshot().error).toBe(banner);
+    socket.receive({ type: "error", code: "channel_full" });
+    await expect(session.startScreen("first", "camera", "front")).rejects.toMatchObject({ name: "NotAllowedError" });
+    expect(session.getSnapshot().error).toBe("channel_full");
     expect(session.getSnapshot().pending.size).toBe(0);
   } finally { session.close(); }
 });
@@ -4496,7 +4497,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       expect(session.getSnapshot().streams.has(publication.id)).toBe(false);
       expect(session.getSnapshot().ownedScreens.has(publication.id)).toBe(!committed);
       expect(session.getSnapshot().state?.publications).toEqual(committed ? [] : state.publications);
-      expect(session.getSnapshot().error).toBe(error);
+      expect(session.getSnapshot().error).toBeNull();
       expect(socket.readyState).toBe(ChannelSocket.OPEN);
       expect(app.sent.some(command => command.type === "stop_capture")).toBe(false);
       expect(socket.sent.filter(command => command.type === "unpublish")).toHaveLength(1);
@@ -4953,6 +4954,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     app.receive({ type: "capture_audio_state", publicationId, state: { sourceAudio: true, microphone } });
     expect(session.sourceMicrophone(publicationId)).toMatchObject({ browser: false, available: true, ...microphone });
     expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: true, available: true });
+    app.receive({ type: "capture_audio_failed", publicationId });
     for (const error of ["capture_cancelled", "capture_failed"]) {
       const previousRequest = app.sent.at(-1)?.id;
       const replacement = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
@@ -4964,7 +4966,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
       expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: true, available: true });
       expect(session.nativeCaptureSelection("first")).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
       expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
-      expect(session.getSnapshot().error).toBe(error === "capture_cancelled" ? null : error);
+      expect(session.getSnapshot().error).toBe("capture_audio_failed");
     }
     const settingsPanel = new AbortController();
     const dismissed = session.sourceMicrophones(publicationId, settingsPanel.signal);
@@ -5003,7 +5005,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(session.nativeCaptureRequest("first")).toBeUndefined();
     enabledMicrophone.volume = .9;
     app.receive({ id: app.sent.at(-1)!.id, result: enabledMicrophone }); await gaining;
-    expect(session.getSnapshot().error).toBe("capture_failed");
+    expect(session.getSnapshot().error).toBe("capture_audio_failed");
     const failedDevice = session.setSourceMicrophone(publicationId, { deviceId: "missing" });
     expect(activateMicrophone).not.toHaveBeenCalled();
     expect(session.nativeCaptureRequest("first")).toBeUndefined();
@@ -5024,18 +5026,18 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
       app.receive(cancelFirst ? cancelled : failed);
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(app.sent.at(-1)).toBe(offRequest);
-      expect(session.getSnapshot().error).toBe("capture_failed");
+      expect(session.getSnapshot().error).toBe("capture_audio_failed");
       app.receive(cancelFirst ? failed : cancelled);
       await rejected;
       expect(app.sent.at(-1)).toBe(offRequest);
-      expect(session.getSnapshot().error).toBe("capture_failed");
+      expect(session.getSnapshot().error).toBe("capture_audio_failed");
       expect(patchView.mock.calls.filter(([value]) => "error" in value)).toEqual([]);
       expect(session.sourceMicrophone(publicationId)).toMatchObject({ ...enabledMicrophone, requested: enabledMicrophone });
     }
     patchView.mockRestore();
     const replacingBeforeOff = session.setSourceMicrophone(publicationId, { deviceId: "pending-before-off" });
     const heldMicrophone = app.sent.at(-1)!;
-    await expect(session.startExternalScreen("first", false)).rejects.toThrow("operation_pending");
+    await expect(session.startExternalScreen("first")).rejects.toThrow("operation_pending");
     expect(app.sent.at(-1)).toBe(heldMicrophone);
     const otherScreen = { ...published.publications[0]!, id: crypto.randomUUID(), sessionId: "other", userId: "other" };
     socket.receive({ type: "state", state: { ...published, publications: [...published.publications, otherScreen] } });
@@ -5531,11 +5533,11 @@ test.each(["native", "obs", "refused"] as const)("committed %s capture retires o
       return;
     }
     socket.receive({ type: "reply", roomId: "first", requestId: stop.requestId, result: { type: "done" } });
-    await starting;
+    if (source === "native") expect(await starting).toMatchObject({ message: "room_unavailable" });
     await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
     expect(session.getSnapshot().ownedScreens.has(commit.publicationId as string)).toBe(true);
     expect([...session.getSnapshot().watchPlayers.keys()]).toEqual([activities.get("second")]);
-    expect(session.getSnapshot().error).toBe("room_unavailable");
+    expect(session.getSnapshot().error).toBe(source === "obs" ? "room_unavailable" : null);
     expect(app.sent.some(c => ["cancel_external_input", "cancel_capture", "stop_capture"].includes(String(c.type)))).toBe(false);
   } finally { session.close(); }
 });
@@ -5774,7 +5776,7 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_capture"));
     expect(app.sent.at(-1)).toMatchObject({ publicationId, captureId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
-    await vi.waitFor(() => expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal)));
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal), false));
     app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "av1" });
     expect(session.externalInput("first")?.state).toBe("live");
     app.receive({ type: "external_input_state", publicationId, state: "waiting" });
@@ -5829,7 +5831,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       app.receive({ id: committing.id, result: null });
       expect(await result).toBeUndefined();
       expect(session.nativeCaptureSelection("first")).toMatchObject({ target, current: true });
-      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal));
+      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal), false);
     } else {
       capture.mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"));
       await expect(session.startScreen("first", source)).rejects.toMatchObject({ name: "NotAllowedError" });
@@ -5876,7 +5878,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
       expect(video.stop).toHaveBeenCalledOnce();
       expect(session.externalInput("first")?.state).toBe("live");
-      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal));
+      expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal), false);
     }
   } finally { session.close(); }
 });
@@ -6513,23 +6515,22 @@ test("domain settings use a domain-scoped acknowledgement and surface rejected u
   } finally { session.close(); }
 });
 
-test("room management failures preserve capture errors", async () => {
+test("room management failures preserve session errors", async () => {
   const { session, socket } = await setup();
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn().mockRejectedValue(new Error("capture_failed")) } });
   try {
-    await expect(session.startScreen("first", "camera")).rejects.toThrow("capture_failed");
-    expect(session.getSnapshot().error).toBe("capture_failed");
+    socket.receive({ type: "error", code: "channel_full" });
+    expect(session.getSnapshot().error).toBe("channel_full");
 
     const saving = session.updateRoom("second", { name: "Saved", icon: "couch", access: "public", hidden: false });
     const rejected = expect(saving).rejects.toThrow("room_host_offline");
     const request = socket.sent.at(-1)!;
     expect(request).toMatchObject({ type: "update_room", roomId: "second", name: "Saved" });
     expect(session.getSnapshot().pending.has("room:second")).toBe(true);
-    expect(session.getSnapshot().error).toBe("capture_failed");
+    expect(session.getSnapshot().error).toBe("channel_full");
     socket.receive({ type: "reply", roomId: "second", requestId: request.requestId,
       result: { type: "error", code: "room_host_offline" } });
     await rejected;
-    expect(session.getSnapshot().error).toBe("capture_failed");
+    expect(session.getSnapshot().error).toBe("channel_full");
     expect(session.getSnapshot().pending.has("room:second")).toBe(false);
 
   } finally { session.close(); }
@@ -13277,11 +13278,11 @@ test("Browser capture titles use original metadata and confirmed overrides witho
     expect(old.stop).not.toHaveBeenCalled();
     expect(next.stop).toHaveBeenCalledOnce();
     expect(session.getSnapshot().state!.publications[0].title).toBe("Weekly review");
-    expect(session.getSnapshot().error).toBe("room_unavailable");
+    expect(session.getSnapshot().error).toBeNull();
     const clearing = session.setScreenTitle(publication.id, "   ");
     expect(socket.sent.at(-1)).toMatchObject({ type: "set_title", title: null });
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await clearing;
-    expect(session.getSnapshot().error).toBe("room_unavailable");
+    expect(session.getSnapshot().error).toBeNull();
     expect(bind.mock.calls).toHaveLength(bindings);
     state = { ...state, publications: [{ ...state.publications[0], sessionId: "other-endpoint" }] };
     socket.receive({ type: "state", state });
@@ -13841,6 +13842,8 @@ test.each(["explicit", "automatic", "unsupported", "removed"] as const)("browser
     await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: old.id, mode: "peer" }));
     reply(old.id, "peer");
     await joining;
+    // The route becomes the person's when its player is ready, which the join does not wait for.
+    await session.getSnapshot().watchPlayers.get(old.id)!.ready();
     socket.receive({ type: "state", state: { ...base, watchActivities: [initial], watchSubscriptions: [{ id: old.id, mode: "peer" }] } });
     const successor = { ...first, source: { kind: "media", url: "https://media.test/next.mp4" }, byteSource: choice === "unsupported" ? undefined : grant() };
     socket.receive({ type: "state", state: { ...base, watchActivities: [successor] } });
@@ -19329,6 +19332,8 @@ test("a replacement inherits the confirmed peer while direct media is pending af
     const joining = session.joinWatch(source.id, "peer");
     reply(source.id, "peer");
     await joining;
+    // The route becomes the person's when its player is ready, which the join does not wait for.
+    await session.getSnapshot().watchPlayers.get(source.id)!.ready();
     socket.receive({ type: "state", state: { ...base, watchActivities: [source], watchSubscriptions: [{ id: source.id, mode: "peer" }] } });
     session.getSnapshot().watchPlayers.get(source.id)!.error = "watch_media_failed";
     readyState = 0;

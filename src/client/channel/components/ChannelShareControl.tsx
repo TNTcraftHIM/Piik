@@ -155,10 +155,10 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
     ? { kind: "unsupported" } : sources;
   const screenQuality = sharing ? channel.screenQuality(sharing.id) : undefined;
   const quality = screenQuality?.requested ?? channel.quality;
-  const qualityAction = useSettingsAction(settingsOpen, sharing?.id);
+  const shareSettings = useSettingsAction(settingsOpen, sharing?.id);
   const microphoneAction = useSettingsAction(settingsOpen, sharing?.id);
   const setQuality = (profile: QualityProfile) => {
-    if (sharing) void qualityAction.run(() => channel.setScreenQuality(sharing.id, profile));
+    if (sharing) void shareSettings.run(() => channel.setScreenQuality(sharing.id, profile));
     else channel.setQuality(profile);
   };
   const qualityPending = !!sharing && channel.pending.has(`quality:${sharing.id}`);
@@ -243,10 +243,9 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
     sourceButton()?.focus({ preventScroll: true });
     onWatch(watching ? { activityId: watching.id, onOtherSources: () => setOtherSourcesRequested(true) } : undefined);
   };
-  // A result its owner can no longer receive, after a room change, still reaches the banner.
-  const start = (operation: (reportError: () => boolean) => Promise<void>, onSuccess?: () => void) => {
+  const start = (operation: () => Promise<void>, onSuccess?: () => void) => {
     close();
-    void startAction.run(signal => operation(() => signal.aborted), onSuccess);
+    void startAction.run(operation, onSuccess);
   };
   const inlineActions = useRef<HTMLSpanElement>(null), panelActions = useRef<HTMLDivElement>(null);
   const [actionsHost, setActionsHost] = useState<HTMLSpanElement | null>(null);
@@ -358,7 +357,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
       <div className="c3-share-settings-content" inert={!!hasPublicationActions && settingsUnavailable}>
       {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
       <div className="c3-quality-description">{sharing ? t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })
-        : t("screen.shareSettingsNext")}<ChannelSettingsError error={qualityAction.error} /></div>
+        : t("screen.shareSettingsNext")}<ChannelSettingsError error={shareSettings.error} /></div>
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
       {externalInput?.state === "live" ? <div className="c3-settings-panels"><p>{t("screen.obsQualityHelp")}</p>
         <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); setExternalOpen(true); }} />
@@ -385,13 +384,13 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
               <SwitchItem checked={systemAudioActive} label={t("host.sourcePicker.systemAudio")}
                 hint={systemAudioActive ? "hint-stop-audio" : "hint-share-audio"}
                 disabled={disabled || busy || qualityPending || microphonePending || sharing.paused}
-                onChange={audio => { void startNativeScreen(roomId, { ...selectedNative, audio }).catch(() => {}); }} />
+                onChange={audio => { void shareSettings.run(() => startNativeScreen(roomId, { ...selectedNative, audio })); }} />
               {!selectedNative.excludeAudio && sources.renderEndpoints !== undefined && <RenderEndpointSelect onRefresh={refresh} devices={sources.renderEndpoints} value={selectedNative.renderEndpointId}
                 disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
-                onChange={id => { void startNativeScreen(roomId, { ...selectedNative, audio: true, excludeAudio: undefined, renderEndpointId: id }).catch(() => {}); }} />}
+                onChange={id => { void shareSettings.run(() => startNativeScreen(roomId, { ...selectedNative, audio: true, excludeAudio: undefined, renderEndpointId: id })); }} />}
               {!selectedNative.renderEndpointId && sources.processAudioExclusion && <LiveAudioExclusion initialSources={sources.sources} load={loadAudioApplications} value={selectedNative.excludeAudio}
                 disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
-                onChange={excludeAudio => { void startNativeScreen(roomId, { ...selectedNative, audio: true, excludeAudio, renderEndpointId: undefined }).catch(() => {}); }} />}
+                onChange={excludeAudio => { void shareSettings.run(() => startNativeScreen(roomId, { ...selectedNative, audio: true, excludeAudio, renderEndpointId: undefined })); }} />}
             </div>}
           {sharing && microphone && microphoneSettings && <ShareMicrophoneSettings available={microphone.available}
             canDisable={microphone.canDisable}
@@ -418,15 +417,15 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
         initialAudio={selectedNative?.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio} initialShowCaptureBorder={selectedNative?.showCaptureBorder}
-        onBrowser={() => start(reportError => startScreen(roomId, "browser", "", reportError))}
+        onBrowser={() => start(() => startScreen(roomId))}
         onWatch={openWatchSource}
-        onCamera={deviceId => start(reportError => startScreen(roomId, "camera", deviceId, reportError))}
+        onCamera={deviceId => start(() => startScreen(roomId, "camera", deviceId))}
         onExternalInput={channel.externalScreenInputAvailable ? () => {
           close();
           if (externalInput) setExternalOpen(true);
-          else start(reportError => channel.startExternalScreen(roomId, reportError), () => setExternalOpen(true));
+          else start(() => channel.startExternalScreen(roomId), () => setExternalOpen(true));
         } : undefined}
-        onNative={selection => start(reportError => startNativeScreen(roomId, selection, reportError))}
+        onNative={selection => start(() => startNativeScreen(roomId, selection))}
         onPreview={channel.nativePreview} onRefresh={refresh} onCancel={closePicker} />}
     </div>
     {externalOpen && externalInput && <ChannelExternalInput input={externalInput} busy={channel.pending.has(`stop:${externalInput.publicationId}`) || channel.sourceSelectionCommitting(roomId)}
@@ -507,7 +506,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
 }) {
   const { t } = useCopy();
   const [url, setURL] = useState(initialURL);
-  const { error, run } = useSettingsAction();
+  const { error, run, clearError } = useSettingsAction();
   const page = channel.watchPage(roomId, activityId);
   const confirmLabel = activityId ? "watch.start" : replacing ? "watch.switchVideo" : "watch.startVideo";
   const windowAction = useSettingsAction(!!page, page?.pageId);
@@ -575,7 +574,9 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     ? sourceOptions.find(option => option.preferred.id === choice.id) : undefined;
   const sourceTitle = sourceCandidate?.title || t("watch.video");
   const stageSource = (choice: SourceChoice) => {
-    if (page && pageSources) setSourceDraft({ pageId: page.pageId, candidateId: pageSources.candidateId, choice });
+    if (!page || !pageSources) return;
+    clearError();
+    setSourceDraft({ pageId: page.pageId, candidateId: pageSources.candidateId, choice });
   };
   const commitSource = (choice: SourceChoice) => {
     switch (choice.kind) {
