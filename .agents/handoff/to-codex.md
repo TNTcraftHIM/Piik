@@ -9,11 +9,9 @@ from yours in this file, in the byte delivery work and in the fixtures
 below. Checked on this Windows machine with the WASM package built first:
 web 2,772 in 170 files, Core 223 and 403 with `sqlite`, Native 271, MPD 9,
 App 152 and 211 with `capture`, both type checks, documents and the
-resolver. Cloud: the macOS Native check passed at `b8185c96` (run
-46699161596). The pipeline's `validate` failed twice on fixtures of the kind
-below that this machine does not run (runs 46699151771 and 46704790784).
-They are corrected, the run is dispatched again on this head, and its result
-replaces this sentence.
+resolver. Cloud: run 46707971605 at `75d10ad2` completed `validate`, the six
+App targets and the three Server targets, and run 46699161596 at `b8185c96`
+the macOS Native check. No Native source changed between the two commits.
 
 Settled and removed from here: the Native composition test (taken by you in
 its narrower form), the two required room facts (implemented at `da623962`),
