@@ -1,4 +1,5 @@
 import { PRODUCT_VERSION } from "../channel/product-version";
+import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
 import sampleThumbnail from "../../../public/favicon.png?url&inline";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import type { z } from "zod";
@@ -163,7 +164,9 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       fileActivity: [],
       participantSessionIds: room.id === "studio" ? ["sample-coco-session", ...(voiceByRoom.studio ? ["sample-ada-session"] : [])]
         : ["sample-ada-session", "sample-bo-session", ...(multiRoom ? ["sample-dora-session"] : [])], capabilities: { attachments: true },
-      ...room, ...settingsByRoom[room.id], picture: settingsByRoom[room.id]?.picture ?? undefined }));
+      ...room, ...settingsByRoom[room.id], picture: settingsByRoom[room.id]?.picture ?? undefined,
+      voiceBitrate: settingsByRoom[room.id]?.voiceBitrate ?? DEFAULT_ROOM_VOICE_BITRATE,
+      relayCapacity: settingsByRoom[room.id]?.relayCapacity ?? DEFAULT_RELAY_CAPACITY }));
   const state = snapshotSchema.parse({ channel: { id: "sample", ...site, ownerId: "sample-ada", roomCreationPolicy: "ordinary", hostingMode: "lightweight", historyWindow: 1000, userCount: users.length,
     rooms, can: ["create_room", "manage_site"] }, users: users.map(({ avatar: _avatar, ...user }) => user),
     sessions: [...users.map(user => ({ id: `${user.id}-session`, userId: user.id, online: user.id !== "sample-iris", signingKey: Array(32).fill(0), ...PRODUCT_VERSION })),

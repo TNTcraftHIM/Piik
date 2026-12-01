@@ -49,9 +49,7 @@ pub struct RoomState {
     pub creator_id: Uuid,
     pub access: RoomAccess,
     pub hidden: bool,
-    #[serde(default = "default_voice_bitrate")]
     pub voice_bitrate: u32,
-    #[serde(default = "default_relay_capacity")]
     pub relay_capacity: u8,
     #[serde(default)]
     pub allow_service_relay: bool,
@@ -69,14 +67,6 @@ pub const MAX_AUDIO_SEND_BITRATE: u32 = 320_000;
 pub const MAX_RELAY_CAPACITY: u8 = 20;
 pub const DEFAULT_RELAY_CAPACITY: u8 = 2;
 pub const PASSWORD_UTF16_LIMIT: usize = 128;
-
-pub(crate) fn default_voice_bitrate() -> u32 {
-    DEFAULT_VOICE_BITRATE
-}
-
-pub(crate) fn default_relay_capacity() -> u8 {
-    DEFAULT_RELAY_CAPACITY
-}
 
 pub fn supports_audio_send_bitrate(bitrate: u32) -> bool {
     (MIN_AUDIO_SEND_BITRATE..=MAX_AUDIO_SEND_BITRATE).contains(&bitrate)
@@ -159,8 +149,8 @@ impl RoomState {
             creator_id,
             access,
             hidden,
-            voice_bitrate: default_voice_bitrate(),
-            relay_capacity: default_relay_capacity(),
+            voice_bitrate: DEFAULT_VOICE_BITRATE,
+            relay_capacity: DEFAULT_RELAY_CAPACITY,
             // A room uses the site's forwarding once offered; its manager may decline.
             allow_service_relay: true,
             password_hash: None,

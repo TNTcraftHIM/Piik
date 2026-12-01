@@ -20,6 +20,26 @@ fn denied(effects: Effects, code: &str) {
 }
 
 #[test]
+fn creation_chooses_defaults_but_stored_policy_and_summary_state_them() {
+    let request: piik_channel_core::host::NewRoom = serde_json::from_value(json!({
+        "id":"room", "name":"Room", "icon":"couch", "access":"public", "hidden":false
+    })).unwrap();
+    let policy = request.into_policy(Uuid::new_v4()).unwrap();
+    assert_eq!(policy.voice_bitrate, piik_channel_core::DEFAULT_VOICE_BITRATE);
+    assert_eq!(policy.relay_capacity, piik_channel_core::DEFAULT_RELAY_CAPACITY);
+    let stored = serde_json::to_value(&policy).unwrap();
+    let summary = serde_json::to_value(RoomSummary::from_policy(&policy)).unwrap();
+    for field in ["voiceBitrate", "relayCapacity"] {
+        let mut incomplete = stored.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<piik_channel_core::RoomState>(incomplete).is_err());
+        let mut incomplete = summary.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<RoomSummary>(incomplete).is_err());
+    }
+}
+
+#[test]
 fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
     let mut site = RoomNetwork::new();
     let owner = Uuid::new_v4();

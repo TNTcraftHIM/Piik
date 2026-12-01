@@ -44,8 +44,8 @@ export function can(subject: { can: readonly string[] } | null | undefined, perm
 export const roomSchema = z.object({
   id, name: identityNameSchema, icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
   hidden: z.boolean(), hasPassword: z.boolean(), can: permissionsSchema,
-  voiceBitrate: z.number().int().min(MIN_AUDIO_BITRATE).max(MAX_AUDIO_SEND_BITRATE).default(DEFAULT_ROOM_VOICE_BITRATE),
-  relayCapacity: z.number().int().min(1).max(MAX_RELAY_CAPACITY).default(DEFAULT_RELAY_CAPACITY),
+  voiceBitrate: z.number().int().min(MIN_AUDIO_BITRATE).max(MAX_AUDIO_SEND_BITRATE),
+  relayCapacity: z.number().int().min(1).max(MAX_RELAY_CAPACITY),
   relayOverride: z.number().int().min(0).max(MAX_RELAY_CAPACITY).nullable().default(null),
   members: z.array(id).optional(),
   participantSessionIds: z.array(id),
@@ -353,9 +353,10 @@ export interface RoomSettings extends Pick<DomainSettings, "name" | "icon"> {
 }
 export function createRoomCommand(settings: RoomSettings, creatorId: string, serverHosted: boolean): Extract<ChannelCommand, { type: "create_room" }> {
   const password = settings.access === "private" && settings.password ? settings.password : undefined;
+  const { voiceBitrate = DEFAULT_ROOM_VOICE_BITRATE, relayCapacity = DEFAULT_RELAY_CAPACITY } = settings;
   return {
     type: "create_room",
-    room: roomSummarySchema.parse({ ...settings, id: "new", creatorId, hasPassword: Boolean(password) }),
+    room: roomSummarySchema.parse({ ...settings, id: "new", creatorId, hasPassword: Boolean(password), voiceBitrate, relayCapacity }),
     ...(serverHosted ? { picture: settings.picture ?? undefined, password, allowServiceRelay: settings.allowServiceRelay } : {}),
   };
 }

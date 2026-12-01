@@ -47,6 +47,9 @@ import type { InputTransport } from "../src/client/remote-control/input-route";
 import { BrowserEncodingPool, type BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import * as browserDiagnostics from "../src/client/lib/debug";
+import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
+
+const roomDefaults = { voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY };
 
 function installWatchPlayer(session: ChannelSession, id: string, player: WatchPlayer): void {
   (session as unknown as { stage(roomId: string): Stage }).stage(player.roomId).useWatch(id, player);
@@ -173,7 +176,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
   await socket.onopen?.();
   socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: {
     channel: { id: "domain", name: "Friends", icon: "future-domain_7", ownerId: "self", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: window, userCount: 1, can: ["create_room", "manage_site"],
-      rooms: roomIds.map(id => ({ id, name: id, icon: "couch", creatorId: "self", access: "public",
+      rooms: roomIds.map(id => ({ ...roomDefaults, id, name: id, icon: "couch", creatorId: "self", access: "public",
         hidden: false, hasPassword: false, can: ["read", "manage", "moderate", "remove"],
         participantSessionIds: id === "first" ? ["endpoint"] : [],
         historyLineage: crypto.randomUUID(), lastMessageSeq: 0, fileActivity: [],
@@ -1895,7 +1898,7 @@ test("site addresses and room invitations follow the address the site states, an
 
 test("App hosting uses its own participant while Browser rooms retain their page lifetime", async () => {
   const discovery = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
-  const localRoom = { id: "saved-browser-room", name: "Browser room", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false };
+  const localRoom = { ...roomDefaults, id: "saved-browser-room", name: "Browser room", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false };
   const host = {
     roomId: localRoom.id, summary: () => localRoom,
     bind: vi.fn(async (_binding: string) => {}),
@@ -1931,7 +1934,7 @@ test("App hosting uses its own participant while Browser rooms retain their page
     const opening = app.sent.find(command => command.type === "open")!;
     const policy = opening.room as RoomSettings & { id: string };
     expect(policy).toEqual({ id: expect.any(String), name: "App room", icon: "couch", access: "private", hidden: true, password: "private-room" });
-    app.receive({ id: opening.id, result: { type: "opened", room: { id: policy.id, name: policy.name, icon: policy.icon, creatorId: "self", access: "private", hidden: true, hasPassword: true } } });
+    app.receive({ id: opening.id, result: { type: "opened", room: { ...roomDefaults, id: policy.id, name: policy.name, icon: policy.icon, creatorId: "self", access: "private", hidden: true, hasPassword: true } } });
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "browse" && command.roomId === policy.id)).toBe(true));
     const browse = socket.sent.findLast(command => command.type === "browse" && command.roomId === policy.id)!;
     socket.receive({ type: "reply", roomId: policy.id, requestId: browse.requestId, result: { type: "done" } });
@@ -6192,7 +6195,7 @@ test("Browser room writers survive a socket replacement and retire together on l
 });
 
 test("fresh Welcome restores only rooms still listed in the channel directory", async () => {
-  const policy = (id: string) => ({ id, creatorId: "self", name: id, icon: "couch", access: "public", hidden: false, hasPassword: false });
+  const policy = (id: string) => ({ ...roomDefaults, id, creatorId: "self", name: id, icon: "couch", access: "public", hidden: false, hasPassword: false });
   const revoked = "revoked";
   const retained = "first";
   const host = { roomId: "first", summary: () => policy("first"), bind: vi.fn(async () => {}), close: vi.fn(async () => {}) };
@@ -6413,7 +6416,7 @@ test.each(["room_already_hosted", "room_creation_restricted", "storage_failed"])
 test.each(["registered", "retry-registration"])("Browser hosting does not depend on automatic App activation (%s)", async outcome => {
   const discovery = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue(null);
   const host = {
-    roomId: "", summary: () => ({ id: host.roomId, name: "Browser room", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false }),
+    roomId: "", summary: () => ({ ...roomDefaults, id: host.roomId, name: "Browser room", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false }),
     bind: async () => {}, close: async () => {},
   };
   let storedPolicy: string | undefined;
@@ -6536,7 +6539,7 @@ test.each(["settings", "registration", "disconnect", "unknown_tag", "malformed_r
 test("host binding precedes its first input and a failed binding retires that host", async () => {
   const host = {
     roomId: "",
-    summary: () => ({ id: host.roomId, name: "Hosted", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false }),
+    summary: () => ({ ...roomDefaults, id: host.roomId, name: "Hosted", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false }),
     bind: vi.fn(async (_binding: string) => {}),
     dispatch: vi.fn(async (_input: unknown, _options: { current: () => boolean }) => ({ bindingId: "binding" })),
     close: vi.fn(async () => {}),
@@ -12134,7 +12137,7 @@ test("browse admission gates Domain history and reconnect cancels the old socket
 });
 
 async function setupRoomBackup() {
-  const policy = JSON.stringify({ id: "first", creatorId: "self", name: "First", icon: "couch", access: "public", hidden: false });
+  const policy = JSON.stringify({ ...roomDefaults, id: "first", creatorId: "self", name: "First", icon: "couch", access: "public", hidden: false });
   const row = { ...message(1), nonce: "sent-once" };
   const rows = () => (async function* () { yield row; })();
   const snapshot = { policy, get rows() { return rows(); }, close: vi.fn(async () => {}) };
@@ -13160,7 +13163,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
   metadata.policy = { ...metadata.policy, id: "imported", creatorId: "archived-user" }; stage.policy = JSON.stringify(metadata.policy);
   Object.assign(metadata, { ownCredential: { userId: "archived-user", credential: "archived-credential" } });
   const runtime = await hosting.loadRoomHosting(); vi.spyOn(runtime.BrowserRoomHost, "storedRoomIds").mockResolvedValue([]);
-  nextHost.summary = () => ({ id: "imported", name: "First", creatorId: "archived-user", icon: "couch", access: "public", hidden: false, hasPassword: false });
+  nextHost.summary = () => ({ ...roomDefaults, id: "imported", name: "First", creatorId: "archived-user", icon: "couch", access: "public", hidden: false, hasPassword: false });
   const saved = vi.spyOn(localStorage, "setItem");
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId: "domain", user: { id: "archived-user", name: "Archived", avatar: null, version: profileVersion } }))));
   const cache = vi.spyOn(ChannelAttachments.prototype, "restoreRetained").mockResolvedValue(true);

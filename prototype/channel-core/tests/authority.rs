@@ -650,7 +650,9 @@ fn public_dispatch_owns_authorization_state_before_ack_and_explicit_leave() {
         &mut core,
         guest,
         json!({"type":"create_room", "room":{"id":Uuid::new_v4(), "name":"Friends", "icon":"couch", "creatorId":guest_user,
-            "access":"public", "hidden":false, "hasPassword":false}, "requestId":"create"}),
+            "access":"public", "hidden":false, "hasPassword":false,
+            "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,
+            "relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY}, "requestId":"create"}),
         2,
     );
     assert!(created.close.is_empty());
