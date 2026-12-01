@@ -90,24 +90,22 @@ test.each(["application/vnd.apple.mpegurl", "application/octet-stream"])(
   },
 );
 
-test("native HLS bounds and cancels an oversized chunk already read during format inspection", async () => {
+test("native HLS proves VOD across a large prefetched chunk", async () => {
   vi.spyOn(Hls, "isSupported").mockReturnValue(false);
   const v = video();
   vi.stubGlobal("document", { createElement: () => v });
-  const cancel = vi.fn();
   const fetcher = vi.fn(async () => new Response(new ReadableStream({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode("#EXTM3U\n".padEnd(1024 * 1024 + 1)));
+      controller.enqueue(new TextEncoder().encode("#EXTM3U\n#" + "x".repeat(1024 * 1024) + "\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ns.ts\n#EXT-X-ENDLIST\n"));
+      controller.close();
     },
-    cancel,
   })));
   vi.stubGlobal("fetch", fetcher);
   const media = new HTMLVideoMedia("https://media.test/opaque");
   try {
-    await expect(media.read()).rejects.toThrow("watch_manifest_limit");
+    await media.read();
     expect(fetcher).toHaveBeenCalledOnce();
-    expect(cancel).toHaveBeenCalledOnce();
-    expect(v.src).toBe("");
+    expect(v.src).toBe("https://media.test/opaque");
   } finally { media.close(); }
 });
 

@@ -73,11 +73,11 @@ export const nativePageMetadataResultSchema = z.object({
 });
 export const nativePageResourceReadSchema = z.object({
   sourceId: z.uuid(), resourceId: z.uuid(), offset: z.number().int().nonnegative().safe(),
-  length: z.number().int().positive().max(NATIVE_PAGE_READ_BYTES),
-}).strict().refine(value => Number.isSafeInteger(value.offset + value.length));
+  length: z.number().int().positive().max(NATIVE_PAGE_READ_BYTES).nullable(),
+}).strict().refine(value => value.length === null ? value.offset === 0 : Number.isSafeInteger(value.offset + value.length));
 export const nativePageResourceResultSchema = z.object({
   mimeType: z.string().max(256), totalSize: z.number().int().nonnegative().safe().nullable(), eof: z.boolean(),
-  bytesBase64: nativePageBase64Schema.max(4 * Math.ceil(NATIVE_PAGE_READ_BYTES / 3)),
+  bytesBase64: z.base64(),
 });
 export const nativePageIndexedTrackRecipeSchema = z.object({
   choiceId: z.uuid(), totalSize: z.number().int().positive().safe(),

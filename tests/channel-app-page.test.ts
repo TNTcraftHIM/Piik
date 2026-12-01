@@ -447,6 +447,11 @@ test('local resource playback uses the prepared root and cancels only its opaque
     expect(socket.sent.at(-1)).toMatchObject({type:'page_media_resource',action:'read',pageId:page.id,sourceId,resourceId,offset:2*1024*1024,length:4});
     socket.reply({bytesBase64:btoa('data'),mimeType:'video/mp4',totalSize:3*1024*1024,eof:false});
     expect((await pending).bytes).toEqual(new TextEncoder().encode('data'));
+    const text = "#EXTM3U\n" + "#".repeat(1024 * 1024);
+    await expect(page.readMediaResource(sourceId, resourceId, 0, 0, new AbortController().signal)).rejects.toThrow();
+    const playlist = page.readMediaResource(sourceId, resourceId, 0, null, new AbortController().signal);
+    socket.reply({ bytesBase64: btoa(text), mimeType: "application/vnd.apple.mpegurl", totalSize: text.length, eof: true });
+    expect(new TextDecoder().decode((await playlist).bytes)).toBe(text);
     const abort=new AbortController(),reading=page.readMediaResource(sourceId,resourceId,0,4,abort.signal);
     const request=socket.sent.at(-1)!;const rejected=expect(reading).rejects.toMatchObject({name:'AbortError'});abort.abort();await rejected;
     expect(socket.sent.at(-1)).toMatchObject({type:'page_media_resource',action:'cancel',pageId:page.id,readId:request.readId});socket.reply(null);

@@ -20,7 +20,7 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
   let running: Promise<WatchMediaSources> | null = null, dirty = false;
   let inspecting: AbortController | null = null;
   let current: WatchMediaSources = { choices: [], indexed: [], mpd: [] };
-  const read = windowWatchReads(async (id, offset, length, signal) => {
+  const read = windowWatchReads<number>(async (id, offset, length, signal) => {
     const result = await page.readMediaMetadata(id, offset, length, signal, candidateId);
     return { ...result, eof: offset + result.bytes.length === result.totalSize };
   }, "player");

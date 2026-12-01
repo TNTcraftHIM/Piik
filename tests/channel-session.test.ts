@@ -1,3 +1,4 @@
+import { emittedFrames } from "./fixtures/delivery-frames";
 import "./fixtures/wasm-runtime";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { stubTransferStorage } from "./fixtures/transfer-storage";
@@ -10219,7 +10220,7 @@ test("a relay's failed bulk send writes one Error to its viewer and drops the re
       if (effect.type !== "read") continue;
       for (const reply of upstream.read_result(effect.requestId, new Uint8Array(65536).fill(effect.offset ? 2 : 1),
         JSON.stringify({ mediaType: "video/mp4", totalSize: 131072, eof: effect.offset === 65536 }))) {
-        if (reply.type === "send_chunk") watch.chunk(provider, reply.frame);
+        for (const frame of emittedFrames(reply)) watch.chunk(provider, frame);
       }
     }
   });
@@ -10236,7 +10237,7 @@ test("a relay's failed bulk send writes one Error to its viewer and drops the re
     watch.update(relay, [plan], [{ peerId: provider, rooms: ["first"] }, { peerId: viewer, rooms: state.pairs[0].rooms }]);
     pull(requestId, 0);
     pull(crypto.randomUUID(), 65536);
-    await vi.waitFor(() => expect(send.mock.calls.filter(([, kind]) => kind === "chunk")).toHaveLength(10));
+    await vi.waitFor(() => expect(send.mock.calls.filter(([, kind]) => kind === "chunk")).toHaveLength(2));
     bulk.bufferedAmount = 0; bulk.dispatchEvent(new Event("bufferedamountlow"));
     await vi.waitFor(() => expect(bulk.send.mock.calls.map(([frame]) => frame.at(-1))).toEqual([1, ...Array(5).fill(2)]));
     const terminal = send.mock.calls.filter(([peer, kind]) => peer === viewer && kind === "control");
@@ -10326,22 +10327,23 @@ test("a cancelled request's queued frames are dropped and a failed send reports 
       [{ id: attachment.id, file: new File([bytes], attachment.name), attachment }]);
     const old = crypto.randomUUID(), fresh = crypto.randomUUID();
     frame("pull", old);
-    await vi.waitFor(() => expect(chunks().length).toBeGreaterThan(1));
-    const count = chunks().length;
+    await vi.waitFor(() => expect(chunks()).toHaveLength(1));
     frame("cancel", old);
     frame("pull", fresh);
-    await vi.waitFor(() => expect(chunks()).toHaveLength(count * 2));
+    await vi.waitFor(() => expect(chunks()).toHaveLength(2));
     const bulk = new RoomDataChannel("piik-file", { ordered: true });
     pc.ondatachannel!({ channel: bulk }); bulk.open();
     const header = (data: Uint8Array) => JSON.parse(new TextDecoder().decode(data.slice(2, 2 + new DataView(data.buffer, data.byteOffset).getUint16(0))));
+    const count = bulk.send.mock.calls.length;
+    expect(count).toBeGreaterThan(1);
     expect(bulk.send.mock.calls.map(([data]) => header(data).requestId)).toEqual(Array(count).fill(fresh));
     for (const failure of ["send", "closing"] as const) {
       send.mockClear(); bulk.send.mockClear(); control.send.mockClear();
       bulk.bufferedAmount = 65536;
-      const failed = crypto.randomUUID();
+      const failed = crypto.randomUUID(), sibling = crypto.randomUUID();
       frame("pull", failed);
-      if (failure === "send") frame("pull", fresh);
-      await vi.waitFor(() => expect(chunks()).toHaveLength(failure === "send" ? count * 2 : count));
+      if (failure === "send") frame("pull", sibling);
+      await vi.waitFor(() => expect(chunks()).toHaveLength(failure === "send" ? 2 : 1));
       const queued = send.mock.results.map(result => result.value);
       if (failure === "send") {
         bulk.send.mockImplementationOnce(() => { throw new DOMException("buffer full", "OperationError"); });
@@ -10356,31 +10358,13 @@ test("a cancelled request's queued frames are dropped and a failed send reports 
       // A frame that could not be sent while the lane stands is answered once and the rest of its reply is dropped;
       // a closed lane is the viewer's own loss. One range serves both requests, in the engine's order of consumers.
       const attempts = bulk.send.mock.calls.map(([data]) => header(data).requestId);
-      const [refused] = attempts, served = refused === failed ? fresh : failed;
+      const [refused] = attempts, served = refused === failed ? sibling : failed;
       expect(control.send.mock.calls.map(([data]) => JSON.parse(data).body)).toEqual(failure === "send"
         ? [expect.objectContaining({ type: "error", requestId: refused, code: "source_failed" })] : []);
       expect(attempts).toEqual(failure === "send" ? [refused, ...Array(count).fill(served)] : []);
     }
     expect(pc.close).not.toHaveBeenCalled();
   } finally { page.reset(); media.reset(); session.close(); }
-});
-
-test("a connecting bulk channel has a bounded frame queue and releases admission after sending", async () => {
-  const { data_queue_frames } = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  const capacity = data_queue_frames(true);
-  const { session, media, pc } = await setupRoomMedia();
-  try {
-    pc.connected(); pc.channels[0].open();
-    const frames = Array.from({ length: capacity }, () => media.sendData("z", "chunk", new Uint8Array(8192)));
-    await expect(media.sendData("z", "chunk", new Uint8Array([1]))).rejects.toThrow("data_channel_busy");
-    await media.sendData("z", "control", "independent");
-    expect(pc.channels[0].send).toHaveBeenCalledOnce();
-    pc.channels[1].open();
-    await Promise.all(frames);
-    await media.sendData("z", "chunk", new Uint8Array([2]));
-    expect(pc.channels[1].send).toHaveBeenCalledTimes(capacity + 1);
-    expect(pc.close).not.toHaveBeenCalled();
-  } finally { media.reset(); session.close(); }
 });
 
 test("rejected file admission cancels its download in the engine and releases the temporary sink", async () => {
@@ -10459,7 +10443,7 @@ test.each(["initial", "resume"])("a stale %s file admission cannot retire a repl
     // must write and verify it; the fixture does not synthesize delivery effects.
     await vi.waitFor(() => expect(pulls).toHaveLength(2));
     for (const read of upstream.control(receiver, pulls.at(-1)!)) if (read.type === "read") {
-      for (const chunk of upstream.read_result(read.requestId, bytes)) if (chunk.type === "send_chunk") delivery.chunk(source, chunk.frame);
+      for (const chunk of upstream.read_result(read.requestId, bytes)) for (const frame of emittedFrames(chunk)) delivery.chunk(source, frame);
     }
     await expect(next).resolves.toMatchObject({ size: bytes.length });
     expect(write).toHaveBeenCalledOnce();
@@ -13390,7 +13374,7 @@ test.each(["tail", "first"])("late bulk %s fragments from a cancelled file canno
   upstream.update(JSON.stringify([{ ...plan, upstream: null, downstream: [receiver], receiving: false }]), "[]", JSON.stringify([[receiver, ["room"]]]));
   const chunksFor = (pull: string): Uint8Array[] => upstream.control(receiver, pull).flatMap((effect: { type: string; requestId: string; offset: number; length: number }) =>
     effect.type === "read" ? upstream.read_result(effect.requestId, bytes.slice(effect.offset, effect.offset + effect.length)) : [effect])
-    .filter((next: { type: string }) => next.type === "send_chunk").map((next: { frame: Uint8Array }) => next.frame);
+    .flatMap(emittedFrames);
   delivery.update(receiver, [], [{ peerId: source, rooms: ["room"] }]);
   files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never);
   const old = new AbortController(), next = new AbortController();
@@ -13463,7 +13447,7 @@ test("a delayed source busy error cannot fail a cancelled file's successful retr
     expect(reads.map((effect: { type: string }) => effect.type)).toEqual(["read"]);
     delivery.control(source, wireControl(rust, rejected[0].control));
     for (const read of reads) {
-      for (const chunk of upstream.read_result(read.requestId, bytes)) if (chunk.type === "send_chunk") delivery.chunk(source, chunk.frame);
+      for (const chunk of upstream.read_result(read.requestId, bytes)) for (const frame of emittedFrames(chunk)) delivery.chunk(source, frame);
     }
     expect(new Uint8Array(await (await retry).arrayBuffer())).toEqual(bytes);
   } finally { next.abort(); page.reset(); upstream.free(); }
@@ -17423,38 +17407,28 @@ test("App activation cannot acknowledge success before Domain admission", async 
     expect(session.getSnapshot().appConnected).toBe(false);
   } finally { session.close(); }
 });
-test("the replies a source admits at once fit the shared bulk queue while control stays independent", async () => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  const { readFile } = await import("node:fs/promises");
-  await rust.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
-  const sourceId = crypto.randomUUID(), peer = crypto.randomUUID(), activityId = crypto.randomUUID(), resourceId = crypto.randomUUID();
-  const source = new rust.ByteDelivery(sourceId), key = { roomId: "first", activityId, resourceId };
-  source.update("[]", JSON.stringify([{ roomId: "first", activityId, source: { sessionId: sourceId, resourceId, format: "file" },
-    upstream: null, downstream: [peer], receiving: false }]), JSON.stringify([[peer, ["first"]]]));
-  const reads: { requestId: string; offset: number }[] = [];
-  for (let offset = 0; ; offset += 65536) {
-    const [effect] = source.control(peer, wireControl(rust, { kind: "watch", body: { type: "pull", key, requestId: crypto.randomUUID(), offset, length: 65536 } }));
-    if (effect.type !== "read") break;
-    reads.push(effect);
-  }
+test("a blocked bulk writer pulls frames on demand and keeps control available", async () => {
   const { session, media, pc } = await setupRoomMedia();
-  const pending: Promise<void>[] = [], rejected: string[] = [], sizes: number[] = [];
-  const total = reads.length * 65536;
+  const [control, bulk] = pc.channels;
+  const frame = Uint8Array.of(7);
+  let remaining = 20;
+  const cursor = { next_frame: vi.fn(() => { remaining--; return frame; }), finished: () => remaining === 0 };
   try {
-    pc.connected(); pc.channels[0].open(); pc.channels[1].open(); pc.channels[1].bufferedAmount = 65536;
-    for (const { requestId, offset } of reads) for (const effect of source.read_result(requestId, new Uint8Array(65536).fill(7),
-      JSON.stringify({ mediaType: '"'.repeat(128), totalSize: total, eof: offset + 65536 === total }))) if (effect.type === "send_chunk") {
-      const frame = effect.frame as Uint8Array; sizes.push(frame.length);
-      pending.push(media.sendData("z", "chunk", frame).catch(error => { rejected.push(error.message); }));
-    }
+    pc.connected(); control.open(); bulk.open(); bulk.bufferedAmount = 65536;
+    const writing = media.sendData("z", "chunk", cursor as never, ["watch-reply"]);
+    expect(cursor.next_frame).not.toHaveBeenCalled();
     await media.sendData("z", "control", "independent");
-    expect(pc.channels[0].send).toHaveBeenCalledExactlyOnceWith("independent");
-    expect(sizes).toHaveLength(rust.data_queue_frames(true)); expect(Math.max(...sizes)).toBeLessThanOrEqual(rust.data_frame_bytes(true));
-    pc.channels[1].bufferedAmount = 0; pc.channels[1].dispatchEvent(new Event("bufferedamountlow"));
-    await Promise.all(pending);
-    expect(rejected).toEqual([]); expect(pc.channels[1].send).toHaveBeenCalledTimes(sizes.length);
-    expect(pc.close).not.toHaveBeenCalled();
-  } finally { source.free(); media.reset(); session.close(); }
+    expect(control.send).toHaveBeenCalledExactlyOnceWith("independent");
+    bulk.send.mockImplementationOnce(() => { bulk.bufferedAmount = 65536; });
+    bulk.bufferedAmount = 0; bulk.dispatchEvent(new Event("bufferedamountlow"));
+    expect(cursor.next_frame).toHaveBeenCalledOnce();
+    media.cancelChunks("z", "watch-reply");
+    await writing;
+    bulk.bufferedAmount = 0; bulk.dispatchEvent(new Event("bufferedamountlow"));
+    expect(cursor.next_frame).toHaveBeenCalledOnce();
+    await media.sendData("z", "chunk", Uint8Array.of(9));
+    expect(bulk.send).toHaveBeenLastCalledWith(Uint8Array.of(9));
+  } finally { media.reset(); session.close(); }
 });
 
 test("cancelling the picker releases its gesture-activated audio context", async () => {
@@ -18670,7 +18644,7 @@ test("a full upstream control queue preserves an admitted sibling file range", a
   const key = { roomId: "first", messageSeq: 1, attachmentId: crypto.randomUUID() };
   const attachment = { id: key.attachmentId, name: "ranges.bin", size: 65537, mediaType: "application/octet-stream" as const, sha256: "0".repeat(64) };
   const plan = { ...key, authorId: holder, sourceId: holder, attachment, receiving: false, upstream: holder, downstream: [fast, slow] };
-  const replies: { peer: string; kind: string; data: string | Uint8Array }[] = [];
+  const replies: { peer: string; kind: string; data: Parameters<ByteLanes["send"]>[2] }[] = [];
   const toHolder = mediaLanes(media);
   const page = deliveryPage(async () => {}, { send: async (peer, kind, data, labels) => {
     if (peer === holder) return toHolder.send(peer, kind, data, labels);
@@ -18688,14 +18662,14 @@ test("a full upstream control queue preserves an admitted sibling file range", a
     await vi.waitFor(() => expect(control.send).toHaveBeenCalledTimes(1));
     const [read] = source.control(relay, control.send.mock.calls[0][0]);
     control.bufferedAmount = 65536;
-    const pending = Array.from({ length: rust.data_queue_frames(false) }, () => media.sendData("z", "control", "{}"));
+    const pending = Array.from({ length: rust.control_queue_frames() }, () => media.sendData("z", "control", "{}"));
     pull(slow, 0, 65536);
     await vi.waitFor(() => expect(replies.some(reply => reply.peer === slow)).toBe(true));
     control.bufferedAmount = 0;
     control.dispatchEvent(new Event("bufferedamountlow"));
     await Promise.all(pending);
     const [chunk] = source.read_result(read.requestId, Uint8Array.of(42));
-    delivery.chunk(holder, chunk.frame);
+    for (const frame of emittedFrames(chunk)) delivery.chunk(holder, frame);
     await vi.waitFor(() => expect(replies.map(reply => [reply.peer, reply.kind])).toEqual([[slow, "control"], [fast, "chunk"]]));
     expect(controlBody(rust, replies[0].data as string).code).toBe("busy");
   } finally { page.reset(); source.free(); media.reset(); session.close(); }

@@ -3773,7 +3773,7 @@ mod lifecycle_tests {
         let (registered_root, reader) = registrations.recv().await.unwrap();
         assert_eq!(registered_root.to_string(), root);
         assert_eq!(
-            reader.read(registered_root, 0, 1).await.unwrap().bytes,
+            reader.read(registered_root, 0, Some(1)).await.unwrap().bytes,
             vec![42]
         );
         let read = |id: Uuid, offset: u64, length: u32| json!({"id":id,"type":"page_media_resource","action":"read","pageId":page,"sourceId":root,"resourceId":root,"readId":id,"offset":offset,"length":length});
@@ -3832,7 +3832,7 @@ mod lifecycle_tests {
             timeout(Duration::from_secs(3), released_reads.recv()).await.unwrap().unwrap();
         }
         assert_eq!(timeout(Duration::from_secs(3),revocations.recv()).await.unwrap().unwrap(),new_root);
-        assert_eq!(retained.read(new_root,0,1).await.unwrap_err().to_string(),"watch_source_retired");
+        assert_eq!(retained.read(new_root,0,Some(1)).await.unwrap_err().to_string(),"watch_source_retired");
         {
             let registry = app.registry.lock().await;
             assert_eq!(registry.hosts.len(), 1);

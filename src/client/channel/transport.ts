@@ -1,4 +1,5 @@
-import { data_frame_bytes, data_queue_frames } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import type { LaneData } from "./byte-delivery";
+import { control_queue_frames, data_frame_bytes } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
@@ -353,7 +354,7 @@ export class ChannelTransport {
 
   cancelChunks(label: string): void { this.writers.get("chunk")?.cancel(label); }
 
-  async sendData(kind: "control" | "chunk", data: string | Uint8Array, labels?: readonly string[]): Promise<void> {
+  async sendData(kind: "control" | "chunk", data: LaneData, labels?: readonly string[]): Promise<void> {
     const lifetime = this.dataLifetime.signal;
     if (!this.rooms.size || lifetime.aborted) throw new Error("peer_data_unavailable");
     if (kind === "chunk") this.ensureBulkChannel();
@@ -1057,15 +1058,13 @@ class ChannelWriter {
   private closed = false;
   private resume?: ReturnType<typeof setTimeout>;
   private readonly pending = new Set<{
-    data: string | Uint8Array; size: number; labels?: readonly string[];
+    data: LaneData; size: number; labels?: readonly string[];
     resolve: () => void; reject: (error: unknown) => void;
   }>();
   readonly maxFrameBytes: number;
-  private readonly maxQueuedFrames: number;
 
   constructor(private kind: "control" | "chunk") {
     this.maxFrameBytes = data_frame_bytes(kind === "chunk");
-    this.maxQueuedFrames = data_queue_frames(kind === "chunk");
   }
   install(channel: RTCDataChannel): void {
     this.channel = channel;
@@ -1075,11 +1074,12 @@ class ChannelWriter {
     channel.addEventListener("closing", this.close);
     this.drain();
   }
-  send(data: string | Uint8Array, labels?: readonly string[]): Promise<void> {
-    const size = typeof data === "string" ? new TextEncoder().encode(data).length : data.byteLength;
+  send(data: LaneData, labels?: readonly string[]): Promise<void> {
+    const size = typeof data === "string" ? new TextEncoder().encode(data).length
+      : "next_frame" in data ? this.maxFrameBytes : data.byteLength;
     if (size > this.maxFrameBytes) return Promise.reject(new Error(this.kind === "control" ? "control_frame_too_large" : "file_frame_too_large"));
     if (this.closed) return Promise.reject(new Error("data_channel_unavailable"));
-    if (this.pending.size >= this.maxQueuedFrames) return Promise.reject(new Error("data_channel_busy"));
+    if (this.kind === "control" && this.pending.size >= control_queue_frames()) return Promise.reject(new Error("data_channel_busy"));
     return new Promise((resolve, reject) => {
       this.pending.add({ data, size, labels, resolve, reject });
       this.drain();
@@ -1102,7 +1102,14 @@ class ChannelWriter {
       this.pending.delete(frame);
       try {
         if (typeof frame.data === "string") channel.send(frame.data);
-        else channel.send(frame.data as Uint8Array<ArrayBuffer>);
+        else if ("next_frame" in frame.data) {
+          const bytes = frame.data.next_frame();
+          if (bytes) channel.send(bytes as Uint8Array<ArrayBuffer>);
+          if (!frame.data.finished()) {
+            this.pending.add(frame);
+            continue;
+          }
+        } else channel.send(frame.data as Uint8Array<ArrayBuffer>);
         frame.resolve();
       } catch (error) {
         frame.reject(error);

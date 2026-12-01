@@ -6,7 +6,8 @@ export interface WatchByteResult {
   bytes: Uint8Array;
   eof: boolean;
 }
-export type WatchByteReader = (resourceId: string, offset: number, length: number, signal: AbortSignal) => Promise<WatchByteResult>;
+/** A null length at offset zero requests a complete HLS playlist snapshot. */
+export type WatchByteReader<L extends number | null = number | null> = (resourceId: string, offset: number, length: L, signal: AbortSignal) => Promise<WatchByteResult>;
 export interface WatchResourceLease { url: string; close(): void }
 
 /** Public outcomes from room delivery, the App source reader and the player's bounded reads. */
@@ -27,7 +28,7 @@ export type WatchReadDeadline = "reader" | "player";
 
 /** A player's reads: one window of them out at once, a read beyond it waits its turn, and with the reader's
  * deadline each read ends `WATCH_MEDIA_RESPONSE_MS` after its call, wherever it waits. */
-export function windowWatchReads(read: WatchByteReader, deadline: WatchReadDeadline): WatchByteReader {
+export function windowWatchReads<L extends number | null>(read: WatchByteReader<L>, deadline: WatchReadDeadline): WatchByteReader<L> {
   let active = 0;
   const waiting = new Set<() => void>();
   return async (resourceId, offset, length, signal) => {
@@ -75,7 +76,7 @@ const workerPath = "/watch-media-worker.js";
 const resourceIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 /** A page owns the reader lease; the worker holds only the current fetch's port. */
-export async function openWatchResource(resourceId: string, read: WatchByteReader, deadline: WatchReadDeadline, signal: AbortSignal): Promise<WatchResourceLease> {
+export async function openWatchResource(resourceId: string, read: WatchByteReader<number>, deadline: WatchReadDeadline, signal: AbortSignal): Promise<WatchResourceLease> {
   signal.throwIfAborted();
   const unavailable = watchResourceUnavailable();
   if (unavailable) throw new Error(unavailable);

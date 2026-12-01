@@ -3,7 +3,6 @@ import Hls, { type LoaderCallbacks, type LoaderConfiguration, type LoaderContext
 import { afterEach, expect, test, vi } from "vitest";
 vi.mock("../src/shared/media-resource", () => ({
   mediaFragmentBytes: () => 60000000,
-  mediaManifestBytes: () => 1048576,
 }));
 import { createWatchHlsLoader, watchHlsUrl } from "../src/client/channel/watch-hls-loader";
 import { type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
@@ -21,6 +20,7 @@ function delayedReader(delay = 10) {
   let active = 0, peak = 0;
   const calls: { offset: number; length: number; signal: AbortSignal }[] = [];
   const read: WatchByteReader = async (_id, offset, length, signal) => {
+    if (length === null) throw new Error("expected a fragment range");
     calls.push({ offset, length, signal }); active++; peak = Math.max(peak, active);
     try {
       await new Promise<void>((resolve, reject) => {
@@ -108,7 +108,7 @@ const manifestConfig = (timeoutRetries: number, errorRetries: number): LoaderCon
 const failingReader = (failures: string[]) => vi.fn<WatchByteReader>(async (_id, offset, length) => {
   const failure = failures.shift();
   if (failure) throw new Error(failure);
-  return result(offset, length);
+  return result(offset, length ?? bytes.length);
 });
 
 test("a manifest read that times out is retried by the policy handed to the loader and succeeds later", async () => {
@@ -157,6 +157,7 @@ test("out-of-order windows preserve media bytes and lifetime stop cancels siblin
   const pending: { offset: number; length: number; resolve(value: WatchByteResult): void; signal: AbortSignal }[] = [];
   const read: WatchByteReader = async (_id, offset, length, signal) => {
     return new Promise((resolve, reject) => {
+      if (length === null) throw new Error("expected a fragment range");
       pending.push({ offset, length, resolve, signal });
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
@@ -195,7 +196,7 @@ test("only admitted UUID locators reach the Reader and source errors retain thei
 });
 
 test("each live playlist reload consumes one complete atomic window without a stat read", async () => {
-  const manifests = ["#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n", "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:101\n"];
+  const manifests = [100, 101].map(sequence => "#EXTM3U\n#" + "x".repeat(1024 * 1024) + `\n#EXT-X-MEDIA-SEQUENCE:${sequence}\n`);
   const read = vi.fn<WatchByteReader>(async () => {
     const bytes = new TextEncoder().encode(manifests.shift()!);
     return { bytes, totalSize: bytes.length, eof: true, mimeType: "application/vnd.apple.mpegurl" };
@@ -207,23 +208,23 @@ test("each live playlist reload consumes one complete atomic window without a st
     expect(cb.onSuccess.mock.calls[0][0].data).toContain(`SEQUENCE:${sequence}`);
   }
   expect(read).toHaveBeenCalledTimes(2);
-  expect(read.mock.calls.every(([, offset, length]) => offset === 0 && length === 65536)).toBe(true);
+  expect(read.mock.calls.every(([, offset, length]) => offset === 0 && length === null)).toBe(true);
 });
 
-test("large immutable VOD playlists keep the first window and read only the remainder", async () => {
-  const read = vi.fn<WatchByteReader>(async (_id, offset, length) => result(offset, length));
+test("large immutable VOD playlists are delivered in one snapshot", async () => {
+  const read = vi.fn<WatchByteReader>(async () => result(0, bytes.length));
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load({ ...context(), responseType: "text" }, config(), cb);
   await vi.waitFor(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
-  expect(read.mock.calls.slice(0, 2).map(([, offset]) => offset)).toEqual([0, 65536]);
+  expect(read.mock.calls.map(([, offset, length]) => [offset, length])).toEqual([[0, null]]);
   expect(cb.onSuccess.mock.calls[0][0].data).toBe(new TextDecoder().decode(bytes));
 });
 
 test.each([
   { responseType: "arraybuffer", size: 60000001, statLength: 65536 },
-  { responseType: "text", size: 1048577, statLength: 65536 },
 ] as const)("HLS rejects an oversized $responseType before reading its body", async ({ responseType, size, statLength }) => {
   const read = vi.fn<WatchByteReader>(async (_id, _offset, length) => {
+    if (length === null) throw new Error("expected a fragment range");
     if (read.mock.calls.length > 1) throw new Error("unexpected_body_read");
     return { bytes: new Uint8Array(length), totalSize: size, eof: false, mimeType: "application/octet-stream" };
   });
@@ -237,10 +238,11 @@ test.each([
 
 test("HLS keeps small byte ranges from a file larger than the fragment budget", async () => {
   const size = 128 * 1024 * 1024;
-  const read = vi.fn<WatchByteReader>(async (_id, offset, length) => ({
-    bytes: Uint8Array.from({ length }, (_, i) => (offset + i) % 251),
-    totalSize: size, eof: offset + length === size, mimeType: "video/mp4",
-  }));
+  const read = vi.fn<WatchByteReader>(async (_id, offset, length) => {
+    if (length === null) throw new Error("expected a fragment range");
+    return { bytes: Uint8Array.from({ length }, (_, i) => (offset + i) % 251),
+      totalSize: size, eof: offset + length === size, mimeType: "video/mp4" };
+  });
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load(context(310, 553), config(), cb);
   await vi.waitFor(() => expect(cb.onSuccess).toHaveBeenCalledOnce());

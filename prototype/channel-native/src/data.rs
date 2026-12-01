@@ -1,6 +1,6 @@
 //! One pair owns its reliable channel writers. Consumers own queued-work validity.
 use crate::peer::{transport::Channel, PeerState};
-use piik_channel_core::{byte_delivery::ByteScope, wire::Snapshot};
+use piik_channel_core::{byte_delivery::{ByteScope, ReplyFrames}, wire::Snapshot};
 use std::sync::{
     atomic::{AtomicU8, Ordering},
     Arc,
@@ -11,8 +11,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub(crate) const BULK_QUEUE: usize = piik_channel_core::conversation::data_queue_frames(true);
-pub(crate) const CONTROL_QUEUE: usize = piik_channel_core::conversation::data_queue_frames(false);
+pub(crate) const CONTROL_QUEUE: usize = piik_channel_core::conversation::CONTROL_QUEUE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lane {
@@ -117,36 +116,35 @@ impl Ready {
         current
     }
 }
-/// A queued frame of a reply, with what a drop names it by.
-struct Frame {
+/// The current position in one peer request, retained while its write is in flight.
+struct Reply {
     scope: ByteScope,
     request_id: Uuid,
-    bytes: Vec<u8>,
+    frames: ReplyFrames,
 }
 // Only the bulk lane needs selective removal. The active write carries its
 // cancellation signal through the runtime command queue to the SDK call.
 #[derive(Default)]
 pub(crate) struct BulkState {
     closed: bool,
-    pending: std::collections::VecDeque<Frame>,
-    active: Option<(ByteScope, Uuid)>,
+    pending: std::collections::VecDeque<Reply>,
+    active: Option<Reply>,
 }
 #[derive(Clone)]
 pub(crate) struct BulkSender {
     state: watch::Sender<BulkState>,
     retire_active: watch::Sender<()>,
-    capacity: usize,
 }
 impl BulkSender {
-    pub fn try_send(&self, scope: ByteScope, request_id: Uuid, bytes: Vec<u8>) -> Result<(), ()> {
+    pub fn send(&self, scope: ByteScope, request_id: Uuid, frames: ReplyFrames) -> Result<(), ()> {
         let accepted = self.state.send_if_modified(|state| {
-            if state.closed || state.pending.len() == self.capacity {
+            if state.closed {
                 return false;
             }
-            state.pending.push_back(Frame {
+            state.pending.push_back(Reply {
                 scope,
                 request_id,
-                bytes,
+                frames,
             });
             true
         });
@@ -165,7 +163,7 @@ impl BulkSender {
             if state
                 .active
                 .as_ref()
-                .is_some_and(|(scope, request_id)| gone(scope, *request_id))
+                .is_some_and(|reply| gone(&reply.scope, reply.request_id))
             {
                 state.active = None;
                 self.retire_active.send_replace(());
@@ -186,11 +184,10 @@ fn fifo(capacity: usize) -> (mpsc::Sender<Message>, Incoming) {
     let (sender, receiver) = mpsc::channel(capacity);
     (sender, Incoming::Fifo(receiver))
 }
-pub(crate) fn bulk_queue(capacity: usize) -> (BulkSender, Incoming) {
+pub(crate) fn bulk_queue() -> (BulkSender, Incoming) {
     let (state, changed) = watch::channel(BulkState::default());
     let sender = BulkSender {
         state,
-        capacity,
         retire_active: watch::channel(()).0,
     };
     (sender.clone(), Incoming::Bulk(sender, changed))
@@ -202,13 +199,17 @@ impl Incoming {
             Self::Bulk(queue, changed) => loop {
                 let mut next = None;
                 queue.state.send_if_modified(|state| {
-                    if state.active.take().is_some() {
+                    if let Some(previous) = state.active.take() {
                         queue.retire_active.send_replace(());
+                        if !previous.frames.finished() {
+                            state.pending.push_back(previous);
+                        }
                     }
-                    if let Some(frame) = state.pending.pop_front() {
-                        state.active = Some((frame.scope, frame.request_id));
+                    if let Some(mut reply) = state.pending.pop_front() {
+                        let bytes = reply.frames.next().expect("queued reply has a frame");
+                        state.active = Some(reply);
                         next = Some(Message {
-                            bytes: frame.bytes,
+                            bytes,
                             scope: MessageScope::Bytes(Some(queue.retire_active.subscribe())),
                             report_failure: true,
                         });
@@ -225,7 +226,11 @@ impl Incoming {
     fn clear(&mut self) {
         match self {
             Self::Fifo(queue) => while queue.try_recv().is_ok() {},
-            Self::Bulk(queue, _) => queue.state.send_modify(|state| state.pending.clear()),
+            Self::Bulk(queue, _) => queue.state.send_modify(|state| {
+                state.pending.clear();
+                state.active = None;
+                queue.retire_active.send_replace(());
+            }),
         }
     }
 }
@@ -296,7 +301,7 @@ impl DataLink {
     pub fn new(pair: Uuid, events: mpsc::Sender<crate::peer::Event>) -> Self {
         Self {
             control: writer(pair, Lane::Control, fifo(CONTROL_QUEUE), events.clone()),
-            bulk: writer(pair, Lane::Bulk, bulk_queue(BULK_QUEUE), events.clone()),
+            bulk: writer(pair, Lane::Bulk, bulk_queue(), events.clone()),
             input: writer(pair, Lane::Input, fifo(8), events),
         }
     }
@@ -491,15 +496,7 @@ fn writer<S>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use piik_channel_core::{
-        byte_delivery::{
-            ByteControl, ByteDelivery, ByteEffect, BytePlan, ByteReply, MAX_RANGES, RANGE_BYTES,
-            RANGE_FRAMES,
-        },
-        conversation::ControlFrame,
-        file_room::FileKey,
-        wire::{WatchBytePlan, WatchByteSource, WatchFormat, WatchKey},
-    };
+    use piik_channel_core::{byte_delivery::{ByteReply, FRAME_BYTES}, file_room::FileKey};
 
     #[tokio::test]
     async fn drops_reclaim_only_matching_bulk_slots_and_retire_the_active_write() {
@@ -515,96 +512,25 @@ mod tests {
         let old = Uuid::new_v4();
         let other = Uuid::new_v4();
         let fresh = Uuid::new_v4();
-        let (bulk, mut queue) = bulk_queue(3);
-        bulk.try_send(file.clone(), old, vec![0]).unwrap();
+        let frames = |request, byte, size| ReplyFrames::new(request, 0, Arc::new(ByteReply {
+            bytes: vec![byte; size], ..Default::default()
+        })).unwrap();
+        let (bulk, mut queue) = bulk_queue();
+        bulk.send(file.clone(), old, frames(old, 0, FRAME_BYTES * 20)).unwrap();
         let mut active = queue.recv().await.unwrap().scope;
         let sdk_scope = active.clone();
-        bulk.try_send(file.clone(), old, vec![1]).unwrap();
-        bulk.try_send(watch.clone(), other, vec![2]).unwrap();
-        bulk.try_send(file.clone(), old, vec![3]).unwrap();
-        assert!(bulk.try_send(file.clone(), fresh, vec![4]).is_err());
-        // A request's drop takes its queued frames and the one at the writer.
-        bulk.drop_frames(|_, request_id| request_id == old);
+        bulk.send(watch.clone(), other, frames(other, 2, FRAME_BYTES * 3)).unwrap();
+        bulk.send(file.clone(), fresh, frames(fresh, 4, 1)).unwrap();
+        bulk.drop_frames(|_, request| request == old);
         assert!(!active.changed().await);
         assert!(!sdk_scope.allowed());
-        bulk.try_send(file.clone(), fresh, vec![4]).unwrap();
-        bulk.drop_frames(|_, request_id| request_id == old);
-        let frame = queue.recv().await.unwrap();
-        assert!(frame.scope.allowed());
-        assert_eq!(frame.bytes, [2]);
-        // A scope's drop does the same, and leaves the other kind's frames.
+        let writing = queue.recv().await.unwrap();
+        assert_eq!(writing.bytes.last(), Some(&2));
         bulk.drop_frames(|scope, _| *scope == watch);
-        assert!(!frame.scope.allowed());
-        let frame = queue.recv().await.unwrap();
-        assert!(frame.scope.allowed());
-        assert_eq!(frame.bytes, [4]);
+        assert!(!writing.scope.allowed());
+        let writing = queue.recv().await.unwrap();
+        assert_eq!(writing.bytes.last(), Some(&4));
         drop(queue);
-        assert!(bulk.try_send(file, fresh, vec![5]).is_err());
-    }
-
-    #[test]
-    fn bulk_queue_holds_the_bound_of_ranges_at_their_longest_replies() {
-        let session = Uuid::new_v4();
-        let peer = Uuid::new_v4();
-        let key = WatchKey {
-            room_id: "watch".into(),
-            activity_id: Uuid::new_v4(),
-            resource_id: Uuid::new_v4(),
-        };
-        let plan = WatchBytePlan {
-            room_id: key.room_id.clone(),
-            activity_id: key.activity_id,
-            source: WatchByteSource {
-                session_id: session,
-                resource_id: key.resource_id,
-                format: WatchFormat::File,
-            },
-            upstream: None,
-            downstream: vec![peer],
-            receiving: false,
-        };
-        let mut source = ByteDelivery::new();
-        source.update(
-            vec![BytePlan::watch(&plan, session)],
-            vec![(peer, vec![key.room_id.clone()])],
-        );
-        let reads: Vec<_> = (0..MAX_RANGES)
-            .map(|range| {
-                let pull = ByteControl::Pull {
-                    key: key.clone(),
-                    request_id: Uuid::new_v4(),
-                    offset: (range * RANGE_BYTES) as u64,
-                    length: RANGE_BYTES,
-                };
-                match source.control(peer, ControlFrame::Watch(pull)).as_slice() {
-                    [ByteEffect::Read { request_id, .. }] => *request_id,
-                    _ => panic!("expected a read"),
-                }
-            })
-            .collect();
-        let (queue, _writer) = bulk_queue(BULK_QUEUE);
-        for request in reads {
-            let reply = ByteReply {
-                media_type: Some("\"".repeat(128)),
-                total_size: Some(u64::MAX),
-                bytes: vec![7; RANGE_BYTES],
-                eof: false,
-            };
-            for effect in source.read_result(request, reply) {
-                let ByteEffect::SendChunk {
-                    key,
-                    request_id,
-                    frame,
-                    ..
-                } = effect
-                else {
-                    panic!("expected a frame")
-                };
-                queue
-                    .try_send(key.scope(), request_id, frame)
-                    .expect("the bound of ranges fits without draining the writer");
-            }
-        }
-        assert_eq!(queue.queued(), MAX_RANGES * RANGE_FRAMES);
+        assert!(bulk.send(file, fresh, frames(fresh, 5, 1)).is_err());
     }
 }

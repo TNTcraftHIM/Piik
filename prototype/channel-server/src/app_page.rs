@@ -183,7 +183,8 @@ pub enum ResourceRequest {
         resource_id: Uuid,
         read_id: Uuid,
         offset: u64,
-        length: u32,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        length: Option<u32>,
     },
     Cancel {
         page_id: Uuid,
@@ -571,14 +572,13 @@ impl Connection {
         resource_id: Uuid,
         read_id: Uuid,
         offset: u64,
-        length: u32,
+        length: impl Into<Option<u32>>,
     ) -> Result<BoxFuture<'static, Result<Value>>> {
+        let length = length.into();
         anyhow::ensure!(
-            length > 0
-                && length as usize <= RANGE_BYTES
-                && offset
-                    .checked_add(u64::from(length))
-                    .is_some_and(|end| end <= SAFE_INTEGER),
+            length.map_or(offset == 0, |n| {
+                n > 0 && n as usize <= RANGE_BYTES && offset.checked_add(u64::from(n)).is_some_and(|end| end <= SAFE_INTEGER)
+            }),
             "invalid_watch_range"
         );
         let reader = {
@@ -809,7 +809,7 @@ mod tests {
         let Some(HostCommand::RevokeWatchReader { resource_id: root }) = revoked.expect("accepted queued reply leaked its reader") else { panic!("accepted queued reply leaked its reader: no revocation") };
         assert_eq!(root, resource_id);
         assert!(connection.scoped_source(page, None).is_none());
-        assert_eq!(reader.read(resource_id, 0, 1).await.unwrap_err().to_string(), "watch_source_retired");
+        assert_eq!(reader.read(resource_id, 0, Some(1)).await.unwrap_err().to_string(), "watch_source_retired");
     }
 
     #[tokio::test]
@@ -931,7 +931,7 @@ mod tests {
         use piik_channel_native::byte_delivery::{Reader, ReadResult};
         struct Fixture;
         impl Reader for Fixture {
-            fn read(&self, _: Uuid, _: u64, _: u32) -> BoxFuture<'_, Result<ReadResult>> {
+            fn read(&self, _: Uuid, _: u64, _: Option<u32>) -> BoxFuture<'_, Result<ReadResult>> {
                 Box::pin(async { unreachable!() })
             }
         }
@@ -996,7 +996,7 @@ mod tests {
                 &self,
                 id: Uuid,
                 offset: u64,
-                _: u32,
+                _: Option<u32>,
             ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ReadResult>> + Send + '_>>
             {
                 Box::pin(async move {

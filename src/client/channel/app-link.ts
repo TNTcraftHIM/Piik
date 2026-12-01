@@ -229,11 +229,14 @@ export class AppPage implements AppPagePort {
     const choice = z.object({ choiceId: z.uuid() }).strict().parse({ choiceId });
     return nativePageMpdCatalogSchema.parse(await this.mediaRead("inspect_mpd", { ...choice, candidateId }, signal));
   }
-  async readMediaResource(sourceId: string, resourceId: string, offset: number, length: number, signal: AbortSignal): Promise<WatchByteResult> {
+  async readMediaResource(sourceId: string, resourceId: string, offset: number, length: number | null, signal: AbortSignal): Promise<WatchByteResult> {
     const range = nativePageResourceReadSchema.parse({ sourceId, resourceId, offset, length });
     const result = nativePageResourceResultSchema.parse(await this.mediaRead("read", range, signal));
     const bytes = Uint8Array.from(atob(result.bytesBase64), value => value.charCodeAt(0));
-    if (bytes.length > length || !result.eof && bytes.length !== length
+    if (length === null) {
+      if (!result.eof || result.totalSize !== bytes.length || result.mimeType !== "application/vnd.apple.mpegurl")
+        throw new Error("invalid_app_response");
+    } else if (bytes.length > length || !result.eof && bytes.length !== length
       || result.totalSize !== null && (offset > result.totalSize || bytes.length !== Math.min(length, result.totalSize - offset)))
       throw new Error("invalid_app_response");
     return { bytes, mimeType: result.mimeType, totalSize: result.totalSize, eof: result.eof };

@@ -36,10 +36,10 @@ fn peer_control_reader_accepts_each_known_form_and_validates_its_role() {
         };
     }
     specimens! { frames;
-        File(ByteControl::Pull { key: file.clone(), request_id, offset: 64, length: 1 }) => ("file", "pull", "request", "length"),
+        File(ByteControl::Pull { key: file.clone(), request_id, offset: 64, length: Some(1) }) => ("file", "pull", "request", "length"),
         File(ByteControl::Cancel { key: file.clone(), request_id }) => ("file", "cancel", "notice", "requestId"),
         File(ByteControl::Error { key: file, request_id, code: "busy".into() }) => ("file", "error", "reply", "code"),
-        Watch(ByteControl::Pull { key: watch.clone(), request_id, offset: 7, length: 1 }) => ("watch", "pull", "request", "offset"),
+        Watch(ByteControl::Pull { key: watch.clone(), request_id, offset: 7, length: Some(1) }) => ("watch", "pull", "request", "offset"),
         Watch(ByteControl::Cancel { key: watch.clone(), request_id }) => ("watch", "cancel", "notice", "requestId"),
         Watch(ByteControl::Error { key: watch, request_id, code: "busy".into() }) => ("watch", "error", "reply", "code"),
     }

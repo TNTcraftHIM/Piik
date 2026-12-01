@@ -448,8 +448,8 @@ pub fn read_window() -> usize {
 }
 
 #[wasm_bindgen]
-pub fn data_queue_frames(bulk: bool) -> usize {
-    piik_channel_core::conversation::data_queue_frames(bulk)
+pub fn control_queue_frames() -> usize {
+    piik_channel_core::conversation::CONTROL_QUEUE
 }
 
 #[wasm_bindgen]
@@ -513,6 +513,17 @@ impl ForwardingBudget {
 extern "C" {
     #[wasm_bindgen(js_name = deliveryEffect)]
     fn delivery_effect(metadata: &str, payload: Option<Vec<u8>>) -> JsValue;
+    #[wasm_bindgen(js_name = deliveryReply)]
+    fn delivery_reply(metadata: &str, frames: OutgoingFrames) -> JsValue;
+}
+
+#[wasm_bindgen]
+pub struct OutgoingFrames(byte_delivery::ReplyFrames);
+
+#[wasm_bindgen]
+impl OutgoingFrames {
+    pub fn next_frame(&mut self) -> Option<Vec<u8>> { self.0.next() }
+    pub fn finished(&self) -> bool { self.0.finished() }
 }
 
 /// Byte payloads cross as typed arrays; the rest of an effect as JSON.
@@ -521,15 +532,18 @@ fn effects(effects: Vec<ByteEffect>) -> Result<Vec<JsValue>, JsValue> {
         .into_iter()
         .map(|mut effect| {
             let payload = match &mut effect {
-                ByteEffect::SendChunk { frame: bytes, .. }
-                | ByteEffect::Write { bytes, .. }
+                ByteEffect::Write { bytes, .. }
                 | ByteEffect::Received {
                     result: ByteReply { bytes, .. },
                     ..
                 } => Some(std::mem::take(bytes)),
                 _ => None,
             };
-            Ok(delivery_effect(&encode(&effect)?, payload))
+            let metadata = encode(&effect)?;
+            Ok(match effect {
+                ByteEffect::SendReply { frames, .. } => delivery_reply(&metadata, OutgoingFrames(frames)),
+                _ => delivery_effect(&metadata, payload),
+            })
         })
         .collect()
 }
@@ -575,7 +589,7 @@ impl ByteDelivery {
     pub fn chunk(&mut self, peer: &str, frame: &[u8]) -> Result<Vec<JsValue>, JsValue> {
         effects(self.core.chunk(uuid(peer, "invalid_peer")?, frame).map_err(error)?)
     }
-    pub fn read(&mut self, key: &str, request_id: &str, offset: u64, length: usize) -> Result<Vec<JsValue>, JsValue> {
+    pub fn read(&mut self, key: &str, request_id: &str, offset: u64, length: Option<usize>) -> Result<Vec<JsValue>, JsValue> {
         effects(self.core.read(parse(key)?, uuid(request_id, "invalid_request")?, offset, length))
     }
     pub fn cancel(&mut self, request_id: &str) -> Result<Vec<JsValue>, JsValue> {

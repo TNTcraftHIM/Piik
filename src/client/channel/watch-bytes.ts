@@ -11,7 +11,7 @@ const readFailures: Readonly<Record<string, string>> = {
 };
 
 /** A viewer's read in the engine. It ends with the reply, a code, or its signal; the player's read window owns its deadline. */
-export function readWatchBytes(delivery: Pick<ByteDelivery, "read" | "cancel">, key: WatchKey, offset: number, length: number, signal: AbortSignal): Promise<WatchByteResult> {
+export function readWatchBytes(delivery: Pick<ByteDelivery, "read" | "cancel">, key: WatchKey, offset: number, length: number | null, signal: AbortSignal): Promise<WatchByteResult> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     let id: string | undefined, done = false;

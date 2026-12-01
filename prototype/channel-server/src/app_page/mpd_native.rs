@@ -1,6 +1,8 @@
 //! A source-owned MPD snapshot admits selected URLs into the existing reader.
 use super::*;
 use piik_channel_mpd::{Cancelled, Limits, MpdSnapshot, ResolvedTrack};
+const MAX_RESOURCES: usize = 32768;
+
 impl OriginReader {
     pub async fn prepare_mpd(
         context: MediaContext,
@@ -29,7 +31,7 @@ impl OriginReader {
                         xml,
                         final_url,
                         Limits {
-                            manifest_bytes: MAX_MANIFEST,
+                            manifest_bytes: MAX_MPD,
                             heap_bytes: 64 * 1024 * 1024,
                             stack_bytes: 1024 * 1024,
                         },
