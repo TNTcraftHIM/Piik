@@ -264,8 +264,9 @@ than inventing its own target. The Piik HLS player owns these controls; a generi
 original webpage's local time cannot represent this program coordinate.
 Native live forwarding returns a complete playlist in one existing 64 KiB read,
 refreshes on player demand, and retires removed resources after their HLS grace.
-Missing or ambiguous PDT, larger live playlists and low-latency HLS extensions
-remain unsupported. Native-only HLS creation requires an inspected ended media
+Low-latency sources with complete segments use ordinary segment playback.
+Partial-only windows, delta updates, missing or ambiguous PDT and oversized live
+playlists remain unsupported. Native-only HLS creation requires an inspected ended media
 playlist; an opaque or failed inspection retains the original-player/App-forward
 choice instead of assuming VOD. Explicit known files and declared ordinary
 viewer timelines retain their existing paths.
@@ -768,7 +769,7 @@ batch of at most 16 typed linear candidate hypotheses from three existing STUN
 observations on the same IPv4 base. The first base with three qualifying
 observations in original send order supplies the batch. Discovery uses existing
 sockets and probes. Native emission and Browser admission require the current
-ICE generation and end at connection or five seconds. The SDK continues
+ICE generation and end at the first ICE connection. The SDK continues
 processing ordinary and IPv6 candidates. Fixed Server listeners and coordinated
 Native preparation omit predictions, and Native receivers ignore them. The
 16-target budget applies to signaled hypotheses.

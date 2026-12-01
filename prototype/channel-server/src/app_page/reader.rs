@@ -557,6 +557,14 @@ fn maintain(resources: &mut BTreeMap<Uuid, Resource>, now: Instant) {
     });
 }
 
+fn low_latency_line(line: &str) -> bool {
+    matches!(
+        line.split([':', '\r', '\n']).next(),
+        Some("#EXT-X-PART" | "#EXT-X-PART-INF" | "#EXT-X-SERVER-CONTROL"
+            | "#EXT-X-PRELOAD-HINT" | "#EXT-X-RENDITION-REPORT")
+    )
+}
+
 fn rewrite(
     bytes: &[u8],
     base: &url::Url,
@@ -564,17 +572,30 @@ fn rewrite(
     was_live: bool,
 ) -> Result<Snapshot> {
     use m3u8_rs::{Playlist, SessionDataField};
-    let (rest, mut playlist) =
-        m3u8_rs::parse_playlist(bytes).map_err(|_| anyhow!("watch_invalid_manifest"))?;
+    let source = std::str::from_utf8(bytes)?;
+    // The room player reloads ordinary complete segments. Omit part resources and
+    // delivery directives before the parser can attach them to a segment as unknown tags.
+    let complete = source.lines().any(low_latency_line).then(|| {
+        source.split_inclusive('\n').filter(|line| !low_latency_line(line)).collect::<String>()
+    });
+    let text = complete.as_deref().unwrap_or(source);
+    let (rest, mut playlist) = m3u8_rs::parse_playlist(text.as_bytes())
+        .map_err(|_| anyhow!("watch_invalid_manifest"))?;
     ensure!(
         rest.iter().all(u8::is_ascii_whitespace),
         "watch_invalid_manifest"
     );
+    if complete.is_some() {
+        ensure!(
+            matches!(&playlist, Playlist::MediaPlaylist(media) if !media.segments.is_empty()
+                && media.segments.iter().all(|s| s.duration.is_finite() && s.duration > 0.)),
+            "watch_manifest_extension_unsupported"
+        );
+    }
     // Unknown URI-bearing extensions cannot be passed through to the remote Browser.
-    let text = std::str::from_utf8(bytes)?;
     for line in text.lines().filter(|line| line.starts_with("#EXT")) {
         let tag = line.split(':').next().unwrap_or("");
-        if line.contains("URI=") {
+        if line.contains("URI=") || (tag == "#EXT-X-DATERANGE" && line.contains("X-ASSET-LIST=")) {
             ensure!(
                 matches!(
                     tag,
@@ -589,22 +610,21 @@ fn rewrite(
             );
         }
         ensure!(
-            !matches!(
-                tag,
-                "#EXT-X-DEFINE"
-                    | "#EXT-X-PART"
-                    | "#EXT-X-PART-INF"
-                    | "#EXT-X-SERVER-CONTROL"
-                    | "#EXT-X-SKIP"
-            ),
+            !matches!(tag, "#EXT-X-DEFINE" | "#EXT-X-SKIP"),
             "watch_manifest_extension_unsupported"
         );
     }
     let live = matches!(&playlist,Playlist::MediaPlaylist(media) if !media.end_list);
     let grace = if let Playlist::MediaPlaylist(media) = &playlist {
         if live || was_live {
+            // A pending parent may have its own PDT. It enters the shared timeline
+            // on the reload that publishes its full segment URI.
+            let pending = complete.is_some() && source.lines().rev()
+                .take_while(|line| line.is_empty() || line.starts_with('#'))
+                .any(|line| line.starts_with("#EXT-X-PART:"));
             ensure!(
-                text.lines()
+                text.lines().rev()
+                    .skip_while(|line| pending && (line.is_empty() || line.starts_with('#')))
                     .filter(|line| line.starts_with("#EXT-X-PROGRAM-DATE-TIME:"))
                     .count()
                     == media
@@ -1622,6 +1642,63 @@ mod tests {
         assert!(seen.load(std::sync::atomic::Ordering::SeqCst) >= 5);
         source_task.abort();
         cdn_task.abort();
+    }
+
+    #[test]
+    fn low_latency_playlist_publishes_only_complete_segments_and_their_keys() {
+        let base = url::Url::parse("https://owned.test/live.m3u8").unwrap();
+        let published = concat!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:12\n",
+            "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n#EXT-X-PART-INF:PART-TARGET=1\n",
+            "#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:00Z\n",
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n",
+            "#EXT-X-PART:DURATION=1,URI=\"private-part\"\n#EXTINF:4,\na.ts\n",
+            "#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\nb.ts\n",
+            "#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:08Z\n",
+            "#EXT-X-PART:DURATION=1,URI=\"private-tail\"\n",
+        );
+        let pending = format!("{published}#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"private-hint\"\n\
+            #EXT-X-RENDITION-REPORT:URI=\"private-report\"\n");
+        let mut resources = BTreeMap::new();
+        let first = rewrite(pending.as_bytes(), &base, &mut resources, false).unwrap();
+        let manifest = std::str::from_utf8(&first.bytes).unwrap();
+        assert!(first.live);
+        assert_eq!(resources.len(), 3);
+        assert_eq!(manifest.matches("#EXTINF:").count(), 2);
+        assert_eq!(manifest.matches("#EXT-X-PROGRAM-DATE-TIME:").count(), 1);
+        assert!(manifest.contains("#EXT-X-MEDIA-SEQUENCE:12"));
+        assert!(manifest.contains("#EXT-X-KEY:METHOD=NONE\n#EXTINF:"));
+        assert!(!manifest.contains("private") && !manifest.lines().any(low_latency_line));
+        let children: Vec<_> = manifest.lines().filter(|line| !line.starts_with('#')).collect();
+        for (line, path) in children.iter().zip(["/a.ts", "/b.ts"]) {
+            let id = Uuid::parse_str(line).unwrap();
+            assert!(matches!(&resources[&id], Resource::File { url, .. } if url.path() == path));
+        }
+        let ended = format!("{published}#EXTINF:4,\nc.ts\n#EXT-X-ENDLIST\n");
+        let last = rewrite(ended.as_bytes(), &base, &mut resources, true).unwrap();
+        let final_manifest = std::str::from_utf8(&last.bytes).unwrap();
+        assert!(!last.live && final_manifest.contains("#EXT-X-ENDLIST"));
+        assert_eq!(resources.len(), 4);
+        assert_eq!(final_manifest.matches("#EXT-X-PROGRAM-DATE-TIME:").count(), 2);
+        assert_eq!(final_manifest.matches("#EXTINF:").count(), 3);
+    }
+
+    #[test]
+    fn low_latency_hints_do_not_admit_delta_or_external_extensions() {
+        let base = url::Url::parse("https://owned.test/live.m3u8").unwrap();
+        for extension in [
+            "#EXT-X-SKIP:SKIPPED-SEGMENTS=3",
+            "#EXT-X-DEFINE:NAME=\"v\",VALUE=\"local\"",
+            "#EXT-X-DATERANGE:ID=\"ad\",START-DATE=\"2026-11-15T00:00:00Z\",X-ASSET-LIST=\"private\"",
+            "#EXT-X-PART-CUSTOM:URI=\"private\"",
+        ] {
+            let playlist = format!("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=1\n\
+                {extension}\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n");
+            let mut resources = BTreeMap::new();
+            let failure = rewrite(playlist.as_bytes(), &base, &mut resources, false).err().unwrap();
+            assert_eq!(failure.to_string(), "watch_manifest_extension_unsupported");
+            assert!(resources.is_empty());
+        }
     }
 
     #[test]

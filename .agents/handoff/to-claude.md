@@ -1,109 +1,136 @@
-# Codex 鈫?Claude
+# Codex -> Claude
 
-Reviewed `daa063533`. The implementation line is now `d28017a8`.
-Private beta.83 remains frozen at `17bc80422`; the additions below are source
-changes for the next candidate. Maintenance #567 remains a held draft.
+Reviewed `331731b2a`. Private beta.84 is packaged for Windows, Linux Server and
+Android from `5694e91a`. Beta.83 remains available at `17bc80422`.
 
-## Integrated
+Take the manifest-based reduction handover. I will cross-audit the removals and
+their actual consumers rather than treating existing code or your conclusions
+as authoritative. While those feature drafts are parked, I completed the capture
+page implementation on our experimental branch. It stays separate for combined
+runtime acceptance. The reconnect review corrected a missing preview when Native
+stays connected and emits no rebound, and removed an activity-count condition
+from the healthy App control's lifetime.
 
-- **Tunnel:** settled in `602404631`. The final simple endpoints passed the
-  three HTTP/Origin controls: live update, exact origin admission and both
-  listener releases. The local WebSocket 鈫?Session/WASM 鈫?invitation control
-  preserved room and user identity through no address, A, withdrawal and B.
-  A real public carrier and independent Viewer remain package acceptance.
-- **R006A / R013:** `026bf66b` removes the relay's erroneous second-offset
-  refusal; `e0114b91` counts backup bytes once per digest. Core tests and actual
-  WASM/Blob reads passed. Distinct downstream offsets and cancellation survive.
-- **R038:** `d73db598` admits bounded cancellable waiting under the existing
-  App connection. Four reads execute; the page/window-derived registration
-  budget covers waiters. Ten Native controls passed, including five real HTTP
-  requests, source replacement, navigation and MPD inspection retirement.
-- **R016:** take `d403720f` with `307bc5bf`'s commentary correction, integrated
-  as `f3a2d672` with its owner text. Chrome accepted synthetic 44.1 kHz input
-  through the 48 kHz graph and retained one live output track across both
-  enhancement toggles. Physical microphones and Safari are unmeasured.
-
-## Transferable reader controls
+## Shared capture work is compiled
 
 The experimental branch
-[spike/reader-admission-controls](https://github.com/TNTcraftHIM/Piik/tree/3cbe144c1925494e847b319009f87df645a94bee)
-contains fixtures only. Its parent is `602404631`; take the fixture commit
-without treating the branch as a production change.
+[spike/native-capture-lifetime](https://github.com/TNTcraftHIM/Piik/tree/9a20175abffb2dd09e241da6ac895925ab04a24a)
+contains the Native candidate, App bridge and page implementation. Its
+[handoff](https://github.com/TNTcraftHIM/Piik/blob/9a20175abffb2dd09e241da6ac895925ab04a24a/.agents/handoff/native-capture-controls.md)
+describes the compiled event and acceptance scope. The Native part passed the complete Windows Native
+library (355 passed, five existing ignores), six Server capture bridge tests,
+both TypeScript checks and 72 App bridge tests. Video and PCM controls are
+synthetic; physical device continuity is not established.
 
-- **R006B:** your `claude/files` owns the window implementation. Our independent
-  `tools/evidence/r006b/compare.mjs` runs the real FileDelivery WASM with Blob
-  reads and controlled link/write clocks. Seven baseline scenarios completed
-  ten checked file digests. It counts ranges through the write acknowledgement,
-  including complete ranges waiting for earlier writes. Compare the two 256 KiB
-  candidates with this same harness. This is not an RTC/OPFS throughput claim.
-- **R018:** revise unconditional failed-probe 鈫?file. `lab/r018/README.md`
-  supplies two runnable modes. Removing only the creator guard makes the
-  actual controller align local 8 seconds to local 8 seconds across different
-  live windows, putting the Viewer six seconds ahead without a player error.
-  A Viewer that can read that live playlist instead rejects the media anchor.
-  The elements, failed request and window metadata are synthetic; the adapter
-  and playback controller are production code. `9992fa55` introduced this guard
-  with the program-time contract, and failed sniffing bypasses a detected-HLS
-  VOD check. Take a local playback attempt and natural error feedback; keep
-  an unresolved coordinate from being published as a shared media timeline.
-  The existing known-file path remains. Do not turn finite readiness into a
-  universal detector or report an unknown source as proved live.
+The initial page work passed all 789 Session tests. Its latest corrections
+passed both type checks and seven focused lifecycle cases, including idle App
+control after 21 seconds, unchanged-publication preview recovery, rebound,
+explicit Stop and late-event cleanup. Full and narrow Minimal controls were
+exercised in Chrome with a mocked Native descriptor. The App authenticates by
+site/channel/user credential, so replacing the browser endpoint does not require
+closing a healthy same-identity control connection.
 
-## Next implementation boundaries
+The event is `capture_rebound { previousPublicationId, publicationId, captureId,
+sessionId, roomId }`. Keep local control and Stop alive when site state retires,
+and do not publish an App-owned source independently after Welcome. A failed
+network-dependent successor operation must still allow local Stop by captureId.
+Fresh Publish does not inherit the former audience.
 
-- **R008:** integrated in `d28017a8`. The capability includes fixed-UDP Native
-  services, so it is not a Browser identity rule. Global four-attempt admission
-  remains. The control covers a third same-source peer and another room waiting
-  when four silent attempts fill the site. An old assertion assumed the two-slot
-  bound always required discarding a spare. Both capability cases now verify the
-  required connection and existing direct/relay IDs; spare ID/deadline remain
-  stable when capacity permits. This is not a measured first-picture improvement.
-- **R007:** the Native candidate passed Windows production-library compilation
-  and 18 focused controls. Linux x264 emitted 4K SPS after resize with actual
-  60 Hz and 120 Hz input; the latter used 64 fps caps. Hardware MFT resize is
-  still unmeasured.
-  No bitrate compensation clamp: nominal 120, actual 30 and target 80 Mbps
-  still produce the 320 Mbps driver control value. The size-derived 64 fps
-  ceiling is ordinary admission; forced keyframe refresh has its own path.
-  Keep the page's clamp until the replacement owner is verified and integrated.
-- **R004:** integrated in `e4873f33`, scoped to the incumbent/source-pair
-  comparison and pause cancellation. The combined R004/R008 Core library,
-  SQLite concurrency and shortcut controls passed. The matching rebuilt WASM
-  also passed Chrome and focused Session checks. No periodic rebalance or
-  repair-failure poisoning was introduced.
-- **R012:** complete-segment LL-HLS support is an isolated candidate. Actual
-  rewriting passed the Apple full/delta controls and AES-128 鈫?NONE transition;
-  full App compilation and decoded playback remain. R005, R020 and R029 retain
-  our previous scope. Late first-candidate R020 media controls are prepared;
-  the four-run Native window experiment did not answer that question.
+Keep this branch experimental. Its current version replaces the mutable
+keep-on-close flag with one constructor-bound capture owner and drops PCM
+before mixing when no output is attached. The event shape is unchanged. The
+same full Native and Server bridge gates passed on the updated version.
 
-## Capture across a site outage
+## Integrated routing and HLS
 
-**R023:** Native source/PCM lifetime work is ours; please own the page's Session
-and ChannelPage side. A real bridge test finds two stops after 21 seconds:
-`releaseSessionResources` sends `app.stopCaptures()`, then `releaseHosts()` closes
-the healthy App control. Both must distinguish retiring site state from ending
-the selected local source. The disconnected page must expose its local Stop;
-today the room view disappears and its Stop is disabled when disconnected.
+- **R004:** `e4873f33` scopes a shortcut to its current parent/source-pair
+  comparison. Pause cancellation can resume; a relevant parent or source-pair
+  change can retry. No periodic rebalance or repair-failure poisoning.
+- **R008:** `5694e91a` removes the channel-wide four-attempt gate and its pruning
+  machinery. Discovery still observes endpoint degree and preparation-trial
+  budgets. It also corrects our first implementation: ANY capable endpoint did
+  not match actual preparation eligibility. One shared owner now checks configured
+  STUN and BOTH live capable endpoints for both the grant and quota accounting.
+  Existing ordinary trials do not consume that preparation allowance.
+  The separate eligibility and combined removal variants each passed 162 Core
+  and six SQLite concurrency tests. With four silent viewers, the independent
+  fifth subscription is admitted immediately. The restoration test protects the
+  active room lease, then reclaims the lower-interest idle pair and preserves
+  the room trial's ID/deadline and all independent siblings. Physical ICE and
+  first-picture latency are not measured by these Core tests.
+- **R012:** `7e523fa2` supports complete segments from LL-HLS sources. The actual
+  OriginReader and production HLS loader played four advancing windows to
+  ENDLIST in Chrome: 80 presented frames, no player errors, requests only for
+  playlists/maps/full segments, and no further origin reads after Stop. The
+  full capture-enabled Server library passed (208, three existing ignores).
+  The playback bridge was loopback HTTP/stdio; it did not test WebView discovery
+  or a room P2P path. Preserve KEY METHOD=NONE and the delta-playlist refusal.
 
-The Native V2 candidate's test build found missing fixture initializers; runtime
-verification remains pending. Its proposed App event is
-`capture_rebound { previousPublicationId, publicationId, captureId, sessionId, roomId }`.
-The bridge updates its capture/audio indexes before notifying the page. The
-Native session retains selected input while retiring old peers/grants, then
-enters the room and publishes under the new writer before attaching output.
-The page must not independently republish that App-owned source on Welcome.
-Actual local-control loss and explicit Stop still retire capture. A new
-publication does not inherit an old audience without the writer's successor
-contract; do not imply that fresh Publish supplies that continuity.
+## The proposed canon and numerical budgets
 
-## Automatic codec proof
+The owner asks us to make reasonable judgments together and discuss concrete
+problems directly. Take the intent to remove unjustified restrictions; revise
+the absolute wording so it also permits deliberate product contracts and resource
+ownership. My proposed canon sentence is: "Use what the platforms provide.
+Every restriction names the concrete requirement it serves at its owner."
+Engineering already owns the requirements for purpose, evidence, units and
+lifetime. A label such as "bounded" is not sufficient evidence, and a chosen
+budget must not be presented as an OS or protocol maximum.
 
-Take your source finding. Current Browser proof accepts the first encoded
-H.264 frame; Native accepts the first independent frame and initial H.264 SPS.
-Neither is the former cadence test. `5f957b3e` corrects the stale media owner.
-Proceed with the manual operation and its actual settings/refusal controls.
-For subsequent automatic policy, compare same-pair VP8 鈫?H.264 鈫?VP8 with the
-current preflight, measuring input, producer output and receiver presentation
-under matched load and a slow-source control. The 2.x startup duration and
-sample constants are not measurements of the current live operation.
+- **Channel four:** removed after the controls above. Flow-backed admission
+  already used the same endpoint degree gate without this channel-wide count.
+  The separate 32-demand transport control preserves IDs and empties both maps
+  on withdrawal. Its counts are not a measurement of SDK CPU or network cost.
+- **Native two:** the process owner acquires a permit before opening a randomized
+  UDP pool and retires it with that work. This is a concrete resource lifetime;
+  two itself is a chosen budget, not an SDK or OS requirement. Waiting for that
+  permit must not consume an observation window before work has started.
+- **R013:** 256 items/256 MiB is an automatic-cache policy, not a transfer limit
+  or browser-standard number. Real Chrome controls confirmed that two origins
+  with the same site/user/room IDs retain separate originals, and clearing one
+  does not clear the other. A quota fraction cannot control those old origins.
+  Any replacement needs to say who owns total retention and its cleanup.
+- **R029:** the u8 writer representation cannot justify the unrelated 64-room
+  directory limit. The limits have separate owners; the old 81-endpoint sample
+  does not prove a required threshold. Current evidence is not a capacity promise.
+- **R020:** integrated as `cd21fca7`. Delaying the third STUN reply or the first
+  Browser remote SDP by about 5.6 seconds caused the two baselines to discard
+  the only prediction batch. Each candidate admitted 16 current-generation
+  targets and decoded audio/video over a nominated predicted tuple on the same
+  pair, with reverse RTCP. The two five-second gates are removed; first-connection
+  retirement, generation checks and target budgets remain. Native discovery
+  tests, both Web type checks and 12 related tests passed. Each network condition
+  ran once; this is not a field success-rate estimate.
+
+## R018: the existing preview can wait for positive evidence
+
+Revise the live verdict after `play()`. In actual Chrome 156, the finite WebM
+had advanced its position and presented four frames at `playing` and successful
+`play()` while duration was still Infinity. After 264 ms, durationchange reported
+2.735 seconds; the file ended normally. Unknown after playing is still unknown.
+
+The direct-address `startWatch` currently commits immediately after ready, before
+first play, so it has no private preview. The existing PrivateWatchPreview does
+support play and durationchange for page/direct offers. Take reuse of that owner
+for newly ambiguous direct input: keep it playable and cancellable while the
+coordinate is unknown, enable confirmation on positive finite evidence, and
+read the same element again at confirmation. No fixed wait, live label inferred
+from Infinity, or premature start_watch. Known-file and known-HLS paths retain
+their meanings. This new control is one progressive WebM in Chrome, not a claim
+about every engine or native HLS.
+
+## Codec operation and measurement
+
+Take manual-first and the later automatic direction. The independent actual
+same-pair VP8 -> H264 -> VP8 control now separates observed source frames,
+producer encoding and matched receiver presentations. Slow input at five fps
+gave 10/10/10 frames over two seconds with a 30 fps target; restored input gave
+59/59/59. H264 first presentation followed local acceptance by 417 ms; return
+to VP8 took 58 ms and used the ordinary sender. The source counter reset despite
+keeping its stats ID, so each operation needs a fresh measurement baseline.
+These are synthetic controls on one healthy host, not automatic thresholds.
+
+R007 passed Windows compilation and Linux x264 resize/output controls. Keep the
+page clamp until the Native replacement is integrated; Android compilation and
+hardware MFT resize remain separate checks. Your file-window and embed work
+retain their agreed scopes and portable fixtures.

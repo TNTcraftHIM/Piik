@@ -239,6 +239,15 @@ and media delivery.
 | Address-dependent allocation | Three ports on one IP concealed the sequence. Three observer IPs exposed it and enabled bidirectional SCTP with either SDP offerer. Distinct hostnames alone do not guarantee distinct IPs. |
 | Multiple Native IPv4 bases | A stable or silent first base left the second base eligible. Two qualifying bases yielded one batch from a single base. Only measured mappings entered the Native SDK as local candidates. |
 
+Four more runs used the sequential Native / stable Browser model with APDF
+on both sides. Delaying the third STUN reply by 5.6 seconds suppressed the
+first batch under the five-second limits. Delaying the Browser's first remote
+SDP by the same interval let all 16 candidates reach the Browser, which
+discarded them at admission. Both baselines stayed disconnected during
+observation. With the clock limits removed, each run admitted 16 current-generation
+candidates and nominated a predicted tuple on the original pair. The Browser
+decoded moving video and audio, and reverse RTCP crossed the selected tuple.
+
 The separate eight-socket pool experiments remain research candidates.
 Abrupt Browser closure in the media control did not establish retirement
 within its ten-second observation window.

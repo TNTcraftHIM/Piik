@@ -165,8 +165,8 @@ fn unrelated_cold_rooms_get_connections_while_the_first_pair_is_silent() {
         );
     }
     assert!(
-        rooms[4].pair(&net).is_none(),
-        "channel has four active trial slots"
+        rooms[4].pair(&net).is_some(),
+        "independent fifth room receives its trial"
     );
     for room in &rooms[1..] {
         for effects in room.confirm(&mut net, 200) {
@@ -180,11 +180,11 @@ fn unrelated_cold_rooms_get_connections_while_the_first_pair_is_silent() {
 
 #[test]
 fn fresh_shared_source_demand_precedes_an_eligible_retry_after_silence() {
-    let mut net = RoomNetwork::new();
+    let mut net = preparation_network(true);
     let source = join_with_preparation(&mut net, true);
     let rooms: Vec<_> = (0..4)
         .map(|_| {
-            let viewer = join(&mut net);
+            let viewer = join_with_preparation(&mut net, true);
             Viewing::new(&mut net, source, viewer)
         })
         .collect();
@@ -225,6 +225,39 @@ fn fresh_shared_source_demand_precedes_an_eligible_retry_after_silence() {
     rooms[3].confirm(&mut net, 20_200);
 }
 
+fn preparation_network(configured: bool) -> RoomNetwork {
+    let mut net = RoomNetwork::new();
+    if configured {
+        net.authority = piik_channel_core::Authority::new("owner".into(),
+            vec![json!({"urls":["stun:a.test","stun:b.test"]})]).unwrap();
+    }
+    net
+}
+
+#[test]
+fn only_preparable_pairs_consume_preparation_slots() {
+    for (configured, capabilities, count) in [
+        (false, [true, true, true], 3),
+        (true, [true, true, false], 3),
+        (true, [false, false, true], 3),
+        (true, [true, true, true], 2),
+    ] {
+        let mut net = preparation_network(configured);
+        let source = join_with_preparation(&mut net, true);
+        let rooms = capabilities.map(|capable| {
+            let viewer = join_with_preparation(&mut net, capable);
+            Viewing::new(&mut net, source, viewer)
+        });
+        for room in &rooms { room.subscribe(&mut net, true, 100); }
+        assert_eq!(rooms.iter().filter(|r| r.pair(&net).is_some()).count(), count);
+        for (room, capable) in rooms.iter().zip(capabilities).take(count) {
+            let state = net.state(room.viewer.socket);
+            let pair = state.pairs.iter().find(|p| p.peer_id == source.session).unwrap();
+            assert_eq!(pair.udp_preparation.is_some(), configured && capable);
+        }
+    }
+}
+
 #[test]
 fn ordinary_viewer_connects_while_two_other_viewers_stay_silent() {
     let mut net = RoomNetwork::new();
@@ -258,8 +291,18 @@ fn four_unanswered_ordinary_viewers_hold_the_channel_slots_until_one_leaves() {
         room.subscribe(&mut net, true, 100);
         assert!(room.pair(&net).is_some());
     }
-    other.subscribe(&mut net, true, 1_000);
-    assert!(other.pair(&net).is_none());
+    let silent: Vec<_> = rooms.iter().map(|room| room.pair(&net).unwrap()).collect();
+    let effects = other.subscribe(&mut net, true, 1_000);
+    let admitted = rooms.iter().chain([&other]).filter(|room| room.pair(&net).is_some()).count();
+    eprintln!("admitted={admitted} fifth={} events={}", other.pair(&net).is_some(), effects.events.len());
+    assert_eq!(admitted, 5);
+    assert!(other.input(&net).is_none());
+    let before_deadline = net.authority.expire(1_050);
+    net.deliver(before_deadline);
+    for (room, id) in rooms.iter().zip(silent) {
+        assert_eq!(room.pair(&net), Some(id));
+    }
+    assert!(other.pair(&net).is_some());
     rooms[0].subscribe(&mut net, false, 1_100);
     other.confirm(&mut net, 1_200);
 }
