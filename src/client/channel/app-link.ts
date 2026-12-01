@@ -972,8 +972,11 @@ export class ChannelApp {
     return stopShortcutSchema.parse(result);
   }
 
-  stopCaptures(): void {
-    for (const id of new Set([...this.screens, ...this.prepared.keys()])) void this.stopCapture(id).catch(() => {});
+  stopCaptures(retained?: { has(publicationId: string): boolean }): void {
+    for (const id of new Set([...this.screens, ...this.prepared.keys()])) {
+      if (!retained?.has(id)) void this.stopCapture(id).catch(() => {});
+      else void this.cancelCapture(id).catch(() => {});
+    }
   }
 
   close(error = new Error("app_disconnected")): void {

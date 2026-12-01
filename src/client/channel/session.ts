@@ -251,6 +251,7 @@ export class ChannelSession {
     appConnected: false,
     forwardingLimit: -1,
     ownedScreens: new Set(),
+    nativeShares: [],
     localScreens: new Set(),
     state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
@@ -300,6 +301,14 @@ export class ChannelSession {
   private readingRooms = new Set<string>();
   private outgoingMessages = new Map<string, {
     bindingId: string; content: string; files: PreparedFile[]; command: Extract<ChannelCommand, { type: "chat" }>;
+  }>();
+  private nativeShares = new Map<string, {
+    roomId: string;
+    roomName: string;
+    title: string;
+    captureId: string;
+    share: ScreenShare;
+    sessionId: string;
   }>();
   private captureLifetime = new AbortController();
   private readonly pendingActions = new Set<string>();
@@ -455,6 +464,9 @@ export class ChannelSession {
   }
 
   private patch(patch: Partial<ChannelView>): void {
+    for (const [id, capture] of this.nativeShares) {
+      if (this.app?.captureId(id) !== capture.captureId) this.nativeShares.delete(id);
+    }
     const ownedScreens = new Set(this.app?.screens);
     const pending = new Set(this.pendingActions);
     for (const stage of this.stages.values()) {
@@ -478,6 +490,7 @@ export class ChannelSession {
     const state = "state" in patch ? patch.state : this.view.state;
     this.view = { ...this.view, ...patch,
       nativePreparation: "nativePreparation" in patch ? patch.nativePreparation : this.scopedNativePreparation(state),
+      nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
       hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
@@ -654,7 +667,9 @@ export class ChannelSession {
       this.endRecovery();
       const resumed = this.view.sessionId === event.sessionId;
       if (this.view.sessionId && !resumed) this.releaseSessionResources();
-      if (!resumed) this.releaseHosts();
+      const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
+      if (this.historyOwner !== undefined && this.historyOwner !== identityKey) this.releaseApp();
+      if (!resumed) this.hosting.release();
       this.credential = event.credential;
       const saved = !this.provisionalCreator && stored(credentialKey, event.credential) === event.credential;
       const owner = event.state.sessions.find(session => session.id === event.sessionId)?.userId === event.state.channel.ownerId;
@@ -674,7 +689,6 @@ export class ChannelSession {
         }
       }
       this.profileLoads.clear(); this.missingProfiles.clear();
-      const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
       const forwardingLimit = resumed ? this.view.forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
       this.forwardingBudget ??= this.conversation.forwardingBudget();
       if (resumed) this.forwardingBudget?.reconnected();
@@ -982,6 +996,21 @@ export class ChannelSession {
     else this.attachments.reset();
     for (const update of result.capacity) this.write(update);
     for (const command of result.commands) this.send(command);
+    this.restoreNativePreviews();
+  }
+
+  private restoreNativePreviews(): void {
+    const app = this.app;
+    if (this.view.connection !== "connected" || !app?.connected) return;
+    for (const [id, capture] of this.nativeShares) {
+      const publication = this.roomSnapshot?.publications.find(value => value.kind === "screen" && value.id === id && value.roomId === capture.roomId);
+      if (!publication || capture.sessionId !== publication.sessionId) continue;
+      const stage = this.stage(capture.roomId);
+      if (!stage.screen) stage.restoreScreen(capture.share);
+      this.rememberLocalEndpoint(app, capture.sessionId);
+      if (this.watching.has(id) || this.pendingActions.has(`watch:${id}`) || this.intents.get(id)?.state === "left") continue;
+      void this.watch(id, capture.roomId, this.captureLifetime.signal).catch(() => {});
+    }
   }
 
   /** The site's address for other people, which the site states and may be without. */
@@ -1239,10 +1268,11 @@ export class ChannelSession {
     return undefined;
   }
 
-  private releaseHosts(): void {
-    this.hosting.release();
+  private releaseApp(): void {
+    this.nativeShares.clear();
     const app = this.app;
     this.app = undefined;
+    app?.stopCaptures();
     app?.close();
   }
 
@@ -1264,6 +1294,7 @@ export class ChannelSession {
           onClose: () => {
             if (this.app !== app) return;
             this.app = undefined;
+            this.nativeShares.clear();
             for (const stage of this.stages.values()) {
               if (stage.screen) stage.forgetInactiveScreen(stage.screen.id);
             }
@@ -1272,8 +1303,21 @@ export class ChannelSession {
           },
           onCaptureState: (id, error) => {
             if (this.app !== app) return;
+            if (!app.captureId(id)) this.nativeShares.delete(id);
             this.forgetInactiveScreen(id);
             this.patch(error ? { error } : {});
+          },
+          onCaptureRebound: ({ previousPublicationId, publicationId, captureId, sessionId, roomId }) => {
+            const capture = this.nativeShares.get(previousPublicationId);
+            if (this.app !== app || capture?.captureId !== captureId || capture.roomId !== roomId) return;
+            this.nativeShares.delete(previousPublicationId);
+            this.stages.get(roomId)?.stopScreen(previousPublicationId);
+            this.retireWatch(previousPublicationId);
+            capture.share = { ...capture.share, id: publicationId, audioChange: undefined, microphoneChange: undefined, requestedAudioBitrate: undefined };
+            capture.sessionId = sessionId;
+            this.nativeShares.set(publicationId, capture);
+            this.restoreNativePreviews();
+            this.patch({});
           },
           onInputState: (id, state) => {
             if (this.app === app) this.patch({ remoteControls: new Map(this.view.remoteControls).set(id, state) });
@@ -3873,6 +3917,8 @@ export class ChannelSession {
       await app.commitCapture(share.id, prepared.captureId);
       ownsPreparation = false;
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      this.nativeShares.set(share.id, { roomId, roomName: this.view.state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
+        title: target.title, captureId: prepared.captureId, sessionId: prepared.sessionId, share });
       share.native = native;
       share.paused = undefined;
       share.codec ??= share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
@@ -3944,6 +3990,7 @@ export class ChannelSession {
         await this.app.stopCapture(publicationId, successorWatchId);
       }
     }
+    this.nativeShares.delete(publicationId);
     for (const stage of this.stages.values()) stage.stopScreen(publicationId);
     // stop_capture also retires a pending Native candidate for a Browser incumbent.
     if (successorWatchId) {
@@ -4030,7 +4077,7 @@ export class ChannelSession {
     for (const stage of this.stages.values()) stage.close();
     this.stages.clear();
     this.intents.clear();
-    this.app?.stopCaptures();
+    this.app?.stopCaptures(this.nativeShares);
     this.input.reset();
     this.attachments.reset();
     this.watchBytes.reset();
@@ -4100,7 +4147,7 @@ export class ChannelSession {
     this.recoveryDeadline = setTimeout(() => {
       this.recoveryDeadline = null;
       this.releaseSessionResources();
-      this.releaseHosts();
+      this.hosting.release();
       this.patch({ sessionId: null, state: null, self: null, error: "session_expired" });
       // An in-flight Join can still name the session whose media just expired.
       if (this.socket) this.reconnect();
@@ -4126,7 +4173,8 @@ export class ChannelSession {
     this.endRecovery();
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
-    this.releaseHosts();
+    this.hosting.release();
+    this.releaseApp();
     this.write({ type: "leave" });
     const socket = this.socket;
     this.socket = null;

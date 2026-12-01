@@ -26,3 +26,16 @@ Stop and rejected room admission. Physical capture and page integration remain.
 NativePeers receives its optional capture owner at construction. The owner
 controls retirement and output reattachment. Offline PCM is discarded before
 mixing while device end, errors and local Stop remain observable.
+
+The page side is now included. Healthy App control follows page and identity
+lifetime, independent of whether a capture is active. Site-session retirement
+keeps committed Native inputs stoppable. Rebound moves the known capture to the
+new publication without a second Publish. An unchanged Native publication also
+regains its local preview after the browser rejoins.
+
+The latest page revision passed both TypeScript checks and seven lifecycle
+controls. The initial page implementation passed the full 789-test Session suite;
+the subsequent focused corrections cover active and idle control reuse and
+rejoining without a Native rebound. Full and narrow Minimal Stop were exercised
+in Chrome with a mocked Native descriptor. Physical-device and packaged Native
+window acceptance remain separate.

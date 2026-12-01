@@ -19752,3 +19752,132 @@ test("a replacement inherits the confirmed peer while direct media is pending af
     await switching;
   } finally { session.close(); vi.unstubAllGlobals(); }
 });
+
+test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "same publication"], [21_000, "denied"], [21_000, "control loss"]] as const)("a lost site carrier leaves a committed App capture stoppable from its control page after %i ms (%s)", async (elapsed, outcome) => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const originalState = session.getSnapshot().state!;
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const target = { kind: "display" as const, sourceId: "1", title: "Monitor" };
+    const nativeSessionId = crypto.randomUUID();
+    const preparing = nextSocketCommand(app, "prepare_capture");
+    const sharing = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+    const prepare = await preparing;
+    const publicationId = prepare.publicationId as string;
+    const captureId = crypto.randomUUID();
+    const committing = nextSocketCommand(app, "commit_capture");
+    app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
+    const previewing = nextSocketCommand(socket, "subscribe");
+    app.receive({ id: (await committing).id, result: null });
+    const preview = await previewing;
+    socket.receive({ type: "reply", requestId: preview.requestId, result: { type: "done" } });
+    await sharing;
+    const source = { audience: [], id: publicationId, roomId: "first", sessionId: nativeSessionId, userId: "self",
+      kind: "screen", source: { kind: "screen", name: null }, title: null,
+      videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false };
+    socket.receive({ type: "state", ...PRODUCT_VERSION, state: { ...originalState,
+      sessions: [...originalState.sessions, { ...originalState.sessions[0], id: nativeSessionId }],
+      publications: [source], subscriptions: [publicationId] } });
+    vi.useFakeTimers();
+    socket.close();
+    await vi.advanceTimersByTimeAsync(elapsed);
+    expect(app.sent.filter(c => c.type === "stop_capture")).toEqual([]);
+    expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
+
+    const newId = crypto.randomUUID(), nativeId = crypto.randomUUID();
+    const activeId = outcome === "rebound" ? newId : publicationId;
+    const rebound = { type: "capture_rebound", previousPublicationId: publicationId, publicationId: newId,
+      captureId, sessionId: nativeId, roomId: "first" };
+    if (outcome === "control loss") {
+      app.close();
+      expect(session.getSnapshot().nativeShares).toEqual([]);
+      expect(session.getSnapshot().ownedScreens.size).toBe(0);
+      return;
+    }
+    if (outcome === "denied" || outcome === "rebound" || outcome === "same publication") {
+      const replacement = ChannelSocket.current;
+      await replacement.onopen?.();
+      if (outcome === "denied") {
+        replacement.receive({ type: "error", ...PRODUCT_VERSION, code: "channel_full" });
+        expect(app.readyState).toBe(3);
+        expect(session.getSnapshot().nativeShares).toEqual([]);
+        return;
+      }
+      const pageId = crypto.randomUUID();
+      const sourceSessionId = outcome === "rebound" ? nativeId : nativeSessionId;
+      const state = { ...originalState, sessions: [
+        { ...originalState.sessions[0], id: pageId }, { ...originalState.sessions[0], id: sourceSessionId },
+      ], publications: [{ ...source, id: activeId, sessionId: sourceSessionId }] };
+      replacement.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: pageId, state });
+      if (outcome === "rebound") {
+        app.receive(rebound);
+        app.receive(rebound);
+        expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
+      }
+      replacement.receive({ type: "state", ...PRODUCT_VERSION, state });
+      expect(session.getSnapshot().ownedScreens.has(activeId)).toBe(true);
+      expect(replacement.sent.filter(command => command.type === "publish")).toEqual([]);
+      const previews = replacement.sent.filter(command => command.type === "subscribe" && command.publicationId === activeId);
+      expect(previews).toHaveLength(1);
+      replacement.receive({ type: "reply", requestId: previews[0].requestId, result: { type: "done" } });
+      replacement.receive({ type: "state", ...PRODUCT_VERSION, state: { ...state, subscriptions: [activeId] } });
+      expect(session.getSnapshot().state?.subscriptions).toContain(activeId);
+    }
+    const stopped = nextSocketCommand(app, "stop_capture");
+    const stopping = session.stopScreen(activeId);
+    const stop = await stopped;
+    expect(stop.publicationId).toBe(activeId);
+    expect(stop.captureId).toBe(captureId);
+    app.receive(rebound);
+    app.receive({ id: stop.id, result: null });
+    await stopping;
+    expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
+    expect(app.sent.filter(c => c.type === "prepare_capture")).toHaveLength(1);
+  } finally { session.close(); }
+});
+
+test("an idle App connection survives site expiry and starts a capture after rejoining", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const original = session.getSnapshot().state!;
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+
+    vi.useFakeTimers();
+    socket.close();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(session.getSnapshot().sessionId).toBeNull();
+    expect(session.getSnapshot().appConnected).toBe(true);
+    const replacement = ChannelSocket.current;
+    const pageId = crypto.randomUUID(), nativeId = crypto.randomUUID();
+    await replacement.onopen?.();
+    replacement.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: pageId,
+      state: { ...original, sessions: [{ ...original.sessions[0], id: pageId }, { ...original.sessions[0], id: nativeId }] } });
+
+    const preparing = nextSocketCommand(app, "prepare_capture");
+    const sharing = session.startNativeScreen("first", {
+      target: { kind: "display", sourceId: "1", title: "Monitor" }, audio: false, showCaptureBorder: false,
+    });
+    const prepare = await preparing;
+    const captureId = crypto.randomUUID();
+    const committing = nextSocketCommand(app, "commit_capture");
+    app.receive({ id: prepare.id, result: { captureId, sessionId: nativeId, codec: "h264" } });
+    const previewing = nextSocketCommand(replacement, "subscribe");
+    app.receive({ id: (await committing).id, result: null });
+    replacement.receive({ type: "reply", requestId: (await previewing).requestId, result: { type: "done" } });
+    await sharing;
+    expect(app.sent.filter(command => command.type === "hello")).toHaveLength(1);
+    expect(session.getSnapshot().ownedScreens.has(prepare.publicationId as string)).toBe(true);
+
+    session.close();
+    expect(app.readyState).toBe(3);
+    expect(app.sent.filter(command => command.type === "stop_capture")).toMatchObject([{ captureId }]);
+  } finally { session.close(); }
+});
