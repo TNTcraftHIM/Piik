@@ -9,6 +9,7 @@ import { EMPTY_METRICS } from "../types";
 import { useCopy } from "../ui/copy";
 import { PREVIEW_METRICS } from "./preview-metrics";
 import { QUALITY_PROFILES, screenVideoSettings } from "../media/quality";
+import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
 
 type ConnectionPreviewMode = "room" | "room-links" | "voice" | "both" | "app" | "unwatched" | "host-endpoints" | "multiple-endpoints" | "site-forwarding";
 export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames = false) {
@@ -20,6 +21,7 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
     channel: { id: "domain", name: "Friends", icon: "couch", ownerId: "host-user", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 100, userCount: 3,
       rooms: [{ id: "room", name: "Living room", icon: "couch", creatorId: "host-user", access: "public", hidden: false,
         hasPassword: false, can: ["read"], participantSessionIds: participants,
+        voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY,
         fileActivity: [],
         available: true, reading: true, lastMessageSeq: 0, capabilities: { attachments: true },
         delivery: { hostSessionId: "host", bindingId: "binding" } }] },

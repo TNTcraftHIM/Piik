@@ -22,9 +22,7 @@ pub struct RoomSummary {
     pub access: RoomAccess,
     pub hidden: bool,
     pub has_password: bool,
-    #[serde(default = "crate::access::default_voice_bitrate")]
     pub voice_bitrate: u32,
-    #[serde(default = "crate::access::default_relay_capacity")]
     pub relay_capacity: u8,
 }
 
