@@ -86,10 +86,7 @@ Piik App 可创建本地房间或临时公网邀请，也能在后台为已授�
 
 <p><a href="./prototype/channel-server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="使用 Docker Compose 部署 3.0 Rust Server"></a></p>
 
-在本机试用 3.0 时，将程序包中的 `web/` 保留在可执行文件旁，为新站点设置私密 owner seed，
-再运行 `./piik-server`（Windows 使用 `./piik-server.exe`）。打开启动时打印的地址；
-独立 Server 默认是 `http://127.0.0.1:8791`。
-[程序包启动步骤](./prototype/channel-server/README.md#packaged-server)提供两种终端的命令。
+在本机试用 3.0 时，按[程序包启动步骤](./prototype/channel-server/README.md#packaged-server)操作。
 
 [3.0 部署步骤](./prototype/channel-server/README.md#public-origin-and-udp)介绍 HTTPS、
 固定媒体 UDP 和公网地址映射。Rust Server 读取进程环境变量，不会自动读取 `.env`。

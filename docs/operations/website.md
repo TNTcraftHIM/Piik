@@ -20,61 +20,23 @@ The separate `stun.piik.tv` hostname stays DNS-only for direct UDP connectivity.
 
 GitHub Pages hosts the website's
 [static HTML, CSS and JavaScript](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages).
-The Demo runs the Go room service, WebSocket signaling and UDP STUN on the separate US server.
+The Demo runs the published 2.x room service, WebSocket signaling and UDP STUN
+on the separate US server. Its configuration, Caddy cache policy and updates
+belong to the maintenance line's
+[Demo runbook](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/website.md#public-demo-configuration);
+the nginx-specific 3.0 wrapper does not manage that host.
 
 ### Managed Hosting Assessment
 
-Reviewed 2026-10-07. Keep the current deployment for this candidate. A managed
-container can reduce host administration, but must preserve public UDP, stable
-room authority and SQLite storage. [Fly.io supports public UDP](https://docs.fly.io/networking/udp-and-tcp)
+A managed container must preserve public UDP, stable room authority and SQLite
+storage. [Fly.io supports public UDP](https://docs.fly.io/networking/udp-and-tcp)
 with a dedicated IPv4 address and a specific UDP bind address; external and
 internal UDP ports must match. Its [dedicated IPv4 charge](https://docs.fly.io/about/pricing)
-is $2/month before compute, storage and transfer. The assessment found no cost
-saving over the current server.
-
-[Cloudflare Containers disks are ephemeral by default](https://developers.cloudflare.com/containers/faq/#is-disk-persistent-what-happens-to-my-disk-when-my-container-sleeps).
-Keep live SQLite on persistent storage. A provider migration needs owner approval,
-a complete cost comparison, and storage, UDP and restart verification.
-
-## Public Demo Configuration
-
-The chosen demo allows entry without a site password and provides P2P sharing
-without SFU fallback. Use the [self-hosting runbook](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/self-hosting.md) with:
-
-```dotenv
-PIIK_ENV=production
-LISTEN_HOST=127.0.0.1
-PORT=8787
-PUBLIC_BASE_URL=https://demo.piik.tv
-ALLOWED_ORIGINS=https://demo.piik.tv
-SITE_ACCESS_PASSWORD=
-ROOM_DATABASE_PATH=/var/lib/piik/rooms.sqlite
-ROOM_EMPTY_TIMEOUT_SECONDS=3600
-MAX_VIEWERS_PER_ROOM=20
-STUN_URLS=stun:stun.piik.tv:3478
-NAT_PREDICTION_ENABLED=true
-SFU_UDP_PORT=
-```
-
-Point both hostnames at the US server: proxy `demo.piik.tv` through Cloudflare,
-but leave `stun.piik.tv` DNS-only. Allow UDP 3478/3479/3480 directly to the server;
-Cloudflare's ordinary HTTP proxy does not carry STUN. Caddy terminates origin
-HTTPS/WSS. The demo uses the
-standard [systemd service](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/service-management.md#systemd), with its release
-under `/opt/piik/current` and configuration at `/etc/piik/piik.env`. The service
-unit provides the SQLite state directory. Room ownership, invitations and private-room
-admission still apply. The [configuration reference](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/configuration.md)
-owns each setting and its bounds.
-
-The Demo's Caddy proxy compresses `/assets/*` with zstd/gzip. Successful
-content-hashed JavaScript and CSS responses use
-`Cache-Control: public, max-age=31536000, immutable`; other responses default to
-`no-store`. Match both the hashed filename and a successful response status so
-a missing bundle cannot acquire the long cache lifetime. Keep HTML, room APIs,
-health responses and signaling outside static caching. New bundles have new
-filenames; do not publish different bytes under an existing hashed URL.
-Cloudflare caches those static bundles; HTML and API responses remain uncached,
-and WebSocket signaling passes through to the room service. Media remains P2P.
+adds to compute, storage and transfer, so it gave no cost saving over the
+current server. [Cloudflare Containers disks are ephemeral by default](https://developers.cloudflare.com/containers/faq/#is-disk-persistent-what-happens-to-my-disk-when-my-container-sleeps),
+so live SQLite would need other persistent storage. Moving the Demo to another
+provider needs the owner's approval, the complete cost of the new host, and a
+check of its storage, UDP and restart behaviour.
 
 ### NAT Survey Observer
 
@@ -86,19 +48,13 @@ requester records. The service is started manually and is not enabled at boot.
 When the survey ends, stop the service and remove its matching UDP firewall rule,
 unit and binary. The ordinary Demo listeners remain on 3478–3480.
 
-For updates, follow the [application release boundary](../deployment.md#release-boundary)
-and its artifact verification, health checks and recovery rules. Routine application
-rollback restores the previous executable while keeping current room data. This
-Caddy installation needs a scoped updater; the nginx-specific maintainer wrapper
-does not manage it.
-
 ## Maintenance
 
 Website HTML bypasses Cloudflare's edge cache and sends `Cache-Control: no-cache`
 so Browsers revalidate it. Content-hashed scripts, styles and images keep their
 ordinary cache policy. This keeps an older homepage from referring to assets
 removed by a later Pages deployment. These rules match only the website hosts;
-the Demo has its own cache owner above.
+the Demo's cache policy belongs to its runbook.
 
 Copy [the maintenance example](./maintenance.env.example) to
 `.env.maintenance.local` in the checkout and fill in local credentials and targets.
@@ -115,12 +71,12 @@ root/index asset references. `website-purge` clears those entry points from
 Cloudflare; visitors' Browser caches remain separate. `server-check` is a read-only
 SSH check of the Linux `piik` service, running package and public health.
 After deployment, pass `--revision FULL_SOURCE_SHA` from the release descriptor to verify the running revision.
-Keep separate ignored env files or SSH aliases for different Server targets;
-keep private connection details out of scripts. For package upload, cutover
-and recovery, follow [Server deployment](../deployment.md).
+Different Server targets use separate ignored env files or SSH aliases. For
+package upload, cutover and recovery, follow [Server deployment](../deployment.md).
 
-Rule changes remain explicit infrastructure work: save the current rule phases
-and define their scoped rollback before modifying them. The maintenance commands
+Rule changes are infrastructure work under the
+[release boundary](../deployment.md#release-boundary); the pre-change value to
+record is the current content of both rule phases. The maintenance commands
 do not rewrite rules or manage DNS. See Cloudflare's
 [cache-rule order](https://developers.cloudflare.com/cache/how-to/cache-rules/order/)
 and [response-header rules](https://developers.cloudflare.com/rules/transform/response-header-modification/):
@@ -137,8 +93,8 @@ npm run preview:website
 ```
 
 Open `http://127.0.0.1:18890`. Rebuild after editing source. The homepage loads
-film A when opened and unloads it when closed. Update its authored artwork when
-product changes affect the scenes.
+film A when opened and unloads it when closed; its authored artwork depicts the
+product, so it changes when product changes affect the scenes.
 Preview the built output, not `site/index.html`: the source is a template whose
 shared theme controls and welcome text are filled in by the website build.
 Publish the static `build/site/` output. Vite preview supports HTTP byte ranges
@@ -148,7 +104,7 @@ domain and GitHub's `/Piik/` project path work. For a nested deployment, set
 
 The [public-film source](../../site/film/README.md) owns the selected artwork and
 its runtime. The ordinary build includes only A's required runtime, fonts, audio
-and notices. Other candidates and the former 1.0 remain in Git history.
+and notices.
 
 The homepage and film use content-hashed script/style
 bundles; A's relative runtime tree also has one content-hashed directory.
@@ -178,8 +134,9 @@ routes and sidebar labels. `build.mjs` stages only those files under ignored
 `build/docs-source/`, then emits `build/site/docs/` as part of `build:website`.
 Edit the original Markdown, never a staged copy. Relative links between published
 pages become local web links; references outside the list continue to GitHub.
-Published section links use English heading IDs in both languages. Map translated
-headings in site/docs/section-anchors.mjs. The reader preserves Chinese heading
+Published section links use English heading IDs in both languages, so one link
+reaches the same section in either; map translated headings in
+`site/docs/section-anchors.mjs`. The reader preserves Chinese heading
 slugs as anchor targets and rewrites links between published sections.
 The page edit link targets its original source. Developer context, TODO, research
 and operational release records are not automatically published as reader pages.
@@ -193,8 +150,6 @@ Both homepage and documentation are uploaded in the same Pages artifact. Do not
 run a second Pages deployment that would overwrite the homepage. Website/docs
 sources and the nested package remain outside product-release paths; shared
 product code and App/Server build inputs still follow the release boundary.
-Check links, language switching, search, keyboard/mobile use and the static
-HTML fallback when changing the public documentation.
 
 ### Guide screenshots
 
@@ -212,7 +167,7 @@ with local sample data, both languages, light/dark themes and reduced motion.
 The four views show room chat and voice controls, the invitation panel, source
 selection, and picture settings. These sample controls use no live room or device.
 The script waits for their entrance animations and closes its own browser session.
-Place each image beside the task it explains. Markdown uses GitHub's
+Markdown uses GitHub's
 `#gh-light-mode-only` / `#gh-dark-mode-only` image hints, which the documentation
 theme also follows when its appearance control changes. Do not invert or tint
 screenshots: capture the actual theme. SVG explanations inherit the page's
@@ -221,23 +176,19 @@ generates the audio-path, network-path and virtual-LAN SVGs and embeds the share
 illustration; `build:website` checks these generated parts for source freshness.
 Adjust capture viewport/panel size to show complete choices and avoid unused space;
 do not edit controls or labels inside the saved image.
-`AGENT_BROWSER_PATH` overrides the CLI path. Inspect the generated
-`docs/assets/guide/channel-*.png` files before
-committing with UI/copy changes. Keep example captions; use no live-room data,
-hand-edited text or duplicate mockups.
+`AGENT_BROWSER_PATH` overrides the CLI path. Screenshot refresh and visual review
+are manual: inspect the generated `docs/assets/guide/channel-*.png` files before
+committing them, since the images come only from sample data and production
+components.
 
-The build stages `docs/assets/` and rewrites Markdown image paths to hashed URLs.
+The build stages `docs/assets/` and rewrites Markdown image paths to hashed URLs;
+`check-docs.mjs` validates image targets and document links.
 GitHub and the docs center share the sources; README links to the full tutorial.
 
 Published 2.x screenshots and README film stills keep their
 [maintenance-line workflow](https://github.com/TNTcraftHIM/Piik/blob/v2.6.0/docs/operations/website.md#guide-screenshots).
-The 3.0 capture script has one current UI source. The room illustration and
-quickstart SVG remain authored explanations, not screenshots.
-
-After changing pictured UI, refresh the affected PNGs with the capture command,
-inspect them, then rebuild. `build:website` bundles the guides and
-checks generated hero artwork; `check-docs.mjs` validates image targets and
-document links. Screenshot refresh and visual review are manual steps.
+The room illustration and quickstart SVG remain authored explanations, not
+screenshots.
 
 ## Downloads
 
@@ -256,17 +207,16 @@ Both providers distribute the same universal Android APK for ARM64 and x64. The 
 version without promising an App release date. An optional GitHub metadata request supplies the latest version/date and its
 authored editorial title and one-line explanation;
 failure does not disable architecture selection. Without JavaScript, the default
-links remain Windows x64, Apple silicon, Linux x64 and Android universal. Publish a newly listed App
-package before deploying its website option. ARM64 Server packages alone do not
-enable an ARM64 App choice.
+links remain Windows x64, Apple silicon, Linux x64 and Android universal. ARM64
+Server packages alone do not enable an ARM64 App choice.
 Platform buttons say “Download from GitHub” /
 “GitHub 下载”; the secondary link says “Download from AtomGit” /
 “AtomGit 国内镜像下载”. Keep versions and archive formats out of these labels.
 [Versioning](../standards/versioning.md#release-sources) owns package verification
 and completion of mirror publication. GitHub remains the primary source; the
 AtomGit download can temporarily lag while a mirror publication completes.
-Project, source-code and feedback links point to GitHub; AtomGit is only a download mirror.
-Verify the latest redirects and package checksums after releases.
+Project, source-code and feedback links point to GitHub, which owns development
+and issues; AtomGit is only a download mirror.
 
 ## Publish
 

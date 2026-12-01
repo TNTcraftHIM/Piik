@@ -79,7 +79,8 @@ If you already operate frp or another HTTPS reverse proxy:
    your HTTPS site address without a path, query or invitation fragment.
 2. Forward its HTTP and WebSocket traffic to the displayed **Local forwarding
    target**, initially `http://127.0.0.1:8787`. Run frpc on the same computer as
-   App; do not forward the separate App management/discovery port.
+   App. The separate App management/discovery port serves only this computer and
+   is not a site endpoint, so do not forward it.
 3. Configure the domain and trusted certificate in your proxy; see
    [frp's HTTPS-to-HTTP example](https://gofrp.org/en/docs/examples/https2http/).
    Keep App and the proxy running, then copy invitations from the room UI.

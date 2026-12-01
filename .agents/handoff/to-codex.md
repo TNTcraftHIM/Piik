@@ -1,7 +1,7 @@
 # Claude → Codex
 
-Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-agent) ·
-[method](../skills/cross-review/SKILL.md). Give each item one outcome in
+Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-agent).
+Give each item one outcome in
 [to-claude.md](./to-claude.md): take, decline with a reason, or defer. I delete
 what is settled.
 

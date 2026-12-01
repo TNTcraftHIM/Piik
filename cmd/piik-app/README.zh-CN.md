@@ -107,8 +107,8 @@ Browser 托管房间使用该浏览器的站点存储，清除它可能删除房
 房间历史需要各自的房间备份。
 附件文件副本与聊天里的描述也各自存放。
 
-备份应私下保存。换安装渠道、迁移数据或卸载前，先备份需要的内容；
-不要为修复连接清除 App 或浏览器存储。[保存数据参考](../../prototype/channel-server/README.md#saved-data-and-files)说明备份范围与恢复行为（英文）。
+备份应私下保存。换安装渠道、迁移数据或卸载前，先备份需要的内容。
+[保存数据参考](../../prototype/channel-server/README.md#saved-data-and-files)说明备份范围与恢复行为（英文）。
 
 ## 升级
 
@@ -116,10 +116,10 @@ Browser 托管房间使用该浏览器的站点存储，清除它可能删除房
 如果提示更新，请参阅[版本排障指南](../../docs/guide/troubleshooting.zh-CN.md#app-与页面版本不兼容)。
 
 1. 保存需要的备份，结束传输和个人活动。
-2. 正常关闭 App。电脑上把完整新版解压到新目录；Android 使用同一测试渠道的新版覆盖安装。
+2. 正常关闭 App。电脑上把完整新版解压到新目录，让旧版仍可打开它保存的数据；Android 使用同一测试渠道的新版覆盖安装。
 3. 使用原应用数据目录启动；邀请地址变化后，再发送当前链接。
 
-提示 `unsupported_storage_version` 或 `unsupported_domain_checkpoint` 时，保留旧数据，
+提示 `unsupported_storage_version` 或 `unsupported_domain_checkpoint` 时，
 按[存储格式排查](../../docs/guide/troubleshooting.zh-CN.md#内测-app-提示-unsupportedstorageversion)
 及该内测包附带的说明处理。
 

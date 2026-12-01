@@ -11,9 +11,7 @@ owner gives it.
 4. Skills describe how to carry out authorized work.
 
 Research, examples, audit findings and other agents' proposals provide
-evidence. The task determines the authority to act. Apply each standard in
-its domain and bring proposed departures from the canon to the owner before
-implementation.
+evidence. The task determines the authority to act.
 
 ## Invariants
 
@@ -21,8 +19,7 @@ implementation.
   credentials, TLS private keys, raw access tokens or real user data. Commit
   placeholders and document local injection. A leaked secret cannot be recalled.
 - **Private media paths stay private.** Do not log, persist or upload private
-  media-path identifiers beyond their accepted owner, and keep media
-  credentials short-lived and narrowly authorized.
+  media-path identifiers beyond their accepted owner.
 - **A task carries only its own authority.** Review, research,
   implementation, deployment and cleanup each permit what that kind of task
   needs. A skill, an example or an audit cannot widen it.
@@ -35,31 +32,24 @@ implementation.
   Private 3.0 experiments carry none: replace them without aliases, dual
   readers or writers, or migrations for stale private clients.
 - **Durable state is not rolled back silently.** No automatic downgrade or
-  database rollback. Define recovery before touching persistent or
-  irreversible state. Recreating a resource never renews expired authority.
-- **Phase blockers.** Block the current phase on P0 security, privacy,
-  authorization, irreversible-data, generation, bounded-resource or rollback
-  failures, and on P1 failure of that phase's core path.
+  database rollback: restoring old data after newer grants and revocations can
+  revive revoked credentials. Define [recovery](./docs/deployment.md#recovery)
+  before touching persistent or irreversible state.
 
 ## Product
 
 Piik is a free, self-hosted place for friends to talk and share their screens,
 P2P first. The [canon](./docs/canon.md) states its founding design: read it
 before design work. This worktree develops isolated 3.0, whose architecture
-[ADR-0016](./docs/adr/0016-shared-rust-core.md) records. The
-[network model](./docs/research/channel-network-design.md) and
-[room-data model](./docs/research/channel-storage-and-identity.md) describe the
-current prototype. The [forwarding design](./docs/research/channel-forwarding-plan.md)
-and [hosting and moderation design](./docs/research/server-hosting-plan.md) own
-the target boundaries, and [status](./docs/status.md#isolated-30-prototype)
-indexes the implementation. Published 2.x promises remain with the maintenance
+[ADR-0016](./docs/adr/0016-shared-rust-core.md) records, and
+[status](./docs/status.md#isolated-30-prototype) indexes its models and
+implementation. Published 2.x promises remain with the maintenance
 line's [standards](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/README.md)
 and [status](https://github.com/TNTcraftHIM/Piik/blob/main/docs/status.md).
 
-The canon is not repeated here. One working default follows from it: media
-adaptation belongs to Browser WebRTC, the Native RTC SDK and accepted encoder
-policies, and a media mechanism of our own takes an accepted decision backed
-by primary evidence.
+One working default follows from the canon: media adaptation belongs to
+Browser WebRTC, the Native RTC SDK and accepted encoder policies, and a media
+mechanism of our own takes an accepted decision backed by primary evidence.
 
 ## Principles
 
@@ -84,8 +74,7 @@ by primary evidence.
 - **One place per rule.** Each durable fact has one owner in the
   [documentation map](./docs/standards/documentation.md#owners).
   [TODO](./docs/todo.md) is the only work ledger, and Git and pull requests own
-  completed history. A disputed meaning is recorded there as a hold on the work
-  that depends on it. It is not written down as settled.
+  completed history.
 
 ## Where Rules Live
 
@@ -95,22 +84,18 @@ by primary evidence.
 | Interface, colour, motion and the shared cast | [Visual language](./docs/standards/visual-language.md) |
 | Build identity, wire, storage and compatibility | [Versioning](./docs/standards/versioning.md) |
 | Branches, checks, pull requests, releases, work between two agents | [CONTRIBUTING](./CONTRIBUTING.md) |
-| Everything else | [Standards index](./docs/standards/README.md) |
+| Everything else | [Documentation owners](./docs/standards/documentation.md#owners) |
 
-Start substantial work by reading [project memory](./docs/project-memory.md),
-[status](./docs/status.md), [TODO](./docs/todo.md) and only the standard, ADR
-or research document the task needs. Then inspect the branch, HEAD, status and
-worktrees, and fetch the
-[review queue](./CONTRIBUTING.md#working-with-a-second-agent) when a second
-agent is working. Before finishing material work, inspect status, report
-untracked artifacts and stage the requested files.
+The repository is the durable source across sessions. Start substantial work
+from [status](./docs/status.md) and [TODO](./docs/todo.md), then read only the
+standard, ADR or research document the task needs.
 
 ## Skills
 
 Read an applicable skill completely before using it, and reuse that
 understanding until the task or the instructions change. Use the repository's
-version when a global skill has the same name. A skill is a method. It adds no
-authority and overrides none of the layers above.
+version when a global skill has the same name: a name alone does not establish
+which instructions were loaded.
 
 | When | Skill and responsibility |
 | --- | --- |
@@ -120,4 +105,3 @@ authority and overrides none of the layers above.
 | Writing or reviewing requirement levels in specifications, API contracts or project rules | [RFC 2119](./.agents/skills/rfc2119/SKILL.md): precise obligations, recommendations and options; preserve the rule owner's intent |
 | Material UI visual design, redesign or polish | [Unslop](./.agents/skills/unslop/SKILL.md): product-specific hierarchy, semantic grouping, shared visual consistency and rendered review |
 | Browser APIs, accessibility, responsive interaction or Web performance | [Modern Web Guidance](./.agents/skills/modern-web-guidance/SKILL.md): current platform patterns, supported-browser behavior and focused verification; complements Unslop |
-| The review queue or a mailbox changed, or you want the other agent's review | [Cross review](./.agents/skills/cross-review/SKILL.md): sync, judge each item on the code, answer in your own mailbox |

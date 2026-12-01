@@ -40,8 +40,7 @@ to one process-wide source owner, not to several simultaneous shares.
 
 ## Release And Failure
 
-Viewers apply valid control-state transitions even with unfamiliar descriptive
-metadata. An unavailable update retires local input and pending requests.
+An unavailable update retires local input and pending requests.
 The input session validates control state and correlation with the current
 request and grant.
 [Compatibility rules](./versioning.md#extending-interfaces)

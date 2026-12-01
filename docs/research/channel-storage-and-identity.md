@@ -1,12 +1,10 @@
 # Piik 3.0 Room Data And Hosting
 
-This research records the prototype's storage, synchronization, delivery and recovery behavior alongside its original design rationale. The [hosting design](./server-hosting-plan.md) owns channel modes, the directory, room permissions, thumbnails and backup behavior. [TODO](../todo.md) tracks implementation.
+This research records the prototype's storage, synchronization, delivery and recovery behavior with its design rationale. The [hosting design](./server-hosting-plan.md) owns channel modes, the directory, room permissions, thumbnails and backup behavior.
 
 ## Ownership And Placement
 
 The channel binds a room ID to its creator, who manages the room. The room writer confirms and stores its records. It runs on the creator's device in a lightweight channel and on the Server in a hosted channel.
-
-The table describes current prototype placement.
 
 | Information | Authoritative owner and copies |
 | --- | --- |
@@ -40,8 +38,7 @@ a four-character tag. Lists add tags to matching chosen names within the same
 collection. Identity and mentions still use the full member ID.
 
 The site owner can enable an optional nickname prompt for unnamed members in
-Site settings. It defaults to off, including when an existing site checkpoint
-or archive lacks the setting. The Browser remembers dismissal for the site and
+Site settings. It defaults to off. The Browser remembers dismissal for the site and
 member in that browser profile. Members can edit their profile later.
 
 An edit sends the fields the user changed. The channel merges site and profile
@@ -74,7 +71,6 @@ one attachment model. Content becomes unavailable when its copies disappear;
 its history record remains. The first delivery model is demand-driven sharing on
 the authorized room graph, with complete verified copies reusable as sources. It
 does not add a swarm, per-piece hashes, a second route planner or a storage service.
-Detailed cache limits and transfer encoding remain implementation decisions.
 These responsibilities add local data to existing runtimes, not a separately
 configured storage role.
 
@@ -118,9 +114,8 @@ room title. Source URLs locate the runtime; they are not the room's identity.
 Cached content remains a local copy when the room is offline. It cannot reopen
 the room, confer management permission or become authoritative by being newer.
 
-Room admission permits reading its retained conversation. Opening the
-conversation loads recent history for that room. Attachment originals load on
-demand.
+Opening the conversation loads recent history for that room. Attachment
+originals load on demand.
 
 ### Messages And Attachments
 
@@ -146,7 +141,7 @@ browser's site/user/room scope. Only a visible, focused conversation at its late
 messages advances it. A supporting room writer can locate the first surviving
 message from another author after a reader-supplied sequence. It returns the
 sequence privately, and the reader loads the surrounding page through ordinary
-history. Older writers retain manual pagination. Background voice, watching
+history. Background voice, watching
 and transport reading are not read receipts, and sequence differences are not
 exact unread counts. Inline
 mentions and replies highlight the addressed user in received conversation;
@@ -304,8 +299,7 @@ No per-piece verification metadata is required for this model.
 
 For each active file, select paths from its authorized holder to the interested
 recipients over confirmed connections. The [network model](./channel-network-design.md#room-bootstrap-and-activity-paths)
-owns route admission and repair; file work adds range demand and progress, not
-another topology planner or mandatory direct ICE connections.
+owns route admission and repair; file work adds range demand and progress.
 
 1. Authorize message attachments against current room access and the retained
    message. A digest identifies bytes, not permission.
@@ -339,8 +333,7 @@ from S would send three copies over S-R. This is a topology example, not a measu
 speedup. When S itself has several required outgoing branches, its upload follows
 that fan-out; the sender uploads one copy per required branch.
 If all usable paths pass through S, changing file sources alone cannot remove
-that transit work. Any new edge belongs to the existing room router's admission
-and optimization, not file-specific probing.
+that transit work.
 
 One-copy sharing applies to overlapping range demand while the data remains in
 flight or cached. A late recipient may require another read. Keep per-branch
@@ -388,7 +381,7 @@ view. The room writer answers from its connected holders, returning one
 boolean per requested key. The advertised limit covers one history page at
 the maximum attachment count per message. Changing the room binding or
 leaving the read session retires its observation. A local original can be
-opened immediately. Older writers leave availability unknown until download.
+opened immediately.
 
 [Jami's file transfers](https://jami.net/swarm-file-transfers/) demonstrate the
 separation between a file announcement, on-demand download and retained peer
@@ -449,16 +442,15 @@ thumbnail keep their ordinary attachment card.
 
 The room writer saves the thumbnail with the message. Reading history displays
 it even after file holders disconnect. Opening or downloading the original uses
-the local or live holder's verified file, including animation. Historical beta
-messages that already embedded a verified original remain readable.
+the local or live holder's verified file, including animation.
 
 Conversation operations use a 30-second confirmation deadline, covering upload
 and the room host's response within the bounded image format. Control operations
-keep their shorter deadline. At a measured 1 Mbps in both directions, a full
-512 KiB inline original committed in about 5.8 seconds and was confirmed in about
-11.6 seconds through both Native and Browser hosts; the former 10-second wait
-reported failure after a successful commit. The same nonce and confirmation
-owners handle retries; there is no separate image retry protocol.
+keep their shorter deadline. At 1 Mbps in both directions a full 512 KiB image
+was confirmed in about 11.6 seconds through both Native and Browser hosts, so a
+10-second wait reported failure after a successful commit (`c5390f85`). The same
+nonce and confirmation owners handle retries; there is no separate image retry
+protocol.
 
 The writer checks the aggregate byte budget, declared dimensions, raster
 signature and attachment binding. Live sends require the thumbnail role and
@@ -475,28 +467,16 @@ room. Room backups retain both, as do copies that include room information.
 
 ### Image Quality Assessment
 
-Reviewed 2026-11-11. The previous 64 KiB budget excluded ordinary screenshots.
-The 512 KiB rendition budget combines useful dimensions and measured encoded
-size; it is independent of Cloudflare's HTTP upload limit.
-
-[Signal Desktop's reviewed scaling implementation](https://github.com/signalapp/Signal-Desktop/blob/5d1bbb7ee231b35cb9cc8cc449ffb819c528efc8/ts/util/scaleImageToLevel.preload.ts)
-combines dimension and byte targets: its standard level uses 1600 px, JPEG
-quality 0.7 and a 1 MiB target. Its high-quality candidates start at 3072 px with
-quality 0.75 and a 3 MiB target. GIFs bypass this transcoding path. Element
-[keeps the original and makes a separate preview](https://github.com/element-hq/element-web/blob/6e55b434cb8b2bc7c70802245727e42c3cf8ce9e/apps/web/src/ContentMessages.ts),
+The 512 KiB rendition budget fits ordinary screenshots, which a 64 KiB budget
+excluded: two 2048 px UI screenshots were 105 and 178 KiB as PNG, and a
+2048 by 1536 WebP preview of a large photo was about 454 kB. These are local
+preparation checks, not population estimates (`2bafb3bc`, `c5390f85`). The
+budget is independent of Cloudflare's HTTP upload limit.
+[Signal Desktop](https://github.com/signalapp/Signal-Desktop/blob/5d1bbb7ee231b35cb9cc8cc449ffb819c528efc8/ts/util/scaleImageToLevel.preload.ts)
+scales to 1600 px and a 1 MiB target at its standard level, and Element
+[keeps the original](https://github.com/element-hq/element-web/blob/6e55b434cb8b2bc7c70802245727e42c3cf8ce9e/apps/web/src/ContentMessages.ts)
 with [previews fitting 800 by 600](https://github.com/element-hq/element-web/blob/6e55b434cb8b2bc7c70802245727e42c3cf8ce9e/apps/web/src/utils/image-media.ts).
-These are useful quality/transport boundaries, not Piik presets.
-
-A controlled native-Canvas comparison of two 2048 px UI screenshots found their
-original PNGs were 105 and 178 KiB. WebP at quality 0.9 produced 84 and 148 KiB
-with slight text softening; JPEG at 0.85 produced larger files and visible text
-edge noise. PNG/WebP preserved alpha; JPEG did not. The photo control was a
-512 by 480 sample, so this does not establish a high-resolution photo target.
-A later controlled 4096 by 3072 synthetic photo produced a 2048 by 1536 WebP
-preview of 454 kB from an 8 MB JPEG. A 15 MB transparent PNG produced a 449 kB
-preview with clear and partial alpha retained. These are local preparation
-checks, not population estimates. The attachment model distinguishes the
-rendition from its unchanged original before either is delivered.
+These are reference points, not Piik presets.
 
 ## Persistence And Recovery
 
@@ -541,21 +521,18 @@ directory removal. If directory removal fails after the commit, the old binding
 retires and the offline entry remains available for explicit removal.
 An authorized deletion can finish after the requester disconnects.
 
-Removing a Server-hosted room also deletes its authoritative policy and
-history. For an offline room, the channel withdraws the entry and saves the
-pending deletion until the Server confirms cleanup. The owner can retry after
-a restart. In both modes, participants keep the files they saved independently.
+Removing a Server-hosted room follows [room maintenance](./server-hosting-plan.md#room-maintenance).
 
 ### Backups
 
-The table describes current export formats and defaults. The [storage and backup contract](./server-hosting-plan.md#storage-recovery-and-backup) covers message thumbnails and attachment originals.
+The [storage and backup contract](./server-hosting-plan.md#storage-recovery-and-backup) covers who authorizes an export, message thumbnails and attachment originals.
 
-| Export | Who provides it | Contents |
-| --- | --- | --- |
-| Site backup | Site operator | Site identity and settings, users and room directory. Room records remain with their room owners. |
-| Room backup | Room owner through its hosting runtime | Room identity, settings, grants and complete confirmed history; available local file originals are included by default and may be excluded explicitly. Restore preserves the original room and owner. |
-| Room copy | Room owner through its hosting runtime | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the site's room-creation policy. |
-| Personal record export | Any participant | Records obtained by that client. The current text export includes the messages loaded on the page. |
+| Export | Contents |
+| --- | --- |
+| Site backup | Made by the site operator: site identity and settings, users and room directory. Room records remain with their room owners. |
+| Room backup | Room identity, settings, grants and complete confirmed history; available local file originals are included by default and may be excluded explicitly. Restore preserves the original room and owner. |
+| Room copy | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the site's room-creation policy. |
+| Personal record export | Records obtained by that client. The current text export includes the messages loaded on the page. |
 
 The Domain uses SQLite schema 1 with a domain header and one row per retained identity. Native room storage uses SQLite schema 12. An older private Domain can be exported with its matching build and restored into a fresh domain directory. Browser room hosting uses IndexedDB schema 10. Opening an older private room store reports `unsupported_storage_version` and preserves its contents. Use the build that created it to access the existing history. Room backups use archive version 4 and room copies use version 2. Import checks the format before replacing a room. Deleted rows carry only their room sequence and hashed retry identity, so restore preserves message order and rejects a delayed send after deletion.
 
@@ -635,9 +612,7 @@ writer's reply is lost, report that the outcome is unknown. On reconnect the
 creator can check the room list before deciding whether to apply the archive again.
 
 A conversation export for reading contains no authentication secrets. A hosting
-backup needs private handling because it preserves authority. Exact export
-format and controls follow the ownership decision, rather than becoming another
-service or user setup requirement.
+backup needs private handling because it preserves authority.
 
 ## Ordinary URLs And Identity
 

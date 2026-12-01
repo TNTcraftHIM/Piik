@@ -2,7 +2,7 @@
 
 `piik-channel-core` owns the prototype's domain authority, room rules, wire types,
 conversation signatures, routes and file delivery. Browser/WASM, Native and Server
-depend on this library; it does not depend on those adapters. The repository pins Rust 1.91.0.
+depend on this library; it does not depend on those adapters.
 The default build has no I/O dependencies. The optional `sqlite` feature supplies
 the existing storage and `StoredRoomHost` adapter.
 

@@ -7,8 +7,7 @@ is described in [Server startup](../prototype/channel-server/README.md#run);
 [systemd](../deploy/systemd/piik.service.example) and
 [container](../deploy/container/compose.yaml) examples consume that configuration. Exact production
 identity is owned by the immutable release descriptor, runtime `REVISION`, and
-deployment record. [Status](./status.md) owns only the compact current product
-and operational snapshot; it is not a per-release ledger.
+deployment record.
 
 This branch packages the isolated Rust 3.0 runtime. The tracked
 `release-server.sh` updates an existing Rust deployment with bare-metal nginx,
@@ -33,7 +32,9 @@ For the example Compose deployment, run this from the repository root.
 docker compose --env-file deploy/container/.env -f deploy/container/compose.yaml exec piik /app/piik-server owner-link
 ```
 
-Open the printed link in your owner browser profile within 60 seconds. The link uses the running Server’s Web origin and can be redeemed once.
+Open the printed link in your owner browser profile. It uses the running
+Server’s Web origin; its time limit and single use are described under
+[Development Server](../prototype/channel-server/README.md#development-server).
 
 ## Release Boundary
 
@@ -42,13 +43,16 @@ its sibling `web/` bundle. It does not change infrastructure,
 service units, proxy/firewall rules, secrets, media listener configuration, or
 persistent room state.
 
-Any task that touches one of those excluded surfaces must first record its exact
-pre-change value and a recovery procedure for that surface. Do not complicate the
-routine Server wrapper with one-off infrastructure branches.
+A task that changes one of those surfaces first records that surface's exact
+pre-change value and defines its recovery, as the
+[durable-state invariant](../AGENTS.md#invariants) requires: a scoped recovery
+can restore only a value that was recorded. The routine wrapper does not take
+one-off infrastructure branches.
 
-The pre-cutover Server release is guaranteed only through bounded health
-and postflight. It has no retention contract afterward and is not a maintained
-backup; Git and immutable artifacts own history.
+The pre-cutover release is guaranteed only through health checks and
+postflight. The wrapper leaves it in place and prints its path, but nothing
+promises to keep it afterward. It is not a maintained backup; Git and immutable
+artifacts own history.
 
 An open page can request a previous build's deferred module after deployment.
 The affected settings action reports its load failure and offers a manual refresh.
@@ -60,7 +64,7 @@ remain with the [versioning contract](./standards/versioning.md#public-compatibi
 
 ## Managed One-click Hosting
 
-Reviewed 2026-11-17. Vercel can serve Web assets, and its
+Vercel can serve Web assets, and its
 [WebSocket support is now generally available](https://vercel.com/changelog/websocket-support-is-now-generally-available).
 That does not make the current Piik Server a stateless Function: it owns a live
 site authority, durable SQLite files and Native UDP transport. Its fixed UDP
@@ -84,10 +88,9 @@ room model to fit a hosting badge.
 ### Fly.io Candidate
 
 The [Fly configuration](../deploy/fly/fly.toml.example) reuses the existing Server
-image with one always-running Machine and one persistent data volume. It remains
-an acceptance candidate: no Fly deployment, public UDP path or recovery on Fly
-has been verified. The initial CPU, memory and disk sizes are starting values,
-not a capacity guarantee.
+image with one always-running Machine and one persistent data volume. Its
+acceptance is open [work](./todo.md). The initial CPU, memory and disk sizes are
+starting values, not a capacity guarantee.
 
 [Fly UDP](https://docs.fly.io/networking/udp-and-tcp) requires a dedicated IPv4,
 the `fly-global-services` bind address and equal internal/external ports. The
@@ -108,7 +111,7 @@ For an authorized isolated trial, copy the template outside the checkout as
 3. Set the exact public HTTPS origin, normally `https://<app-name>.fly.dev`.
    Import a private owner seed as `PIIK_CHANNEL_OWNER_KEY` using
    [`fly secrets import --stage --app <app-name>`](https://docs.fly.io/flyctl/cmd/fly_secrets_import)
-   from private stdin; keep credentials out of the template and shell history.
+   from private stdin, so the credential stays out of the template and shell history.
    Enable [site forwarding](../prototype/channel-server/README.md#site-forwarding)
    in the trial configuration to verify the Server media path.
 4. Run `fly deploy --config /path/to/fly.toml --ha=false`. This uses the chosen
@@ -137,8 +140,10 @@ the provider's mount permissions, UDP ingress or room lifecycle.
 ## Build Host
 
 Start from a clean exact revision using Node from [`.node-version`](../.node-version),
-npm from [`package.json`](../package.json), Rust 1.91 with the
-`wasm32-unknown-unknown` target, wasm-bindgen CLI 0.2.129 and cargo-about 0.9.3:
+npm from [`package.json`](../package.json), Rust from
+[`rust-toolchain.toml`](../rust-toolchain.toml) with the `wasm32-unknown-unknown`
+target, and the wasm-bindgen CLI and cargo-about versions the
+[CI workflow](../.github/workflows/repository-hygiene.yml) installs:
 
 Linux Server builds also require the matching musl Rust target, a musl C compiler
 and binutils. The Server archive is static; Linux App builds use GNU/GStreamer.
@@ -253,22 +258,20 @@ its release descriptor; restricted environments may inspect assembly output
 without claiming runtime acceptance.
 
 App ZIPs use ordinary Store/Deflate compression and relative entry names without
-`.` or `..` path segments; include hidden files and preserve executable modes on
-Unix. Windows packaging also checks every entry through Windows Explorer's ZIP
-reader. A successful extraction by the writer's own library does not establish
-compatibility with the user's default archive tool.
+`.` or `..` path segments, because Windows Explorer shows an archive with `./`
+members as empty; they include hidden files and preserve executable modes on
+Unix. Windows packaging also checks every entry through Explorer's ZIP reader,
+since the writer's own library reads archives Explorer cannot.
 
-Retain the descriptor and successful deployment output as release metadata. Do
-not create a follow-up source commit solely to duplicate their revision, asset,
-or hashes.
+Retain the descriptor and successful deployment output as release metadata.
 
 Manual `app_checks=true` dispatch packages both Server architectures and all App
 candidates after validation. Once [automatic publication](./operations/github.md)
 is explicitly enabled, accepted main merges run that same pipeline and publish
-the verified artifacts. Candidate artifacts are retained for 14 days. Ordinary
-branch pushes stay quiet; PRs run only the read-only release-note check. No
-release-record commit is written back to main.
-The workflow does not deploy into a running application service.
+the verified artifacts. Candidate artifacts are retained for 14 days. Which other
+events run CI is owned by
+[automatic publication](./standards/versioning.md#automatic-publication). No release-record commit is written back to main: the descriptor and Git own that
+identity. The workflow does not deploy into a running application service.
 
 Do not build or run the full repository check on a constrained production host.
 That host runs only the packaged binary and needs no Node, npm, or dependency
@@ -296,8 +299,7 @@ only; they do not install an update, replace files or interrupt a running share.
 
 The wrapper requires an already running packaged Rust release and the service
 layout described above. A new installation uses the matching service or container
-example. Infrastructure changes need
-their own scoped recovery procedure under [CONTRIBUTING](../CONTRIBUTING.md).
+example; infrastructure changes follow the [release boundary](#release-boundary).
 
 Run the tracked server entry with the uploaded descriptor:
 
@@ -309,9 +311,10 @@ sudo env PIIK_PUBLIC_ORIGIN=https://share.example.com \
 
 The wrapper:
 
-1. takes a deployment lock and validates the descriptor, revision, archive,
+1. takes a deployment lock, so two cutovers cannot interleave, and validates the descriptor, revision, archive,
    manifest, current process, Piik/nginx service state, and public origin;
-2. rejects unexpected archive paths, links, file types, or duplicate inodes;
+2. rejects unexpected archive paths, links, file types, or duplicate inodes, so
+   extraction writes only regular files inside the new release;
 3. extracts to a new release directory and verifies every file hash and size;
 4. verifies the executable, bundled frontend and required runtime libraries;
 5. proves the old and new releases share no regular-file inode;

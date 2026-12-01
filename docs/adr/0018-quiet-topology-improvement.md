@@ -9,11 +9,10 @@ The [canon](../canon.md#media-and-network) asks that the topology keep
 improving by itself, judged by how playback goes, until every node has its
 best upstream and downstream, and that it never disturb what works.
 
-When this decision was made, Core placed a viewer by fewest hops and tried one
-shortcut to the source per publication and session. The
-[network model](../research/channel-network-design.md) owns the current retry rule.
-A parent that plays badly is not replaced until it
-fails, and forwarding capacity is a peer count with a default of two. See the [topology research](../research/topology-improvement-design.md) and
+The [network model](../research/channel-network-design.md) owns current
+placement and its retry rule. A parent that plays badly is not replaced until
+it fails, and forwarding capacity is a peer count with a default of two. See
+the [topology research](../research/topology-improvement-design.md) and
 [network measurements](../research/network-lab.md#playable-route-improvement).
 
 ## Decision
@@ -39,8 +38,8 @@ yet.
 3. **One proof-based operation at a time**, through the handoff that exists.
    Three reasons are kept apart: repair of an actual failure, improvement of a
    healthy route, and recovery from a starved source, which is not a reason to
-   move. A failed attempt is rejected by its generation and reopened only
-   under an agreed retry rule and fresh evidence. Input-generation fencing and
+   move. A failed attempt is rejected by its generation; trying again follows
+   the network model's retry rule. Input-generation fencing and
    rollback remain independent of whether downstream sender identities are reused.
 4. **Observations open a comparison. They do not decide it.** Siblings in
    trouble together, or trouble through two parents, can have several causes:
@@ -53,37 +52,32 @@ yet.
    than in the seconds before it. A failure a child reports in the window ends
    the trial as it ends any flow, but a flow can get worse without failing, so
    the absence of a report does not show that. Which reading shows it is not
-   settled. A flow's target rate does not: it fell by three quarters on an
-   admission that harmed no viewer. A share of frames delivered has no
-   denominator that means the same in every runtime. The proposed reading
-   asks the owner each runtime already has: whether a flow's own adaptation
-   holds it below what was asked of it, and for how much of the window. In a
-   Browser that is a limitation reason other than none on the sending stream,
-   which today serves the encoding pool and not admission. Native has no such
-   reading. Three of its owners hold observations that bear on it: an
-   encoder's quality policy restricts pixels or frames, the allocator selects
-   less than a parent supplies or pauses, and a pair holds a flow at its least
-   representation above the estimate. None of them is a flow's limitation yet.
-   The policy's restriction is the tighter of two causes and does not say
-   which. A paused or lowered selection has causes other than want of budget.
-   A new child is an ordinary selected flow, and the allocator judges inside
-   one pair, not across the pairs a new child shares an uplink or a processor
-   with. A lower target rate with none of these is in any case not limited.
+   settled: a flow's target rate does not, a share of frames delivered has no
+   denominator that means the same in every runtime. The proposed reading is
+   whether a flow's own adaptation holds it below what was asked, and for how
+   much of the window: in a Browser, a limitation reason on the sending
+   stream. Native has no such reading yet
+   ([evidence](../research/topology-improvement-design.md#sender-capacity-observations)):
+   its encoder's restriction is the tighter of the quality and processing
+   causes and does not say which
+   ([adaptation](../../prototype/channel-native/src/capture/adaptation.rs)), a
+   paused or lowered selection has causes other than want of budget, and the
+   allocator judges inside one pair, not across the pairs that share an uplink
+   or a processor ([allocator](../../prototype/channel-native/src/peer/bandwidth.rs)).
    So nothing is built to report a cause the code does not know. A matched
-   control comes first: at one sender, one admission that harms what
-   receivers present and one that does not, with those three observations
-   recorded beside the receivers' frames, freezes and size. A reading is
+   control in the controlled lab comes first: at one sender, one admission
+   that harms what receivers present and one that does not. A reading is
    accepted when it tells the two apart, and it then takes the Browser's
    form, seconds accumulated per reason, so that one comparison serves both
-   runtimes. Use the controlled lab for initial trials. The rule the
-   reading will serve stands: a trial fails when a flow that was not limited
-   becomes limited, a sender whose flows are already limited is not tried,
-   and a flow that cannot say is evidence for neither side. A trial that
-   fails withdraws the new child alone, by its generation, and that sender is
-   not tried again without fresh evidence. A node healthy with N children has
-   proved N for that workload, nothing more, and the room's number is where it
-   starts. A person's explicit limit, zero included, is kept, and each kind
-   keeps its own budget. Memory across days is a later stage.
+   runtimes. The rule the reading will serve stands: a trial fails when a
+   flow that was not limited becomes limited, a sender whose flows are
+   already limited is not tried, and a flow that cannot say is evidence for
+   neither side. A trial that fails withdraws the new child alone, by its
+   generation, and that sender is not tried again without fresh evidence. A
+   node healthy with N children has proved N for that workload, nothing
+   more, and the room's number is where it starts. The
+   [contribution budget](../research/channel-forwarding-plan.md#contribution-budget)
+   still applies. Memory across days is a later stage.
 6. **Placement uses negotiated facts.** The generations a path costs depend on
    the formats and the implementation negotiated for that flow, not on a
    platform label. An unknown cost is not zero, and a pair's estimate is not
@@ -98,9 +92,9 @@ yet.
    bounds a speaker's own voice as it bounds a picture: one control for both,
    and less upload for the speaker. Its
    [measured cost](../research/topology-improvement-design.md#voice-fan-out-measured)
-   is about 50 ms for each Browser relay a listener sits behind. The measured
-   Chromium voice session did not negotiate discontinuous transmission. DTX
-   and priority need their own comparisons.
+   is about 50 ms for each Browser relay a listener sits behind. DTX and
+   priority need their own comparisons, because the measured Chromium voice
+   session did not negotiate discontinuous transmission.
 9. **A lost parent is repaired through actual flow failure**, and each
    surviving branch needs its own entry. How long a viewer waits after a
    parent dies silently is not measured. Connection failure is one detection
@@ -110,10 +104,8 @@ yet.
 
 ## What Stays
 
-No weighted route score, no media probe of a pair that carries nothing, and no
-periodic re-solve of the whole tree. The shared pool, the grants, the
-per-kind counts and media proof stay until a reviewed step replaces one of
-them.
+The shared pool, the grants, the per-kind counts and media proof stay until a
+reviewed step replaces one of them.
 
 ## Stages
 
@@ -126,24 +118,18 @@ them.
 | 4 | Quality comparisons gated by observations; memory across days | Impairment that outlasts natural recovery; capacity that repeats |
 
 Repeated moves of a subtree need a cost test on a real workload before sender
-reuse is chosen or rejected. Two measured replacements kept playback while
-their leases changed.
+reuse is chosen or rejected.
 
 ## Not Built
 
-A speed test or any probe with dummy traffic. A second copy of a stream kept
-ready on another path. A second overlay for voice. An exact tree solver as
-the actuator. A number that a person has to set.
+A speed test or any probe with dummy traffic, including a media probe of a
+pair that carries nothing. A second copy of a stream kept ready on another
+path. A second overlay for voice. A weighted route score. A periodic re-solve
+of the whole tree. An exact tree solver as the actuator. A number that a
+person has to set.
 
-## Open Measurements
-
-- How long a viewer waits after a silent parent death.
-- The cost of one re-encoding hop for a screen and for speech.
-- Idle connections on a phone. On a desktop Browser, twenty idle pairs cost
-  about 2.4 KiB/s per endpoint.
-- Matched stay and switch runs with different release times, counting the harm
-  a trial does to the incumbent and to siblings.
-- Source-stars that start from a stable single viewer, one that the added
-  viewer overloads and one that it does not, the newcomer on the source
-  itself: what each flow's adaptation reports and the other sender and pool
-  readings, beside what each receiver presents, recorded independently.
+The measurements still open are listed in the
+[topology research](../research/topology-improvement-design.md#measurements-that-decide).
+One more decides how long both paths are kept: matched stay and switch runs
+with different release times of the incumbent, counting the harm a trial does
+to the incumbent and to its siblings. [TODO](../todo.md) tracks the work.

@@ -3,8 +3,10 @@
 The agreed 3.0 topology is **Channel → Room → Activity / 频道 → 房间 → 业务**.
 A channel maintains one reusable connection graph, a room exposes its authorized
 subgraph, and each publication selects directed delivery paths. The algorithm
-below is the implementation baseline. The [version boundary](#version-boundary)
-records implementation coverage. [Channel and room authority](./server-hosting-plan.md)
+below is the implementation baseline. The
+[network design](./channel-network-design.md#room-bootstrap-and-activity-paths)
+describes what the current implementation covers, and the
+[hosting plan](./server-hosting-plan.md) owns channel and room authority.
 
 ## Route planning procedure
 
@@ -83,13 +85,14 @@ per-kind forwarding limit. A small channel can become fully connected through ac
 Room entry and playback can proceed as soon as their own requirements are met. Idle
 connections still use device resources. The pool can build redundancy where
 a single departing relay would separate peers, and retire unused edges under
-pressure. Give active demand priority, then common-room interest, then
-channel-wide standby.
+pressure. Admission and retention give active demand priority, then
+common-room interest, then channel-wide standby.
 
 A pending or established pair occupies one connection slot at each endpoint,
-regardless of how many rooms or activities use it. Coalesce requests before
-admission. Reclaim unused lower-priority standby only when both endpoints can
-admit the replacement; otherwise retain the demand for a later capacity change.
+regardless of how many rooms or activities use it. Requests are coalesced before
+admission. Admission reserves capacity at both endpoints before it releases any
+lower-priority resource, so unused standby is reclaimed only when both endpoints
+can admit the replacement; otherwise the demand waits for a later capacity change.
 Capacity waiting is not a failed ICE attempt. Automatic admission does not evict
 healthy business paths to make room for new demand. During replacement, count
 each distinct pending or established pair once across the current and candidate
@@ -98,18 +101,18 @@ These slots bound assigned peer connections, not the sockets used inside a
 Native preparation attempt; the transport adapter owns those existing limits.
 [Connection resource accounting](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md#the-transient-scope)
 
-The scheduler allows four simultaneous discovery attempts per channel.
-An attempt involving UDP preparation also observes two attempts per endpoint;
-ordinary ICE-only attempts share the channel allowance. Standby discovery remains serial. Each attempt
+Discovery attempts run concurrently. An attempt involving UDP preparation
+observes a limit of two attempts per endpoint; ordinary ICE-only attempts have
+no attempt count. Standby discovery runs one attempt at a time. Each attempt
 keeps its own socket generations, deadline and recovery evidence in TransportBook.
-Admission reserves both endpoints and attempt allowances before releasing any
-lower-priority resource. In-flight completions protect their confirmed prefixes
+In-flight completions protect their confirmed prefixes
 together; withdrawing one use cannot remove another activity's path.
 
 Within each priority, try candidates without a current-generation failure first,
 then eligible retries in retry-deadline order. Required recovery of a previously
-confirmed connection keeps its precedence. An admitted completion keeps its
-attempt budget. This order favors first connection under continuing arrivals;
+confirmed active-demand connection comes first; a previously confirmed
+common-room or standby connection keeps its ordinary rank. An admitted completion keeps its
+attempt allowance. This order favors first connection under continuing arrivals;
 it does not promise fairness under unlimited demand or occupied physical capacity.
 Per-peer and aggregate dialing limits are separate in
 [libp2p's dial limiter](https://github.com/libp2p/go-libp2p/blob/v0.41.1/p2p/net/swarm/limiter.go).
@@ -143,17 +146,12 @@ own use. Leaving a room releases its standby interest. Losing a room grant
 retires the flows that require it. The pool keeps useful standby edges
 within its resource allowance and closes a pair when its last use ends.
 
-### Version boundary
-
-| Version | When peer connections are prepared and used |
-| --- | --- |
-| [v2.7.0](https://github.com/TNTcraftHIM/Piik/blob/e25bd009501793681c2fc52080846cd092bb917e/docs/standards/routing-transport.md#topology) | The room already supports multi-hop delivery from one screen host. Each viewer has at most one active upstream. Voice can establish the room graph before the host shares a screen. Voice and picture use the same route controller. Voice can use a companion transport on a selected edge. The route policy can use an embedded SFU. |
-| [Current 3.0 implementation](./channel-network-design.md#room-bootstrap-and-activity-paths) | Screen, voice, file and forwarded webpage bytes request physical pairs from one channel pool. Rooms use authorized subgraphs; confirmed pairs are reusable by other eligible activities. Failed direct paths can use room-authorized relays, and forwarding budgets apply independently per kind across rooms. |
-
-Ordinary endpoints admit up to 64 pending or established pairs. A registered service
-admits up to MAX_SESSIONS minus one. Admission protects complete paths needed by
-business, then considers authorized room interest and finally channel standby.
-Standby tries ring neighbors and a bounded alternate after failure. DFS components
+Ordinary endpoints admit up to 64 pending or established pairs; the
+[idle cost measurement](./network-lab.md#idle-physical-connection-cost) gives
+the cost of that many. A registered service admits up to MAX_SESSIONS minus one,
+so it can connect to every other session.
+Standby tries each endpoint's two ring neighbors and, after a failure, the next
+endpoint in that direction. DFS components
 and low-link information identify useful sparse links. Business repair can try
 other eligible pairs outside that window. The room publishes eligible forwarding
 sessions in RoomProjection.relaySessionIds. Discovery uses this set directly.
@@ -164,8 +162,9 @@ and recipient paths. These paths are shared across the activity's waiting
 receivers. The channel applies its current connection budget and cooldown to
 ordered alternatives, stopping when one is admitted. Both endpoint confirmations
 are required; the channel retains the completed path until the room grants its
-payload use. Room output includes only the optional discovery advice that fits
-the existing command-size limit. Other demands retain ordinary discovery.
+payload use. Room output keeps its complete authority reply and adds only the
+optional discovery advice that fits in the same command's size limit. Other
+demands retain ordinary discovery.
 [Room path search](../../prototype/channel-core/src/routes.rs) ·
 [Connection admission](../../prototype/channel-core/src/channel/discovery.rs)
 
@@ -186,8 +185,7 @@ transfer yields capacity under media pressure. A large file can consume more
 bandwidth than a video, while a cached image can require no transmission.
 At the same send rate, a larger file occupies a file slot for longer.
 Room chat and history use the room host through the existing WebSocket. Serving
-these messages is part of the authority's normal work and uses zero personal
-business forwarding slots.
+these messages is part of the authority's normal work, not forwarding.
 [WebRTC traffic priorities](https://www.rfc-editor.org/rfc/rfc8837.html#section-4)
 and [DataChannel delivery properties](https://www.rfc-editor.org/rfc/rfc8831.html#section-6.4)
 provide separate controls for application importance, reliability and ordering.
@@ -243,8 +241,9 @@ snapshots do not send further wakeups for the same released slot.
 | Relay a file to X, voice to Y and a screen to Z | 1 | 1 | 1 |
 | Explicitly end the screen contribution | 1 | 1 | 0 |
 
-Signaling, small metadata, rendezvous and control-only standby use zero business
-slots at every setting. These connections still cost sockets, keepalives and
+Signaling, small metadata, room chat, rendezvous and control-only standby use
+zero business slots at every setting. These connections still cost sockets,
+keepalives and
 device resources. Sending one's own file, publishing one's own screen and
 receiving for oneself are personal activity. Re-serving someone else's file
 uses a file slot. Both channel modes use the same holder-to-reader path.
@@ -264,15 +263,13 @@ to stop on their behalf.
 Stopping a publication ends that source for its viewers. Closing playback
 releases that subscription. Explicitly ending screen assistance withdraws the
 associated outgoing delivery and prompts the room to find another parent for
-affected viewers. Honor that withdrawal for the running activity. Voice and
+affected viewers. The withdrawal holds for the running activity. Voice and
 file uses have independent lifetimes. The physical pair can remain for another
 use or for standby. When the room default or a share’s direct limit reduces
-screen fanout, the publication can keep authorized branches during its bounded
-handoff. Pausing retains subscriptions and the original handoff deadline.
+screen fanout, the publication can keep authorized branches until its screen
+preparation deadline. Pausing retains subscriptions and the original deadline.
 
-When the runtime needs to free physical connection resources, protect edges
-carrying active business, then those useful to the current rooms, then other
-channel standby. File, voice and screen admissions
+File, voice and screen admissions
 compete for their own kind's remaining slots. The runtime commits those
 reservations and the room plans only over grants it actually receives.
 
@@ -389,8 +386,8 @@ plans. Use the affected, eligible peers in each scope. Existing signaling
 can supply passive candidates while the runtime keeps useful connections active.
 [Biconnected components, Hopcroft and Tarjan](https://doi.org/10.1145/362248.362272) · [Connectivity augmentation](https://doi.org/10.1137/0205044) · [HyParView](https://asc.di.fct.unl.pt/~jleitao/pdf/HyParView.pdf)
 
-Reconsider missing pairs on membership, network or demand changes and pace
-useful retries within the endpoint's connection budget. A trial and a
+Missing pairs are reconsidered on membership, network or demand changes, and
+retries stay within the endpoint's connection budget. A trial and a
 standby edge both use local resources. Retire stale generations and pending
 attempts through the existing pair lifecycle. Application route selection
 runs for each source on the confirmed, authorized graph.
@@ -505,7 +502,9 @@ publisher outputs are reserved, a viewer still waiting to connect to the
 publisher can yield its exclusive slot if nobody else depends on that branch.
 It stays subscribed and can be served when another path or slot becomes
 available. Active delivery, confirmed pairs and slots shared with other rooms
-keep their assignments.
+keep their assignments. Without the yield, in a loopback fixture, an unreachable
+first viewer held the only slot and a connected viewer waited about 20 seconds
+([screen capacity control](./network-lab.md#screen-capacity-with-an-unreachable-first-viewer)).
 
 Reuse a flow already reaching the recipient. For a new branch, look up an
 [eligible relay path](#finding-a-relay-outside-the-publication).
@@ -548,8 +547,8 @@ plans compete for a slot of the same kind, the endpoint commits its local
 reservation once. Other plans can try another eligible parent. A proposal
 needing several runtimes commits through its existing
 room operation once all required grants and delivery proofs arrive. A refusal
-releases that attempt's provisional grants. Bound the planning work per event
-and retain the best feasible result seen. A local decision cannot guarantee
+releases that attempt's provisional grants. The planner retains the best
+feasible result seen. A local decision cannot guarantee
 the network-wide optimum when rooms have different information.
 
 ### Improving a working path
@@ -563,8 +562,7 @@ the whole policy offline by comparing matched stay and switch runs over the
 same window, including overlap and handoff. At commit, compare the remaining
 benefit against the remaining handoff cost. Keep a recovered incumbent, or
 end a trial that harms an admitted viewer or lacks presentation proof.
-The trigger, observation window and meaningful improvement are calibration
-decisions. [WebRTC receiver statistics](https://www.w3.org/TR/webrtc-stats/) · [Video presentation callbacks](https://html.spec.whatwg.org/multipage/media.html#video-frame-callbacks)
+[WebRTC receiver statistics](https://www.w3.org/TR/webrtc-stats/) · [Video presentation callbacks](https://html.spec.whatwg.org/multipage/media.html#video-frame-callbacks)
 
 Room removal releases all grants, flows and standby interests for that room.
 An endpoint pair remains available for another authorized room, ongoing
@@ -579,10 +577,8 @@ the operation commits and retires the replaced flow. Preparation counts
 overlapping sends. Recheck room grants and the pair generation at commit.
 Other activities keep their independent flow leases.
 
-The deterministic planner supplies the baseline attempt order. Any later
-experiment with learned ordering uses only equivalent authorized candidates
-and measures the gain against that baseline on independent rooms.
-At the same connection and retry priority, a missing-pair candidate prefers
+The deterministic planner supplies the attempt order. At the same connection
+and retry priority, a missing-pair candidate prefers
 the offered parent's shorter confirmed prefix, then endpoint identifiers.
 This orders new attempts; it does not move a healthy route or claim a shortest
 path through connections that have not been established.
@@ -626,50 +622,3 @@ byte-source paths. The room projects receiving intent even before it can select
 an upstream. Channel discovery admits pairs and wakes the room through
 `HostInput.confirmed_pairs`. Required `RoomRecipient.screenHelpers` identifies
 the upstream receiver in assisted screen demand.
-
-## Review And Validation Plan
-
-Measure proactive standby and total degree admission with the same connection owner.
-
-1. Compare neighbor selection policies for the one channel connection pool.
-   Record edges confirmed on entry, effects of room interest, idle overhead
-   and reuse after a business-discovered connection outlives that business.
-2. Replay per-kind counts across rooms. Verify zero business use on standby,
-   simultaneous file, voice and screen contributions and independent retirement.
-3. Compare proactive channel standby and room-aware maintenance with
-   room-only and demand-only baselines on the same networks. Record time to
-   first presentation, gaps after a relay leaves and authorized delivery.
-4. Compare automatic and fixed fanout on the same workload. Include one
-   high-bitrate stream and two independent streams to the same downstream
-   peer. Measure actual upload, receiver presentation and existing call quality.
-5. Validate route improvement, withdrawal and protocol negotiation in matching
-   Browser/App/Server builds. Apply the selected vocabulary and personal control
-   through their existing owners and contracts under the
-   [versioning rules](../standards/versioning.md).
-
-| Scenario | Required observation |
-| --- | --- |
-| First screen, voice, file or forwarded-byte request on an empty graph | Intent reaches channel admission without an existing flow. Confirmed pairs wake the room and allow delivery preparation. |
-| Both endpoints are online but physical capacity is occupied | Preserve the request without reporting ICE or media failure. A capacity change can start it; cancellation removes its unused demand. |
-| A's voice uses A–B–C while C sends a file directly to A | Each activity selects its own path. Withdrawing B's file contribution preserves voice; ending one use does not close another activity's pair. |
-| An indirect room path works while a direct pair is preparing | The receiver keeps playing on the authorized path. Confirming the pair makes it reusable. Receiving the payload on it allows the activity to switch. |
-| B–A–C before and after B–C is verified | Removing relay A initially separates B and C. The triangle preserves B–C reachability. Another authorized activity can reuse the surviving pair without a new handshake, while a lost source needs a new publication. |
-| An endpoint with forwarding Off joins a channel and a room | Directory, presence and permitted rendezvous work, including helping peers exchange candidates. Standby uses zero personal slots and the endpoint accepts zero third-party business outputs. |
-| Limit 1, one file to X, voice to Y and screen to Z | All three distinct downstreams can be admitted. Explicitly ending the screen contribution yields file 1, voice 1, screen 0. |
-| A shared standby pair begins carrying voice and a screen to the same peer | One physical pair, one voice slot and one screen slot. Ending voice releases its slot independently. A second screen to that peer adds bytes and uses the existing screen slot. |
-| B–A–D–C is the only path, cold and with one warm middle edge | C receives sustained media through the actual product. No unauthorized intermediate receives payload. Record attempts, first picture and idle overhead. |
-| Cyclic connection graph with multiple simultaneous sources | Each source has one selected input per recipient. Unrelated flows survive another source's retirement. |
-| Two three-member rooms form triangles and have two cross-room connections | A–D and A–E share relay A. Removing A separates the surviving groups. A–D and B–E keep the surviving graph connected after any single endpoint leaves. Cross-room edges can assist discovery; private media still requires room eligibility. |
-| A room that uses a physical pair is removed while another room also uses it | Retire the removed room's authorizations and flows immediately. The other room retains its pair and its independent flow. |
-| Two rooms request the last slot of the same kind for different peers | The sending runtime can grant that slot once. A different kind can admit its own downstream at the same time. |
-| The first room's file transfer finishes with a personal limit of one | The second room resumes its waiting file request as the slot becomes available. Its receiver verifies the original digest and completes the same request. |
-| A 4K share arrives or a quiet source starts showing motion | A free slot alone cannot authorize unsustainable work. Check the affected recipient's delivered frames and the continuity of other calls. |
-| Candidate succeeds, candidate fails, current relay disappears | Measure actual frame gaps and temporary overlap cost. Failed optional improvement preserves the incumbent. |
-| Stop a publication, close a viewing subscription, or withdraw forwarding | Each action releases its own work. A late result cannot restore a retired assignment. Independent activity continues. |
-| Same address information via site or middle-peer coordination | Record end-to-end playable attempts separately from final direct ICE paths. Compare Browser and Native capabilities explicitly. |
-
-Automatic fanout, standby and probe budgets, and the gain required for an
-optional handoff remain to be calibrated. Compare time to first usable
-payload, the fraction of requests served, individual wait time, probe count,
-idle overhead and disruption of existing receivers on matched workloads.
-The [TODO ledger](../todo.md) owns implementation and acceptance.
