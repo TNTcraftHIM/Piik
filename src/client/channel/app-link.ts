@@ -134,7 +134,7 @@ type AppCommand = { type: string; publicationId?: string; roomId?: string; [key:
 const nullResultCommands = new Set([
   "hello", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
   "capture_audio_settings", "capture_video_settings", "capture_paused", "capture_direct_limit", "capture_title",
-  "commit_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "input_policy", "input_decide",
+  "commit_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "stop_selected_capture", "input_policy", "input_decide",
 ]);
 
 export type AppPageMediaSelection = string | NativePageMpdSelection | NativePageIndexedSelection;
@@ -932,7 +932,7 @@ export class ChannelApp {
     if (this.connected) await this.request({ type: prepared?.kind === "external" ? "cancel_external_input" : "cancel_capture", publicationId });
   }
 
-  async stopCapture(publicationId: string, successorWatchId?: string): Promise<void> {
+  async stopCapture(publicationId: string, successorWatchId?: string): Promise<string | void> {
     if (successorWatchId) {
       const captureId = this.captures.get(publicationId)?.id;
       if (!captureId && this.externalInputs.has(publicationId)) return this.cancelExternalInput(publicationId);
@@ -945,12 +945,35 @@ export class ChannelApp {
       return;
     }
     const capture = this.captures.get(publicationId);
-    const active = this.captures.delete(publicationId);
-    const external = this.externalInputs.delete(publicationId);
-    this.audioStates.delete(publicationId);
-    const prepared = this.prepared.delete(publicationId);
-    if (!active && !prepared && !external) return;
-    if (this.connected) await this.request({ type: "stop_capture", publicationId, captureId: capture?.kind === "capture" ? capture.id : undefined });
+    const external = this.externalInputs.get(publicationId);
+    const prepared = this.prepared.get(publicationId);
+    if (!this.connected || (!capture && !prepared && !external)) return;
+
+    let stopped = publicationId;
+    if (capture?.kind === "capture") {
+      const currentPublication = () => [...this.captures].find(([, current]) => current === capture)?.[0];
+      try {
+        await this.request({ type: "stop_selected_capture", captureId: capture.id });
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "unsupported") throw error;
+        const current = currentPublication();
+        if (!current) return;
+        await this.request({ type: "stop_capture", publicationId: current });
+        if (currentPublication() !== current) return;
+      }
+      const current = currentPublication();
+      if (!current) return;
+      stopped = current;
+    } else {
+      await this.request({ type: "stop_capture", publicationId });
+      if (this.captures.get(publicationId) !== capture) return;
+    }
+
+    this.captures.delete(stopped);
+    this.audioStates.delete(stopped);
+    if (this.externalInputs.get(publicationId) === external) this.externalInputs.delete(publicationId);
+    if (this.prepared.get(publicationId) === prepared) this.prepared.delete(publicationId);
+    return stopped;
   }
 
   async inputPolicy(publicationId: string, policy: { mode: RemoteControlMode; password?: string; simultaneous?: boolean }): Promise<void> {

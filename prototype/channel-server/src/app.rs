@@ -1302,6 +1302,32 @@ async fn send_control(
     Ok(())
 }
 
+async fn retire_page_capture(
+    writer: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    external_page: &mut whip::Page,
+    captures: &mut BTreeMap<Uuid, Capture>,
+    publication_id: Uuid,
+) -> Result<()> {
+    if external_page.remove(publication_id) {
+        let event = external_input_event(
+            publication_id,
+            None,
+            None,
+            true,
+            None,
+        );
+        send_control(writer, event).await?;
+    }
+    if let Some(capture) = captures.remove(&publication_id) {
+        if let Some(CapturePhase::Committing(generation)) = capture.pending.as_ref().map(|p| &p.phase) {
+            if external_page.resources.get(generation).is_some_and(|resource| resource.ended.peek().is_some()) {
+                external_page.resources.remove(generation);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct Request<T = Operation> {
     id: String,
@@ -1409,6 +1435,9 @@ enum Operation {
         publication_id: Uuid,
         capture_id: Uuid,
         to_session_id: Uuid,
+    },
+    StopSelectedCapture {
+        capture_id: Uuid,
     },
     StopCapture {
         publication_id: Uuid,
@@ -2695,35 +2724,17 @@ async fn connection(
                         }
                         Err(anyhow!("capture_unavailable"))
                     }
-                    Operation::StopCapture { publication_id, capture_id, successor_watch_id: None } => {
-                        let publication_id = match capture_id {
-                            Some(id) => captures.iter().find_map(|(publication, c)| c.active.as_ref().filter(|l| l.id() == id).map(|_| *publication)),
-                            None => Some(publication_id),
-                        };
-                        let Some(publication_id) = publication_id else {
-                            send_control(&mut writer, control_reply(request.id, Ok(Value::Null))).await?;
-                            continue;
-                        };
-                        if external_page.remove(publication_id) {
-                            let event = external_input_event(
-                                publication_id,
-                                None,
-                                None,
-                                true,
-                                None,
-                            );
-                            timeout(
-                                IO_TIMEOUT,
-                                writer.send(Message::Text(event.to_string().into())),
-                            )
-                            .await??;
-                        }
-                        if let Some(capture) = captures.remove(&publication_id) {
-                            if let Some(CapturePhase::Committing(generation)) = capture.pending.as_ref().map(|p| &p.phase) {
-                                if external_page.resources.get(generation).is_some_and(|resource| resource.ended.peek().is_some()) {
-                                    external_page.resources.remove(generation);
-                                }
-                            }
+                    Operation::StopCapture { publication_id, capture_id: None, successor_watch_id: None } => {
+                        retire_page_capture(&mut writer, &mut external_page, &mut captures, publication_id).await?;
+                        Ok(Value::Null)
+                    }
+                    Operation::StopSelectedCapture { capture_id } => {
+                        let publication = captures.iter().find_map(|(publication, capture)| {
+                            matches!(&capture.active, Some(SourceLease::Capture(lease)) if lease.id == capture_id)
+                                .then_some(*publication)
+                        });
+                        if let Some(publication_id) = publication {
+                            retire_page_capture(&mut writer, &mut external_page, &mut captures, publication_id).await?;
                         }
                         Ok(Value::Null)
                     }
@@ -3290,6 +3301,7 @@ mod lifecycle_tests {
             json!({"id":"before-hello","type":"local_endpoint"}),
             json!({"id":"before-hello","type":"cancel_preview","requestId":"preview"}),
             json!({"id":"before-hello","type":"stop_capture","publicationId":Uuid::new_v4()}),
+            json!({"id":"before-hello","type":"stop_selected_capture","captureId":Uuid::new_v4()}),
         ] {
             assert_eq!(
                 exchange(&mut socket, operation).await,

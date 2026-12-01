@@ -3985,8 +3985,10 @@ export class ChannelSession {
     } else throw new Error("not_publication_owner");
   };
   stopScreen = (publicationId: string, successorWatchId?: string): Promise<void> => this.action(`stop:${publicationId}`, async () => {
+    const local = this.local.get(publicationId);
+    const app = this.app;
+    const native = this.nativeShares.get(publicationId);
     if (successorWatchId) {
-      const local = this.local.get(publicationId);
       if (local) {
         await this.request({ type: "unpublish", publicationId, successorWatchId }, undefined, local.roomId);
         if (this.local.get(publicationId) !== local) throw new DOMException("Capture replaced", "AbortError");
@@ -3997,13 +3999,28 @@ export class ChannelSession {
         await this.app.stopCapture(publicationId, successorWatchId);
       }
     }
-    this.nativeShares.delete(publicationId);
-    for (const stage of this.stages.values()) stage.stopScreen(publicationId);
-    // stop_capture also retires a pending Native candidate for a Browser incumbent.
     if (successorWatchId) {
+      this.nativeShares.delete(publicationId);
+      for (const stage of this.stages.values()) stage.stopScreen(publicationId);
       this.retireWatch(publicationId);
       this.refreshActivity();
-    } else await Promise.all([this.app?.stopCapture(publicationId), this.retireScreenPublication(publicationId)]);
+      return;
+    }
+
+    const stopping = app?.stopCapture(publicationId);
+    if (local && !native) {
+      for (const stage of this.stages.values()) stage.stopScreen(publicationId);
+      await Promise.all([stopping, this.retireScreenPublication(publicationId)]);
+      return;
+    }
+
+    const browserStopped = local && this.retireScreenPublication(publicationId);
+    const [stopped] = await Promise.all([stopping, browserStopped]);
+    if (!stopped || this.app !== app || app?.captureId(stopped) || this.local.has(stopped)) return;
+
+    this.nativeShares.delete(stopped);
+    for (const stage of this.stages.values()) stage.stopScreen(stopped);
+    await this.retireScreenPublication(stopped);
   }, false);
 
   private async retireScreenPublication(publicationId: string): Promise<void> {

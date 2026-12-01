@@ -4474,7 +4474,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       expect(session.setSourceAudio(publication.id, { level: 1.75 })).toBe(updating);
       const before = app.sent.filter(command => command.type === "capture_audio_settings").length;
       const stopping = session.stopScreen(publication.id);
-      expect(app.sent.at(-1)?.type).toBe("stop_capture"); appReply(); await stopping;
+      expect(app.sent.at(-1)?.type).toBe("stop_selected_capture"); appReply(); await stopping;
       expect(session.getSnapshot().pending.has(`source-audio:${publication.id}`)).toBe(false);
       app.receive({ id: pending.id, result: null }); await retired;
       expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(before);
@@ -4546,7 +4546,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       state = { ...state, publications: [{ ...state.publications[0], sessionId: "endpoint" }], subscriptions: [] };
       socket.receive({ type: "state", state });
       app.receive({ id: transferring.id, result: null });
-      const stop = await appCommand("stop_capture");
+      const stop = await appCommand("stop_selected_capture");
       expect(session.getSnapshot().streams.get(publication.id)?.getAudioTracks()).toHaveLength(0);
       app.receive({ id: command.id, result: null });
       app.receive({ id: stop.id, result: null });
@@ -4591,7 +4591,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       next.dispatchEvent(new Event("ended"));
       state = { ...state, publications: [{ ...state.publications[0], sessionId: "endpoint" }], subscriptions: [] };
       socket.receive({ type: "state", state }); appReply();
-      expect(await appCommand("stop_capture")).toMatchObject({ publicationId: publication.id });
+      expect(await appCommand("stop_selected_capture")).toMatchObject({ captureId: expect.any(String) });
       appReply(); await ended;
       expect(socket.sent.at(-1)).toMatchObject({ type: "unpublish", publicationId: publication.id });
       socket.receive({ type: "state", state: { ...state, publications: [] } });
@@ -4603,7 +4603,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     if (outcome === "stop-before-reply") {
       const cancelled = expect(browser).rejects.toMatchObject({ name: "AbortError" });
       const stopping = session.stopScreen(publication.id);
-      expect(app.sent.at(-1)).toMatchObject({ type: "stop_capture", publicationId: publication.id });
+      expect(app.sent.at(-1)).toMatchObject({ type: "stop_selected_capture", captureId: expect.any(String) });
       appReply(); await stopping;
       expect(socket.sent.some(command => command.type === "unpublish")).toBe(false);
       state = { ...state, publications: [{ ...state.publications[0], sessionId: "endpoint" }], subscriptions: [] };
@@ -4622,7 +4622,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     }
     state = { ...state, publications: [{ ...state.publications[0], sessionId: "endpoint" }], subscriptions: [] };
     socket.receive({ type: "state", state }); appReply();
-    expect(await appCommand("stop_capture")).toMatchObject({ publicationId: publication.id });
+    expect(await appCommand("stop_selected_capture")).toMatchObject({ captureId: expect.any(String) });
     expect(session.getSnapshot().streams.get(publication.id)).toBe(nextStream);
     if (outcome === "metadata-rejected" || outcome === "native-stop-rejected") {
       const failure = expect(browser).rejects.toThrow("room_unavailable");
@@ -5369,7 +5369,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     const interruptedMicrophone = expect(pendingReplacement).rejects.toMatchObject({ name: "AbortError" });
     const microphoneRequest = app.sent.at(-1)!;
     const stopping = session.stopScreen(publicationId);
-    expect(app.sent.at(-1)).toMatchObject({ type: "stop_capture", publicationId });
+    expect(app.sent.at(-1)).toMatchObject({ type: "stop_selected_capture", captureId: microphoneRequest.captureId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     app.receive({ id: microphoneRequest.id, error: "microphone_unavailable" });
     await interruptedMicrophone;
@@ -5776,7 +5776,7 @@ test("stopping committed Native capture retires its pending automatic preview er
     const preview = socket.sent.at(-1)!;
 
     const stopping = session.stopScreen(publicationId);
-    expect(app.sent.at(-1)).toMatchObject({ type: "stop_capture", publicationId });
+    expect(app.sent.at(-1)).toMatchObject({ type: "stop_selected_capture", captureId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await stopping;
     expect(session.getSnapshot().error).toBeNull();
@@ -5785,7 +5785,7 @@ test("stopping committed Native capture retires its pending automatic preview er
     expect(session.getSnapshot().error).toBeNull();
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
     expect(session.getSnapshot().pending.size).toBe(0);
-    expect(app.sent.filter(command => command.type === "stop_capture")).toHaveLength(1);
+    expect(app.sent.filter(command => command.type === "stop_selected_capture")).toHaveLength(1);
     expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
   } finally { session.close(); }
 });
@@ -19886,15 +19886,20 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
       replacement.receive({ type: "state", ...PRODUCT_VERSION, state: { ...state, subscriptions: [activeId] } });
       expect(session.getSnapshot().state?.subscriptions).toContain(activeId);
     }
-    const stopped = nextSocketCommand(app, "stop_capture");
+    const rejected = session.stopScreen(activeId);
+    app.receive({ id: app.sent.at(-1)!.id, error: "capture_unavailable" });
+    await expect(rejected).rejects.toThrow("capture_unavailable");
+    expect(session.getSnapshot().ownedScreens.has(activeId)).toBe(true);
+    const stopped = nextSocketCommand(app, "stop_selected_capture");
     const stopping = session.stopScreen(activeId);
     const stop = await stopped;
-    expect(stop.publicationId).toBe(activeId);
+    expect(stop.publicationId).toBeUndefined();
+    expect(session.getSnapshot().ownedScreens.has(activeId)).toBe(true);
     expect(stop.captureId).toBe(captureId);
     app.receive(rebound);
     app.receive({ id: stop.id, result: null });
     await stopping;
-    expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
+    expect(session.getSnapshot().ownedScreens.has(activeId)).toBe(false);
     expect(app.sent.filter(c => c.type === "prepare_capture")).toHaveLength(1);
   } finally { session.close(); }
 });
@@ -19937,6 +19942,6 @@ test("an idle App connection survives site expiry and starts a capture after rej
 
     session.close();
     expect(app.readyState).toBe(3);
-    expect(app.sent.filter(command => command.type === "stop_capture")).toMatchObject([{ captureId }]);
+    expect(app.sent.filter(command => command.type === "stop_selected_capture")).toMatchObject([{ captureId }]);
   } finally { session.close(); }
 });
