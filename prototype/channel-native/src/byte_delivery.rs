@@ -28,7 +28,7 @@ pub trait Reader: Send + Sync {
         &self,
         resource_id: Uuid,
         offset: u64,
-        length: Option<u32>,
+        length: Option<usize>,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<ReadResult>> + Send + '_>>;
 }
 
@@ -272,7 +272,7 @@ impl Delivery {
                                     let completed = completed.clone();
                                     let task = tokio::spawn(async move {
                                         let result = reader
-                                            .read(key.resource_id, offset, length.map(|value| value as u32))
+                                            .read(key.resource_id, offset, length)
                                             .await
                                             .ok();
                                         let _ =
@@ -373,7 +373,7 @@ mod tests {
             &self,
             _: Uuid,
             _: u64,
-            _: Option<u32>,
+            _: Option<usize>,
         ) -> Pin<Box<dyn Future<Output = anyhow::Result<ReadResult>> + Send + '_>> {
             Box::pin(async { anyhow::bail!("unexpected_read") })
         }

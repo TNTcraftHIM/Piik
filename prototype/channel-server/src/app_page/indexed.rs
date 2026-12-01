@@ -177,7 +177,7 @@ impl IndexedReader {
         );
         Ok((playlist_id, recipe.bandwidth(), recipe.codec))
     }
-    async fn window(&self, id: Uuid, offset: u64, length: Option<u32>) -> Result<ReadResult> {
+    async fn window(&self, id: Uuid, offset: u64, length: Option<usize>) -> Result<ReadResult> {
         match self
             .resources
             .get(&id)
@@ -193,7 +193,7 @@ impl Reader for IndexedReader {
         &self,
         id: Uuid,
         offset: u64,
-        length: Option<u32>,
+        length: Option<usize>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(async move {
             let mut retired = self.retired.clone();

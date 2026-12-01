@@ -3,7 +3,6 @@ use super::{Format, MediaContext};
 #[path = "mpd_native.rs"]
 mod mpd_native;
 use anyhow::{anyhow, bail, ensure, Result};
-use piik_channel_core::byte_delivery::RANGE_BYTES;
 use piik_channel_native::byte_delivery::{ReadResult, Reader};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,11 +15,11 @@ use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
 const MAX_MPD: usize = piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES;
-pub(super) fn memory_read(bytes: &[u8], mime: &str, offset: u64, length: Option<u32>) -> Result<ReadResult> {
+pub(super) fn memory_read(bytes: &[u8], mime: &str, offset: u64, length: Option<usize>) -> Result<ReadResult> {
     let start = usize::try_from(offset).unwrap_or(usize::MAX).min(bytes.len());
     let end = match length {
         Some(0) => bail!("invalid_watch_range"),
-        Some(length) => start.saturating_add(length as usize).min(bytes.len()),
+        Some(length) => start.saturating_add(length).min(bytes.len()),
         None if offset == 0 && mime == "application/vnd.apple.mpegurl" => bytes.len(),
         None => bail!("invalid_watch_range"),
     };
@@ -104,7 +103,7 @@ impl OriginReader {
     pub async fn read_metadata(
         &self,
         offset: u64,
-        length: u32,
+        length: usize,
     ) -> Result<ReadResult> {
         ensure!(self.context.size.is_some_and(|size| offset < size), "invalid_watch_range");
         self.read(self.root, offset, Some(length)).await
@@ -155,7 +154,7 @@ impl OriginReader {
         &self,
         url: &url::Url,
         offset: u64,
-        length: Option<u32>,
+        length: Option<usize>,
     ) -> Result<reqwest::Response> {
         let observed = self
             .context
@@ -234,8 +233,8 @@ impl OriginReader {
         );
         Ok(response)
     }
-    async fn window(&self, id: Uuid, offset: u64, length: Option<u32>) -> Result<ReadResult> {
-        ensure!(length.map_or(offset == 0, |n| n > 0 && n as usize <= RANGE_BYTES), "invalid_watch_range");
+    async fn window(&self, id: Uuid, offset: u64, length: Option<usize>) -> Result<ReadResult> {
+        ensure!(length.map_or(offset == 0, |n| n > 0 && offset.checked_add(n as u64).is_some()), "invalid_watch_range");
         let resource = {
             let mut resources = self.resources.lock().await;
             maintain(&mut resources, Instant::now());
@@ -340,7 +339,7 @@ impl OriginReader {
                         "invalid_watch_range_response"
                     );
                 }
-                let mut bytes = Vec::with_capacity(available as usize);
+                let mut bytes = Vec::new();
                 while bytes.len() < available as usize {
                     let chunk = response
                         .chunk()
@@ -472,7 +471,7 @@ impl Reader for OriginReader {
         &self,
         id: Uuid,
         offset: u64,
-        length: Option<u32>,
+        length: Option<usize>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(self.source_operation(self.window(id, offset, length)))
     }
@@ -1254,11 +1253,11 @@ mod tests {
         let (base, server) = fixture().await;
         let (ctx, _page, _) = context(format!("{base}/big"), Format::File, Some(200 * 1024 * 1024));
         let (_stop, stopped) = watch::channel(false);
-        let result = OriginReader::new(ctx, stopped).unwrap().read_metadata(65536, 65536)
+        let result = OriginReader::new(ctx, stopped).unwrap().read_metadata(65536, 65537)
             .await
             .unwrap();
         assert_eq!(result.total_size, Some(200 * 1024 * 1024));
-        assert_eq!(result.bytes.len(), 65536);
+        assert_eq!(result.bytes.len(), 65537);
         assert!(result
             .bytes
             .iter()
@@ -1338,11 +1337,11 @@ mod tests {
         let (ctx, page, _) = context(format!("{base}/big"), Format::File, Some(200 * 1024 * 1024));
         let (stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-        let offset = 150 * 1024 * 1024;
-        let data = reader.read(reader.root, offset, Some(65536)).await.unwrap();
-        assert_eq!(data.bytes.len(), 65536);
+        let offset = 200 * 1024 * 1024 - 65537;
+        let data = reader.read(reader.root, offset, Some(65538)).await.unwrap();
+        assert_eq!(data.bytes.len(), 65537);
         assert_eq!(data.total_size, Some(200 * 1024 * 1024));
-        assert!(!data.eof);
+        assert!(data.eof);
         assert!(data
             .bytes
             .iter()
@@ -1690,7 +1689,7 @@ mod tests {
         }
         let mut resources = BTreeMap::new();
         let live = rewrite(large.as_bytes(), &base, &mut resources, false).unwrap();
-        assert!(live.live && live.bytes.len() > RANGE_BYTES);
+        assert!(live.live && live.bytes.len() > piik_channel_core::byte_delivery::RANGE_BYTES);
         large.push_str("#EXT-X-ENDLIST\n");
         let ended = rewrite(large.as_bytes(), &base, &mut resources, true).unwrap();
         assert!(!ended.live);

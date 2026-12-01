@@ -588,8 +588,17 @@ impl ByteDelivery {
     pub fn chunk(&mut self, peer: &str, frame: &[u8]) -> Result<Vec<JsValue>, JsValue> {
         effects(self.core.chunk(uuid(peer, "invalid_peer")?, frame).map_err(error)?)
     }
-    pub fn read(&mut self, key: &str, request_id: &str, offset: u64, length: Option<usize>) -> Result<Vec<JsValue>, JsValue> {
-        effects(self.core.read(parse(key)?, uuid(request_id, "invalid_request")?, offset, length))
+    pub fn read(&mut self, key: &str, request_id: &str, offset: u64, length: Option<f64>) -> Result<Vec<JsValue>, JsValue> {
+        let key = parse(key)?;
+        let request_id = uuid(request_id, "invalid_request")?;
+        // Preserve the JS number until it can be checked against this WASM target's usize.
+        let length = match length {
+            Some(n) if n as usize as f64 != n => {
+                return effects(vec![ByteEffect::Failed { request_id, code: "invalid_range".into() }]);
+            }
+            length => length.map(|n| n as usize),
+        };
+        effects(self.core.read(key, request_id, offset, length))
     }
     pub fn cancel(&mut self, request_id: &str) -> Result<Vec<JsValue>, JsValue> {
         effects(self.core.cancel(uuid(request_id, "invalid_request")?))

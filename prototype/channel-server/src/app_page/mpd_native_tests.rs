@@ -144,7 +144,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
         for recipe in track.resources() {
             let range = recipe.range.as_ref().unwrap();
             let data = reader
-                .read(admitted[&recipe.url], range.offset, Some(range.length as u32))
+                .read(admitted[&recipe.url], range.offset, Some(usize::try_from(range.length)?))
                 .await?;
             assert_eq!(
                 data.bytes,

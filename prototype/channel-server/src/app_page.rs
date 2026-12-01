@@ -17,7 +17,6 @@ use uuid::Uuid;
 pub mod indexed;
 #[path = "app_page/reader.rs"]
 mod reader;
-use piik_channel_core::byte_delivery::RANGE_BYTES;
 pub use piik_channel_core::wire::WatchFormat as Format;
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -173,7 +172,7 @@ pub enum ResourceRequest {
         choice_id: Uuid,
         read_id: Uuid,
         offset: u64,
-        length: u32,
+        length: usize,
     },
     Read {
         page_id: Uuid,
@@ -182,7 +181,7 @@ pub enum ResourceRequest {
         read_id: Uuid,
         offset: u64,
         #[serde(deserialize_with = "Deserialize::deserialize")]
-        length: Option<u32>,
+        length: Option<usize>,
     },
     Cancel {
         page_id: Uuid,
@@ -567,12 +566,12 @@ impl Connection {
         resource_id: Uuid,
         read_id: Uuid,
         offset: u64,
-        length: impl Into<Option<u32>>,
+        length: impl Into<Option<usize>>,
     ) -> Result<BoxFuture<'static, Result<Value>>> {
         let length = length.into();
         anyhow::ensure!(
             length.map_or(offset == 0, |n| {
-                n > 0 && n as usize <= RANGE_BYTES && offset.checked_add(u64::from(n)).is_some_and(|end| end <= SAFE_INTEGER)
+                n > 0 && offset.checked_add(n as u64).is_some_and(|end| end <= SAFE_INTEGER)
             }),
             "invalid_watch_range"
         );
@@ -633,11 +632,10 @@ impl Connection {
         choice_id: Uuid,
         read_id: Uuid,
         offset: u64,
-        length: u32,
+        length: usize,
     ) -> Result<BoxFuture<'static, Result<Value>>> {
         anyhow::ensure!(
             length > 0
-                && length as usize <= RANGE_BYTES
                 && offset
                     .checked_add(length as u64)
                     .is_some_and(|end| end <= MAX_METADATA_BYTES),
@@ -926,7 +924,7 @@ mod tests {
         use piik_channel_native::byte_delivery::{Reader, ReadResult};
         struct Fixture;
         impl Reader for Fixture {
-            fn read(&self, _: Uuid, _: u64, _: Option<u32>) -> BoxFuture<'_, Result<ReadResult>> {
+            fn read(&self, _: Uuid, _: u64, _: Option<usize>) -> BoxFuture<'_, Result<ReadResult>> {
                 Box::pin(async { unreachable!() })
             }
         }
@@ -991,7 +989,7 @@ mod tests {
                 &self,
                 id: Uuid,
                 offset: u64,
-                _: Option<u32>,
+                _: Option<usize>,
             ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ReadResult>> + Send + '_>>
             {
                 Box::pin(async move {
@@ -1463,7 +1461,7 @@ mod tests {
             Some(Arc::new(move |command| sent.send(command).is_ok())),
             events,
         ));
-        for (offset, length) in [(0, 0), (0, 65537), (1024 * 1024, 1), (u64::MAX, 1)] {
+        for (offset, length) in [(0, 0), (1024 * 1024, 1), (u64::MAX, 1)] {
             assert_eq!(
                 connection
                     .read_metadata(

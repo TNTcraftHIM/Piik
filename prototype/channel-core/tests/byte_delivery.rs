@@ -372,11 +372,12 @@ fn a_file_pull_needs_no_alignment_and_is_checked_against_the_files_size() {
         plans(1, &[plan(1, None, &[2], false, &bytes)]),
         room_peers(),
     );
-    let ask =
-        |source: &mut ByteDelivery, offset: u64| source.control(id(2), pull(key(), 20, offset));
+    let ask = |source: &mut ByteDelivery, offset: u64| source.control(id(2), ControlFrame::File(ByteControl::Pull {
+        key: key(), request_id: id(20), offset, length: Some(RANGE_BYTES + 1),
+    }));
     assert!(matches!(
         reads(&ask(&mut source, 7)).as_slice(),
-        [(_, 7, RANGE_BYTES)]
+        [(_, 7, n)] if *n == RANGE_BYTES + 1
     ));
     // The read is cut to what the file holds, and its reply says that it ends there.
     let tail = ask(&mut source, size - 5);

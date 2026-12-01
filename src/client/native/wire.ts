@@ -64,16 +64,16 @@ export const nativePageIndexedCandidateSchema = z.object({
 export type NativePageIndexedCandidate = z.infer<typeof nativePageIndexedCandidateSchema>;
 export const nativePageMetadataReadSchema = z.object({
   choiceId: z.uuid(), offset: z.number().int().nonnegative().safe(),
-  length: z.number().int().positive().max(NATIVE_PAGE_READ_BYTES),
+  length: z.number().int().positive().safe(),
 }).strict().refine(value => value.offset + value.length <= NATIVE_PAGE_METADATA_PREFIX_BYTES);
 const nativePageBase64Schema = z.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
 export const nativePageMetadataResultSchema = z.object({
   mimeType: z.string().max(256), totalSize: z.number().int().positive().safe(),
-  bytesBase64: nativePageBase64Schema.max(4 * Math.ceil(NATIVE_PAGE_READ_BYTES / 3)),
+  bytesBase64: nativePageBase64Schema.max(4 * Math.ceil(NATIVE_PAGE_METADATA_PREFIX_BYTES / 3)),
 });
 export const nativePageResourceReadSchema = z.object({
   sourceId: z.uuid(), resourceId: z.uuid(), offset: z.number().int().nonnegative().safe(),
-  length: z.number().int().positive().max(NATIVE_PAGE_READ_BYTES).nullable(),
+  length: z.number().int().positive().safe().nullable(),
 }).strict().refine(value => value.length === null ? value.offset === 0 : Number.isSafeInteger(value.offset + value.length));
 export const nativePageResourceResultSchema = z.object({
   mimeType: z.string().max(256), totalSize: z.number().int().nonnegative().safe().nullable(), eof: z.boolean(),

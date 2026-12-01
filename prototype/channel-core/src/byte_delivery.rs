@@ -322,7 +322,7 @@ impl Iterator for ReplyFrames {
         let position = self.position?;
         let bytes = &self.data.reply.bytes;
         let header = self.header(self.data.offset + position as u64);
-        let end = bytes.len().min(position + FRAME_BYTES - 2 - header.len());
+        let end = bytes.len().min(position.saturating_add(FRAME_BYTES - 2 - header.len()));
         let mut frame = Vec::with_capacity(2 + header.len() + end - position);
         frame.extend_from_slice(&(header.len() as u16).to_be_bytes());
         frame.extend_from_slice(&header);
@@ -353,7 +353,7 @@ fn known_code(code: &str) -> &'static str {
 fn valid_extent(key: &ByteKey, offset: u64, length: Option<usize>) -> bool {
     match length {
         None => offset == 0 && matches!(key, ByteKey::Watch(_)),
-        Some(length) => length > 0 && length <= RANGE_BYTES && offset.checked_add(length as u64).is_some(),
+        Some(length) => length > 0 && offset.checked_add(length as u64).is_some(),
     }
 }
 
@@ -793,7 +793,7 @@ impl Engine {
                     && reply.total_size == described.total_size
             })
             && header.offset == offset + received as u64
-            && received + bytes.len() <= header.length;
+            && bytes.len() <= header.length - received;
         let extent = extent.clone();
         if !valid {
             return Ok(self.fail_range(&extent, "invalid_response"));

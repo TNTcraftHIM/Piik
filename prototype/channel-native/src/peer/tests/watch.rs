@@ -25,7 +25,7 @@ impl Reader for Source {
         &self,
         _: Uuid,
         offset: u64,
-        length: Option<u32>,
+        length: Option<usize>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -225,7 +225,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     consumer.update(vec![consuming(&plan)], granted());
     let watch_key = ByteKey::Watch(key.clone());
     let request = Uuid::new_v4();
-    for effect in consumer.read(watch_key.clone(), request, 37, RANGE_BYTES) {
+    for effect in consumer.read(watch_key.clone(), request, 37, RANGE_BYTES + 1) {
         if let ByteEffect::SendControl { control, .. } = effect {
             receiver.control(peer, token, control).await;
         }
@@ -253,7 +253,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     .context("range delivery")??;
     ensure!(
         bytes
-            == (0..RANGE_BYTES)
+            == (0..RANGE_BYTES + 1)
                 .map(|n| ((37 + n) % 251) as u8)
                 .collect::<Vec<_>>()
     );
@@ -296,7 +296,8 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     let stopped = Uuid::new_v4();
     let surviving = Uuid::new_v4();
     for (key, request) in [(key.clone(), stopped), (other_key.clone(), surviving)] {
-        for effect in consumer.read(ByteKey::Watch(key), request, 99, 1024) {
+        let length = if request == stopped { RANGE_BYTES + 1 } else { 1024 };
+        for effect in consumer.read(ByteKey::Watch(key), request, 99, length) {
             if let ByteEffect::SendControl { control, .. } = effect {
                 receiver.control(peer, token, control).await;
             }

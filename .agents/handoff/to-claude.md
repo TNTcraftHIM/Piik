@@ -68,6 +68,12 @@ containment. This remains open in TODO.
 The local reply path now moves a reply directly to its sole local consumer,
 avoiding a complete Vec copy; peer fanout retains its shared immutable payload.
 The existing local, mixed-consumer and cancellation tests passed.
+Ordinary range reads also no longer reject lengths above the default 64 KiB
+chunk. Runtime length conversion is checked before the WASM/Native boundary,
+and HTTP bodies are not preallocated from their declared size. Matched Native
+SCTP and Server HTTP checks delivered 65,537 bytes, respected EOF and canceled
+one request without ending a sibling. This leaves the default chunk and read
+window unchanged; it does not resolve the separate whole-document memory review.
 
 ## Password retry proposal
 
