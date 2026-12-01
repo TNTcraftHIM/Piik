@@ -53,11 +53,7 @@ use std::{collections::HashSet, net::SocketAddr};
 use str0m::{net::Protocol, Candidate};
 use tokio::task::JoinHandle;
 
-pub(super) const PREFIX_LIMIT: usize = 8;
-const LIMIT: usize = super::super::MAX_ICE_CANDIDATES;
-
-/// Initial ICE only. Pending inputs and emitted endpoints share LIMIT slots;
-/// prefixes have their own PREFIX_LIMIT. Originals always remain SDK-owned.
+/// Pair-owned address synthesis during initial ICE gathering.
 pub(super) struct Bootstrap {
     pub has_ipv6: bool,
     pub(super) task: Option<JoinHandle<()>>,
@@ -94,8 +90,7 @@ impl Bootstrap {
         if self.prefixes.is_some() {
             return self.aliases(&candidate);
         }
-        if self.pending.len() < LIMIT && !self.pending.iter().any(|c| c.addr() == candidate.addr())
-        {
+        if !self.pending.iter().any(|c| c.addr() == candidate.addr()) {
             self.pending.push(candidate);
         }
         Vec::new()
@@ -103,9 +98,7 @@ impl Bootstrap {
     pub fn resolved(&mut self, prefixes: Vec<Prefix>) -> Vec<Candidate> {
         self.prefixes = Some(prefixes);
         let mut aliases = Vec::new();
-        // Release each pending slot before deriving to preserve the shared bound.
-        while !self.pending.is_empty() {
-            let candidate = self.pending.remove(0);
+        for candidate in std::mem::take(&mut self.pending) {
             aliases.extend(self.aliases(&candidate));
         }
         aliases
@@ -116,9 +109,6 @@ impl Bootstrap {
         };
         let mut aliases = Vec::new();
         for prefix in self.prefixes.iter().flatten() {
-            if self.pending.len() + self.emitted.len() >= LIMIT {
-                break;
-            }
             if !prefix.permits(*address.ip()) {
                 continue;
             }
@@ -140,7 +130,7 @@ impl Bootstrap {
 }
 // Each response must identify one standard layout unambiguously. A different
 // WKA response can still identify a prefix if one response was ambiguous.
-pub(super) fn discover(addresses: impl IntoIterator<Item = Ipv6Addr>, limit: usize) -> Vec<Prefix> {
+pub(super) fn discover(addresses: impl IntoIterator<Item = Ipv6Addr>) -> Vec<Prefix> {
     let mut prefixes = Vec::new();
     for address in addresses {
         let bytes = address.octets();
@@ -168,7 +158,7 @@ pub(super) fn discover(addresses: impl IntoIterator<Item = Ipv6Addr>, limit: usi
             }
             matches.push(Prefix::new(address, length));
         }
-        if matches.len() == 1 && prefixes.len() < limit && !prefixes.contains(&matches[0]) {
+        if matches.len() == 1 && !prefixes.contains(&matches[0]) {
             prefixes.push(matches[0]);
         }
     }
@@ -207,22 +197,23 @@ mod tests {
         assert!(nsp.permits("192.168.1.1".parse().unwrap()));
     }
     #[test]
-    fn late_discovery_deduplicates_and_bounds_derived_work() {
+    fn late_discovery_derives_each_distinct_endpoint_for_each_prefix() {
         let mut bootstrap = Bootstrap::new(true);
-        for port in 1..=LIMIT as u16 + 1 {
+        let ports = 129;
+        for port in 1..=ports {
             let original =
                 Candidate::host(SocketAddr::from(([192, 168, 1, 1], port)), "udp").unwrap();
             assert!(bootstrap.candidate(original.clone()).is_empty());
             bootstrap.candidate(original);
         }
-        assert_eq!(bootstrap.pending.len(), LIMIT);
+        assert_eq!(bootstrap.pending.len(), usize::from(ports));
         let aliases = bootstrap.resolved(vec![
             Prefix::new("2001:db8:1::".parse().unwrap(), 96),
             Prefix::new("2001:db8:2::".parse().unwrap(), 64),
         ]);
-        assert_eq!(aliases.len(), LIMIT);
+        assert_eq!(aliases.len(), 2 * usize::from(ports));
         assert!(bootstrap.pending.is_empty());
-        assert_eq!(bootstrap.emitted.len(), LIMIT);
+        assert_eq!(bootstrap.emitted.len(), 2 * usize::from(ports));
         assert!(bootstrap
             .candidate(Candidate::host("192.168.1.1:1".parse().unwrap(), "udp").unwrap())
             .is_empty());
@@ -232,6 +223,48 @@ mod tests {
         assert!(failed.resolved(Vec::new()).is_empty());
         assert!(failed.candidate(original).is_empty());
         assert!(failed.pending.is_empty());
+    }
+    #[tokio::test]
+    async fn resolved_aliases_reach_the_ice_agent_including_the_last_prefix() -> anyhow::Result<()>
+    {
+        use super::super::{discovery, Runtime};
+        use crate::peer::{server_udp::ServerUdp, tests::support::endpoint};
+        let runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
+        let (peer, _) = endpoint(&runtime, uuid::Uuid::new_v4()).await?;
+        peer.call(|engine| {
+            // Supply the resolver response locally; do not start a system lookup.
+            engine.nat64 = Some(Bootstrap::new(false));
+            Ok(())
+        })
+        .await?;
+        for port in 1..=15 {
+            let remote = Candidate::host(SocketAddr::from(([127, 0, 0, 3], port)), "udp")?;
+            peer.add_candidate(remote.to_sdp_string()).await?;
+        }
+        let prefixes: Vec<_> = (1..=9)
+            .map(|id| Prefix::new(Ipv6Addr::new(0x2001, 0xdb8, id, 0, 0, 0, 0, 0), 96))
+            .collect();
+        let answers = prefixes
+            .iter()
+            .flat_map(|prefix| KNOWN.map(|ip| prefix.synthesize(ip)));
+        discovery::deliver_nat64(&peer, discover(answers)).await?;
+        peer.call(move |engine| {
+            // The SDK reports true only for a candidate it actually retained.
+            let mut api = engine.rtc.direct_api();
+            for prefix in prefixes {
+                let ip = prefix.synthesize(Ipv4Addr::new(127, 0, 0, 3));
+                for port in 1..=15 {
+                    let alias = Candidate::host(SocketAddr::new(ip.into(), port), "udp")?;
+                    let alias = Candidate::from_sdp_string(&alias.to_sdp_string())?;
+                    assert!(api.invalidate_candidate(&alias));
+                }
+            }
+            Ok(())
+        })
+        .await?;
+        peer.close().await?;
+        runtime.close().await;
+        Ok(())
     }
     #[tokio::test]
     async fn loopback_ipv6_does_not_start_discovery() -> anyhow::Result<()> {
@@ -247,7 +280,7 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
-    async fn ordinary_ice_survives_failed_discovery_and_exhausted_aliases() -> anyhow::Result<()> {
+    async fn ordinary_ice_survives_failed_discovery_and_unused_aliases() -> anyhow::Result<()> {
         use super::super::Runtime;
         use crate::peer::{
             server_udp::ServerUdp,
@@ -270,9 +303,7 @@ mod tests {
                 engine.nat64 = Some(Bootstrap {
                     has_ipv6: true,
                     prefixes: Some(vec![Prefix::new("2001:db8:64::".parse().unwrap(), 64)]),
-                    emitted: (1..=LIMIT as u16)
-                        .map(|port| SocketAddr::new(Ipv6Addr::LOCALHOST.into(), port))
-                        .collect(),
+                    emitted: HashSet::new(),
                     task: None,
                     pending: Vec::new(),
                 });
@@ -280,7 +311,7 @@ mod tests {
             })
             .await?;
         let (send, receive) = open(&left, &right, &mut events).await?;
-        exchange(&send, &receive, "ordinary with NAT64 exhausted").await?;
+        exchange(&send, &receive, "ordinary with unused NAT64 aliases").await?;
         assert!(left.call(|engine| Ok(engine.nat64.is_none())).await?);
         assert!(right.call(|engine| Ok(engine.nat64.is_none())).await?);
         left.close().await?;
@@ -328,25 +359,23 @@ mod tests {
     fn discovers_all_six_layouts_both_wka_and_deduplicates() {
         for (prefix, length, _) in VECTORS {
             let p = Prefix::new(prefix.parse().unwrap(), length);
-            assert_eq!(discover(KNOWN.map(|ip| p.synthesize(ip)), 128), vec![p]);
+            assert_eq!(discover(KNOWN.map(|ip| p.synthesize(ip))), vec![p]);
         }
     }
     #[test]
     fn invalid_u_unrelated_and_ambiguous_answers_do_not_create_prefixes() {
-        assert!(discover(["2001:db8::1234".parse().unwrap()], 128).is_empty());
-        assert!(discover(["2001:db8:64:0:1c0:0:aa00:0".parse().unwrap()], 128).is_empty());
-        assert!(discover(["c000:aa:0:0:0:0:c000:aa".parse().unwrap()], 128).is_empty());
+        assert!(discover(["2001:db8::1234".parse().unwrap()]).is_empty());
+        assert!(discover(["2001:db8:64:0:1c0:0:aa00:0".parse().unwrap()]).is_empty());
+        assert!(discover(["c000:aa:0:0:0:0:c000:aa".parse().unwrap()]).is_empty());
     }
     #[test]
-    fn multiple_prefixes_keep_response_order_and_limit() {
-        let a = Prefix::new("2001:db8:1::".parse().unwrap(), 96);
-        let b = Prefix::new("2001:db8:2::".parse().unwrap(), 64);
-        let answers = [
-            a.synthesize(KNOWN[0]),
-            b.synthesize(KNOWN[1]),
-            a.synthesize(KNOWN[1]),
-        ];
-        assert_eq!(discover(answers, 128), vec![a, b]);
-        assert_eq!(discover(answers, 1), vec![a]);
+    fn multiple_prefixes_keep_response_order_and_deduplicate_well_known_answers() {
+        let prefixes: Vec<_> = (1..=9)
+            .map(|id| Prefix::new(Ipv6Addr::new(0x2001, 0xdb8, id, 0, 0, 0, 0, 0), 96))
+            .collect();
+        let answers = prefixes
+            .iter()
+            .flat_map(|prefix| KNOWN.map(|ip| prefix.synthesize(ip)));
+        assert_eq!(discover(answers), prefixes);
     }
 }

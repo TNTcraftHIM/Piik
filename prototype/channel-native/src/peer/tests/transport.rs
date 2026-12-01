@@ -1499,7 +1499,7 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
             .await?;
         peer.close().await?;
         assert!(cancelled.is_finished());
-        let prefixes = nat64::discover(["64:ff9b::c000:aa".parse()?], 1);
+        let prefixes = nat64::discover(["64:ff9b::c000:aa".parse()?]);
         assert_eq!(prefixes.len(), 1);
         assert!(discovery::deliver_nat64(&peer, prefixes).await.is_err());
     }

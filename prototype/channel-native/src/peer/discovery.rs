@@ -315,9 +315,7 @@ pub(super) async fn nat64(handle: Transport) {
                 .filter_map(|address| match address.ip() {
                     std::net::IpAddr::V6(ip) => Some(ip),
                     _ => None,
-                })
-                .take(super::nat64::PREFIX_LIMIT * 2),
-            super::nat64::PREFIX_LIMIT,
+                }),
         )
     })
     .unwrap_or_default();
