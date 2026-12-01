@@ -119,7 +119,11 @@ cutoff. Unselected discovery now races listeners without an eight-second
 verdict: background work leaves the App button usable, explicit lookup can be
 closed or handed to the existing Open in App action, and closing its reserved
 tab retires that attempt. The cached navigation link follows the same handoff.
-The initial Native hello is a separate candidate awaiting runtime acceptance.
+The initial Native hello no longer has a five-second deadline on an already
+authorized socket. The real Windows control fixture fails at six seconds on
+the old code, completes on the new code, and verifies App shutdown also retires
+a socket that has not sent hello. Request cancellation, revocation and socket
+closure retain their existing owners.
 
 A reproduced display-retry gap is fixed by one pair-demand value that records
 unmet direct and routable uses independently. The App-to-Browser display retries
