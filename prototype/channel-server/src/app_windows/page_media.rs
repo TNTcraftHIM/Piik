@@ -255,8 +255,7 @@ impl Media {
         value
     }
     fn project_sources(&mut self, frame: Uuid, current: &str) -> Value {
-        // A player asks for its multivariant playlist before the playlists and segments that
-        // playlist names, so the order of loading puts the complete source first.
+        // Keep frame resources available for explicit preview in observation order.
         let mut found: Vec<(String, (Format, Option<u64>, String, bool, bool))> = Vec::new();
         if let Some((format, size, mime, _)) = self.response(current) {
             if format == Format::Hls || format == Format::Dash || size.is_some() {
@@ -347,7 +346,10 @@ impl Media {
                 .and_then(|url| url.host_str().map(str::to_owned))
                 .unwrap_or_default()
         };
+        let current_choice = ordered.iter().find(|choice| choice.url == current);
         json!({
+            "currentChoiceId": current_choice.map(|choice| choice.id),
+            "currentURL": (current_choice.is_none() && page::valid_url(current)).then_some(current),
             "choices": ordered.iter().filter(|choice| choice.direct && choice.format != Format::Dash).map(|c|json!({"id":c.id,"order":c.order,"displayURL":c.url,"name":name(c),"format":c.format})).collect::<Vec<_>>(),
             "mpdCandidates": ordered.iter().filter(|c| c.format == Format::Dash).map(|c|json!({"id":c.id,"order":c.order,"name":name(c),"hostname":hostname(c)})).collect::<Vec<_>>(),
             "indexedCandidates": ordered.iter().filter(|choice| choice.indexed).map(|c|json!({"id":c.id,"order":c.order,"name":name(c),"hostname":hostname(c),"mimeType":c.mime_type,"totalSize":c.size})).collect::<Vec<_>>()
@@ -641,14 +643,23 @@ mod tests {
             sources["choices"].as_array().unwrap().iter().map(|choice| choice["displayURL"].as_str().unwrap().to_owned()).collect()
         };
         for _ in 0..3 {
-            assert_eq!(listed(&media.sources(frame, "blob:owned")), urls);
+            let observed = media.sources(frame, "blob:owned");
+            assert_eq!(listed(&observed), urls);
+            assert!(observed["currentChoiceId"].is_null());
+            let selected = media.sources(frame, urls[1]);
+            assert_eq!(selected["currentChoiceId"], selected["choices"][0]["id"]);
+            assert_eq!(selected["choices"][0]["displayURL"], urls[1]);
         }
         let own = "https://media.test/film.mp4";
+        let unobserved = media.sources(frame, own);
+        assert_eq!(unobserved["currentURL"], own);
+        assert!(unobserved["currentChoiceId"].is_null());
         media.observe_response(own.into(), (Format::File, Some(4096), "video/mp4".into(), None));
         assert_eq!(listed(&media.sources(frame, own)), [own, urls[0], urls[1], urls[2]]);
         let mpd = "https://media.test/film.mpd";
         media.observe_response(mpd.into(), (Format::Dash, Some(512), "application/dash+xml".into(), None));
         let sources = media.sources(frame, mpd);
+        assert_eq!(sources["currentChoiceId"], sources["mpdCandidates"][0]["id"]);
         assert_eq!(sources["mpdCandidates"][0]["order"], 0);
         assert_eq!(sources["choices"][0]["order"], 1);
     }

@@ -85,16 +85,20 @@
       const removed = previous.filter(id => !elements.has(id));
       send({ kind: 'candidates', removed, candidates: [...elements].map(([media, entry]) => {
         const { video } = entry;
-        const observed = resource(entry);
-        let url = null;
-        if (observed && observed === video.currentSrc) {
-          try { const source = new URL(observed); if (['http:', 'https:'].includes(source.protocol) && !source.username && !source.password) url = source.href; } catch {}
-        }
+        const source = sourceReport(entry);
         const title = video.getAttribute('aria-label') || video.title || document.title || location.hostname;
-        return { media, resource: observed, revision: entry.revision, title: title.match(/^.{0,256}/su)[0].toWellFormed(), url,
+        return { media, ...source, title: title.match(/^.{0,256}/su)[0].toWellFormed(),
           duration: Number.isFinite(video.duration) ? video.duration : null };
       }) });
     }, 80);
+  };
+  const sourceReport = entry => {
+    const observed = resource(entry);
+    let url = null;
+    if (observed && observed === entry.video.currentSrc) {
+      try { const source = new URL(observed); if (['http:', 'https:'].includes(source.protocol) && !source.username && !source.password) url = source.href; } catch {}
+    }
+    return { resource: observed, revision: entry.revision, url };
   };
   const discoverVideos = () => {
     const videos = document.querySelectorAll('video');
@@ -125,7 +129,7 @@
       for (const event of ['emptied', 'loadedmetadata', 'loadeddata', 'play', 'playing', 'pause', 'seeked', 'ratechange', 'volumechange', 'ended', 'waiting', 'error']) {
         video.addEventListener(event, () => {
           if (!video.isConnected) return;
-          send({ kind: 'sample', media, resource: resource(entry), revision: entry.revision, event });
+          send({ kind: 'sample', media, ...sourceReport(entry), event });
           if (event === 'loadedmetadata' || event === 'loadeddata') report();
         }, { signal: lifetime.signal });
       }
@@ -166,10 +170,10 @@
           if (value.paused) video.pause();
           else void video.play().catch(error => {
             if (!video.isConnected || entry.video !== video || entry.playRequest !== command.request || error?.name === 'AbortError') return;
-            const observed = resource(entry);
+            const source = sourceReport(entry);
             if (entry.revision !== playRevision) return;
             if (error?.name === 'NotAllowedError') send({ kind: 'blocked', media: command.media });
-            else send({ kind: 'sample', media: command.media, resource: observed, revision: entry.revision, event: 'error' });
+            else send({ kind: 'sample', media: command.media, ...source, event: 'error' });
           });
         }
       }

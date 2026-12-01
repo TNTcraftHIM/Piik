@@ -1,6 +1,8 @@
 import { HintComic } from "../../components/living/hints";
-import { useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Btn, Chip } from "../../components/living/primitives";
+import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy, type Copy } from "../../ui/copy";
 import type { RoomLayout } from "../../lib/room-preferences";
 import "./channel-interface-control.css";
@@ -26,6 +28,38 @@ export function ChannelInterfaceControl({ value, onChange, label }: {
         onClick={() => onChange(option.value)}><span>{option.label}</span></button>)}
     </div>
   </div>;
+}
+
+export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }: {
+  value: RoomLayout; onChange(value: RoomLayout): void; narrow: boolean;
+  fallbackFocus(): HTMLElement | null | undefined;
+}) {
+  const { t } = useCopy();
+  const id = useId();
+  const trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const returnFocus = useCallback(() => {
+    const button = trigger.current?.querySelector("button");
+    return button?.checkVisibility() ? button : fallbackFocus();
+  }, [fallbackFocus]);
+  const panelRef = useAnchoredPopover(trigger, panel, { returnFocus });
+  return <>
+    <span ref={trigger}>
+      <Btn icon="window" title="channel.interfaceControl.interface" size={narrow ? "compact" : "dense"}
+        quiet textTooltip popoverTarget={id} controls={id} expanded={open} hasPopup="dialog" />
+    </span>
+    <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={t("channel.interfaceControl.interface")}
+      className="lr-anchored-card c3-interface-menu" onToggle={event => {
+        if (event.target === event.currentTarget) setOpen(event.newState === "open");
+      }}>
+      <ChannelInterfaceControl value={value} onChange={next => {
+        // Let a retiring drawer consume the menu's history entry in the same transition.
+        flushSync(() => onChange(next));
+        panel.current?.hidePopover();
+        returnFocus()?.focus({ preventScroll: true });
+      }} />
+    </div>
+  </>;
 }
 
 /** An optional first-use choice; creation and personal preference stay with the page. */

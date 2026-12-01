@@ -24,7 +24,7 @@ import { ChannelStage, type WaitingStageSource, type WatchStageSource } from "..
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { ChannelRemovableRoom } from "../channel/components/ChannelRemovableRoom";
-import { can } from "../channel/protocol";
+import { can, type ChannelPublication } from "../channel/protocol";
 import { useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
 import { ChannelShareControl, type PublicationActions, WatchSourceDialog, type WatchReplacement } from "../channel/components/ChannelShareControl";
@@ -36,7 +36,7 @@ import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor
 import { PlaybackDeviceSelect } from "../channel/components/PlaybackDeviceSelect";
 import { ChannelFeedbackSounds } from "../channel/components/ChannelFeedbackSounds";
 import { ChannelForwardingSettings } from "../channel/components/ChannelForwardingSettings";
-import { ChannelInterfaceControl, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
+import { ChannelInterfaceControl, ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, RoomHostingNote, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
@@ -173,9 +173,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [sourceView, setView] = useState<{
     focus: { roomId: string; focusedId: string | null } | null;
     snapshot: ChannelController["state"]; sessionId: string | null;
+    ownedPreviews: ChannelPublication[];
     waitingWatches: ChannelController["waitingWatchPages"];
     waiting: Array<Omit<WaitingStageSource, "onClose" | "hidden"> & { roomId: string }>;
-  }>({ focus: null, snapshot: state, sessionId, waitingWatches: channel.waitingWatchPages, waiting: [] });
+  }>({ focus: null, snapshot: state, sessionId, ownedPreviews: [], waitingWatches: channel.waitingWatchPages, waiting: [] });
   if (sourceView.focus && sourceView.focus.roomId !== selected) setView({ ...sourceView, focus: null });
   function setSourceView(focus: typeof sourceView.focus) { setView(previous => ({ ...previous, focus })); }
   function closeWaiting(id: string) {
@@ -183,8 +184,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     else if (state?.publications.some(p => p.id === id && p.kind === "screen") && channel.pending.has(`watch:${id}`)) attemptPicture(id, () => channel.unwatch(id));
     setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }));
   }
-  if (sourceView.snapshot !== state || sourceView.sessionId !== sessionId || sourceView.waitingWatches !== channel.waitingWatchPages) {
-    const old = sourceView.snapshot;
+  const old = sourceView.snapshot;
+  const sameSession = old && state && old.channel.id === state.channel.id && sourceView.sessionId === sessionId;
+  // AppControl can retire a preview before the room removes its subscribed publication.
+  const ownedPreviews = state?.publications.filter(p => p.kind === "screen" && (channel.ownedScreens.has(p.id)
+    || sameSession && sourceView.ownedPreviews.some(prior => prior.id === p.id && prior.roomId === p.roomId && prior.sessionId === p.sessionId))) ?? [];
+  if (old !== state || sourceView.sessionId !== sessionId || sourceView.waitingWatches !== channel.waitingWatchPages
+    || ownedPreviews.length !== sourceView.ownedPreviews.length) {
     // Until this viewer joins a successor, the room names the source it last joined, so the
     // replacement of a pending successor names the same predecessor as that successor did.
     const successorOf = (roomId: string, id: string) => {
@@ -193,13 +199,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         && !!live.predecessor && (live.predecessor.id === id || live.predecessor.id === prior);
       return state?.watchActivities.find(names) ?? state?.publications.find(p => p.kind === "screen" && names(p));
     };
-    const sameSession = old && state && old.channel.id === state.channel.id && sourceView.sessionId === sessionId;
     const waiting = sameSession ? sourceView.waiting.filter(source =>
       state.channel.rooms.some(room => room.id === source.roomId && can(room, "read"))
       && !(state.publications.some(live => live.id === source.id && live.roomId === source.roomId) && state.subscriptions.includes(source.id))
       && !(state.watchActivities.some(live => live.id === source.id && live.roomId === source.roomId) && (state.watchSubscriptions.some(sub => sub.id === source.id) || channel.waitingWatchPages?.has(source.id)))) : [];
     if (sameSession) {
-      const viewed = [...old.publications.filter(p => p.kind === "screen").filter(p => old.subscriptions.includes(p.id)),
+      const viewed = [...old.publications.filter(p => p.kind === "screen").filter(p => old.subscriptions.includes(p.id) && !sourceView.ownedPreviews.includes(p)),
         ...old.watchActivities.filter(w => sourceView.waitingWatches?.has(w.id) || old.watchSubscriptions.some(s => s.id === w.id))];
       for (const source of viewed) {
         const room = state.channel.rooms.find(r => r.id === source.roomId && can(r, "read"));
@@ -214,7 +219,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     }
     const focus = sourceView.focus;
     const successor = focus?.focusedId && successorOf(focus.roomId, focus.focusedId);
-    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : sourceView.focus, snapshot: state, sessionId, waitingWatches: channel.waitingWatchPages, waiting });
+    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : sourceView.focus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
   }
   const previousOwnedScreens = useRef<ReadonlySet<string>>(new Set(channel.ownedScreens));
   const [voiceFocus, setVoiceFocus] = useState("");
@@ -342,6 +347,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const roomListRail = !bar && (roomListFolded || roomListForced);
   const roomListOpen = roomListForced && mobilePane === "rooms";
   const roomListCompact = roomListRail && !roomListOpen;
+  const roomListTrigger = useCallback(() => ownerDocument?.getElementById("c3-rooms-trigger"), [ownerDocument]);
   const toggleRoomList = () => {
     if (roomListForced) {
       setMobilePane(roomListOpen ? "room" : "rooms");
@@ -581,7 +587,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {chatInBar && (chatToggle || <span className="c3-action-space" aria-hidden="true" />)}
     </div>
     {!bar && identity}
-    <ChannelInterfaceControl value={layout} onChange={onLayoutChange} />
   </div>;
   return <div className="lr-app c3-app c3-living-app-frame">
     {stageWatches.map(activity => {
@@ -655,7 +660,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <SidebarHeading className="c3-section-label">
             {!bar && roomListToggle}
             <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
-            <div className="c3-room-list-actions">{!roomListCompact && self && (canOrderRooms || orderingRooms) && <Btn icon={orderingRooms ? "check" : "grip"} size="dense" quiet textTooltip
+            <div className="c3-room-list-actions">
+              <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger} />
+              {!roomListCompact && self && (canOrderRooms || orderingRooms) && <Btn icon={orderingRooms ? "check" : "grip"} size="dense" quiet textTooltip
               title={orderingRooms ? "room.order.done" : "room.order.edit"} pressed={orderingRooms}
               onClick={() => { setOrderingRooms(!orderingRooms); setDraggedRoom(null); setOrderAnnouncement(""); }} />}
               {!roomListCompact && canCreateRoom && <Btn icon="plus" size="dense" quiet hint="hint-create-room"

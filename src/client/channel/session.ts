@@ -2923,16 +2923,14 @@ export class ChannelSession {
       throw error;
     }
   }
-  /** Prepare the first playable offer for the selected video, retaining any required preview. */
+  /** Preview the selected element's source, or leave its frame resources available for a choice. */
   startPageWatch = (roomId: string, candidateId: string): Promise<void> => this.action(`screen:${roomId}`, async () => {
     await this.selectPageCandidate(roomId, candidateId, "choose-source");
     const selection = this.stages.get(roomId)?.sourceSelection, sources = selection?.watchSources;
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
     let failure: unknown = new Error("watch_source_unavailable");
-    const duration = selection.page.candidates.find(candidate => candidate.id === candidateId)?.duration;
-    const offers = watchOffers(sources, duration);
-    if (!offers.length && sources.indexed.some(choice => choice.inspection?.metadata.kind === "video"))
-      throw new Error("watch_media_unsupported");
+    const offers = watchOffers(sources);
+    if (!offers.length) return;
     for (const offer of offers) {
       try { return await this.commitWatchOffer(roomId, offer); }
       catch (error) {
@@ -2953,6 +2951,9 @@ export class ChannelSession {
     signal.throwIfAborted();
     switch (offer.kind) {
       case "website": return this.commitOriginalPageWatch(roomId, page, selection, sources.candidateId);
+      case "current":
+        if (sources.currentURL !== offer.url) throw new Error("watch_source_unavailable");
+        return this.preparePortableWatch(page, selection, offer.url);
       case "direct":
       case "forward": {
         const choice = sources.choices.find(value => value.id === offer.id);
@@ -2977,8 +2978,8 @@ export class ChannelSession {
       }
     }
   }
-  selectWatchBrowserSource = (roomId: string, choiceId: string | null): Promise<void> => this.action(`screen:${roomId}`,
-    () => this.commitWatchOffer(roomId, choiceId === null ? { kind: "website" } : { kind: "direct", id: choiceId }), false);
+  selectWatchBrowserSource = (roomId: string, source: string | { kind: "current"; url: string } | null): Promise<void> => this.action(`screen:${roomId}`,
+    () => this.commitWatchOffer(roomId, source === null ? { kind: "website" } : typeof source === "string" ? { kind: "direct", id: source } : source), false);
   private async commitOriginalPageWatch(roomId: string, page: AppPage, selection: SourceSelection, candidateId: string): Promise<void> {
     const confirmPage = () => page.select(candidateId, true);
     if (!selection.borrowed) {

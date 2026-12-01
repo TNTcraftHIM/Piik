@@ -77,7 +77,8 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   if (!roomURL) {
     const status = channel.state?.invitationStatus;
     return <p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
-      : status === "unavailable" ? "invite.room.addressUnavailable" : "invite.room.noAddress", { action: t("client.launch.address.acquire") })}</p>;
+      : status === "unavailable" ? "invite.room.addressUnavailable" : "invite.room.noAddress",
+    { management: t("client.launcher.manageSites"), action: t("client.launch.address.acquire") })}</p>;
   }
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")

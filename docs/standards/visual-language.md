@@ -299,9 +299,10 @@ An empty site with no saved interface choice offers a small inline suggestion
 below its primary room-creation action. Creation remains immediately usable.
 Each option previews the room navigation or picture focus. Confirming saves the
 selected view. Skipping keeps Full. The suggestion stays dismissed after reload.
-Existing rooms and room invitations continue directly. The room overview and
-personal controls use the same immediate switch. Each site owns its layout choice
-and saves it on its own origin. The launcher handles site entry and hosting.
+Existing rooms and room invitations continue directly. The room-list heading
+offers a compact view menu; the room overview uses the same selection control.
+Each site owns its layout choice and saves it on its own origin. The launcher
+handles site entry and hosting.
 Changing or dismissing the suggestion returns focus to the next primary action.
 
 Full is the default room layout. It keeps the room list and conversation in reach.

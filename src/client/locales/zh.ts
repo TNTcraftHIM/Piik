@@ -183,7 +183,7 @@ export const zh = {
   "invite.room.passwordLinkNote": "还没有房间访问权限的人需要输入房间密码。已有权限的人打开链接即可进入。",
   "invite.room.askOwner": "请向房主索取免密邀请链接。",
   "invite.room.addressPreparing": "正在获取公网地址，邀请链接就绪后会显示在这里。",
-  "invite.room.addressUnavailable": "公网地址暂时不可用。站点所有者可以打开 App 启动页，点击“{action}”。",
+  "invite.room.addressUnavailable": "公网地址暂时不可用。站点所有者可以在 App 打开“{management}”，点击“{action}”。",
   "invite.room.noAddress": "站点此刻没有公网地址，暂时没有可分享的链接。App 拿到地址后，链接会出现在这里。",
   "invite.room.unavailable": "连上站点、等房间上线后，才能复制免密邀请链接。",
   "invite.room.loading": "正在查找邀请链接…",

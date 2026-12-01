@@ -4,6 +4,7 @@ import { WatchEmbedPreview } from "./WatchEmbedPreview";
 import { canMoveWatchEmbed, watchEmbed } from "../watch-embed-source";
 import { directWatchFormat } from "../../../shared/watch-format";
 import { WatchIndexedTrackPicker, WatchMpdSourcePicker } from "./WatchIndexedTrackPicker";
+import { defaultIndexedTracks } from "../watch-plan";
 import { indexedMediaSelection } from "../watch-indexed-source";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
@@ -520,7 +521,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   const confirmLabel = activityId ? "watch.start" : replacing ? "watch.switchVideo" : "watch.startVideo";
   const windowAction = useSettingsAction(!!page, page?.pageId);
   const preview = !activityId ? channel.watchPreview(roomId) : undefined;
-  const closeAfterPublish = () => { if (!channel.watchPreview(roomId)) onClose(); };
+  const closeAfterPublish = () => { if (!channel.watchPreview(roomId) && !channel.watchPage(roomId)?.watchSources) onClose(); };
   const portableEmbed = canMoveWatchEmbed() && !!watchEmbed(url.trim());
   const mediaURL = URL.canParse(url.trim()) ? new URL(url.trim()) : null;
   const validURL = mediaURL !== null && watchSourceSchema.safeParse({ kind: "media", url: mediaURL.href }).success;
@@ -531,6 +532,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   const sourceCandidate = page?.candidates.find(candidate => candidate.id === pageSources?.candidateId);
   type SourceChoice =
     | { kind: "direct" | "forward"; id: string }
+    | { kind: "current"; url: string }
     | { kind: "website" }
     | { kind: "indexed"; videoId: string; audioId?: string }
     | { kind: "mpd"; selection: Parameters<ChannelController["selectWatchMpdSource"]>[1] };
@@ -539,6 +541,10 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   const videoName = (video: typeof videos[number], index: number) => video.title || t("watch.videoNumber", { number: String(index + 1) });
   const describeChoice = (choice: SourceChoice) => {
     switch (choice.kind) {
+      case "current":
+        if (pageSources?.currentURL === choice.url)
+          return { name: sourceCandidate?.title || t("watch.video"), capability: t("watch.forward.direct") };
+        return;
       case "direct":
       case "forward": {
         const entry = pageSources?.choices.find(entry => entry.id === choice.id);
@@ -574,10 +580,14 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     return directForwardMediaURL(entry) ? { preferred: forward, alternate: direct } : { preferred: direct, alternate: forward };
   });
   const website = { kind: "website" } as const;
+  const current = pageSources?.currentURL ? { kind: "current", url: pageSources.currentURL } as const : undefined;
   const staged = sourceDraft && sourceDraft.pageId === page?.pageId && sourceDraft.candidateId === pageSources?.candidateId
     ? sourceDraft.choice : undefined;
   const hasTrackChoices = !!(pageSources?.indexed.length || pageSources?.mpd.length);
-  const choice = staged ?? (!hasTrackChoices && sourceOptions.length === 1 ? sourceOptions[0].preferred : undefined);
+  const suggestedTracks = pageSources && !sourceOptions.length && !pageSources.mpd.length
+    ? defaultIndexedTracks(pageSources.indexed, sourceCandidate?.duration) : undefined;
+  const choice = staged ?? current ?? (suggestedTracks ? { kind: "indexed", ...suggestedTracks } as const
+    : !hasTrackChoices && sourceOptions.length === 1 ? sourceOptions[0].preferred : undefined);
   const source = choice && describeChoice(choice);
   const selectedOption = choice?.kind === "direct" || choice?.kind === "forward"
     ? sourceOptions.find(option => option.preferred.id === choice.id) : undefined;
@@ -589,6 +599,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   };
   const commitSource = (choice: SourceChoice) => {
     switch (choice.kind) {
+      case "current": return channel.selectWatchBrowserSource(roomId, choice);
       case "website": return channel.selectWatchBrowserSource(roomId, null);
       case "direct": return channel.selectWatchBrowserSource(roomId, choice.id);
       case "forward": return channel.selectWatchForwardSource(roomId, choice.id);
@@ -612,9 +623,9 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     setSourceDraft(undefined);
     return run(() => channel.selectWatchPage(roomId, id, undefined, "choose-source"));
   };
-  // Prepare the first playable offer and keep its preview here for confirmation.
-  // A failed preparation keeps the page's alternatives available for manual selection.
+  // An element-bound source opens its private preview. Other resources stay in this picker.
   const chooseVideo = (id: string) => {
+    setSourceDraft(undefined);
     if (activityId) void run(() => channel.selectWatchPage(roomId, id, activityId), committed => { if (committed) onClose(); });
     else void run(() => channel.startPageWatch(roomId, id), closeAfterPublish);
   };
@@ -625,7 +636,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
         const index = videos.indexOf(video);
         return <CaptureSourceCard key={video.id} title={videoName(video, index)}
           action={t("watch.selectVideoNamed", { name: video.title || String(index + 1) })}
-          icon="play" disabled={busy} onSelect={() => { void prepareVideo(video.id); }} />;
+          icon="play" disabled={busy} onSelect={() => chooseVideo(video.id)} />;
       })}
     </div>
   </section>;
@@ -662,8 +673,10 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
           : <p role="status">{t(sourceOptions.length || sourceCandidate?.pageURL || hasTrackChoices ? "watch.browserSource.title" : "watch.waitForVideo")}</p>}
         <Btn icon="play" tone="primary" title={choice?.kind === "website" ? confirmLabel : "screen.localPreview"}
           cap={choice?.kind === "website" ? confirmLabel : "screen.localPreview"} busy={busy} disabled={busy || !source}
-          onClick={() => { if (choice && source) void run(() => commitSource(choice), closeAfterPublish); }} />
-        {sourceOptions.length > 0 && <div className="lr-source-picker-list c3-watch-source-list" data-text-list>
+          onClick={() => { if (choice && source) { stageSource(choice); void run(() => commitSource(choice), closeAfterPublish); } }} />
+        {(current || sourceOptions.length > 0) && <div className="lr-source-picker-list c3-watch-source-list" data-text-list>
+          {current && <CaptureSourceCard title={t("watch.forward.direct")} action={t("watch.forward.direct")} icon="play"
+            selected={choice?.kind === "current"} disabled={busy} onSelect={() => stageSource(current)} />}
           {sourceOptions.map(option => {
             const detail = describeChoice(option.preferred);
             if (!detail) return null;

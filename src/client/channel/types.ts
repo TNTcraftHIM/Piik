@@ -159,7 +159,7 @@ export interface ChannelActions {
   prepareWatchPage(roomId: string, url: string, activityId?: string): Promise<void>;
   watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; sharesVideoLink?: boolean; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
   selectWatchPage(roomId: string, candidateId: string, activityId?: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
-  selectWatchBrowserSource(roomId: string, choiceId: string | null): Promise<void>;
+  selectWatchBrowserSource(roomId: string, source: string | { kind: "current"; url: string } | null): Promise<void>;
   focusWatch(id: string): Promise<void>;
   focusWatchPage(roomId: string, activityId?: string): Promise<void>;
   joinWatch(id: string, mode?: WatchMode): Promise<void>;

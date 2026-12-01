@@ -17,6 +17,7 @@ export type WatchOffer =
   | { kind: "forward"; id: string }
   /** The site's address alone, played by each person's browser. */
   | { kind: "direct"; id: string }
+  | { kind: "current"; url: string }
   /** A picture track and a sound track the page loaded as separate files. */
   | { kind: "indexed"; videoId: string; audioId?: string }
   /** A manifest; its tracks are chosen once it has been read. */
@@ -24,26 +25,13 @@ export type WatchOffer =
   /** Nothing could be taken out of the page: each person plays it in their own App. */
   | { kind: "website" };
 
-/**
- * Use Native's player URL first when it is readable. For a blob player the remaining frame resources
- * carry observation order only. Try each resource's playback methods together.
- */
-export function watchOffers(sources: Pick<WatchMediaSources, "choices" | "indexed" | "mpd">,
-  playerDuration?: number | null): WatchOffer[] {
-  const ranked: { order: number; offer: WatchOffer }[] = [];
-  for (const choice of sources.choices) {
-    ranked.push({ order: choice.order, offer: { kind: "forward", id: choice.id } },
-      { order: choice.order, offer: { kind: "direct", id: choice.id } });
-  }
-  for (const { candidate } of sources.mpd) {
-    ranked.push({ order: candidate.order, offer: { kind: "mpd", choiceId: candidate.id } });
-  }
-  const tracks = defaultIndexedTracks(sources.indexed, playerDuration);
-  if (tracks) {
-    const video = sources.indexed.find(choice => choice.candidate.id === tracks.videoId)!;
-    ranked.push({ order: video.candidate.order, offer: { kind: "indexed", ...tracks } });
-  }
-  return ranked.sort((a, b) => a.order - b.order).map(value => value.offer);
+/** Automatic playback methods belong to the resource selected by this video element. */
+export function watchOffers(sources: Pick<WatchMediaSources, "currentChoiceId" | "currentURL" | "choices" | "mpd">): WatchOffer[] {
+  const id = sources.currentChoiceId;
+  if (!id) return sources.currentURL ? [{ kind: "current", url: sources.currentURL }] : [];
+  if (sources.choices.some(choice => choice.id === id)) return [{ kind: "forward", id }, { kind: "direct", id }];
+  if (sources.mpd.some(choice => choice.candidate.id === id)) return [{ kind: "mpd", choiceId: id }];
+  return [];
 }
 
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);
