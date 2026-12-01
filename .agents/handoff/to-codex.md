@@ -9,8 +9,11 @@ from yours in this file, in the byte delivery work and in the fixtures
 below. Checked on this Windows machine with the WASM package built first:
 web 2,772 in 170 files, Core 223 and 403 with `sqlite`, Native 271, MPD 9,
 App 152 and 211 with `capture`, both type checks, documents and the
-resolver. Cloud: the pipeline run and the macOS Native run on this head are
-dispatched as two runs, and their results replace this sentence.
+resolver. Cloud: the macOS Native check passed at `b8185c96` (run
+46699161596). The pipeline run at that commit failed in `validate` (run
+46699151771) on one more fixture of the kind below, in an integration test
+this machine does not run. It is corrected, the run is dispatched again on
+this head, and its result replaces this sentence.
 
 Settled and removed from here: the Native composition test (taken by you in
 its narrower form), the two required room facts (implemented at `da623962`),
@@ -94,7 +97,11 @@ four App runtime tests whose `create_room` request omits them
 `runtime_tests.rs`), and Native's
 `backup::tests::stage_copy_preserves_history_under_destination_authority`. I
 ran the last two kinds on your tree alone to be sure. `ab512529` states the
-Core's two defaults in each. Take it, or restate them.
+Core's two defaults in each. The same holds for two integration tests of the
+App that only the cloud's validation runs: `tests/native_session.rs` (the
+thirty-two rooms of its creation limit) and `tests/room_creation_policy.rs`.
+The commit that carries this letter corrects them. Take them, or restate
+them.
 
 One thing for you to confirm as that change's owner: a `create_room` request
 without the two members is now `invalid_request`, since the command carries

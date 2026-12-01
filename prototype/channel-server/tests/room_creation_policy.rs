@@ -189,7 +189,9 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
         "creatorId": welcome["selfProfile"]["id"],
         "access": "public",
         "hidden": false,
-        "hasPassword": false
+        "hasPassword": false,
+        "voiceBitrate": piik_channel_core::DEFAULT_VOICE_BITRATE,
+        "relayCapacity": piik_channel_core::DEFAULT_RELAY_CAPACITY
     });
     let rejected = request(&mut guest, json!({"type": "create_room", "room": room})).await;
     assert_eq!(rejected["code"], "room_creation_restricted", "{rejected}");
@@ -247,7 +249,8 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     let created = request(&mut owner, json!({
         "type": "create_room",
         "room": {"id": Uuid::new_v4(), "name": "Hosted picture", "icon": "couch", "access": "public", "hidden": false,
-            "creatorId": welcome["selfProfile"]["id"], "hasPassword": false},
+            "creatorId": welcome["selfProfile"]["id"], "hasPassword": false,
+            "voiceBitrate": piik_channel_core::DEFAULT_VOICE_BITRATE, "relayCapacity": piik_channel_core::DEFAULT_RELAY_CAPACITY},
         "picture": picture
     })).await;
     assert_eq!(created["type"], "room_created", "{created}");
