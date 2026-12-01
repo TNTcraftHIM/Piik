@@ -8,6 +8,7 @@ import type { WatchMediaState, WatchMedia } from "../src/client/channel/watch-me
 class Video extends EventTarget {
   currentTime = 6;
   duration = 6.021333;
+  seekable = { length: 1, start: () => 0, end: () => this.duration };
   playbackRate = 1;
   readyState = 1;
   paused = true;

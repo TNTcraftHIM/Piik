@@ -15,7 +15,7 @@ import { useCopy } from "../../ui/copy";
 import { SharingSettings } from "../../components/living/SharingSettings";
 import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
-import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, captureFramerateCeiling, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
+import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
 import type { AppPageMediaSelection, NativeCaptureSources } from "../app-link";
 import type { ChannelController } from "../types";
@@ -380,8 +380,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
         picture={<>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={busy || qualityPending}
           onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
           <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={busy}
-          onChange={resolution => setQuality({ ...quality, resolution,
-            maxFramerate: Math.min(quality.maxFramerate, captureFramerateCeiling(resolution, VIDEO_CAPTURE_LIMITS)) })} />
+          onChange={resolution => setQuality({ ...quality, resolution })} />
           <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={busy}
             onChange={next => setQuality({ ...quality, ...next })} />
           <VideoCodecControl value={codecMode} lockedReason={encoderLocked}
@@ -651,10 +650,10 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     }); } : undefined} /> : preview ? <PrivateWatchPreview media={preview} busy={busy} confirmLabel={confirmLabel}
       sourceName={(staged && source?.name) || sourceCandidate?.title}
       onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }}
-      discardLabel={pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
-      onDiscard={() => { void run(() => channel.discardWatchPreview(roomId, preview)); }}>
+      discardLabel={!page ? "watch.changeAddress" : pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
+      onDiscard={() => { void run(() => page ? channel.discardWatchPreview(roomId, preview) : channel.cancelScreenSelection(roomId)); }}>
       {page?.sharesVideoLink && <p>{t("watch.forward.addressShared")}</p>}
-      {changeAddress}</PrivateWatchPreview>
+      {page && changeAddress}</PrivateWatchPreview>
       : page ? <div className="c3-settings-panels c3-external-input">
       <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{page.url}</span></p>
       {pageSources ? <>

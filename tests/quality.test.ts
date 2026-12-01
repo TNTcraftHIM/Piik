@@ -46,16 +46,12 @@ afterEach(() => {
 });
 
 describe("realtime quality controls", () => {
-  it("bounds custom size, orientation and frame rate together before capture", () => {
-    expect(captureFramerateCeiling(QUALITY_RESOLUTIONS["2160p"])).toBe(64);
-    expect(captureFramerateCeiling({ width: 2160, height: 3840 })).toBe(64);
-    expect(captureFramerateCeiling(QUALITY_RESOLUTIONS["1440p"])).toBe(144);
-    expect(captureFramerateCeiling({ width: 1440, height: 2560 })).toBe(144);
-    expect(captureFramerateCeiling({ width: 3840, height: 2100 })).toBe(65);
-    expect(captureFramerateCeiling({ width: 5120, height: 1440 })).toBe(72);
-    expect(captureFramerateCeiling({ width: 1920, height: 1080 })).toBe(240);
-    for (const size of [{ width: 3840, height: 3840 }, { width: 1921, height: 1080 },
-      { width: 8194, height: 100 }, { width: 6562, height: 1438 },
+  it("validates resolution separately from the requested frame rate", () => {
+    for (const size of [QUALITY_RESOLUTIONS["2160p"], { width: 2160, height: 3840 },
+      { width: 5120, height: 1440 }, { width: 7680, height: 4320 }]) {
+      expect(captureFramerateCeiling(size)).toBe(240);
+    }
+    for (const size of [{ width: 1921, height: 1080 }, { width: 8194, height: 100 },
       { width: 4.5, height: 4 }, { width: Infinity, height: 4 }, { width: 2, height: 4 }]) {
       expect(captureFramerateCeiling(size)).toBe(0);
     }

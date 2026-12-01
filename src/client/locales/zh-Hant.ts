@@ -236,6 +236,7 @@ export const zhHant = {
   "screen.grid": "網格",
   "screen.focusView": "聚焦畫面",
   "screen.focus": "聚焦",
+  "watch.privatePreviewWaiting": "播放影片以檢查能否同步分享。",
   "watch.privatePreviewHelp": "先確認影片內容，再開始分享。",
   "watch.privatePreviewPosition": "預覽進度",
   "screen.localPreview": "本機預覽",

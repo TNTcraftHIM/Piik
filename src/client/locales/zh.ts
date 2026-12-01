@@ -298,6 +298,7 @@ export const zh = {
   "screen.grid": "网格",
   "screen.focusView": "聚焦画面",
   "screen.focus": "聚焦",
+  "watch.privatePreviewWaiting": "播放视频以检查能否同步分享。",
   "watch.privatePreviewHelp": "先确认视频内容，再开始分享。",
   "watch.privatePreviewPosition": "预览进度",
   "screen.localPreview": "本机预览",

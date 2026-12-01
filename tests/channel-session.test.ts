@@ -5554,7 +5554,7 @@ test.each(["track ended", "explicit stop"] as const)("a synchronized video loadi
     socket.receive({ type: "reply", roomId: "first", requestId: activity.requestId, result: { type: "watch_ready", serverTime: 100000 } });
     const playback = await updating;
     socket.receive({ type: "reply", roomId: "first", requestId: playback.requestId, result: { type: "done" } });
-    expect(await watching).toBeUndefined();
+    expect(await watching).toBe("started");
     expect(session.getSnapshot().watchPlayers.get(activity.id as string)?.video).toBe(player);
     expect(socket.sent.some(command => command.type === "stop_watch")).toBe(false);
   } finally { session.close(); }
@@ -13921,6 +13921,7 @@ class WatchTestVideo extends EventTarget {
   currentTime = 0; duration = 120; playbackRate = 1; paused = true; ended = false; readyState = 2;
   src = ''; error = null;
   buffered = { length: 1, start: () => 0, end: () => 120 };
+  seekable = { length: 1, start: () => 0, end: () => this.duration };
   play = vi.fn(async () => { this.paused = false; this.dispatchEvent(new Event('play')); });
   pause() { this.paused = true; }
   removeAttribute() { this.src = ''; }
@@ -13928,20 +13929,67 @@ class WatchTestVideo extends EventTarget {
   remove() {}
 }
 
-test('watch creator uses domain confirmation, keeps its element and retires without capture', async () => {
+test.each(["cancel", "replace"])("an opaque preview is retired on %s before publication", async action => {
+  const { session, socket } = await setup(1000, false);
+  const first = new WatchTestVideo(), replacement = new WatchTestVideo();
+  first.duration = Infinity;
+  replacement.duration = Infinity;
+  vi.stubGlobal("document", { documentElement: {}, createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(replacement) });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Cross-origin response cannot be read")));
+  try {
+    expect(await session.watchTogether("first", "https://media.test/first")).toBe("choosing");
+    const preview = session.watchPreview("first")!;
+    if (action === "cancel") await session.cancelScreenSelection("first");
+    else expect(await session.watchTogether("first", "https://media.test/replacement")).toBe("choosing");
+    expect(first.src).toBe("");
+    first.duration = 60;
+    first.dispatchEvent(new Event("durationchange"));
+    await expect(session.confirmWatchPreview("first", preview)).rejects.toThrow("watch_source_unavailable");
+    expect(socket.sent.some(command => command.type === "start_watch")).toBe(false);
+    if (action === "cancel") expect(session.watchPreview("first")).toBeUndefined();
+    else expect(session.watchPreview("first")?.presentation).toMatchObject({ element: replacement });
+  } finally {
+    session.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(["known file", "opaque file", "known file initially unseekable"])('watch creator uses domain confirmation for a %s and keeps its element', async kind => {
   const { session, socket } = await setup(1000, false);
   const video = new WatchTestVideo();
-  vi.stubGlobal('document', { createElement: () => video });
+  vi.stubGlobal('document', { documentElement: {}, createElement: () => video });
   const inspectOrigin = vi.fn(() => Promise.reject(new TypeError('Cross-origin response cannot be read')));
   vi.stubGlobal('fetch', inspectOrigin);
   try {
-    const url = 'https://media.test/video.mp4?edition=original';
-    const opening = session.startWatch('first', url);
+    const opaque = kind === "opaque file";
+    const url = opaque ? 'https://media.test/video?edition=original' : 'https://media.test/video.mp4?edition=original';
+    const requiresPreview = kind !== "known file";
+    const opening = requiresPreview ? (async () => {
+      video.duration = opaque ? Infinity : 60;
+      video.seekable.end = () => 0;
+      expect(await session.watchTogether('first', url)).toBe("choosing");
+      const preview = session.watchPreview('first')!;
+      expect(preview.presentation).toMatchObject({ element: video });
+      await preview.patch({ paused: false });
+      await expect(session.confirmWatchPreview('first', preview)).rejects.toThrow('watch_source_inspection_unavailable');
+      expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
+      video.duration = 60;
+      video.currentTime = 1;
+      video.dispatchEvent(new Event('durationchange'));
+      await expect(session.confirmWatchPreview('first', preview)).rejects.toThrow('watch_source_inspection_unavailable');
+      expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
+      video.seekable.end = () => 2;
+      await preview.patch({ position: 59 });
+      expect(video.currentTime).toBe(2);
+      await preview.patch({ position: 1 });
+      video.dispatchEvent(new Event('progress'));
+      await session.confirmWatchPreview('first', preview);
+    })() : session.watchTogether('first', url);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
-    expect(start.playback).toMatchObject({ paused: true, position: 0 });
+    expect(start.playback).toMatchObject({ paused: true, position: requiresPreview ? 1 : 0 });
     expect(start.source).toEqual({ kind: 'media', url });
-    expect(inspectOrigin).not.toHaveBeenCalled();
+    expect(inspectOrigin).toHaveBeenCalledTimes(opaque ? 1 : 0);
     expect(start).not.toHaveProperty('byteSource');
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
       id: start.id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint', userId: 'self', source: start.source, playback: start.playback,
@@ -13949,7 +13997,7 @@ test('watch creator uses domain confirmation, keeps its element and retires with
     socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'watch_ready', serverTime: 100000 } });
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'update_watch')).toBe(true));
     const update = socket.sent.findLast(command => command.type === 'update_watch')!;
-    expect(update.playback).toMatchObject({ paused: false, position: 0 });
+    expect(update.playback).toMatchObject({ paused: false, position: requiresPreview ? 1 : 0 });
     expect((update.playback as { anchorTime: number }).anchorTime).toBeGreaterThanOrEqual(100000);
     socket.receive({ type: 'reply', roomId: 'first', requestId: update.requestId, result: { type: 'done' } });
     await opening;
@@ -19130,7 +19178,7 @@ test('a watch that ends during source selection does not block the new share', a
       const update = socket.sent.findLast(command => command.type === 'update_watch' && command.id === start.id)!;
       socket.receive({ type: 'reply', roomId: 'first', requestId: update.requestId, result: { type: 'done' } });
     }
-    expect(await opening).toBeUndefined();
+    expect(await opening).toBe("started");
     expect(start.replaceId).toBeUndefined();
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.owner).toBe(true);
   } finally { releaseReady(); session.close(); }
@@ -19762,4 +19810,133 @@ test("a replacement inherits the confirmed peer while direct media is pending af
     await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: "peer" }));
     await switching;
   } finally { session.close(); vi.unstubAllGlobals(); }
+});
+
+test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "same publication"], [21_000, "denied"], [21_000, "control loss"]] as const)("a lost site carrier leaves a committed App capture stoppable from its control page after %i ms (%s)", async (elapsed, outcome) => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const originalState = session.getSnapshot().state!;
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const target = { kind: "display" as const, sourceId: "1", title: "Monitor" };
+    const nativeSessionId = crypto.randomUUID();
+    const preparing = nextSocketCommand(app, "prepare_capture");
+    const sharing = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+    const prepare = await preparing;
+    const publicationId = prepare.publicationId as string;
+    const captureId = crypto.randomUUID();
+    const committing = nextSocketCommand(app, "commit_capture");
+    app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
+    const previewing = nextSocketCommand(socket, "subscribe");
+    app.receive({ id: (await committing).id, result: null });
+    const preview = await previewing;
+    socket.receive({ type: "reply", requestId: preview.requestId, result: { type: "done" } });
+    await sharing;
+    const source = { audience: [], id: publicationId, roomId: "first", sessionId: nativeSessionId, userId: "self",
+      kind: "screen", source: { kind: "screen", name: null }, title: null,
+      videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false };
+    socket.receive({ type: "state", ...PRODUCT_VERSION, state: { ...originalState,
+      sessions: [...originalState.sessions, { ...originalState.sessions[0], id: nativeSessionId }],
+      publications: [source], subscriptions: [publicationId] } });
+    vi.useFakeTimers();
+    socket.close();
+    await vi.advanceTimersByTimeAsync(elapsed);
+    expect(app.sent.filter(c => c.type === "stop_capture")).toEqual([]);
+    expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
+
+    const newId = crypto.randomUUID(), nativeId = crypto.randomUUID();
+    const activeId = outcome === "rebound" ? newId : publicationId;
+    const rebound = { type: "capture_rebound", previousPublicationId: publicationId, publicationId: newId,
+      captureId, sessionId: nativeId, roomId: "first" };
+    if (outcome === "control loss") {
+      app.close();
+      expect(session.getSnapshot().nativeShares).toEqual([]);
+      expect(session.getSnapshot().ownedScreens.size).toBe(0);
+      return;
+    }
+    if (outcome === "denied" || outcome === "rebound" || outcome === "same publication") {
+      const replacement = ChannelSocket.current;
+      await replacement.onopen?.();
+      if (outcome === "denied") {
+        replacement.receive({ type: "error", ...PRODUCT_VERSION, code: "channel_full" });
+        expect(app.readyState).toBe(3);
+        expect(session.getSnapshot().nativeShares).toEqual([]);
+        return;
+      }
+      const pageId = crypto.randomUUID();
+      const sourceSessionId = outcome === "rebound" ? nativeId : nativeSessionId;
+      const state = { ...originalState, sessions: [
+        { ...originalState.sessions[0], id: pageId }, { ...originalState.sessions[0], id: sourceSessionId },
+      ], publications: [{ ...source, id: activeId, sessionId: sourceSessionId }] };
+      replacement.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: pageId, state });
+      if (outcome === "rebound") {
+        app.receive(rebound);
+        app.receive(rebound);
+        expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
+      }
+      replacement.receive({ type: "state", ...PRODUCT_VERSION, state });
+      expect(session.getSnapshot().ownedScreens.has(activeId)).toBe(true);
+      expect(replacement.sent.filter(command => command.type === "publish")).toEqual([]);
+      const previews = replacement.sent.filter(command => command.type === "subscribe" && command.publicationId === activeId);
+      expect(previews).toHaveLength(1);
+      replacement.receive({ type: "reply", requestId: previews[0].requestId, result: { type: "done" } });
+      replacement.receive({ type: "state", ...PRODUCT_VERSION, state: { ...state, subscriptions: [activeId] } });
+      expect(session.getSnapshot().state?.subscriptions).toContain(activeId);
+    }
+    const stopped = nextSocketCommand(app, "stop_capture");
+    const stopping = session.stopScreen(activeId);
+    const stop = await stopped;
+    expect(stop.publicationId).toBe(activeId);
+    expect(stop.captureId).toBe(captureId);
+    app.receive(rebound);
+    app.receive({ id: stop.id, result: null });
+    await stopping;
+    expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
+    expect(app.sent.filter(c => c.type === "prepare_capture")).toHaveLength(1);
+  } finally { session.close(); }
+});
+
+test("an idle App connection survives site expiry and starts a capture after rejoining", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const original = session.getSnapshot().state!;
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+
+    vi.useFakeTimers();
+    socket.close();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(session.getSnapshot().sessionId).toBeNull();
+    expect(session.getSnapshot().appConnected).toBe(true);
+    const replacement = ChannelSocket.current;
+    const pageId = crypto.randomUUID(), nativeId = crypto.randomUUID();
+    await replacement.onopen?.();
+    replacement.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: pageId,
+      state: { ...original, sessions: [{ ...original.sessions[0], id: pageId }, { ...original.sessions[0], id: nativeId }] } });
+
+    const preparing = nextSocketCommand(app, "prepare_capture");
+    const sharing = session.startNativeScreen("first", {
+      target: { kind: "display", sourceId: "1", title: "Monitor" }, audio: false, showCaptureBorder: false,
+    });
+    const prepare = await preparing;
+    const captureId = crypto.randomUUID();
+    const committing = nextSocketCommand(app, "commit_capture");
+    app.receive({ id: prepare.id, result: { captureId, sessionId: nativeId, codec: "h264" } });
+    const previewing = nextSocketCommand(replacement, "subscribe");
+    app.receive({ id: (await committing).id, result: null });
+    replacement.receive({ type: "reply", requestId: (await previewing).requestId, result: { type: "done" } });
+    await sharing;
+    expect(app.sent.filter(command => command.type === "hello")).toHaveLength(1);
+    expect(session.getSnapshot().ownedScreens.has(prepare.publicationId as string)).toBe(true);
+
+    session.close();
+    expect(app.readyState).toBe(3);
+    expect(app.sent.filter(command => command.type === "stop_capture")).toMatchObject([{ captureId }]);
+  } finally { session.close(); }
 });

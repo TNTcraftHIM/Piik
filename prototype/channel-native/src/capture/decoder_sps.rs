@@ -5,7 +5,6 @@ use h264_reader::nal::{
     Nal, RefNal,
 };
 
-const MAX_CODED_AXIS_PIXELS: u64 = 8192;
 const MAX_DPB_FRAMES: u32 = 16;
 
 #[derive(Default)]
@@ -34,7 +33,7 @@ impl DecoderSps {
             let height = u64::from(sps.pic_height_in_map_units()) * fields;
             let limits = Level::L5_2.limits().unwrap();
             ensure!(
-                width.max(height) * 16 <= MAX_CODED_AXIS_PIXELS
+                width.max(height) * 16 <= u64::from(super::MAX_H264_CODED_AXIS_PIXELS)
                     && width * height <= u64::from(limits.max_fs),
                 "H264 coded picture exceeds decoder storage limit"
             );

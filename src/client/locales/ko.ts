@@ -237,6 +237,7 @@ export const ko = {
   "screen.grid": "격자",
   "screen.focusView": "집중 보기",
   "screen.focus": "집중",
+  "watch.privatePreviewWaiting": "영상을 재생하여 동기화해 공유할 수 있는지 확인하세요.",
   "watch.privatePreviewHelp": "공유를 시작하기 전에 영상 내용을 확인하세요.",
   "watch.privatePreviewPosition": "미리보기 재생 위치",
   "screen.localPreview": "로컬 미리보기",

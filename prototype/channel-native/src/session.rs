@@ -353,6 +353,8 @@ struct Session {
     signer: Arc<SessionSigner>,
     hosting: Option<Hosting>,
     opening: BTreeMap<String, OpeningRoom>,
+    #[cfg(feature = "capture")]
+    retained: crate::peer::RetainedCaptures,
     pending_captures: BTreeMap<String, PendingCapture>,
 }
 
@@ -587,7 +589,13 @@ pub struct PublishCaptureSettings {
     pub settings: VideoSettings,
     pub result: oneshot::Sender<Result<(), String>>,
 }
+#[cfg(feature = "capture")]
+#[derive(Clone, Copy)]
+enum RestoreCaptureStep { Enter, Publish, Configure }
+
 enum PendingCapture {
+    #[cfg(feature = "capture")]
+    Restore { producer: Uuid, publication: Uuid, room: String, step: RestoreCaptureStep },
     Prepare(PrepareCapture),
     External(PrepareExternal),
     Authorize {
@@ -604,6 +612,8 @@ enum PendingCapture {
 impl PendingCapture {
     fn scope(&self) -> Option<&CaptureScope> {
         match self {
+            #[cfg(feature = "capture")]
+            Self::Restore { .. } => None,
             Self::Prepare(_) | Self::External(_) | Self::Authorize { .. } => None,
             Self::Commit(r) => Some(&r.scope),
             Self::RoomCommand { scope, .. } => Some(scope),
@@ -611,6 +621,8 @@ impl PendingCapture {
     }
     fn room_id(&self) -> &str {
         match self {
+            #[cfg(feature = "capture")]
+            Self::Restore { room, .. } => room,
             Self::Prepare(request) => &request.room_id,
             Self::External(request) => &request.room_id,
             Self::Authorize { room_id, .. } => room_id,
@@ -619,6 +631,8 @@ impl PendingCapture {
     }
     fn publication_id(&self) -> Uuid {
         match self {
+            #[cfg(feature = "capture")]
+            Self::Restore { publication, .. } => *publication,
             Self::Prepare(request) => request.publication_id,
             Self::External(request) => request.publication_id,
             Self::Authorize { publication_id, .. } => *publication_id,
@@ -627,6 +641,8 @@ impl PendingCapture {
     }
     fn closed(&self) -> bool {
         match self {
+            #[cfg(feature = "capture")]
+            Self::Restore { .. } => false,
             Self::Prepare(request) => request.result.is_closed(),
             Self::External(request) => request.result.is_closed(),
             Self::Authorize { result, .. } => result.is_closed(),
@@ -636,6 +652,8 @@ impl PendingCapture {
     }
     fn fail(self, code: String) {
         match self {
+            #[cfg(feature = "capture")]
+            Self::Restore { .. } => {}
             Self::Prepare(request) => {
                 let _ = request.result.send(Err(code));
             }
@@ -886,6 +904,8 @@ pub async fn run_host(
         signer: Arc::new(new_signer()?),
         hosting,
         opening: BTreeMap::new(),
+        #[cfg(feature = "capture")]
+        retained: Default::default(),
         pending_captures: BTreeMap::new(),
 
         snapshot_job: None,
@@ -896,6 +916,8 @@ pub async fn run_host(
     let result = session.drive(&mut stop).await;
     session.fail_pending_requests("hosting_stopped");
     let closed = session.release().await;
+    #[cfg(feature = "capture")]
+    session.retained.reap(true).await;
     let error = result
         .as_ref()
         .err()
@@ -981,7 +1003,31 @@ impl Session {
         }
     }
 
+    fn stopped_capture(&self) -> impl Future<Output = ()> + 'static {
+        #[cfg(feature = "capture")]
+        let retained = self.retained.clone();
+        async move {
+            #[cfg(feature = "capture")]
+            retained.ended().await;
+            #[cfg(not(feature = "capture"))]
+            std::future::pending::<()>().await;
+        }
+    }
+
+    async fn reap_stopped_captures(&mut self) {
+        #[cfg(feature = "capture")]
+        self.retained.reap(false).await;
+    }
+
+    async fn release_network(&mut self) -> Result<()> {
+        self.release_live(true).await
+    }
+
     async fn release(&mut self) -> Result<()> {
+        self.release_live(false).await
+    }
+
+    async fn release_live(&mut self, retain_capture: bool) -> Result<()> {
         if let Some(live) = &mut self.live {
             live.room.disconnected();
         }
@@ -1021,7 +1067,8 @@ impl Session {
             live.room.rooms.join(&mut self.release_error).await;
         }
         if let Some(live) = self.live.as_mut() {
-            if let Err(error) = live.peers.close().await {
+            let closed = if retain_capture { live.peers.disconnect().await } else { live.peers.close().await };
+            if let Err(error) = closed {
                 self.release_error.get_or_insert(error);
             }
         }
@@ -1045,6 +1092,8 @@ impl Session {
         stop: &mut (impl Future<Output = ()> + Unpin),
     ) -> Result<()> {
         loop {
+            #[cfg(feature = "capture")]
+            self.retained.reap(false).await;
             self.hosting_unready();
             let mut request = self.config.url.as_str().into_client_request()?;
             request
@@ -1074,10 +1123,12 @@ impl Session {
             );
             tokio::pin!(connecting);
             let connection = loop {
+                let stopped_source = self.stopped_capture();
                 tokio::select! {
+                    _ = stopped_source => self.reap_stopped_captures().await,
                     _ = &mut *stop => return Ok(()),
                     Some(done) = recv_optional(self.live.as_mut().map(|l|&mut l.room.rooms.finished)) => self.finish_room(done,None).await?,
-                    _ = recovery_deadline(self.recovery) => { self.release().await?; },
+                    _ = recovery_deadline(self.recovery) => { self.release_network().await?; },
                     command = next_host_command(&mut self.hosting) => {
                         command.ok_or_else(|| anyhow!("hosting_control_closed"))?
                             .unavailable(self.live.as_ref()).await;
@@ -1139,10 +1190,12 @@ impl Session {
             let delay = time::sleep(Duration::from_secs(1));
             tokio::pin!(delay);
             loop {
+                let stopped_source = self.stopped_capture();
                 tokio::select! {
+                    _ = stopped_source => self.reap_stopped_captures().await,
                     _ = &mut *stop => return Ok(()),
                     Some(done) = recv_optional(self.live.as_mut().map(|l|&mut l.room.rooms.finished)) => self.finish_room(done,None).await?,
-                    _ = recovery_deadline(self.recovery) => self.release().await?,
+                    _ = recovery_deadline(self.recovery) => self.release_network().await?,
                     command = next_host_command(&mut self.hosting) => {
                         command.ok_or_else(|| anyhow!("hosting_control_closed"))?
                             .unavailable(self.live.as_ref()).await;
@@ -1168,7 +1221,7 @@ impl Session {
         tokio::select! {
             _ = &mut *stop => return Ok(true),
             _ = recovery_deadline(self.recovery) => {
-                self.release().await?;
+                self.release_network().await?;
                 return Ok(false);
             },
             result = write(socket, &join, None) => if let Err(error) = result {
@@ -1247,6 +1300,7 @@ impl Session {
                         self.admit(None);
                         return Ok(true);
                     }
+                    let stopped_source = self.stopped_capture();
                     let (peer_events, room_events) = match &mut self.live {
                         Some(live) => (
                             Some(&mut live.commands),
@@ -1255,6 +1309,7 @@ impl Session {
                         None => (None, None),
                     };
                     tokio::select! {
+                        _ = stopped_source => self.reap_stopped_captures().await,
                         Some(done) = recv_optional(room_events) => {self.finish_room(done,Some(socket)).await?;}
                         (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)} => {
                             self.admit(Some(Arc::new(permit)));
@@ -1359,7 +1414,7 @@ impl Session {
             match step {
                 Step::Stop => return Ok(true),
                 Step::Expired => {
-                    self.release().await?;
+                    self.release_network().await?;
                     return Ok(false);
                 }
                 Step::Work(Ok(false)) => return Ok(false),
@@ -1513,6 +1568,24 @@ impl Session {
                 return Ok(());
             }
             match (request, result) {
+                #[cfg(feature = "capture")]
+                (PendingCapture::Restore { producer, step, .. }, result) => {
+                    match result {
+                        ReplyResult::Done => match step {
+                            RestoreCaptureStep::Enter => self.retained.entered(producer),
+                            RestoreCaptureStep::Publish => self.retained.confirmed(producer),
+                            RestoreCaptureStep::Configure => {}
+                        },
+                        ReplyResult::Error { code } if code == "room_host_offline" => {
+                            return Ok(());
+                        }
+                        ReplyResult::Error { .. } => self.retained.stop(producer),
+                        _ => {
+                            return Ok(());
+                        }
+                    }
+                    self.restore_captures(socket).await?;
+                }
                 (PendingCapture::Prepare(request), ReplyResult::Done) => {
                     self.prepare_source(request, socket).await?
                 }
@@ -1745,7 +1818,7 @@ impl Session {
                     .as_ref()
                     .is_some_and(|live| live.session == session_id);
                 if !resumed {
-                    self.release().await?;
+                    self.release_network().await?;
                 }
                 let owned = self
                     .live
@@ -1881,7 +1954,7 @@ impl Session {
                         .collect::<Result<Vec<_>, _>>()?;
                     let (commands, receiver) = mpsc::channel(64);
                     let snapshot = watch::channel(None).0;
-                    let peers = NativePeers::with_input(
+                    let peers = NativePeers::for_session(
                         session_id,
                         ice,
                         commands,
@@ -1890,6 +1963,8 @@ impl Session {
                             .as_ref()
                             .and_then(|hosting| hosting.desktop.clone()),
                         self.config.server_udp.clone(),
+                        #[cfg(feature = "capture")]
+                        Some(self.retained.clone()),
                     );
                     if let Some(updates) = self.hosting.as_ref().and_then(|h| h.preparation.clone()) {
                         peers.observe_preparation(updates).await?;
@@ -3371,6 +3446,61 @@ impl Session {
             for command in forwarding_commands {
                 write(socket, &command, None).await?;
             }
+        }
+        #[cfg(feature = "capture")]
+        self.restore_captures(socket).await?;
+        Ok(())
+    }
+
+    #[cfg(feature = "capture")]
+    async fn restore_captures(&mut self, socket: &mut Writer<'_>) -> Result<()> {
+        self.retained.reap(false).await;
+        let Some(live) = &mut self.live else { return Ok(()) };
+        let candidates = self.retained.candidates(live.session);
+        if candidates.is_empty() { return Ok(()); }
+        let Some(state) = live.room.snapshot.borrow().clone() else { return Ok(()) };
+        for (producer, desired, entered, confirmed) in candidates {
+            if self.pending_captures.values().any(|r| r.publication_id() == desired.id) { continue; }
+            let binding = capture_binding(&state, &desired.room_id);
+            if entered && binding.is_none() { continue; }
+            let current = state.publications.iter().find(|p| p.id == desired.id && p.room_id == desired.room_id
+                && p.session_id == live.session && p.kind == Kind::Screen);
+            let screen = desired.screen.as_ref().ok_or_else(|| anyhow!("invalid_screen_publication"))?;
+            let (step, command) = if !entered {
+                (RestoreCaptureStep::Enter, Command::EnterRoom { room_id: desired.room_id.clone(), password: None, invite_key: None })
+            } else if current.is_none() {
+                if confirmed { continue; }
+                (RestoreCaptureStep::Publish, Command::Publish { publication: PublicationInput {
+                    id: desired.id, room_id: desired.room_id.clone(), kind: Kind::Screen,
+                    source: Some(screen.source.clone()), video_settings: desired.video_settings,
+                } })
+            } else {
+                let current = current.unwrap();
+                let current_screen = current.screen.as_ref().ok_or_else(|| anyhow!("invalid_screen_publication"))?;
+                if current.paused != desired.paused {
+                    (RestoreCaptureStep::Configure, Command::SetPaused { publication_id: desired.id, paused: desired.paused })
+                } else if current_screen.direct_limit != screen.direct_limit {
+                    (RestoreCaptureStep::Configure, Command::SetScreenDirectLimit { publication_id: desired.id, limit: screen.direct_limit })
+                } else if current_screen.title != screen.title {
+                    (RestoreCaptureStep::Configure, Command::SetTitle { publication_id: desired.id, title: screen.title.clone() })
+                } else {
+                    let scope = CaptureScope { room_id: desired.room_id.clone(), binding_id: binding.unwrap(), publication_id: desired.id };
+                    let retained = self.retained.clone();
+                    if let Err(err) = live.await_peer(&self.pending_captures, socket, |peers| peers.attach_retained(retained, producer, scope)).await {
+                        if matches!(err.to_string().as_str(), "capture_unavailable" | "publication_unavailable") {
+                            self.retained.stop(producer);
+                        } else {
+                            return Err(err);
+                        }
+                    }
+                    continue;
+                }
+            };
+            let request_id = Uuid::new_v4().to_string();
+            self.pending_captures.insert(request_id.clone(), PendingCapture::Restore {
+                producer, publication: desired.id, room: desired.room_id, step,
+            });
+            write(socket, &command, Some(&request_id)).await?;
         }
         Ok(())
     }

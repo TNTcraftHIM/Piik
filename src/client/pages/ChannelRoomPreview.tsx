@@ -503,6 +503,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     startWatch: async (roomId, url) => {
       setWatchMode("owner"); setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "media", url },
         userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 } });
+      return "started";
     },
     joinWatch: async (_id, mode = "direct") => { await watchFailure("watch-join"); setReceiveMode(mode); setWatchMode(watchActivity?.playback.timeline === "program" ? "live-viewer" : "viewer"); },
     watchEmbedPreparation: () => undefined, cancelWatchPage: () => setPageSample(undefined),

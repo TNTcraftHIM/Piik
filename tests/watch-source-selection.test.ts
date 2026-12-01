@@ -165,7 +165,7 @@ test("when no offer starts, the start fails with the last reason and the page's 
 
 test("one address finds its own way: a media address starts, a webpage opens in the linked App", async () => {
   const { session, page } = pageSession("https://source.test/watch");
-  const started = vi.fn(async (..._call: unknown[]) => {}), opened = vi.fn(async (..._call: unknown[]) => {});
+  const started = vi.fn(async (..._call: unknown[]) => "started" as const), opened = vi.fn(async (..._call: unknown[]) => {});
   Object.assign(session, { startWatch: started, prepareWatchPage: opened });
   const view = (session as unknown as { view: { appConnected: boolean; pagePlayer: boolean } }).view;
   try {

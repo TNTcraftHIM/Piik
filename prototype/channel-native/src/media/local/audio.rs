@@ -1,5 +1,9 @@
 //! The publication's two PCM inputs share one optional Opus source and capture clock.
-use super::{encode_audio, RtpSource};
+use super::{encode_audio, RtpSource, CaptureOutput};
+#[cfg(test)]
+use std::sync::Arc;
+#[cfg(test)]
+use tokio::sync::Notify;
 use crate::{
     capture::{AudioCapture, AudioControl as CaptureControl, AudioFrame},
     media::Relay,
@@ -206,36 +210,24 @@ impl Control {
 }
 
 pub(super) fn start(
-    publication: Uuid,
     epoch: Instant,
     clock: SystemInstant,
-    ready_sources: mpsc::Sender<SourceReady>,
-    events: mpsc::Sender<Event>,
-    relay: Relay,
-    cancelled: watch::Receiver<bool>,
+    route: watch::Receiver<Option<CaptureOutput>>,
     joining: oneshot::Receiver<()>,
 ) -> (Control, JoinHandle<()>) {
     run(
-        publication,
         epoch,
         clock,
-        ready_sources,
-        events,
-        relay,
-        cancelled,
+        route,
         joining,
         AudioCapture::microphone,
     )
 }
 
 fn run(
-    publication: Uuid,
     epoch: Instant,
     clock: SystemInstant,
-    ready_sources: mpsc::Sender<SourceReady>,
-    events: mpsc::Sender<Event>,
-    relay: Relay,
-    mut cancelled: watch::Receiver<bool>,
+    mut route: watch::Receiver<Option<CaptureOutput>>,
     mut joining: oneshot::Receiver<()>,
     open_microphone: impl Fn(String) -> Result<AudioCapture> + Send + Sync + 'static,
 ) -> (Control, JoinHandle<()>) {
@@ -274,6 +266,8 @@ fn run(
         let mut output: Option<(rusty_opus::OpusEncoder, RtpSource, bool)> = None;
         let mut mix = Mix::default();
         let mut encoded = [0u8; 1500];
+        let mut attached_after = None;
+        let mut sink = route.borrow_and_update().clone();
         let work: Result<()> = async {
             'work: loop {
                 let mut response = None;
@@ -281,7 +275,15 @@ fn run(
                 tokio::select! {
                     biased;
                     _ = wait_stopped(&mut stop) => break,
-                    _ = wait_stopped(&mut cancelled) => break,
+                    changed = route.changed() => {
+                        if changed.is_err() { break; }
+                        sink = route.borrow_and_update().clone();
+                        attached_after = Some(Instant::now());
+                        output = None;
+                        mix = Mix::default();
+                        source.send_replace(None);
+                        continue;
+                    }
                     request = received.recv() => {
                         if pending.as_ref().is_some_and(|p| matches!(&p.kind, PreparingKind::System { cancelled, .. } if *cancelled.borrow())) { pending.take().unwrap().close().await; }
                         if prepared.as_ref().is_some_and(|p| *p.cancelled.borrow()) { if let Some(input) = prepared.take().unwrap().input { close(input).await; } }
@@ -386,7 +388,7 @@ fn run(
                     },
                     frame = async { system.as_mut().unwrap().capture.recv().await }, if system.is_some() => {
                         match frame {
-                            Some(Ok(frame)) => mix.push(0, frame),
+                            Some(Ok(frame)) => { if sink.is_some() { mix.push(0, frame); } }
                             end => { failed(system.take().unwrap(), &ended(end)).await; mix.clear(0); }
                         }
                         // The biased select reads system sound first. Include already queued
@@ -399,7 +401,7 @@ fn run(
                 }
                 if let Some(frame) = microphone_frame {
                     match frame {
-                        Some(Ok(frame)) => mix.push(1, frame),
+                        Some(Ok(frame)) => { if sink.is_some() { mix.push(1, frame); } }
                         end => {
                             failed(mic.take().unwrap(), &ended(end)).await;
                             mix.clear(1);
@@ -412,35 +414,37 @@ fn run(
                 if system.is_none() && mic.is_none() {
                     if let Some((_, old, _)) = output.take() {
                         tokio::select! {
-                            result = events.send(Event::CaptureAudioEnded { publication_id: publication, source: old.source.id }) => { result?; }
+                            _ = CaptureOutput::event(&route, |publication_id| Event::CaptureAudioEnded { publication_id, source: old.source.id }) => {}
                             _ = wait_stopped(&mut stop) => break 'work,
-                            _ = wait_stopped(&mut cancelled) => break 'work,
                         }
                         source.send_replace(None);
                     }
                     mix = Mix::default();
                 }
+                let Some(sink) = sink.as_ref() else { continue };
                 let mic_gain = microphone.volume;
                 while let Some(mut frame) = mix.pop(system.is_some() && mic.is_some(), mic_gain) {
+                    if attached_after.is_some_and(|start| frame.presentation_time < start) { continue; }
                     if output.is_none() {
                         let mut encoder = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
                         encoder.complexity = 10;
                         encoder.use_cbr = true;
                         let id = Uuid::new_v4();
-                        output = Some((encoder, RtpSource::new(id, publication, crate::peer::codec(), 111, epoch, clock)?, true));
+                        output = Some((encoder, RtpSource::new(id, sink.publication, crate::peer::codec(), 111, epoch, clock)?, true));
                         source.send_replace(Some(id));
                     }
                     let (encoder, rtp, first) = output.as_mut().unwrap();
                     let length = encode_audio(encoder, &mut frame.samples, *audio_settings.borrow(), &mut encoded)?;
                     let packets = rtp.packetizer.packetize_audio(encoded[..length].to_vec(), frame.presentation_time, frame.sample_position)?;
                     if *first {
+                        let mut attachment = route.clone();
                         tokio::select! {
-                            result = ready_sources.send(SourceReady { source: rtp.source.clone(), media: InitialMedia::Rtp(packets) }) => { result?; }
+                            result = sink.sources.send(SourceReady { source: rtp.source.clone(), media: InitialMedia::Rtp(packets) }) => { if result.is_err() { continue 'work; } }
                             _ = wait_stopped(&mut stop) => break 'work,
-                            _ = wait_stopped(&mut cancelled) => break 'work,
+                            _ = attachment.changed() => { continue 'work; },
                         }
                         *first = false;
-                    } else { for packet in packets { relay.write(rtp.source.id, packet); } }
+                    } else { for packet in packets { sink.relay.write(rtp.source.id, packet); } }
                 }
             }
             Ok(())
@@ -471,19 +475,15 @@ fn run(
         // The Driver removes this mixer's last source after joining it.
         // Keep that identity until either its end event is queued or that join.
         let last = *source.borrow();
-        if let Some(id) = last.filter(|_| !*stop.borrow() && !*cancelled.borrow()) {
+        if let Some(id) = last.filter(|_| !*stop.borrow()) {
             tokio::select! {
-                _ = events.send(Event::CaptureAudioEnded { publication_id: publication, source: id }) => { source.send_replace(None); },
-                _ = wait_stopped(&mut cancelled) => {},
-                _ = wait_stopped(&mut stop) => {},
+                _ = CaptureOutput::event(&route, |publication_id| Event::CaptureAudioEnded { publication_id, source: id }) => { source.send_replace(None); }
+                _ = wait_stopped(&mut stop) => {}
             }
         }
-        if !*cancelled.borrow() {
-            tokio::select! {
-                _ = events.send(Event::CaptureAudioStopped { publication_id: publication, owner: completion }) => {},
-                _ = wait_stopped(&mut cancelled) => {},
-                _ = &mut joining => {},
-            }
+        tokio::select! {
+            _ = CaptureOutput::event(&route, |publication_id| Event::CaptureAudioStopped { publication_id, owner: completion }) => {}
+            _ = &mut joining => {}
         }
     });
     (control, task)
@@ -953,14 +953,11 @@ mod tests {
                 let candidate_control = candidate.control();
                 let (opening, opened) = oneshot::channel();
                 let inputs = Mutex::new(VecDeque::from([(mic, None), (candidate, Some(opening))]));
+                let (_route_owner, route) = watch::channel(Some(CaptureOutput { publication: Uuid::new_v4(), sources, events, relay: Relay::default(), bandwidth: Arc::new(Notify::new()) }));
                 let (control, task) = run(
-                    Uuid::new_v4(),
                     epoch,
                     SystemInstant::now(epoch),
-                    sources,
-                    events,
-                    Relay::default(),
-                    cancelled,
+                    route,
                     joined,
                     move |_| {
                         let (input, opening) = inputs.lock().unwrap().pop_front().unwrap();
@@ -1060,6 +1057,55 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[tokio::test]
+    async fn reattached_mixer_waits_for_new_pcm_and_keeps_its_selected_input() -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let epoch = Instant::now();
+            let old_pub = Uuid::new_v4();
+            let fresh_pub = Uuid::new_v4();
+            let (sources, mut old_first) = mpsc::channel(4);
+            let (events, _events) = mpsc::channel(8);
+            let old_relay = Relay::default();
+            let (_cancel, cancelled) = watch::channel(false);
+            let mut mixer = super::super::AudioProducer::start(old_pub, sources, events.clone(), old_relay.clone(), cancelled);
+            let (system, pcm, joined) = AudioCapture::fixture(true)?;
+            let input = system.control();
+            let (lease, started, _) = mixer.control.prepare_system(Some(system)).await?;
+            started.await??;
+            mixer.control.commit_system(&lease).await?;
+            pcm.send(frame(epoch, 0, [0.1, 0.2])).await?;
+            let old = old_first.recv().await.unwrap().source.id;
+            let (target, mut old_packets) = mpsc::channel(4);
+            old_relay.set(old, vec![target]);
+            let mut current = mixer.control.source.clone();
+            mixer.output.send_replace(None);
+            current.wait_for(Option::is_none).await?;
+            assert!(!input.is_stopped());
+            let (sources, mut fresh_first) = mpsc::channel(4);
+            let relay = Relay::default();
+            mixer.output.send_replace(Some(CaptureOutput { publication: fresh_pub, sources, events, relay, bandwidth: Arc::new(Notify::new()) }));
+            // Both blocks reach the mixer after attachment. Their capture times distinguish
+            // PCM already acquired before approval from genuinely new content.
+            pcm.send(frame(epoch - Duration::from_secs(1), 20, [0.1, 0.2])).await?;
+            pcm.send(frame(Instant::now() + Duration::from_millis(5), 40, [0.3, 0.4])).await?;
+            let fresh = fresh_first.recv().await.unwrap();
+            assert_eq!(fresh.source.publication_id, fresh_pub);
+            assert_ne!(fresh.source.id, old);
+            assert!(old_packets.try_recv().is_err());
+            let InitialMedia::Rtp(packets) = fresh.media else { panic!("expected new audio RTP") };
+            let mut reference = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
+            reference.complexity = 10;
+            reference.use_cbr = true;
+            let mut encoded = [0; 1500];
+            let length = encode_audio(&mut reference, &mut [0.3, 0.4].repeat(960), *mixer.control.settings.borrow(), &mut encoded)?;
+            assert_eq!(&packets[0].payload[..], &encoded[..length]);
+            mixer.close().await;
+            joined.await?;
+            Ok(())
+        }).await?
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
     async fn independent_inputs_retain_one_opus_source_and_join_on_cancel() -> Result<()> {
         crate::diagnostics::install()?;
         use std::sync::Mutex;
@@ -1089,14 +1135,11 @@ mod tests {
             ]));
             let microphone_opens = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let opened_microphones = microphone_opens.clone();
+            let (_route_owner, route) = watch::channel(Some(CaptureOutput { publication, sources, events, relay: relay.clone(), bandwidth: Arc::new(Notify::new()) }));
             let (control, task) = run(
-                publication,
                 epoch,
                 clock,
-                sources,
-                events,
-                relay.clone(),
-                cancelled,
+                route,
                 joined,
                 move |device| {
                     if device == "missing" {

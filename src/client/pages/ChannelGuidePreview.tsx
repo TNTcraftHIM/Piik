@@ -243,7 +243,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     sourceSelectionCommitting: () => false,
     browserCapturePreparation: () => undefined,
     pagePlayer: false, externalScreenInputAvailable: false, watchPage: () => undefined, watchPreview: () => undefined,
-    startWatch: async () => received(),
+    startWatch: async () => { received(); return "started"; },
     prepareWatchEmbed: async () => { throw new Error("watch_media_unsupported"); },
     confirmWatchPreview: async () => { throw new Error("watch_source_unavailable"); },
     discardWatchPreview: async () => { throw new Error("watch_source_unavailable"); },

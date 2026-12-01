@@ -267,6 +267,7 @@ fn run(
             },
             Some(settings.fps),
         );
+        let (fitted, _) = video_codec.encoding_settings(fitted, Some(fitted.fps));
         if fps != fitted.fps {
             fps = fitted.fps;
             cadence.set_fps(fps);

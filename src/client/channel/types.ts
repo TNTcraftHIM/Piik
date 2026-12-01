@@ -102,6 +102,7 @@ export interface ChannelView {
   appPort?: number;
   backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
   ownedScreens: ReadonlySet<string>;
+  nativeShares?: readonly { id: string; roomId: string; roomName: string; title: string }[];
   /** Local playback provenance, independent of this page's capture controls. */
   localScreens: ReadonlySet<string>;
   state: ChannelSnapshot | null;
@@ -146,7 +147,7 @@ export interface ChatAttachmentPreparation {
 export type HostMediaTarget = "domain" | "app" | "browser";
 
 export interface ChannelActions {
-  startWatch(roomId: string, url: string): Promise<void>;
+  startWatch(roomId: string, url: string): Promise<"started" | "choosing">;
   /** Starts from one address; "choosing" means its page or embedded player now asks its sharer which video. */
   watchTogether(roomId: string, url: string): Promise<"started" | "choosing">;
   confirmWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;

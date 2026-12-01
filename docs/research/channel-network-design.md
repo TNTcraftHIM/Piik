@@ -252,6 +252,11 @@ playlist; an opaque or failed inspection retains the original-player/App-forward
 choice instead of assuming VOD. Explicit known files and declared ordinary
 viewer timelines retain their existing paths.
 
+When a direct media URL has an uncertain timeline, the sharer can play it
+privately. Sharing can begin once the player reports a finite positive duration
+and a seekable range containing the current position, even while the rest of
+the file is still loading. Known files start normally once ready.
+
 Preparing another source preserves the current one. Cancellation during
 preparation releases only the candidate. The room confirms the replacement
 when the new source is submitted. The sharer identifies the prior activity when
@@ -266,6 +271,13 @@ input permission are not transferred.
 Native capture retirement uses the App's current capture lease and releases it
 after room confirmation; a refusal preserves that capture. Ordinary stop remains
 immediate and prevents a pending confirmation from restoring the player.
+
+If the site connection or room session drops, the App keeps a committed capture
+while the selecting page retains control of the App. The sharer can still stop
+capture locally. After fresh room admission, the App can publish the same
+device again under a new publication. Viewers must subscribe again.
+Stopping capture, losing the page or its App control connection, a denied
+rejoin, or device failure ends the capture.
 
 A viewer's selected stage window can outlive its media. When a source stops,
 the window retains its title and sharer while playback resources retire.

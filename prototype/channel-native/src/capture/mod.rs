@@ -279,6 +279,61 @@ impl VideoCodec {
     }
 }
 
+#[cfg(any(feature = "capture", test))]
+const MAX_H264_CODED_AXIS_PIXELS: u32 = 8192;
+
+#[cfg(any(feature = "capture", test))]
+impl VideoCodec {
+    /// Constrain this encoder's fitted output format. Source-timed transcodes supply
+    /// None because their nominal FPS is a decoder hint, not a capture request.
+    fn encoding_settings(self, requested: Settings, capture_fps: Option<u32>) -> (Settings, Option<u32>) {
+        if self == Self::Vp8 {
+            return (requested, capture_fps);
+        }
+        let limits = h264_reader::nal::sps::Level::L5_2.limits().unwrap();
+        let mut frame_budget = limits.max_fs;
+        if requested.degradation_preference == DegradationPreference::MaintainFramerate {
+            if let Some(fps) = capture_fps {
+                frame_budget = frame_budget.min((limits.max_mbps / fps).max(1));
+            }
+        }
+
+        // Preserve the source aspect and account for partial edge macroblocks.
+        // The 8192 axis ceiling matches the native H.264 storage boundary.
+        let longest = requested.width.max(requested.height);
+        let fit = |edge: u32| {
+            let even = |pixels: u32| {
+                let scaled = u64::from(pixels) * u64::from(edge) / u64::from(longest);
+                (scaled as u32 & !1).max(2)
+            };
+            (even(requested.width), even(requested.height))
+        };
+        let macroblocks = |(width, height): (u32, u32)| width.div_ceil(16) * height.div_ceil(16);
+        let mut hi = longest.min(MAX_H264_CODED_AXIS_PIXELS) / 2;
+        let mut lo = 1;
+        if macroblocks(fit(hi * 2)) > frame_budget {
+            while lo < hi {
+                let mid = lo + (hi - lo).div_ceil(2);
+                if macroblocks(fit(mid * 2)) <= frame_budget {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+        }
+        let (width, height) = fit(hi * 2);
+        let level_fps = limits.max_mbps / macroblocks((width, height));
+        let admission_fps = capture_fps.map_or(level_fps, |fps| fps.min(level_fps));
+        let settings = Settings {
+            width,
+            height,
+            fps: requested.fps.min(admission_fps),
+            ..requested
+        };
+        (settings, Some(admission_fps))
+    }
+}
+
 pub fn video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
     #[cfg(all(feature = "capture", target_os = "linux"))]
     if !linux::encoding_available()? {
@@ -534,6 +589,48 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn h264_ceiling_survives_window_growth_and_keeps_source_timing() {
+        let requested = super::Settings {
+            width: 3840, height: 2160, fps: 120, bitrate: 80_000_000,
+            degradation_preference: super::DegradationPreference::MaintainResolution,
+        };
+        let (effective, rate) = super::VideoCodec::H264.encoding_settings(requested, Some(120));
+        assert_eq!((effective.width, effective.height, effective.fps, rate), (3840, 2160, 64, Some(64)));
+        assert_eq!(effective.bitrate, requested.bitrate);
+        for (w, h, fps) in [(640., 360., 120), (3840., 2160., 64), (640., 360., 120)] {
+            let fitted = requested.fitted(w, h);
+            let (configured, cap) = super::VideoCodec::H264.encoding_settings(fitted, Some(120));
+            assert_eq!((configured.fps, cap), (fps, Some(fps)));
+        }
+        let wide = super::Settings { degradation_preference: super::DegradationPreference::MaintainFramerate, ..requested }.fitted(3840., 720.);
+        assert_eq!(super::VideoCodec::H264.encoding_settings(wide, Some(120)), (wide, Some(120)));
+        let nominal = super::Settings { fps: 30, ..requested };
+        let (effective, limit) = super::VideoCodec::H264.encoding_settings(nominal, None);
+        assert_eq!((effective.fps, limit), (30, Some(64)));
+        let mut cadence = super::cadence::Cadence::new(limit.unwrap());
+        let admitted = (0..240).filter(|i| cadence.accept(i * 10_000_000 / 120)).count();
+        assert_eq!(admitted, 128);
+        assert_eq!(super::VideoCodec::Vp8.encoding_settings(requested, Some(120)), (requested, Some(120)));
+        assert_eq!(super::VideoCodec::Vp8.encoding_settings(nominal, None), (nominal, None));
+    }
+
+    #[test]
+    fn h264_spatial_fit_accounts_for_padded_edges() {
+        for (width, height) in [(7680, 4320), (4320, 7680), (8192, 8192), (16_384, 2), (3842, 2162)] {
+            let requested = super::Settings {
+                width, height, fps: 120, bitrate: 20_000_000,
+                degradation_preference: super::DegradationPreference::MaintainFramerate,
+            };
+            let (s, rate) = super::VideoCodec::H264.encoding_settings(requested, Some(120));
+            let mbs = s.width.div_ceil(16) * s.height.div_ceil(16);
+            assert!(s.width <= width.min(8192) && s.height <= height.min(8192));
+            assert!(s.width % 2 == 0 && s.height % 2 == 0);
+            assert_eq!((s.fps, rate), (120, Some(120)));
+            assert!(mbs <= 36_864 && mbs * s.fps <= 2_073_600);
+        }
+    }
+
     #[cfg(all(feature = "capture", target_os = "windows"))]
     #[test]
     fn software_h264_probe_failure_preserves_vp8() {

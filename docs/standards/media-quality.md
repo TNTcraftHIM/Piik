@@ -230,12 +230,16 @@ large input. Visible dimensions come from the platform's display or clean
 aperture, separately from coded storage: a valid 3840x2160 picture is stored in a
 3840x2176 surface.
 
-Candidate capture admits even dimensions up to 8192 per axis and 36,864
-16x16 macroblocks per picture, including alignment. Its shared codec budget
-follows H.264 Level 5.2: 2,073,600 macroblocks per second and a 240 Mbps video
-bitrate ceiling; capture scheduling is separately limited to 240 fps.
-This admits 1080p240, 1440p144, 5120x1440 at 60 fps and landscape/portrait
-4K60. It does not admit a full 8K picture. Decoder coded-picture and
+The current sharing controls accept even dimensions up to 8192 per axis, 240 fps
+and 240 Mbps. Changing resolution preserves the requested frame rate. Browser
+WebRTC adapts the request to the chosen source and encoder. Native H.264
+encoders fit dimensions and cadence to the supported Level 5.2 frame and
+processing bounds, including partial macroblocks. A preference for frame rate
+can reduce the fitted size to retain cadence. Native VP8 uses the requested
+ceiling through its own encoder. Encoders and devices determine attainable
+output.
+
+Decoder coded-picture and
 reference-picture storage follow the Level 5.2 row of
 [H.264 Table A-1](https://www.itu.int/rec/T-REC-H.264), which keeps Level 5.1's
 storage and raises only throughput. These are admission limits, not a device

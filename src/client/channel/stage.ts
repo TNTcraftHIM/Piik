@@ -227,6 +227,8 @@ export class Stage {
     if (this.share?.id === id && !this.selection && !this.screenPresent(id)) this.share = undefined;
   }
 
+  restoreScreen(share: ScreenShare): void { this.share = share; }
+
   screenRemoved(id: string): void {
     if (this.share?.id === id) this.share = undefined;
   }

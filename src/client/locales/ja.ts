@@ -236,6 +236,7 @@ export const ja = {
   "screen.grid": "グリッド",
   "screen.focusView": "フォーカス表示",
   "screen.focus": "フォーカス",
+  "watch.privatePreviewWaiting": "動画を再生して、同期して共有できるか確認してください。",
   "watch.privatePreviewHelp": "共有を始める前に、動画の内容を確認してください。",
   "watch.privatePreviewPosition": "プレビューの再生位置",
   "screen.localPreview": "ローカルプレビュー",

@@ -456,6 +456,7 @@ pub(crate) struct Engine {
     handle: Transport,
     sockets: Vec<Arc<UdpIo>>,
     connectivity_tasks: JoinSet<()>,
+    refreshed_bases: Option<mpsc::Sender<discovery::Base>>,
     #[cfg(not(target_os = "android"))]
     host_refresh: Option<HostRefresh>,
     nat64: Option<nat64::Bootstrap>,
@@ -1043,7 +1044,12 @@ impl Runtime {
                 .refresh_host_candidates(monitor, socket, seen)
         });
         let shared_hosts = bases.iter().filter(|b| handle.shares(&b.socket)).map(|b| b.local).collect();
-        let linear_ufrag = linear.then(|| rtc.direct_api().local_ice_credentials().ufrag);
+        let generation = rtc.direct_api().local_ice_credentials().ufrag;
+        #[cfg(not(target_os = "android"))]
+        let watch_bases = refresh.is_some() && urls.iter().any(|url| !url.is_turn);
+        #[cfg(target_os = "android")]
+        let watch_bases = false;
+        let (new_bases, updates) = mpsc::channel(super::MAX_ICE_CANDIDATES);
         let engine = Engine {
             #[cfg(test)]
             test_drop_stun: false,
@@ -1064,6 +1070,7 @@ impl Runtime {
             handle: handle.clone(),
             sockets,
             connectivity_tasks: JoinSet::new(),
+            refreshed_bases: watch_bases.then_some(new_bases),
             #[cfg(not(target_os = "android"))]
             host_refresh: None,
             nat64: (!local_input && (has_ipv6 || can_refresh_ipv6))
@@ -1099,7 +1106,7 @@ impl Runtime {
                 Box::new(engine),
                 (!local_input).then(|| {
                     (
-                        discovery::Config::new(bases, &urls, linear_ufrag),
+                        discovery::Config::new(bases, &urls, generation, linear, updates),
                         turn::Setup {
                             urls,
                             ready: turn_ready,
@@ -1887,6 +1894,7 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
 impl Engine {
     #[cfg(not(target_os = "android"))]
     fn stop_host_refresh(&mut self) {
+        self.refreshed_bases.take();
         if let Some(watcher) = &mut self.host_refresh {
             watcher.stop.take();
         }
@@ -1900,6 +1908,15 @@ impl Engine {
         }
         for candidate in candidates {
             if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+                let local = candidate.addr();
+                if local.is_ipv4() {
+                    if let Some(updates) = &self.refreshed_bases {
+                        let wildcard = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), local.port());
+                        if let Some(socket) = self.sockets.iter().find(|s| s.local_addr().ok() == Some(wildcard)) {
+                            let _ = updates.try_send(discovery::Base { socket: socket.clone(), local });
+                        }
+                    }
+                }
                 if candidate.addr().is_ipv4() && self.handle.shares_ipv4() {
                     self.shared_hosts.push(candidate.addr());
                     shared.push(candidate.clone());

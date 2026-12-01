@@ -314,7 +314,8 @@ impl Encoder {
         clock: CaptureClock,
         timing: super::FrameTiming,
     ) -> Result<()> {
-        let (device, mut current) = {
+        let requested_max = (timing == FrameTiming::Capture).then_some(settings.fps);
+        let (device, fitted_initial) = {
             let mut state = shared.state.lock().unwrap();
             loop {
                 if state.stop {
@@ -330,6 +331,7 @@ impl Encoder {
                 state = shared.changed.wait(state).unwrap();
             }
         };
+        let (mut current, initial_limit) = VideoCodec::H264.encoding_settings(fitted_initial, requested_max);
         let mut encoder = Self::new(&device, current, shared.clone())?;
         let mut converter = Converter::new(&device, current)?;
         let mut need_input = 0;
@@ -342,9 +344,9 @@ impl Encoder {
         let mut rate_control_fps = current.fps;
         let mut last_rate_update_ms = 0;
         let mut policy = QualityPolicy::new(VideoCodec::H264, settings.degradation_preference, 0);
-        let requested_max = (timing == FrameTiming::Capture).then_some(settings.fps);
-        let mut frame_limit = requested_max;
-        let mut cadence = Cadence::new(settings.fps);
+        let mut codec_limit = initial_limit;
+        let mut frame_limit = initial_limit;
+        let mut cadence = Cadence::new(initial_limit.unwrap_or(settings.fps));
         let mut dropper = FrameDropper::new();
         let mut admission_rate = AdmissionRate::default();
         let mut target_kbps = settings.bitrate as f32 / 1000.0;
@@ -390,7 +392,7 @@ impl Encoder {
                     fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
                 },
             );
-            let next_limit = policy.restrictions().frame_rate_limit(requested_max);
+            let next_limit = policy.restrictions().frame_rate_limit(codec_limit);
             if next_limit != frame_limit {
                 frame_limit = next_limit;
                 cadence = Cadence::new(frame_limit.unwrap_or(settings.fps));
@@ -450,11 +452,12 @@ impl Encoder {
                                     ),
                                     requested_max,
                                 );
+                                let (next, limit) = VideoCodec::H264.encoding_settings(next, requested_max);
+                                codec_limit = limit;
                                 state.force_keyframe = true;
                                 next
                             };
-                            current.width = next.width;
-                            current.height = next.height;
+                            current = next;
                             encoder
                                 .resize(current, rate_control_fps)
                                 .context("hardware H264 resize")?;
@@ -475,6 +478,7 @@ impl Encoder {
                         ),
                         requested_max,
                     );
+                    let (next, _) = VideoCodec::H264.encoding_settings(next, requested_max);
                     if (next.width, next.height) != (current.width, current.height) {
                         // The raw slot retains the latest source during the drain;
                         // old access units keep their order and the same clock.

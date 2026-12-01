@@ -367,7 +367,11 @@ const preparationAttemptSchema = z.object({
 });
 export type NativePreparation = z.infer<typeof preparationAttemptSchema>;
 
+const reboundSchema = z.object({ type: z.literal("capture_rebound"), previousPublicationId: z.uuid(), publicationId: z.uuid(), captureId: z.uuid(), sessionId: z.uuid(), roomId: z.string() });
+export type NativeCaptureRebound = z.infer<typeof reboundSchema>;
+
 type ChannelAppHandlers = {
+  onCaptureRebound?: (event: NativeCaptureRebound) => void;
   onClose: () => void;
   onCaptureState: (publicationId: string, error?: "capture_audio_failed" | "capture_failed") => void;
   onInputState?: (publicationId: string, state: ChannelRemoteControlState) => void;
@@ -537,6 +541,20 @@ export class ChannelApp {
           const { publicationId } = captureAudioFailureSchema.parse(reply);
           failure = "consumer";
           if (this.captures.has(publicationId) || this.prepared.has(publicationId)) handlers.onCaptureState(publicationId, "capture_audio_failed");
+          return;
+        }
+        if (reply.type === "capture_rebound") {
+          const event = reboundSchema.parse(reply);
+          failure = "consumer";
+          const capture = this.captures.get(event.previousPublicationId);
+          if (capture?.id !== event.captureId) return;
+          this.captures.delete(event.previousPublicationId);
+          this.captures.set(event.publicationId, capture);
+          const audio = this.audioStates.get(event.previousPublicationId);
+          this.audioStates.delete(event.previousPublicationId);
+          if (audio) this.audioStates.set(event.publicationId, audio);
+          handlers.onCaptureRebound?.(event);
+          handlers.onCaptureControlsChanged?.(event.publicationId);
           return;
         }
         if (reply.type === "capture_ended") {
@@ -926,12 +944,13 @@ export class ChannelApp {
       this.audioStates.delete(publicationId);
       return;
     }
+    const capture = this.captures.get(publicationId);
     const active = this.captures.delete(publicationId);
     const external = this.externalInputs.delete(publicationId);
     this.audioStates.delete(publicationId);
     const prepared = this.prepared.delete(publicationId);
     if (!active && !prepared && !external) return;
-    if (this.connected) await this.request({ type: "stop_capture", publicationId });
+    if (this.connected) await this.request({ type: "stop_capture", publicationId, captureId: capture?.kind === "capture" ? capture.id : undefined });
   }
 
   async inputPolicy(publicationId: string, policy: { mode: RemoteControlMode; password?: string; simultaneous?: boolean }): Promise<void> {
@@ -953,8 +972,11 @@ export class ChannelApp {
     return stopShortcutSchema.parse(result);
   }
 
-  stopCaptures(): void {
-    for (const id of new Set([...this.screens, ...this.prepared.keys()])) void this.stopCapture(id).catch(() => {});
+  stopCaptures(retained?: { has(publicationId: string): boolean }): void {
+    for (const id of new Set([...this.screens, ...this.prepared.keys()])) {
+      if (!retained?.has(id)) void this.stopCapture(id).catch(() => {});
+      else void this.cancelCapture(id).catch(() => {});
+    }
   }
 
   close(error = new Error("app_disconnected")): void {

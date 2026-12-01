@@ -550,6 +550,8 @@ async fn failed_pair_retirement_reports_child_panic_after_sibling_closes() -> Re
     let child_id = child.id();
     driver.retiring_pair = Some(child);
     let mut peers = NativePeers {
+        #[cfg(feature = "capture")]
+        capture_owner: None,
         watches: driver.watches.receiver(),
         cancel,
         input: mpsc::channel(1).0,

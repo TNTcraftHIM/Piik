@@ -300,6 +300,7 @@ export const en: Record<CopyKey, string> = {
   "screen.grid": "Grid",
   "screen.focusView": "Focus view",
   "screen.focus": "Focus",
+  "watch.privatePreviewWaiting": "Play the video to check whether it can be shared in sync.",
   "watch.privatePreviewHelp": "Check the video before you start sharing.",
   "watch.privatePreviewPosition": "Preview position",
   "screen.localPreview": "Local preview",

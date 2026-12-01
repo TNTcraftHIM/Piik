@@ -354,6 +354,8 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
         signer,
         hosting: None,
         opening: BTreeMap::new(),
+        #[cfg(feature = "capture")]
+        retained: Default::default(),
         pending_captures: BTreeMap::new(),
         snapshot_job: None,
         room_discovery: None,

@@ -32,6 +32,31 @@ pub(crate) use audio::{AudioLeaseControl, Control as AudioControl};
 
 pub(crate) use super::encodings::VideoDemand;
 
+/// The current room publication can be replaced while the capture device stays open.
+#[derive(Clone)]
+pub(crate) struct CaptureOutput {
+    pub publication: Uuid,
+    pub sources: mpsc::Sender<SourceReady>,
+    pub events: mpsc::Sender<Event>,
+    pub relay: Relay,
+    pub bandwidth: Arc<Notify>,
+}
+
+impl CaptureOutput {
+    pub async fn event(
+        current: &watch::Receiver<Option<Self>>,
+        make: impl FnOnce(Uuid) -> Event,
+    ) {
+        let mut observed = current.clone();
+        let Some(output) = observed.borrow_and_update().clone() else { return };
+        tokio::select! {
+            biased;
+            _ = observed.changed() => {}
+            _ = output.events.send(make(output.publication)) => {}
+        }
+    }
+}
+
 /// A picture worker owns only its capture and encoders.
 #[derive(Clone)]
 pub(crate) struct Control {
@@ -48,6 +73,9 @@ struct VideoSettingsRequest {
 impl Control {
     pub fn settings(&self) -> Settings {
         *self.video_settings.borrow()
+    }
+    pub async fn stopped(&self) {
+        let _ = self.video.stopped().await;
     }
     pub async fn configure_video(&self, settings: Settings) -> Result<()> {
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
@@ -97,6 +125,7 @@ impl Control {
 /// One publication retains its mixer, microphone and RTP clock across pictures.
 pub(crate) struct AudioProducer {
     pub control: AudioControl,
+    pub output: watch::Sender<Option<CaptureOutput>>,
     task: JoinHandle<()>,
     joining: Option<oneshot::Sender<()>>,
 }
@@ -106,22 +135,21 @@ impl AudioProducer {
         ready_sources: mpsc::Sender<SourceReady>,
         events: mpsc::Sender<Event>,
         relay: Relay,
-        cancelled: watch::Receiver<bool>,
+        _cancelled: watch::Receiver<bool>,
     ) -> Self {
         let epoch = Instant::now();
         let (joining, joined) = oneshot::channel();
-        let (control, task) = audio::start(
+        let (output, route) = watch::channel(Some(CaptureOutput {
             publication,
-            epoch,
-            SystemInstant::now(epoch),
-            ready_sources,
+            sources: ready_sources,
             events,
             relay,
-            cancelled,
-            joined,
-        );
+            bandwidth: Arc::new(Notify::new()),
+        }));
+        let (control, task) = audio::start(epoch, SystemInstant::now(epoch), route, joined);
         Self {
             control,
+            output,
             task,
             joining: Some(joining),
         }
@@ -140,6 +168,8 @@ impl AudioProducer {
 
 pub(crate) struct Producer {
     pub video: Uuid,
+    pub output: watch::Sender<Option<CaptureOutput>>,
+    pub source: Arc<OnceLock<Source>>,
     #[cfg(target_os = "windows")]
     pub execution: EncodingExecution,
     pub control: Control,
@@ -242,6 +272,14 @@ impl Producer {
         };
         let (ready, started) = oneshot::channel();
         let (demands, requests) = watch::channel(Vec::new());
+        let source = Arc::new(OnceLock::new());
+        let (output, route) = watch::channel(Some(CaptureOutput {
+            publication: publication_id,
+            sources: ready_sources.clone(),
+            events,
+            relay: Relay::default(),
+            bandwidth: bandwidth_changed,
+        }));
         let task = tokio::spawn(encodings::run(
             capture,
             settings,
@@ -252,15 +290,17 @@ impl Producer {
             control.clone(),
             ready,
             ready_sources,
-            events,
+            route,
+            source.clone(),
             cancelled,
             requests,
             changes,
-            bandwidth_changed,
         ));
         Ok((
             Self {
                 video,
+                output,
+                source,
                 #[cfg(target_os = "windows")]
                 execution,
                 control,
@@ -384,6 +424,26 @@ pub(crate) mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[cfg(target_os = "windows")]
+    pub(crate) fn selected_video(publication: Uuid) -> Result<Producer> {
+        let frames = crate::capture::Frames::new(crate::capture::FrameTiming::Source)?;
+        let epoch = Instant::now();
+        let feed = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
+        let codec = RtpCodec { mime_type: "video/VP8".into(), clock_rate: 90000, ..Default::default() };
+        feed.set_codec(codec)?;
+        let video = Uuid::new_v4();
+        let source = Source { id: video, publication_id: publication, origin: SourceOrigin::Local,
+            kind: MediaKind::Video, layers: None, feed: SourceFeed::Video(feed) };
+        let control = Control { video: frames.control(), codec: Arc::new(OnceLock::from(VideoCodec::Vp8)),
+            video_settings: watch::channel(Settings { width: 640, height: 360, fps: 30, bitrate: 1_000_000,
+                degradation_preference: crate::capture::DegradationPreference::Balanced }).0, video_requests: mpsc::channel(1).0 };
+        let stopping = control.clone();
+        let task = tokio::spawn(async move { stopping.stopped().await; None });
+        Ok(Producer { video, execution: EncodingExecution::Auto, source: Arc::new(OnceLock::from(source)),
+            output: watch::channel(None).0, task: Some(task), demands: watch::channel(vec![]).0, control,
+            system_audio: Some(AudioControl::fixture().1) })
+    }
+
     pub(crate) fn active_audio_fixture() -> AudioProducer {
         let (control, _, requests) = AudioControl::fixture_with_receiver();
         let (joining, joined) = oneshot::channel();
@@ -391,7 +451,7 @@ pub(crate) mod tests {
             let _ = joined.await;
             drop(requests);
         });
-        AudioProducer { control, task, joining: Some(joining) }
+        AudioProducer { control, output: watch::channel(None).0, task, joining: Some(joining) }
     }
 
     pub(crate) fn controlled_audio_retirement(
@@ -413,6 +473,7 @@ pub(crate) mod tests {
         });
         AudioProducer {
             control,
+            output: watch::channel(None).0,
             task,
             joining: Some(joining),
         }
@@ -429,8 +490,8 @@ pub(crate) mod tests {
             let (events, _events) = mpsc::channel(1);
             let (_cancel, cancelled) = watch::channel(false);
             let (_joining, joined) = oneshot::channel();
-            let (audio, audio_task) = audio::start(Uuid::new_v4(), epoch, SystemInstant::now(epoch),
-                sources, events, Relay::default(), cancelled, joined);
+            let (_output, route) = watch::channel(Some(CaptureOutput { publication: Uuid::new_v4(), sources, events, relay: Relay::default(), bandwidth: Arc::new(Notify::new()) }));
+            let (audio, audio_task) = audio::start(epoch, SystemInstant::now(epoch), route, joined);
             let previous = Settings { degradation_preference: piik_channel_core::wire::DegradationPreference::Balanced,  width: 640, height: 360, fps: 30, bitrate: 1_000_000 };
             let next = Settings { degradation_preference: piik_channel_core::wire::DegradationPreference::MaintainFramerate, ..previous };
             let (video_settings, _) = watch::channel(previous);

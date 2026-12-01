@@ -299,6 +299,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const publications = state?.publications ?? [];
   const screens = publications.filter(value => value.kind === "screen");
   const mine = screens.filter(value => channel.ownedScreens.has(value.id));
+  const nativeShares = channel.nativeShares ?? [];
+  const retainedShares = nativeShares.filter(share => !mine.some(screen => screen.id === share.id));
   const screenStages = new Map(screens.map(publication => {
     const stage = channel.ownedScreens.has(publication.id) ? undefined : channel.receiveStage(publication.id);
     const peer = stage?.peerId && state ? stagePeer(state, publication, stage.peerId) : undefined;
@@ -568,7 +570,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     <div className="c3-living-actions">
       <div ref={voiceSlot} className="c3-room-slot" />
       {room && can(room, "read") && <ChannelShareControl variant="split" publicationId={ownShare?.id} watchActivityId={ownShare ? undefined : ownWatch?.id}
-            stopAction={stopOwnShare && { run: stopOwnShare, busy: busy("stop", ownShareId), disabled: !connected }} compact={phone || roomListCompact} channel={channel} roomId={roomId} onWatch={() => openWatchSource(roomId)}
+            stopAction={stopOwnShare && { run: stopOwnShare, busy: busy("stop", ownShareId), disabled: !connected && !nativeShares.some(share => share.id === ownShareId) }} compact={phone || roomListCompact} channel={channel} roomId={roomId} onWatch={() => openWatchSource(roomId)}
             disabled={!connected || !room.available} openRequested={pickerRoom === roomId} onPickerRequestHandled={() => setPickerRoom(null)} startAction={shareStart} onStopScreen={stopScreen} />}
       {chatInBar && (chatToggle || <span className="c3-action-space" aria-hidden="true" />)}
     </div>
@@ -694,7 +696,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <span className="c3-notice-message">{t(roomOpenFailure.message)} {can(room, "read") && <RoomHostingNote channel={channel} room={room} />}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></div>
           : room && can(room, "read") && !room.available && <div className="c3-notice" role="status"><Glyph name="couch" size={20} />
           <span className="c3-notice-message">{t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")} <RoomHostingNote channel={channel} room={room} /></span></div>}
-        {otherScreens.length > 0 && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
+        {(otherScreens.length > 0 || retainedShares.length > 0) && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
+          {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
+            <Glyph name="cast" size={17} />
+            <div className="c3-activity-description"><strong>{share.title}</strong><span className="c3-activity-room">{share.roomName}</span></div>
+            <Btn icon="stop" quiet size="dense" tone="danger" title={{ text: t("channel.previewPage.stopSharingSource", { title: share.title }) }} cap="host.stop"
+              busy={busy("stop", share.id)} disabled={busy("stop", share.id)} onClick={() => stopScreen(share.roomId, share.id)} />
+          </div>)}
           {otherScreens.map(source => {
             const watch = "playback" in source;
             const ended = !("source" in source);
