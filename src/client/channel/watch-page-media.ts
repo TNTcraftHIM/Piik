@@ -48,7 +48,6 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
           }));
           checking.throwIfAborted();
           const mpd = mpdCandidates.map(candidate => ({ ...current.mpd.find(value => value.candidate.id === candidate.id), candidate }));
-          checking.throwIfAborted();
           current = { choices, indexed, mpd, retryIndexed: indexed.some(choice => choice.error) ? retryIndexed : undefined };
         } catch (error) {
           signal.throwIfAborted();

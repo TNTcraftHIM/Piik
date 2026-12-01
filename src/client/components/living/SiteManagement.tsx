@@ -61,14 +61,13 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
     }
   }, [Boolean(detail)]);
   function edit(origin?: string) {
-    if (busy) return;
     focusReturn.current = { origin, index: origin ? origins.indexOf(origin) : -1 };
     setBookmarkError(undefined);
     setDetail({ origin, draft: bookmarks.find(site => site.origin === origin) ?? { name: "", origin: origin ?? currentOrigin ?? "" } });
   }
-  function back() { if (!busy) { setDetail(undefined); setBookmarkError(undefined); } }
+  function back() { setDetail(undefined); setBookmarkError(undefined); }
   async function save(remove = false) {
-    if (!detail || busy) return;
+    if (!detail) return;
     if (!remove && !canSaveBookmark) return;
     const url = draftURL;
     if (!remove && !url) { setBookmarkError("client.bookmarks.invalidAddress"); return; }

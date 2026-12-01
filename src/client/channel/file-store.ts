@@ -93,7 +93,7 @@ export class FileStore {
   }
 
   async retain(entry: RetainedFile, limits: FileRetentionLimits, allowed: () => boolean = () => true): Promise<{ file: File | null; evicted: ChannelFileKey[] }> {
-    if (entry.file.size > limits.maxRetainedBytes || limits.maxRetainedFiles < 1) return Promise.reject(new Error("file_retention_limit"));
+    if (entry.file.size > limits.maxRetainedBytes) return Promise.reject(new Error("file_retention_limit"));
     if (!allowed()) return { file: null, evicted: [] };
     // IndexedDB can preserve a File's dependency on its backing path. Stream
     // cacheable bytes into an independent browser Blob before releasing that path.

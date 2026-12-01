@@ -234,7 +234,6 @@ export interface ChannelActions {
   importRoomCopy(archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }>;
   restoreRoomBackup(archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }>;
   enterRoom(roomId: string, password: string): Promise<void>;
-  invitationPending(roomId: string): boolean;
   createRoomInvite(roomId: string): Promise<string>;
   getRoomInvite(roomId: string): Promise<RoomInvitationState>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;

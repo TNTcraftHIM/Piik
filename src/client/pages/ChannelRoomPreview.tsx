@@ -62,51 +62,51 @@ const previewHostMediaTargets: ChannelController["hostMediaTargets"] = async () 
 
 /** The production room view with local samples. No Session, device access or App discovery. */
 export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean }) {
-  const mpdSample: WatchMpdChoice[] = new URLSearchParams(location.search).has("mpd-unavailable")
+  const query = new URLSearchParams(location.search);
+  const mpdSample: WatchMpdChoice[] = query.has("mpd-unavailable")
     ? mpdTracks.map(({ candidate }) => ({ candidate, error: "watch_source_unavailable" })) : [...mpdTracks,
-      ...(new URLSearchParams(location.search).has("mpd-multiple") ? [{ candidate: { ...mpdTracks[0].candidate,
+      ...(query.has("mpd-multiple") ? [{ candidate: { ...mpdTracks[0].candidate,
         id: "10000000-0000-4000-8000-000000000007", name: "Other film" },
         catalog: { ...mpdTracks[0].catalog!, sourceId: "10000000-0000-4000-8000-000000000008" } }] : [])];
   const { lang } = useCopy(), zh = lang === "zh";
-  const query = new URLSearchParams(location.search);
   const unnamedGuest = query.has("unnamed-guest");
   const nativePauseRejected = query.get("fails") === "pause";
-  const sample = useChannelGuideSample({ multiRoom: true, multiVoice: new URLSearchParams(location.search).get("voice-rooms") === "2",
+  const sample = useChannelGuideSample({ multiRoom: true, multiVoice: query.get("voice-rooms") === "2",
     showSampleAttachment: query.has("image"), unnamedGuest });
-  const rosterSample = firstUse ? null : new URLSearchParams(location.search).get("room-people");
+  const rosterSample = firstUse ? null : query.get("room-people");
   const guestPreview = unnamedGuest || query.has("guest");
   const [roomCreationPolicy, setRoomCreationPolicy] = useState<RoomCreationPolicy>(() => {
-    const requested = roomCreationPolicySchema.safeParse(new URLSearchParams(location.search).get("creation-policy"));
+    const requested = roomCreationPolicySchema.safeParse(query.get("creation-policy"));
     return requested.success ? requested.data : "ordinary";
   });
-  const invitedRoom = new URLSearchParams(location.search).get("invite-preview") === "studio" ? "studio" : null;
+  const invitedRoom = query.get("invite-preview") === "studio" ? "studio" : null;
   const [layout, setLayout] = useState<RoomLayout>(() => {
-    const requested = new URLSearchParams(location.search).get("layout");
+    const requested = query.get("layout");
     return requested === "minimal" ? "minimal" : "full";
   });
   const [offerLayout, setOfferLayout] = useState(firstUse);
   const changeLayout = (value: RoomLayout) => { setLayout(value); setOfferLayout(false); };
-  const [longNames, setLongNames] = useState(() => new URLSearchParams(location.search).has("long-names"));
-  const [roomCount, setRoomCount] = useState(() => firstUse || new URLSearchParams(location.search).has("no-rooms") ? 0 : 2);
-  const [emptyChat, setEmptyChat] = useState(() => new URLSearchParams(location.search).has("empty-chat"));
-  const unopened = (["unreadable", "unsupported_version"] as const).find(value => value === new URLSearchParams(location.search).get("unopened"));
-  const [hostOffline, setHostOffline] = useState(() => new URLSearchParams(location.search).has("host-offline") || !!unopened);
-  const [fileSample, setFileSample] = useState(() => new URLSearchParams(location.search).has("file"));
-  const [audienceSample, setAudienceSample] = useState(() => new URLSearchParams(location.search).has("audience"));
+  const [longNames, setLongNames] = useState(() => query.has("long-names"));
+  const [roomCount, setRoomCount] = useState(() => firstUse || query.has("no-rooms") ? 0 : 2);
+  const [emptyChat, setEmptyChat] = useState(() => query.has("empty-chat"));
+  const unopened = (["unreadable", "unsupported_version"] as const).find(value => value === query.get("unopened"));
+  const [hostOffline, setHostOffline] = useState(() => query.has("host-offline") || !!unopened);
+  const [fileSample, setFileSample] = useState(() => query.has("file"));
+  const [audienceSample, setAudienceSample] = useState(() => query.has("audience"));
   const [createdRooms, setCreatedRooms] = useState<ChannelRoom[]>([]);
   const [removedRooms, setRemovedRooms] = useState(new Set<string>());
-  const extraRoomId = new URLSearchParams(location.search).has("managed-rooms") ? "a20d8954-55fd-4ef9-bc98-f9d50f955ef7" : null;
+  const extraRoomId = query.has("managed-rooms") ? "a20d8954-55fd-4ef9-bc98-f9d50f955ef7" : null;
   const [sharingRoom, setSharingRoom] = useState<string | null>(nativePauseRejected ? "friday" : null);
-  const [watchMode, setWatchMode] = useState(new URLSearchParams(location.search).get("watch") ?? "off");
-  const watchOnly = new URLSearchParams(location.search).has("watch-only");
+  const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
+  const watchOnly = query.has("watch-only");
   const [watchActivity, setWatchActivity] = useState<WatchActivity | null>(() => {
     const activity = sampleWatch(watchMode);
-    return activity && new URLSearchParams(location.search).has("website-source")
+    return activity && query.has("website-source")
       ? { ...activity, source: { kind: "website", url: "https://video.example/watch/evening?private=not-in-title" } } : activity;
   });
   const [watchPlayers, setWatchPlayers] = useState(new Map<string, WatchPlayer>());
   const [receiveMode, setReceiveMode] = useState<"direct" | "peer">("direct");
-  const [forwarding, setForwarding] = useState(new URLSearchParams(location.search).has("forward"));
+  const [forwarding, setForwarding] = useState(query.has("forward"));
   const samplePreview = useRef<{ roomId: string; media: HTMLVideoMedia; mediaUrl: string } | undefined>(undefined);
   const publishedPreview = useRef<{ activityId: string; media: HTMLVideoMedia } | undefined>(undefined);
   const releasePreview = () => {
@@ -114,7 +114,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     samplePreview.current = undefined;
   };
   const [pageSample, setPageSample] = useState<ReturnType<ChannelController["watchPage"]>>();
-  const [capturePendingSample, setCapturePendingSample] = useState(() => new URLSearchParams(location.search).has("share-pending"));
+  const [capturePendingSample, setCapturePendingSample] = useState(() => query.has("share-pending"));
   const [browserSourcePending, setBrowserSourcePending] = useState<string | null>(null);
   const optionsId = useId(), optionsTrigger = useRef<HTMLSpanElement>(null), optionsPanel = useRef<HTMLDivElement>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -123,7 +123,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ? ["一起看电影的阿达和她的小伙伴们", "Benjamin watching with friends tonight"][index] : user.name }));
   const screenUsers = [users[1], users[2], users[0], ...users.slice(3)];
   const [selected, setSelected] = useState(() => invitedRoom === "studio" && roomCount > 1 ? invitedRoom : roomCount ? "friday" : ""), [count, setCount] = useState(() => {
-    const value = Number(new URLSearchParams(location.search).get("screens") ?? (watchMode === "native-owner-thumbnail" ? 1 : 0));
+    const value = Number(query.get("screens") ?? (watchMode === "native-owner-thumbnail" ? 1 : 0));
     return screenCounts.includes(value) ? value : 0;
   });
   const [picture, setPicture] = useState(query.get("picture") ?? "playing");
@@ -134,11 +134,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const sampleFlowsShown = picture === "candidate" || picture === "handoff";
   const omitSamplePicture = !sharingRoom && (sampleFlowsShown || picture === "paused" || pictureSamples.some(([mode]) => mode !== "playing" && mode === picture));
   const watchFailure = async (name: string) => {
-    if (new URLSearchParams(location.search).get("fails") !== name) return;
+    if (query.get("fails") !== name) return;
     await new Promise(resolve => setTimeout(resolve, 900));
     throw new Error("request_timeout");
   };
-  const actionFails = (name: string) => { if (new URLSearchParams(location.search).get("fails") === name) throw new Error("request_timeout"); };
+  const actionFails = (name: string) => { if (query.get("fails") === name) throw new Error("request_timeout"); };
   const [streams, setStreams] = useState(new Map<string, MediaStream>());
   const [unwatched, setUnwatched] = useState(new Set<string>());
   const [stopped, setStopped] = useState(new Set<string>());
@@ -318,7 +318,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     can: [...(!guestPreview || roomCreationPolicy !== "owner_only" ? ["create_room"] : []), ...(guestPreview ? [] : ["manage_site"])],
     removableRooms,
     rooms: [...rooms.map(room => ({ ...room, ...(hostOffline && room.id === "friday" ? { available: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
-      ...(new URLSearchParams(location.search).has("offline-locked") ? { can: lockedCan } : {}) } : {}),
+      ...(query.has("offline-locked") ? { can: lockedCan } : {}) } : {}),
       ...(siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true } } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
       name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
@@ -368,7 +368,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     { id: "00000000-0000-4000-8000-000000000003", name: "Audio", hostname: "audio.example", kind: "audio", codec: "mp4a.40.2", duration: 61, channels: 2 },
   ] as const).map((track, index) => {
     const candidate = { id: track.id, order: index + browserSourceChoices.length, name: track.name, hostname: track.hostname, mimeType: `${track.kind}/mp4`, totalSize: 100 };
-    if (new URLSearchParams(location.search).has("indexed-track-failed") && track.kind === "audio") return { candidate, error: "watch_indexed_unsupported" };
+    if (query.has("indexed-track-failed") && track.kind === "audio") return { candidate, error: "watch_indexed_unsupported" };
     return { candidate, inspection: { candidate,
       metadata: { ...track, firstPTS: 0, timescale: 1000, language: "und" },
       recipe: { choiceId: candidate.id, totalSize: 100, codec: track.codec, timescale: 1000, mediaOffset: 40, initBase64: "aW5pdA==", segments: [[60, 1000]] },
@@ -382,9 +382,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     }, 3500);
     return () => window.clearTimeout(timer);
   }, [browserSourcePending]);
-  const sampleCandidates = (url: string) => new URLSearchParams(location.search).has("empty-candidates") ? []
+  const sampleCandidates = (url: string) => query.has("empty-candidates") ? []
     : [{ id: "sample-video", pageURL: url, title: "An evening with friends", url: null, duration: 6127 },
-      ...(new URLSearchParams(location.search).has("many-videos") ? [{ id: "sample-trailer", pageURL: url, title: "Coming next week", url: null, duration: 32 }] : [])];
+      ...(query.has("many-videos") ? [{ id: "sample-trailer", pageURL: url, title: "Coming next week", url: null, duration: 32 }] : [])];
   const commitPageSelection = (roomId: string, activityId?: string, mediaUrl?: string) => {
     if (!activityId) setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "website", url: pageSample!.url, ...(mediaUrl ? { mediaUrl } : {}) },
       userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 42, paused: true, rate: 1, anchorTime: 0 } });
@@ -405,12 +405,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : streams, siteURL: "https://friends.example/",
     pending,
     watchPlayers, roomOpenFailures: unopened && hostOffline ? new Map([["friday", unopened]]) : sample.channel.roomOpenFailures,
-    watchMediaChoices: async () => new URLSearchParams(location.search).has("mpd-tracks") ? { choices: [], indexed: [], mpd: mpdSample.map(({ candidate }) => ({ candidate })) }
-      : new URLSearchParams(location.search).has("indexed-tracks") ? { choices: [], indexed: indexedTracks, mpd: [] }
+    watchMediaChoices: async () => query.has("mpd-tracks") ? { choices: [], indexed: [], mpd: mpdSample.map(({ candidate }) => ({ candidate })) }
+      : query.has("indexed-tracks") ? { choices: [], indexed: indexedTracks, mpd: [] }
       : { choices: [{ id: "sample-file", order: 0, name: "An evening with friends.mp4", displayURL: "https://media.example/evening.mp4", format: "file" as const },
-        ...(new URLSearchParams(location.search).has("many-choices") ? [{ id: "sample-hls", order: 1, name: "Evening playlist", displayURL: "https://media.example/master.m3u8", format: "hls" as const }] : [])], indexed: [], mpd: [] },
+        ...(query.has("many-choices") ? [{ id: "sample-hls", order: 1, name: "Evening playlist", displayURL: "https://media.example/master.m3u8", format: "hls" as const }] : [])], indexed: [], mpd: [] },
     setWatchByteSource: async (_id, choiceId) => setForwarding(choiceId !== null),
-    pagePlayer: new URLSearchParams(location.search).has("page-player"),
+    pagePlayer: query.has("page-player"),
     watchPage: (_roomId, activityId) => pageSample?.activityId === activityId ? pageSample : undefined,
     watchPreview: roomId => samplePreview.current?.roomId === roomId ? samplePreview.current.media : undefined,
     confirmWatchPreview: async (roomId, media) => {
@@ -433,7 +433,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     },
     prepareWatchPage: async (_roomId, url, activityId) => setPageSample({ pageId: crypto.randomUUID(), url, activityId, candidates: sampleCandidates(url) }),
     watchTogether: async (roomId, url) => {
-      if (new URLSearchParams(location.search).has("page-player") && !/\.(?:mp4|webm|ogv|m3u8|mpd)$/i.test(new URL(url).pathname)) {
+      if (query.has("page-player") && !/\.(?:mp4|webm|ogv|m3u8|mpd)$/i.test(new URL(url).pathname)) {
         setPageSample({ pageId: crypto.randomUUID(), url, candidates: sampleCandidates(url) });
         return "choosing";
       }
@@ -443,7 +443,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     },
     startPageWatch: async (roomId, candidateId) => {
       setPageSample({ ...pageSample!, watchSources: { candidateId, choices: browserSourceChoices, indexed: [], mpd: [] } });
-      if (new URLSearchParams(location.search).has("browser-source-failed")) {
+      if (query.has("browser-source-failed")) {
         throw new Error("watch_media_unplayable");
       }
       setForwarding(true); preparePageSample(roomId);
@@ -451,7 +451,6 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     focusWatchPage: async () => sample.received(), focusWatch: async () => { actionFails("watch-focus"); sample.received(); },
     cancelScreenSelection: async () => { releasePreview(); setCapturePendingSample(false); setBrowserSourcePending(null); setPageSample(undefined); },
     selectWatchPage: async (roomId, candidateId, activityId, mode) => {
-      const query = new URLSearchParams(location.search);
       if (!activityId && mode === "choose-source") {
         releasePreview();
         if (query.has("mpd-tracks")) {
@@ -583,7 +582,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       actionFails("room-delete");
       setRemovedRooms(previous => new Set(previous).add(roomId));
       setSelected(previous => previous === roomId ? "" : previous);
-      return { dataRemoved: deleteData && new URLSearchParams(location.search).get("fails") !== "room-data-removal" };
+      return { dataRemoved: deleteData && query.get("fails") !== "room-data-removal" };
     },
     deleteMessage: async (roomId, seq, messageId) => {
       if (roomId === "friday" && seq === fileSampleSeq && fileSample) {

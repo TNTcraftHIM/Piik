@@ -53,7 +53,7 @@ class Channel extends EventTarget {
 it("receives capabilities on sync and retains the same grant after a rejected input", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
-  const ready = { platform: "windows", mode: "room", state: "ready", capabilities: ["text"], coPlay: true, inputFailed: false };
+  const ready = { platform: "windows", mode: "room", state: "ready", capabilities: ["text"], inputFailed: false };
   channel.receive(ready);
   expect(session.state).toEqual(ready);
   expect(channel.sent).toEqual([{ type: "sync" }]);
@@ -80,10 +80,10 @@ it("receives capabilities on sync and retains the same grant after a rejected in
 it("updates text availability without replacing an active keyboard grant", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
-  channel.receive({ platform: "windows", mode: "room", state: "ready", coPlay: true, capabilities: ["coPlay"] });
+  channel.receive({ platform: "windows", mode: "room", state: "ready", capabilities: ["coPlay"] });
   session.request();
   const intent = channel.sent.at(-1)?.intent, grant = "d".repeat(64);
-  const active = { platform: "windows", mode: "room", state: "active", coPlay: true, intent, grant };
+  const active = { platform: "windows", mode: "room", state: "active", intent, grant };
   for (const enabled of [true, false, true]) {
     channel.receive({ ...active, capabilities: enabled ? ["coPlay", "text"] : ["coPlay"] });
     const before = channel.sent.length;
@@ -97,10 +97,10 @@ it("updates text availability without replacing an active keyboard grant", () =>
 it("keeps keyboard control when optional gamepad support fails for the grant", () => {
   const channel = new Channel(), changed = vi.fn();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, changed);
-  channel.receive({ platform: "windows", mode: "room", state: "ready", coPlay: true, capabilities: ["coPlay", "gamepad"] });
+  channel.receive({ platform: "windows", mode: "room", state: "ready", capabilities: ["coPlay", "gamepad"] });
   session.request();
   const intent = channel.sent.at(-1)?.intent, grant = "e".repeat(64);
-  const active = { platform: "windows", mode: "room", state: "active", coPlay: true, intent, grant };
+  const active = { platform: "windows", mode: "room", state: "active", intent, grant };
   const gamepad = { buttons: 0, leftTrigger: 0, rightTrigger: 0, leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
   channel.receive({ ...active, capabilities: ["coPlay", "gamepad", "text"] });
   session.input({ type: "gamepad", gamepad });
@@ -123,12 +123,12 @@ it("keeps keyboard control when optional gamepad support fails for the grant", (
 it("maps standard gamepads into one negotiated grant and resets on focus loss, unplug and retirement", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
-  channel.receive({ platform: "windows", mode: "ask", state: "ready", coPlay: true, capabilities: ["coPlay", "gamepad"] });
+  channel.receive({ platform: "windows", mode: "ask", state: "ready", capabilities: ["coPlay", "gamepad"] });
   session.request();
   const intent = channel.sent.at(-1)?.intent;
   expect(channel.sent.at(-1)).toEqual({ type: "request", intent });
   const grant = "d".repeat(64);
-  channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+  channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, capabilities: ["coPlay", "gamepad"] });
   const beforeInput = channel.sent.length;
   session.input({ type: "key", code: "KeyW", down: true });
   session.input({ type: "button", button: 0, down: true });
@@ -159,10 +159,10 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
       leftTrigger: 128, rightTrigger: 255, leftX: -32768, leftY: -32768, rightX: 32767, rightY: 32767 } };
     expect(channel.sent.slice(-2)).toEqual([report, report]);
     const beforeSuspend = channel.sent.length;
-    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });
     tick(34);
     expect(channel.sent).toHaveLength(beforeSuspend);
-    channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+    channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, capabilities: ["coPlay", "gamepad"] });
     tick(51);
     expect(channel.sent.at(-1)).toEqual(report);
     focused = false; owner.dispatchEvent(new Event("blur"));
@@ -193,7 +193,7 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
     controller.setLeftStick(0.5, 0); tick(187);
     page.hidden = true; page.dispatchEvent(new Event("visibilitychange"));
     expect(frames.size).toBe(0);
-    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });
   } finally {
     controller.dispose();
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
@@ -500,10 +500,10 @@ it("keeps queued motion and wheel precision across updates to the same active gr
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
   const grant = "b".repeat(64);
   try {
-    channel.receive({ platform: "windows", mode: "room", state: "ready", coPlay: true, capabilities: ["coPlay", "text"] });
+    channel.receive({ platform: "windows", mode: "room", state: "ready", capabilities: ["coPlay", "text"] });
     session.request();
     const intent = channel.sent.at(-1)?.intent;
-    const active = { platform: "windows", mode: "room", state: "active", intent, grant, coPlay: true };
+    const active = { platform: "windows", mode: "room", state: "active", intent, grant };
     channel.receive({ ...active, capabilities: ["coPlay", "text"] });
     session.input({ type: "move", x: .1, y: .2 });
     session.input({ type: "move", x: .3, y: .4 });

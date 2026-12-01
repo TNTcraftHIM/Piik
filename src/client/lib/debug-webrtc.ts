@@ -1,7 +1,6 @@
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
 import type { NatTraversalPath } from "../../shared/nat-candidate";
 import { browserDebugProbes, debugError, debugEvent, debugSample, registerDebugCollector } from "./debug";
-import { isPredictedCandidateFoundation } from "../../shared/nat-candidate";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
 // The path each connection last said it was on, so that the history records it when it changes.
@@ -10,7 +9,7 @@ const linearCandidates = new WeakMap<RTCPeerConnection, RTCIceCandidateInit[]>()
 
 export function recordLinearCandidate(connection: RTCPeerConnection, candidate: RTCIceCandidateInit): void {
   const known = linearCandidates.get(connection) ?? [];
-  if (known.length < 16) { known.push(candidate); linearCandidates.set(connection, known); }
+  known.push(candidate); linearCandidates.set(connection, known);
 }
 
 /** Match actual selected stats to admitted hypotheses, never rewrite ICE foundations. */
@@ -25,7 +24,7 @@ export function remoteCandidateTraversalPath(connection: RTCPeerConnection | und
     if (matching.length) return matching.some(candidate => currentCandidateGeneration(connection!, candidate)
       && (remote.usernameFragment == null || remote.usernameFragment === candidate.usernameFragment)) ? "predicted" : "unknown";
   }
-  return typeof remote?.foundation !== "string" ? "unknown" : isPredictedCandidateFoundation(remote.foundation) ? "predicted" : "ordinary";
+  return typeof remote?.foundation !== "string" ? "unknown" : "ordinary";
 }
 const statsTypes = new Set([
   "codec", "inbound-rtp", "outbound-rtp", "remote-inbound-rtp", "remote-outbound-rtp",

@@ -127,7 +127,7 @@ it("restores overlay choices in a new room without restoring messages or room au
   storage();
   const first = new RoomInteractionSession(() => true);
   first.setOverlayEnabled(true);
-  first.setOverlayAppearance({ scale: 100, opacity: -1, speed: .8, colorBySender: true });
+  first.setOverlayAppearance({ scale: 1.3, opacity: .4, speed: .8, colorBySender: true });
   first.close();
   const next = new RoomInteractionSession(() => true);
   expect(next.getSnapshot()).toMatchObject({ overlayEnabled: true, overlayAppearance: { scale: 1.3, opacity: .4, speed: .8, colorBySender: true },

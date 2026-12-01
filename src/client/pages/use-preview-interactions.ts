@@ -9,7 +9,7 @@ export function usePreviewInteractions({ peerId, displayName }: { peerId: string
   confirmed.current = onReaction;
   const [session, setSession] = useState<RoomInteractionSession | null>(null);
   useEffect(() => {
-    const sender = { peerId, role: "host" as const, displayName };
+    const sender = { peerId, displayName };
     const model = new RoomInteractionSession(message => {
       queueMicrotask(() => {
         if (message.type === "subscribe-room-interactions") model.receive({ type: "room-interactions-ready", serverTime: Date.now() });

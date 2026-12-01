@@ -9,9 +9,7 @@ function frame(video: HTMLVideoElement): string | null {
   const scale = Math.min(320 / video.videoWidth, 320 / video.videoHeight);
   canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
   canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-  const context = canvas.getContext("2d");
-  if (!context) return null;
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", .75);
 }
 

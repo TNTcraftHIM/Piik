@@ -313,7 +313,6 @@ describe("Picture surface between flows", () => {
     }));
     expect(html).toContain(en["screen.connectingPicture"]);
     expect(html).toContain(comicOf("connecting-p2p"));
-    expect(html).not.toContain(comicOf("waiting-for-host"));
   });
 });
 

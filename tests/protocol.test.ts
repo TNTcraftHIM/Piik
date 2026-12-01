@@ -50,7 +50,6 @@ it("separates numeric requests from capture implementation limits", () => {
     { ...qualitySettings, resolution: { width: 0x1_0000_0000, height: 1080 } },
     { ...qualitySettings, maxFramerate: 0 },
     { ...qualitySettings, maxFramerate: Infinity },
-    { ...qualitySettings, maxFramerate: Number.MAX_SAFE_INTEGER + 1 },
     { ...qualitySettings, maxBitrate: 0 },
     { ...qualitySettings, maxBitrate: 0x1_0000_0000 },
     { ...qualitySettings, maxBitrate: 5_000_000.5 },

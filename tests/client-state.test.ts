@@ -100,11 +100,14 @@ describe("WebRTC stats parsing", () => {
         localCandidateId: "local-a",
         remoteCandidateId: "remote-candidate-a",
         currentRoundTripTime: 0.02,
+        availableOutgoingBitrate: 2_500_000,
       }),
       entry("pair-z", "candidate-pair", {
         transportId: "transport-z",
         localCandidateId: "local-z",
         remoteCandidateId: "remote-candidate-z",
+        currentRoundTripTime: 0.9,
+        availableOutgoingBitrate: 99_000_000,
       }),
       entry("local-a", "local-candidate", {
         candidateType: "host",
@@ -114,7 +117,7 @@ describe("WebRTC stats parsing", () => {
       }),
       entry("remote-candidate-a", "remote-candidate", {
         candidateType: "srflx",
-        foundation: "sp1",
+        foundation: "1",
         protocol: "udp",
         address: "2001:db8::10",
         port: 50_001,
@@ -203,55 +206,19 @@ describe("WebRTC stats parsing", () => {
       sampleWindowMs: null,
       rtpStatsId: "outbound-a",
       rtpSsrc: 111,
-      rtpMid: "0",
-      rtpRid: "main",
       trackIdentifier: "capture-track-a",
       mediaSourceFramesPerSecond: 58.5,
-      selectedCandidatePairId: "pair-a",
-      path: "direct",
-      natTraversalPath: "predicted",
-      iceProtocol: "udp",
-      localCandidateAddress: "192.0.2.10",
-      localCandidatePort: 50_000,
-      remoteCandidateAddress: "2001:db8::10",
-      remoteCandidatePort: 50_001,
-      packetsLost: 2,
       jitterMs: 4,
       rttMs: 20,
+      availableOutgoingKbps: 2_500,
       codec: "video/H264",
-      codecProfile: "profile-level-id=42e01f",
-      codecParameters:
-        "packetization-mode=1; level-asymmetry-allowed=1",
       scalabilityMode: "L2T3_KEY",
       encoderImplementation: "ExternalEncoder",
       powerEfficientEncoder: true,
       intervalFramesEncoded: null,
-      intervalEncodeTimeMs: null,
     });
     expect(JSON.stringify(metrics)).not.toContain("sprop-parameter-sets");
     expect(JSON.stringify(metrics)).not.toContain("x-google-start-bitrate");
-
-    report.get("remote-candidate-a")!.address = null;
-    delete report.get("remote-candidate-a")!.port;
-    expect(
-      await collectConnectionMetrics(connection, "send", accumulator, {
-        trackIdentifier: "capture-track-a",
-      }),
-    ).toMatchObject({
-      selectedCandidatePairId: "pair-a",
-      localCandidateAddress: "192.0.2.10",
-      localCandidatePort: 50_000,
-      remoteCandidateAddress: null,
-      remoteCandidatePort: null,
-    });
-    report.get("remote-candidate-a")!.address = "2001:db8::10";
-    report.get("remote-candidate-a")!.port = 50_001;
-    report.get("remote-candidate-a")!.foundation = "ordinary";
-    expect(
-      await collectConnectionMetrics(connection, "send", accumulator, {
-        trackIdentifier: "capture-track-a",
-      }),
-    ).toMatchObject({ natTraversalPath: "ordinary" });
 
     report.get("transport-a")!.selectedCandidatePairId = "pair-z";
     const wrongTransportPair = await collectConnectionMetrics(
@@ -262,8 +229,8 @@ describe("WebRTC stats parsing", () => {
     );
     expect(wrongTransportPair).toMatchObject({
       rtpStatsId: "outbound-a",
-      selectedCandidatePairId: null,
-      path: "unknown",
+      rttMs: null,
+      availableOutgoingKbps: null,
     });
 
     report.get("transport-a")!.selectedCandidatePairId = "pair-a";
@@ -277,8 +244,6 @@ describe("WebRTC stats parsing", () => {
     expect(wrongTransportCodec).toMatchObject({
       rtpStatsId: "outbound-a",
       codec: null,
-      codecProfile: null,
-      codecParameters: null,
     });
     report.get("codec-a")!.transportId = "transport-a";
 
@@ -291,10 +256,9 @@ describe("WebRTC stats parsing", () => {
       { trackIdentifier: "capture-track-a" },
     );
     expect(malformedCandidateReferences).toMatchObject({
-      selectedCandidatePairId: null,
-      path: "unknown",
-      localCandidateType: null,
-      remoteCandidateType: null,
+      rtpStatsId: "outbound-a",
+      rttMs: null,
+      availableOutgoingKbps: null,
     });
     report.get("local-a")!.type = "local-candidate";
     report.get("remote-candidate-a")!.type = "remote-candidate";
@@ -308,11 +272,7 @@ describe("WebRTC stats parsing", () => {
     );
     expect(unboundTransport).toMatchObject({
       rtpStatsId: "outbound-a",
-      selectedCandidatePairId: null,
-      path: "unknown",
       codec: null,
-      codecProfile: null,
-      codecParameters: null,
     });
     report.get("outbound-a")!.transportId = "transport-a";
 
@@ -335,121 +295,14 @@ describe("WebRTC stats parsing", () => {
     );
     expect(ambiguous).toMatchObject({
       rtpStatsId: null,
-      selectedCandidatePairId: null,
-      packetsLost: null,
       codec: null,
-      codecProfile: null,
-      codecParameters: null,
       scalabilityMode: null,
     });
   });
 
-  it.each([
-    {
-      mimeType: "video/VP8",
-      fmtp: "max-fr=60; max-fs=3600",
-      profile: null,
-      parameters: "max-fr=60; max-fs=3600",
-    },
-    {
-      mimeType: "video/VP9",
-      fmtp: "profile-id=2; max-fr=60; max-fs=3600",
-      profile: "profile-id=2",
-      parameters: "max-fr=60; max-fs=3600",
-    },
-    {
-      mimeType: "video/AV1",
-      fmtp: "profile=1; level-idx=8; tier=0",
-      profile: "profile=1",
-      parameters: "level-idx=8; tier=0",
-    },
-    {
-      mimeType: "video/H264",
-      fmtp:
-        "profile-level-id=42e01f; profile-level-id=invalid; " +
-        "packetization-mode=1",
-      profile: null,
-      parameters: "packetization-mode=1",
-    },
-    {
-      mimeType: "video/H264",
-      fmtp: `profile-level-id=42e01f; ignored=${"x".repeat(2_048)}`,
-      profile: null,
-      parameters: null,
-    },
-    {
-      mimeType: "video/H264",
-      fmtp: [
-        "profile-level-id=42e01f",
-        ...Array.from({ length: 32 }, (_, index) => `ignored-${index}=1`),
-      ].join(";"),
-      profile: null,
-      parameters: null,
-    },
-    {
-      mimeType: "video/H265",
-      fmtp: "profile-id=1; tier-flag=0; level-id=93",
-      profile: null,
-      parameters: null,
-    },
-  ])(
-    "derives only allowlisted $mimeType format parameters",
-    async ({ mimeType, fmtp, profile, parameters }) => {
-      const report = new Map<string, unknown>([
-        [
-          "transport",
-          { id: "transport", type: "transport", timestamp: 1_000 },
-        ],
-        [
-          "outbound",
-          {
-            id: "outbound",
-            type: "outbound-rtp",
-            timestamp: 1_000,
-            kind: "video",
-            ssrc: 101,
-            transportId: "transport",
-            codecId: "codec",
-            bytesSent: 1_000,
-            framesEncoded: 30,
-          },
-        ],
-        [
-          "codec",
-          {
-            id: "codec",
-            type: "codec",
-            timestamp: 1_000,
-            transportId: "transport",
-            mimeType,
-            sdpFmtpLine: fmtp,
-          },
-        ],
-      ]) as unknown as RTCStatsReport;
-      const connection = {
-        getStats: async () => report,
-      } as unknown as RTCPeerConnection;
-
-      const metrics = await collectConnectionMetrics(
-        connection,
-        "send",
-        createStatsAccumulator(),
-      );
-      expect(metrics).toMatchObject({
-        codec: mimeType,
-        codecProfile: profile,
-        codecParameters: parameters,
-        scalabilityMode: null,
-      });
-    },
-  );
-
-  it("rebases sender retransmission deltas after counter rollback", async () => {
+  it("rebases sender packet-loss deltas after counter rollback", async () => {
     const outbound = (
       timestamp: number,
-      retransmittedPacketsSent: number,
-      retransmittedBytesSent: number,
-      packetsSent: number,
       packetsLost: number,
     ) =>
       new Map<string, unknown>([
@@ -464,9 +317,6 @@ describe("WebRTC stats parsing", () => {
             remoteId: "remote-inbound",
             bytesSent: timestamp * 10,
             framesEncoded: timestamp / 10,
-            packetsSent,
-            retransmittedPacketsSent,
-            retransmittedBytesSent,
           },
         ],
         [
@@ -481,10 +331,10 @@ describe("WebRTC stats parsing", () => {
         ],
       ]) as unknown as RTCStatsReport;
     const reports = [
-      outbound(1_000, 2, 200, 100, 1),
-      outbound(2_000, 5, 800, 400, 3),
-      outbound(3_000, 1, 100, 50, 1),
-      outbound(4_000, 4, 700, 350, 4),
+      outbound(1_000, 1),
+      outbound(2_000, 3),
+      outbound(3_000, 1),
+      outbound(4_000, 4),
     ];
     const connection = {
       getStats: async () => reports.shift()!,
@@ -492,126 +342,19 @@ describe("WebRTC stats parsing", () => {
     const accumulator = createStatsAccumulator();
     const sample = () =>
       collectConnectionMetrics(connection, "send", accumulator);
-    const first = await sample();
+    await sample();
     const stable = await sample();
     const reset = await sample();
     const afterReset = await sample();
 
-    expect(first.intervalRetransmittedPackets).toBeNull();
     expect(stable).toMatchObject({
-      intervalPacketsSent: 300,
       intervalPacketsLost: 2,
-      intervalRetransmittedPackets: 3,
-      intervalRetransmittedBytes: 600,
     });
     expect(reset).toMatchObject({
-      intervalPacketsSent: null,
       intervalPacketsLost: null,
-      intervalRetransmittedPackets: null,
-      intervalRetransmittedBytes: null,
     });
     expect(afterReset).toMatchObject({
-      intervalPacketsSent: 300,
       intervalPacketsLost: 3,
-      intervalRetransmittedPackets: 3,
-      intervalRetransmittedBytes: 600,
-    });
-  });
-
-  it("keeps an out-of-contract relay candidate unclassified", async () => {
-    const report = new Map<string, Record<string, unknown>>([
-      [
-        "transport",
-        {
-          id: "transport",
-          type: "transport",
-          timestamp: 2_000,
-          selectedCandidatePairId: "pair",
-        },
-      ],
-      [
-        "pair",
-        {
-          id: "pair",
-          type: "candidate-pair",
-          timestamp: 2_000,
-          transportId: "transport",
-          state: "succeeded",
-          nominated: true,
-          localCandidateId: "local",
-          remoteCandidateId: "remote",
-        },
-      ],
-      [
-        "local",
-        {
-          id: "local",
-          type: "local-candidate",
-          timestamp: 2_000,
-          candidateType: "relay",
-          protocol: "udp",
-        },
-      ],
-      [
-        "remote",
-        {
-          id: "remote",
-          type: "remote-candidate",
-          timestamp: 2_000,
-          candidateType: "host",
-          protocol: "udp",
-        },
-      ],
-      [
-        "inbound",
-        {
-          id: "inbound",
-          type: "inbound-rtp",
-          timestamp: 2_000,
-          kind: "video",
-          transportId: "transport",
-          bytesReceived: 2_000,
-          framesDecoded: 100,
-          totalDecodeTime: 0.5,
-        },
-      ],
-    ]);
-    const secondReport = new Map(report);
-    secondReport.set("inbound", {
-      id: "inbound",
-      type: "inbound-rtp",
-      timestamp: 4_000,
-      kind: "video",
-      transportId: "transport",
-      bytesReceived: 4_000,
-      framesDecoded: 150,
-      totalDecodeTime: 1.5,
-    });
-    const reports = [report, secondReport];
-    const connection = {
-      getStats: async () =>
-        reports.shift() as unknown as RTCStatsReport,
-    } as unknown as RTCPeerConnection;
-    const accumulator = createStatsAccumulator();
-
-    const firstMetrics = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-    const metrics = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-
-    expect(firstMetrics.intervalDecodeMs).toBeNull();
-    expect(metrics).toMatchObject({
-      path: "unknown",
-      iceProtocol: "udp",
-      localCandidateType: "relay",
-      remoteCandidateType: "host",
-      intervalDecodeMs: 20,
     });
   });
 
@@ -702,8 +445,6 @@ describe("WebRTC stats parsing", () => {
       totalFreezesDuration: number,
       pauseCount: number,
       totalPausesDuration: number,
-      retransmittedPacketsReceived: number,
-      retransmittedBytesReceived: number,
     ) =>
       new Map<string, unknown>([
         [
@@ -721,18 +462,16 @@ describe("WebRTC stats parsing", () => {
             totalFreezesDuration,
             pauseCount,
             totalPausesDuration,
-            retransmittedPacketsReceived,
-            retransmittedBytesReceived,
           },
         ],
       ]) as unknown as RTCStatsReport;
     const reports = [
-      inbound(1_000, 101, 2, 1, 0.25, 0, 0, 3, 300),
-      inbound(2_000, 101, 5, 2, 2.75, 1, 5.5, 7, 900),
-      inbound(3_000, 202, 20, 8, 4, 3, 16, 30, 4_000),
-      inbound(4_000, 202, 22, 9, 6.25, 4, 21.5, 33, 4_600),
-      inbound(5_000, 202, 1, 0, 0.25, 0, 0.25, 2, 200),
-      inbound(6_000, 202, 4, 1, 2.5, 1, 6.25, 6, 1_000),
+      inbound(1_000, 101, 2, 1, 0.25, 0, 0),
+      inbound(2_000, 101, 5, 2, 2.75, 1, 5.5),
+      inbound(3_000, 202, 20, 8, 4, 3, 16),
+      inbound(4_000, 202, 22, 9, 6.25, 4, 21.5),
+      inbound(5_000, 202, 1, 0, 0.25, 0, 0.25),
+      inbound(6_000, 202, 4, 1, 2.5, 1, 6.25),
     ];
     const connection = {
       getStats: async () => reports.shift()!,
@@ -754,8 +493,6 @@ describe("WebRTC stats parsing", () => {
       intervalFreezeDurationMs: null,
       intervalPauseCount: null,
       intervalPauseDurationMs: null,
-      intervalRetransmittedPackets: null,
-      intervalRetransmittedBytes: null,
     });
     expect(stable).toMatchObject({
       sampleWindowMs: 1_000,
@@ -764,8 +501,6 @@ describe("WebRTC stats parsing", () => {
       intervalFreezeDurationMs: 2_500,
       intervalPauseCount: 1,
       intervalPauseDurationMs: 5_500,
-      intervalRetransmittedPackets: 4,
-      intervalRetransmittedBytes: 600,
     });
     expect(changedSsrc).toMatchObject({
       rtpSsrc: 202,
@@ -775,8 +510,6 @@ describe("WebRTC stats parsing", () => {
       intervalFreezeDurationMs: null,
       intervalPauseCount: null,
       intervalPauseDurationMs: null,
-      intervalRetransmittedPackets: null,
-      intervalRetransmittedBytes: null,
     });
     expect(afterSsrcChange).toMatchObject({
       sampleWindowMs: 1_000,
@@ -785,8 +518,6 @@ describe("WebRTC stats parsing", () => {
       intervalFreezeDurationMs: 2_250,
       intervalPauseCount: 1,
       intervalPauseDurationMs: 5_500,
-      intervalRetransmittedPackets: 3,
-      intervalRetransmittedBytes: 600,
     });
     expect(reset).toMatchObject({
       sampleWindowMs: 1_000,
@@ -795,8 +526,6 @@ describe("WebRTC stats parsing", () => {
       intervalFreezeDurationMs: null,
       intervalPauseCount: null,
       intervalPauseDurationMs: null,
-      intervalRetransmittedPackets: null,
-      intervalRetransmittedBytes: null,
     });
     expect(afterReset).toMatchObject({
       sampleWindowMs: 1_000,
@@ -805,8 +534,6 @@ describe("WebRTC stats parsing", () => {
       intervalFreezeDurationMs: 2_250,
       intervalPauseCount: 1,
       intervalPauseDurationMs: 6_000,
-      intervalRetransmittedPackets: 4,
-      intervalRetransmittedBytes: 800,
     });
   });
 
@@ -951,8 +678,6 @@ describe("WebRTC stats parsing", () => {
       intervalFramesDecoded: 120,
       intervalDecodeMs: 2.5,
       codec: "video/H264",
-      codecProfile: "profile-level-id=42e01f",
-      codecParameters: "packetization-mode=1",
       scalabilityMode: null,
     });
     expect(JSON.stringify(stable)).not.toContain("sprop-parameter-sets");
@@ -1066,9 +791,6 @@ describe("WebRTC stats parsing", () => {
       audioPacketLossPercent: null,
       audioJitterMs: 3,
       audioCodec: "audio/opus",
-      audioCodecClockRate: 48_000,
-      audioCodecChannels: 2,
-      audioCodecParameters: "minptime=10;useinbandfec=1",
     });
     expect(stable.packetLossPercent).toBeCloseTo(10);
     expect(stable.audioBitrateKbps).toBeCloseTo(160);
@@ -1078,9 +800,6 @@ describe("WebRTC stats parsing", () => {
       audioBitrateKbps: 0,
       audioPacketLossPercent: null,
       audioCodec: null,
-      audioCodecClockRate: null,
-      audioCodecChannels: null,
-      audioCodecParameters: null,
     });
   });
 
@@ -1376,8 +1095,6 @@ describe("WebRTC stats parsing", () => {
       audioBitrateKbps: 120,
       audioJitterMs: 4,
       audioCodec: "audio/opus",
-      audioCodecClockRate: 48_000,
-      audioCodecChannels: 2,
     });
     expect(stable.audioPacketLossPercent).toBe(12.5);
     expect(reset.audioPacketLossPercent).toBe(12.5); // Cumulative counters do not define this RTCP interval.

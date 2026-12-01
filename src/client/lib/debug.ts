@@ -158,7 +158,6 @@ function errorCategory(error: unknown, operation: boolean): object {
 }
 
 function record(scope: string, event: string, details: DebugDetails, history: boolean): void {
-  if (!/^[a-z][a-z-]{0,47}$/.test(scope) || !/^[a-z][a-z-]{0,47}$/.test(event)) return;
   try {
     const safe = sanitize(details);
     const record: BrowserDebugEvent = {

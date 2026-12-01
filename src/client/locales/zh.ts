@@ -255,7 +255,6 @@ export const zh = {
   "conversation.removeFile": "移除文件",
   "conversation.textTooLong": "消息最多 {max} 个字符，当前 {count} 个。请缩短后发送。",
   "conversation.filesUnavailable": "文件处理暂不可用",
-  "conversation.mentionsUnavailable": "提及暂不可用",
   "conversation.retry": "重试",
   "conversation.replyingTo": "回复 {name}",
   "conversation.replyNotifyOn": "会提醒对方；关闭后只引用原消息",
@@ -667,7 +666,6 @@ export const zh = {
   "channel.error.invalidRoomPassword": "请为这个私密房间设置有效密码。",
   "channel.error.setRoomPasswordFailed": "未能设置房间密码，请重试。",
   "channel.error.roomAccessDenied": "你还没有这间房间的访问权限。",
-  "channel.error.invitationRequired": "需要有效邀请。请向邀请方索取新的完整链接。",
   "channel.error.invalidOwnerKey": "管理链接无效。请重新打开 App 的站点入口，或核对服务端配置的管理密钥。",
   "channel.error.invalidCredential": "此站点未接受已保存的身份。你可以重试原身份，或使用新身份加入。",
   "channel.error.identityUnverified": "未能确认当前身份，请重新连接。",
@@ -923,7 +921,6 @@ export const zh = {
   "host.advanced.hide": "收起分享设置",
   "host.sourcePicker.audioOn": "分享声音",
   "host.sourcePicker.audioOff": "停止分享声音",
-  "host.sourcePicker.audioLocked": "切换来源时保持原来的声音分享状态",
   "common.host": "房主",
 
   "client.launch.title": "打开 Piik",

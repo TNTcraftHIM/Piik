@@ -59,9 +59,7 @@ export class BrowserEncodingOutput {
     // A CPU-resident macroblock avoids repeatedly mapping/scaling a full GPU
     // decoder surface merely to provide outgoing RTP timing.
     this.clock.width = this.clock.height = BROWSER_CARRIER_SIZE;
-    const context = this.clock.getContext("2d");
-    if (!context) throw new Error("Browser carrier canvas unavailable");
-    this.clockContext = context;
+    this.clockContext = this.clock.getContext("2d")!;
     this.track = this.clock.captureStream(0).getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
     // This synthetic clock needs WebRTC's screen-content ALR probing when the
     // real producer sends little data. The producer owns picture adaptation.

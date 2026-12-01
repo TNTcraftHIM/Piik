@@ -257,7 +257,6 @@ export const en: Record<CopyKey, string> = {
   "conversation.removeFile": "Remove file",
   "conversation.textTooLong": "Messages can contain up to {max} characters (currently {count}). Shorten your draft to send.",
   "conversation.filesUnavailable": "File preparation unavailable",
-  "conversation.mentionsUnavailable": "Mentions temporarily unavailable",
   "conversation.retry": "Retry",
   "conversation.replyingTo": "Replying to {name}",
   "conversation.replyNotifyOn": "Notifies the author; turn off to quote without notifying",
@@ -669,7 +668,6 @@ export const en: Record<CopyKey, string> = {
   "channel.error.invalidRoomPassword": "Choose a valid password for this private room.",
   "channel.error.setRoomPasswordFailed": "The room password could not be set. Try again.",
   "channel.error.roomAccessDenied": "You don't have access to this room.",
-  "channel.error.invitationRequired": "A valid invitation is required. Ask the sender for a new, complete link.",
   "channel.error.invalidOwnerKey": "Invalid operator link. Reopen the site from the App, or check the server’s configured operator key.",
   "channel.error.invalidCredential": "This site did not accept your saved identity. Retry it or join with a new identity.",
   "channel.error.identityUnverified": "Could not verify your identity. Reconnect and try again.",
@@ -925,7 +923,6 @@ export const en: Record<CopyKey, string> = {
   "host.advanced.hide": "Hide sharing settings",
   "host.sourcePicker.audioOn": "Share sound",
   "host.sourcePicker.audioOff": "Stop sharing sound",
-  "host.sourcePicker.audioLocked": "Sound sharing stays unchanged when switching sources",
   "common.host": "Host",
 
   "client.launch.title": "Open Piik",

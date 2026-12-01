@@ -103,7 +103,7 @@ export class ViewerAudio {
   }
 
   setLevel(level: number): void {
-    if (this.disposed || !Number.isFinite(level)) return;
+    if (this.disposed) return;
     this.level = Math.max(0, Math.min(this.boostAvailable ? this.maxLevel : 1, level));
     if (this.voiceContext && this.level === 1) this.releaseGraph();
     // iPhone video.volume is system-owned. Explicit adjustment uses the same

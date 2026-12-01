@@ -1,7 +1,7 @@
 import {mediaFragmentBytes} from "../../shared/media-resource";
 import type { DataStream, ISOFile, Movie } from "mp4box";
 import { NATIVE_PAGE_METADATA_PREFIX_BYTES, NATIVE_PAGE_READ_BYTES, nativePageIndexedTrackRecipeSchema,
-  nativePageIndexedSelectionSchema, type NativePageIndexedCandidate, type NativePageIndexedTrackRecipe,
+  type NativePageIndexedCandidate, type NativePageIndexedTrackRecipe,
   type NativePageIndexedSelection } from "../native/wire";
 
 export interface IndexedMetadataRead {
@@ -129,5 +129,5 @@ export async function inspectIndexedTrack(candidate: NativePageIndexedCandidate,
 /** Validate and serialize the caller's selected video and audio tracks. */
 export function indexedMediaSelection(video: IndexedTrackInspection, audio?: IndexedTrackInspection): NativePageIndexedSelection {
   requireValue(video.metadata.kind === "video" && (!audio || audio.metadata.kind === "audio"));
-  return nativePageIndexedSelectionSchema.parse({ video: video.recipe, ...(audio && { audio: audio.recipe }) });
+  return { video: video.recipe, ...(audio && { audio: audio.recipe }) };
 }

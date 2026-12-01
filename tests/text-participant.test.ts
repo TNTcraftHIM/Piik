@@ -497,7 +497,7 @@ test('text retries keep one nonce across a lost confirmation and sign the curren
   }
 });
 
-test('text message reactions use advertised support and Core counted-history nonce semantics', async () => {
+test('text message reactions use Core counted-history nonce semantics', async () => {
   const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
   await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
@@ -508,8 +508,7 @@ test('text message reactions use advertised support and Core counted-history non
     creatorId: owner, access: 'public', hidden: false, password: null })));
   const message = { id: randomUUID(), seq: 1, userId: owner, text: 'react here', time: 1, attachments: [] };
   let stored = { ...message, reactions: { revision: 0, counts: {} as Record<string, number> } };
-  let now = 1000, advertise = true;
-  let transition: 'binding' | 'revoked' | undefined;
+  let now = 1000;
   const state = () => ({ channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
     delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] });
   const received: Record<string, unknown>[] = [], errors: unknown[] = [];
@@ -551,27 +550,13 @@ test('text message reactions use advertised support and Core counted-history non
         if (request.command.type === 'react') reactPackets.push(command.packet);
         const replies = process(command.packet);
         for (const reply of replies) {
-          if (reply.record.type === 'interaction_ready' && !advertise) reply.record.reactionIds = [];
           socket.send(JSON.stringify({ type: 'conversation', packet: JSON.parse(signer.sign(host, JSON.stringify(reply))) }));
-          if (reply.record.type === 'interaction_ready' && transition) {
-            if (transition === 'binding') binding = randomUUID();
-            const changed = state();
-            if (transition === 'revoked') changed.channel.rooms[0].can = [];
-            socket.send(JSON.stringify({ type: 'state', state: changed }));
-            transition = undefined;
-          }
         }
       } else socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
     } catch (error) { errors.push(error); socket.terminate(); }
   }));
   try {
     await client.connect();
-    await expect(client.react(1, message.id, 'not-advertised')).rejects.toThrow('unsupported_reaction');
-    expect(reactPackets).toHaveLength(0);
-    advertise = false;
-    await expect(client.react(1, message.id, 'heart')).rejects.toThrow('unsupported_reaction');
-    expect(reactPackets).toHaveLength(0);
-    advertise = true;
     const first = await client.react(1, message.id, 'heart');
     expect(first.snapshot.messageId).toBe(message.id);
     expect(first.event?.target.messageId).toBe(message.id);
@@ -588,13 +573,8 @@ test('text message reactions use advertised support and Core counted-history non
     await client.reconnect(); now += 1000;
     expect(await client.react(1, message.id, 'heart')).toMatchObject({ nonce: 1, snapshot: { counts: { heart: 4 } } });
     expect((await client.history()).messages).toEqual([{ ...message, reactions: { revision: 4, counts: { heart: 4 } } }]);
-    transition = 'revoked';
-    await expect(client.react(1, message.id, 'heart')).rejects.toThrow('room_access_required');
-    await client.reconnect();
-    transition = 'binding';
-    await expect(client.react(1, message.id, 'heart')).rejects.toThrow('room_host_changed');
     expect(received.filter(command => command.type === 'react').map(command => command.nonce)).toEqual([1, 2, 3, 4, 1]);
-    expect(received.every(command => ['interaction_ready', 'react', 'history'].includes(command.type as string))).toBe(true);
+    expect(received.every(command => ['react', 'history'].includes(command.type as string))).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await client.stop(); room.free(); signer.free();

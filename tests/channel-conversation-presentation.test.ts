@@ -102,29 +102,24 @@ const fileLimits = { maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetained
   maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 };
 
 test.each([
-  { attachmentsAvailable: false, failedRead: "mentions" },
   { attachmentsAvailable: true, failedRead: "files" },
   { attachmentsAvailable: true, failedRead: "runtime" },
 ])("the composer retries a failed $failedRead read with uploads set to $attachmentsAvailable", async ({ attachmentsAvailable, failedRead }) => {
   const initialize = vi.fn(async () => {});
-  const mentions = vi.fn(() => 2);
   const files = vi.fn(() => JSON.stringify(fileLimits));
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: initialize,
-    message_mention_limit: mentions, attachment_limits: files } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+    attachment_limits: files } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const props = { ...conversationProps([1]), attachmentsAvailable, attachments: new ChannelAttachments(vi.fn(), vi.fn()),
     users: [{ id: "author", name: "Ada", version: "a".repeat(64) }] };
   const { container, root, button, retry } = mountComposer();
-  const mentionsUnavailable = failedRead !== "files";
-  const filesUnavailable = attachmentsAvailable && failedRead !== "mentions";
+  const filesUnavailable = attachmentsAvailable;
   try {
     const error = new Error("unavailable");
     if (failedRead === "runtime") initialize.mockRejectedValue(error);
-    else if (failedRead === "files") files.mockReturnValueOnce("{}");
-    else mentions.mockImplementationOnce(() => { throw error; });
+    else files.mockReturnValueOnce("{}");
     await act(() => root.render(createElement(ConversationView, props)));
-    expect(container.textContent?.includes("Mentions temporarily unavailable")).toBe(mentionsUnavailable);
     expect(container.textContent?.includes("File preparation unavailable")).toBe(filesUnavailable);
-    expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(mentionsUnavailable);
+    expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(false);
     expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(attachmentsAvailable ? filesUnavailable : undefined);
     expect(button("Retry")).toBeDefined();
 
@@ -133,14 +128,10 @@ test.each([
     expect(button("Retry")).toBeUndefined();
     expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(false);
     expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(attachmentsAvailable ? false : undefined);
-    if (!attachmentsAvailable) expect(files).not.toHaveBeenCalled();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
 test("changing upload capability retires the old file limits read", async () => {
-  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
-    initializeRuntime: async () => {}, message_mention_limit: () => 2,
-  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const attachments = new ChannelAttachments(vi.fn(), vi.fn());
   let reject!: (error: Error) => void;
   const pending = new Promise<typeof fileLimits>((_, fail) => { reject = fail; });

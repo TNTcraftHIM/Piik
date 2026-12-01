@@ -20,6 +20,7 @@ export const MAX_RELAY_CAPACITY = 20;
 export const MAX_ATTACHMENT_NAME_CODE_POINTS = 240;
 export const MAX_MESSAGE_CODE_POINTS = 2000;
 export const MAX_REPLY_TEXT_UNITS = 160;
+export const MESSAGE_MENTION_LIMIT = 64;
 export const MAX_WATCH_URL_BYTES = 4096;
 export const MAX_WATCH_RATE = 16;
 export const MAX_SIGNAL_SDP_BYTES = 150_000;

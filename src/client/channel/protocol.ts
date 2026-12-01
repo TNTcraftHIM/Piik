@@ -172,8 +172,6 @@ const receivedSignalSchema = z.union([
   signalSchema,
 ]);
 export const channelTopologySchema = z.object({
-  serviceAvailable: z.boolean(),
-  serviceEnabled: z.boolean(),
   bindingId: id,
   transitSession: id.nullable(),
   sessionIds: z.array(id),
@@ -181,7 +179,7 @@ export const channelTopologySchema = z.object({
     .refine(pair => pair.first < pair.second)),
   screen: z.object({ publicationId: id, sourceSessionId: id, edges: z.array(z.object({
     sender: id, receiver: id, selected: z.boolean(), proof: shortWireKey.nullable(),
-    presented: z.boolean().nullable(), presentation: z.boolean(),
+    presentation: z.boolean(),
   })) }).nullable(),
 });
 export type ChannelTopology = z.infer<typeof channelTopologySchema>;
@@ -288,8 +286,6 @@ export class ChannelEventDecoder {
     if (wireBytes > CHANNEL_EVENT_BYTES) throw new Error("Channel event exceeds frame limit");
     const { type } = typeHeaderSchema.parse(raw);
     if (!eventTypes.has(type)) return;
-    if (wireBytes > 1024 * 1024 && record(raw) && type === "reply" && record(raw.result) && raw.result.type === "profiles")
-      throw new Error("Profile page exceeds frame limit");
     let fullBytes = wireBytes;
     if (record(raw) && (raw.type === "welcome" || raw.type === "state") && record(raw.state)) {
       const channel = raw.state.channel;

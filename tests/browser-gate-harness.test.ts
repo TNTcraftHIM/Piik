@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { launchChrome } from "../scripts/browser-gate-harness";
+import { cleanupRun, launchChrome } from "../scripts/browser-gate-harness";
 import { parseVideoGateSize } from "../scripts/media-gate-geometry";
 
 it("accepts bounded numeric gate sizes and rejects malformed or oversized sources", () => {
@@ -18,7 +17,7 @@ it.each(["Chrome", "shaper"])("cleans local pool startup after %s fails", async 
   const servers: ReturnType<typeof createServer>[] = [];
   const cleanup = vi.fn(async (resources: { server: { close(): Promise<void> } }) => {
     await resources.server.close();
-    return { browserExited: true, nativeExited: true, serverClosed: true, portsClosed: true, profileRemoved: true };
+    return { browserExited: true, serverClosed: true, portsClosed: true, profileRemoved: true };
   });
   vi.doMock("node:http", () => ({ createServer: (...args: Parameters<typeof createServer>) => {
     const server = createServer(...args); servers.push(server); return server;
@@ -53,23 +52,9 @@ it("reports a missing browser executable through awaited startup", async () => {
     join(import.meta.dirname, "unused-profile"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("accepts repeated retirement of an absent Linux gate profile", async () => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-  const lstat = vi.fn().mockRejectedValue(Object.assign(new Error("absent"), { code: "ENOENT" }));
-  const rm = vi.fn();
-  vi.doMock("node:fs/promises", () => ({ lstat, rm }));
-  try {
-    Object.defineProperty(process, "platform", { value: "linux" });
-    vi.resetModules();
-    const { cleanupRun } = await import("../scripts/browser-gate-harness");
-    const resources = { cdp: null, native: null, chrome: null, server: null,
-      profile: join(tmpdir(), "piik-client-media-AbCd12"), ports: [] };
-    expect((await cleanupRun(resources)).profileRemoved).toBe(true);
-    expect((await cleanupRun(resources)).profileRemoved).toBe(true);
-    expect(rm).not.toHaveBeenCalled();
-  } finally {
-    Object.defineProperty(process, "platform", platform);
-    vi.doUnmock("node:fs/promises");
-    vi.resetModules();
-  }
+it("accepts repeated retirement of an absent gate profile", async () => {
+  const resources = { cdp: null, chrome: null, server: null,
+    profile: join(import.meta.dirname, "absent-gate-profile"), ports: [] };
+  expect((await cleanupRun(resources)).profileRemoved).toBe(true);
+  expect((await cleanupRun(resources)).profileRemoved).toBe(true);
 });

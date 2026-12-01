@@ -106,7 +106,6 @@ async function readArchive(blob: Blob, visitor?: BackupVisitor, hosted?: HostedA
       for (const [hash, retained] of files) {
         const descriptor = retained.attachment;
         const content = entries.get(`content/${hash}`)!;
-        if (content.uncompressedSize !== descriptor.size) throw new Error("backup_content_mismatch");
         const output = new zip.BlobWriter(descriptor.mediaType);
         const check = verifiedContent(module, descriptor);
         try {
@@ -223,7 +222,6 @@ async function writeArchive(metadata: Exclude<BackupMetadata, { kind: "domain" }
     for (const [hash, retained] of inventory(metadata)) {
       if (!open) throw new Error("backup_content_mismatch");
       const blob = await open(retained);
-      if (blob.size !== retained.attachment.size) throw new Error("backup_content_mismatch");
       const check = verifiedContent(module, retained.attachment);
       try { await writer.add(`content/${hash}`, blob.stream().pipeThrough(check.stream, { signal })); }
       finally { check.free(); }

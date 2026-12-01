@@ -36,13 +36,13 @@ import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, ty
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
-import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
+import { CHANNEL_EVENT_BYTES, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
 import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
 import { HostAudio } from "../media/host-audio";
-import { readPreferredQuality, savePreferredQuality, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
-import { SCREEN_BUFFER_TARGET_MAX_MS, type ScreenPlaybackError } from "../media/viewer-playback";
+import { readPreferredQuality, savePreferredQuality, screenAudioBitrate, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { type ScreenPlaybackError } from "../media/viewer-playback";
 import { browserCaptureDevices } from "../media/capture-devices";
 import type { RoomInteractionSession, RoomInteraction } from "../lib/room-interactions";
 import { RoomReader } from "./room-reader";
@@ -129,7 +129,7 @@ function captureSource(track: MediaStreamTrack | undefined, camera = false): Scr
     || /^(?:current-)?web-contents-media-stream:\/\/[A-F0-9]{32}$/.test(label))) return { kind: "screen", name: null };
   let name = "";
   for (const character of label) {
-    if (name.length + character.length > 64) break;
+    if (name.length + character.length > MAX_NAME_UNITS) break;
     name += character;
   }
   return { kind: camera ? "camera" : "screen", name: name || null };
@@ -374,9 +374,7 @@ export class ChannelSession {
 
   getSnapshot = (): ChannelView => this.view;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
-  stats = () => this.media.stats();
   setScreenBufferTarget = (target: number | null): void => {
-    if (target !== null && (!Number.isFinite(target) || target < 0 || target > SCREEN_BUFFER_TARGET_MAX_MS)) return;
     saveRoomPreferences({ screenBufferTargetMs: target });
     this.patch({ screenBufferTargetMs: target });
     this.media.refreshScreenBufferTarget();
@@ -490,7 +488,6 @@ export class ChannelSession {
   };
 
   setFeedbackSound = (patch: Partial<RoomPreferences["feedbackSound"]>): void => {
-    if (patch.volume !== undefined && !Number.isFinite(patch.volume)) return;
     const update = (current: RoomPreferences["feedbackSound"]) => ({
       ...current, ...patch,
       ...(patch.muted && { muted: { ...current.muted, ...patch.muted } }),
@@ -1058,7 +1055,6 @@ export class ChannelSession {
       else {
         if (command.type === "browse" && command.active) this.readingRooms.add(command.roomId);
         this.write({ ...command, requestId });
-        if (command.type === "room_invite") this.patch({});
       }
     }).finally(() => {
       this.retireRequest(requestId);
@@ -1145,7 +1141,7 @@ export class ChannelSession {
   }
 
   private applyHistoryRemovals(roomId: string, history: RoomHistory, throughSeq: number, messageSeqs: number[]): void {
-    const removed = history.remove(throughSeq, messageSeqs, this.view.state?.channel.historyWindow ?? 1000);
+    const removed = history.remove(throughSeq, messageSeqs, this.view.state!.channel.historyWindow);
     this.patch(this.historyView([roomId]));
     this.attachments.removeMessages(roomId, removed);
     this.readings.get(roomId)?.reader.removeMessages(removed);
@@ -1228,7 +1224,6 @@ export class ChannelSession {
     const request = this.requests.get(requestId);
     if (!request) return false;
     this.requests.delete(requestId);
-    if (request.kind === "room_invite") this.patch({});
     return true;
   }
 
@@ -1638,7 +1633,6 @@ export class ChannelSession {
 
   findUnreadMessage = async (roomId: string, after: number, signal: AbortSignal): Promise<ChannelMessage | null> => {
     signal.throwIfAborted();
-    if (!Number.isSafeInteger(after) || after < 0) throw new Error("invalid_cursor");
     const sessionId = this.view.sessionId;
     const room = this.view.state?.channel.rooms.find(room => room.id === roomId);
     const bindingId = room?.delivery?.bindingId;
@@ -1654,12 +1648,11 @@ export class ChannelSession {
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       guard();
-      let seq: number | null | undefined;
+      let seq!: number | null;
       await this.request({ type: "history_seek", roomId, after }, event => {
         if (event.type === "history_seek_result") seq = event.seq;
       }, roomId, { signal, bindingId });
       guard();
-      if (seq === undefined) throw new Error("invalid_response");
       if (seq === null) return null;
       try {
         const message = await this.ensureMessage(roomId, seq, { signal, bindingId });
@@ -2368,12 +2361,7 @@ export class ChannelSession {
     if (!invitation) throw new Error("invalid_response");
     return invitation;
   };
-  invitationPending = (roomId: string): boolean => {
-    for (const request of this.requests.values()) if (request.kind === "room_invite" && request.roomId === roomId) return true;
-    return false;
-  };
-  createRoomInvite = async (roomId: string): Promise<string> => {
-    if (this.invitationPending(roomId)) throw new Error("operation_pending");
+  createRoomInvite = (roomId: string): Promise<string> => this.action(`invite:${roomId}`, async () => {
     let key: string | undefined;
     await this.request({ type: "room_invite", roomId }, event => {
       if (event.type !== "invite") throw new Error("invalid_response");
@@ -2381,7 +2369,7 @@ export class ChannelSession {
     });
     if (!key) throw new Error("invalid_response");
     return this.roomInvitationURL(roomId, key);
-  };
+  }, false);
   revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => this.request({ type: "revoke_room_access", roomId, userId }), false);
   watch = (publicationId: string, roomId?: string, signal?: AbortSignal): Promise<void> =>
     this.openScreenWatch(publicationId, roomId, signal, false);
@@ -2744,8 +2732,7 @@ export class ChannelSession {
     this.unleave(id);
     const start = performance.now();
     await this.request({ type: "join_watch", roomId: player.roomId, id, mode }, event => {
-      if (!player.signal.aborted && event.type === "watch_ready"
-        && typeof event.serverTime === "number") player.calibrate(event.serverTime, start);
+      if (!player.signal.aborted && event.type === "watch_ready") player.calibrate(event.serverTime, start);
     }, player.roomId, { signal: player.signal });
     player.signal.throwIfAborted();
   }
@@ -3174,8 +3161,7 @@ export class ChannelSession {
       canRetry = false;
       await this.request({ type: "start_watch", roomId, id, source, ...(replaceId ? { replaceId } : {}), ...(byteSource ? { byteSource } : {}),
         playback: { timeline: initial.live ? "program" : "media", position: initial.position, paused: true, rate: initial.rate, anchorTime: 0 } }, event => {
-        if (event.type === "watch_ready" && typeof event.serverTime === "number")
-          player.calibrate(event.serverTime, start);
+        if (event.type === "watch_ready") player.calibrate(event.serverTime, start);
       }, roomId).catch(error => {
         canRetry = error instanceof ChannelCommandRejected;
         if (canRetry) startSocket = null;
@@ -3672,7 +3658,7 @@ export class ChannelSession {
     const actual = browser ? { ...share.microphone, enabled: !!local.audio?.microphoneEnabled }
       : this.app?.sourceMicrophone(publicationId) ?? { enabled: false, deviceId: "", volume: 1 };
     return { ...actual, browser, canDisable: browser ? !!local.audio : !!this.app?.hasSourceAudioControl(publicationId),
-      available: browser ? !!local.audio?.commentaryAvailable : !!this.app?.hasSourceAudioControl(publicationId),
+      available: browser ? !!local.audio?.outputGainAvailable : !!this.app?.hasSourceAudioControl(publicationId),
       requested: share.microphoneChange?.current() ? share.microphoneChange.requested?.settings ?? actual : actual };
   };
 
@@ -3771,7 +3757,7 @@ export class ChannelSession {
     if (!local && !canMute) return undefined;
     const sourceAudioAvailable = local ? !!local.audio?.sourceAudioAvailable : !!this.app?.hasSourceAudio(publicationId);
     const hasAudio = local ? !!local.audio?.audioAvailable : sourceAudioAvailable || !!this.app?.sourceMicrophone(publicationId)?.enabled;
-    return { ...share.volume, bitrate: share.profile.maxAudioBitrate ?? 128_000,
+    return { ...share.volume, bitrate: screenAudioBitrate(share.profile.maxAudioBitrate),
       sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute,
       busy: stage.sourceEditPending && !this.app?.hasSourceAudioControl(publicationId) };
   };
@@ -3784,7 +3770,7 @@ export class ChannelSession {
     if (!share || stage.sourceEditPending && !(settings.bitrate === undefined && (stopping || native)))
       return Promise.reject(new Error("capture_unavailable"));
     const volume = { level: settings.level ?? share.volume.level, muted: settings.muted ?? share.volume.muted };
-    const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? share.profile.maxAudioBitrate ?? 128_000 };
+    const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? screenAudioBitrate(share.profile.maxAudioBitrate) };
     if (!supportsCaptureProfile(profile) || !Number.isFinite(volume.level) || volume.level < 0 || volume.level > 2) return Promise.reject(new Error("invalid_audio_settings"));
     let appliedVolume = share.volume, appliedProfile = share.profile;
     if (settings.bitrate !== undefined) share.requestedAudioBitrate = settings.bitrate;
@@ -3985,7 +3971,6 @@ export class ChannelSession {
   };
 
   setVoiceVolume = (userId: string, volume: number): void => {
-    if (!Number.isFinite(volume)) return;
     this.setVoicePlayback(userId, { volume: Math.min(2, Math.max(0, volume)) });
   };
 

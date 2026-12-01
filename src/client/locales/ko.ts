@@ -201,7 +201,6 @@ export const ko = {
   "conversation.removeFile": "파일 제거",
   "conversation.textTooLong": "메시지는 최대 {max}자까지 입력할 수 있어요(현재 {count}자). 내용을 줄여서 보내 주세요.",
   "conversation.filesUnavailable": "파일을 준비할 수 없음",
-  "conversation.mentionsUnavailable": "지금은 멘션을 추가할 수 없어요",
   "conversation.retry": "다시 시도",
   "conversation.replyingTo": "{name}에게 답장",
   "conversation.replyNotifyOn": "작성자에게 알림을 보내요. 끄면 알림 없이 인용해요",
@@ -537,7 +536,6 @@ export const ko = {
   "channel.error.invalidRoomPassword": "이 비공개 방에 유효한 비밀번호를 설정해 주세요.",
   "channel.error.setRoomPasswordFailed": "방 비밀번호를 설정할 수 없어요. 다시 시도해 주세요.",
   "channel.error.roomAccessDenied": "이 방에 입장할 권한이 없어요.",
-  "channel.error.invitationRequired": "유효한 초대 링크가 필요해요. 보낸 사람에게 새로운 전체 링크를 요청하세요.",
   "channel.error.invalidOwnerKey": "유효하지 않은 운영자 링크예요. App에서 사이트를 다시 열거나 서버에 설정된 운영자 키를 확인하세요.",
   "channel.error.invalidCredential": "사이트에서 저장된 계정을 받아들이지 않았어요. 다시 시도하거나 새 계정으로 참여하세요.",
   "channel.error.identityUnverified": "계정을 확인하지 못했어요. 재연결하고 다시 시도하세요.",
@@ -783,7 +781,6 @@ export const ko = {
   "host.advanced.hide": "공유 설정 숨기기",
   "host.sourcePicker.audioOn": "소리 공유",
   "host.sourcePicker.audioOff": "소리 공유 중지",
-  "host.sourcePicker.audioLocked": "소스를 바꿔도 소리 공유 설정은 유지돼요",
   "common.host": "호스트",
 
   "client.launch.title": "Piik 열기",

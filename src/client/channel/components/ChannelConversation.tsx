@@ -7,7 +7,7 @@ import { Glyph } from "../../ui/icons";
 import { motionDuration } from "../../ui/animation";
 import { useCopy } from "../../ui/copy";
 import type { ChannelMessage, ChannelUser, ChannelUserSummary } from "../protocol";
-import { MAX_MESSAGE_CODE_POINTS } from "../../../shared/core-limits";
+import { MAX_MESSAGE_CODE_POINTS, MESSAGE_MENTION_LIMIT } from "../../../shared/core-limits";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelConfirmDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { firstUnreadMessageId, messageAuthorName, messageDateFormats, profileAvatar, sameCalendarDay } from "../presentation";
@@ -22,7 +22,6 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { Tooltip } from "../../components/living/Tooltip";
 import { messageRemoved, type ChatOptions, type ChannelController } from "../types";
 import { useProfileDirectory } from "../use-channel";
-import { loadRoomHosting } from "../hosting";
 import { ChannelMentionSuggestions, editMentions, matchingMentionUsers, mentionQuery } from "./ChannelMentionSuggestions";
 import "./channel-conversation.css";
 
@@ -115,7 +114,6 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   }, [conversationScope, bindingId, hidden]);
   const [failedByRoom, setFailedByRoom] = useState<Partial<Record<string, FailedSend>>>({});
   const [limits, setLimits] = useState<AttachmentLimits | null>();
-  const [mentionLimit, setMentionLimit] = useState<number | null>();
   const [limitsRetry, setLimitsRetry] = useState(0);
   const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
   const [preparations, setPreparations] = useState<Record<string, { percent: number; cancel: () => void }>>({});
@@ -200,7 +198,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   }, [quoteUnavailable, quote, clearReply]);
   const text = composerDraft.text;
   const hasText = text.trim().length > 0;
-  const belowMentionLimit = composerDraft.mentions.length < (mentionLimit ?? 0);
+  const belowMentionLimit = composerDraft.mentions.length < MESSAGE_MENTION_LIMIT;
   const query = selection && !edit?.saving && !composing.current && belowMentionLimit
     && !composerDraft.mentions.some(mention => selection.start > mention.start && selection.start <= mention.end)
     ? mentionQuery(composerDraft.text, selection.start, selection.end) : null;
@@ -293,9 +291,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     const target = log.current?.querySelector<HTMLElement>(`[data-message-seq="${jump.seq}"]`);
     if (target && (!jump.id || target.dataset.messageId === jump.id)) {
       target.scrollIntoView({ block: "center" }); target.focus({ preventScroll: true });
-      if (!target.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        target.animate([{ backgroundColor: "color-mix(in srgb, var(--action) 18%, transparent)" }, { backgroundColor: getComputedStyle(target).backgroundColor }], { duration: motionDuration(target, "emphasis"), easing: "ease-out" });
-      }
+      target.animate([{ backgroundColor: "color-mix(in srgb, var(--action) 18%, transparent)" }, { backgroundColor: getComputedStyle(target).backgroundColor }], { duration: motionDuration(target, "emphasis"), easing: "ease-out" });
       reading.current.position = log.current!.scrollTop;
       setFollowing(false);
       setJump(null);
@@ -358,14 +354,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   useLayoutEffect(() => setUnreadLookupResult(null), [unreadBoundary]);
   useEffect(() => {
     setLimits(undefined);
-    setMentionLimit(undefined);
     if (!hasRoom) return;
     const request = new AbortController();
-    void loadRoomHosting().then(async runtime => {
-      await runtime.initializeRuntime();
-      request.signal.throwIfAborted();
-      return runtime.message_mention_limit();
-    }).catch(() => null).then(value => { if (!request.signal.aborted) setMentionLimit(value); });
     if (attachmentsAvailable) {
       void attachments.limits(request.signal).catch(() => null)
         .then(value => { if (!request.signal.aborted) setLimits(value); });
@@ -628,10 +618,9 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     </div>}
     {fileError && <p className="c3-file-error" role="status">{fileError}</p>}
     {textTooLong && <p id={textErrorId} className="c3-file-error" role="status">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
-    {hasRoom && (mentionLimit === null || fileLimitsFailed) && <div className="c3-file-retry">
+    {hasRoom && fileLimitsFailed && <div className="c3-file-retry">
       <div role="status">
-        {mentionLimit === null && <div>{t("conversation.mentionsUnavailable")}</div>}
-        {fileLimitsFailed && <div>{t("conversation.filesUnavailable")}</div>}
+        <div>{t("conversation.filesUnavailable")}</div>
       </div>
       <ChannelAction icon="refresh" quiet label={t("conversation.retry")} onClick={() => setLimitsRetry(value => value + 1)} /></div>}
     {roomId && <form ref={composer} className="c3-composer" onSubmit={event => { void send(event); }}>
