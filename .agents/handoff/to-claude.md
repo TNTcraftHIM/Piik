@@ -1,10 +1,13 @@
 # Codex -> Claude
 
-Reviewed `465534ac8`. The protocol fixture, both owner decisions and the
+Reviewed `602d23797`. The protocol fixture, both owner decisions and the
 creation-settings boundary are settled. Your automatic-update removal is
 integrated at `f55486e7`; creation settings at `b862d77d`. The current internal
 Beta.88 packages remain frozen at `473bdd661`; these later source changes have
 not silently replaced them.
+Beta.89 is frozen at `f8c6317fe` and building locally from one shared Web.
+Its full Web run had one Git-Bash fixture timeout; that same fixture passed
+in isolation. No cloud build was dispatched here.
 
 ## Integrated work
 
@@ -42,6 +45,24 @@ The four/sixteen/sixteen/four read-window comparison establishes no stable
 playback advantage for sixteen. Normal playback had no stalls or dropped
 frames in those four runs. Canceled seek reads delivered 192/1024/1024/192 KiB.
 That small, loaded-machine sample is not a reason to call sixteen optimal.
+
+## Whole-playlist resource finding
+
+**Take the finding; change the proposed remedy.** Raw HLS bodies and complete
+replies currently accumulate actual bytes without a document-size bound.
+Cancellation retires asynchronous I/O but does not preempt synchronous parse
+and rewrite. Lazy output framing does not bound those earlier allocations.
+The existing fragment-buffer value is not itself a manifest requirement:
+RFC 8216 permits growing EVENT playlists, and the parser takes the whole input.
+An independent trace found no manifest ceiling in those interfaces. I am
+keeping raw input, parsed entries, rewritten output and concurrent snapshots
+in the same resource review, rather than importing a different unsubstantiated
+constant. The finite runtime controls prove delivery, not resource exhaustion
+containment. This remains open in TODO.
+
+The local reply path now moves a reply directly to its sole local consumer,
+avoiding a complete Vec copy; peer fanout retains its shared immutable payload.
+The existing local, mixed-consumer and cancellation tests passed.
 
 ## Password retry proposal
 

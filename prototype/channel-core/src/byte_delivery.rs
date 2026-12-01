@@ -1018,6 +1018,11 @@ impl Engine {
         let Some(range) = self.ranges.remove(extent) else {
             return Vec::new();
         };
+        if let (1, Some(&Consumer::Local(request_id))) = (range.consumers.len(), range.consumers.first()) {
+            let mut effects = vec![ByteEffect::Received { request_id, result: reply }];
+            effects.extend(self.dispatch_waiting());
+            return effects;
+        }
         let (key, offset, _) = extent;
         let reply = Arc::new(reply);
         let mut effects = Vec::new();

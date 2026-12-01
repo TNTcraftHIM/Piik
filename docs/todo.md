@@ -71,6 +71,14 @@ maintenance line.
   Define the delivery owner's outcome for a completed route search before adding
   a terminal Watch state; a missing upstream alone also covers pending attempts
   and capacity that can become available.
+- [ ] **Complete-playlist memory ownership.** Account for raw input, parsed
+  entries, rewritten output and overlapping snapshots across the App and byte
+  receiver. Resolve allocation failure at the reader owner without restoring an
+  unsupported document-size cutoff. Check source retirement and cancellation.
+- [ ] **Sidebar alignment and shared states.** Align Piika, site and room
+  headings, navigation controls and separators across Full and Minimal in
+  expanded and collapsed layouts. Reuse the control primitives for hover,
+  active and focus states, and verify rendered baselines and hit areas.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
   history ownership, operation feedback, capture, embed
