@@ -15,7 +15,6 @@ import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 
-const TRANSPORT_PREPARE_MS = 20_000;
 const INPUT_SEND_BUFFER_BYTES = 8192;
 const DATA_SEND_BUFFER_BYTES = 65536;
 
@@ -105,7 +104,6 @@ export class ChannelTransport {
   private candidates: NonNullable<ChannelSignal["candidate"]>[] = [];
   private linearCandidates: LinearCandidateAdmission | null = new LinearCandidateAdmission();
   private operations: Promise<void> = Promise.resolve();
-  private deadline: ReturnType<typeof setTimeout> | null;
   private established = false;
   private closed = false;
   private releaseDebug: () => void;
@@ -148,7 +146,6 @@ export class ChannelTransport {
         return flowId ? [{ flowId, trackIds: stream.getTracks().map(track => track.id) }] : [];
       }); },
     });
-    this.deadline = setTimeout(() => this.fail(), TRANSPORT_PREPARE_MS);
     this.pc.onicecandidate = ({ candidate }) => {
       if (!candidate) return;
       const ice = candidate.toJSON();
@@ -161,10 +158,7 @@ export class ChannelTransport {
     };
     this.pc.onconnectionstatechange = () => {
       if (this.pc.connectionState === "connected") {
-        if (!this.established) {
-          this.established = true;
-          this.clearDeadline();
-        }
+        this.established = true;
         if (this.inputEnabled) {
           if (this.input) options.input?.(this.input);
           else this.reopenInput();
@@ -173,7 +167,6 @@ export class ChannelTransport {
         else this.reportFileDataReady();
         options.connected();
         this.reportRoomDataReady();
-        this.syncDeadline();
       } else if (this.pc.connectionState === "failed") this.fail();
       else if (this.pc.connectionState === "disconnected") {
         options.input?.(null);
@@ -270,7 +263,7 @@ export class ChannelTransport {
       this.roomDataFailed = false;
       if (this.dataLifetime.signal.aborted) this.dataLifetime = new AbortController();
     }
-    if (!rooms.length || this.dataLifetime.signal.aborted) { this.syncDeadline(); return; }
+    if (!rooms.length || this.dataLifetime.signal.aborted) return;
     try {
       if (!this.channel && !this.options.polite) {
         this.installChannel(this.pc.createDataChannel("piik-room", { ordered: true }));
@@ -283,7 +276,6 @@ export class ChannelTransport {
       return;
     }
     this.reportRoomDataReady();
-    this.syncDeadline();
     if (changed) this.retryOffer();
   }
 
@@ -326,7 +318,6 @@ export class ChannelTransport {
       opened = true;
       this.reportRoomDataReady();
       this.reportFileDataReady();
-      this.syncDeadline();
     };
     const failed = () => {
       if (!current()) return;
@@ -358,7 +349,6 @@ export class ChannelTransport {
       else if (!bulk && typeof data === "string" && new TextEncoder().encode(data).length <= writer.maxFrameBytes) this.options.data?.("control", data);
     };
     this.reportRoomDataReady();
-    this.syncDeadline();
   }
 
   cancelChunks(label: string): void { this.writers.get("chunk")?.cancel(label); }
@@ -383,7 +373,6 @@ export class ChannelTransport {
     this.roomDataFailed = true;
     this.closeData();
     this.options.roomData(false);
-    this.syncDeadline();
   }
 
   private closeData(): void {
@@ -394,13 +383,6 @@ export class ChannelTransport {
     this.channel = this.bulk = null;
     for (const channel of channels) channel?.close();
     this.options.dataState?.(false);
-  }
-
-  private syncDeadline(): void {
-    if (!this.established || this.closed) return;
-    if (!this.rooms.size || this.roomDataFailed || this.channel?.readyState === "open") {
-      this.clearDeadline();
-    } else this.deadline ??= setTimeout(() => this.failRoomData(), TRANSPORT_PREPARE_MS);
   }
 
   setOutgoing(streams: ReadonlyMap<string, OutgoingMedia>, resourcesReleased = false): boolean {
@@ -1031,11 +1013,6 @@ export class ChannelTransport {
       .catch(error => { if (!this.closed) { console.warn("Channel media negotiation failed", error); this.fail(); } });
   }
 
-  private clearDeadline(): void {
-    if (this.deadline !== null) clearTimeout(this.deadline);
-    this.deadline = null;
-  }
-
   private fail(): void {
     if (this.closed) return;
     this.failRoomData();
@@ -1049,7 +1026,6 @@ export class ChannelTransport {
     this.releaseDebug();
     this.closeData();
     this.options.input?.(null);
-    this.clearDeadline();
     this.pc.onicecandidate = null;
     this.pc.ontrack = null;
     this.pc.onnegotiationneeded = null;

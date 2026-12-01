@@ -779,20 +779,7 @@ struct Pair {
     state: Arc<AtomicU8>,
     room_data_failed: bool,
     reported: HashSet<String>,
-    deadline: Option<Deadline>,
     overflow: Arc<AtomicBool>,
-}
-#[derive(Clone, Copy)]
-enum Deadline {
-    Connecting(Instant),
-    Control(Instant),
-}
-impl Deadline {
-    fn expires(self) -> Instant {
-        match self {
-            Self::Connecting(at) | Self::Control(at) => at,
-        }
-    }
 }
 struct Reader {
     key: TrackKey,
@@ -1142,7 +1129,7 @@ impl NativePeers {
                             d.source_ready(source).await;
                         }
                         Turn::Tick | Turn::Bandwidth => {
-                            d.deadlines().await;
+                            d.reconcile_pair_events().await;
                             d.refresh_outputs().await;
                         }
                     }
@@ -2246,9 +2233,6 @@ impl Driver {
                 state,
                 room_data_failed: false,
                 reported: HashSet::new(),
-                deadline: Some(Deadline::Connecting(
-                    Instant::now() + Duration::from_secs(20),
-                )),
                 overflow,
             },
         );
@@ -2690,14 +2674,7 @@ impl Driver {
         let Some(p) = self.pairs.get_mut(&id) else {
             return;
         };
-        if !p.established() {
-            return;
-        }
-        if p.data.control_open() && !p.room_data_failed {
-            p.deadline = None;
-            if !p.connected() {
-                return;
-            }
+        if p.connected() && p.data.control_open() && !p.room_data_failed {
             let rooms: Vec<_> = p
                 .plan
                 .rooms
@@ -2714,10 +2691,6 @@ impl Driver {
                 })
                 .await;
             }
-        } else if p.plan.rooms.is_empty() || p.room_data_failed {
-            p.deadline = None;
-        } else if !matches!(p.deadline, Some(Deadline::Control(_))) {
-            p.deadline = Some(Deadline::Control(Instant::now() + Duration::from_secs(20)));
         }
     }
     async fn fail_room_data(&mut self, id: Uuid) {
@@ -2789,7 +2762,7 @@ impl Driver {
         })
         .await;
     }
-    async fn deadlines(&mut self) {
+    async fn reconcile_pair_events(&mut self) {
         // The callback's atomic connection fact can precede the queued State event.
         for id in self.pairs.keys().copied().collect::<Vec<_>>() {
             if !self.pairs[&id].connected() {
@@ -2801,20 +2774,13 @@ impl Driver {
 
             let p = &self.pairs[&id];
             let established = p.established();
-            let expired = p.deadline.is_some_and(|deadline| {
-                Instant::now() >= deadline.expires() && match deadline {
-                    Deadline::Connecting(_) => !established,
-                    Deadline::Control(_) => !p.data.control_open(),
-                }
-            });
-            if !p.overflow.swap(false, Ordering::AcqRel) && !expired {
+            if !p.overflow.swap(false, Ordering::AcqRel) {
                 continue;
             }
-            self.pairs.get_mut(&id).unwrap().deadline = None;
             if established {
                 self.fail_room_data(id).await;
             } else {
-                self.fail(id, RetirementReason::ConnectionDeadline).await;
+                self.fail(id, RetirementReason::EventFailed).await;
             }
         }
     }

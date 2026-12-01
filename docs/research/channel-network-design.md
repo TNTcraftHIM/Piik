@@ -719,14 +719,14 @@ Confirmed physical-pair failure informs both directions in every affected plan,
 including candidates first tried by another activity. A publication's media
 failure remains local to that publication. Optional
 and idle failures do not schedule retries. Adding a prepared candidate preserves
-the physical pair and its original connection and discovery deadlines.
+the physical pair and its ongoing negotiation.
 An affected watch retains the selected path's delivery failure while replacement
 paths prepare; only current decoded proof clears it. Unwatch, source replacement
 or publication retirement ends that result. Optional trial failure preserves the
 healthy incumbent, and only the authorized watching session receives the result.
 Required-path retries reopen exhausted choices while preserving other active
-connection attempts and their leases. Each attempt retains its transport-owned
-deadline; another path's repair wake does not restart or cancel it.
+connection attempts and their leases. A repair wake leaves other pending
+connections in place.
 
 App Local discovers addresses through Binding-only STUN on its selected LAN
 interface, without contacting public STUN services. That listener belongs to
@@ -775,9 +775,9 @@ original RTC. The pair retains its ICE credentials, DTLS certificate and logical
 leases. The SDK owns nomination.
 
 Ordinary ICE continues through preparation failure, refusal or a full queue.
-The Native connection has a twenty-second ceiling. Channel discovery and room
-operations own their deadlines. With STUN only, an ordinary connection ends
-preparation. With TURN configured and the selected path's origin unknown,
+The physical connection and room control channel await their RTC outcomes while
+their grants remain current. Room media operations own their delivery deadlines.
+With STUN only, an ordinary connection ends preparation. With TURN configured and the selected path's origin unknown,
 preparation runs to its bounded end.
 When the local survey is stable and the remote survey is sequential, the retained
 socket alternates between two predicted targets, `last + 4*step` and

@@ -4313,7 +4313,7 @@ fn check_hosted_file_shortcut(warmed: bool) {
 fn demand_probes_one_shortcut_over_a_working_relay() {
     use piik_channel_core::wire::Request;
 
-    for outcome in ["confirmed", "timeout", "failed"] {
+    for outcome in ["confirmed", "pending", "failed"] {
         let mut network = RoomNetwork::new();
         let source = Uuid::new_v4();
         let relay = Uuid::new_v4();
@@ -4387,9 +4387,10 @@ fn demand_probes_one_shortcut_over_a_working_relay() {
                 network.deliver(effects);
                 assert!(network.state(viewer).pairs.iter().any(|p| p.id == trial.id));
             }
-            "timeout" => {
-                let effects = network.authority.expire(20_101);
+            "pending" => {
+                let effects = network.authority.expire(60_101);
                 network.deliver(effects);
+                assert!(network.state(viewer).pairs.iter().any(|p| p.id == trial.id));
             }
             _ => command(
                 &mut network,
@@ -4397,7 +4398,7 @@ fn demand_probes_one_shortcut_over_a_working_relay() {
                 json!({"type":"link_state","pairId":trial.id,"state":"failed"}),
             ),
         }
-        if outcome != "confirmed" {
+        if outcome == "failed" {
             command(
                 &mut network,
                 viewer,

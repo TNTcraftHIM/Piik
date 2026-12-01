@@ -10986,7 +10986,7 @@ test("an earlier answer cannot finish a newer exchange on the same transport", a
   } finally { transports.forEach(transport => transport.close()); }
 });
 
-test.each(["connected", "disconnected", "failed", "deadline"] as const)("a resumed welcome resyncs only the surviving %s transport", async mode => {
+test.each(["connected", "disconnected", "failed", "pending"] as const)("a resumed welcome resyncs only the surviving %s transport", async mode => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const { session, socket } = await setup();
@@ -10996,14 +10996,14 @@ test.each(["connected", "disconnected", "failed", "deadline"] as const)("a resum
     state.pairs = ["kept", "removed"].map(id => ({ id, peerId: "z", canReceiveVideoLayers: false, rooms: ["first"], incoming: [], outgoing: [] }));
     socket.receive({ type: "state", state });
     const [kept, removed] = RoomPeerConnection.instances;
-    const failed = mode === "failed" || mode === "deadline";
-    if (mode !== "connected" && mode !== "deadline") { kept.connected(); kept.channels[0].open(); }
+    const failed = mode === "failed";
+    if (mode !== "connected" && mode !== "pending") { kept.connected(); kept.channels[0].open(); }
     removed.connected(); removed.channels[0].open();
-    if (mode === "deadline") vi.advanceTimersByTime(19000);
+    if (mode === "pending") vi.advanceTimersByTime(19000);
     socket.close();
     if (mode === "connected") { kept.connected(); kept.channels[0].open(); }
     if (mode === "disconnected" || mode === "failed") { kept.connectionState = mode; kept.onconnectionstatechange?.(); }
-    if (mode === "deadline") vi.advanceTimersByTime(1000);
+    if (mode === "pending") vi.advanceTimersByTime(1000);
     if (failed) { removed.connectionState = "failed"; removed.onconnectionstatechange?.(); }
     expect(socket.sent.filter(command => command.type === "link_state" && command.state === "failed")).toEqual([]);
     session.reconnect();
@@ -11418,25 +11418,25 @@ test.each([
   } finally { session.close(); }
 });
 
-test("a late physical connection leaves the room data channel its own preparation window", async () => {
+
+test("a late physical connection and late room channel report their real outcomes", async () => {
   vi.useFakeTimers();
-  const { session, media, state, sent, pc } = await setupRoomMedia();
+  const { session, media, sent, pc } = await setupRoomMedia();
   try {
-    vi.advanceTimersByTime(19000);
+    vi.advanceTimersByTime(30000);
+    expect(pc.close).not.toHaveBeenCalled();
     pc.connected();
-    vi.advanceTimersByTime(19999);
+    vi.advanceTimersByTime(30000);
     expect(sent.some(command => command.type === "room_data_state")).toBe(false);
-    vi.advanceTimersByTime(1);
+    pc.channels[0].open();
+    expect(sent.at(-1)).toEqual({ type: "room_data_state", pairId: "pair", roomId: "first", ready: true });
+    pc.channels[0].onclose?.();
     expect(sent.at(-1)).toEqual({ type: "room_data_state", pairId: "pair", roomId: "first", ready: false });
     expect(pc.close).not.toHaveBeenCalled();
-    media.update("a", state);
-    expect(pc.channels).toHaveLength(2);
-    vi.advanceTimersByTime(20000);
-    expect(sent.filter(command => command.type === "room_data_state")).toHaveLength(1);
   } finally { media.reset(); session.close(); }
 });
 
-test("the room data deadline during a transient disconnect preserves voice on the same pair", async () => {
+test("a pending room channel during a transient disconnect preserves voice on the same pair", async () => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const { session, socket } = await setup();
@@ -11470,10 +11470,9 @@ test("the room data deadline during a transient disconnect preserves voice on th
     vi.advanceTimersByTime(9999);
     disconnect();
     const roomData = () => socket.sent.filter(command => command.type === "room_data_state");
-    const failure = { type: "room_data_state", pairId, roomId: "first", ready: false };
     expect(roomData()).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(roomData()).toEqual([failure]);
+    expect(roomData()).toEqual([]);
     expect(socket.sent).not.toContainEqual({ type: "link_state", pairId, state: "failed" });
     expect(pc.close).not.toHaveBeenCalled();
     expect(voice.getAudioTracks()).toEqual([audio]);
@@ -11481,7 +11480,7 @@ test("the room data deadline during a transient disconnect preserves voice on th
 
     pc.connected();
     project();
-    expect(roomData()).toEqual([failure]);
+    expect(roomData()).toEqual([]);
     expect(RoomPeerConnection.instances).toEqual([pc]);
     expect(socket.sent.filter(command => command.type === "link_state").at(-1)).toEqual({ type: "link_state", pairId, state: "connected" });
     expect(session.getSnapshot().streams.get(publicationId)).toBe(voice);
@@ -11491,7 +11490,7 @@ test("the room data deadline during a transient disconnect preserves voice on th
   } finally { session.close(); }
 });
 
-test("a base deadline settles missing-channel sends while polite screen media stays connected", async () => {
+test("withdrawing a room grant settles missing-channel sends while polite screen media stays connected", async () => {
   vi.useFakeTimers();
   const { session, media, state, sent, pc } = await setupRoomMedia(false, "zz");
   const video = remoteTrack("video"), stream = remoteStream("picture", [video]);
@@ -11510,12 +11509,15 @@ test("a base deadline settles missing-channel sends while polite screen media st
     const sender = pc.senders[0];
     const control = send("control"), chunk = send("chunk");
     await vi.advanceTimersByTimeAsync(20000);
-    expect(sent).toContainEqual({ type: "room_data_state", pairId: "pair", roomId: "first", ready: false });
+    expect(outcomes).toEqual([]);
+    expect(sent.some(command => command.type === "room_data_state")).toBe(false);
+    state.pairs[0].rooms = [];
+    media.update("zz", state);
     expect(pc.close).not.toHaveBeenCalled();
     expect(pc.senders).toEqual([sender]);
     expect(video.stop).not.toHaveBeenCalled();
-    expect([...outcomes].sort()).toEqual(["chunk:peer_data_unavailable", "control:peer_data_unavailable"]);
     await Promise.all([control, chunk]);
+    expect([...outcomes].sort()).toEqual(["chunk:peer_data_unavailable", "control:peer_data_unavailable"]);
     const afterFailure = send("control");
     await vi.advanceTimersByTimeAsync(0);
     expect(outcomes).toHaveLength(3);

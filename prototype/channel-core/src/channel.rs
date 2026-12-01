@@ -470,8 +470,8 @@ impl Channel {
         replies
     }
 
-    pub(crate) fn expire_discovery(&mut self, now: u64) -> bool {
-        if self.transports.expire_discovery(now) {
+    pub(crate) fn retry_due_connections(&mut self, now: u64) -> bool {
+        if self.transports.take_due_retry(now) {
             self.reconcile(now);
             return true;
         }

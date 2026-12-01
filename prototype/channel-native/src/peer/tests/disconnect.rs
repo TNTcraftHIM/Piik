@@ -83,13 +83,13 @@ async fn native_disconnection_preserves_established_media_until_sdk_consent_expi
         ensure!(!f.reported.iter().any(|command| matches!(command,
             WireCommand::LinkState {pair_id, state: LinkState::Connected} if *pair_id == pair)));
         f.driver.refresh_outputs().await;
-        f.driver.deadlines().await;
+        f.driver.reconcile_pair_events().await;
         let retained = &f.driver.pairs[&pair];
         ensure!(retained.pc.instance == instance, "transport instance changed");
         ensure!(retained.output_ids() == outputs, "outputs changed after resync/refresh: {:?}", retained.outputs.iter().map(|(key, out)| (*key, out.id, out.source)).collect::<Vec<_>>());
         ensure!(retained.dc.as_ref().map(|channel| channel.0) == Some(control));
         ensure!(retained.bulk.as_ref().map(|channel| channel.0) == bulk);
-        ensure!(retained.deadline.is_none() && !retained.room_data_failed);
+        ensure!(!retained.room_data_failed);
         ensure!(source_ids.iter().all(|source| f.driver.sources.contains_key(source)));
 
         let before = f.observed(&stream, MediaKind::Video).unwrap();

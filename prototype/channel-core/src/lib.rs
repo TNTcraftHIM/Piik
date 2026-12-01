@@ -665,7 +665,7 @@ impl Authority {
         if expired {
             self.sync_hosts(&mut effects, true, now);
         }
-        if self.channel.expire_discovery(now) || expired {
+        if self.channel.retry_due_connections(now) || expired {
             self.broadcast(None, &mut effects);
         }
         for (session, event) in self.channel.wake_hosts(now) {

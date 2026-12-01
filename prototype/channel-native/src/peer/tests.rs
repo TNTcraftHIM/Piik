@@ -511,14 +511,14 @@ pub(super) fn driver() -> (
 }
 
 #[tokio::test]
-async fn room_control_open_before_driver_notification_survives_deadline_and_resync() -> Result<()> {
+async fn room_control_open_before_driver_notification_survives_resync() -> Result<()> {
     let mut f = support::Fixture::new(support::vp8()).await?;
     let pair = f.sink;
     let result = tokio::time::timeout(Duration::from_secs(12), async {
         f.withheld.insert(pair);
         f.until(|f| f.driver.pairs[&pair].pending_offer.is_some()).await?;
         f.release_offer(pair).await?;
-        // Hold the real channel-open notification while the Driver takes its deadline turn.
+        // Hold the real channel-open notification while the Driver reconciles callback state.
         let opened = loop {
             let event = f.events.recv().await.context("Driver event queue closed")?;
             if matches!(event, Event::Dc(id, _, true) if id == pair) {
@@ -528,11 +528,10 @@ async fn room_control_open_before_driver_notification_survives_deadline_and_resy
         let p = &f.driver.pairs[&pair];
         let token = p.dc.as_ref().context("missing control binding")?.0;
         ensure!(p.connected() && p.data.senders().current(Lane::Control, token, true));
-        f.driver.pairs.get_mut(&pair).unwrap().deadline = Some(Deadline::Control(Instant::now()));
-        f.driver.deadlines().await;
+        f.driver.reconcile_pair_events().await;
         let p = &f.driver.pairs[&pair];
-        ensure!(!p.room_data_failed, "deadline retired an open room control binding");
-        ensure!(p.deadline.is_none() && p.dc.as_ref().is_some_and(|dc| dc.0 == token));
+        ensure!(!p.room_data_failed, "open room control binding retired");
+        ensure!(p.dc.as_ref().is_some_and(|dc| dc.0 == token));
         f.driver.resync().await;
         f.driver.event(opened).await?;
         let mut reports = Vec::new();
@@ -547,52 +546,6 @@ async fn room_control_open_before_driver_notification_survives_deadline_and_resy
     }).await;
     f.close().await;
     result?
-}
-
-#[tokio::test]
-async fn room_control_open_during_another_pairs_deadline_report_survives() -> Result<()> {
-    let (mut d, _events, _commands, _stop) = driver();
-    let socket = server_udp::ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;
-    d.transport = transport::Runtime::new(Some(socket));
-    for _ in 0..2 {
-        let plan = PairInfo {
-            id: Uuid::new_v4(),
-            peer_id: Uuid::new_v4(),
-            rooms: vec!["one".into(), "two".into()],
-            incoming: vec![],
-            outgoing: vec![],
-            can_receive_video_layers: false,
-            udp_preparation: None,
-        };
-        d.create_pair(&plan).await?;
-        let p = d.pairs.get_mut(&plan.id).unwrap();
-        // Supply the transport callback fact without running remote ICE.
-        p.state = Arc::new(AtomicU8::new(PeerState::Connected as u8));
-        p.deadline = Some(Deadline::Control(Instant::now()));
-    }
-    let mut order = d.pairs.keys().copied();
-    let first = order.next().unwrap();
-    let second = order.next().unwrap();
-    let p = &d.pairs[&second];
-    let channel = p.pc.create_channel("piik-room").await?;
-    let ready = p.data.bind(Lane::Control, Uuid::new_v4(), channel);
-
-    // Reporting the first pair to two rooms fills one slot and suspends the Driver.
-    let (commands, mut output) = mpsc::channel(1);
-    d.commands = commands;
-    let callback = async move {
-        let report = output.recv().await;
-        assert!(matches!(report, Some(NativeEvent::Command(Command::RoomDataState {
-            pair_id, ready: false, ..
-        })) if pair_id == first));
-        assert!(ready.set(true));
-    };
-    tokio::join!(biased; d.deadlines(), callback);
-    let survived = d.pairs[&second].data.control_open() && !d.pairs[&second].room_data_failed;
-    let first_failed = d.pairs[&first].room_data_failed;
-    d.close().await?;
-    ensure!(first_failed && survived, "another pair's deadline retired the open room control");
-    Ok(())
 }
 
 #[tokio::test]

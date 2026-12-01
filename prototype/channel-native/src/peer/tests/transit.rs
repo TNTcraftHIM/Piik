@@ -741,12 +741,8 @@ async fn room_data_channel_failure_preserves_media_on_the_same_physical_pair() -
                 && forwardable.iter().copied().collect::<HashSet<_>>() == expected,
             "resync must report each current picture flow once, not its source audio"
         );
-        f.driver.pairs.get_mut(&sink).unwrap().data.unbind(Lane::Control);
-        f.driver.report_room_data_ready(sink).await;
-        let p = f.driver.pairs.get_mut(&sink).unwrap();
-        ensure!(matches!(p.deadline, Some(Deadline::Control(_))));
-        p.deadline = Some(Deadline::Control(Instant::now()));
-        f.driver.deadlines().await;
+        let control = f.driver.pairs[&sink].dc.as_ref().unwrap().0;
+        f.driver.event(Event::Dc(sink, control, false)).await?;
         let after_loss = f.observed(&output.1, MediaKind::Video).unwrap();
         f.until(|f| {
             f.observed(&output.1, MediaKind::Video)

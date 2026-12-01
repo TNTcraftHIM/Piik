@@ -89,7 +89,6 @@ pub(crate) enum PreparationOutcome {
 pub(crate) enum RetirementReason {
     ProjectionRemoved,
     SetupFailed,
-    ConnectionDeadline,
     PeerFailed,
     PeerClosed,
     TerminalDataChannel,
