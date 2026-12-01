@@ -747,7 +747,8 @@ fn preparation_result(outcome: PreparationOutcome) -> Option<PreparationState> {
         PreparationOutcome::Succeeded => Some(PreparationState::Prepared),
         PreparationOutcome::Superseded => None,
         PreparationOutcome::Failed | PreparationOutcome::TimedOut | PreparationOutcome::PeerRefused
-        | PreparationOutcome::TaskFailed | PreparationOutcome::CommitFailed => Some(PreparationState::Unsuccessful),
+        | PreparationOutcome::TaskFailed | PreparationOutcome::CommitFailed
+            => Some(PreparationState::Unsuccessful),
     }
 }
 
