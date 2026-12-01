@@ -98,7 +98,7 @@ test('detaching during a history read prevents the delayed answer', async () => 
 
 test('reaction rejection does not resend the confirmed reply', async () => {
   const { client, report, detach, send } = fixture();
-  client.react.mockRejectedValueOnce(new Error('unsupported_reaction'));
+  client.react.mockRejectedValueOnce(new Error('invalid_interaction'));
   try {
     send('!help');
     await vi.waitFor(() => expect(report).toHaveBeenCalledOnce());

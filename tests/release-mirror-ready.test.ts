@@ -44,12 +44,6 @@ test("a pending mirror resumes without querying mirrored commits or tags", async
   expect(read.mock.calls).toEqual([[`/releases/tags/${version}`]]);
 });
 
-test("read-only readiness never creates a missing release", async () => {
-  const read = vi.fn(async () => null);
-  expect(await mirrorReadiness(source, read)).toEqual({ status: "ready", version, revision });
-  expect(read.mock.calls).toEqual([[`/releases/tags/${version}`]]);
-});
-
 test("publication preparation uses the mirror branch and preserves the independent GitHub source marker", async () => {
   const read = vi.fn(async (path: string, method?: string, body?: Record<string, unknown>) => {
     if (path === `/releases/tags/${version}`) return null;

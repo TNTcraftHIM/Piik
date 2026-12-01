@@ -1,9 +1,10 @@
 # Android App runtime
 
 On the isolated 3.0 branch, this directory contains the Java system-browser
-shell for the shared Rust App. It currently targets Android 10 or later on
-ARM64 and x64, with the isolated application ID `tv.piik.android.channel3`. It does not
-replace the published 2.x package or its data.
+shell for the shared Rust App. It targets Android 10 (API 29) or later on
+ARM64 and x64; API 29 provides the [DNS API the tunnel helper uses](./cloudflared/README.md).
+Its isolated application ID `tv.piik.android.channel3` keeps it from replacing
+the published 2.x package or its data.
 
 `AppRuntimeService` owns one runtime. Its serial worker starts Rust, receives
 the final entry URL, and cancels and joins the runtime when the Service stops.
@@ -33,10 +34,11 @@ Browser camera and room voice keep their Browser permissions.
 
 ## Development build
 
-Use Rust 1.91 with `aarch64-linux-android`, NDK 30.0.16248370, JDK 17,
-Gradle 8.11.1 and Android platform/build-tools 35. Also install the
-`x86_64-linux-android` and `wasm32-unknown-unknown` Rust targets,
-wasm-bindgen CLI 0.2.129 and cargo-about 0.9.3.
+Install the JDK, Gradle, Android platform/build-tools and NDK versions that the
+`android-universal` target of the [repository hygiene workflow](../.github/workflows/repository-hygiene.yml)
+installs, the `aarch64-linux-android`, `x86_64-linux-android` and
+`wasm32-unknown-unknown` Rust targets, and the WASM and notice tools of the
+[shared frontend](../prototype/channel-browser/README.md).
 Set `ANDROID_HOME`, `ANDROID_NDK_HOME` and `GRADLE_HOME`, then run the shared
 packaging entry point:
 
@@ -62,8 +64,7 @@ For a signed release candidate, use the same entry point with a new output direc
 node scripts/build-android.mjs --release --output build/android-release
 ```
 
-Toolchain paths and generated libraries, assets and APKs stay outside tracked
-source. [TODO](../docs/todo.md) owns remaining device acceptance and publication holds.
+[TODO](../docs/todo.md) owns remaining device acceptance and publication holds.
 
 ## Signed release APK
 
@@ -72,7 +73,6 @@ install it directly without extracting an archive.
 
 Gradle reads signing material from `PIIK_ANDROID_KEYSTORE` (an absolute path),
 `PIIK_ANDROID_STORE_PASSWORD`, `PIIK_ANDROID_KEY_ALIAS` and
-`PIIK_ANDROID_KEY_PASSWORD`. Keep the keystore and passwords outside Git and
-back up the signing key securely. Updates to an installed package must retain
-its application ID and signing key. The experimental application ID above keeps
-this runtime separate from the published 2.x App.
+`PIIK_ANDROID_KEY_PASSWORD`. Back up the signing key securely: Android accepts
+an update to an installed package only with the same application ID and
+[signing key](https://developer.android.com/studio/publish/app-signing).

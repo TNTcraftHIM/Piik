@@ -1,25 +1,34 @@
 # Current Status
 
-Last updated: 2026-11-26
+Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
+[verification status](./verification-status.md).
 
 ## Isolated 3.0 Prototype
 
 The internal Windows x64 App, Linux x64 Server and universal Android test APK
-ship the same Web bundle. They use the shared Rust core and Web UI on
-`feat/channel-prototype`. Package receipts own exact builds and individual
-platform results. [Verification scope](./verification-status.md)
+ship the same Web bundle. They use one Rust core shared by Server, Native and
+Browser/WASM, and one Web UI, on `feat/channel-prototype`.
+[Architecture](./adr/0016-shared-rust-core.md)
 
-The channel owns identity and room discovery. The room writer runs on the creator's
-device in a lightweight channel, or on the Server for a hosted channel. The public
-Demo profile admits guest-created rooms by invitation.
-[Hosting and moderation](./research/server-hosting-plan.md)
+The channel owns identity and room discovery, and the interface calls it a
+site. [Naming](./standards/naming.md) The room writer runs on the creator's
+device in a lightweight channel, which an App starts, or on the Server for a
+hosted channel. The public Demo profile admits guest-created rooms by
+invitation. [Hosting and moderation](./research/server-hosting-plan.md)
 
 Conversation reaches the room writer through the site WebSocket. Each screen,
 voice source, file holder and forwarded webpage source uses its own delivery
 paths on authorized connections. Optional site forwarding uses the Server's
 Native endpoint for eligible traffic in rooms that allow it.
 [Network model](./research/channel-network-design.md) ·
-[Data model](./research/channel-storage-and-identity.md)
+[Forwarding](./research/channel-forwarding-plan.md)
+
+Browser rooms are stored in IndexedDB through WASM and Native rooms in SQLite.
+A person can have separate Browser and App endpoints. App hosting follows the
+Native process and Browser hosting follows its page: connecting an App leaves
+existing Browser rooms in their pages.
+[Data model](./research/channel-storage-and-identity.md) ·
+[App link](../prototype/channel-server/README.md#local-app-link)
 
 The Windows App uses the shared interface in a system WebView and offers a
 Browser entry. [Desktop runtime](./research/cross-platform-client-runtime.md#30-system-webview-client-evaluation)
@@ -32,21 +41,16 @@ The [Server/App reference](../prototype/channel-server/README.md),
 Published 2.x compatibility is owned by the
 [maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/main/docs/status.md#accepted-release-contract)
 and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/versioning.md).
-The 3.0 candidate uses the product-version handshake. The first public baseline
-and Browser/App mixed-version artifact acceptance remain open.
+The 3.0 candidate uses the product-version handshake, and its first public
+contract is [open work](./todo.md#now).
 [3.0 versioning](./standards/versioning.md)
 
 ## Accepted Interaction Phase
 
 The 3.0 shared UI brings conversations, files, screen sharing, selective
-watching, room voice and attended input into the same room. Full and Minimal share one room layout and activity lifecycle. Full is the default. [Interaction design](./research/room-interactions.md#workspace-hierarchy)
-
-## Current Work
-
-First-beta feedback and confirmed blocking defects take priority. The first
-public 3.0 contract and wider website, network and physical-device acceptance
-remain open. Applicable defects also feed the separate 2.x maintenance line.
-[TODO](./todo.md)
+watching, room voice and attended input into the same room. Full and Minimal
+share one room layout and activity lifecycle. Full is the default.
+[Interaction design](./research/room-interactions.md#workspace-hierarchy)
 
 ## Deployment
 
@@ -56,5 +60,3 @@ setup and [deployment](./deployment.md) owns packaging and rollout.
 
 Published Demo/private services, website delivery and mirrors remain on the
 maintenance line. [Published deployment index](https://github.com/TNTcraftHIM/Piik/blob/main/docs/status.md#deployment)
-Immutable release descriptors, runtime `REVISION` and operator records own
-exact delivered identity and postflight results.

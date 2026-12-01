@@ -642,11 +642,6 @@ impl PopupWindow {
             let _ = self.content.evaluate_script(&format!(
                 "if(location.origin==={origin}&&location.pathname==='/client'&&new URLSearchParams(location.search).has('bookmarks'))window.dispatchEvent(new CustomEvent('piik-window-appearance',{{detail:{appearance}}}));"
             ));
-        } else if page.scheme() == "https"
-            && page.host_str() == Some("piik.tv")
-            && page.path().starts_with("/docs/")
-        {
-            self.caption.appearance(theme, language, None);
         }
     }
 }
@@ -725,7 +720,6 @@ impl MainWindow {
                     return;
                 }
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
-                    if matches!(&message, ContentMessage::Header { slot: Some([x, y]) } if !x.is_finite() || !y.is_finite()) { return; }
                     let _ = content_events.send_event(ServiceEvent::Content(message));
                 }
             })

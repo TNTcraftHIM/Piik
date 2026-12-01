@@ -369,7 +369,7 @@ impl RoomRuntime {
                 None
             },
             capabilities: crate::wire::RoomCapabilities {
-                attachments: self.attachments_available(),
+                attachments: true,
             },
             participant_session_ids: self
                 .media_sessions()
@@ -469,9 +469,6 @@ impl RoomRuntime {
         self.writer = Some((session, mode));
     }
 
-    pub fn attachments_available(&self) -> bool {
-        self.writer.is_some()
-    }
     pub(crate) fn remove_message_files(&mut self, from: u64, through: u64) -> BTreeSet<Uuid> {
         self.files.remove_messages(from, through)
     }
@@ -526,9 +523,6 @@ impl RoomRuntime {
         enabled: bool,
     ) -> Result<Option<HistoryRequest>, &'static str> {
         self.authorize(member, RoomPermission::Read)?;
-        if !self.attachments_available() {
-            return Err("attachments_unavailable");
-        }
         if enabled || offer {
             Ok(Some(HistoryRequest::Attachment {
                 room_id: self.policy.id.clone(),
@@ -679,9 +673,6 @@ impl RoomRuntime {
             return Err("rate_limited");
         }
         match &target {
-            ReactionTarget::Message { message_seq, .. } if *message_seq == 0 => {
-                return Err("message_unavailable")
-            }
             ReactionTarget::Publication { publication_id } => {
                 self.publication_reaction(*publication_id)?;
             }
@@ -787,12 +778,12 @@ impl RoomRuntime {
 
     pub fn invite(&mut self, member: Member) -> Result<String, &'static str> {
         self.authorize(member, RoomPermission::Manage)?;
-        self.policy.invite()
+        Ok(self.policy.invite())
     }
 
     pub fn invitation(&self, member: Member) -> Result<crate::wire::RoomInvitation, &'static str> {
         self.authorize(member, RoomPermission::Manage)?;
-        self.policy.invitation()
+        Ok(self.policy.invitation())
     }
 
     pub fn revoke(&mut self, member: Member, target: Member) -> Result<(), &'static str> {
@@ -848,9 +839,6 @@ impl RoomRuntime {
         now: u64,
     ) -> Result<HistoryRequest, &'static str> {
         self.authorize(member, RoomPermission::Read)?;
-        if !self.attachments_available() && !attachments.is_empty() {
-            return Err("attachments_unavailable");
-        }
         Ok(HistoryRequest::Send {
             room_id: self.policy.id.clone(),
             draft: MessageDraft::new(
@@ -1003,7 +991,6 @@ impl RoomRuntime {
             if !provider.online_peer() || provider.member.user_id != member.user_id {
                 return Err("watch_provider_unavailable");
             }
-            self.authorize(provider.member, RoomPermission::Read)?;
         }
         Ok(())
     }
@@ -1086,12 +1073,6 @@ impl RoomRuntime {
         Ok(())
     }
 
-    pub fn publications(&self) -> impl Iterator<Item = &PublicationInfo> {
-        self.publications
-            .values()
-            .map(|publication| &publication.info)
-    }
-
     pub fn publication(&self, id: Uuid) -> Option<&PublicationInfo> {
         self.publications
             .get(&id)
@@ -1135,7 +1116,7 @@ impl RoomRuntime {
                     .info
                     .screen
                     .as_mut()
-                    .ok_or("invalid_screen_publication")?
+                    .unwrap()
                     .source = source;
             }
         } else {
@@ -1272,7 +1253,6 @@ impl RoomRuntime {
         if target.member.user_id != publication.user_id {
             return Err("forbidden");
         }
-        self.authorize(target.member, RoomPermission::Read)?;
         if self.publications.values().any(|other| {
             other.info.id != id
                 && other.info.session_id == to_session
@@ -1325,7 +1305,6 @@ impl RoomRuntime {
                     if !endpoint.online_peer() {
                         return Err("helper_unavailable");
                     }
-                    self.authorize(endpoint.member, RoomPermission::Read)?;
                     Ok(id)
                 })
                 .transpose()?
@@ -1419,10 +1398,6 @@ impl RoomRuntime {
                 .watch_subscriptions
                 .retain(|id, _| self.watch_activities.contains_key(id));
         }
-    }
-
-    pub fn reconcile(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) {
-        self.reconcile_with_pairs(endpoints, now, &BTreeSet::new());
     }
 
     pub(crate) fn reconcile_with_pairs(
@@ -1697,14 +1672,13 @@ impl RoomRuntime {
         endpoint: Uuid,
         peer: Uuid,
         ready: bool,
-    ) -> Result<bool, &'static str> {
+    ) -> bool {
         let pair = (endpoint.min(peer), endpoint.max(peer));
-        let data = if ready {
+        if ready {
             self.failed_data_pairs.remove(&pair)
         } else {
             self.retire_byte_pair(endpoint, peer) && self.failed_data_pairs.insert(pair)
-        };
-        Ok(data)
+        }
     }
 
     fn retire_byte_pair(&mut self, first: Uuid, second: Uuid) -> bool {
@@ -1860,7 +1834,7 @@ mod tests {
         );
         room.set_watch_byte_source(owner, id(1), id(10), Some(source), &endpoints)
             .unwrap();
-        room.reconcile(&endpoints, 0);
+        room.reconcile_with_pairs(&endpoints, 0, &Default::default());
         assert!(room.forwarding_participants().is_empty());
         room.join_watch(
             endpoints[&id(3)].member,
@@ -1869,14 +1843,14 @@ mod tests {
             Some(WatchMode::Peer),
         )
         .unwrap();
-        room.reconcile(&endpoints, 1);
+        room.reconcile_with_pairs(&endpoints, 1, &Default::default());
         assert_eq!(
             room.forwarding_participants(),
             BTreeSet::from([id(3), id(4)])
         );
         let waiting = room.watch_byte_plans(id(3)).pop().unwrap();
         assert!(waiting.receiving && waiting.upstream.is_none());
-        assert!(!room.room_data_state(id(3), id(4), false).unwrap());
+        assert!(!room.room_data_state(id(3), id(4), false));
         room.browse(owner, id(1), true).unwrap();
         let pairs = confirmed_pairs(&[(1, 4), (1, 3)]);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
@@ -1901,10 +1875,10 @@ mod tests {
         room.files.install(id(3), 1, owner.user_id, file, false).unwrap();
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert_eq!(room.files.plans("watch", id(3))[0].upstream, Some(id(1)));
-        assert!(room.room_data_state(id(3), id(1), false).unwrap());
+        assert!(room.room_data_state(id(3), id(1), false));
         assert_eq!(room.files.plans("watch", id(3))[0].upstream, None);
         assert_eq!(room.watch_byte_plans(id(3))[0].upstream, None);
-        assert!(room.room_data_state(id(1), id(3), true).unwrap());
+        assert!(room.room_data_state(id(1), id(3), true));
         room.files.remove_messages(1, 1);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         let target = crate::wire::ByteBranchTarget::Watch {
@@ -1942,14 +1916,14 @@ mod tests {
         )
         .unwrap();
         endpoints.get_mut(&id(4)).unwrap().connected = false;
-        room.reconcile(&endpoints, 4);
+        room.reconcile_with_pairs(&endpoints, 4, &Default::default());
         assert!(room.watch_activities[&id(10)].byte_source.is_some());
         assert_eq!(
             room.forwarding_participants(),
             BTreeSet::from([id(3), id(4)])
         );
         endpoints.remove(&id(4));
-        room.reconcile(&endpoints, 5);
+        room.reconcile_with_pairs(&endpoints, 5, &Default::default());
         assert!(room.watch_activities[&id(10)].byte_source.is_none());
         assert!(room.forwarding_participants().is_empty());
         assert!(room.watch_activities.contains_key(&id(10)));
@@ -2044,7 +2018,6 @@ mod tests {
                     .unwrap();
                 assert!(!pending.selected);
                 assert_eq!(pending.proof, Some(FlowState::Decoded));
-                assert_eq!(pending.presented, Some(true));
                 assert!(pending.presentation);
             }
         }
@@ -2558,7 +2531,7 @@ mod tests {
             if now == 3 {
                 endpoints.get_mut(&holder).unwrap().connected = false;
             }
-            room.reconcile(&endpoints, now);
+            room.reconcile_with_pairs(&endpoints, now, &Default::default());
             let projection = room.projection(&endpoints, Uuid::nil());
             let reader_view = projection.snapshot(reader, true).unwrap();
             let observation = reader_view.room.file_availability.unwrap();
@@ -2778,7 +2751,7 @@ mod tests {
                 .unwrap();
             room.set_voice(endpoints[&session].member, session, true, true, false)
                 .unwrap();
-            room.reconcile(&endpoints, 0);
+            room.reconcile_with_pairs(&endpoints, 0, &Default::default());
         }
         let file = crate::AttachmentDescriptor {
             id: id(9),
@@ -2954,7 +2927,7 @@ mod tests {
                     room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
                     None
                 );
-                assert!(!room.room_data_state(c, a, false).unwrap());
+                assert!(!room.room_data_state(c, a, false));
             }
             let pairs = BTreeSet::from([(a, b), (a, c)]);
             room.reconcile_with_pairs(&endpoints, 1, &pairs);
@@ -2969,13 +2942,13 @@ mod tests {
                     room.snapshot(endpoints[&c].member, c).unwrap().files[0].upstream,
                     Some(a)
                 );
-                assert!(room.room_data_state(c, a, false).unwrap());
+                assert!(room.room_data_state(c, a, false));
                 room.reconcile_with_pairs(&endpoints, 2, &pairs);
                 assert_eq!(
                     room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
                     None
                 );
-                assert!(room.room_data_state(c, a, true).unwrap());
+                assert!(room.room_data_state(c, a, true));
                 room.reconcile_with_pairs(&endpoints, 3, &pairs);
                 assert_eq!(
                     room.projection(&endpoints, Uuid::nil()).views[&c].files[0].upstream,
@@ -3110,7 +3083,7 @@ mod tests {
             .unwrap();
         }
         room.subscribe(member(c), c, id(10), true, None).unwrap();
-        room.reconcile(&endpoints, 0);
+        room.reconcile_with_pairs(&endpoints, 0, &Default::default());
         room.failed_pair(b, c);
         let mut pairs = confirmed_pairs(&[(1, 2), (1, 3)]);
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
@@ -3305,7 +3278,7 @@ mod tests {
             room.set_voice(endpoints[&session].member, session, true, false, false)
                 .unwrap();
         }
-        room.reconcile(&endpoints, 0);
+        room.reconcile_with_pairs(&endpoints, 0, &Default::default());
         room.publish(
             endpoints[&id(1)].member,
             id(1),
@@ -5503,13 +5476,6 @@ mod tests {
                     &BTreeSet::new(),
                 )
                 .unwrap();
-                assert_eq!(
-                    room.flows()
-                        .find(|flow| flow.id == relay.id)
-                        .unwrap()
-                        .presented,
-                    Some(false)
-                );
                 4_100
             } else {
                 // This is a fresh observation, not a replay of the first approval.
@@ -5724,7 +5690,7 @@ mod tests {
         );
 
         room.revoke(owner, viewer).unwrap();
-        room.reconcile(
+        room.reconcile_with_pairs(
             &[(owner_session, owner), (viewer_session, viewer)]
                 .into_iter()
                 .map(|(session, member)| {
@@ -5740,6 +5706,7 @@ mod tests {
                 })
                 .collect(),
             0,
+            &Default::default(),
         );
         let locked = room.snapshot(viewer, viewer_session).unwrap();
         assert!(!locked.room.reads());

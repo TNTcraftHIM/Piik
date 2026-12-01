@@ -291,15 +291,7 @@ impl Authority {
         &mut self,
         service: Option<host::ServiceTransit>,
         now: u64,
-    ) -> Result<Effects, &'static str> {
-        if service.is_some_and(|service| {
-            self.channel.identity.sessions.get(&service.endpoint.session_id).is_none_or(|session| {
-                !session.capabilities.can_use_peer_transport
-                    || session.connection != Some(service.endpoint.connection_id)
-            })
-        }) {
-            return Err("service_unavailable");
-        }
+    ) -> Effects {
         let service = service.filter(|offer| offer.kinds != host::TransitKinds::default());
         self.channel.service_endpoint = service.map(|service| service.endpoint);
         self.channel.service_kinds = service.map(|service| service.kinds).unwrap_or_default();
@@ -307,7 +299,7 @@ impl Authority {
         let mut effects = Effects::default();
         self.sync_hosts(&mut effects, true, now);
         self.broadcast(None, &mut effects);
-        Ok(effects)
+        effects
     }
 
     pub fn current_connection(&self, session: Uuid) -> Option<Uuid> {
@@ -733,10 +725,7 @@ impl Authority {
         ) {
             Ok(admitted) => {
                 effects.checkpoint = before.map(Checkpoint::User);
-                if let Some(old) = admitted
-                    .replaced_connection
-                    .filter(|old| *old != connection)
-                {
+                if let Some(old) = admitted.replaced_connection {
                     effects.close.push(old);
                 }
                 let session_id = admitted.session_id;
@@ -838,13 +827,9 @@ impl Authority {
         {
             return;
         }
-        let completion = match reply.result {
-            RoomResult::Topology { .. } => RoomResult::Done,
-            result => result,
-        };
         effects.events.push((
             context.connection,
-            Event::completion(context.request_id, Some(room_id.into()), completion.into()),
+            Event::completion(context.request_id, Some(room_id.into()), reply.result.into()),
         ));
     }
 

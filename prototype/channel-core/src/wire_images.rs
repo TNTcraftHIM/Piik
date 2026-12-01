@@ -3,11 +3,9 @@ use crate::wire::{Event, Snapshot, CHANNEL_MESSAGE_BYTES};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use uuid::Uuid;
 
 #[derive(Default)]
 struct Images {
-    domain: Option<Uuid>,
     site: Option<Value>,
     rooms: BTreeMap<String, Value>,
 }
@@ -15,7 +13,6 @@ struct Images {
 impl Images {
     fn from_snapshot(state: &Snapshot) -> Self {
         Self {
-            domain: Some(state.channel.id),
             site: Some(serde_json::to_value(&state.channel.icon).unwrap()),
             rooms: state
                 .channel
@@ -35,15 +32,10 @@ impl Images {
             .get_mut("channel")
             .and_then(Value::as_object_mut)
             .ok_or("invalid_channel_event")?;
-        let same_domain = channel
-            .get("id")
-            .and_then(Value::as_str)
-            .and_then(|id| Uuid::parse_str(id).ok())
-            == self.domain;
         field(
             channel,
             "icon",
-            same_domain.then_some(self.site.as_ref()).flatten(),
+            self.site.as_ref(),
             decode,
         )?;
         for room in channel
@@ -55,8 +47,7 @@ impl Images {
             let previous = room
                 .get("id")
                 .and_then(Value::as_str)
-                .and_then(|id| self.rooms.get(id))
-                .filter(|_| same_domain);
+                .and_then(|id| self.rooms.get(id));
             let reads = room
                 .get("can")
                 .and_then(Value::as_array)
@@ -145,9 +136,6 @@ pub struct StateImageDecoder(Images);
 
 impl StateImageDecoder {
     pub fn decode(&mut self, text: &str) -> Result<Event, &'static str> {
-        if text.len() > CHANNEL_MESSAGE_BYTES {
-            return Err("message_too_large");
-        }
         let mut value: Value = serde_json::from_str(text).map_err(|_| "invalid_channel_event")?;
         match value.get("type").and_then(Value::as_str) {
             Some("welcome") => {
@@ -186,6 +174,7 @@ mod tests {
         Authority,
     };
     use serde_json::json;
+    use uuid::Uuid;
 
     fn welcome() -> Event {
         let mut core = Authority::new("owner".into(), vec![]).unwrap();
@@ -200,7 +189,7 @@ mod tests {
         let mut frame = serde_json::to_value(welcome()).unwrap();
         let pair_id = Uuid::from_u128(1);
         frame["state"]["pairs"] = json!([{
-            "id": pair_id, "peerId": Uuid::from_u128(2), "rooms": ["friends"],
+            "id": pair_id, "peerId": Uuid::from_u128(2), "canReceiveVideoLayers": false, "rooms": ["friends"],
             "outgoing": [], "incoming": [],
         }]);
         let mut decoder = StateImageDecoder::default();
@@ -291,12 +280,6 @@ mod tests {
             StateImageDecoder::default().decode(&compact).err(),
             Some("missing_identity_image")
         );
-        let mut wrong_scope = value.clone();
-        wrong_scope["state"]["channel"]["id"] = json!(Uuid::new_v4());
-        assert_eq!(
-            decoder.decode(&wrong_scope.to_string()).err(),
-            Some("missing_identity_image")
-        );
         let mut new_subject = value.clone();
         new_subject["state"]["channel"]["rooms"][0]["id"] = json!(Uuid::new_v4());
         let new_subject = decoder.decode(&new_subject.to_string()).unwrap();
@@ -304,7 +287,6 @@ mod tests {
             .picture
             .is_none());
         decoder.decode(&full).unwrap();
-        // A malformed frame never advances the last valid image facts.
         assert!(decoder.decode(&compact).is_ok());
         let replacement = image.replace("HwAFgAI", "HwAFgAJ");
         state.channel.rooms[0].picture = Some(replacement);

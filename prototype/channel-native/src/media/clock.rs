@@ -119,7 +119,7 @@ pub(super) fn signed_nanos(at: Instant, anchor: Instant) -> i128 {
         -(anchor.duration_since(at).as_nanos() as i128)
     }
 }
-fn advance(at: Instant, ticks: i64, rate: u64) -> Instant {
+pub(crate) fn advance(at: Instant, ticks: i64, rate: u64) -> Instant {
     let elapsed = Duration::from_nanos(ticks.unsigned_abs() * 1_000_000_000 / rate);
     if ticks >= 0 {
         at + elapsed

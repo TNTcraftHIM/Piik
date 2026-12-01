@@ -102,11 +102,6 @@ impl Permit {
         json!({"endpoint":format!("http://127.0.0.1:{port}/whip/{}",self.id),"token":self.token})
     }
 }
-impl Drop for Permit {
-    fn drop(&mut self) {
-        self.revoke();
-    }
-}
 impl Inputs {
     pub fn permit(
         &self,
@@ -395,7 +390,7 @@ mod tests {
                 "channel":{"id":Uuid::new_v4(),"name":"Owned fixture","icon":"couch","ownerId":null,"userCount":1,"historyWindow":100,
                     "hostingMode":"lightweight","roomCreationPolicy":"ordinary","askUnnamedMemberName":false,"managedRoomIds":[],
                     "rooms":[{"id":"room","name":"Room","icon":"couch","creatorId":Uuid::new_v4(),"access":"private","hidden":false,
-                        "hasPassword":false,"voiceBitrate":64000,"relayOverride":null,"can":["read"],"available":true,"reading":false,
+                        "hasPassword":false,"voiceBitrate":64000,"relayCapacity":2,"relayOverride":null,"can":["read"],"available":true,"reading":false,
                         "lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":true},
                         "delivery":{"hostSessionId":Uuid::new_v4(),"bindingId":binding}}]},
                 "files":[],"users":[],"sessions":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],
@@ -528,7 +523,7 @@ mod tests {
             "channel":{"id":Uuid::new_v4(),"name":"Owned fixture","icon":"couch","ownerId":null,"userCount":1,"historyWindow":100,
                 "hostingMode":"lightweight","roomCreationPolicy":"ordinary","askUnnamedMemberName":false,"managedRoomIds":[],
                 "rooms":[{"id":"room","name":"Room","icon":"couch","creatorId":Uuid::new_v4(),"access":"private","hidden":false,
-                    "hasPassword":false,"voiceBitrate":64000,"relayOverride":null,"can":["read"],"available":true,"reading":false,
+                    "hasPassword":false,"voiceBitrate":64000,"relayCapacity":2,"relayOverride":null,"can":["read"],"available":true,"reading":false,
                     "lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":true},
                     "delivery":{"hostSessionId":Uuid::new_v4(),"bindingId":binding}}]},
             "files":[],"users":[],"sessions":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],

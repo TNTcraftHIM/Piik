@@ -136,9 +136,8 @@ impl Frames {
     pub(crate) fn encode(
         &self,
         settings: Settings,
-        codec: crate::capture::VideoCodec,
+        _: crate::capture::VideoCodec,
     ) -> Result<super::Encoding> {
-        anyhow::ensure!(codec.supported(), "capture_codec_unsupported");
         if let State::Stopped(error) = &*self.control.0.borrow() {
             return Err(anyhow!("{}", error.as_deref().unwrap_or("capture stopped")));
         }

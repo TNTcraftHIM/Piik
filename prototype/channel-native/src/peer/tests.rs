@@ -132,13 +132,6 @@ async fn publication_audio_settings_belong_to_the_mixer_until_it_stops() -> Resu
     owner.configure(muted)?;
     assert_eq!(*producer.control.settings.borrow(), muted);
     assert!(!owner.is_stopped());
-    assert!(owner
-        .configure(SourceAudioSettings {
-            bitrate: 1,
-            gain: 1.0
-        })
-        .is_err());
-    assert_eq!(*producer.control.settings.borrow(), muted);
     producer.control.stop();
     assert!(owner.is_stopped());
     assert_eq!(

@@ -82,14 +82,13 @@ export function CaptureSourcePicker({
   initialShowCaptureBorder = false,
   initialExcludeAudio,
   initialRenderEndpointId,
-  audioLocked = false,
   selectionDisabled = false,
 }: {
   nativeSources: NativeSourceList;
   roomName?: string;
   onBrowser: () => void;
   onWatch?: () => void;
-  onCamera?: (deviceId: string) => void;
+  onCamera: (deviceId: string) => void;
   initialCamera?: string;
   activeCameraVideo?: HTMLVideoElement | null;
   loadCameras?: typeof loadCameraPreviews;
@@ -108,7 +107,6 @@ export function CaptureSourcePicker({
   initialShowCaptureBorder?: boolean;
   initialRenderEndpointId?: string;
   initialExcludeAudio?: NativeCaptureTarget;
-  audioLocked?: boolean;
   selectionDisabled?: boolean;
 }) {
   const { t } = useCopy();
@@ -131,15 +129,13 @@ export function CaptureSourcePicker({
     : !pickerOnly && (appDetected || nativeSources.kind === "loading"));
   const requestedTab = tab ?? initialTab;
   const preferredTab = pickerOnly && (requestedTab === "window" || requestedTab === "display") ? "picker" : requestedTab;
-  const tabAvailable = (value: SourceTab) => value !== "camera" || !!onCamera;
-  const activeTab = tabs.includes(preferredTab) && tabAvailable(preferredTab)
-    ? preferredTab : tabs.find(tabAvailable) ?? tabs[0];
+  const activeTab = tabs.includes(preferredTab) ? preferredTab : tabs[0];
   const nativeTab = activeTab === "window" || activeTab === "display" || activeTab === "picker";
   const retryNativeTab = nativeSources.kind === "unavailable" &&
     (requestedTab === "window" || requestedTab === "display" || requestedTab === "picker");
   useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [activeTab]);
   const browserCapture = activeTab === "browser";
-  const cameraSources = useCameraSources(activeTab === "camera" && !!onCamera, activeCameraVideo, loadCameras);
+  const cameraSources = useCameraSources(activeTab === "camera", activeCameraVideo, loadCameras);
   const supportsCaptureBorder = nativeTab && nativeSources.kind === "ready" && nativeSources.captureBorderControl === true;
   const issueKey = !nativeTab ? null : nativeSources.kind === "incompatible" ? "native.incompatible"
     : (nativeSources.kind === "unsupported" || nativeSources.kind === "failed")
@@ -168,8 +164,7 @@ export function CaptureSourcePicker({
   const exclusionUnavailable = activeTab === "display" && shareAudio && !!excludeAudio && (!canExcludeAudio || missingExclusion);
   const refreshing = activeTab === "camera" ? cameraSources.busy : nativeSources.kind === "loading";
   const refreshLabel = t(refreshing ? "host.sourcePicker.loading" : "host.sourcePicker.refresh");
-  const audioAction = t(!anyNativeAudio ? "host.sourcePicker.audioUnavailable" : audioLocked
-    ? "host.sourcePicker.audioLocked"
+  const audioAction = t(!anyNativeAudio ? "host.sourcePicker.audioUnavailable"
     : shareAudio ? "host.sourcePicker.audioOff" : "host.sourcePicker.audioOn");
   const audioLabel = t(
     activeTab === "window" && sources.some((target) => target.kind === "window")
@@ -183,7 +178,7 @@ export function CaptureSourcePicker({
       role="switch"
       aria-checked={shareAudio && anyNativeAudio}
       aria-label={audioLabel}
-      disabled={audioLocked || !anyNativeAudio}
+      disabled={!anyNativeAudio}
       onClick={() => setShareAudio((current) => !current)}
     />
   );
@@ -242,7 +237,6 @@ export function CaptureSourcePicker({
                 aria-selected={activeTab === value}
                 aria-label={t(`host.sourcePicker.tab.${value}`)}
                 tabIndex={activeTab === value ? 0 : -1}
-                disabled={!tabAvailable(value)}
                 onClick={() => setTab(value)}
               >
                 <Glyph
@@ -303,8 +297,7 @@ export function CaptureSourcePicker({
                   </span>
                   <span>{audioLabel}</span>
                   <Tooltip
-                    kind={!anyNativeAudio ? "no-audio" : audioLocked
-                      ? (shareAudio ? "hint-share-audio-fixed" : "hint-silent-share-fixed")
+                    kind={!anyNativeAudio ? "no-audio"
                       : shareAudio ? "hint-stop-audio" : "hint-share-audio"}
                     text={anyNativeAudio ? `${audioAction}\n${t("host.sourcePicker.audioHint")}` : audioAction}
                     place="below"
@@ -332,9 +325,9 @@ export function CaptureSourcePicker({
           ) : null}
 
           {activeTab === "camera" ? <CameraSources {...cameraSources} selected={initialCamera}
-            disabled={selectionDisabled || !onCamera} onSelect={id => {
+            disabled={selectionDisabled} onSelect={id => {
               cameraSources.cancel();
-              onCamera?.(id);
+              onCamera(id);
             }} /> : <>
           <div className="lr-source-picker-list" data-tooltip-controls>
             {browserCapture ? (
@@ -366,7 +359,7 @@ export function CaptureSourcePicker({
                     key={nativeCaptureTargetKey(target)}
                     target={target}
                     disabled={
-                      selectionDisabled || exclusionUnavailable || (audioLocked && shareAudio && !supportsAudio(target))
+                      selectionDisabled || exclusionUnavailable
                     }
                     onPreview={onPreview}
                     onSelect={() =>
@@ -448,7 +441,7 @@ function CaptureSourceOption({
 
   useEffect(() => {
     const button = buttonRef.current;
-    if (!button || typeof IntersectionObserver === "undefined") return;
+    if (!button) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
         requestPreview();

@@ -12,7 +12,7 @@ This page indexes developer and maintainer references.
 | --- | --- |
 | Try or change the source code | [Run from source](#run-from-source) |
 | Find a module, interface, lifecycle or source entry point | [Engineering maps and source index](./standards/engineering.md#repository-layout) |
-| Find the shared product, design and lifecycle rules | [Standards index](./standards/README.md) |
+| Find the shared product, design and lifecycle rules | [Standards and their owners](./standards/documentation.md#owners) |
 | Run or deploy the current 3.0 runtime | [Rust Server startup](../prototype/channel-server/README.md#run) · [Packaging and deployment](./deployment.md) |
 | Operate published 2.x | [Self-hosting](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/self-hosting.md) · [Configuration](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/configuration.md) · [Service management](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/service-management.md) |
 | Build App packages and native capture | [Rust App](../prototype/channel-server/README.md#local-app-link) · [Packaging](./deployment.md#build-host) |
@@ -25,10 +25,11 @@ This page indexes developer and maintainer references.
 
 This branch uses the shared Rust 3.0 runtime and Browser/WASM frontend. Install
 Node from [.node-version](../.node-version), npm from
-[package.json](../package.json), Rust 1.91.0 with the `wasm32-unknown-unknown`
-target, wasm-bindgen CLI 0.2.129 and cargo-about 0.9.3. The
-[Browser build instructions](../prototype/channel-browser/README.md) describes these tools
-and their path overrides. From the repository root:
+[package.json](../package.json) and Rust from
+[rust-toolchain.toml](../rust-toolchain.toml). The
+[Browser build instructions](../prototype/channel-browser/README.md) name the
+WASM target, the wasm-bindgen CLI and cargo-about with their versions and path
+overrides. From the repository root:
 
 ```sh
 npm ci
@@ -43,26 +44,19 @@ It describes the private startup keys and listener configuration;
 covers storage.
 Open [127.0.0.1:8787](http://127.0.0.1:8787), using the operator entry described
 there to manage the site. Vite serves the UI and proxies signaling to the Rust runtime.
-Browser capture requires loopback or HTTPS.
+Browsers offer capture only in a secure context, ordinarily loopback or HTTPS.
 
-On Windows, keep network executables at stable source-build paths, such as
-`prototype/channel-server/target/debug/piik-channel-prototype.exe`, or under your
-fixed `CARGO_TARGET_DIR`.
 For the self-contained App and platform capture requirements, follow the
 [Rust App setup](../prototype/channel-server/README.md#local-app-link) and
 [packaging](./deployment.md#build-host).
 
 ## Work on Piik
 
-[Contributing](../CONTRIBUTING.md) covers the workflow and choosing focused checks.
-The main verification command is:
-
-```sh
-npm run check
-```
-
-Use the [naming and copy guide](./standards/naming.md) for product names,
-commands, role labels and Chinese/English voice.
+[Contributing](../CONTRIBUTING.md) covers the workflow and the
+[checks](../CONTRIBUTING.md#verification-entrypoints), and the
+[owners table](./standards/documentation.md#owners) names the document for each
+kind of rule. [GitHub operations](./operations/github.md) covers main
+protection and automatic publishing. [TODO](./todo.md) holds the remaining work.
 Piik-owned code uses [MIT](../LICENSE); see the
 [licensing guide](../licenses/README.md) for third-party components.
 
@@ -87,20 +81,3 @@ and [website preview and publishing](./operations/website.md).
 | 3.0 design compared with designs written from requirements alone | [Clean-room design review](./research/clean-room-design-review.md) |
 | Improving media routes and running voice without a server | [Topology improvement evidence](./research/topology-improvement-design.md) |
 | Stereo verification and HDR-to-SDR assessment | [Media fidelity](./research/media-fidelity.md) |
-
-## Shared conventions
-
-| When changing… | Follow this owner |
-| --- | --- |
-| Module responsibilities or interfaces | [Engineering and contract map](./standards/engineering.md) |
-| Product/tool names, role labels or copy | [Naming and copy](./standards/naming.md) |
-| UI colour, illustration, motion or layout | [Visual language](./standards/visual-language.md) |
-| Overlays, titles or state indicators | [Media status](./standards/media-status.md) |
-| Releases, protocols or stored formats | [Versions and compatibility](./standards/versioning.md) |
-| Main protection or automatic publishing | [GitHub operations](./operations/github.md) |
-| Documentation or a duplicated rule | [Documentation ownership](./standards/documentation.md) |
-| Checks, PRs, integration or cleanup | [Contributing](../CONTRIBUTING.md) |
-
-For ongoing work, use [TODO](./todo.md). [Project memory](./project-memory.md)
-provides the compact product map; [status](./status.md) indexes current source
-and deployment boundaries. Completed work lives in Git history and pull requests.

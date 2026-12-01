@@ -64,7 +64,6 @@ public final class MicrophonePlatform implements CaptureRequest {
     while (!closed && !approved) wait();
     if (error != null) throw new IllegalStateException(error);
     if (closed) throw new IllegalStateException("microphone stopped");
-    if (record != null) throw new IllegalStateException("microphone already opened");
     AudioDeviceInfo selected = null;
     for (AudioDeviceInfo device : context.getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_INPUTS)) {
       if (Integer.toString(device.getId()).equals(deviceId)) selected = device;

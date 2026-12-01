@@ -4,13 +4,10 @@ Each share stage projects its current publication, delivery and player state.
 The page connection and each operation keep their own status. The loading and
 waiting catalogue is at `/__status-preview`.
 
-When supplementary guidance is needed, controls, names and details share `Tooltip`, following the
-[visual language](./visual-language.md). Its native Popover top layer escapes scrolling
-containers, with viewport-relative placement. Hover, keyboard focus and touch
-hold share one visibility owner; Escape dismisses even a mouse-only hint.
-`/__tooltip-preview` shows the catalogue. [Playback ownership](#playback-ownership)
-assigns playback actions, and [screen audio](./media-quality.md#screen-audio)
-owns local listening gain.
+Supplementary guidance uses the shared `Tooltip` under
+[visual-language guidance](./visual-language.md#guidance).
+[Playback ownership](#playback-ownership) assigns playback actions, and
+[screen audio](./media-quality.md#screen-audio) owns local listening gain.
 
 ## Status Meaning
 
@@ -32,24 +29,16 @@ those meanings. The current status supplies tone and progress for a reused comic
   actions. A watch with no assigned input shows neutral waiting while the
   channel planner seeks a route. Preparation, delivery and playback failures
   offer recovery at the affected share. Troubleshooting follows the observed
-  failure and uses bounded diagnostic context.
+  failure.
 - Room participation follows the workspace's presence and activity projections.
   Remote-control grants belong to the controls for the selected share.
   [3.0 Room Workspace](./visual-language.md#30-room-workspace)
-- The [published 2.x status rules](https://github.com/TNTcraftHIM/Piik/blob/v2.8.0/docs/standards/media-status.md#projection-rules)
-  define the television indicator, activity titles, Host couch route lamps,
-  Viewer readiness motion and remote-control marks.
-- Integrated pawn accessories describe participation: headphones mean voice
-  membership, worn on the head while listening and around the neck when listening
-  is paused. The microphone boom extends when input is on and folds up when muted.
-  Shared glyphs use the cast's ink and existing pawn motion. The headset and
-  microphone reflect voice membership, listening and microphone state. Leaving
-  voice removes the headset. Pausing listening keeps microphone state and
-  forwarding independent.
-  Accessory positions do not assert connection health or speaking activity.
-  When measured voice levels are available, the microphone boom may show that
-  activity. Use the speaking endpoint's current room stream; forwarding a voice
-  or sharing its user identity does not make it the local microphone.
+- The pawn's headset and microphone boom ([drawing](./visual-language.md#cast-and-objects))
+  follow voice membership, listening and microphone state. Their positions do
+  not assert connection health or speaking activity. Only measured voice levels
+  show speaking, taken from the speaking endpoint's current room stream;
+  forwarding a voice or sharing its user identity does not make it the local
+  microphone.
 - Header: the page's connection to the room server. Its control-link comics
   show a Browser and server, not a failed video path. A media-route failure can
   coexist with a healthy server connection, and vice versa.
@@ -89,9 +78,7 @@ those meanings. The current status supplies tone and progress for a reused comic
   when available, and any configured site name distinct from Piik.
 - Recovery: every projection is recomputed from current facts. A warning requires
   current evidence; an expired or mismatched sample becomes unknown, not healthy
-  or disconnected. In 2.x, a ready participant can return to a green readiness
-  lamp without claiming that its quality has recovered. No warning latch or
-  additional timer is needed.
+  or disconnected. No warning latch or additional timer is needed.
 
 ## Evidence And Integration Boundary
 
@@ -104,26 +91,14 @@ resolution or bitrate alone does not prove poor quality; a static screen or a
 small source can legitimately need little data. Do not introduce UI thresholds
 or a new quality score.
 
-2.x roster messages expose committed `mediaReady` to both roles, not a
-complete remote quality/failure state. Missing readiness means waiting or
-recovery, not confirmed disconnection; departed participants leave the roster.
-Viewer receive evidence is shared with its parent and the Host, not with every
-other Viewer. No additional remote-quality broadcast is needed.
-
-The 2.x Host's amber participant lamp requires an active share, committed
-readiness, fresh receive evidence for the current upstream, and a positive
-`freezeCountDelta` or `freezeDurationMsDelta`. The existing evidence-expiry path
-clears stale warnings. Hidden, paused and other diagnostic-only windows provide
-no freeze proof; low FPS, resolution or bitrate is not a substitute.
-
 All `*Delta` metrics describe one observation window and never inherit an older
 non-null value. Non-window fields retain the existing details-display cache.
 Participant status reads the current evidence directly; it adds no stored
 status, timer, threshold or score. Detailed sender/receiver metrics
 remain available in connection details and diagnostic reports with their original scope.
-Selected-candidate addresses may be shown only on the Browser that owns that
-connection; they are never uploaded, persisted or used for identity or route
-selection. Report export follows the
+Selected-candidate addresses appear only on the Browser that owns that
+connection, under the [private media paths](../../AGENTS.md#invariants)
+invariant, and are not used for identity or route selection. Report export follows the
 [diagnostics owner](../../prototype/channel-server/README.md#app-diagnostics).
 
 Playback facts are typed and belong to their current media binding: a retired
@@ -173,6 +148,3 @@ preference preserves an explicit local pause.
   quality and connection events are separate; unknown is an explicit value.
 - [LiveKit reconnection](https://docs.livekit.io/intro/basics/connect/#network-changes-and-reconnection):
   transient signaling/media recovery does not always interrupt the picture.
-
-We reuse these distinctions and the existing Piik owners, not a new SDK, scoring
-algorithm or transport policy.

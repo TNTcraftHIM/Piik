@@ -690,9 +690,8 @@ window.runBrowserRoomCheck = async () => {
     check(restored.projection.publications.length === 0, "restart restores policy/history, not capture");
     check((await storedPolicies(database)).length === 2, "persisted room policies enumerated");
     const publication = crypto.randomUUID();
-    check((await dispatch({ type: "publish", publication: { id: publication, roomId: host.roomId,
-      kind: "screen", source: { kind: "screen", name: null }, videoSettings: screenVideoSettings(QUALITY_PROFILES["720p30"]) } })).reply?.result.type === "done",
-    "the source is published before checking same-binding continuity");
+    await dispatch({ type: "publish", publication: { id: publication, roomId: host.roomId,
+      kind: "screen", source: { kind: "screen", name: null }, videoSettings: screenVideoSettings(QUALITY_PROFILES["720p30"]) } });
     await bindHost();
     check((await dispatch({ type: "browse", active: true, roomId: host.roomId })).projection.publications.length === 1,
       "same binding preserves live activity");

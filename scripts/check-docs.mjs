@@ -65,10 +65,8 @@ const topLevelContextBudgets = [
 const exactWarningBudgets = new Map([
   ["docs/README.md", [180, 16_000]],
   ["docs/deployment.md", [250, 20_000]],
-  ["docs/project-memory.md", [120, 12_000]],
   ["docs/status.md", [120, 12_000]],
   ["docs/todo.md", [160, 16_000]],
-  ["docs/standards/README.md", [180, 16_000]],
   ["docs/standards/remote-control.md", [180, 16_000]],
   ...["engineering", "media-quality", "naming", "versioning"]
     .map((name) => [`docs/standards/${name}.md`, [250, 20_000]]),

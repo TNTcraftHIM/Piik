@@ -1,49 +1,40 @@
 # Selective Encoding And Decode Probe
 
-Measured: 2026-09-07. Both arms share each encoded output and deliver only the
-representation selected by each direct child. This extends the
-[Native VP8 cost probe](./node-local-encoding-probe.md), not the production UI.
-[Raw component measurements](./data/node-local-browser.json) include all 16 runs
-and the exact worker SHA-256.
+This WebCodecs comparison of exact demand against a highest-demand envelope
+extends the [Native VP8 cost probe](./node-local-encoding-probe.md) and is
+evidence for [ADR-0013](../adr/0013-embedded-node-local-media.md). Both arms
+share each encoded output and deliver only the representation each direct
+child selects. [Raw measurements](./data/node-local-browser.json) hold all 16
+runs and the worker SHA-256.
 
 ## Method And Limits
 
-- Isolated Chrome 152.0.7977.82 on Windows, WebCodecs with `prefer-software`,
-  realtime latency and constant bitrate requests; VP8 and `avc1.420028` supported.
-  The API does not identify the actual backend here. This is not a Native MFT,
-  H264 hardware or Browser WebRTC sender benchmark.
-- One deterministic moving NV12 input, 1080p30, passed to finite 1080p/540p/270p
-  encoder configurations at 5/1.25/0.3125 Mbps. The codec performs any required
-  scaling; there is no custom scaler. These remain measurement fixtures.
-- Two VideoDecoders consume the selected encoded output. They decode the same
-  shared chunk when they request the same layer. Dimensions and timestamps are
-  checked for every delivered frame. There is no RTP, network, jitter buffer,
-  retransmission, packet pacing, A/V sync or pixel-quality comparison.
-- Seven phases of 32 frames: `H/H, H/L, L/L, M/M, H/H, H/L, H/H`. Two rounds
-  reverse policy order, for Host and relay, with both codecs. Exact demand
-  destroys inactive codecs; envelope keeps all layers through the maximum
-  requested level active. This does not emulate LiveKit's demand/debounce loop.
-- Relay receives an already encoded H stream prepared outside timing. H passes
-  directly to children. Only missing lower output activates one input decoder;
-  both arms decode 128 of 224 input frames, not once per child. No lower encoder
-  runs in relay H/H phases. An envelope relay with H/L also produces M as a
-  fallback; it never re-encodes the received H.
-- Demand changes align with upstream keyframes. Receiver configuration changes
-  start on a keyframe. This is a best-case local switching fixture, not evidence
-  for arbitrary-phase PLI response or weak-network switching.
-- Outputs reach their consumers independently; H forwarding does not wait for
-  lower encodes. The initial scaffold had an all-encoder delivery barrier; it
-  was removed before the recorded run. Each source iteration still waits for
-  all work to finish to bound the probe. Per-frame encoder flush simplifies the
-  fixture and may differ from a continuously queued production codec.
-- Reported times are elapsed local readiness/work intervals, not total CPU
-  usage. Parallel encoders can hide additional CPU work behind similar elapsed
-  time. Use the Native probe for the separately measured CPU-cycle comparison.
+- Chrome 152.0.7977.82 on Windows, WebCodecs with `prefer-software`, realtime
+  latency and constant bitrate; VP8 and `avc1.420028`. The API does not name
+  the backend, so this is not a Native MFT, H264 hardware or WebRTC sender
+  benchmark.
+- One moving 1080p30 NV12 input, encoded to 1080p/540p/270p fixtures at
+  5/1.25/0.3125 Mbps; the codec scales. Two VideoDecoders consume the selected
+  outputs. There is no RTP, network, jitter buffer, retransmission, pacing, A/V
+  sync or pixel-quality comparison.
+- Seven phases of 32 frames, `H/H, H/L, L/L, M/M, H/H, H/L, H/H`, for Host and
+  relay, both codecs, two rounds in reversed order. Exact demand destroys
+  inactive codecs; the envelope keeps every layer up to the maximum requested
+  one. The relay receives an encoded H stream, forwards H directly and decodes
+  input only to produce a missing lower output.
+- Demand changes align with upstream keyframes, so this is a best-case local
+  switching fixture, not evidence for arbitrary-phase PLI response or
+  weak-network switching.
+- Each source frame flushes its encoders and waits for every output and
+  delivery before the next frame starts, so the times exclude the overlap a
+  continuously queued encoder can have.
+- Times are elapsed local work, not total CPU: parallel encoders can hide CPU
+  work. The Native probe holds the CPU-cycle comparison.
 
 ## Results
 
-Means across the two rounds; each consumer decoded all 224 expected frames in
-every run, with the requested dimensions and timestamps.
+Means across two rounds; every consumer decoded all 224 expected frames with
+the requested dimensions and timestamps.
 
 | Codec / role | Exact total processing ms/frame | Envelope total processing ms/frame | Exact / envelope encode-stage readiness ms |
 | --- | ---: | ---: | ---: |
@@ -52,50 +43,30 @@ every run, with the requested dimensions and timestamps.
 | H264 Host | 5.60 | 5.63 | 4.46 / 4.51 |
 | H264 relay | 2.27 | 3.27 | 0.92 / 1.93 |
 
-The bookkeeping/configuration-call mean is below 0.02 ms/frame in every arm.
-This only bounds the small finite-set implementation tested here; it does not
-measure an elaborate adaptive scheduler or all asynchronous codec setup costs.
-The extra middle output in relay H/L makes the envelope do more work even though
-the child never receives those packets. Across each relay run, exact encoded
-96/32/0 L/M/H frames and envelope 128/96/0; H was reused in both.
+Demand bookkeeping stayed below 0.02 ms/frame in every arm, for the small
+finite set tested. In relay H/L phases the envelope also produced the middle
+output that no child received.
 
-Host's first H-to-L switch took 4.9-5.4 ms exact versus 4.2-4.3 ms envelope for
-VP8, and 3.0-3.2 ms versus 2.2-2.5 ms for H264. That small local difference does
-not prove a noticeable playback benefit.
+H264 Host's later return to H took 192–195 ms with exact demand against
+36–38 ms with the envelope, in both orders, although both policies had stopped
+H during the low and middle phases. Backend resource and scheduling effects
+were not separated, so this is an implementation-dependent observation, not a
+property of the policy. Both H264 policies also had 90–100 ms cold transitions
+to the middle layer: an envelope does not remove every cold start.
 
-H264 Host's later return to H measured 192-195 ms exact versus 36-38 ms envelope,
-repeating with reversed order. Both policies had stopped H during all-low and
-middle phases, so this is not simply "H was already encoding". Backend resource
-and scheduling effects have not been separated. Record it as an observed
-implementation-dependent difference, not an inherent guarantee of the policy.
-Both H264 policies also had roughly 90-100 ms middle-layer cold transitions.
-An envelope does not eliminate every cold-start delay.
-
-Output reuse did not imply broadcasting every layer. For example, VP8 relay
-generated 260,544 versus 583,797 derived bytes, while both policies selected
-exactly 4,946,988 total bytes for their two receivers. These are codec payload
-counts, not measured network throughput. Extra encoded bytes were unused.
+Output reuse did not mean broadcasting every layer: VP8 relay generated
+260,544 against 583,797 derived bytes, while both policies delivered exactly
+4,946,988 bytes to their two receivers.
 
 ## Implications
 
-The expensive parts are codec work, cold activation and received-frame
-decode/scale, not a three-entry demand set. Common finite representations can
-support either policy without a second pipeline. The results do not establish
-that exact demand always has high overhead, or that always-active layers are
-free. Prefer a small framework-style owner and avoid a custom warm resource
-manager until evidence requires one.
-
-The [design proposal](./node-local-media-design.md) takes the maximum-demand
-envelope as the first integration candidate for an already-needed encoder group,
-while preserving zero-transcode relay paths and leaving hardware/network
-acceptance explicit. No source runtime, wire, dependency or production change
-was made by this probe.
-
-## Reproduction
+The costs are codec work, cold activation and received-frame decode/scale,
+not a three-entry demand set. The results do not show that exact demand always
+costs more or that always-active layers are free. They favour a small
+framework-style owner over a custom warm resource manager, which nothing
+measured here would justify. [ADR-0013](../adr/0013-embedded-node-local-media.md)
+records the envelope decision.
 
 The [published 2.x runner and worker](https://github.com/TNTcraftHIM/Piik/blob/72ca6f2bc97df88e216a392721250309aa53bc39/docs/research/node-local-browser-probe.md#reproduction)
-retain this bounded WebCodecs comparison and its original run instructions.
-Its worker digest and synthetic measurements remain in the recorded data above;
-this historical experiment is outside the Rust capture acceptance path.
-
+reproduce the comparison; it is outside the Rust capture acceptance path.
 Reference: [WebCodecs processing and resource model](https://www.w3.org/TR/webcodecs/).

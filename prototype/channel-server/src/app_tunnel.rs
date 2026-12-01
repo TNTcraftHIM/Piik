@@ -275,27 +275,6 @@ pub async fn start(
     deadline: Instant,
     cancelled: impl Future<Output = ()>,
 ) -> std::result::Result<Tunnel, Failure> {
-    let origin = Url::parse(local_origin).map_err(|error| Failure::new("tunnel-start", error))?;
-    let loopback = match origin.host() {
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        _ => false,
-    };
-    if origin.scheme() != "http"
-        || !loopback
-        || origin.port_or_known_default() == Some(0)
-        || !origin.username().is_empty()
-        || origin.password().is_some()
-        || origin.path() != "/"
-        || origin.query().is_some()
-        || origin.fragment().is_some()
-    {
-        return Err(Failure::new(
-            "tunnel-start",
-            "invalid tunnel loopback origin",
-        ));
-    }
-
     let config = TemporaryConfig::new().map_err(|error| Failure::new("tunnel-start", error))?;
     let mut command = Command::new(executable);
     command

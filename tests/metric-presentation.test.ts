@@ -33,7 +33,7 @@ describe("observed metric presentation", () => {
 
   it("reports dropped frames from the current sampling interval, not the connection lifetime", () => {
     const render = (intervalFramesDropped: number | null) => renderToStaticMarkup(createElement(MetricCells, {
-      metrics: { ...EMPTY_METRICS, framesDropped: 300, intervalFramesDropped },
+      metrics: { ...EMPTY_METRICS, intervalFramesDropped },
       direction: "receive", expanded: true, onToggle() {},
     }));
     expect(render(2)).toContain(`${t("en", "stats.dropped")} · 2 `);

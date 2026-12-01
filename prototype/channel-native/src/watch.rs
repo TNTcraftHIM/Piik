@@ -105,7 +105,7 @@ enum Input {
     Control(Uuid, Uuid, WatchControl),
     Chunk(Uuid, Uuid, Vec<u8>),
     Closed(Uuid, Lane, Uuid),
-    Read(Uuid, Result<ReadResult, String>),
+    Read(Uuid, Option<ReadResult>),
 }
 #[derive(Clone)]
 pub(crate) struct Receiver {
@@ -260,15 +260,12 @@ impl Watches {
                                     let result = reader
                                         .read(key.resource_id, offset, length as u32)
                                         .await
-                                        .map_err(|_| "watch_source_unavailable".to_string());
+                                        .ok();
                                     let _ = completed.send(Input::Read(request_id, result)).await;
                                 });
                                 reads.insert(request_id, task);
                             } else {
-                                effects.extend(core.read_result(
-                                    request_id,
-                                    Err("watch_source_unavailable".into()),
-                                ));
+                                effects.extend(core.read_result(request_id, None));
                             }
                         }
                         WatchEffect::CancelRead { request_id } => {
@@ -294,9 +291,7 @@ impl Watches {
                                 })
                                 .unwrap_or(false);
                             if !sent && !terminal {
-                                effects.extend(
-                                    core.request_failed(request_id, "watch_path_unavailable"),
-                                );
+                                effects.extend(core.request_failed(request_id));
                             }
                         }
                         WatchEffect::SendChunk {

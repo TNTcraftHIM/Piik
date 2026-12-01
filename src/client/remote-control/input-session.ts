@@ -1,6 +1,6 @@
 import type { InputTransport } from "./input-route";
 import { debugError, debugEvent } from "../lib/debug";
-import { remoteInputStateSchema, remoteTextFits, remoteTextAvailable, remoteGamepadAvailable, type RemoteInputState, type RemoteGamepadReport } from "./protocol";
+import { remoteInputStateSchema, remoteTextAvailable, remoteGamepadAvailable, type RemoteInputState, type RemoteGamepadReport } from "./protocol";
 export type { RemoteInputState } from "./protocol";
 const MAX_QUEUED_PLAINTEXT_BYTES = 8192;
 
@@ -70,7 +70,7 @@ export class RemoteInputSession {
   };
 
   private readonly message = (event: MessageEvent): void => {
-    if (this.disposed || typeof event.data !== "string" || event.data.length > 1024) return;
+    if (this.disposed || typeof event.data !== "string") return;
     let decoded: unknown;
     try { decoded = JSON.parse(event.data); } catch { return; }
     const parsed = remoteInputStateSchema.safeParse(decoded);
@@ -185,7 +185,6 @@ export class RemoteInputSession {
     const state = this.state;
     if (!this.intent || !state?.grant || state.intent !== this.intent ||
         (state.state !== "active" && !((event.type === "reset" || event.type === "gamepad-reset" || event.type === "gamepad-stop") && state.state === "suspended"))) return;
-    if (event.type === "text" && !remoteTextFits(event.text, state.grant)) return;
     if (event.type === "key") {
       const { type, code, down } = event;
       if (this.keyTransition(event)) this.send({ type, code, down, grant: state.grant });

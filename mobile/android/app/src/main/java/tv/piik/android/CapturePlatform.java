@@ -113,7 +113,6 @@ public final class CapturePlatform implements CaptureRequest {
     check();
     if (closed) throw new IllegalStateException("capture stopped");
     if (audioDenied) throw new IllegalStateException("audio_authorization_cancelled");
-    if (audio != null) throw new IllegalStateException("source audio already opened");
     AudioFormat format = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
         .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build();
     AudioPlaybackCaptureConfiguration capture = new AudioPlaybackCaptureConfiguration.Builder(projection)

@@ -6,11 +6,8 @@ use uuid::Uuid;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomTopology {
-    pub service_available: bool,
-    pub service_enabled: bool,
     pub binding_id: Uuid,
     /// A current forwarding lease, not room Read permission or a separate participant role.
-    #[serde(default)]
     pub transit_session: Option<Uuid>,
     pub session_ids: Vec<Uuid>,
     pub pairs: Vec<RoomPair>,
@@ -39,7 +36,5 @@ pub struct ScreenEdge {
     pub receiver: Uuid,
     pub selected: bool,
     pub proof: Option<FlowState>,
-    // Committed plans retain delivery proof, not the former shadow's presentation sample.
-    pub presented: Option<bool>,
     pub presentation: bool,
 }

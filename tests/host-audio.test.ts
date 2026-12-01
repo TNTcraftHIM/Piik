@@ -69,7 +69,7 @@ test("failed optional mixing preserves source sharing and retires its partial gr
   const video = new Track("video"), sound = new Track("audio"), source = media(video, sound);
   const audio = new HostAudio(source);
   expect(await audio.start()).toBe(source);
-  expect(audio.commentaryAvailable).toBe(false);
+  expect(audio.outputGainAvailable).toBe(false);
   expect(audio.audioAvailable).toBe(true);
   expect(video.stop).not.toHaveBeenCalled(); expect(sound.stop).not.toHaveBeenCalled();
   expect(destination.mock.results[0]!.value.stream.getAudioTracks()[0].readyState).toBe("ended");
@@ -89,7 +89,7 @@ test("commentary and source replacement retain one published output and retire t
   const changed = vi.fn(), microphoneChanged = vi.fn();
   const audio = new HostAudio(media(video, sound), "browser", changed, microphoneChanged);
   const output = await audio.start(), outputTrack = output.getAudioTracks()[0];
-  expect(audio.commentaryAvailable).toBe(true);
+  expect(audio.outputGainAvailable).toBe(true);
   expect(outputTrack!.contentHint).toBe("music");
   audio.setVolume(.5);
   expect(contexts[0]!.createGain.mock.results[0]!.value.gain.setTargetAtTime).toHaveBeenCalledWith(.5, 0, .01);

@@ -365,9 +365,7 @@ impl Prompt {
         self.window.id()
     }
     pub(super) fn window_action(&self, action: &super::WindowAction) {
-        if matches!(action, super::WindowAction::Drag | super::WindowAction::SystemMenu) {
-            super::caption::apply(&self.window, action);
-        }
+        super::caption::apply(&self.window, action);
     }
     pub(super) fn owner(&self) -> WindowId {
         self.owner.id()

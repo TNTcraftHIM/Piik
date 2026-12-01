@@ -2,10 +2,7 @@
 use super::metrics::{StreamCounters, VideoOutput};
 use super::{server_udp::ServerUdp, Event};
 use crate::diagnostics::{rtc_pair, RtcPairEvent, TransportFailure};
-use crate::media::{
-    MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport, MAX_AU, MAX_AU_PACKETS,
-    MAX_PACKET_DESCRIPTOR,
-};
+use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport};
 use crate::peer::{IceServer, PeerState};
 use anyhow::{anyhow, ensure, Context, Result};
 use piik_channel_core::wire::Description;
@@ -272,10 +269,6 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
     codecs
 }
 fn validate_local_offer(offer: &SdpOffer) -> Result<()> {
-    ensure!(
-        (1..=2).contains(&offer.media_lines.len()),
-        "local input requires one video and optional audio track"
-    );
     let mut video = 0;
     let mut audio = 0;
     for line in &offer.media_lines {
@@ -646,7 +639,7 @@ impl Runtime {
                                 if !engine.rtc.is_alive() || (!engine.handle.turn_possible && engine.rtc.has_send_consent()) {
                                     return Ok(false);
                                 }
-                                let (socket, target) = prepared.commit(id)?;
+                                let (socket, target) = prepared.commit()?;
                                 socket.set_nonblocking(true)?;
                                 let socket = Arc::new(UdpIo::new(UdpSocket::from_std(socket)?)?);
                                 let local_addr = socket.local_addr()?;
@@ -1285,7 +1278,6 @@ impl Transport {
     }
     pub async fn offer(&self) -> Result<Option<Description>> {
         self.call(|e| {
-            ensure!(!e.events.local(), "local input is receive-only");
             ensure!(e.pending.is_none(), "pending transport offer");
             // Browser addTrack can send on one of our offered media sections.
             // Output retirement/reuse owns only that section's sending half.
@@ -1351,12 +1343,6 @@ impl Transport {
     ) -> Result<Option<Description>> {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
-            if e.events.local() {
-                ensure!(
-                    !e.remote && kind == "offer",
-                    "local input does not renegotiate"
-                );
-            }
             let remote_media = parsed
                 .media_lines
                 .iter()
@@ -1503,7 +1489,6 @@ impl Transport {
 
     pub async fn add_candidate(&self, candidate: String) -> Result<()> {
         self.call(move |e| {
-            ensure!(!e.events.local(), "local input does not trickle ICE");
             let candidate = Candidate::from_sdp_string(&candidate)?;
             e.rtc.add_remote_candidate(candidate.clone());
             e.nat64_candidate(candidate);
@@ -1536,7 +1521,6 @@ impl Transport {
             closed: closed.clone(),
         });
         self.call(move |e| {
-            ensure!(!e.events.local(), "local input does not use data channels");
             e.channels.insert(
                 token,
                 ChannelState {
@@ -1562,7 +1546,6 @@ impl Transport {
         rids: Vec<String>,
     ) -> Result<(mpsc::Receiver<String>, Arc<Notify>, String)> {
         self.call(move |e| {
-            ensure!(!e.events.local(), "local input is receive-only");
             let (tx, rx) = mpsc::channel(8);
             let writable = Arc::new(Notify::new());
             let companion = e
@@ -1729,13 +1712,6 @@ impl Transport {
             let stream = direct
                 .stream_tx_by_mid(mid, (!rid.is_empty()).then(|| Rid::from(rid.as_str())))
                 .context("missing RTP writer")?;
-            let payload_bytes: usize = packets.iter().map(|p| p.payload.len()).sum();
-            ensure!(
-                packets.len() <= MAX_AU_PACKETS
-                    && payload_bytes <= MAX_AU + packets.len() * MAX_PACKET_DESCRIPTOR,
-                "access unit exceeds output limit"
-            );
-            // The representation limit above is not a paced backlog budget.
             // Keep at most one whole AU in this stream's unsent queue.
             if !can_send || stream.queue_info().is_none_or(|q| q.packet_count() != 0) {
                 out.waiting.insert(rid);
@@ -1856,10 +1832,10 @@ impl Track {
     pub fn presentation(&self, timestamp: u32, ssrc: u32) -> Option<Instant> {
         let reports = self.reports.lock().unwrap();
         let (sr, at) = reports.get(&ssrc)?;
-        Some(advance(
+        Some(crate::media::clock::advance(
             *at,
             timestamp.wrapping_sub(sr.rtp_time) as i32 as i64,
-            self.first_codec.rtp_codec.clock_rate,
+            u64::from(self.first_codec.rtp_codec.clock_rate),
         ))
     }
     pub async fn request_keyframe(&self, ssrc: u32) -> Result<()> {
@@ -1869,14 +1845,6 @@ impl Track {
                 Ok(())
             })
             .await
-    }
-}
-fn advance(at: Instant, ticks: i64, rate: u32) -> Instant {
-    let d = Duration::from_nanos(ticks.unsigned_abs() * 1_000_000_000 / u64::from(rate));
-    if ticks >= 0 {
-        at + d
-    } else {
-        at - d
     }
 }
 fn ntp(time: SystemTime) -> u64 {

@@ -64,7 +64,7 @@ public final class MainActivity extends Activity {
     TextView waiting = new TextView(this);
     waiting.setPadding(24, 48, 24, 24);
     waiting.setText(R.string.preparing);
-    setContentView(WindowContent.wrap(getWindow(), waiting));
+    setContentView(WindowContent.wrap(waiting));
     if (Build.VERSION.SDK_INT >= 33
         && state == null
         && requested == null
@@ -219,6 +219,6 @@ public final class MainActivity extends Activity {
           startActivity(new Intent(this, MainActivity.class));
         });
     failure.addView(restart);
-    setContentView(WindowContent.wrap(getWindow(), failure));
+    setContentView(WindowContent.wrap(failure));
   }
 }

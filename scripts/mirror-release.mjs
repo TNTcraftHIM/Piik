@@ -103,9 +103,6 @@ if (option === "--dry-run") {
     throw new Error("Only an already-published matching GitHub stable release can be mirrored");
   }
   const updates = source.assets.filter(asset => ["update.json", "update.json.sig"].includes(asset.name));
-  if (updates.length && (updates.length !== 2 || new Set(updates.map(asset => asset.name)).size !== 2)) {
-    throw new Error("Published update metadata is incomplete");
-  }
   if (!updates.length && artifacts.updateFiles.length) throw new Error("Legacy source release has no signed update metadata");
   artifacts = await recoverUpdateArtifacts(artifacts, source.assets, repository, directory);
   const { files } = artifacts;

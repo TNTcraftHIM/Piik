@@ -1,8 +1,8 @@
 // Film A component kit: dialog boxes, cut-ins, the shared screen, sofa room, danmaku, callouts,
-// the calling card, thrown reactions, stamps and wipes. Every component exposes set()/update(t).
-import { h, s, T, ST, O, kf, tw, prog, E, clamp, lerp, rng, noise, pulse, show, TAU } from '../../engine/core.js';
-import { C, CAST, mascot, person, sofa, icon, reaction, burst, splat, jagRect, focusLines, streaks, barcode, halftone, stripes } from '../../engine/art.js';
-import { ransom, ransomPop } from '../../engine/type.js';
+// the calling card, thrown reactions and stamps. Every component exposes set()/update(t).
+import { h, s, T, ST, prog, E, clamp, lerp, rng, show } from '../../engine/core.js';
+import { C, CAST, mascot, person, sofa, icon, reaction, splat, jagRect, streaks, barcode, halftone, stripes } from '../../engine/art.js';
+import { ransom } from '../../engine/type.js';
 import { grungeURL, paperURL } from '../../engine/tex.js';
 
 export const FPS = 60;
@@ -274,30 +274,6 @@ export function thrown(parent, { kind = 'tomato', from, to, t0, dur = 0.42, arc 
     }
   };
   return update;
-}
-
-// ---------------------------------------------------------------- shutter wipe
-/** Diagonal bars sweep across the frame: cover during [t0, t0+d], uncover during [t0+d, t0+2d]. */
-export function wipe(parent, { t0, d = 0.16, colors = [C.yellow, C.ink2, C.red, C.cream, C.ink2], angle = -20 }) {
-  const el = h('div', { class: 'fill' }, parent);
-  el.style.pointerEvents = 'none';
-  const bars = colors.map((c, i) => {
-    const b = h('div', { class: 'abs' }, el);
-    Object.assign(b.style, { left: '-600px', width: '3200px', height: 1600 / colors.length + 4 + 'px', top: -260 + i * (1600 / colors.length) + 'px', background: c, transformOrigin: '50% 50%' });
-    return b;
-  });
-  const update = t => {
-    const on = t >= t0 && t < t0 + 2 * d + 0.08;
-    show(el, on);
-    if (!on) return;
-    bars.forEach((b, i) => {
-      const lag = i * 0.018;
-      const a = E.out3(prog(t0 + lag, t0 + d + lag, t)), z = E.in3(prog(t0 + d + lag, t0 + 2 * d + lag, t));
-      const x = z > 0 ? z * 3400 : (a - 1) * 3400;
-      b.style.transform = `rotate(${angle}deg) translateX(${x}px)`;
-    });
-  };
-  return { el, update };
 }
 
 // ---------------------------------------------------------------- cursor (the product's film cursor)

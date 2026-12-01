@@ -92,7 +92,7 @@ export const sectionAnchors = {
     ["chat-and-files", "聊天与文件"],
     ["chat-or-history-will-not-load", "聊天或历史记录加载不出来"],
     ["an-attachment-will-not-open-or-download", "附件打不开或下载不了"],
-    ["the-beta-app-reports-unsupportedstorageversion", "内测-app-提示-unsupportedstorageversion"],
+    ["the-beta-app-reports-unsupportedstorageversion", "内测-app-提示-unsupportedstorageversion", ["the-beta-app-reports-unsupported_storage_version", "内测-app-提示-unsupported_storage_version"]],
     ["starting-a-share", "开始分享"],
     ["no-screen-picker", "没有屏幕选择弹窗"],
     ["app-windows-or-screens-are-missing", "app-找不到窗口或屏幕"],

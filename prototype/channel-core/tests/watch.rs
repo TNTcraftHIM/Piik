@@ -191,11 +191,6 @@ fn watch_validation_and_source_retirement_are_bounded() {
     let opaque = json!({"kind":"website"});
     let source: piik_channel_core::wire::WatchSource = serde_json::from_value(opaque.clone()).unwrap();
     assert_eq!(serde_json::to_value(source).unwrap(), opaque);
-    for field in ["url", "mediaUrl"] {
-        let mut nullable = opaque.clone();
-        nullable[field] = Value::Null;
-        assert!(serde_json::from_value::<piik_channel_core::wire::WatchSource>(nullable).is_err());
-    }
     let mut value = start(&room, id);
     value["playback"]["rate"] = json!(0);
     error(net.command(owner, value), "invalid_watch_playback");

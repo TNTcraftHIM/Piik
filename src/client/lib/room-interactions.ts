@@ -3,7 +3,7 @@ import { REACTION_DURATION_MS, REACTION_IDS, type ReactionId } from "../../share
 import { INTERACTION_INTERVAL_MS } from "../../shared/core-limits";
 import { createOpaqueId } from "./opaque-id";
 import { identityHash } from "./identity-hash";
-import { CHAT_OVERLAY_DEFAULTS, CHAT_OVERLAY_LIMITS, readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "./room-preferences";
+import { CHAT_OVERLAY_DEFAULTS, readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "./room-preferences";
 import { z } from "zod";
 
 const contentTargetSchema = z.union([
@@ -19,7 +19,7 @@ export interface RoomInteraction {
   requestId?: string;
   occurredAt: number;
   messageSeq?: number;
-  sender: { peerId: string; role: "host" | "viewer"; displayName: string };
+  sender: { peerId: string; displayName: string };
   payload: InteractionPayload;
   contentTarget?: ContentReactionTarget;
 }
@@ -46,13 +46,12 @@ interface InteractionState {
   overlayAppearance: OverlayAppearance;
   overlayMessages: (RoomInteraction & { expiresAt: number; durationMs: number; lane: number })[];
   pending: { requestId: string; payload: InteractionPayload; contentTarget?: ContentReactionTarget; nonce?: number } | null;
-  confirmed: RoomInteraction | null;
   coolingDown: boolean;
   error: InteractionError | null;
 }
 const initialState = (): InteractionState => ({ reactionIds: REACTION_IDS, ready: false, peerId: null, messages: [], reactions: [],
   overlayEnabled: false, overlayAppearance: CHAT_OVERLAY_DEFAULTS, overlayMessages: [],
-  pending: null, confirmed: null, coolingDown: false, error: null });
+  pending: null, coolingDown: false, error: null });
 
 // Unchanged lists keep their identity for subscribers to individual fields.
 function retainEvents<T extends RoomInteraction>(events: T[], keep: (event: T) => boolean): T[] {
@@ -120,15 +119,15 @@ export class RoomInteractionSession {
     this.sendMessage({ type: "subscribe-room-interactions" });
   }
 
-  receive(event: InteractionEvent): boolean {
-    if (this.closed) return false;
+  receive(event: InteractionEvent): void {
+    if (this.closed) return;
     if (event.type === "room-interactions-ready") {
-      if (this.subscriptionStartedAt === null) return true;
+      if (this.subscriptionStartedAt === null) return;
       // One connection-scoped midpoint estimate; arrivals never move the clock.
       this.serverOffset = event.serverTime - (this.subscriptionStartedAt + this.now()) / 2;
       this.subscriptionStartedAt = null;
       this.update({ ready: true });
-      return true;
+      return;
     }
     if (event.type === "room-interaction-rejected") {
       if (event.requestId === this.request?.requestId) {
@@ -136,19 +135,19 @@ export class RoomInteractionSession {
         clearTimeout(this.pendingTimer);
         this.update({ pending: null, error: event.reason });
       }
-      return true;
+      return;
     }
-    if (event.type !== "room-interaction") return false;
-    if (!this.state.ready) return true;
+    if (event.type !== "room-interaction") return;
+    if (!this.state.ready) return;
     const payload = (event.contentTarget ? contentReactionSchema : interactionPayloadSchema).safeParse(event.payload);
     // Unsupported decoration is not a signaling failure or a send confirmation.
-    if (!payload.success || event.contentTarget && !contentTargetSchema.safeParse(event.contentTarget).success) return true;
-    return this.accept({ ...event, payload: payload.data });
+    if (!payload.success || event.contentTarget && !contentTargetSchema.safeParse(event.contentTarget).success) return;
+    this.accept({ ...event, payload: payload.data });
   }
 
   /** The channel has already validated this message; empty text represents an attachment-only message. */
-  receiveConfirmedChat(event: RoomInteraction & { payload: Extract<InteractionPayload, { kind: "chat" }> }): boolean {
-    return this.accept(event);
+  receiveConfirmedChat(event: RoomInteraction & { payload: Extract<InteractionPayload, { kind: "chat" }> }): void {
+    this.accept(event);
   }
 
   removeChatMessages(removed: (seq: number) => boolean): void {
@@ -158,9 +157,9 @@ export class RoomInteractionSession {
       reactions: retainEvents(this.state.reactions, keep) });
   }
 
-  private accept(message: RoomInteraction): boolean {
-    if (this.closed) return false;
-    if (!this.state.ready) return true;
+  private accept(message: RoomInteraction): void {
+    if (this.closed) return;
+    if (!this.state.ready) return;
     const now = this.now();
     // Clock uncertainty may put a fresh event slightly ahead. Never extend its
     // lifetime beyond one full effect, and never replay an expired effect.
@@ -172,11 +171,10 @@ export class RoomInteractionSession {
       // The Host's interval starts at acceptance, after outbound queueing.
       this.startCooldown();
     }
-    const confirmed = confirmsPending ? message : this.state.confirmed;
     const pending = confirmsPending ? null : this.state.pending;
     if (!pending) clearTimeout(this.pendingTimer);
     if (message.payload.kind === "chat") {
-      if (this.state.messages.some(item => item.id === message.id)) return true;
+      if (this.state.messages.some(item => item.id === message.id)) return;
       let overlayMessages = retainEvents(this.state.overlayMessages, item => item.expiresAt > now);
       const lane = identityHash(`${message.sender.peerId}:${message.id}`) % CHAT_OVERLAY_LANES;
       const durationMs = CHAT_OVERLAY_DURATION_MS / this.state.overlayAppearance.speed;
@@ -187,24 +185,21 @@ export class RoomInteractionSession {
         overlayMessages = [...overlayMessages.filter(item => item.lane !== lane), { ...message, lane, expiresAt, durationMs }];
       }
       this.update({ messages: [...this.state.messages.slice(1 - CHAT_HISTORY_LIMIT), { ...message, isSelf: own }],
-        overlayMessages, pending, confirmed, error: confirmsPending ? null : this.state.error });
+        overlayMessages, pending, error: confirmsPending ? null : this.state.error });
     } else {
-      if (this.state.reactions.some(item => item.id === message.id)) return true;
+      if (this.state.reactions.some(item => item.id === message.id)) return;
       const expiresAt = beganAt + REACTION_DURATION_MS;
       const reactions = retainEvents(this.state.reactions, item => item.expiresAt > now);
       this.update({ reactions: expiresAt > now ? [...reactions.slice(-7), { ...message, expiresAt }] : reactions,
-        pending, confirmed, error: confirmsPending ? null : this.state.error });
+        pending, error: confirmsPending ? null : this.state.error });
     }
     this.expireEffects();
     const feedbackDuration = message.payload.kind === "chat" ? CHAT_OVERLAY_DURATION_MS : REACTION_DURATION_MS;
     if (beganAt + feedbackDuration > now) this.onFeedback?.(message);
-    return true;
   }
 
   send(payload: InteractionPayload, contentTarget?: ContentReactionTarget): boolean {
     if (this.closed || !this.state.ready || this.state.pending || this.state.coolingDown ||
-      !(contentTarget ? contentReactionSchema : interactionPayloadSchema).safeParse(payload).success ||
-      contentTarget && !contentTargetSchema.safeParse(contentTarget).success ||
       payload.kind === "reaction" && !this.state.reactionIds.includes(payload.reaction)) return false;
     const previous = this.request;
     const retry = previous?.nonce !== undefined && this.state.error === "unconfirmed" && JSON.stringify([previous.payload, previous.contentTarget]) === JSON.stringify([payload, contentTarget]);
@@ -268,13 +263,8 @@ export class RoomInteractionSession {
 
   setOverlayAppearance(patch: Partial<OverlayAppearance>) {
     const appearance = { ...this.state.overlayAppearance, ...patch };
-    if (this.closed || !Number.isFinite(appearance.scale) || !Number.isFinite(appearance.opacity) || !Number.isFinite(appearance.speed)) return;
-    this.update({ overlayAppearance: {
-      scale: Math.min(CHAT_OVERLAY_LIMITS.scale[1], Math.max(CHAT_OVERLAY_LIMITS.scale[0], appearance.scale)),
-      opacity: Math.min(CHAT_OVERLAY_LIMITS.opacity[1], Math.max(CHAT_OVERLAY_LIMITS.opacity[0], appearance.opacity)),
-      speed: Math.min(CHAT_OVERLAY_LIMITS.speed[1], Math.max(CHAT_OVERLAY_LIMITS.speed[0], appearance.speed)),
-      colorBySender: appearance.colorBySender,
-    } });
+    if (this.closed) return;
+    this.update({ overlayAppearance: appearance });
     saveRoomPreferences({ overlayAppearance: this.state.overlayAppearance });
   }
 
@@ -297,7 +287,7 @@ export class RoomInteractionSession {
     clearTimeout(this.pendingTimer);
     clearTimeout(this.cooldownTimer);
     clearTimeout(this.effectsTimer);
-    this.update({ ready: false, reactions: [], overlayMessages: [], coolingDown: false, pending: null, confirmed: null,
+    this.update({ ready: false, reactions: [], overlayMessages: [], coolingDown: false, pending: null,
       error: this.state.pending ? "unconfirmed" : this.state.error });
   }
   close() {

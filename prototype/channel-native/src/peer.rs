@@ -298,11 +298,10 @@ impl CaptureAudio {
         #[cfg(not(feature = "capture"))]
         true
     }
-    pub fn configure(&self, settings: SourceAudioSettings) -> Result<()> {
-        settings.validate()?;
+    pub fn configure(&self, _settings: SourceAudioSettings) -> Result<()> {
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
         #[cfg(feature = "capture")]
-        self.control.settings.send_replace(settings);
+        self.control.settings.send_replace(_settings);
         Ok(())
     }
     pub fn audio_state(&self) -> Option<watch::Receiver<SourceAudioState>> {
@@ -601,8 +600,8 @@ enum Input {
         Vec<piik_channel_core::watch_delivery::WatchBytePlan>,
         oneshot::Sender<()>,
     ),
-    Signal(Uuid, Signal, oneshot::Sender<Result<()>>),
-    Resync(oneshot::Sender<Result<()>>),
+    Signal(Uuid, Signal, oneshot::Sender<()>),
+    Resync(oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
     ConnectionMetrics(
         String,
@@ -796,7 +795,7 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
-            if output.confirm(codec)? {
+            if output.confirm(codec) {
                 stable.insert(output.id);
             }
         }
@@ -972,7 +971,7 @@ impl NativePeers {
                         }
                         Turn::Input(Input::Resync(done)) => {
                             d.resync().await;
-                            let _ = done.send(Ok(()));
+                            let _ = done.send(());
                         }
                         #[cfg(test)]
                         Turn::Input(Input::BlockOutput(command, blocked)) => {
@@ -1035,7 +1034,7 @@ impl NativePeers {
                                 eprintln!("Native pair signaling failed: {error}");
                                 d.fail(id, RetirementReason::SignalingFailed).await;
                             }
-                            let _ = done.send(Ok(()));
+                            let _ = done.send(());
                         }
                         Turn::Event(event) => {
                             let id = match &event {
@@ -1147,12 +1146,12 @@ impl NativePeers {
     pub async fn signal(&self, pair_id: Uuid, payload: Signal) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.input.send(Input::Signal(pair_id, payload, tx)).await?;
-        rx.await?
+        Ok(rx.await?)
     }
     pub async fn resync(&self) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.input.send(Input::Resync(tx)).await?;
-        rx.await?
+        Ok(rx.await?)
     }
     pub async fn prepare_capture(
         &self,
@@ -1160,7 +1159,6 @@ impl NativePeers {
         replaces: Option<Uuid>,
         options: CaptureOptions,
     ) -> Result<CaptureLease> {
-        options.encoding_execution.validate()?;
         #[cfg(feature = "capture")]
         {
             let (tx, rx) = oneshot::channel();
@@ -1186,7 +1184,6 @@ impl NativePeers {
         replaces: Option<Uuid>,
         offer: String,
     ) -> Result<PreparedExternal> {
-        anyhow::ensure!(supports_external_input(), "external_input_unavailable");
         #[cfg(feature = "capture")]
         {
             let (tx, rx) = oneshot::channel();
@@ -2527,7 +2524,7 @@ impl Driver {
                             if !ready.open() {
                                 continue;
                             }
-                            match data::control(message.as_slice()) {
+                            match piik_channel_core::conversation::decode_control(message.as_slice()).ok() {
                                 Some(ControlFrame::File(control)) => {
                                     files.control(peer, token, control).await
                                 }

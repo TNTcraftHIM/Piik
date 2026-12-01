@@ -49,32 +49,25 @@ ${rmBlock(["vls-fold-body"], [[".vls-fold-body", "transform:scaleY(0);opacity:0"
   </>
 );
 
-function PasswordHint({ theme, action }: { theme: ComicTheme; action: "show" | "hide" | "clear" }) {
-  const clear = action === "clear";
+function PasswordHint({ theme, action }: { theme: ComicTheme; action: "show" | "hide" }) {
   return <>
     <style>{`
-.vls-password-new,.vls-password-clear{animation:vlsPasswordNew var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
-.vls-password-clear{animation-name:vlsPasswordClear}
+.vls-password-new{animation:vlsPasswordNew var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
 @keyframes vlsPasswordNew{0%,14%{opacity:0}35%,100%{opacity:1}}
-@keyframes vlsPasswordClear{0%,14%{opacity:1}35%,100%{opacity:0}}
-${rmBlock(["vls-password-new", "vls-password-clear"], [[".vls-password-new", "opacity:1"], [".vls-password-clear", "opacity:0"]])}
+${rmBlock(["vls-password-new"], [[".vls-password-new", "opacity:1"]])}
 `}</style>
     {[4, 164].map((x, index) => {
-      const visible = !clear && (index ? action === "show" : action === "hide");
+      const visible = index ? action === "show" : action === "hide";
       return <g key={x}>
         <Frame x={x} w={152} theme={theme} result={index === 1} />
         <rect x={x + 22} y={35} width={108} height={31} rx={7} fill="var(--wall-2)" stroke="var(--ink)" strokeWidth={2} />
-        <g className={index ? clear ? "vls-password-clear" : "vls-password-new" : undefined}
-          opacity={clear && index ? 0 : undefined} fill="var(--ink)">
+        <g className={index ? "vls-password-new" : undefined} fill="var(--ink)">
           {visible ? <text x={x + 76} y={57} textAnchor="middle" fontSize={21} fontFamily="var(--mono)" fontWeight={700}>1234</text>
             : [49, 67, 85, 103].map((cx) => <circle key={cx} cx={x + cx} cy={51} r={3.5} />)}
         </g>
-        {clear ? <path d={`M${x + 66} 24 l12 -12 10 10 -8 8 h-8 Z m7 -2 9 8 m-10 0 h18`}
-          fill="none" stroke="var(--ink)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /> : <>
-          <path d={`M${x + 63} 23 q13 -14 26 0 q-13 14 -26 0`} fill="none" stroke="var(--ink)" strokeWidth={2} />
-          {visible ? <circle cx={x + 76} cy={23} r={3} fill={LIVE} />
-            : <path d={`M${x + 66} 14 l20 18`} stroke="var(--ink)" strokeWidth={2.5} strokeLinecap="round" />}
-        </>}
+        <path d={`M${x + 63} 23 q13 -14 26 0 q-13 14 -26 0`} fill="none" stroke="var(--ink)" strokeWidth={2} />
+        {visible ? <circle cx={x + 76} cy={23} r={3} fill={LIVE} />
+          : <path d={`M${x + 66} 14 l20 18`} stroke="var(--ink)" strokeWidth={2.5} strokeLinecap="round" />}
       </g>;
     })}
   </>;
@@ -99,20 +92,17 @@ ${rmBlock(["vls-source-audio-note"], [[".vls-source-audio-note", "transform:none
 </>;
 
 // Source audio goes to the other viewer. This is deliberately not local mute.
-function ShareAudioHint({ theme, enabled, locked = false }: { theme: ComicTheme; enabled: boolean; locked?: boolean }) {
+function ShareAudioHint({ theme, enabled }: { theme: ComicTheme; enabled: boolean }) {
   return <>
     <style>{`
 .vls-share-audio-change{animation:vlsShareAudioChange var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
 .vls-share-audio-off{animation-name:vlsShareAudioOff}
-.vls-share-audio-lock{transform-box:fill-box;transform-origin:center;animation:vlsShareAudioLock var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
 @keyframes vlsShareAudioChange{0%,12%{opacity:0}36%,100%{opacity:1}}
 @keyframes vlsShareAudioOff{0%,12%{opacity:1}36%,100%{opacity:0}}
-@keyframes vlsShareAudioLock{0%,8%,34%,100%{transform:none}16%{transform:translateX(-3px) rotate(-12deg)}25%{transform:translateX(2px) rotate(8deg)}}
 ${rmBlock(["vls-share-audio-change"], [[".vls-share-audio-change", "opacity:1"], [".vls-share-audio-off", "opacity:0"]])}
-${rmBlock(["vls-share-audio-lock"], [[".vls-share-audio-lock", "transform:none"]], false)}
 `}</style>
     {[4, 164].map((x, index) => {
-      const audible = locked || index ? enabled : !enabled;
+      const audible = index ? enabled : !enabled;
       return <g key={x}>
         <Frame x={x} w={152} theme={theme} result={index === 1} />
         <MiniTv x={x + 20} y={28} w={65} h={42} />
@@ -120,15 +110,11 @@ ${rmBlock(["vls-share-audio-lock"], [[".vls-share-audio-lock", "transform:none"]
         <Pawn x={x + 29} yb={85} s={6} eyes host />
         <Pawn x={x + 121} yb={75} s={9} color={SKY} eyes />
         <path d={`M${x + 85} 62 h15`} fill="none" stroke={FAINT} strokeWidth={2} strokeDasharray="3 3" />
-        <g opacity={audible ? 1 : 0} className={index && !locked ? `vls-share-audio-change${enabled ? "" : " vls-share-audio-off"}` : undefined}>
+        <g opacity={audible ? 1 : 0} className={index ? `vls-share-audio-change${enabled ? "" : " vls-share-audio-off"}` : undefined}>
           <path d={`M${x + 97} 38 v-14 l13 -3 v14 M${x + 97} 27 l13 -3`} fill="none" stroke={STAR_GOLD} strokeWidth={3} strokeLinecap="round" />
           <ellipse cx={x + 94} cy={38} rx={4} ry={3} fill={STAR_GOLD} />
           <ellipse cx={x + 107} cy={35} rx={4} ry={3} fill={STAR_GOLD} />
         </g>
-        {locked && index ? <g className="vls-share-audio-lock" stroke="var(--ink)" strokeWidth={1.5}>
-          <path d={`M${x + 87} 77 v-3 a3 3 0 0 1 6 0 v3`} fill="none" />
-          <rect x={x + 85} y={77} width={10} height={8} rx={2} fill={STAR_GOLD} />
-        </g> : null}
       </g>;
     })}
   </>;
@@ -217,10 +203,7 @@ export const CONTROL_SCENES: Record<ControlHintKind, HintScene> = {
   "hint-hide-capture-border": (props) => <CaptureBorderHint {...props} show={false} />,
   "hint-password-show": (props) => <PasswordHint {...props} action="show" />,
   "hint-password-hide": (props) => <PasswordHint {...props} action="hide" />,
-  "hint-password-remove": (props) => <PasswordHint {...props} action="clear" />,
   "hint-source-audio": SourceAudioHint,
   "hint-share-audio": (props) => <ShareAudioHint {...props} enabled />,
   "hint-stop-audio": (props) => <ShareAudioHint {...props} enabled={false} />,
-  "hint-share-audio-fixed": (props) => <ShareAudioHint {...props} enabled locked />,
-  "hint-silent-share-fixed": (props) => <ShareAudioHint {...props} enabled={false} locked />,
 };

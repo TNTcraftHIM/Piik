@@ -1,76 +1,59 @@
 # Verification Status
 
-Last updated: 2026-11-30
-
-Internal 3.0 evidence spans several revisions. Each package receipt identifies the
-build and workload it covers. Delivery readiness and published 2.x verification
-have separate records. [3.0 status](./status.md#isolated-30-prototype) ·
+This page states what the internal 3.0 evidence covers and where it stops.
+Delivery readiness and published 2.x verification have separate records.
+[3.0 status](./status.md#isolated-30-prototype) ·
 [2.x verification](https://github.com/TNTcraftHIM/Piik/blob/main/docs/verification-status.md)
 
 ## Current Evidence
 
-Same-source SDK and Linux Server artifacts built as 3.0 and 3.1 passed both
-pairing directions through real admission, signed chat and orderly leave.
-The standalone Server rejected a different major without consuming the launch
-ticket.
-
-On Linux, packaged beta.70 and beta.71 Sites connected to the opposite App
-version through real Browser discovery, launcher approval and authenticated
-control. After beta.71 reopened the beta.70 App data, a fresh Browser reused the
-saved site grant. Windows beta.75 and beta.76 passed both Browser/App directions
-through discovery, launcher approval, room creation and a fresh invitee reading
-chat history. These used headless Apps and local origins; public entry, in-place
-storage upgrade and the first public baseline remain separate.
-[Open work](./todo.md#now)
-
-An isolated Windows WebView2 run at `56092074` verified window and process
-retirement, the local remote-control stop shortcut and release of held input.
-It exercised media readiness loss and restoration with a synthetic video loaded
-through the real HTTP webpage entry. The run covered App control 28.
-[Windows CI](https://github.com/TNTcraftHIM/Piik/actions/runs/45987669686/job/140467319818)
-
-A Windows-only check of the beta.77 product code mounted a real original-page
-WebView2 child under the shared room controls. More and playback popovers
-detached and restored that child as expected; both theme changes reached the
-caption document. The lifecycle, source selection, system-menu maximize/restore
-and stop-control checks passed. This verifies functional transitions on the
-hosted desktop, not composed pixels or the reported physical-device latency.
-[Windows Native acceptance](https://github.com/TNTcraftHIM/Piik/actions/runs/46357847260/job/141646016293)
-
-The Windows x64 review builds opened WebView2, created a room and
-decoded a synthetic screen from an independent Browser on loopback. Main-window
-closure released the observed WebView processes and listeners. The matching protocol-47 Windows review
-also exercised single-use owner entry
-through WebView and an external Browser, storage-denied same-page reconnection,
-and narrow-window controls. Its Android APK passed two-ABI compilation and
-static package checks; device behavior was not inferred from that build.
-
+- **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
+  and 3.1 passed both pairing directions through real admission, signed chat
+  and orderly leave. The standalone Server rejected a different major without
+  consuming the launch ticket. Packaged Linux and Windows Sites connected to
+  the App of the adjacent build, in both directions, through real Browser
+  discovery, launcher approval and authenticated control. On Linux a newer App
+  reopened the older App's data and a fresh Browser reused the saved site
+  grant. On Windows the check continued through room creation and a fresh
+  invitee reading chat history. These used headless Apps and local origins.
+  Public entry, in-place storage upgrade and the first public baseline remain
+  open. [Open work](./todo.md#now)
+- **Windows App window.** Isolated WebView2 runs verified window and process
+  retirement, the local remote-control stop shortcut, release of held input,
+  and media readiness loss and restoration with a synthetic video loaded
+  through the real HTTP webpage entry. [Windows CI](https://github.com/TNTcraftHIM/Piik/actions/runs/45987669686/job/140467319818)
+  A real original-page WebView2 child
+  mounted under the shared room controls: More and playback popovers detached
+  and restored it, both theme changes reached the caption document, and the
+  lifecycle, source selection, system-menu maximize/restore and stop-control
+  checks passed. [Windows Native acceptance](https://github.com/TNTcraftHIM/Piik/actions/runs/46357847260/job/141646016293)
+  Review builds opened WebView2, created a room and decoded a
+  synthetic screen from an independent Browser on loopback, released the
+  observed WebView processes and listeners on main-window closure, and
+  exercised single-use owner entry through WebView and an external Browser,
+  storage-denied same-page reconnection and narrow-window controls. This
+  verifies functional transitions on a hosted desktop, not composed pixels or
+  the reported physical-device latency.
 - **Room access and data.** On Alpine x64 the packaged Server accepted signed
-  chat after the creator left, restored the invitee's grant and history on restart
-  and hid the room from a stranger. On loopback, Server `c5034bb0` applied the
-  public Demo policy to a guest-created room. Fresh visitors saw only public
+  chat after the creator left, restored the invitee's grant and history on
+  restart and hid the room from a stranger. On loopback, the Server applied the
+  public Demo policy to a guest-created room: fresh visitors saw only public
   rooms, while the invite recipient entered and sent chat. Deployed Demo
-  acceptance remains open. Earlier Browser, App and Server controls covered
-  offline identities, unread state, history paging, mentions, replies, thumbnail
-  access with an offline holder, archive restoration and invalid-archive rejection.
-  Local Windows and two-Browser restart controls covered saved identity, room
-  and history recovery with SQLite and IndexedDB. The Windows App also retained
-  local site preferences and exact-origin approvals across restart.
-  The session-handoff Web build used the beta.76 Native writer to restore a
-  changed site name and full room history. A distinct Browser profile restored
-  a retired room from its full archive, then retained management access and
-  history after reload. An unlinked Browser writer restored cleared text and
-  an image from its real IndexedDB archive. Both restore surfaces reported
-  success. These local controls used synthetic accounts and files.
-  Linux amd64 Compose covered archive rejection, restoration and volume
-  recreation. Browser archive controls preserved intended credentials and room
-  access on restore, and assigned fresh ownership on room copy. These used
-  synthetic local data. Protocol-55 loopback covered media clearing and receipt
-  of a new thumbnail while preserving text and attachment details.
-  Windows beta.76 verified image upload, thumbnail decoding and restoration from
-  history after a Browser refresh. A file download could be cancelled and retried
-  with matching saved bytes. After all original holders withdrew, a fresh Browser
-  retained the file metadata and displayed its unavailability.
+  acceptance remains open. Browser, App and Server controls covered offline
+  identities, unread state, history paging, mentions, replies, thumbnail access
+  with an offline holder, media clearing, archive restoration and
+  invalid-archive rejection. Restart controls covered saved identity, room and
+  history recovery with SQLite and IndexedDB, and the Windows App retained
+  local site preferences and exact-origin approvals. Archive controls restored
+  a retired room in a distinct Browser profile with management access, restored
+  cleared text and an image from a real IndexedDB archive, preserved intended
+  credentials and room access on restore, and assigned fresh ownership on room
+  copy. Linux amd64 Compose covered archive rejection, restoration and volume
+  recreation. On Windows, image upload, thumbnail decoding and restoration from
+  history survived a Browser refresh, a file download could be cancelled and
+  retried with matching saved bytes, and a fresh Browser kept the file metadata
+  and showed its unavailability after all holders withdrew. All of these used
+  synthetic local accounts and files.
   [Room data](./research/channel-storage-and-identity.md) · [Field checks](./todo.md#now)
 - **Concurrent activities.** Local Browser and App controls covered source
   replacement and cancellation with the viewer still receiving, voice and drafts
@@ -82,7 +65,7 @@ static package checks; device behavior was not inferred from that build.
   Windows WebView retained picture-in-picture across a source replacement.
   Closing its system window kept the viewer joined, and the next source played
   inside the page without reopening picture-in-picture.
-  Local protocol-48 forwarding controls preserved room-writer and chat operation
+  Local forwarding controls preserved room-writer and chat operation
   while applying the configured media and file policy.
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
@@ -103,56 +86,48 @@ static package checks; device behavior was not inferred from that build.
   accuracy, first-picture latency and commercial live/DRM coverage remain open.
   [Playback and authority](./research/channel-network-design.md#synchronized-video-sources)
 
-The packaged beta.72 Linux Server and Chromium verified the actual YouTube and
-PeerTube players through private preview and room confirmation. The same iframe
-moved into the room and continued playback without a second Play action.
-This control covers the sharing Browser; Native webpage windows and the newly
-reported unidentified source remain separate checks.
-
-Website checks used the following samples. Catalogue coverage and the reports
-from users' networks remain open. [Website and field checks](./todo.md)
+Website checks used the following samples. Catalogue coverage, Native webpage
+windows for the embedded players and the reports from users' networks remain
+open. [Website and field checks](./todo.md)
 
 | Source | Observed scope |
 | --- | --- |
 | Bilibili ordinary video | A matched Windows App and unlinked Browser played 1080p AV1/AAC without login. Pause, unbuffered backward seek and forwarding off/on passed. The viewer could continue from cached bytes. |
-| Bilibili original webpage | Two beta.39 Windows Apps followed pause and seek on a public sample and retired playback when the source closed. The reported unexpected exit and member-only original-page case remain open. |
+| Bilibili original webpage | Two Windows Apps followed pause and seek on a public sample and retired playback when the source closed. The reported unexpected exit and member-only original-page case remain open. |
 | Bilibili authorized member video | The sharer and an unlinked Browser without site login played past the preview limit, paused and sought forward. Protected tracks were excluded. Member-specific backward seeking remains open. |
-| YouTube | Independent Browsers exercised ordinary-video playback, pause, seek and resume through room signaling in the official player, plus source transfer and retirement. Shorts coverage includes pause, resume and retirement. Ads, account/region restrictions, live and physical mobile use remain open. |
-| PeerTube | Independent desktop Browsers followed play, pause, seek and resume through room signaling in the official player. The public sample fetched media directly from its provider; private instances and physical mobile use remain open. |
-| girigirilove | A region-unavailable redirect prevented access to the supplied player. |
+| YouTube | Independent Browsers exercised ordinary-video playback, pause, seek and resume through room signaling in the official player, plus source transfer and retirement. A packaged Linux Server and Chromium took the player through private preview and room confirmation, and the same iframe continued in the room without a second Play action. Shorts coverage includes pause, resume and retirement. Ads, account/region restrictions, live and physical mobile use remain open. |
+| PeerTube | Independent desktop Browsers followed play, pause, seek and resume through room signaling in the official player, with the same preview and confirmation check as YouTube. The public sample fetched media directly from its provider; private instances and physical mobile use remain open. |
 
 ## Device Evidence Boundary
 
 ### Windows And Android
 
-Windows beta.76 captured only an isolated synthetic window, and an independent
-Chrome viewer decoded its moving marker. The package's diagnostic action saved
-a combined ZIP with page and Native records, including output admission samples
-with probes disabled. Native caption interaction, physical audio, independent
-networks and Android's system download saving were outside that control.
-Windows beta.77 saved a page-only report after its App disconnected.
+One Windows package captured an isolated synthetic window, and an independent
+Chrome viewer decoded its moving marker. Its diagnostic action saved a combined
+ZIP with page and Native records. Native caption interaction, physical audio
+and independent networks were outside that control. A later Windows package
+saved a page-only report after its App disconnected.
 
-The beta.50 Android APK opened its system-browser interface on an isolated API 35
-x86_64 emulator. Local room chat, an independent matching text participant,
-image preview and system Back from sharing settings and image preview passed.
-That package's live MediaProjection/MediaCodec path remains unverified.
+Three Android APKs were checked separately on an API 35 x86_64 emulator. The
+first opened its system-browser interface and passed local room chat with an
+independent matching text participant, image preview and system Back from
+sharing settings and image preview. Its live MediaProjection/MediaCodec path
+remains unverified. The second passed local site startup, chat between two
+independent browser identities, notification Stop and saved-room/history
+restoration. The third, unmodified, connected its App with Chrome 124 and
+saved a combined diagnostic ZIP through the actual page button and MediaStore
+Downloads; the archive held App events and the page report with matching
+package identities.
 
-Android beta.81 also passed local site startup, chat between two independent
-browser identities, notification Stop and saved-room/history restoration on API 35
-x86_64. The unmodified beta.82 APK on the same emulator with Chrome 124 connected
-its App and saved a combined diagnostic ZIP through the actual page button and
-MediaStore Downloads. The archive contained App events and the page report with
-matching package identities. No page script or bundled resource was replaced.
-
-The matched beta.39 Windows WebView2 and Android Chrome endpoints exchanged
-chat, video and synthetic audio on local P2P UDP. The Android endpoint ran on an
-API 35 x86_64 emulator. Its real MediaProjection picker and Native MediaCodec
+Matched Windows WebView2 and Android Chrome endpoints exchanged chat, video
+and synthetic audio on local P2P UDP, with the Android endpoint on the same
+kind of emulator. Its real MediaProjection picker and Native MediaCodec
 sent synthetic app content to Windows Chrome and resumed the same grant after
-Home. Stop released projection and encoders. Two beta.39 Windows Apps also
+Home. Stop released projection and encoders. Two Windows Apps also
 decoded a Native-to-Native relay on one machine. Physical handset capture,
 rotation, sound, suspension, media-path loss and ARM64 runtime acceptance remain
-open. Candidates with a different private protocol require matching-package
-acceptance. ARM64 package inspection was static. MuMu's legacy OMX service can abort
+open. ARM64 package inspection was static. Candidates with a different private
+protocol require matching-package acceptance. MuMu's legacy OMX service can abort
 during encoder creation. Firefox on the tested emulator decoded incoming H264
 but could fail to produce a relayed picture. [Android capture](./research/cross-platform-client-runtime.md#android-capture-bridge-assessment)
 
@@ -177,24 +152,25 @@ outside those checks. An isolated shutdown stall remains unexplained.
 ### macOS And Linux
 
 macOS CI built Server/App, compiled the capture path and Native tests, and
-verified synthetic VideoToolbox H264 encode/decode and quality feedback.
-The `f13ddafa` synthetic control covered static refresh, distinct RTP
-timestamps and source-time round-trip decoding.
-[Capture timing and roundtrip run](https://github.com/TNTcraftHIM/Piik/actions/runs/45926487008)
-Earlier checks exercised LaunchServices startup and startup-error cleanup.
-System Quit, Dock/Finder return, permissions, physical capture, sound and input
-require device acceptance. [Build and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/45341981837) ·
+verified synthetic VideoToolbox H264 encode/decode and quality feedback. [Build and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/45341981837)
 [Feedback control](https://github.com/TNTcraftHIM/Piik/actions/runs/42697708222)
+A synthetic control covered static refresh, distinct RTP timestamps and
+source-time round-trip decoding. [Capture timing and roundtrip run](https://github.com/TNTcraftHIM/Piik/actions/runs/45926487008)
+Earlier checks exercised LaunchServices
+startup and startup-error cleanup. System Quit, Dock/Finder return,
+permissions, physical capture, sound and input require device acceptance.
 
 Linux VM evidence covers software encoding, decoded picture and Opus, picker
 cancellation/retry, and sound-service loss with chat and picture continuing.
 GNOME Portal/PipeWire checks exercised real consent, input and global stop.
 GNOME can retain cancelled shortcut prompts and Mutter can leak an unstarted
-session after Piik releases its resources. Stock Alpine and Flathub OBS passed
-repeated local WHIP input with synthetic sources. Hardware encoding, physical
-sound, other desktop configurations and cross-NAT OBS delivery remain open.
+session after Piik releases its resources. Stock Alpine OBS Studio 32.1.2 and
+Flathub OBS Studio 33.0.1 with libnice passed picture, sound and stop/restart
+checks on repeated local WHIP input, with synthetic sources and Firefox in a
+separate network namespace. Hardware encoding, physical sound, other desktop
+configurations and cross-NAT OBS delivery remain open.
 [Platform findings](./research/channel-network-design.md#implementation-boundary) ·
-[Local OBS input](./research/room-interactions.md#local-obs-input)
+[Local OBS input](../prototype/channel-server/README.md#local-obs-input)
 
 ## Adaptation Boundaries
 
@@ -215,14 +191,14 @@ Physical GPU contention, game performance and automatic hardware/software
 switching remain unverified. Synthetic tests cover stereo, SDR conversion and
 GPU tone mapping. Physical acoustics, HDR appearance and mixed-display changes
 under load remain open. Full HDR and surround sound are outside this phase.
-Native system-output capture can include Browser room voice. Automatic voice
-exclusion is deferred. [Encoder measurements](./research/webrtc-encoder-pool.md) ·
+Native system-output capture can include Browser room voice, and its automatic
+exclusion is [held](./todo.md#held-by-owner). [Encoder measurements](./research/webrtc-encoder-pool.md) ·
 [Fidelity](./research/media-fidelity.md) · [Audio boundaries](./research/channel-network-design.md#input-and-sound-boundaries)
 
 ## Interpretation
 
 Acceptance applies to the identified artifact, platform, source and network.
-The preceding package runs retain their original scope. Field reports and
-physical-device checks are tracked in TODO. [Build identity](./standards/versioning.md) ·
+Field reports and physical-device checks are tracked in TODO.
+[Build identity](./standards/versioning.md) ·
 [Earlier verification record](https://github.com/TNTcraftHIM/Piik/blob/f634a7e252f8344419c2ff6825272703252498e4/docs/verification-status.md) ·
 [Open work](./todo.md)

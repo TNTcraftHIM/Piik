@@ -118,7 +118,7 @@ try {
     result.error = String(error);
     if (cdp && page) result.partial = await evaluate(cdp, page, 'window.probeResult || window.probeProgress?.()', Date.now() + 3000).catch(() => null);
 } finally {
-    const clean = await cleanupRun({ cdp, native: null, chrome,
+    const clean = await cleanupRun({ cdp, chrome,
         server: { close: () => new Promise<void>((resolve, reject) => {
             if (!server.listening) { resolve(); return; }
             server.close(e => e ? reject(e) : resolve());

@@ -42,14 +42,9 @@ The row carries the current text, mentions and edit time.
    text, file descriptions) always comes. The reader matches the text, so the
    words a person searches for stay on that person's device. A participant
    program can also offer search to a room that admits one.
-7. **Edit is a request of its own,** under the compatibility rule of
-   [ADR-0017](./0017-contracts-fixed-before-release.md): an older writer
-   refuses it as unsupported and a client offers it where the writer's
-   numbers include it.
-
-Settled before the stored format is first published: a supported backup must
-not drop a row's data without notice. Room backups and room copies reject
-history rows with unrecognized fields before installing the archive.
+7. **Edit is a request of its own,** under the
+   [extension rules](../standards/versioning.md#extending-interfaces), which
+   also govern how backups treat rows with fields their reader does not know.
 
 ## Not Built
 

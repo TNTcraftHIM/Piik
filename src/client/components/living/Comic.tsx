@@ -5,56 +5,12 @@
 // poses. SSR-safe: pure static markup, no hooks.
 
 import { memo, type CSSProperties, type ReactNode } from "react";
-import { HostMark } from "./HostMark";
 import { Glyph } from "../../ui/icons";
 import { PersonShape } from "./Pawn";
 import { comicStyle, getComicPresentation, type ComicMotion, type ComicTone } from "./comic-presentation";
 import type { ComicKind, ComicTheme } from "../../ui/visual-kinds";
 
 export type { ComicKind, ComicTheme };
-
-const DEFAULT_THEME: Record<ComicKind, ComicTheme> = {
-  "waiting-for-host": "stage",
-  "connecting-p2p": "stage",
-  "connecting-sfu": "stage",
-  "signal-connecting": "paper",
-  "signal-recovering": "paper",
-  "signal-offline": "paper",
-  "signal-connected": "paper",
-  "signal-failed": "paper",
-  "media-playing": "stage",
-  "media-ready": "paper",
-  "share-live": "stage",
-  "share-ended": "stage",
-  "room-closed": "paper",
-  "room-code-invalid": "paper",
-  "page-refresh": "paper",
-  "site-access": "paper",
-  "source-switching": "stage",
-  "source-starting": "stage",
-  "preview-paused": "stage",
-  "update-available": "paper",
-  "debug-export-failed": "paper",
-  "copy-failed": "paper",
-  "source-failed": "stage",
-  "settings-failed": "paper",
-  "name-invalid": "paper",
-  "transport-connected": "paper",
-  "tap-to-play": "stage",
-  "host-paused": "stage",
-  recovering: "stage",
-  "route-failed": "stage",
-  "playback-failed": "stage",
-  "host-offline": "stage",
-  "no-audio": "stage",
-  "room-not-found": "paper",
-  "access-denied": "paper",
-  "invalid-invite": "paper",
-  "room-full": "paper",
-  "bandwidth-limited": "paper",
-  "encoder-limited": "paper",
-  warning: "paper",
-};
 
 /* ------------------------------------------------------------------ *
  * Cast + idiom helpers. Keep animated transform classes on an outer
@@ -238,14 +194,12 @@ export function ServerBox({
   y,
   w = 24,
   h = 16,
-  lit = false,
   slotsClass,
 }: {
   x: number;
   y: number;
   w?: number;
   h?: number;
-  lit?: boolean;
   slotsClass?: string;
 }) {
   const inset = w * 0.17;
@@ -264,18 +218,12 @@ export function ServerBox({
         height={h}
         rx={2.5}
         fill="#0d1526"
-        stroke={lit ? LIVE : LINE}
+        stroke={LINE}
         strokeWidth={2}
       />
-      {slotsClass ? (
-        <g className={slotsClass} stroke={LIVE} strokeWidth={2} strokeLinecap="round">
-          {slots}
-        </g>
-      ) : (
-        <g stroke={LIVE} strokeWidth={2} strokeLinecap="round">
-          {slots}
-        </g>
-      )}
+      <g className={slotsClass} stroke={LIVE} strokeWidth={2} strokeLinecap="round">
+        {slots}
+      </g>
     </>
   );
 }
@@ -425,38 +373,6 @@ export function rmBlock(kills: string[], pins: Array<readonly [string, string]>,
 
 /* ------------------------------ scenes ------------------------------ */
 
-/** 1. waiting-for-host: 1 wide panel. */
-function SceneWaiting({ theme }: { theme: ComicTheme }) {
-  return (
-    <>
-      <style>{`
-.vls-wf-z1{animation:vlsWfZNear var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
-.vls-wf-z2{animation:vlsWfZFar var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
-@keyframes vlsWfZNear{0%,52%,100%{opacity:.65;transform:none}24%{opacity:.85;transform:translate(2px,-4px)}}
-@keyframes vlsWfZFar{0%,6%{opacity:0;transform:translate(-12px,14px)}18%{opacity:.75}48%{opacity:.55;transform:none}76%,100%{opacity:0;transform:translate(6px,-8px)}}
-${rmBlock(
-  ["vls-wf-z1", "vls-wf-z2"],
-  [[".vls-wf-z1", "opacity:.65;transform:none"], [".vls-wf-z2", "opacity:.55;transform:none"]],
-  false,
-)}
-`}</style>
-      <Frame x={4} w={312} theme={theme} result />
-      <Floor x1={24} x2={296} />
-      <Pawn x={69} yb={76} s={11} eyes gaze={2} />
-      <MiniTv x={206} y={28} w={64} h={42} />
-      <Moon x={229} y={48} />
-      <g stroke={LINE} strokeWidth={2.5} strokeLinecap="round" fill="none">
-        <path className="vls-wf-z1" opacity={0.65} d="M246 40h8l-8 6h8" />
-        <g className="vls-wf-z2" opacity={0.55}>
-          <path d="M258 28h9l-9 7h9" />
-          <path d="M273 14h10l-10 8h10" />
-        </g>
-      </g>
-      <circle cx={238} cy={76} r={3.5} fill={WARN} />
-    </>
-  );
-}
-
 /** 2/3. connecting P2P / SFU: 3 panels. */
 function SceneConnecting({ theme, sfu }: { theme: ComicTheme; sfu: boolean }) {
   const k = sfu ? "vls-cs" : "vls-cn";
@@ -534,10 +450,9 @@ ${rmBlock(kills, pins)}
 }
 
 /** The page's control link, not a media path: no TV or video packets here. */
-function SceneSignal({ theme, state, peer = false }: {
+function SceneSignal({ theme, state }: {
   theme: ComicTheme;
   state: "connecting" | "recovering" | "offline" | "connected" | "failed";
-  peer?: boolean;
 }) {
   const color = "var(--comic-tone, var(--ink))";
   return (
@@ -562,7 +477,7 @@ ${rmBlock(["vls-signal-page"], [[".vls-signal-page", "transform:none"]], false)}
           <path d="M47 43h56 M34 55h36 M77 55h26 M34 64h69" stroke={LINE} strokeWidth={2} strokeLinecap="round" />
         </BrowserWindow>
       </g>
-      {peer ? <BrowserWindow x={251} y={25} w={47} h={46} /> : <ServerBox x={254} y={25} w={42} h={46} />}
+      <ServerBox x={254} y={25} w={42} h={46} />
       <path
         d={state === "connecting" ? "M130 48H244" : "M130 48H164 M204 48H244"}
         stroke={color}
@@ -592,57 +507,6 @@ ${rmBlock(["vls-signal-page"], [[".vls-signal-page", "transform:none"]], false)}
           <path d="M174 43h5 M174 53h5 M189 43h5 M189 53h5 M176 59l16-22" />
         </g>
       )}
-    </>
-  );
-}
-
-/** 4. tap-to-play: 2 panels. Companion to the real big button. */
-function SceneTap({ theme }: { theme: ComicTheme }) {
-  return (
-    <>
-      <style>{`
-.vls-tp-finger{animation:vlsTpFinger var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-tp-btn{transform-box:fill-box;transform-origin:center;animation:vlsTpBtn var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-tp-ripple{transform-box:fill-box;transform-origin:center;animation:vlsTpRipple var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
-.vls-tp-flash{animation:vlsTpFlash var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-tp-play{transform-box:fill-box;transform-origin:center;animation:vlsTpPlay var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-tp-led{animation:vlsTpLed var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-tp-arcs{animation:vlsTpArcs var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsTpFinger{0%,18%{transform:translate(0,0)}42%,52%{transform:translate(30px,-18px)}78%,100%{transform:translate(0,0)}}
-@keyframes vlsTpBtn{0%,40%{transform:scale(1)}46%{transform:scale(.86)}54%{transform:scale(1.05)}60%,100%{transform:scale(1)}}
-@keyframes vlsTpRipple{0%,42%{transform:scale(1);opacity:0}45%{opacity:.75}72%,100%{transform:scale(1.65);opacity:0}}
-@keyframes vlsTpFlash{0%,48%{opacity:0}54%{opacity:.4}66%,100%{opacity:0}}
-@keyframes vlsTpPlay{0%,50%{transform:scale(1)}57%{transform:scale(1.18)}66%,100%{transform:scale(1)}}
-@keyframes vlsTpLed{0%,50%{opacity:.3}56%,82%{opacity:1}100%{opacity:.3}}
-@keyframes vlsTpArcs{0%,52%{opacity:0}58%{opacity:.9}64%{opacity:.15}72%{opacity:.9}86%,100%{opacity:0}}
-${rmBlock(
-  ["vls-tp-finger", "vls-tp-btn", "vls-tp-ripple", "vls-tp-flash", "vls-tp-play", "vls-tp-led", "vls-tp-arcs"],
-  [
-    [".vls-tp-ripple,.vls-tp-flash", "opacity:0"],
-    [".vls-tp-arcs", "opacity:.5"],
-    [".vls-tp-led", "opacity:1"],
-  ],
-)}
-`}</style>
-      <Frame x={4} w={152} theme={theme} />
-      <Frame x={164} w={152} theme={theme} result />
-      <circle className="vls-tp-ripple" cx={80} cy={48} r={24} fill="none" stroke={SKY} strokeWidth={3} />
-      <g className="vls-tp-btn">
-        <circle cx={80} cy={48} r={24} fill="#2f6fed" />
-        <path d="M74 39 L91 48 L74 57 Z" fill="#fff" />
-      </g>
-      <g className="vls-tp-finger">
-        <path d="M22 80 l7 -7 M27 85 l7 -7" stroke={FAINT} strokeWidth={2.5} strokeLinecap="round" />
-        <circle cx={34} cy={72} r={7} fill={INK_STAGE} />
-      </g>
-      <MiniTv x={200} y={22} w={88} h={52} />
-      <rect className="vls-tp-flash" x={206} y={28} width={76} height={36} rx={4} fill={INK_STAGE} opacity={0} />
-      <path className="vls-tp-play" d="M236 38 L254 46 L236 54 Z" fill={MINT} />
-      <circle className="vls-tp-led" cx={244} cy={80} r={3.5} fill={LIVE} opacity={0.3} />
-      <g className="vls-tp-arcs" opacity={0} stroke={MINT} strokeWidth={2.5} strokeLinecap="round" fill="none">
-        <path d="M294 38 a12 12 0 0 1 0 16" />
-        <path d="M300 33 a20 20 0 0 1 0 26" />
-      </g>
     </>
   );
 }
@@ -844,36 +708,6 @@ ${rmBlock(["vls-pf-s1"], [[".vls-pf-s1", "opacity:.5;transform:none"]], false)}
   );
 }
 
-/** 9. host-offline: 2 panels. Plug pulled; dashed Host crown = gone. */
-function SceneHostOffline({ theme }: { theme: ComicTheme }) {
-  return (
-    <>
-      <style>{`
-.vls-ho-plug{transform-box:fill-box;transform-origin:50% 0%;animation:vlsHoSway var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-ho-pawn{transform-box:fill-box;transform-origin:50% 100%;animation:vlsHoWave var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-ho-badge{animation:vlsHoBadge var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsHoSway{0%{transform:rotate(-3deg)}14%{transform:rotate(3deg)}28%{transform:rotate(-2deg)}42%,100%{transform:rotate(0)}}
-@keyframes vlsHoWave{0%,10%{transform:rotate(0)}14%{transform:rotate(-8deg)}18%{transform:rotate(8deg)}22%{transform:rotate(-8deg)}26%{transform:rotate(8deg)}30%,100%{transform:rotate(0)}}
-@keyframes vlsHoBadge{0%,30%{opacity:.2}40%{opacity:.7}50%,100%{opacity:.2}}
-${rmBlock(
-  ["vls-ho-pawn", "vls-ho-badge"],
-  [[".vls-ho-badge", "opacity:.5"]],
-)}
-${rmBlock(["vls-ho-plug"], [[".vls-ho-plug", "transform:none"]], false)}
-`}</style>
-      <Frame x={4} w={152} theme={theme} />
-      <Frame x={164} w={152} theme={theme} result />
-      <MiniTv x={30} y={22} w={70} h={44} />
-      <rect x={36} y={28} width={58} height={30} rx={4} fill="#0a101c" />
-      <path d="M65 66 c0 4 -4 6 -8 7" stroke={TV_EDGE} strokeWidth={2.5} fill="none" strokeLinecap="round" />
-      <Plug x={57} y={73} className="vls-ho-plug" />
-      <Floor x1={176} x2={304} y={78} />
-      <Pawn x={210} yb={78} s={9} eyes className="vls-ho-pawn" />
-      <HostMark x={257} y={43} width={30} dashed className="vls-ho-badge" opacity={0.5} />
-    </>
-  );
-}
-
 /** 10. no-audio: 2 panels. Before: TV alive (mint play triangle,
  * flicker ticks), three healthy LIVE-green sound arcs. After: picture still
  * alive, sound dashed + red-slashed, and a big you-pawn (s=18) presses BOTH
@@ -956,185 +790,6 @@ ${rmBlock(["vls-na-pawn"], [[".vls-na-pawn", "transform:none"]], false)}
           <circle cx={295} cy={52} r={3.5} fill={YOU} />
         </g>
       </g>
-    </>
-  );
-}
-
-/** 11. room-not-found: 2 paper panels. The door isn't there. */
-function SceneNotFound({ theme }: { theme: ComicTheme }) {
-  return (
-    <>
-      <style>{`
-.vls-rn-knock{animation:vlsRnKnock var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-rn-kn{animation:vlsRnKn var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-rn-solid{animation:vlsRnSolid var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-rn-ghost{animation:vlsRnGhost var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-rn-puff{animation:vlsRnPuff var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsRnKnock{0%{transform:translateX(0)}6%{transform:translateX(5px)}12%{transform:translateX(0)}18%{transform:translateX(5px)}25%,100%{transform:translateX(0)}}
-@keyframes vlsRnKn{0%,3%{opacity:0}7%{opacity:.9}11%{opacity:0}19%{opacity:.9}24%,100%{opacity:0}}
-@keyframes vlsRnSolid{0%,30%{opacity:1}45%,80%{opacity:0}92%,100%{opacity:1}}
-@keyframes vlsRnGhost{0%,30%{opacity:0}45%,80%{opacity:.9}92%,100%{opacity:0}}
-@keyframes vlsRnPuff{0%,38%{opacity:0;transform:translateY(3px)}50%{opacity:.6}68%,100%{opacity:0;transform:translateY(-4px)}}
-${rmBlock(
-  ["vls-rn-kn", "vls-rn-solid", "vls-rn-ghost", "vls-rn-puff"],
-  [[".vls-rn-solid", "opacity:0"], [".vls-rn-ghost", "opacity:.9"], [".vls-rn-puff,.vls-rn-kn", "opacity:0"]],
-)}
-${rmBlock(["vls-rn-knock"], [[".vls-rn-knock", "transform:none"]], false)}
-`}</style>
-      <Frame x={4} w={152} theme={theme} />
-      <Frame x={164} w={152} theme={theme} result />
-      <g className="vls-rn-knock">
-        <Pawn x={63} yb={74} s={11} eyes gaze={2} />
-      </g>
-      <g className="vls-rn-kn" stroke="var(--ink)" strokeWidth={2} strokeLinecap="round" opacity={0}>
-        <path d="M84 36l-7-3M82 46h-8M84 56l-7 3" />
-      </g>
-      <Door x={96} y={18} />
-      <g className="vls-rn-solid">
-        <Door x={250} y={18} />
-      </g>
-      <g className="vls-rn-ghost" opacity={0}>
-        <rect
-          x={250}
-          y={18}
-          width={32}
-          height={54}
-          rx={5}
-          fill="none"
-          stroke="var(--ink)"
-          strokeWidth={2.5}
-          strokeDasharray="5 4"
-        />
-      </g>
-      <g className="vls-rn-puff" fill="var(--ink)" opacity={0}>
-        <circle cx={250} cy={30} r={3} />
-        <circle cx={262} cy={24} r={4} />
-        <circle cx={272} cy={32} r={2.5} />
-      </g>
-    </>
-  );
-}
-
-/** 12. access-denied: 2 paper panels. Door there, won't open. */
-function SceneAccessDenied({ theme }: { theme: ComicTheme }) {
-  return (
-    <>
-      <style>{`
-.vls-ad-door{transform-box:fill-box;transform-origin:center;animation:vlsAdShake var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-ad-x{transform-box:fill-box;transform-origin:center;animation:vlsAdX var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
-@keyframes vlsAdShake{0%{transform:translateX(0)}3%{transform:translateX(-3px)}6%{transform:translateX(3px)}9%{transform:translateX(-2px)}12%{transform:translateX(2px)}15%,100%{transform:translateX(0)}}
-@keyframes vlsAdX{0%,18%{opacity:0;transform:scale(1.6) rotate(8deg)}24%,100%{opacity:1;transform:scale(1) rotate(8deg)}}
-${rmBlock(["vls-ad-x"], [[".vls-ad-x", "opacity:1;transform:scale(1) rotate(8deg)"]])}
-${rmBlock(["vls-ad-door"], [[".vls-ad-door", "transform:none"]], false)}
-`}</style>
-      <Frame x={4} w={152} theme={theme} />
-      <Frame x={164} w={152} theme={theme} result />
-      <Pawn x={48} yb={76} s={9} eyes />
-      <rect x={60} y={38} width={16} height={11} rx={2} fill="var(--paper)" stroke="var(--ink)" strokeWidth={2} />
-      <circle cx={72} cy={43.5} r={1.6} fill="var(--ink)" />
-      <Door x={100} y={18} />
-      <rect x={112} y={40} width={10} height={13} rx={2} fill="var(--paper)" stroke="var(--ink)" strokeWidth={1.5} />
-      <circle cx={117} cy={44} r={1.6} fill="var(--ink)" />
-      <Pawn x={190} yb={76} s={9} eyes />
-      <rect x={202} y={46} width={16} height={11} rx={2} fill="var(--paper)" stroke="var(--ink)" strokeWidth={2} />
-      <circle cx={214} cy={51.5} r={1.6} fill="var(--ink)" />
-      <RedX cx={210} cy={51.5} arm={5.5} className="vls-ad-x" />
-      <g className="vls-ad-door">
-        <Door x={242} y={18} />
-        <rect x={254} y={40} width={10} height={13} rx={2} fill="var(--paper)" stroke="var(--ink)" strokeWidth={1.5} />
-        <circle cx={259} cy={44} r={2} fill={DANGER} />
-      </g>
-    </>
-  );
-}
-
-/** 13. invalid-invite: this invitation URL cannot admit the viewer. */
-function SceneInvalidInvite({ theme }: { theme: ComicTheme }) {
-  return (
-    <>
-      <style>{`
-.vls-ii-link{animation:vlsIiLink var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsIiLink{0%,8%,36%,100%{transform:none}17%{transform:translateX(-4px)}26%{transform:translateX(3px)}}
-${rmBlock(["vls-ii-link"], [[".vls-ii-link", "transform:none"]], false)}
-`}</style>
-      <Frame x={4} w={312} theme={theme} result />
-      <Pawn x={53} yb={81} s={15} eyes gaze={2} />
-      <BrowserWindow x={94} y={15} w={200} h={65}>
-        <rect x={106} y={33} width={176} height={35} rx={5} fill="var(--wall-2)" stroke={FAINT} strokeWidth={1.5} />
-        <InviteLink x={114} y={34} size={32} className="vls-ii-link" />
-        <path d="M160 44h69m-69 12h52" stroke={FAINT} strokeWidth={2} strokeLinecap="round" />
-        <RedX cx={264} cy={51} arm={8} />
-      </BrowserWindow>
-    </>
-  );
-}
-
-/** 14. room-full: 2 paper panels. Cute first, verdict clear. */
-function SceneRoomFull({ theme }: { theme: ComicTheme }) {
-  const crowd = [
-    "var(--pawn-1)",
-    "var(--pawn-2)",
-    "var(--pawn-3)",
-    "var(--pawn-4)",
-    "var(--pawn-5)",
-    "var(--pawn-6)",
-    "var(--pawn-7)",
-  ];
-  return (
-    <>
-      <style>{`
-.vls-fl-c1{animation:vlsFlSquish var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-fl-c2{animation:vlsFlSquish var(--comic-duration,3.2s) ease-in-out .09s var(--comic-repeat,1) both}
-.vls-fl-c3{animation:vlsFlSquish var(--comic-duration,3.2s) ease-in-out .18s var(--comic-repeat,1) both}
-.vls-fl-c4{animation:vlsFlSquish var(--comic-duration,3.2s) ease-in-out .27s var(--comic-repeat,1) both}
-.vls-fl-c5{animation:vlsFlSquish var(--comic-duration,3.2s) ease-in-out .36s var(--comic-repeat,1) both}
-.vls-fl-c6{animation:vlsFlSquish var(--comic-duration,3.2s) ease-in-out .45s var(--comic-repeat,1) both}
-.vls-fl-c7{animation:vlsFlSquish var(--comic-duration,3.2s) ease-in-out .54s var(--comic-repeat,1) both}
-.vls-fl-you{transform-box:fill-box;transform-origin:50% 100%;animation:vlsFlBob var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-fl-ghost{animation:vlsFlGhost var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsFlSquish{0%{transform:translateY(0)}8%{transform:translateY(-1.5px)}16%,100%{transform:translateY(0)}}
-@keyframes vlsFlBob{0%,14%{transform:translate(0,0)}20%{transform:translate(0,-3px)}26%,30%{transform:translate(0,0)}36%{transform:translate(0,-3px)}44%,100%{transform:translate(0,0)}}
-@keyframes vlsFlGhost{0%,45%{opacity:.55}50%{opacity:.15}52%{opacity:.5}55%,100%{opacity:0}}
-${rmBlock(
-  ["vls-fl-c1", "vls-fl-c2", "vls-fl-c3", "vls-fl-c5", "vls-fl-c6", "vls-fl-c7", "vls-fl-you", "vls-fl-ghost"],
-  [[".vls-fl-ghost", "opacity:0"]],
-)}
-${rmBlock(["vls-fl-c4"], [[".vls-fl-c4", "transform:none"]], false)}
-`}</style>
-      <Frame x={4} w={152} theme={theme} />
-      <Frame x={164} w={152} theme={theme} result />
-      <path d="M34 78v6m86-6v6M202 78v6m88-6v6" stroke="var(--ink)" strokeWidth={2} strokeLinecap="round" />
-      <rect x={26} y={58} width={102} height={19} rx={9} fill="var(--couch)" stroke="none" />
-      {crowd.map((color, i) => (
-        <Pawn key={i} x={40 + i * 12} yb={67} s={5.5} color={color} eyes className={`vls-fl-c${i + 1}`} />
-      ))}
-      <g fill="var(--couch-dark)" stroke="none">
-        <rect x={26} y={69} width={102} height={10} rx={4} />
-        <rect x={22} y={63} width={11} height={16} rx={5} />
-        <rect x={121} y={63} width={11} height={16} rx={5} />
-        <rect x={196} y={58} width={100} height={19} rx={9} fill="var(--couch)" />
-      </g>
-      <g className="vls-fl-you">
-        <Pawn x={240} yb={67} s={7} eyes />
-      </g>
-      <g fill="var(--couch-dark)" stroke="none">
-        <rect x={196} y={69} width={100} height={10} rx={4} />
-        <rect x={192} y={63} width={11} height={16} rx={5} />
-        <rect x={289} y={63} width={11} height={16} rx={5} />
-      </g>
-      <rect
-        className="vls-fl-ghost"
-        x={268}
-        y={40}
-        width={22}
-        height={16}
-        rx={4}
-        fill="none"
-        stroke="var(--ink)"
-        strokeWidth={2}
-        strokeDasharray="4 3"
-        opacity={0.55}
-      />
     </>
   );
 }
@@ -1309,9 +964,8 @@ ${rmBlock(["vls-wn-ray2"], [[".vls-wn-ray2", "opacity:1;transform:translateY(-2p
 }
 
 function SceneMediaStatus({ theme, state }: {
-  theme: ComicTheme; state: "playing" | "ready" | "sharing" | "ended" | "preview-paused";
+  theme: ComicTheme; state: "ready" | "ended";
 }) {
-  const preview = state === "preview-paused";
   const colour = "var(--comic-tone, var(--ink))";
   return <>
     <style>{`
@@ -1323,62 +977,12 @@ ${rmBlock(["vls-media-watcher"], [], false)}
 `}</style>
     <Frame x={4} w={312} theme={theme} result />
     <Floor x1={24} x2={296} />
-    <Pawn x={54} yb={77} s={13} eyes host={state === "sharing" || state === "ended" || preview} gaze={2}
+    <Pawn x={54} yb={77} s={13} eyes host={state === "ended"} gaze={2}
       className={`vls-media-watcher${state === "ended" ? " vls-media-ended" : ""}`} />
-    {preview ? <>
-      <BrowserWindow x={92} y={18} w={106} h={60}>
-        <MiniTv x={115} y={38} w={60} h={30} />
-        <path d="M137 44v13m8-13v13" stroke={colour} strokeWidth={4} />
-      </BrowserWindow>
-      <path d="M207 49h17m-6-6 6 6-6 6" stroke={LINE} strokeWidth={2} fill="none" />
-      <MiniTv x={234} y={32} w={59} h={35} />
-      <path d="m258 41 13 8-13 8Z" fill={LIVE} />
-    </> : <>
-      <MiniTv x={130} y={21} w={124} h={53} />
-      {state === "ready"
-        ? <path d="m175 47 12 11 24-26" stroke={colour} strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-        : state === "ended"
-          ? <rect x={182} y={36} width={23} height={23} rx={3} fill={INK_STAGE} />
-          : <path d="m183 32 27 16-27 16Z" fill={colour} />}
-    </>}
-  </>;
-}
-
-function SceneRoomEntry({ theme, state }: {
-  theme: ComicTheme; state: "closed" | "invalid" | "password";
-}) {
-  const colour = "var(--comic-tone, var(--ink))";
-  return <>
-    <style>{`
-.vls-entry-closed{transform-origin:51px 76px;animation:vlsEntryStepBack var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-entry-invalid{animation:vlsEntryRefuse var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-entry-key{transform-origin:215px 53px;animation:vlsEntryKey var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsEntryStepBack{0%,38%,100%{transform:none}12%{transform:translateX(6px) rotate(4deg)}}
-@keyframes vlsEntryRefuse{0%{transform:none}10%{transform:translateX(-3px)}18%{transform:translateX(3px)}26%,100%{transform:none}}
-@keyframes vlsEntryKey{0%,40%,100%{transform:none}14%{transform:translateX(10px) rotate(8deg)}}
-${rmBlock(["vls-entry-closed", "vls-entry-invalid", "vls-entry-key"], [], false)}
-`}</style>
-    <Frame x={4} w={312} theme={theme} result />
-    <Floor x1={24} x2={296} />
-    <Pawn x={51} yb={76} s={12} eyes gaze={2} className={state === "closed" ? "vls-entry-closed" : undefined} />
-    {state === "password" ? <BrowserWindow x={95} y={15} w={195} h={62}>
-      <rect x={154} y={44} width={30} height={24} rx={4} fill="var(--paper)" stroke={colour} strokeWidth={2.5} />
-      <path d="M161 44v-8a8 8 0 0 1 16 0v8" stroke={colour} strokeWidth={2.5} fill="none" />
-      <g className="vls-entry-key">
-        <circle cx={215} cy={53} r={7} stroke={colour} strokeWidth={2.5} fill="none" />
-        <path d="M222 53h22m-5 0v6m-8-6v4" stroke={colour} strokeWidth={2.5} fill="none" />
-      </g>
-    </BrowserWindow> : state === "invalid" ? <>
-      <g className="vls-entry-invalid">{[104, 133, 162, 191].map((x, index) => <g key={x}>
-        <rect x={x} y={34} width={22} height={29} rx={4} fill="var(--paper)" stroke={index === 3 ? colour : LINE} strokeWidth={2} />
-        {index < 3 && <circle cx={x + 11} cy={48} r={3} fill={LINE} />}
-      </g>)}</g>
-      <RedX cx={251} cy={48} arm={10} />
-    </> : <>
-      <Door x={166} y={18} />
-      <path d="M208 31h51" stroke={colour} strokeWidth={3} />
-      <rect x={221} y={41} width={24} height={24} rx={3} fill={colour} />
-    </>}
+    <MiniTv x={130} y={21} w={124} h={53} />
+    {state === "ready"
+      ? <path d="m175 47 12 11 24-26" stroke={colour} strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      : <rect x={182} y={36} width={23} height={23} rx={3} fill={INK_STAGE} />}
   </>;
 }
 
@@ -1429,91 +1033,45 @@ ${rmBlock(["vls-browser-refresh", "vls-browser-update", "vls-browser-export-fail
   </>;
 }
 
-function SceneSourceSwitching({ theme, state = "switching" }: {
-  theme: ComicTheme; state?: "switching" | "starting" | "failed";
-}) {
+function SceneSourceSwitching({ theme }: { theme: ComicTheme }) {
   return <>
     <style>{`
-.vls-source-switch{animation:vlsSourceSwitch var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-source-return{animation-name:vlsSourceReturn}
 .vls-source-host{transform-origin:39px 76px;animation:vlsSourceHost var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsSourceSwitch{0%{transform:translateX(-5px);opacity:.55}25%{transform:translateX(5px);opacity:1}45%,100%{transform:none;opacity:1}}
-@keyframes vlsSourceReturn{0%{transform:translateX(5px);opacity:.55}25%{transform:translateX(-5px);opacity:1}45%,100%{transform:none;opacity:1}}
 @keyframes vlsSourceHost{0%,38%,100%{transform:none}12%{transform:translateX(4px) rotate(4deg)}}
-${rmBlock(["vls-source-switch"], [[".vls-source-switch", "opacity:1"]])}
 ${rmBlock(["vls-source-host"], [], false)}
 `}</style>
     <Frame x={4} w={312} theme={theme} result />
-    <Pawn x={39} yb={76} s={10} eyes host gaze={2} className={state === "failed" ? "vls-source-host" : undefined} />
+    <Pawn x={39} yb={76} s={10} eyes host gaze={2} className="vls-source-host" />
     <BrowserWindow x={75} y={24} w={71} h={47}>
       <path d="M87 61l18-23 11 14 8-8 12 17Z" fill={SKY} />
     </BrowserWindow>
-    {state === "switching" ? <BrowserWindow x={225} y={24} w={71} h={47}>
-      <circle cx={260} cy={50} r={11} fill={SKY} />
-    </BrowserWindow> : <MiniTv x={225} y={26} w={71} h={43} />}
-    {state === "failed" ? <RedX cx={185} cy={51} arm={11} /> : <g stroke="var(--comic-tone, var(--busy))" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" fill="none">
-      <path className="vls-source-switch" d={state === "switching" ? "M158 42h51m-9-8 9 8-9 8" : "M158 51h51m-9-8 9 8-9 8"} />
-      {state === "switching" && <path className="vls-source-switch vls-source-return" d="M209 61h-51m9-8-9 8 9 8" />}
-    </g>}
-  </>;
-}
-
-function SceneNameInvalid({ theme }: { theme: ComicTheme }) {
-  return <>
-    <style>{`
-.vls-name-card{animation:vlsNameRefuse var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsNameRefuse{0%{transform:none}10%{transform:translateX(-3px)}18%{transform:translateX(3px)}26%,100%{transform:none}}
-${rmBlock(["vls-name-card"], [], false)}
-`}</style>
-    <Frame x={4} w={312} theme={theme} result />
-    <Pawn x={71} yb={76} s={16} eyes gaze={2} />
-    <g className="vls-name-card">
-      <rect x={125} y={27} width={136} height={39} rx={10} fill="var(--paper)" stroke={LINE} strokeWidth={2.5} />
-      <path d="M142 40h66M142 52h47" stroke={LINE} strokeWidth={3} strokeLinecap="round" />
-    </g>
-    <RedX cx={246} cy={64} arm={10} />
+    <MiniTv x={225} y={26} w={71} h={43} />
+    <RedX cx={185} cy={51} arm={11} />
   </>;
 }
 
 /* ------------------------------ component ------------------------------ */
 const SCENES: Record<ComicKind, (props: { theme: ComicTheme }) => ReactNode> = {
-  "waiting-for-host": SceneWaiting,
   "connecting-p2p": (p) => <SceneConnecting {...p} sfu={false} />,
   "connecting-sfu": (p) => <SceneConnecting {...p} sfu />,
   "signal-connecting": (p) => <SceneSignal {...p} state="connecting" />,
   "signal-recovering": (p) => <SceneSignal {...p} state="recovering" />,
   "signal-offline": (p) => <SceneSignal {...p} state="offline" />,
   "signal-connected": (p) => <SceneSignal {...p} state="connected" />,
-  "transport-connected": (p) => <SceneSignal {...p} state="connected" peer />,
   "signal-failed": (p) => <SceneSignal {...p} state="failed" />,
-  "media-playing": (p) => <SceneMediaStatus {...p} state="playing" />,
   "media-ready": (p) => <SceneMediaStatus {...p} state="ready" />,
-  "share-live": (p) => <SceneMediaStatus {...p} state="sharing" />,
   "share-ended": (p) => <SceneMediaStatus {...p} state="ended" />,
-  "preview-paused": (p) => <SceneMediaStatus {...p} state="preview-paused" />,
-  "room-closed": (p) => <SceneRoomEntry {...p} state="closed" />,
-  "room-code-invalid": (p) => <SceneRoomEntry {...p} state="invalid" />,
-  "site-access": (p) => <SceneRoomEntry {...p} state="password" />,
   "page-refresh": (p) => <SceneBrowserAction {...p} action="refresh" />,
   "update-available": (p) => <SceneBrowserAction {...p} action="update" />,
   "debug-export-failed": (p) => <SceneBrowserAction {...p} action="export-failed" />,
   "copy-failed": (p) => <SceneBrowserAction {...p} action="copy-failed" />,
-  "source-switching": SceneSourceSwitching,
-  "source-starting": (p) => <SceneSourceSwitching {...p} state="starting" />,
-  "source-failed": (p) => <SceneSourceSwitching {...p} state="failed" />,
+  "source-failed": SceneSourceSwitching,
   "settings-failed": (p) => <SceneBrowserAction {...p} action="settings-failed" />,
-  "name-invalid": SceneNameInvalid,
-  "tap-to-play": SceneTap,
   "host-paused": ScenePaused,
   recovering: SceneRecovering,
   "route-failed": SceneRouteFailed,
   "playback-failed": ScenePlaybackFailed,
-  "host-offline": SceneHostOffline,
   "no-audio": SceneNoAudio,
-  "room-not-found": SceneNotFound,
-  "access-denied": SceneAccessDenied,
-  "invalid-invite": SceneInvalidInvite,
-  "room-full": SceneRoomFull,
   "bandwidth-limited": SceneBandwidthLimited,
   "encoder-limited": SceneEncoderLimited,
   warning: SceneWarning,
@@ -1533,17 +1091,16 @@ export const Comic = memo(function Comic({
 }: {
   kind: ComicKind;
   size?: number;
-  theme?: ComicTheme;
+  theme: ComicTheme;
   tone?: ComicTone;
   motion?: ComicMotion;
 }) {
-  const resolvedTheme = theme ?? DEFAULT_THEME[kind];
   const presentation = getComicPresentation(kind);
   const resolvedTone = tone ?? presentation.tone;
   const resolvedMotion = motion ?? presentation.motion;
   const style = {
     ...comicStyle(resolvedTone),
-    "--comic-neutral": resolvedTheme === "paper" ? "var(--ink)" : "#48597a",
+    "--comic-neutral": theme === "paper" ? "var(--ink)" : "#48597a",
     width: size != null ? `${size}px` : "min(320px, 86%)",
     height: "auto",
     display: "block",
@@ -1559,7 +1116,7 @@ export const Comic = memo(function Comic({
       focusable="false"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <g className="lr-comic-content">{SCENES[kind]({ theme: resolvedTheme })}</g>
+      <g className="lr-comic-content">{SCENES[kind]({ theme })}</g>
     </svg>
   );
 });

@@ -32,8 +32,7 @@ export function useStagePicture(stage: RefObject<HTMLElement | null>, sources: C
       if (event.target === owner?.video) clear();
     }
     function entered(event: Event) {
-      const video = event.target as HTMLVideoElement | null;
-      if (video?.localName !== "video" || video.namespaceURI !== "http://www.w3.org/1999/xhtml") return;
+      const video = event.target as HTMLVideoElement;
       const id = video.closest<HTMLElement>("[data-publication-id]")?.dataset.publicationId;
       const source = current.current.find((s): s is Source => s.kind !== "waiting" && s.id === id && !!s.pictureAdmitted);
       if (!source) return;

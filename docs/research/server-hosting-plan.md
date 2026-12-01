@@ -2,8 +2,8 @@
 
 This document owns the agreed 3.0 channel hosting, room access and moderation model.
 The channel's operating mode assigns the room host. Members use one **Create room**
-action. Public or private access is a separate room setting. See the [current
-prototype](#current-prototype-and-acceptance) for implementation scope.
+action. Public or private access is a separate room setting. The
+[TODO ledger](../todo.md) tracks what the prototype does not yet implement.
 
 ## Channel modes
 
@@ -46,14 +46,17 @@ their own public rooms in the shared lobby. A locked room that appears in
 a directory has different discovery behavior from an unlisted room.
 
 The channel reserves a live-room slot for the creating session until a writer
-binds. That session releases its reservation when creation fails before the
-writer takes over. After an uncertain restore, the creator checks the room
-list on reconnect before retrying. Stopping a guest runtime releases its
-live slot. Offline recovery records are private and have a separate limit.
-An unbound reservation expires when its creating session ends. If a guest
-writer saved a new room locally but never registered it, that local draft
-cannot reopen the expired directory entry. Removing a bound entry retires it.
-[Prosody MUC room creation](https://prosody.im/doc/modules/mod_muc)
+binds; a channel holds at most 32 live rooms. That session releases its
+reservation when creation fails before the writer takes over. After an
+uncertain restore, the creator checks the room list on reconnect before
+retrying. Stopping a guest runtime releases its live slot and keeps a private
+recovery registration; the directory holds at most 64 entries, the live set
+plus an equally sized recovery set. An unbound reservation expires when its
+creating session ends and is omitted from the checkpoint. If a guest writer
+saved a new room locally but never registered it, that local draft cannot
+reopen the expired directory entry. Removing a bound entry retires it.
+[Prosody MUC room creation](https://prosody.im/doc/modules/mod_muc) ·
+[Current room admission and capacity](../../prototype/channel-core/src/channel.rs)
 
 ### Reopening a room
 
@@ -64,13 +67,13 @@ On a stable origin, the same browser profile can reuse its saved credential if t
 
 ## Sending and storing an attachment
 
-The room records text, replies, reactions and the attachment's name, type, size, digest and optional bounded thumbnail. The thumbnail is message metadata. It follows the message's access and history export in both modes, with separate removal through [room maintenance](#room-maintenance). Each room's existing writer persists it. The receiving device can display it with history even when the original is unavailable.
+The room records text, replies, reactions and the attachment's name, type, size, digest and an optional thumbnail of at most 1280 pixels on its longer edge; a message's thumbnails share one 512 KiB budget. The thumbnail is message metadata. It follows the message's access and history export in both modes, with separate removal through [room maintenance](#room-maintenance). Each room's existing writer persists it. The receiving device can display it with history even when the original is unavailable. Historical records that contain inline originals remain readable in supported room formats.
 
 The original's MIME essence describes its format independently of preview
 support. A thumbnail is validated by its own raster format, attachment binding
-and limits; its availability does not imply that the device can preview the original.
+and the limits above; its availability does not imply that the device can preview the original.
 
-An original is obtained from an eligible live holder or an explicitly saved local copy. The sender announces the attachment to the room. A recipient can fetch it over peer edges or an authorized server relay's reliable file channel. Intermediates use bounded buffers until the selected ranges are delivered. The room creator's role alone assigns no relay traffic. Offering transit spends bandwidth, while durable originals remain with file holders or an external provider. The [routing proposal](./channel-forwarding-plan.md#server-transit-by-payload) owns which traffic the service admits.
+An original is obtained from an eligible live holder or an explicitly saved local copy. The sender announces the attachment to the room. A recipient can fetch it over peer edges or an authorized server relay's reliable file channel. The room creator's role alone assigns no relay traffic. Offering transit spends bandwidth, while durable originals remain with file holders or an external provider. The [routing proposal](./channel-forwarding-plan.md#server-transit-by-payload) owns which traffic the service admits.
 [Jami group file transfers](https://jami.net/swarm-file-transfers/)
 
 A person can share a cloud-drive link today. A future bot or integration can copy an accessible original to WebDAV or S3-compatible storage on the operator's behalf and publish the resulting reference after the copy succeeds. The external service owns that copy's access, retention and space. A pasted link works as an ordinary chat link. Native adapters and a plugin framework are separate product work.
@@ -100,7 +103,7 @@ writer to record that the share ended.
 | --- | --- | --- |
 | Set channel creation and discovery policy | Channel owner | Applies to all rooms in the channel and to later registration or visibility changes |
 | Manage room access and invitations | Room owner | The active room writer records grants and revocation. A public directory entry does not grant private entry |
-| Enter, read history, download an available attachment, speak, watch or share | People admitted to that room | The channel owner follows ordinary admission to private content. Remote input also requires the source owner's consent |
+| Enter, read history, download an available attachment, speak, watch or share | People admitted to that room | The channel owner follows ordinary admission to private content. Remote input follows the [remote-control standard](../standards/remote-control.md) |
 | Forward a particular flow | A capable endpoint with an explicit relay assignment and available capacity | A service can forward the assigned traffic without acquiring a personal chat or viewing subscription. A lobby peer can assist rendezvous |
 | Delete one message | Its authenticated author, the room owner or an admitted channel owner | The writer removes it in that room, including its reactions, thumbnail and attachment references. Other people's replies remain, with the removed quotation unavailable |
 | Clear cache | The person controlling that device or an authorized manager of that room's managed storage | Release disposable copies there and unregister sources that disappear. Keep message history, its canonical thumbnails and users' saved downloads |
@@ -142,13 +145,3 @@ original can become a live source again. Channel backups contain channel data
 and permitted room summaries.
 
 The [3.0 public Demo deployment profile](../../deploy/systemd/piik-demo.conf.example) starts a lightweight channel with invite-only guest creation. Visitor room histories and thumbnails stay with their own room hosts. The deployment separately controls media relay and STUN.
-
-## Current prototype and acceptance
-
-The channel assigns the room ID and creator. In lightweight mode the client opens the writer in the linked App or Browser store. In hosted mode the embedded Native service binds the room and commits it before creation is confirmed. New messages retain a bounded thumbnail. Historical records containing inline originals can still be read in supported room formats.
-[Current room creation](../../src/client/channel/session.ts) · [Current file and image behavior](./channel-storage-and-identity.md#file-sources-and-reachability)
-
-The channel withdraws offline rooms from discovery. A creator can see its own registration, and a session that read a private room or participated in a public one can retain scoped status during hosting interruptions. An exact room entry request can report an offline host. A never-bound creation reservation expires with its creating session and is omitted from the checkpoint. Stopping a host releases its active slot while retaining its bounded recovery registration.
-[Current room admission and capacity](../../prototype/channel-core/src/channel.rs) · [Current directory projection](../../prototype/channel-core/src/remote.rs)
-
-Acceptance also covers one creation UI across both channel modes, registered private access after a hosted room's creator leaves, origin changes during guest return, thumbnail display after the original becomes unavailable, local file reopening and new message delivery after a purge. The [TODO ledger](../todo.md) tracks implementation.

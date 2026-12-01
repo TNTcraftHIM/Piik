@@ -236,9 +236,6 @@ impl Owner {
             Config::Unavailable(reason) => return Self::unavailable(reason, closing),
             Config::Enabled(options) => options.clone(),
         };
-        if !cfg!(windows) {
-            return Self::unavailable("unsupported-platform", closing);
-        }
         if options
             .version
             .strip_prefix('v')

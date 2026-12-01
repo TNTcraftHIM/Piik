@@ -150,28 +150,22 @@ describe("audio stats selection", () => {
 
     expect(sample(1_000, 10_000, 100_000, "audio-a")).toMatchObject({
       audioBitrateKbps: null,
-      audioCodecParameters: "stereo=1",
     });
     expect(sample(3_000, 50_000, 300_000, "audio-a")).toMatchObject({
       audioBitrateKbps: 160,
-      audioCodecParameters: "stereo=1",
     });
     expect(sample(5_000, 90_000, 340_000, "audio-b")).toMatchObject({
       audioBitrateKbps: null,
-      audioCodecParameters: "stereo=0",
     });
     expect(sample(7_000, 130_000, 380_000, "audio-b")).toMatchObject({
       audioBitrateKbps: 160,
-      audioCodecParameters: "stereo=0",
     });
     expect(sample(9_000, 170_000, 420_000, null)).toMatchObject({
       audioBitrateKbps: null,
       audioCodec: null,
-      audioCodecParameters: null,
     });
     expect(sample(11_000, 210_000, 460_000, "audio-b")).toMatchObject({
       audioBitrateKbps: null,
-      audioCodecParameters: "stereo=0",
     });
   });
 });

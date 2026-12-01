@@ -57,7 +57,7 @@ test.each(["handoff", "collapsed handoff", "user close", "revocation"])("retaine
   const container = Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument });
   const root = createRoot(container as unknown as HTMLElement);
   const makeVideo = (id: string) => Object.assign(new EventTarget(), {
-    localName: "video", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument, readyState: 0,
+    ownerDocument, readyState: 0,
     closest: () => ({ dataset: { publicationId: id } }),
     requestPictureInPicture: vi.fn(async () => {}),
   });

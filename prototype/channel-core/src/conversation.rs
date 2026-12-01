@@ -232,39 +232,6 @@ struct ConversationHost {
     binding_id: Uuid,
 }
 
-/// The domain is a carrier, not a room-tree neighbor or conversation authority.
-pub fn verify_delivery(
-    packet: &SignedPacket,
-    local: Uuid,
-    snapshot: &crate::wire::Snapshot,
-) -> Result<ConversationAddress, &'static str> {
-    verify_delivery_with(
-        packet,
-        local,
-        snapshot
-            .sessions
-            .iter()
-            .find(|session| session.id == packet.sender)
-            .map(|session| session.signing_key),
-        |id| {
-            snapshot
-                .channel
-                .rooms
-                .iter()
-                .find(|room| room.id == id)
-                .map(|room| ConversationScope {
-                    reads: room.reads(),
-                    available: room.available,
-                    delivery: room.delivery.as_ref().map(|delivery| ConversationHost {
-                        host_session_id: delivery.host_session_id,
-                        binding_id: delivery.binding_id,
-                    }),
-                })
-        },
-    )
-    .map(|(address, _)| address)
-}
-
 /// The caller has already verified the packet signature and address.
 pub struct SignedBody<'a> {
     pub role: ConversationRole,
@@ -352,22 +319,30 @@ impl ConversationView {
         packet: &SignedPacket,
         local: Uuid,
     ) -> Result<ReceivedConversation, &'static str> {
-        let (address, host) = verify_delivery_with(
-            packet,
-            local,
-            self.sessions
-                .iter()
-                .find(|session| session.id == packet.sender)
-                .map(|session| session.signing_key),
-            |id| {
-                self.channel
-                    .rooms
-                    .iter()
-                    .find(|room| room.id == id)
-                    .map(|room| room.scope)
-            },
-        )?;
-        let body = SignedBody::read(packet, &address, host)?;
+        let signing_key = self
+            .sessions
+            .iter()
+            .find(|session| session.id == packet.sender)
+            .map(|session| session.signing_key);
+        let address = verify_address(packet, signing_key.ok_or("session_expired")?)?;
+        let scope = self
+            .channel
+            .rooms
+            .iter()
+            .find(|room| room.id == address.room_id)
+            .map(|room| room.scope)
+            .filter(|scope| scope.reads && scope.available)
+            .ok_or("room_unavailable")?;
+        let delivery = scope.delivery.ok_or("room_host_offline")?;
+        if address.recipient != local
+            || address.binding_id != delivery.binding_id
+            || !crate::wire::valid_id(&address.request_id)
+            || (address.sender != delivery.host_session_id
+                && address.recipient != delivery.host_session_id)
+        {
+            return Err("invalid_conversation_scope");
+        }
+        let body = SignedBody::read(packet, &address, delivery.host_session_id)?;
         match body.role {
             ConversationRole::Command => Ok(ReceivedConversation::Command(address)),
             ConversationRole::Record | ConversationRole::Notice => {
@@ -411,27 +386,6 @@ fn reads<'de, D: serde::Deserializer<'de>>(names: D) -> Result<bool, D::Error> {
     Ok(Vec::<crate::wire::Permission>::deserialize(names)?.contains(&crate::wire::Permission::Read))
 }
 
-fn verify_delivery_with(
-    packet: &SignedPacket,
-    local: Uuid,
-    signing_key: Option<[u8; 32]>,
-    room: impl FnOnce(&str) -> Option<ConversationScope>,
-) -> Result<(ConversationAddress, Uuid), &'static str> {
-    let address = verify_address(packet, signing_key.ok_or("session_expired")?)?;
-    let scope = room(&address.room_id)
-        .filter(|scope| scope.reads && scope.available)
-        .ok_or("room_unavailable")?;
-    let delivery = scope.delivery.ok_or("room_host_offline")?;
-    if address.recipient != local
-        || address.binding_id != delivery.binding_id
-        || !crate::wire::valid_id(&address.request_id)
-        || (address.sender != delivery.host_session_id
-            && address.recipient != delivery.host_session_id)
-    {
-        return Err("invalid_conversation_scope");
-    }
-    Ok((address, delivery.host_session_id))
-}
 impl ConversationAddress {
     pub fn reply(&self) -> Self {
         Self {
@@ -749,9 +703,6 @@ impl ConversationAddress {
                 oldest_seq,
                 before,
             })) => {
-                if messages.len() > crate::history::HISTORY_PAGE {
-                    return Err("invalid_conversation_result");
-                }
                 vec![ConversationRecord::HistoryPage {
                     parts: if inline_images {
                         vec![HISTORY_INLINE_IMAGES.into()]
@@ -931,7 +882,7 @@ mod tests {
         // Read through the byte-bounded page owner, including an oversized
         // first row. It keeps the accepted large message reachable on its own page.
         let mut page = crate::history::HistoryPage::new(true);
-        assert!(!page.push(message.clone()).unwrap());
+        assert!(!page.push(message.clone()));
         let replies = request.address.replies(Ok(ConversationResult::History(
             page.finish(Some(1), Some(101)),
         ))).unwrap();

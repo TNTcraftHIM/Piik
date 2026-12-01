@@ -1766,9 +1766,7 @@ impl Session {
                     ambiguous,
                     forwarding_limit,
                 } = discovered??;
-                if self.hosting.is_some() {
-                    self.forwarding_limit = forwarding_limit;
-                }
+                self.forwarding_limit = forwarding_limit;
                 self.config.credential = Some(credential);
                 let mut creating = Vec::new();
                 if !resumed {
@@ -2212,7 +2210,7 @@ impl Session {
         if result.is_closed() {
             return Ok(());
         }
-        if !crate::peer::supports_external_input() || self.live.is_none() {
+        if self.live.is_none() {
             let _ = result.send(Err("external_input_unavailable".into()));
             return Ok(());
         }
@@ -2732,10 +2730,6 @@ impl Session {
                         RoomInstall::Copy(copy, _scratch) => {
                             if path.try_exists()? {
                                 bail!("room_already_exists")
-                            }
-                            let meta = copy.room.metadata();
-                            if meta.own_credential.is_some() || !meta.retained_files.is_empty() {
-                                bail!("backup_room_mismatch")
                             }
                             HostedRoom::from_backup(
                                 &path,
@@ -3685,9 +3679,7 @@ async fn carrier_recovery_deadline(
         }
         tokio::select! {
             _ = recovery_deadline(deadline) => return,
-            changed = carrier_end.changed() => {
-                if changed.is_err() { recovery_deadline(deadline).await; return; }
-            },
+            _ = carrier_end.changed() => {},
         }
     }
 }

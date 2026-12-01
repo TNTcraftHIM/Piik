@@ -30,7 +30,6 @@ pub(super) async fn setup(handle: Transport, config: Setup) {
                 url.password.clone(),
             ))
         })
-        .take(LIMIT)
         .map(|url| async move {
             let addresses = tokio::time::timeout(
                 Duration::from_secs(5),

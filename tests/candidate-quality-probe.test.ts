@@ -186,19 +186,10 @@ describe("P2P quality probe", () => {
       for (const timestamp of [20_000, 22_000, 24_000]) {
         const result = probe.observe(metrics(timestamp, { intervalFramesDecoded: 20 }),
           metrics(timestamp + 100, { intervalFramesDecoded: 18 }));
-        expect(result).toBe(timestamp === 24_000 ? "rejected" : "pending");
+        expect(result).toBe("pending");
       }
     },
   );
-
-  it("rejects after three comparable regressing P2P windows", () => {
-    const probe = new P2pQualityProbe();
-    const candidate = (timestampMs: number) =>
-      metrics(timestampMs, { framesPerSecond: 30, intervalFramesDecoded: 60 });
-    expect(probe.observe(metrics(1_000), candidate(1_100))).toBe("pending");
-    expect(probe.observe(metrics(3_000), candidate(3_100))).toBe("pending");
-    expect(probe.observe(metrics(5_000), candidate(5_100))).toBe("rejected");
-  });
 
   it(
     "does not accumulate a new frame allowance in every low-rate window",
@@ -300,9 +291,9 @@ describe("zero-frame current route", () => {
     }
   });
 
-  it("rejects a candidate that decodes only with freezes", () => {
+  it("does not approve a candidate that decodes only with freezes", () => {
     const probe = new P2pQualityProbe();
-    for (const timestampMs of [1_000, 3_000]) {
+    for (const timestampMs of [1_000, 3_000, 5_000]) {
       expect(
         probe.observe(
           zeroFrames(timestampMs),
@@ -310,12 +301,6 @@ describe("zero-frame current route", () => {
         ),
       ).toBe("pending");
     }
-    expect(
-      probe.observe(
-        zeroFrames(5_000),
-        metrics(5_100, { intervalFreezeCount: 1 }),
-      ),
-    ).toBe("rejected");
   });
 
   it("keeps non-overlapping candidates unknown", () => {

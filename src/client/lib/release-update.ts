@@ -140,7 +140,6 @@ export async function checkReleaseUpdate(
 ): Promise<ReleaseUpdateNotice | null> {
   if (!normalizeVersion(current.version) && !normalizeReleaseRevision(current.revision)) return null;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") return null;
   const sources = [
     { url: options.apiURL ?? (options.release ? DEFAULT_RELEASE_API_URL.replace(/latest$/, `tags/${encodeURIComponent(options.release.version)}`) : DEFAULT_RELEASE_API_URL), mirror: false },
     { url: options.mirrorAPIURL ?? (options.apiURL ? undefined : options.release
@@ -154,7 +153,6 @@ export async function checkReleaseUpdate(
     const timer = globalThis.setTimeout(() => controller.abort(), options.timeoutMs ?? 3_000);
     try {
       const endpoint = new URL(source.url);
-      if (endpoint.protocol !== "https:" && endpoint.protocol !== "http:") continue;
       let latest: PublishedRelease | null = null;
       // Bound both time and pages. Never treat a truncated mirror list as latest.
       for (let page = 1; page <= 10; page++) {

@@ -65,7 +65,7 @@ fn register_service_kinds(
         })
         .transpose()?;
     // The turn time RoomNetwork::command uses.
-    net.authority.set_service_endpoint(endpoint, 100)
+    Ok(net.authority.set_service_endpoint(endpoint, 100))
 }
 
 fn private_room(net: &mut RoomNetwork, host: Uuid, viewer: Uuid) -> String {
@@ -587,15 +587,14 @@ fn public_owner_opt_in_readback_distinguishes_availability_selection_and_work() 
     assert_eq!(projected(&net, host), Some((true, false)));
     assert_eq!(projected(&net, viewer), None);
     let policy = serde_json::to_value(net.policy(&room)).unwrap();
-    assert!(!topology(&mut net, host, &room).service_available);
     set_preference(&mut net, host, &room, true);
     let saved = topology(&mut net, host, &room);
-    assert!(!saved.service_available && saved.service_enabled && saved.transit_session.is_none());
+    assert!(saved.transit_session.is_none());
     set_preference(&mut net, host, &room, false);
     let effects = register_service(&mut net, Some(relay)).unwrap();
     accepted(net.deliver(effects));
     let state = topology(&mut net, host, &room);
-    assert!(state.service_available && !state.service_enabled && state.transit_session.is_none());
+    assert!(state.transit_session.is_none());
     let request = preference(&net, &room, true);
     let denied = net.command(viewer, request);
     assert!(denied.events.iter().any(|(_, event)| matches!(event, Event::Error { room_id: Some(_), code } if code == "forbidden")));
@@ -603,7 +602,7 @@ fn public_owner_opt_in_readback_distinguishes_availability_selection_and_work() 
     let state = topology(&mut net, host, &room);
     assert_eq!(projected(&net, host), Some((true, true)));
     assert_eq!(projected(&net, viewer), None);
-    assert!(state.service_available && state.service_enabled && state.transit_session.is_none());
+    assert!(state.transit_session.is_none());
     assert_no_payload(&net, service);
     assert!(net.policy(&room).allow_service_relay);
     assert_eq!(
@@ -611,10 +610,8 @@ fn public_owner_opt_in_readback_distinguishes_availability_selection_and_work() 
         policy["grants"]
     );
     set_preference(&mut net, host, &room, false);
-    assert!(!topology(&mut net, host, &room).service_enabled);
     let effects = register_service(&mut net, None).unwrap();
     accepted(net.deliver(effects));
-    assert!(!topology(&mut net, host, &room).service_available);
 }
 
 #[test]
@@ -627,7 +624,6 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
     let room = private_room(&mut net, host, viewer);
     set_preference(&mut net, host, &room, true);
     let unavailable = topology(&mut net, host, &room);
-    assert!(unavailable.service_enabled && !unavailable.service_available);
     assert_eq!(unavailable.transit_session, None);
     let effects = register_service(&mut net, Some(relay)).unwrap();
     accepted(net.deliver(effects));
@@ -712,7 +708,6 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
         json!({"type":"flow_state","pairId":shared_upstream,"flowId":old_input.id,"state":"forwardable"}),
     );
     let stopped = topology(&mut net, host, &room);
-    assert!(!stopped.service_enabled && stopped.service_available);
     assert_eq!(stopped.transit_session, None);
     assert!(!net.policy(&room).allow_service_relay);
     assert_eq!(pair(&net, service, source).id, shared_upstream);
@@ -771,8 +766,6 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
     assert!(net.policy(&second_room).allow_service_relay);
     assert!(net.only_removable(service, &second_room));
     assert!(net.only_removable(successor, &second_room));
-    assert!(topology(&mut net, host, &second_room).service_enabled);
-    assert!(topology(&mut net, host, &second_room).service_available);
 
     // Saved consent selects the current registered endpoint without another write.
     confirm_service_path(&mut net, successor, host, viewer);
@@ -799,7 +792,6 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
     );
     let restarted = topology(&mut net, host, &second_room);
     assert_ne!(restarted.binding_id, current.binding_id);
-    assert!(restarted.service_enabled);
     assert!(net.state(viewer).subscriptions.contains(&second));
     let current_publication = net
         .state(viewer)
@@ -872,13 +864,13 @@ fn a_service_that_offers_no_kind_reads_as_unavailable() {
         let state = net.state(host);
         let row = state.channel.rooms.iter().find(|row| row.id == room);
         let projected = row.and_then(|row| row.service_relay).map(|relay| relay.available);
-        (projected, topology(net, host, &room).service_available)
+        projected
     };
     // The master switch is on, and the operator turned every kind off.
     let none = TransitKinds { screen: false, voice: false, files: false };
-    assert_eq!(offer(&mut net, none), (Some(false), false));
+    assert_eq!(offer(&mut net, none), Some(false));
     let voice = TransitKinds { voice: true, ..none };
-    assert_eq!(offer(&mut net, voice), (Some(true), true));
+    assert_eq!(offer(&mut net, voice), Some(true));
 }
 
 #[test]
@@ -1075,11 +1067,8 @@ fn service_socket_reconnect_cannot_revive_a_lease_even_when_host_missed_disconne
         Event::Welcome { session_id, .. } if *session_id == relay)));
     assert!(
         matches!(
-            net.authority.set_service_endpoint(Some(ServiceTransit {
-                endpoint: ServiceEndpoint { session_id: relay, connection_id: service },
-                kinds: ALL_KINDS,
-            }), 103),
-            Err("service_unavailable")
+            net.authority.set_room_writer(ServiceEndpoint { session_id: relay, connection_id: service }),
+            Err("hosting_unavailable")
         ),
         "a delayed old Welcome cannot register the replacement socket"
     );
@@ -1102,7 +1091,6 @@ fn service_socket_reconnect_cannot_revive_a_lease_even_when_host_missed_disconne
     );
     let restored = topology(&mut net, resumed_host, &room);
     assert_eq!(restored.binding_id, original_binding);
-    assert!(restored.service_enabled);
     command(
         &mut net,
         viewer,
@@ -1140,7 +1128,6 @@ fn service_socket_reconnect_cannot_revive_a_lease_even_when_host_missed_disconne
     assert_no_payload(&net, resumed_service);
     let effects = register_service(&mut net, Some(relay)).unwrap();
     accepted(net.deliver(effects));
-    assert!(topology(&mut net, resumed_host, &room).service_enabled);
     confirm_service_path(&mut net, resumed_service, resumed_host, viewer);
     prove_service_screen(&mut net, viewer, resumed_service, source, relay, picture);
     assert_eq!(

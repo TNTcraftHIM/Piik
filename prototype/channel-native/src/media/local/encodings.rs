@@ -289,7 +289,6 @@ pub(super) async fn run(
         }
         let _ = request.result.send(Err(anyhow!("capture_unavailable")));
     }
-    drop(preparing);
     if let Some(encodings) = encodings {
         encodings.stop().await;
     }

@@ -19,7 +19,10 @@ service lifetime. The [App composition](../channel-server/README.md#local-app-li
 from the Browser's personal activities. The App reuses the product's site approval
 and saved-site interface, and starts its own domain through the shared
 Local/public-invitation launcher. Windows WGC captures each source once in the
-parent; each encoding owns a separate same-executable child for D3D11 conversion,
+parent, which copies each captured surface into a texture of its own before
+releasing the frame: the
+[capture frame pool](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool)
+reuses a returned frame's surface. Each encoding owns a separate same-executable child for D3D11 conversion,
 hardware or software H264, software VP8, bitrate, keyframe requests and ordered output.
 Before a Windows Native share starts, its encoding method can be Automatic or
 Software. Automatic uses the existing hardware H264 path; Software uses the
@@ -33,42 +36,37 @@ one synchronous scheduling, adaptation and NV12 readback owner.
 Their measured encoding time also feeds the shared quality policy, which adjusts
 pixels or frame rate according to the selected preference. The measurement ends
 before output delivery and does not represent GPU-copy or network pressure.
-Demand-driven GPU handoff preserves the source's presentation clock and copies the texture into
-the child's private resource before encoding. An unread encoding rests on its
-bounded output queue without continuing GPU transfers. The Encoding owner stops
-and joins its child; a Windows Job also releases it when the App exits.
-Encoding failure affects only outputs using that encoder. Stopping capture ends
-all its encodings and input authority while App-hosted rooms continue. Each picture
-producer retires its own source-sound input. The selecting page's share lease
+Each hardware H264 child activates its own MFT: repeated
+[`IMFActivate::ActivateObject`](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imfactivate-activateobject)
+on one activation returns the same instance, which would let independent
+profiles overwrite one encoder. The Encoding owner stops and joins its child; a
+Windows Job also releases it when the App exits. Each picture producer retires
+its own source-sound input. The selecting page's share lease
 retains the mixer across replacement and stops it when the share ends. Its volume
 and audio bitrate belong to the publication, so preparing or committing another
 picture cannot restore older sound settings. Turning off the microphone cancels
 only microphone preparation; picture and system-sound preparation keep their owners.
-Frame-rate selection retains the original timestamps and accumulates its sampling
-interval across frames. The [network design](../../docs/research/channel-network-design.md)
-owns the process and output boundaries.
+The [capture lifetimes](../../docs/research/channel-network-design.md#capture-and-platform-lifetimes)
+own the process, output and frame-rate boundaries.
 On supported Windows versions, the source picker can request capture without
 the system border. Windows grants that access; denial keeps ordinary bordered
 capture. Cancelling selection also cancels the pending permission request under
 the existing capture lease.
 Windows encoders feed their actual output size into the existing WebRTC FrameDropper
-algorithm; raw-frame admission adjusts when hardware rate control overshoots,
-without discarding encoded reference frames or changing the source clock.
-Windows, Android, macOS and Linux expose the shared detail/balanced/motion preference
-inside each encoder through the pinned [WebRTC quality policy](../../native/third_party/webrtc-adaptation/README.md)
-and optional codec QP feedback. The [network owner](../../docs/research/channel-network-design.md#implementation-boundary)
-defines source intent, restrictions and recovery. Remaining platform acceptance
-stays in [TODO](../../docs/todo.md).
+algorithm. Windows, Android, macOS and Linux expose the shared detail/balanced/motion
+preference inside each encoder through the pinned
+[WebRTC quality policy](../../native/third_party/webrtc-adaptation/README.md)
+and optional codec QP feedback, as the
+[encoder boundary](../../docs/research/channel-network-design.md#transport-and-encoded-supply)
+describes.
 Windows hardware H264 uses CBR so live bitrate updates also restore encoding quality
 after low-rate startup. The [encoder assessment](../../docs/research/webrtc-encoder-pool.md#h264-burst-and-recovery)
 records the rejected low-delay VBR control. Live updates keep the same owner.
 The macOS 13+ adapter uses ScreenCaptureKit and VideoToolbox through the published
 MIT-licensed `cidre` bindings. It plugs into the same producer, source picker,
 encoding demand and page lease; it does not use the Windows worker process.
-Its source, source sound and encoding owners are defined in the
-[network design](../../docs/research/channel-network-design.md).
 [Platform verification](../../docs/verification-status.md#device-evidence-boundary)
-owns SDK builds and native acceptance.
+owns SDK builds and native acceptance on every platform.
 
 Linux uses the system Portal picker through `ashpd` and one PipeWire capture.
 Each H264 encoding has its own GStreamer pipeline; system-output audio
@@ -76,7 +74,9 @@ uses the PulseAudio monitor, including PipeWire's PulseAudio compatibility servi
 The App enables the Native `capture`
 Cargo feature; Server disables it so forwarding does not require desktop media
 libraries. Linux App builds need GStreamer 1.20+ development libraries and
-`pkg-config`. Current Linux App packages require glibc 2.39+ and GStreamer 1.20+
+`pkg-config`. GStreamer stays a system dependency: bundling an 80+ MB media
+runtime would defeat the thin platform adapter, and an unavailable dependency
+leaves Browser capture available. Current Linux App packages require glibc 2.39+ and GStreamer 1.20+
 core, app and video libraries, plus GLib/GObject/GIO, before the launcher can start.
 Native capture additionally needs the PipeWire, conversion, H264 parser and
 an available H264 encoder plugin, plus a working desktop Portal backend.
@@ -89,9 +89,7 @@ live bitrate control. Selection opens the actual device and skips unavailable en
 An installed `x264enc` is tried after the hardware candidates, with low-latency
 software settings and the same live bitrate control. Its GPL-licensed plugin
 remains a system dependency; Piik does not bundle or install it.
-The [network design](../../docs/research/channel-network-design.md) owns source,
-clock and encoder lifetimes; [verification status](../../docs/verification-status.md#device-evidence-boundary)
-owns platform acceptance. `ashpd` and the `reis` input bindings use MIT licensing;
+`ashpd` and the `reis` input bindings use MIT licensing;
 the GStreamer Rust bindings use MIT/Apache-2.0. GStreamer and system-installed
 plugins retain their own licenses.
 
@@ -110,17 +108,14 @@ App-hosted rooms continue. Startup completes after the first encoded access unit
 errors before that point return to the page. The producer's completion ends its
 App capture lease and reports an active capture failure to the selecting page.
 Room snapshots describe publication availability; they do not retire that lease
-ahead of its completion. A failed output leaves healthy siblings running.
-Normal source closure, explicit stop, cancelled candidates and retired producers
-keep quiet cleanup. Optional WASAPI source audio uses
+ahead of its completion. Normal source closure, explicit stop, cancelled
+candidates and retired producers keep quiet cleanup. Optional WASAPI source audio uses
 process loopback for a selected window and render-device loopback for a screen.
 The Rust Opus encoder shares the picture's capture clock and routes. Silence does
 not delay picture startup; an audio failure warns the page while picture sharing
-continues. Each physical connection's target now allocates its confirmed local
-video outputs. Constrained outputs control their own encoding; zero demand pauses
-only that output, and restoration waits for a newer baseline keyframe before
-retiring its encoder. The [network design](../../docs/research/channel-network-design.md)
-owns measured behavior and the source-sized encoding boundary;
+continues. Each physical connection's target allocates its confirmed local
+video outputs under the
+[encoded supply rules](../../docs/research/channel-network-design.md#transport-and-encoded-supply);
 [TODO](../../docs/todo.md) owns remaining adaptation, input and platform work.
 
 Windows keyboard, mouse and text input share one App-owned desktop executor.
@@ -177,7 +172,7 @@ Linux and Android keep their system picker.
 
 Each incoming audio/video track keeps its RTP clock and source Sender Report
 mapping. Outputs in one flow share a stream while owning separate SSRCs and
-bounded writers; WebRTC handles each hop's retransmission and congestion control.
+writers; WebRTC handles each hop's retransmission and congestion control.
 Readers, outputs and their completion reports belong to the exact directed flow
 lease. Removing that lease retires its work even if the same publication is
 subscribed again on the shared connection; the replacement has a new flow ID.
@@ -271,16 +266,12 @@ handoff; Server owns its fixed UDP listeners. The `rust-crypto` provider require
 AWS-LC through its published dependency graph.
 
 [Verification status](../../docs/verification-status.md) owns current evidence
-boundaries. Package receipts retain their exact source and tested runtime;
-[TODO](../../docs/todo.md) owns remaining platform and adaptation work.
-Earlier local runtime and dependency checks remain indexed by
-`build/native-current-assembly/receipt.json`; each entry applies to its recorded
-source and environment, rather than the current build by default.
+boundaries. Package receipts retain their exact source and tested runtime.
 
 ## Run
 
 Start the [domain and shared Web interface](../channel-server/README.md#run),
-then run this participant with the project's Rust 1.91 toolchain.
+then run this participant with the project's pinned Rust toolchain.
 
 ```powershell
 $env:CHANNEL_WS_URL = "ws://127.0.0.1:8791/prototype/channel"
@@ -290,24 +281,26 @@ New-Item -ItemType Directory -Force build/channel-native-data | Out-Null
 cargo +1.91.0 run --manifest-path prototype/channel-native/Cargo.toml -- --room build/channel-native-data/lounge.sqlite "Lounge"
 ```
 
-Use your configured key, never the placeholder. An existing user credential can
+Replace the placeholder with your configured key. An existing user credential can
 instead be supplied through `PIIK_CHANNEL_NATIVE_CREDENTIAL`; the optional
-`PIIK_CHANNEL_NATIVE_NAME` selects the user's display name. Credentials are not
-printed or saved by this launcher. Reopening saved room data requires the same
-authenticated user. Reuse the site owner's stable bootstrap key for the example above.
+`PIIK_CHANNEL_NATIVE_NAME` selects the user's display name. This launcher
+neither prints nor saves credentials. Reopening saved room data requires the
+same authenticated user, so reuse the site owner's stable bootstrap key.
 
 Repeat `--room <database> <name>` to operate several rooms. The domain assigns
 each new room's ID; an existing database restores its saved identity. Each room has a
 separate database and an OS file lock held by its runtime. A second process
 cannot open that room while the first holds it. Existing files restore their
 saved policy; command-line names do not overwrite it. Live calls, captures and
-routes are never restored from disk.
+routes are not restored; the
+[lifecycle table](../../docs/research/channel-network-design.md#activity-and-lifecycle)
+owns restart behavior.
 
 Open the normal Web interface in separate Browser profiles, enter the room and
 join voice. The Native endpoint is the base root; it does not borrow the domain
 administrator page's peer connection. Ctrl+C ends hosting and confirms departure
 through the existing domain protocol. An abrupt process loss uses the normal
-20-second recovery window.
+[signaling recovery window](../../docs/research/channel-network-design.md#activity-and-lifecycle).
 
 ## Checks
 

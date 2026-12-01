@@ -12,10 +12,13 @@ The caller's source cancellation feeds QuickJS's interrupt handler. Runtime
 and context handles are dropped when the operation exits; cancelling the async
 caller does not synchronously join an already-running blocking worker.
 
-`Limits` separates caller-owned manifest/resource admission from engine heap
-and stack budgets. The App currently supplies a 64 MiB heap and 1 MiB stack
-engineering budget; these are not DASH requirements. Encoded fragment limits
-and 64 KiB read windows belong to the shared media-resource owner.
+`Limits` holds the caller's bound on the serialized manifest's size beside the
+engine heap and stack budgets. The App currently supplies a 64 MiB heap and
+1 MiB stack engineering budget; these are not DASH requirements. The App's
+reader admits the selected tracks' distinct resources under its own resource
+limit (`prototype/channel-server/src/app_page/mpd_native.rs`). Encoded fragment
+limits and read windows belong to the shared media-resource owner
+(`prototype/channel-core/src/watch_delivery.rs`).
 
 Viewer manifests contain the selected clear VOD tracks, playback timing and admitted media, initialization and index resources. Required descriptors outside the supported audio/video presentation return an unsupported-manifest result.
 
@@ -42,5 +45,5 @@ The multi-period structural fixture derives from Video.js `mpd-parser` 1.4.1
 `test/manifests/multiperiod.mpd` (Apache-2.0): protection declarations were removed
 only to exercise clear metadata structure; no media or decryption is involved.
 Tests make no requests to these public origins. They cover selection, ranges,
-serialization and retirement; normal WebView discovery and account-backed
-website playback require separate application acceptance.
+serialization and retirement, not WebView discovery or account-backed website
+playback.

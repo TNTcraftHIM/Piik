@@ -7,15 +7,13 @@ package publication has its own activation gate below.
 
 ## Main And Pull Requests
 
-Use squash merging only, with the PR title and body as the squash commit. These
-repository settings are applied. Keep automatic branch deletion off: the normal
-cleanup step checks local worktrees and remaining references first.
+The repository allows squash merging only, with the PR title and body as the
+squash commit. Automatic branch deletion stays off: the normal cleanup step
+checks local worktrees and remaining references first.
 
-Protect `main` with PRs required, zero mandatory peer approvals for the solo
+`main` is protected with PRs required, zero mandatory peer approvals for the solo
 maintainer, administrator enforcement, linear history, and no force pushes or
-deletions. PRs run the read-only release-note check; ordinary branch pushes stay
-quiet. Local validation and acceptance precede the squash merge, and required
-check settings remain a repository-owner decision. PR/issue
+deletions. Required check settings are the repository owner's. PR/issue
 templates live in `.github/`; [naming](../../CONTRIBUTING.md#commit-pr-and-branch-names)
 is shared with automatic version selection.
 
@@ -31,14 +29,10 @@ copy and repository visibility; finish main protection. Then set repository
 Actions variable `PIIK_RELEASES_ENABLED` to `true`. This is a repository setting,
 not an environment variable for Piik App or Server.
 
-Subsequent accepted PRs merged to main use the existing CI workflow. Product
-changes calculate one version, validate, package Server and all App targets,
-and publish the same artifacts. Standalone website/docs changes validate without
-packaging or releasing; [versioning](../standards/versioning.md#automatic-publication)
-owns that boundary. Runs queue rather than overlap or cancel one another. PRs
-validate release notes without packaging or publication; manual `app_checks`
-dispatch remains available for candidates.
-Writing a new version back to main is unnecessary and prohibited.
+Subsequent accepted PRs merged to main use the existing CI workflow;
+[versioning](../standards/versioning.md#automatic-publication) owns what it
+versions, packages and publishes. Runs queue rather than overlap or cancel one
+another. Manual `app_checks` dispatch remains available for candidates.
 
 For a complete package rehearsal, dispatch with `app_checks: true` and an
 explicit `candidate_version` such as `v1.0.0`. This builds genuine Server and
@@ -55,10 +49,8 @@ identity and checksums without publishing or aggregating branch commit messages.
 An omitted candidate version keeps the usual development/exact-tag identity.
 
 Enable GitHub's built-in release immutability for formal publication where
-available. Upload all assets to the draft before publishing. A failed upload can
-resume its same-source draft; a published version is never clobbered. If its
-files are wrong or incomplete, publish a corrected new version. An older retry
-must not replace a newer release's `latest` designation.
+available; an immutable release takes all its assets in the draft, so upload
+them before publishing.
 
 To stop future automatic publication, remove/set false the activation variable;
 this does not alter existing releases or a currently running workflow. Inspect
@@ -126,17 +118,12 @@ original package digests establish their identity. Before downloading original
 artifacts, publication prepares the prerelease using the mirror's initialized
 default branch when the local tag does not exist. A rejected missing tag fails
 this step. Pure readiness checks remain read-only.
-Its repository Actions secret is `ATOMGIT_TOKEN`. Never put this token in source,
-a remote URL or a distributed package. GitHub publication keeps its scoped token.
+Its repository Actions secret is `ATOMGIT_TOKEN`; GitHub publication keeps its
+scoped token.
 
-AtomGit's current Pull-mirror repository rejects new-tag creation with an
-`image repository` error. The platform's immediate-sync action can supply that
-tag, after which package publication resumes. The overwrite/force setting did
-not remove this restriction; disabling synchronization or removing its association
-has not been verified as a conversion to a writable repository. Keep the existing
-configuration until a supported replacement is verified. A blocked publication
-remains unfinished release work, not a successful deferred mirror. Provider-generated
-source archives are not the canonical source linked in the mirrored release body.
+AtomGit's Pull-mirror repository rejects new-tag creation with an
+`image repository` error. The platform's immediate-sync action supplies that
+tag, after which package publication resumes. Provider-generated source archives are not the canonical source linked in the mirrored release body.
 
 After a completed main-push CI run, the workflow checks the current stable GitHub
 release and finds its original publishing CI run, even when the triggering run
@@ -146,12 +133,8 @@ original Server and App artifacts and invokes `scripts/mirror-release.mjs`.
 If that published Release includes signed update metadata, the mirror restores
 those two original GitHub attachments, verifies their digest and signature against
 the package inventory, and uploads identical bytes. It never generates a new
-signature or requires the private signing key.
-An authorized release is not complete until its mirror and managed deployments
-pass their postflight checks. GitHub publication and **Website** can proceed independently,
-but a failed mirror remains unfinished release work. An unfinished mirror remains a
-prerelease until every package passes anonymous full-download SHA-256 validation.
-This includes the original signed Android APK without rebuilding it.
+signature or requires the private signing key. When a mirror counts as complete
+is owned by [release sources](../standards/versioning.md#release-sources).
 
 Every three hours the same workflow also checks the latest GitHub release's mirror
 metadata. A stable mirror with the matching source marker and complete package
@@ -161,13 +144,11 @@ publication from original artifacts without reading mirrored commits or tags.
 Completed mirrors use a sparse tools-only checkout and skip dependency installation
 and artifact downloads. API failures or conflicting source identities remain failures.
 
-When ready, recovery locates the completed main-push CI run for that exact source,
-downloads its original artifacts and resumes the existing publisher. It never
-builds software. The publisher verifies every package anonymously before marking
-the mirror stable; the periodic metadata check reuses that completion boundary.
-Expired original artifacts require retained original build output, not rebuilding
-the same published version. A stable release missing packages is an explicit
-integrity failure and is never silently replaced.
+Recovery locates the completed main-push CI run for that exact source, downloads
+its original artifacts and resumes the existing publisher; it never builds
+software. Expired original artifacts require the retained original build output.
+A stable release missing packages is an integrity failure and is never silently
+replaced.
 
 For recovery, rerun **AtomGit mirror** with the original publishing CI run ID:
 
@@ -176,37 +157,34 @@ gh workflow run atomgit-mirror.yml --repo TNTcraftHIM/Piik --ref main -f run_id=
 ```
 
 The run ID is optional; without it, the workflow resolves the latest GitHub release.
-The scheduled check is recovery support, not the release-completion gate. If a
-scheduled run is delayed or an upload fails, run this recovery during the authorized
-release instead of assuming a later schedule will finish it.
+The scheduled check does not complete a release: if a scheduled run is delayed or
+an upload fails, run this recovery during the authorized release.
 
 The source must be a completed main-push CI run matching the latest published
 GitHub release. The workflow runs trusted main tooling and treats artifacts only
-as data. A superseded release cannot complete a new mirror. Both publishers reject
-changing published bytes; a corrected package needs a corrected new version.
+as data, the `workflow_run` trust boundary GitHub describes. A superseded release
+cannot complete a new mirror.
 
 For a local retry, let any active workflow finish and recover the complete original
 build output, including descriptors, manifests and checksum sidecars, in one fresh
 directory. Use `gh run download` for each `piik-server*` and `piik-app-*` artifact
 from that publishing run, or use the retained operator output after CI expiry.
-Public Release archives alone do not include all validation sidecars. Never rebuild
-a published version to recover metadata. See [artifact retention](../deployment.md#build-host).
+Public Release archives alone do not include all validation sidecars. See
+[artifact retention](../deployment.md#build-host).
 
 ```sh
 node scripts/mirror-release.mjs /path/to/original-artifacts VERSION FULL_SOURCE_SHA --dry-run
 node scripts/mirror-release.mjs /path/to/original-artifacts VERSION FULL_SOURCE_SHA
 ```
 
-Supply `ATOMGIT_TOKEN` only through the publisher environment. Reads retry within
-a bounded deadline, including complete response bodies. Mutations are not blindly
-retried: rerunning inventories existing files before uploading missing ones. Signed
-upload URLs and callback headers are credentials and are never logged. A failed
-upload leaves a visible failed workflow and pending prerelease.
+Supply `ATOMGIT_TOKEN` through the publisher environment. Reads retry within a
+deadline, including complete response bodies. Mutations are not retried blindly;
+a rerun follows the [release-sources](../standards/versioning.md#release-sources)
+inventory rule. A failed upload leaves a visible failed workflow and pending
+prerelease. No automatic attachment cleanup runs.
 
-No automatic attachment cleanup runs. Do not apply Gitee's former size/quota or
-retention rules to AtomGit. This migration does not delete the old Gitee repository
-or its packages. Already published software keeps its embedded old fallback until
-a later software release replaces it.
+The old Gitee repository and its packages stay in place: software published
+before the move to AtomGit still uses Gitee as its update fallback.
 
 ## Platform References
 

@@ -22,7 +22,7 @@ function document(xml, uri) {
         a.namespaceURI === "http://www.w3.org/1999/xlink" &&
         a.localName === "href"
       )
-        throw Error("external_mpd");
+        throw Error("unsupported_mpd");
   let ordinal = 0;
   for (const p of children(root, "Period"))
     for (const a of children(p, "AdaptationSet"))
@@ -119,27 +119,19 @@ globalThis.resolveMpd = (xml, uri, indicesJson) => {
   const d = document(xml, uri),
     indices = JSON.parse(indicesJson),
     selected = indices.map((i) => d.inherited.representationInfo[i]);
-  if (selected.some((x) => !x)) throw Error("invalid_choice");
   return JSON.stringify(
-    toPlaylists(selected).map((p, i) => ({
-      index: indices[i],
-      mimeType: p.attributes.mimeType,
-      period: p.attributes.periodStart,
-      codecs: p.attributes.codecs || "",
+    toPlaylists(selected).map((p) => ({
       indexResource: resource(p.sidx),
       indexInit: resource(p.sidx?.map),
       segments: p.segments.map((s) => ({
         resource: resource(s),
         initialization: resource(s.map),
         duration: s.duration,
-        presentationTime: s.presentationTime,
-        timeline: s.timeline,
       })),
     })),
   );
 };
 // Serialization is added at the same trusted manifest boundary, not by a Viewer URL recipe.
-export { document, catalog, children, XMLSerializer };
 globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
   const d = document(xml, uri),
     indices = JSON.parse(indicesJson),
@@ -150,12 +142,11 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
     byNode = new Map();
   for (let i = 0; i < selected.length; i++) {
     const k = String(selected[i].attributes.piikSourceNode);
-    if (byNode.has(k)) throw Error("ambiguous_base");
     byNode.set(k, { info: selected[i], track: tracks[i] });
   }
   const opaque = (u) => {
     const id = bindings[u];
-    if (typeof id !== "string" || !/[0-9a-f-]{36}/.test(id))
+    if (typeof id !== "string")
       throw Error("unadmitted_resource");
     return id;
   };
@@ -179,13 +170,13 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
     }
     return merged;
   };
-  const setRange = (node, range) => {
+  const setRange = (node, name, range) => {
     if (range)
       node.setAttribute(
-        "range",
+        name,
         range.offset + "-" + (range.offset + range.length - 1),
       );
-    else node.removeAttribute("range");
+    else node.removeAttribute(name);
   };
   for (const period of children(d.root, "Period"))
     for (const adaptation of children(period, "AdaptationSet")) {
@@ -206,9 +197,7 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
           "SegmentList",
         ])
           for (const n of children(r, name)) r.removeChild(n);
-        r.removeAttribute("piikSourceNode");
         if (track.sidx) {
-          if (!base) throw Error("missing_index");
           const b = r.ownerDocument.createElementNS(
             d.root.namespaceURI,
             "BaseURL",
@@ -218,7 +207,7 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
           const init = children(base, "Initialization")[0];
           if (init && track.sidx.map) {
             init.setAttribute("sourceURL", opaque(track.sidx.map.resolvedUri));
-            setRange(init, track.sidx.map.byterange);
+            setRange(init, "range", track.sidx.map.byterange);
           }
           r.appendChild(base);
         } else {
@@ -230,15 +219,7 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
             "SegmentList",
           );
           for (const at of Array.from(address.attributes))
-            if (
-              ![
-                "media",
-                "initialization",
-                "index",
-                "bitstreamSwitching",
-              ].includes(at.name)
-            )
-              normalized.setAttributeNS(at.namespaceURI, at.name, at.value);
+            normalized.setAttributeNS(at.namespaceURI, at.name, at.value);
           for (const t of children(address, "SegmentTimeline"))
             normalized.appendChild(t.cloneNode(true));
           const first = track.segments[0].map;
@@ -248,36 +229,21 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
               "Initialization",
             );
             init.setAttribute("sourceURL", opaque(first.resolvedUri));
-            setRange(init, first.byterange);
+            setRange(init, "range", first.byterange);
             normalized.appendChild(init);
           }
           for (const segment of track.segments) {
-            if (first && segment.map?.resolvedUri !== first.resolvedUri)
-              throw Error("changing_init");
             const part = r.ownerDocument.createElementNS(
               d.root.namespaceURI,
               "SegmentURL",
             );
             part.setAttribute("media", opaque(segment.resolvedUri));
-            if (segment.byterange)
-              part.setAttribute(
-                "mediaRange",
-                segment.byterange.offset +
-                  "-" +
-                  (segment.byterange.offset + segment.byterange.length - 1),
-              );
+            setRange(part, "mediaRange", segment.byterange);
             normalized.appendChild(part);
           }
           r.appendChild(normalized);
         }
       }
-      for (const name of [
-        "BaseURL",
-        "SegmentBase",
-        "SegmentTemplate",
-        "SegmentList",
-      ])
-        for (const n of children(adaptation, name)) adaptation.removeChild(n);
       if (!children(adaptation, "Representation").length)
         period.removeChild(adaptation);
     }

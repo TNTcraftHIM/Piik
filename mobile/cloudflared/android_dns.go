@@ -105,9 +105,6 @@ func relayAndroidDNS(ctx context.Context, stream net.Conn) error {
 	if _, err := io.ReadFull(stream, query); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	// NETWORK_UNSPECIFIED preserves the process/default network, including VPN
 	// and Android Private DNS. The returned descriptor has exactly one owner.
 	fd := C.android_res_nsend(C.NETWORK_UNSPECIFIED, (*C.uint8_t)(unsafe.Pointer(&query[0])), C.size_t(len(query)), 0)
@@ -134,9 +131,6 @@ func readAndroidDNS(ctx context.Context, fd C.int) ([]byte, error) {
 			C.android_res_cancel(fd)
 		}
 	}()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err

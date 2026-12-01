@@ -67,10 +67,10 @@ export function projectEncodingMetrics(transport: ConnectionMetrics, encoder: Co
     captureFramesPerSecond: encoder.captureFramesPerSecond, mediaSourceFramesPerSecond: encoder.mediaSourceFramesPerSecond,
     frameWidth: width, frameHeight: height, resolution: width && height ? `${width}x${height}` : null,
     framesPerSecond: frames !== null && window ? frames * 1_000 / window : null,
-    rtpStatsId: quality.rtpStatsId, rtpSsrc: quality.rtpSsrc, rtpMid: quality.rtpMid, rtpRid: quality.rtpRid,
+    rtpStatsId: quality.rtpStatsId, rtpSsrc: quality.rtpSsrc,
     trackIdentifier: quality.trackIdentifier, scalabilityMode: encoder.scalabilityMode,
     encoderImplementation: encoder.encoderImplementation, powerEfficientEncoder: encoder.powerEfficientEncoder,
-    intervalFramesEncoded: null, intervalEncodeTimeMs: null, intervalFramesSent: frames,
+    intervalFramesEncoded: null, intervalFramesSent: frames,
     intervalEncodeMs: encoder.intervalEncodeMs, qualityLimitationReason: quality.qualityLimitationReason,
     nativeEdgeQualityState: quality.nativeEdgeQualityState,
   };

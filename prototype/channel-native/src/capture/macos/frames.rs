@@ -67,9 +67,6 @@ impl Image {
     pub fn size(&self) -> (f64, f64) {
         self.size
     }
-    pub fn pixel_size(&self) -> (usize, usize) {
-        (self.pixels.width(), self.pixels.height())
-    }
     pub(crate) fn pixels(&self) -> &cv::PixelBuf {
         &self.pixels
     }

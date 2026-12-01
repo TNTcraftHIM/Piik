@@ -48,7 +48,5 @@ pub fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
             _ = terminate.recv() => {},
             _ = close.recv() => {},
         }
-        #[cfg(not(any(unix, windows)))]
-        let _ = tokio::signal::ctrl_c().await;
     })
 }

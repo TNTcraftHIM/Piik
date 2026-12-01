@@ -1,7 +1,7 @@
 use anyhow::{anyhow, ensure, Result};
 use rquickjs::{Context, Function, Runtime};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 use url::Url;
 use uuid::Uuid;
 
@@ -9,7 +9,6 @@ pub type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub manifest_bytes: usize,
-    pub resources: usize,
     // Engine engineering budgets; not MPD syntax or a wire contract.
     pub heap_bytes: usize,
     pub stack_bytes: usize,
@@ -30,7 +29,7 @@ pub struct ChoiceInfo {
     pub height: Option<u64>,
     pub bandwidth: Option<u64>,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone)]
 pub struct Choice {
     pub id: Uuid,
     pub info: ChoiceInfo,
@@ -51,16 +50,10 @@ pub struct SegmentRecipe {
     pub resource: ResourceRecipe,
     pub initialization: Option<ResourceRecipe>,
     pub duration: f64,
-    pub presentation_time: Option<f64>,
-    pub timeline: f64,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedTrack {
-    pub index: usize,
-    pub mime_type: String,
-    pub period: f64,
-    pub codecs: String,
     pub index_resource: Option<ResourceRecipe>,
     pub index_init: Option<ResourceRecipe>,
     pub segments: Vec<SegmentRecipe>,
@@ -92,7 +85,6 @@ impl MpdSnapshot {
         limits: Limits,
         cancelled: Cancelled,
     ) -> Result<Self> {
-        ensure!(xml.len() <= limits.manifest_bytes, "watch_manifest_limit");
         let result = invoke(
             "inspectMpd",
             &xml,
@@ -105,7 +97,6 @@ impl MpdSnapshot {
         let infos: Vec<ChoiceInfo> =
             serde_json::from_str(&result).map_err(|_| anyhow!("watch_mpd_invalid"))?;
         ensure!(!infos.is_empty(), "watch_mpd_unsupported");
-        ensure!(infos.len() <= limits.resources, "watch_resource_limit");
         let choices = infos
             .into_iter()
             .map(|info| Choice {
@@ -159,16 +150,9 @@ impl MpdSnapshot {
         Ok(output)
     }
     pub fn resolve_selected(&self, ids: &[Uuid], cancelled: Cancelled) -> Result<Vec<ResolvedTrack>> {
-        ensure!(!cancelled(), "watch_source_retired");
-        ensure!(
-            !ids.is_empty() && ids.len() <= self.choices.len(),
-            "watch_source_changed"
-        );
-        let mut unique = BTreeSet::new();
         let selected_groups: Vec<Vec<usize>> = ids
             .iter()
             .map(|id| {
-                ensure!(unique.insert(*id), "watch_source_changed");
                 self.choices
                     .iter()
                     .find(|c| c.id == *id)
@@ -189,19 +173,11 @@ impl MpdSnapshot {
         )?;
         let tracks: Vec<ResolvedTrack> =
             serde_json::from_str(&result).map_err(|_| anyhow!("watch_mpd_invalid"))?;
-        ensure!(tracks.len() == indices.len(), "watch_mpd_invalid");
-        let mut urls = BTreeSet::new();
         for track in &tracks {
-            ensure!(
-                indices.contains(&track.index) && track.period.is_finite(),
-                "watch_mpd_invalid"
-            );
             for segment in &track.segments {
                 ensure!(
                     segment.duration.is_finite()
-                        && segment.duration > 0.0
-                        && segment.timeline.is_finite()
-                        && segment.presentation_time.is_none_or(f64::is_finite),
+                        && segment.duration > 0.0,
                     "watch_mpd_invalid"
                 );
             }
@@ -220,11 +196,8 @@ impl MpdSnapshot {
                         "invalid_watch_range"
                     );
                 }
-                urls.insert(resource.url.as_str());
-                ensure!(urls.len() <= self.limits.resources, "watch_resource_limit");
             }
         }
-        ensure!(!cancelled(), "watch_source_retired");
         Ok(tracks)
     }
 }
@@ -283,7 +256,7 @@ fn invoke(
             let message = exception
                 .as_object()
                 .and_then(|object| object.get::<_, String>("message").ok());
-            if matches!(message.as_deref(), Some("unsupported_mpd" | "external_mpd")) {
+            if matches!(message.as_deref(), Some("unsupported_mpd")) {
                 failure = "watch_mpd_unsupported";
             }
         }

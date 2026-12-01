@@ -60,11 +60,12 @@ function PreviewCard({ kind, tone, motion, label, text }: {
 }
 
 export function TooltipPreviewPage() {
-  if (new URLSearchParams(location.search).has("launcher-design")) return <LauncherDesignPreview />;
-  if (new URLSearchParams(location.search).has("glyph-motion")) return <GlyphMotionPreview />;
-  if (new URLSearchParams(location.search).has("channel-entry")) return <ChannelRoomPreview firstUse />;
-  if (new URLSearchParams(location.search).has("channel-integrations")) return <ChannelIntegrationPreview />;
-  if (new URLSearchParams(location.search).has("channel-room")) return <ChannelRoomPreview />;
+  const query = new URLSearchParams(location.search);
+  if (query.has("launcher-design")) return <LauncherDesignPreview />;
+  if (query.has("glyph-motion")) return <GlyphMotionPreview />;
+  if (query.has("channel-entry")) return <ChannelRoomPreview firstUse />;
+  if (query.has("channel-integrations")) return <ChannelIntegrationPreview />;
+  if (query.has("channel-room")) return <ChannelRoomPreview />;
   return <TooltipCatalogue />;
 }
 

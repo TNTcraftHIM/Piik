@@ -141,7 +141,7 @@ export class RoomReader {
         }
         const { senderUserId, target } = event;
         interaction.receive({ type: "room-interaction", id: event.id, requestId, occurredAt: event.occurredAt,
-          sender: { peerId: senderUserId, displayName: memberName(senderUserId, this.options.userName(senderUserId)), role: "viewer" },
+          sender: { peerId: senderUserId, displayName: memberName(senderUserId, this.options.userName(senderUserId)) },
           payload: { kind: "reaction", reaction: event.reaction as ReactionId,
             ...(target.type === "person" ? { targetPeerId: target.userId } : {}) },
           ...(target.type === "message" ? { contentTarget: { messageSeq: target.messageSeq, messageId: target.messageId } }
@@ -174,7 +174,7 @@ export class RoomReader {
     const text = points.length > MAX_CHAT_CODE_POINTS ? `${points.slice(0, MAX_CHAT_CODE_POINTS - 1).join("")}…` : points.join("");
     interaction.receiveConfirmedChat({
       type: "room-interaction", id: message.id, occurredAt: message.time, messageSeq: message.seq,
-      sender: { peerId: message.userId, displayName, role: "viewer" }, payload: { kind: "chat", text },
+      sender: { peerId: message.userId, displayName }, payload: { kind: "chat", text },
     });
   }
 

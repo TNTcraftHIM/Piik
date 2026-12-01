@@ -38,10 +38,3 @@ export function collectAppBundleLayout(root, entrypoint, { pendingEntrypoint = f
   entries.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
   return { schema: 1, entrypoint, entries };
 }
-
-export function assertAppBundleLayout(root, layout) {
-  const actual = collectAppBundleLayout(root, layout.entrypoint);
-  if (JSON.stringify(actual) !== JSON.stringify(layout)) {
-    throw new Error("App bundle entries changed after its layout was embedded");
-  }
-}

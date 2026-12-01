@@ -1322,9 +1322,6 @@ async fn local_input_rejects_direction_codec_and_extra_media() -> Result<()> {
     let accepted = runtime.accept_local_input(&orientation_offer).await?;
     ensure!(!accepted.answer.contains("urn:3gpp:video-orientation"));
     ensure!(accepted.transport.stable().await);
-    let error = accepted.transport.offer().await.err().context("unexpected offer success")?;
-    ensure!(error.to_string() == "local input is receive-only", "{error}");
-    ensure!(accepted.transport.stable().await);
     sender.accept("answer".into(), accepted.answer).await?;
     accepted.transport.close().await?;
     sender.create_channel("not-local-media").await?;

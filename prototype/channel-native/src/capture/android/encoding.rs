@@ -167,7 +167,7 @@ impl Codec {
                     self.codec.release_output_buffer(buffer, false)?;
                     ensure!(
                         bytes.len() + if keyframe { self.config.len() } else { 0 }
-                            <= 4 * 1024 * 1024,
+                            <= crate::media::MAX_AU,
                         "Video access unit exceeds source limit"
                     );
                     if flags & 2 != 0 || flags & 8 != 0 {
@@ -302,7 +302,7 @@ fn run(
         let mut nanos = raw.nanos;
         if let Some((last_capture, last_pts)) = submitted {
             if explicit && raw.nanos == last_capture {
-                nanos = Clock::now()?;
+                nanos = Clock::now();
             }
             // MediaCodec reports whole microseconds.
             const NS_PER_MICROSECOND: u64 = 1_000;

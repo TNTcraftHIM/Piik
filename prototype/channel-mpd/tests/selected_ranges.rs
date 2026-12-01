@@ -16,7 +16,6 @@ fn selected_segment_base_ranges_match_actual_shaka_reads_and_retired_choices_do_
     let base = Url::parse("https://storage.googleapis.com/shaka-demo-assets/angel-one/dash.mpd")?;
     let limits = Limits {
         manifest_bytes: 1024 * 1024,
-        resources: 32768,
         heap_bytes: 64 * 1024 * 1024,
         stack_bytes: 1024 * 1024,
     };

@@ -9,7 +9,6 @@ use tokio::{
 };
 pub(super) const ARG: &str = "--piik-encoder-worker";
 const MAX_HEADER: usize = 64 * 1024;
-pub(super) const MAX_AU: usize = 4 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum Command {
@@ -37,7 +36,6 @@ pub(super) enum Reply {
         after: Option<i64>,
     },
     Au {
-        codec: VideoCodec,
         qpc: i64,
         keyframe: bool,
         non_reference: bool,
@@ -54,7 +52,6 @@ pub(super) async fn write_json<W: AsyncWrite + Unpin, T: Serialize>(
     value: &T,
 ) -> Result<()> {
     let header = serde_json::to_vec(value)?;
-    ensure!(header.len() <= MAX_HEADER, "capture IPC header too large");
     writer.write_u32_le(header.len() as u32).await?;
     writer.write_all(&header).await?;
     Ok(())
@@ -142,12 +139,11 @@ async fn encode(
         Some(Command::Stop) | None => return Ok(()),
         _ => bail!("expected encoding Start"),
     };
-    settings.validate()?;
     let clock = CaptureClock::new()?;
     let (requests, frames) = mpsc::channel(1);
     let (encoding, ended) =
         output::Encoding::start(settings, codec, execution, clock, timing, requests)?;
-    serve(receiver, stdout, frames, encoding, ended, clock, codec).await
+    serve(receiver, stdout, frames, encoding, ended, clock).await
 }
 
 async fn serve(
@@ -157,7 +153,6 @@ async fn serve(
     mut encoding: output::Encoding,
     mut ended: tokio::sync::oneshot::Receiver<()>,
     clock: CaptureClock,
-    codec: VideoCodec,
 ) -> Result<()> {
     let control = encoding.control();
     let mut gpu = None;
@@ -175,10 +170,7 @@ async fn serve(
                         let frame = gpu.as_ref().unwrap().receive(frame)?;
                         encoding.shared.input(Some(frame), keyframe)?;
                     }
-                    Some(Command::Read) => {
-                        ensure!(!read, "duplicate AU Read");
-                        read = true;
-                    }
+                    Some(Command::Read) => read = true,
                     Some(Command::Bitrate { bitrate }) => control.set_bitrate(bitrate)?,
                     Some(Command::RefreshLatest) => encoding.shared.input(None, true)?,
                     Some(Command::Stop) | None => break,
@@ -190,11 +182,9 @@ async fn serve(
                 },
                 frame = encoding.recv(), if read => match frame {
                     Some(Ok(frame)) => {
-                        ensure!(frame.bytes.len() <= MAX_AU, "encoding IPC AU too large");
                         write_json(
                             stdout,
                             &Reply::Au {
-                                codec,
                                 qpc: clock.presentation_qpc(frame.presentation_time),
                                 keyframe: frame.keyframe,
                                 non_reference: frame.vp8.is_some_and(|metadata| metadata.non_reference),
@@ -257,7 +247,6 @@ mod tests {
                 encoding,
                 ended,
                 CaptureClock::new()?,
-                VideoCodec::H264,
             );
             tokio::pin!(ipc);
             assert!(futures_util::poll!(&mut ipc).is_pending());
@@ -295,7 +284,6 @@ mod tests {
             encoding,
             ended,
             CaptureClock::new()?,
-            VideoCodec::H264,
         )
         .await
         .unwrap_err();

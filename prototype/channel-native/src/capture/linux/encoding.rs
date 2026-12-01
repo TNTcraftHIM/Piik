@@ -20,7 +20,6 @@ use tokio::sync::Notify;
 #[derive(Default)]
 struct State {
     stop: bool,
-    started: bool,
     done: bool,
     error: Option<String>,
     force: bool,
@@ -162,7 +161,7 @@ impl Encoding {
                 if state.done {
                     return state.error.take().map(|error| Err(anyhow!(error)));
                 }
-                state.stop || !state.started
+                state.stop
             };
             if waiting {
                 available.await;
@@ -591,7 +590,6 @@ async fn run(
         }
         gst::PadProbeReturn::Ok
     });
-    shared.state.lock().unwrap().started = true;
     shared.available.notify_waiters();
     let mut input = codec.input.sink();
     let mut messages = messages.filter(|message| {

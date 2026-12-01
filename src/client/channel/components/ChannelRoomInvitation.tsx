@@ -50,7 +50,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   const [retry, setRetry] = useState(0);
   const [includeInvite, setIncludeInvite] = useState(can(room, "manage"));
   const available = channel.connection === "connected" && room.available;
-  const busy = channel.invitationPending(room.id);
+  const busy = channel.pending.has(`invite:${room.id}`);
   const { getRoomInvite } = channel;
   useLayoutEffect(() => {
     // The active writer may have committed the replacement before the action replies.

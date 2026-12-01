@@ -21,34 +21,32 @@ for (const picker of architecturePickers) {
 }
 // Content and download links remain usable without scripts or release metadata.
 const releaseLabel = document.getElementById('download-release');
-if (releaseLabel) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  void fetch(DEFAULT_RELEASE_API_URL, {
-    credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-    signal: controller.signal, headers: { Accept: 'application/vnd.github+json' },
-  }).then(readReleaseMetadata)
-    .then(metadata => {
-      const release = parseReleaseMetadata(metadata);
-      if (!release?.publishedAt) return;
-      releaseLabel.querySelector('b').textContent = release.version;
-      const date = releaseLabel.querySelector('time');
-      date.dateTime = release.publishedAt;
-      date.textContent = release.publishedAt.slice(0, 10);
-      releaseLabel.hidden = false;
-      const { headline } = splitReleaseHeadline(metadata.body);
-      if (headline) {
-        const label = document.getElementById('download-headline');
-        for (const text of label.querySelectorAll('[lang]')) {
-          text.querySelector('strong').textContent = headline[text.lang].title;
-          const description = text.querySelector('span');
-          description.textContent = headline[text.lang].description;
-          description.hidden = !headline[text.lang].description;
-        }
-        label.hidden = false;
+const controller = new AbortController();
+const timeout = setTimeout(() => controller.abort(), 5000);
+void fetch(DEFAULT_RELEASE_API_URL, {
+  credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+  signal: controller.signal, headers: { Accept: 'application/vnd.github+json' },
+}).then(readReleaseMetadata)
+  .then(metadata => {
+    const release = parseReleaseMetadata(metadata);
+    if (!release?.publishedAt) return;
+    releaseLabel.querySelector('b').textContent = release.version;
+    const date = releaseLabel.querySelector('time');
+    date.dateTime = release.publishedAt;
+    date.textContent = release.publishedAt.slice(0, 10);
+    releaseLabel.hidden = false;
+    const { headline } = splitReleaseHeadline(metadata.body);
+    if (headline) {
+      const label = document.getElementById('download-headline');
+      for (const text of label.querySelectorAll('[lang]')) {
+        text.querySelector('strong').textContent = headline[text.lang].title;
+        const description = text.querySelector('span');
+        description.textContent = headline[text.lang].description;
+        description.hidden = !headline[text.lang].description;
       }
-    }).catch(() => {}).finally(() => clearTimeout(timeout));
-}
+      label.hidden = false;
+    }
+  }).catch(() => {}).finally(() => clearTimeout(timeout));
 const root = document.documentElement;
 const language = document.getElementById('language');
 const theme = document.getElementById('theme');
@@ -199,12 +197,12 @@ window.addEventListener('hashchange', () => revealGuide(location.hash));
 revealGuide(location.hash);
 
 const illustrations = document.querySelectorAll('.step-art');
-document.querySelectorAll('.step-art').forEach((control) => {
+illustrations.forEach((control) => {
   const replayScene = () =>
     control.getAnimations({ subtree: true }).forEach((animation) => {
       if (animation instanceof CSSAnimation) animation.currentTime = 0;
     });
-  (control.closest('li') ?? control).addEventListener('pointerenter', replayScene);
+  control.closest('li').addEventListener('pointerenter', replayScene);
   control.addEventListener('focus', replayScene);
   control.addEventListener('click', () => {
     control.focus({ preventScroll: true });

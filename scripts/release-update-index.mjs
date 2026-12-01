@@ -14,7 +14,7 @@ export function writeSignedUpdateIndex(release, outputDirectory) {
   if (!outputDirectory) throw new Error("A new output directory is required");
   const pem = process.env.PIIK_UPDATE_SIGNING_KEY;
   const trustedPublicKey = process.env.PIIK_UPDATE_PUBLIC_KEY;
-  if (!pem || !/^\s*-----BEGIN PRIVATE KEY-----/.test(pem)) {
+  if (!pem) {
     throw new Error("PIIK_UPDATE_SIGNING_KEY must contain a PKCS8 PEM private key");
   }
   if (!/^[0-9a-fA-F]{64}$/.test(trustedPublicKey ?? "")) {

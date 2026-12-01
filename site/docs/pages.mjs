@@ -34,11 +34,12 @@ export const pages = [
   if (!text) throw new Error('Missing help page title in ' + source);
   const chinese = path.startsWith('zh/');
   const anchors = new Map();
-  for (const [id, zh] of sectionAnchors[path.replace(/^zh\//, '')]) {
+  for (const [id, zh, repositorySlugs] of sectionAnchors[path.replace(/^zh\//, '')]) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('Invalid public anchor in ' + source + ': ' + id);
     if (chinese && !zh) continue;
     const legacy = chinese ? zh : id;
-    for (const key of new Set([id, legacy])) {
+    const repositorySlug = repositorySlugs?.[chinese ? 1 : 0] ?? legacy;
+    for (const key of new Set([id, legacy, repositorySlug])) {
       if (anchors.has(key)) throw new Error('Duplicate anchor in ' + source + ': ' + key);
       anchors.set(key, id);
     }
