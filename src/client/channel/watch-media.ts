@@ -1,8 +1,8 @@
 import { playbackOutput } from "../media/playback-output";
 import type Hls from "hls.js";
 import type { WatchByteSource, WatchTimeline, WatchFormat } from "./protocol";
-import { watchResourceUnavailable, hasWatchMediaSource, limitWatchReads, openWatchResource, watchDashMediaSource, watchReaderFailures, type WatchByteReader, type WatchResourceLease } from "./watch-resource";
-import { createWatchHlsLoader, watchHlsUrl, type WatchHlsDeadlineOwner } from "./watch-hls-loader";
+import { watchResourceUnavailable, hasWatchMediaSource, windowWatchReads, openWatchResource, watchDashMediaSource, watchReaderFailures, WATCH_MEDIA_RESPONSE_MS, type WatchByteReader, type WatchReadDeadline, type WatchResourceLease } from "./watch-resource";
+import { createWatchHlsLoader, watchHlsUrl } from "./watch-hls-loader";
 import { isWatchMp4, WatchMp4Media } from "./watch-mp4-media";
 import { watchElementFailure } from "./watch-media-failure";
 import { WatchDashMedia } from "./watch-dash-media";
@@ -92,7 +92,7 @@ export function waitForWatchMedia(media: Pick<WatchMedia, "read" | "listen">, si
 interface WatchResourceSource {
   resourceId: string;
   read: WatchByteReader;
-  hlsDeadlineOwner: WatchHlsDeadlineOwner;
+  deadline: WatchReadDeadline;
 }
 
 export class HTMLVideoMedia implements WatchMedia {
@@ -193,11 +193,19 @@ export class HTMLVideoMedia implements WatchMedia {
       if (hlsModule) source = watchHlsUrl(peer.resourceId);
       else {
         if (format === "file" && hasWatchMediaSource()) {
-          const bounded = limitWatchReads(peer.read);
-          const read: WatchByteReader = (id, offset, length, signal) => bounded(id, offset, length, signal).catch(error => {
-            signal.throwIfAborted();
-            throw error instanceof Error && watchReaderFailures.has(error.message) ? error : new Error("watch_media_failed");
-          });
+          const bounded = windowWatchReads(peer.read, peer.deadline);
+          // Our own progressive player: like a media element on a stalled download, a read that timed out is asked
+          // again in its place among the windows while the element waits. Each attempt lasts the reader's deadline.
+          const read: WatchByteReader = async (id, offset, length, signal) => {
+            for (;;) {
+              try { return await bounded(id, offset, length, signal); }
+              catch (error) {
+                signal.throwIfAborted();
+                if (error instanceof Error && error.message === "watch_media_timeout") continue;
+                throw error instanceof Error && watchReaderFailures.has(error.message) ? error : new Error("watch_media_failed");
+              }
+            }
+          };
           const first = await read(peer.resourceId, 0, 65536, this.lifetime.signal);
           this.lifetime.signal.throwIfAborted();
           if (isWatchMp4(first)) {
@@ -212,7 +220,7 @@ export class HTMLVideoMedia implements WatchMedia {
             }
           }
         }
-        source = signal => openWatchResource(peer.resourceId, peer.read, signal);
+        source = signal => openWatchResource(peer.resourceId, peer.read, peer.deadline, signal);
       }
     }
     if (typeof source === "function") {
@@ -241,7 +249,7 @@ export class HTMLVideoMedia implements WatchMedia {
     if (hlsModule) {
       const { Hls, watchHlsFailure } = hlsModule;
       const hls = this.hls = new Hls({ backBufferLength: 30, liveDurationInfinity: true, lowLatencyMode: false,
-        ...(hlsResource && { loader: createWatchHlsLoader(hlsResource.read, this.lifetime.signal, hlsResource.hlsDeadlineOwner) }) });
+        ...(hlsResource && { loader: createWatchHlsLoader(hlsResource.read, this.lifetime.signal, hlsResource.deadline) }) });
       this.hlsTimeline = new WatchHlsTimeline(hls, this.timeline);
       for (const event of [Hls.Events.AUDIO_TRACKS_UPDATED, Hls.Events.AUDIO_TRACK_SWITCHING, Hls.Events.AUDIO_TRACK_SWITCHED])
         hls.on(event, () => this.video.dispatchEvent(new Event("audiotracks")));
@@ -365,12 +373,11 @@ export function needsPeerWatchProbe(format?: WatchFormat): boolean {
 
 /** Native-supplied manifests resolve only opaque resources through their reader. */
 export function createResourceWatchMedia(source: { resourceId: string; format: WatchFormat }, read: WatchByteReader,
-  { hlsDeadlineOwner, timeline }: { hlsDeadlineOwner: WatchHlsDeadlineOwner; timeline?: WatchTimeline }): HTMLVideoMedia {
-  return new HTMLVideoMedia({ resourceId: source.resourceId, read, hlsDeadlineOwner }, source.format, timeline);
+  { deadline, timeline }: { deadline: WatchReadDeadline; timeline?: WatchTimeline }): HTMLVideoMedia {
+  return new HTMLVideoMedia({ resourceId: source.resourceId, read, deadline }, source.format, timeline);
 }
 
-/** Response budget for an individual local-player probe or iframe command. */
-export const WATCH_MEDIA_RESPONSE_MS = 5_000;
+export { WATCH_MEDIA_RESPONSE_MS };
 
 interface WatchHlsProbe {
   format: "hls";

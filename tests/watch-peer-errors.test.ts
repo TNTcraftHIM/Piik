@@ -35,7 +35,7 @@ test.each([
   const attached = nextHlsAttachment();
   const video = element(); vi.stubGlobal("document", { createElement: () => video });
   const media = createResourceWatchMedia({ resourceId: crypto.randomUUID(), format: "hls" },
-    async () => { throw Error("unused_read"); }, { hlsDeadlineOwner: "reader" });
+    async () => { throw Error("unused_read"); }, { deadline: "reader" });
   const player = new WatchPlayer("owned", false, media, () => {});
   try {
     const hls = await attached;
@@ -74,7 +74,7 @@ test.each([false, true])("initial HLS readiness uses the current failure with an
   const video = element();
   vi.stubGlobal("document", { createElement: () => video });
   const media = createResourceWatchMedia({ resourceId: crypto.randomUUID(), format: "hls" },
-    async () => { throw Error("unused_read"); }, { hlsDeadlineOwner: "reader" });
+    async () => { throw Error("unused_read"); }, { deadline: "reader" });
   const player = new WatchPlayer("owned", false, media, () => {});
   const controller = new AbortController();
   const read = media.read.bind(media);

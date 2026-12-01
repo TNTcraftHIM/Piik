@@ -33,7 +33,7 @@ export interface FileOwner {
   /** Rejects when this session no longer holds the file. */
   read(key: ChannelFileKey, offset: number, length: number): Promise<Uint8Array>;
   /** Answered with `written`, or with `cancelDownload` when the sink fails. */
-  write(key: ChannelFileKey, offset: number, bytes: Uint8Array<ArrayBuffer>, peer?: string): void;
+  write(key: ChannelFileKey, offset: number, bytes: Uint8Array<ArrayBuffer>): void;
   complete(key: ChannelFileKey): void;
   failed(key: ChannelFileKey, code: string): void;
 }
@@ -67,8 +67,8 @@ export class ByteDelivery {
     this.files = plans;
     this.project();
   }
-  control(peer: string, frame: string): void { this.demand(core => core.control(peer, frame), peer); }
-  chunk(peer: string, frame: Uint8Array): void { this.demand(core => core.chunk(peer, frame), peer); }
+  control(peer: string, frame: string): void { this.demand(core => core.control(peer, frame)); }
+  chunk(peer: string, frame: Uint8Array): void { this.demand(core => core.chunk(peer, frame)); }
   /** Both lanes of the pair are open, or one of them closed. */
   lane(peer: string, ready: boolean): void {
     this.current(core => ready ? core.peer_ready(peer) : core.peer_lost(peer));
@@ -139,19 +139,18 @@ export class ByteDelivery {
       this.invoke(runtime, core => this.plan(core));
     }).catch(() => { this.projecting = false; });
   }
-  private demand(work: (core: Core) => Effect[], peer?: string): void {
-    void this.ensure().then(runtime => this.invoke(runtime, work, peer)).catch(() => {});
+  private demand(work: (core: Core) => Effect[]): void {
+    void this.ensure().then(runtime => this.invoke(runtime, work)).catch(() => {});
   }
   private current(work: (core: Core) => Effect[]): void {
     if (this.runtime) void this.runtime.then(runtime => this.invoke(runtime, work)).catch(() => {});
   }
   private live(runtime: Runtime): boolean { return runtime.lifetime === this.lifetime && !runtime.lifetime.signal.aborted; }
-  private invoke(runtime: Runtime, work: (core: Core) => Effect[], peer?: string): void {
-    if (this.live(runtime)) this.effects(runtime, work(runtime.core), peer);
+  private invoke(runtime: Runtime, work: (core: Core) => Effect[]): void {
+    if (this.live(runtime)) this.effects(runtime, work(runtime.core));
   }
 
-  /** `peer` is the pair whose message produced these effects. */
-  private effects(runtime: Runtime, effects: Effect[], peer?: string): void {
+  private effects(runtime: Runtime, effects: Effect[]): void {
     // The frames of one reply come in one batch: its first failed send reports the request.
     const failed = new Set<string>();
     const sendFailed = (to: string, key: ByteKey, requestId: string) => (error: unknown) => {
@@ -196,7 +195,7 @@ export class ByteDelivery {
           settle?.(effect.type === "received" ? effect.result : effect.code);
           break;
         }
-        case "write": this.owner.write(effect.key, effect.offset, effect.bytes, peer); break;
+        case "write": this.owner.write(effect.key, effect.offset, effect.bytes); break;
         case "complete": this.owner.complete(effect.key); break;
         case "download_failed": this.owner.failed(effect.key, effect.code); break;
       }

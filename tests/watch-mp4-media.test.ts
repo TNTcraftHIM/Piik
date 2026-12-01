@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Movie, Track } from "mp4box";
 import { isWatchMp4, WatchMp4Media } from "../src/client/channel/watch-mp4-media";
 import { HTMLVideoMedia, canReceivePeerWatch, createResourceWatchMedia } from "../src/client/channel/watch-media";
-import { hasWatchMediaSource, limitWatchReads, type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
+import { hasWatchMediaSource, windowWatchReads, type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
 
 const runtime = vi.hoisted(() => ({ parsers: [] as unknown[], malformed: false, oversized: false }));
 vi.mock("mp4box", () => ({
@@ -134,7 +134,7 @@ test("retiring MP4 cancels its four adjacent reads, removes listeners and releas
   const read: WatchByteReader = async (_id, _offset, _length, signal) => {
     signals.push(signal); return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   };
-  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, limitWatchReads(read), first, new AbortController().signal, failed);
+  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, windowWatchReads(read, "player"), first, new AbortController().signal, failed);
   await media.open(); await vi.waitFor(() => expect(signals).toHaveLength(4));
   media.close(); await vi.waitFor(() => expect(signals.every(signal => signal.aborted)).toBe(true));
   expect((runtime.parsers[0] as Parser).releaseSample).toHaveBeenCalledTimes(32);
@@ -144,7 +144,7 @@ test("retiring MP4 cancels its four adjacent reads, removes listeners and releas
 
 test("backward seek releases old partial samples and resets only the adapter's release cursor", async () => {
   const video = setup(), read: WatchByteReader = async (_id, offset, length) => ({ ...first, bytes: new Uint8Array(Math.min(length, first.totalSize! - offset)), eof: offset + length >= first.totalSize! });
-  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, limitWatchReads(read), first, new AbortController().signal, vi.fn());
+  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, windowWatchReads(read, "player"), first, new AbortController().signal, vi.fn());
   await media.open(); const parser = runtime.parsers[0] as Parser;
   await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalled());
   const releasedBefore = parser.releaseSample.mock.calls.length;
@@ -163,7 +163,7 @@ test("back-buffer pruning survives input EOF and retires with the same playback 
     ...first, bytes: new Uint8Array(Math.min(length, first.totalSize! - offset)), eof: offset + length >= first.totalSize!,
   }));
   const failed = vi.fn();
-  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, limitWatchReads(read), first, new AbortController().signal, failed);
+  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, windowWatchReads(read, "player"), first, new AbortController().signal, failed);
   await media.open();
   await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledOnce());
   const readsAtEof = read.mock.calls.length;
@@ -181,7 +181,7 @@ test("back-buffer pruning survives input EOF and retires with the same playback 
 test("known codec capability rejection can retain the original SW/native URL path", async () => {
   const video = setup(), register = worker(); Source.isTypeSupported.mockReturnValue(false);
   const read = vi.fn<WatchByteReader>(async () => first);
-  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { hlsDeadlineOwner: "reader" });
+  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { deadline: "reader" });
   await media.read();
   expect(register).toHaveBeenCalledOnce(); expect(video.src).toContain("/__watch-media/");
   expect(URL.revokeObjectURL).toHaveBeenCalledOnce(); media.close();
@@ -190,10 +190,10 @@ test("known codec capability rejection can retain the original SW/native URL pat
 test("non-MP4 native-playable files keep SW; a malformed MP4 never retries another adapter", async () => {
   setup(); const register = worker();
   const webm = createResourceWatchMedia({ resourceId: id, format: "file" },
-    async () => ({ ...first, mimeType: "video/webm" }), { hlsDeadlineOwner: "reader" });
+    async () => ({ ...first, mimeType: "video/webm" }), { deadline: "reader" });
   await webm.read(); expect(runtime.parsers).toHaveLength(0); expect(register).toHaveBeenCalledOnce(); webm.close();
   register.mockClear(); runtime.malformed = true;
-  const mp4 = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { hlsDeadlineOwner: "reader" });
+  const mp4 = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { deadline: "reader" });
   await expect(mp4.ready(new AbortController().signal)).rejects.toThrow("watch_mp4_parse_failed");
   expect(register).not.toHaveBeenCalled(); mp4.close();
 });
@@ -201,7 +201,7 @@ test("non-MP4 native-playable files keep SW; a malformed MP4 never retries anoth
 test("Reader I/O errors stay source errors instead of falling through to SW", async () => {
   setup(); const register = worker(); const error = new Error("watch_source_retired");
   const media: HTMLVideoMedia = createResourceWatchMedia({ resourceId: id, format: "file" },
-    async () => { throw error; }, { hlsDeadlineOwner: "reader" });
+    async () => { throw error; }, { deadline: "reader" });
   expect(canReceivePeerWatch("file")).toBe(true);
   await expect(media.ready(new AbortController().signal)).rejects.toBe(error);
   expect(register).not.toHaveBeenCalled(); media.close();
@@ -216,7 +216,7 @@ test.each([
   const read = vi.fn<WatchByteReader>().mockRejectedValue(new Error(message));
   if (phase === "window") read.mockResolvedValueOnce(first);
   const failure = new Promise<void>(resolve => video.addEventListener("error", () => resolve(), { once: true }));
-  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { hlsDeadlineOwner: "reader" });
+  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { deadline: "reader" });
   try {
     await failure;
     await expect(media.read()).rejects.toMatchObject({ message: expected });
@@ -224,9 +224,28 @@ test.each([
   } finally { media.close(); }
 });
 
+test("a window whose read timed out is asked again in its place and playback continues", async () => {
+  const video = setup(), register = worker(), asked: number[] = [];
+  let timedOut = false;
+  const read = vi.fn<WatchByteReader>(async (_id, offset, length) => {
+    asked.push(offset);
+    if (offset === 65536 && !timedOut) { timedOut = true; throw new Error("watch_media_timeout"); }
+    const end = Math.min(offset + length, first.totalSize!);
+    return { ...first, bytes: new Uint8Array(end - offset), eof: end === first.totalSize };
+  });
+  const errors = vi.fn(); video.addEventListener("error", errors);
+  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { deadline: "reader" });
+  try {
+    await vi.waitFor(() => expect(Source.last?.endOfStream).toHaveBeenCalled());
+    expect(asked.filter(offset => offset === 65536)).toHaveLength(2);
+    expect(errors).not.toHaveBeenCalled(); expect(register).not.toHaveBeenCalled();
+    await expect(media.read()).resolves.toMatchObject({ readyState: 2 });
+  } finally { media.close(); }
+});
+
 test("a sample outside the MSE budget fails before segmentation or an alternate adapter", async () => {
   setup(); const register = worker(); runtime.oversized = true;
-  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { hlsDeadlineOwner: "reader" });
+  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { deadline: "reader" });
   await expect(media.ready(new AbortController().signal)).rejects.toThrow("watch_resource_limit");
   expect(Source.last.addSourceBuffer).not.toHaveBeenCalled(); expect(register).not.toHaveBeenCalled(); media.close();
 });
@@ -241,7 +260,7 @@ test.each([false, true])("MP4 module load failure never falls through to the URL
     await import("./fixtures/wasm-runtime");
     const { createResourceWatchMedia } = await import("../src/client/channel/watch-media");
     setup(); const register = worker(), lifetime = new AbortController();
-    const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { hlsDeadlineOwner: "reader" });
+    const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { deadline: "reader" });
     const failure = expect(media.ready(lifetime.signal)).rejects.toMatchObject(cancelled ? { name: "AbortError" } : { message: "watch_media_unsupported" });
     await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
     if (cancelled) lifetime.abort();

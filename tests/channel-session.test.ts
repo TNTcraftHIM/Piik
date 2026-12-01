@@ -8238,7 +8238,7 @@ async function setupRoomMedia(layered = false, localSessionId = "a", buffering?:
 /** One page's byte delivery and attachment owner, wired as the session wires them. */
 function deliveryPage(command: (command: ChannelCommand) => Promise<void>, lanes: ByteLanes) {
   const delivery: ByteDelivery = new ByteDelivery(lanes, {
-    read: (key, offset, length) => files.read(key, offset, length), write: (key, offset, bytes, peer) => files.write(key, offset, bytes, peer),
+    read: (key, offset, length) => files.read(key, offset, length), write: (key, offset, bytes) => files.write(key, offset, bytes),
     complete: key => files.complete(key), failed: (key, code) => files.failed(key, code),
   });
   const files: ChannelAttachments = new ChannelAttachments(command, delivery);

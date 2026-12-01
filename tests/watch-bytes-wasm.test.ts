@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, expect, test, vi } from "vitest";
 import { ByteDelivery, type ByteLanes, type FileOwner } from "../src/client/channel/byte-delivery";
 import { readWatchBytes } from "../src/client/channel/watch-bytes";
-import { WATCH_MEDIA_RESPONSE_MS } from "../src/client/channel/watch-media";
+import { WATCH_MEDIA_RESPONSE_MS, windowWatchReads } from "../src/client/channel/watch-resource";
 import * as hosting from "../src/client/channel/hosting";
 import type { ChannelFileKey, WatchBytePlan } from "../src/client/channel/protocol";
 
@@ -122,7 +122,9 @@ async function viewerAndProvider(providerPlan = true) {
   const source_ = provider(rust, providerId, { ...plan, upstream: null, downstream: [viewerId], receiving: false }, [[viewerId, ["owned"]]], content,
     (_peer, kind, data) => kind === "chunk" ? viewer.chunk(providerId, data as Uint8Array) : viewer.control(providerId, data as string));
   if (!providerPlan) source_.update([]);
-  const read = (offset: number, length: number, signal = new AbortController().signal) => readWatchBytes(viewer, { roomId: "owned", activityId, resourceId }, offset, length, signal);
+  // As every player reads: through one window of reads that holds the reader's deadline.
+  const windowed = windowWatchReads((_id, offset, length, signal) => readWatchBytes(viewer, { roomId: "owned", activityId, resourceId }, offset, length, signal), "reader");
+  const read = (offset: number, length: number, signal = new AbortController().signal) => windowed(resourceId, offset, length, signal);
   return { rust, viewer, viewerId, providerId, plan, pulls, content, read, source: source_, setOpen: (value: boolean) => { open = value; }, setAnswer: (value: boolean) => { answer = value; } };
 }
 

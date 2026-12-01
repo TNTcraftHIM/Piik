@@ -823,7 +823,7 @@ test.each(["before", "after"])("a new room writer completes a pending download w
     if (timing === "before") rejectOldReceive(new Error("retired_writer"));
     files.update("endpoint", scope, [{ roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author",
       sourceId: "source", upstream: "source", downstream: [], receiving: true }], [room("current")]);
-    files.write(key, 0, new TextEncoder().encode("GIF89a"), "source");
+    files.write(key, 0, new TextEncoder().encode("GIF89a"));
     await vi.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(file));
     if (timing === "after") rejectOldReceive(new Error("retired_writer"));
     await oldReceive.catch(() => {});
@@ -859,6 +859,26 @@ test.each([
   } finally { files.reset(); vi.unstubAllGlobals(); }
 });
 
+test("the card follows written bytes and the upstream's lane: receiving, connecting with bytes held, receiving again", async () => {
+  const lanes = new Set(["source"]);
+  const command = vi.fn(async (_command: ChannelCommand) => {}), files = setup(command, undefined, peer => lanes.has(peer));
+  stubTransferStorage({ getFileHandle: async () => ({ createWritable: async () => ({ write: async () => {}, abort: async () => {} }) }), removeEntry: async () => {} });
+  const room = { id: key.roomId, can: ["read"], available: true } as ChannelRoom;
+  const plan = { roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author", sourceId: "source", upstream: "source", downstream: [], receiving: true };
+  files.update("endpoint", { domainId: "domain", userId: "self" }, [plan], [room]);
+  const download = files.download(key, attachment); void download.catch(() => {});
+  try {
+    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 0, state: "waiting" }));
+    // A write is evidence that bytes arrive, whoever handed the extent to the sink.
+    files.write(key, 0, Uint8Array.of(1, 2));
+    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 2, state: "receiving" }));
+    lanes.delete("source"); files.peerState("source");
+    expect(files.progress(key)).toMatchObject({ received: 2, state: "connecting" });
+    lanes.add("source"); files.peerState("source");
+    expect(files.progress(key)).toMatchObject({ received: 2, state: "receiving" });
+  } finally { files.reset(); vi.unstubAllGlobals(); }
+});
+
 test.each(["write", "peer", "start"] as const)("a %s failure reports its cause and removes the partial download", async failure => {
   const command = vi.fn(async (_command: ChannelCommand) => {}), files = setup(command);
   const abort = vi.fn(async () => {}), removeEntry = vi.fn(async () => {});
@@ -871,7 +891,7 @@ test.each(["write", "peer", "start"] as const)("a %s failure reports its cause a
     const rejected = expect(files.download(key, attachment)).rejects.toThrow(code);
     if (failure !== "start") {
       await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
-      if (failure === "write") files.write(key, 0, Uint8Array.of(1), "source");
+      if (failure === "write") files.write(key, 0, Uint8Array.of(1));
       else files.failed(key, "interrupted");
     }
     await rejected;
@@ -954,11 +974,11 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
   try {
     await vi.waitFor(() => expect(files.progress(key)).toEqual({ received: 0, total: attachment.size, state: "waiting" }));
     expect(files.progress(key)).toBe(files.progress(key)); // Stable useSyncExternalStore snapshot.
-    files.write(key, 0, Uint8Array.of(1, 2, 3), "source");
+    files.write(key, 0, Uint8Array.of(1, 2, 3));
     await vi.waitFor(() => expect(finishWrite).toBeTypeOf("function"));
     expect(files.progress(key)?.received).toBe(0); expect(written).not.toHaveBeenCalled();
     const firstWrite = finishWrite;
-    files.write(key, 3, Uint8Array.of(4), "source");
+    files.write(key, 3, Uint8Array.of(4));
     const sourceGone = { ...plan, sourceId: null, upstream: null };
     files.update("endpoint", scope, [sourceGone], [room]);
     finishWrite();
@@ -977,15 +997,15 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     const queuedWrite = finishWrite;
     queuedWrite();
     await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 4, state: "connecting" }));
-    // The newly selected upstream may already have an open room connection.
+    // The newly selected upstream may already have an open room connection: written bytes and an open lane say receiving.
     files.update("endpoint", scope, [plan], [room]);
-    expect(files.progress(key)).toMatchObject({ received: 4, state: "waiting" });
+    expect(files.progress(key)).toMatchObject({ received: 4, state: "receiving" });
     files.update("endpoint", scope, [alternate], [room]);
     expect(files.progress(key)).toMatchObject({ received: 4, state: "connecting" });
     files.peerState("source");
     expect(files.progress(key)).toMatchObject({ received: 4, state: "connecting" });
     openPeers.add("alternate");
-    files.write(key, 4, Uint8Array.of(4), "alternate");
+    files.write(key, 4, Uint8Array.of(4));
     await vi.waitFor(() => expect(finishWrite).not.toBe(queuedWrite));
     const resumedWrite = finishWrite;
     resumedWrite();
@@ -999,8 +1019,8 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     expect(files.progress(key)).toMatchObject({ received: 5, state: "connecting" });
     openPeers.add("alternate");
     files.peerState("alternate");
-    expect(files.progress(key)).toMatchObject({ received: 5, state: "waiting" });
-    files.write(key, 0, Uint8Array.of(1, 2, 3), "alternate");
+    expect(files.progress(key)).toMatchObject({ received: 5, state: "receiving" });
+    files.write(key, 0, Uint8Array.of(1, 2, 3));
     await vi.waitFor(() => expect(finishWrite).not.toBe(resumedWrite));
     const oldWrite = finishWrite;
     const cancellationSnapshots: boolean[] = [];
@@ -1036,7 +1056,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     expect(written).toHaveBeenCalledTimes(3);
     expect(cancel).toHaveBeenCalledTimes(retiredCancels);
     expect(save).not.toHaveBeenCalled();
-    files.write(key, 0, new TextEncoder().encode("GIF89a"), "source");
+    files.write(key, 0, new TextEncoder().encode("GIF89a"));
     await vi.waitFor(() => expect(finishWrite).not.toBe(oldWrite));
     finishWrite();
     await retry;
@@ -1155,7 +1175,7 @@ test("a late receive timeout preserves the completed session file until cache cl
       roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author",
       sourceId: "source", upstream: "source", downstream: [], receiving: true,
     }], [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[]);
-    files.write(key, 0, new TextEncoder().encode("GIF89a"), "source");
+    files.write(key, 0, new TextEncoder().encode("GIF89a"));
     await expect(read).resolves.toBe(file);
     rejectReceive(new Error("request_timeout"));
     await new Promise<void>(resolve => setTimeout(resolve, 0));

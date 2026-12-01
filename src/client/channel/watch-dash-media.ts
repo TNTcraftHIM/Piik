@@ -1,6 +1,6 @@
 import type shaka from "shaka-player";
 import { attachWatchDashReader } from "./watch-dash-loader";
-import { watchReaderFailures, type WatchByteReader } from "./watch-resource";
+import { watchReaderFailures, type WatchByteReader, type WatchReadDeadline } from "./watch-resource";
 
 function dashFailure(error: unknown, fromReader: boolean): Error {
   // Never expose Shaka's data array, which can contain resource URLs or platform diagnostics.
@@ -41,7 +41,7 @@ export class WatchDashMedia {
   private closed = false;
   constructor(
     private video: HTMLVideoElement,
-    private source: string | { resourceId: string; read: WatchByteReader },
+    private source: string | { resourceId: string; read: WatchByteReader; deadline: WatchReadDeadline },
     private signal: AbortSignal,
     private failed: (error: Error) => void,
   ) {}
@@ -67,7 +67,7 @@ export class WatchDashMedia {
         });
         url = this.source;
       } else {
-        this.bridge = attachWatchDashReader(library, player, this.source.read, this.signal);
+        this.bridge = attachWatchDashReader(library, player, this.source.read, this.source.deadline, this.signal);
         url = this.bridge.url(this.source.resourceId);
       }
       player.addEventListener("error", (event) => {

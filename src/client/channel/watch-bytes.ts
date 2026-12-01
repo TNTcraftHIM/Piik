@@ -1,6 +1,5 @@
 import type { ByteDelivery, WatchKey } from "./byte-delivery";
 import type { WatchByteSource } from "./protocol";
-import { WATCH_MEDIA_RESPONSE_MS } from "./watch-media";
 import type { WatchByteResult } from "./watch-resource";
 
 export const sameWatchByteSource = (a: WatchByteSource, b: WatchByteSource | null | undefined) => a.sessionId === b?.sessionId && a.resourceId === b.resourceId && a.format === b.format;
@@ -11,14 +10,14 @@ const readFailures: Readonly<Record<string, string>> = {
   invalid_range: "invalid_watch_range", invalid_response: "invalid_watch_response", source_failed: "watch_source_failed",
 };
 
-/** A viewer's read of a watch resource. It ends with the reply, a code, its signal, or the media response deadline. */
+/** A viewer's read in the engine. It ends with the reply, a code, or its signal; the player's read window owns its deadline. */
 export function readWatchBytes(delivery: Pick<ByteDelivery, "read" | "cancel">, key: WatchKey, offset: number, length: number, signal: AbortSignal): Promise<WatchByteResult> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    let id: string | undefined, timer: ReturnType<typeof setTimeout> | undefined, done = false;
+    let id: string | undefined, done = false;
     const finish = (outcome: WatchByteResult | Error) => {
       if (done) return;
-      done = true; clearTimeout(timer); signal.removeEventListener("abort", abort);
+      done = true; signal.removeEventListener("abort", abort);
       outcome instanceof Error ? reject(outcome) : resolve(outcome);
     };
     const end = (error: Error) => {
@@ -34,7 +33,6 @@ export function readWatchBytes(delivery: Pick<ByteDelivery, "read" | "cancel">, 
         id = readId;
         // A read that ended while the runtime loaded is no longer wanted.
         if (done) delivery.cancel(readId);
-        else timer = setTimeout(() => end(new Error("watch_media_timeout")), WATCH_MEDIA_RESPONSE_MS);
       }, error => finish(error instanceof Error ? error : new Error(String(error))));
   });
 }

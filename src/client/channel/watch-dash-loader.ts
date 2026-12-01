@@ -3,7 +3,7 @@ import {
   mediaFragmentBytes,
   mediaManifestBytes,
 } from "../../shared/media-resource";
-import { limitWatchReads, type WatchByteReader } from "./watch-resource";
+import { windowWatchReads, type WatchByteReader, type WatchReadDeadline } from "./watch-resource";
 import { readWatchWindows } from "./watch-read-windows";
 
 /** One Shaka player binds one opaque Native resource graph; no origin URLs cross this adapter. */
@@ -11,11 +11,12 @@ export function attachWatchDashReader(
   library: typeof shaka,
   player: shaka.Player,
   read: WatchByteReader,
+  deadline: WatchReadDeadline,
   lifetime: AbortSignal,
 ) {
   const scheme = `piikwatch${crypto.randomUUID().replaceAll("-", "")}`,
     base = `${scheme}://source/`;
-  const bounded = limitWatchReads(read),
+  const bounded = windowWatchReads(read, deadline),
     requests = new Set<AbortController>();
   const unavailable = () => new Error("watch_source_unavailable");
   const parse = (

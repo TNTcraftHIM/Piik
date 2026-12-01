@@ -140,7 +140,6 @@ export class ChannelAttachments implements FileOwner {
     const previous = this.rooms;
     const authorized = new Set(rooms.filter(room => can(room, "read")).map(room => room.id));
     plans = plans.filter(plan => authorized.has(plan.roomId) && !this.messageRemoved(plan));
-    const previousPlans = this.plans;
     this.rooms = rooms; this.plans = plans;
     this.delivery.setFiles(plans);
     let changed = this.availability.update(scope, previous);
@@ -156,9 +155,7 @@ export class ChannelAttachments implements FileOwner {
         continue;
       }
       if (!entry.progress || entry.progress.state === "finishing") continue;
-      const receiving = entry.progress.state === "receiving"
-        && this.filePlan(entry.key, previousPlans)?.upstream === plan?.upstream;
-      const state = this.transferState(plan, receiving);
+      const state = this.transferState(plan, entry.progress.received);
       if (state !== entry.progress.state) { entry.progress = { ...entry.progress, state }; changed = true; }
     }
     for (const [id, download] of this.downloads) {
@@ -214,10 +211,11 @@ export class ChannelAttachments implements FileOwner {
     return plans.find(plan => plan.roomId === key.roomId && plan.messageSeq === key.messageSeq && plan.attachment.id === key.attachmentId);
   }
 
-  private transferState(plan?: ChannelFilePlan, receiving = false): AttachmentProgress["state"] {
+  /** A written byte is evidence that bytes arrive; the plan and the upstream's lane say whether more can. */
+  private transferState(plan: ChannelFilePlan | undefined, received: number): AttachmentProgress["state"] {
     if (!plan?.sourceId) return "waiting-source";
     if (!plan.upstream || !this.fileDataReady(plan.upstream, plan.roomId)) return "connecting";
-    return receiving ? "receiving" : "waiting";
+    return received > 0 ? "receiving" : "waiting";
   }
 
   private matchesPlan(source: Pick<Source, "key" | "attachment">): boolean {
@@ -523,7 +521,7 @@ export class ChannelAttachments implements FileOwner {
     for (const plan of this.plans.filter(plan => plan.upstream === peer)) {
       const entry = this.sinks.get(fileKeyString({ roomId: plan.roomId, messageSeq: plan.messageSeq, attachmentId: plan.attachment.id }));
       if (!entry?.progress || entry.progress.state === "finishing") continue;
-      const state = this.transferState(plan, entry.progress.state === "receiving");
+      const state = this.transferState(plan, entry.progress.received);
       if (state !== entry.progress.state) { entry.progress = { ...entry.progress, state }; this.changed(); }
     }
   }
@@ -602,7 +600,7 @@ export class ChannelAttachments implements FileOwner {
       const consumers = new Set<symbol>();
       const plan = this.filePlan(key);
       entry = { key, attachment, consumers, ready: this.createSink(key, consumers),
-        progress: { received: 0, total: attachment.size, state: plan ? this.transferState(plan) : "waiting" } };
+        progress: { received: 0, total: attachment.size, state: plan ? this.transferState(plan, 0) : "waiting" } };
       this.sinks.set(id, entry);
       this.requestReceive(entry);
     }
@@ -664,15 +662,14 @@ export class ChannelAttachments implements FileOwner {
     }
   }
   /** One write at a time, in file order; the sink answers with `written`, or fails and cancels the download. */
-  write(key: ChannelFileKey, offset: number, bytes: Uint8Array<ArrayBuffer>, peer?: string): void {
+  write(key: ChannelFileKey, offset: number, bytes: Uint8Array<ArrayBuffer>): void {
     this.sinkWork(key, async (entry, sink) => {
       await sink.writer.write({ type: "write", position: offset, data: bytes }).catch(throwStorageError);
       sink.lifetime.signal.throwIfAborted();
       if (this.sinks.get(fileKeyString(key)) !== entry || !entry.progress) return;
       // Count the completed write even when the selected upstream is no longer live.
-      const progress = entry.progress, plan = this.filePlan(key);
-      const receiving = progress.state === "receiving" || (peer !== undefined && plan?.upstream === peer);
-      entry.progress = { ...progress, received: offset + bytes.length, state: this.transferState(plan, receiving) };
+      const received = offset + bytes.length;
+      entry.progress = { ...entry.progress, received, state: this.transferState(this.filePlan(key), received) };
       this.changed();
       this.delivery.written(key, offset, bytes.length);
     });

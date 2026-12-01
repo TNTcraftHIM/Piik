@@ -195,7 +195,7 @@ test("a browser registration refusal reaches readiness as a page capability fail
   vi.stubGlobal("navigator", { serviceWorker: Object.assign(new EventTarget(), { register: async () => {
     throw new DOMException("An SSL certificate error occurred when fetching the script.", "SecurityError");
   } }) });
-  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "file" }, vi.fn(), { hlsDeadlineOwner: "reader" });
+  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "file" }, vi.fn(), { deadline: "reader" });
   const waiting = media.ready(new AbortController().signal);
   await expect(waiting).rejects.toThrow("watch_peer_unavailable"); media.close();
 });
@@ -232,7 +232,7 @@ test("HLS can receive through the Reader when Service Workers are unavailable", 
   await probeWatchHls();
   expect(canReceivePeerWatch("hls")).toBe(false);
   const v = video(); vi.stubGlobal("document", { createElement: () => v });
-  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "hls" }, vi.fn(), { hlsDeadlineOwner: "reader" });
+  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "hls" }, vi.fn(), { deadline: "reader" });
   await expect(media.ready(new AbortController().signal)).rejects.toThrow("watch_peer_requires_secure_context"); media.close();
 });
 

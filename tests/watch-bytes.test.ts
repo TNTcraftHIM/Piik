@@ -4,6 +4,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ByteDelivery } from "../src/client/channel/byte-delivery";
 import { readWatchBytes } from "../src/client/channel/watch-bytes";
 import { createResourceWatchMedia, WATCH_MEDIA_RESPONSE_MS } from "../src/client/channel/watch-media";
+import { windowWatchReads, type WatchByteReader } from "../src/client/channel/watch-resource";
+import { read_window } from "../prototype/channel-browser/pkg/piik_channel_browser";
 import * as hosting from "../src/client/channel/hosting";
 import type { WatchBytePlan } from "../src/client/channel/protocol";
 
@@ -59,9 +61,10 @@ test("a read waits for its reply without polling within the media response deadl
 
 test("a read that passes its deadline is cancelled in the engine and rejected with the timeout outcome", async () => {
   vi.useFakeTimers();
-  const { delivery, core, read, answer } = setup();
+  const { delivery, core, answer } = setup();
+  const read = windowWatchReads((resourceId, offset, length, signal) => readWatchBytes(delivery, { ...key, resourceId }, offset, length, signal), "reader");
   try {
-    const reading = read(0, 1024);
+    const reading = read(key.resourceId, 0, 1024, new AbortController().signal);
     const timedOut = expect(reading).rejects.toThrow("watch_media_timeout");
     await vi.advanceTimersByTimeAsync(0);
     expect(core.reads).toHaveLength(1);
@@ -71,6 +74,47 @@ test("a read that passes its deadline is cancelled in the engine and rejected wi
     // A late reply finds no read.
     answer(reply(core.reads[0], [1]));
     expect(vi.getTimerCount()).toBe(0);
+  } finally { delivery.reset(); }
+});
+
+test("a read that waits for a place past its deadline is rejected with the timeout and never reaches its reader", async () => {
+  vi.useFakeTimers();
+  // Reads that hold their places past every deadline: the wrapper's window, not the reader, makes the late read wait.
+  const reader = vi.fn<WatchByteReader>(() => new Promise<never>(() => {}));
+  const read = windowWatchReads(reader, "reader");
+  for (let index = 0; index < read_window(); index++) void read(key.resourceId, index, 1, new AbortController().signal).catch(() => {});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reader).toHaveBeenCalledTimes(read_window());
+  const late = read(key.resourceId, read_window(), 1, new AbortController().signal);
+  const timedOut = expect(late).rejects.toThrow("watch_media_timeout");
+  await vi.advanceTimersByTimeAsync(WATCH_MEDIA_RESPONSE_MS);
+  await timedOut;
+  expect(reader).toHaveBeenCalledTimes(read_window());
+});
+
+test("a read whose runtime load outlasts its deadline is rejected and cancelled when its id arrives", async () => {
+  vi.useFakeTimers();
+  const { delivery, core } = setup();
+  delivery.reset();
+  let loaded!: () => void;
+  const loading = new Promise<void>(resolve => { loaded = resolve; });
+  vi.mocked(hosting.loadRoomHosting).mockImplementationOnce(async () => {
+    await loading;
+    return { initializeRuntime: async () => {}, encode_control: (value: string) => new TextEncoder().encode(value),
+      ByteDelivery: class { constructor() { return core; } } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>;
+  });
+  delivery.update(sessionId, [], [{ peerId: peer, rooms: [roomId] }]);
+  const read = windowWatchReads((resourceId, offset, length, signal) => readWatchBytes(delivery, { ...key, resourceId }, offset, length, signal), "reader");
+  try {
+    const reading = read(key.resourceId, 0, 1, new AbortController().signal);
+    const timedOut = expect(reading).rejects.toThrow("watch_media_timeout");
+    await vi.advanceTimersByTimeAsync(WATCH_MEDIA_RESPONSE_MS);
+    await timedOut;
+    expect(core.reads).toEqual([]);
+    loaded();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(core.reads).toHaveLength(1);
+    expect(core.cancels).toEqual(core.reads);
   } finally { delivery.reset(); }
 });
 
@@ -132,7 +176,7 @@ test.each(["response", "source failure", "cancel"] as const)("HLS reads carry th
     vi.spyOn(Hls.prototype, "attachMedia").mockImplementation(function (this: Hls) { resolve(this); });
   });
   const media = createResourceWatchMedia(hlsSource, (id, offset, length, signal) =>
-    readWatchBytes(delivery, { ...key, resourceId: id }, offset, length, signal), { hlsDeadlineOwner: "reader" });
+    readWatchBytes(delivery, { ...key, resourceId: id }, offset, length, signal), { deadline: "reader" });
   try {
     const { config } = await attached;
     expect(supported).toHaveBeenCalledOnce();

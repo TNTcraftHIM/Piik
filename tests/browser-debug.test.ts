@@ -60,7 +60,7 @@ describe("Browser diagnostics", () => {
       const forwarded = await preparePageSuppliedWatchMedia(page, source, signal, candidate);
       try {
         expect(read.mock.calls).toEqual([[candidate], [candidate]]);
-        expect(openResource).toHaveBeenCalledExactlyOnceWith(source.resourceId, expect.any(Function), expect.any(AbortSignal));
+        expect(openResource).toHaveBeenCalledExactlyOnceWith(source.resourceId, expect.any(Function), "player", expect.any(AbortSignal));
         page.close();
         expect(disposePage).not.toHaveBeenCalled();
         expect(releaseResource).not.toHaveBeenCalled();

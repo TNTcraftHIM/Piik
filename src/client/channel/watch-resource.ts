@@ -18,24 +18,39 @@ export const watchReaderFailures: ReadonlySet<string> = new Set([
   "watch_media_credentials_unavailable", "watch_media_size_unavailable", "watch_media_range_unsupported", "watch_media_encoding_unsupported",
 ]);
 
-/** All media requests in one player share one window of reads; a read beyond it waits its turn. */
-export function limitWatchReads(read: WatchByteReader): WatchByteReader {
+/** Response budget for an individual local-player probe or iframe command, and for a room read. */
+export const WATCH_MEDIA_RESPONSE_MS = 5_000;
+
+/** Who ends a read that never answers: the reader's media response deadline, for the room's route whose reads wait
+ * while it is repaired, or the player's own load policy, for a page source that answers or closes. */
+export type WatchReadDeadline = "reader" | "player";
+
+/** A player's reads: one window of them out at once, a read beyond it waits its turn, and with the reader's
+ * deadline each read ends `WATCH_MEDIA_RESPONSE_MS` after its call, wherever it waits. */
+export function windowWatchReads(read: WatchByteReader, deadline: WatchReadDeadline): WatchByteReader {
   let active = 0;
   const waiting = new Set<() => void>();
   return async (resourceId, offset, length, signal) => {
-    await new Promise<void>((resolve, reject) => {
-      const start = () => { signal.removeEventListener("abort", abort); active++; resolve(); };
-      const abort = () => { waiting.delete(start); reject(signal.reason); };
-      if (signal.aborted) { reject(signal.reason); return; }
-      if (active < read_window()) start();
-      else { waiting.add(start); signal.addEventListener("abort", abort, { once: true }); }
-    });
-    try { signal.throwIfAborted(); return await read(resourceId, offset, length, signal); }
-    finally {
-      active--;
-      const next = waiting.values().next().value;
-      if (next) { waiting.delete(next); next(); }
-    }
+    signal.throwIfAborted();
+    const expiry = new AbortController(), reading = AbortSignal.any([signal, expiry.signal]);
+    const timer = deadline === "reader" ? setTimeout(() => expiry.abort(), WATCH_MEDIA_RESPONSE_MS) : undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const start = () => { reading.removeEventListener("abort", abort); active++; resolve(); };
+        const abort = () => { waiting.delete(start); reject(reading.reason); };
+        if (active < read_window()) start();
+        else { waiting.add(start); reading.addEventListener("abort", abort, { once: true }); }
+      });
+      try { reading.throwIfAborted(); return await read(resourceId, offset, length, reading); }
+      finally {
+        active--;
+        const next = waiting.values().next().value;
+        if (next) { waiting.delete(next); next(); }
+      }
+    } catch (error) {
+      if (expiry.signal.aborted && !signal.aborted) throw new Error("watch_media_timeout");
+      throw error;
+    } finally { clearTimeout(timer); }
   };
 }
 
@@ -60,7 +75,7 @@ const workerPath = "/watch-media-worker.js";
 const resourceIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 /** A page owns the reader lease; the worker holds only the current fetch's port. */
-export async function openWatchResource(resourceId: string, read: WatchByteReader, signal: AbortSignal): Promise<WatchResourceLease> {
+export async function openWatchResource(resourceId: string, read: WatchByteReader, deadline: WatchReadDeadline, signal: AbortSignal): Promise<WatchResourceLease> {
   signal.throwIfAborted();
   const unavailable = watchResourceUnavailable();
   if (unavailable) throw new Error(unavailable);
@@ -93,7 +108,7 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
   signal.throwIfAborted();
   const leaseId = crypto.randomUUID(), requests = new Set<AbortController>();
   let closed = false;
-  const readBounded = limitWatchReads(read);
+  const readBounded = windowWatchReads(read, deadline);
   const message = (event: MessageEvent) => {
     if (event.source !== navigator.serviceWorker.controller || event.data?.type !== "watch_resource_open" || event.data.leaseId !== leaseId) return;
     const port = event.ports[0], id: unknown = event.data.resourceId;

@@ -371,7 +371,7 @@ export class ChannelSession {
     drop: (peer, label) => this.media.cancelChunks(peer, label),
   }, {
     read: (key, offset, length) => this.attachments.read(key, offset, length),
-    write: (key, offset, bytes, peer) => this.attachments.write(key, offset, bytes, peer),
+    write: (key, offset, bytes) => this.attachments.write(key, offset, bytes),
     complete: key => this.attachments.complete(key),
     failed: (key, code) => this.attachments.failed(key, code),
   });
@@ -3359,7 +3359,7 @@ export class ChannelSession {
           debugEvent("watch", "first-peer-bytes", { activityId: id });
         }
         return result;
-      }, { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode, manual);
+      }, { deadline: "reader", timeline: activity.playback.timeline }), mode, manual);
       return;
     }
     const url = activity.source.kind === "media" ? activity.source.url : activity.source.mediaUrl;
