@@ -109,7 +109,7 @@ where
 
 struct Pending {
     transaction: TransactionId,
-    packets: VecDeque<Vec<u8>>,
+    packets: VecDeque<(SocketAddr, Vec<u8>)>,
 }
 pub(super) enum Change {
     Ready(Candidate),
@@ -132,8 +132,7 @@ pub(super) struct Endpoint {
     server: SocketAddr,
     client: Client,
     pub relay: Option<SocketAddr>,
-    pending: HashMap<SocketAddr, Pending>,
-    peers: HashSet<SocketAddr>,
+    pending: HashMap<std::net::IpAddr, Pending>,
     received_at: Instant,
 }
 impl Endpoint {
@@ -186,7 +185,6 @@ impl Endpoint {
             client,
             relay: None,
             pending: HashMap::new(),
-            peers: HashSet::new(),
             received_at: Instant::now(),
         })
     }
@@ -258,7 +256,7 @@ impl Endpoint {
         }
         // Pending permission traffic is finite UDP work; it cannot become a
         // second unbounded media queue or block another physical peer's pump.
-        if if self.pending.contains_key(&peer) {
+        if if self.pending.contains_key(&peer.ip()) {
             1
         } else {
             2
@@ -266,11 +264,8 @@ impl Endpoint {
         {
             return Ok(());
         }
-        if !self.peers.contains(&peer) && self.peers.len() >= LIMIT {
-            return Ok(());
-        }
-        if let Some(pending) = self.pending.get_mut(&peer) {
-            pending.packets.push_back(bytes);
+        if let Some(pending) = self.pending.get_mut(&peer.ip()) {
+            pending.packets.push_back((peer, bytes));
             return Ok(());
         }
         if let Some(transaction) = self
@@ -278,12 +273,11 @@ impl Endpoint {
             .relay(relay)?
             .create_permission(Instant::now(), peer)?
         {
-            self.peers.insert(peer);
             self.pending.insert(
-                peer,
+                peer.ip(),
                 Pending {
                     transaction,
-                    packets: VecDeque::from([bytes]),
+                    packets: VecDeque::from([(peer, bytes)]),
                 },
             );
         }
@@ -322,11 +316,11 @@ impl Endpoint {
                 ClientEvent::CreatePermissionResponse(transaction, peer) => {
                     if self
                         .pending
-                        .get(&peer)
+                        .get(&peer.ip())
                         .is_some_and(|p| p.transaction == transaction)
                     {
-                        let pending = self.pending.remove(&peer).unwrap();
-                        for bytes in pending.packets {
+                        let pending = self.pending.remove(&peer.ip()).unwrap();
+                        for (peer, bytes) in pending.packets {
                             let _ = self
                                 .client
                                 .relay(self.relay.unwrap())
@@ -413,7 +407,7 @@ mod tests {
         relayaddr::RelayedAddress,
     };
 
-    async fn allocation(socket: UdpSocket, relay: Option<SocketAddr>) -> Result<()> {
+    async fn allocation(socket: &UdpSocket, relay: Option<SocketAddr>) -> Result<()> {
         let mut buffer = [0; 2048];
         for authenticated in [false, true] {
             let (size, from) = socket.recv_from(&mut buffer).await?;
@@ -454,6 +448,109 @@ mod tests {
         Ok(())
     }
 
+    async fn receive(socket: &UdpSocket) -> Result<(Message, SocketAddr)> {
+        let mut buffer = [0; 2048];
+        let (size, from) = socket.recv_from(&mut buffer).await?;
+        let mut message = Message::new();
+        message.unmarshal_binary(&buffer[..size])?;
+        Ok((message, from))
+    }
+
+    async fn permission_io(peer: &Transport, socket: &UdpSocket, relay: SocketAddr) -> Result<()> {
+        use rtc_turn::proto::{data::Data, peeraddr::PeerAddress};
+        let first: SocketAddr = "127.0.0.3:6001".parse()?;
+        let second = SocketAddr::new(first.ip(), 6002);
+        for reply in [
+            None,
+            Some(CLASS_ERROR_RESPONSE),
+            Some(CLASS_SUCCESS_RESPONSE),
+        ] {
+            let transaction = peer
+                .call(move |engine| {
+                    let endpoint = engine
+                        .turn
+                        .values_mut()
+                        .find(|ep| ep.relay == Some(relay))
+                        .unwrap();
+                    endpoint.send(first, vec![1], 8)?;
+                    endpoint.send(second, vec![2], 8)?;
+                    assert_eq!(endpoint.pending.len(), 1);
+                    let transaction = endpoint.pending[&first.ip()].transaction;
+                    endpoint.flush()?;
+                    Ok(transaction)
+                })
+                .await?;
+            loop {
+                let (request, from) = receive(socket).await?;
+                if request.transaction_id != transaction {
+                    continue;
+                }
+                assert_eq!(request.typ.method, METHOD_CREATE_PERMISSION);
+                if let Some(class) = reply {
+                    let mut response = Message::new();
+                    response.build(&[
+                        Box::new(transaction),
+                        Box::new(MessageType::new(METHOD_CREATE_PERMISSION, class)),
+                    ])?;
+                    if class == CLASS_ERROR_RESPONSE {
+                        rtc_stun::error_code::CODE_FORBIDDEN.add_to(&mut response)?;
+                    }
+                    socket.send_to(&response.raw, from).await?;
+                }
+                break;
+            }
+            while !peer
+                .call(move |engine| {
+                    let endpoint = engine
+                        .turn
+                        .values()
+                        .find(|ep| ep.relay == Some(relay))
+                        .unwrap();
+                    Ok(endpoint.pending.is_empty())
+                })
+                .await?
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        let mut sent = Vec::new();
+        let mut channels = Vec::new();
+        while sent.len() < 2 || channels.len() < 2 {
+            let (message, _) = receive(socket).await?;
+            let mut target = PeerAddress::default();
+            target.get_from(&message)?;
+            let target = SocketAddr::new(target.ip, target.port);
+            if message.typ.method == METHOD_SEND {
+                let mut data = Data::default();
+                data.get_from(&message)?;
+                sent.push((target, data.0));
+            } else {
+                assert_eq!(message.typ.method, METHOD_CHANNEL_BIND);
+                channels.push(target);
+            }
+        }
+        sent.sort();
+        channels.sort();
+        assert_eq!(sent, [(first, vec![1]), (second, vec![2])]);
+        assert_eq!(channels, [first, second]);
+        peer.call(move |engine| {
+            let endpoint = engine
+                .turn
+                .values_mut()
+                .find(|ep| ep.relay == Some(relay))
+                .unwrap();
+            let expired = Instant::now() + Duration::from_secs(301);
+            let mut allocation = endpoint.client.relay(relay)?;
+            assert!(matches!(
+                allocation.send_to(expired, &[3], second),
+                Err(Error::ErrNoPermission)
+            ));
+            assert!(allocation.create_permission(expired, second)?.is_some());
+            Ok(())
+        })
+        .await
+    }
+
     #[tokio::test]
     async fn same_family_alternative_requires_a_successful_allocate() -> Result<()> {
         let first = UdpSocket::bind("127.0.0.1:0").await?;
@@ -481,8 +578,8 @@ mod tests {
         });
         tokio::time::timeout(Duration::from_secs(5), async {
             let serve = async {
-                allocation(first, None).await?;
-                allocation(second, Some(relay)).await?;
+                allocation(&first, None).await?;
+                allocation(&second, Some(relay)).await?;
                 while let Some(event) = events.recv().await {
                     if matches!(event, Event::Candidate(_, c, None) if c.addr() == relay && c.kind() == str0m::CandidateKind::Relayed) {
                         return Ok::<_, anyhow::Error>(());
@@ -493,6 +590,11 @@ mod tests {
             let ((), result) = tokio::join!(setup, serve);
             result
         }).await??;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            permission_io(&peer, &second, relay),
+        )
+        .await??;
         peer.close().await?;
         runtime.close().await;
         Ok(())
