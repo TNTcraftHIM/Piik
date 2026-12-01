@@ -16,6 +16,17 @@ pub(super) struct Setup {
     pub ready: mpsc::Sender<Endpoint>,
 }
 pub(super) async fn setup(handle: Transport, config: Setup) {
+    setup_with(handle, config, |host, port| {
+        tokio::net::lookup_host((host, port))
+    })
+    .await;
+}
+
+async fn setup_with<F, A>(handle: Transport, config: Setup, lookup: impl Fn(String, u16) -> F)
+where
+    F: std::future::Future<Output = std::io::Result<A>>,
+    A: IntoIterator<Item = SocketAddr>,
+{
     let mut distinct = HashSet::new();
     let jobs: FuturesUnordered<_> = config
         .urls
@@ -30,58 +41,68 @@ pub(super) async fn setup(handle: Transport, config: Setup) {
                 url.password.clone(),
             ))
         })
-        .map(|url| async move {
-            let addresses = tokio::time::timeout(
-                Duration::from_secs(5),
-                tokio::net::lookup_host((url.host.as_str(), url.port)),
-            )
-            .await??;
-            let mut families = HashSet::new();
-            let addresses = addresses
-                .filter(|address| families.insert(address.is_ipv4()))
-                .take(2)
-                .collect::<Vec<_>>();
-            Ok::<_, anyhow::Error>((url, addresses))
+        .map(|url| {
+            let query = lookup(url.host.clone(), url.port);
+            async move {
+                let addresses = tokio::time::timeout(Duration::from_secs(5), query).await??;
+                Ok::<_, anyhow::Error>((url, super::discovery::address_families(addresses)))
+            }
         })
         .collect();
-    // A stalled TLS handshake must not hold up another configured address.
-    let mut endpoints = jobs
-        .flat_map(|result| {
-            let addresses = match result {
-                Ok((url, addresses)) => addresses
-                    .into_iter()
-                    .map(|address| (url.clone(), address))
-                    .collect(),
-                Err(error) => {
-                    eprintln!("Native TURN resolution: {error}");
-                    Vec::new()
-                }
-            };
-            futures_util::stream::iter(addresses)
-        })
-        .map(|(url, address)| Endpoint::setup(url, address, handle.clone()))
-        .buffer_unordered(LIMIT);
-    let mut installed = 0;
-    while let Some(result) = endpoints.next().await {
-        let endpoint = match result {
-            Ok(endpoint) => endpoint,
+    let groups = jobs.flat_map(|result| {
+        let groups = match result {
+            Ok((url, families)) => families
+                .into_iter()
+                .filter(|addresses| !addresses.is_empty())
+                .map(|addresses| (url.clone(), addresses))
+                .collect(),
             Err(error) => {
-                eprintln!("Native TURN endpoint setup: {error}");
-                continue;
+                eprintln!("Native TURN resolution: {error}");
+                Vec::new()
             }
         };
-        if config.ready.send(endpoint).await.is_err()
-            || handle
-                .tx
-                .send(Command::TurnReady(handle.pair, handle.instance))
-                .await
-                .is_err()
-        {
-            return;
-        }
-        installed += 1;
-        if installed == LIMIT {
-            return;
+        futures_util::stream::iter(groups)
+    });
+    let mut groups = groups
+        .map(|(url, addresses)| {
+            let handle = handle.clone();
+            let ready = config.ready.clone();
+            async move {
+                for address in addresses {
+                    let mut endpoint =
+                        match Endpoint::setup(url.clone(), address, handle.clone()).await {
+                            Ok(endpoint) => endpoint,
+                            Err(error) => {
+                                eprintln!("Native TURN endpoint setup: {error}");
+                                continue;
+                            }
+                        };
+                    let (allocated, response) = oneshot::channel();
+                    endpoint.allocated = Some(allocated);
+                    if ready.send(endpoint).await.is_err()
+                        || handle
+                            .tx
+                            .send(Command::TurnReady(handle.pair, handle.instance))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
+                    if response.await.is_ok() {
+                        return true;
+                    }
+                }
+                false
+            }
+        })
+        .fuse();
+    let mut attempts = FuturesUnordered::new();
+    let mut installed = 0;
+    while installed < LIMIT {
+        tokio::select! {
+            Some(group) = groups.next(), if installed + attempts.len() < LIMIT => attempts.push(group),
+            Some(success) = attempts.next(), if !attempts.is_empty() => installed += usize::from(success),
+            else => break,
         }
     }
 }
@@ -105,6 +126,7 @@ enum Io {
     Stream(stream::Stream),
 }
 pub(super) struct Endpoint {
+    allocated: Option<oneshot::Sender<()>>,
     io: Io,
     local: SocketAddr,
     server: SocketAddr,
@@ -157,6 +179,7 @@ impl Endpoint {
             rtc_crypto::default_provider()?,
         )?;
         Ok(Self {
+            allocated: None,
             io,
             local,
             server,
@@ -272,7 +295,12 @@ impl Endpoint {
                 ClientEvent::AllocateResponse(_, relay) => {
                     self.relay = Some(relay);
                     return Some(match Candidate::relayed(relay, self.local, "udp") {
-                        Ok(candidate) => Change::Ready(candidate),
+                        Ok(candidate) => {
+                            if let Some(allocated) = self.allocated.take() {
+                                let _ = allocated.send(());
+                            }
+                            Change::Ready(candidate)
+                        }
                         Err(_) => Change::Failed,
                     });
                 }
@@ -368,5 +396,105 @@ impl Endpoint {
     }
     pub fn local(&self) -> SocketAddr {
         self.local
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+    use crate::peer::{server_udp::ServerUdp, tests::support::endpoint};
+    use rtc_stun::{
+        attributes::{ATTR_NONCE, ATTR_REALM},
+        message::*,
+        textattrs::TextAttribute,
+    };
+    use rtc_turn::proto::{
+        lifetime::{Lifetime, DEFAULT_LIFETIME},
+        relayaddr::RelayedAddress,
+    };
+
+    async fn allocation(socket: UdpSocket, relay: Option<SocketAddr>) -> Result<()> {
+        let mut buffer = [0; 2048];
+        for authenticated in [false, true] {
+            let (size, from) = socket.recv_from(&mut buffer).await?;
+            let mut request = Message::new();
+            request.unmarshal_binary(&buffer[..size])?;
+            assert_eq!(
+                request.typ,
+                MessageType::new(METHOD_ALLOCATE, CLASS_REQUEST)
+            );
+            let mut response = Message::new();
+            if !authenticated {
+                response.build(&[
+                    Box::new(request.transaction_id),
+                    Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE)),
+                    Box::new(rtc_stun::error_code::CODE_UNAUTHORIZED),
+                    Box::new(TextAttribute::new(ATTR_REALM, "test".into())),
+                    Box::new(TextAttribute::new(ATTR_NONCE, "nonce".into())),
+                ])?;
+            } else if let Some(addr) = relay {
+                response.build(&[
+                    Box::new(request.transaction_id),
+                    Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE)),
+                    Box::new(RelayedAddress {
+                        ip: addr.ip(),
+                        port: addr.port(),
+                    }),
+                    Box::new(Lifetime(DEFAULT_LIFETIME)),
+                ])?;
+            } else {
+                response.build(&[
+                    Box::new(request.transaction_id),
+                    Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE)),
+                    Box::new(rtc_stun::error_code::CODE_FORBIDDEN),
+                ])?;
+            }
+            socket.send_to(&response.raw, from).await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn same_family_alternative_requires_a_successful_allocate() -> Result<()> {
+        let first = UdpSocket::bind("127.0.0.1:0").await?;
+        let second = UdpSocket::bind(("127.0.0.2", first.local_addr()?.port())).await?;
+        let addresses = [first.local_addr()?, second.local_addr()?];
+        let relay = "127.0.0.2:55001".parse()?;
+        let runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
+        let (peer, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (ready, receiver) = mpsc::channel(1);
+        peer.call(move |engine| {
+            engine.turn_setup = receiver;
+            Ok(())
+        })
+        .await?;
+        let mut ice = IceServer::default();
+        ice.urls.push("turn:relay.invalid".into());
+        ice.username = "user".into();
+        ice.credential = "pwd".into();
+        let config = Setup {
+            ready,
+            urls: super::super::discovery::urls(&[ice]),
+        };
+        let setup = setup_with(peer.clone(), config, |_, _| {
+            std::future::ready(Ok(addresses))
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let serve = async {
+                allocation(first, None).await?;
+                allocation(second, Some(relay)).await?;
+                while let Some(event) = events.recv().await {
+                    if matches!(event, Event::Candidate(_, c, None) if c.addr() == relay && c.kind() == str0m::CandidateKind::Relayed) {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }
+                anyhow::bail!("candidate stream closed");
+            };
+            let ((), result) = tokio::join!(setup, serve);
+            result
+        }).await??;
+        peer.close().await?;
+        runtime.close().await;
+        Ok(())
     }
 }
