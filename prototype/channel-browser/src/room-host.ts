@@ -1,5 +1,5 @@
 import init, { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, message_retry_key, prepare_confirmation, reaction_result, RoomHost, SessionSigner } from "../pkg/piik_channel_browser.js";
-export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, DomainArchiveCheck, FileDelivery, ForwardingBudget, WatchDelivery, file_availability_limit, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, message_mention_limit, decode_control, encode_control, verify_conversation, route_input, input_binding_current } from "../pkg/piik_channel_browser.js";
+export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, DomainArchiveCheck, FileDelivery, ForwardingBudget, WatchDelivery, file_availability_limit, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, decode_control, encode_control, verify_conversation, route_input, input_binding_current } from "../pkg/piik_channel_browser.js";
 let initialization: Promise<void> | undefined;
 export function initializeRuntime(): Promise<void> {
   return initialization ??= init().then(() => {}, error => {
@@ -427,8 +427,7 @@ export class BrowserRoomHost implements HostedRoom {
     return this.enqueue(async () => {
       if (bindingId !== this.bindingId) throw new Error("stale_room_host");
       const request: Extract<HistoryRequest, { type: "clear_media" }> = JSON.parse(this.room.media_clear_request());
-      const result = await this.executeHistory(request, null);
-      if (result.type !== "media_cleared") throw new Error("invalid_history_result");
+      const result = await this.executeHistory(request, null) as Extract<HistoryResult, { type: "media_cleared" }>;
       const replies: ConversationNotice[] = JSON.parse(this.room.media_clear_replies(BigInt(result.throughSeq)));
       return { historyLineage: request.historyLineage, throughSeq: result.throughSeq, replies };
     });
@@ -480,7 +479,6 @@ export class BrowserRoomHost implements HostedRoom {
           }, abort);
         }, abort);
       } else if (request.type === "clear_media") {
-        if (request.roomId !== record.id || request.historyLineage !== record.historyLineage) throw new Error("stale_room_host");
         const range = IDBKeyRange.bound([record.id], [record.id, request.throughSeq]);
         read(messages.openCursor(range), cursor => {
           if (!cursor) return;
@@ -505,15 +503,12 @@ export class BrowserRoomHost implements HostedRoom {
             return;
           }
           const row: StoredRow = cursor.value;
-          if (row.seq <= through) {
-            found = true;
-            const message = live(row);
-            if (single && message?.id !== request.messageId) throw new Error("message_unavailable");
-            if (message) {
-              if (single && request.authorId && request.authorId !== message.userId) throw new Error("forbidden");
-              cursor.update({ roomId: row.roomId, seq: row.seq, retryKey: row.retryKey });
-            }
-
+          found = true;
+          const message = live(row);
+          if (single && message?.id !== request.messageId) throw new Error("message_unavailable");
+          if (message) {
+            if (single && request.authorId && request.authorId !== message.userId) throw new Error("forbidden");
+            cursor.update({ roomId: row.roomId, seq: row.seq, retryKey: row.retryKey });
           }
           cursor.continue();
         }, abort);

@@ -871,15 +871,13 @@ impl FileDelivery {
                     position += length;
                 }
             } else if let Some(receiver) = self.receivers.get_mut(key) {
-                if receiver.offset == offset && receiver.writing.is_none() {
-                    receiver.hash.update(&bytes);
-                    receiver.writing = Some(bytes.len());
-                    effects.push(FileEffect::Write {
-                        key: key.clone(),
-                        offset,
-                        bytes: bytes.clone(),
-                    });
-                }
+                receiver.hash.update(&bytes);
+                receiver.writing = Some(bytes.len());
+                effects.push(FileEffect::Write {
+                    key: key.clone(),
+                    offset,
+                    bytes: bytes.clone(),
+                });
             }
         }
         self.cached = Some((key.clone(), offset, bytes));

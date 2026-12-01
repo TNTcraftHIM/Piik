@@ -922,7 +922,6 @@ pub struct Room {
     pub hidden: bool,
     pub has_password: bool,
     pub voice_bitrate: u32,
-    #[serde(default = "crate::access::default_relay_capacity")]
     pub relay_capacity: u8,
     pub relay_override: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1140,7 +1139,6 @@ pub struct PairInfo {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional_udp_preparation")]
     pub udp_preparation: Option<UdpPreparation>,
     pub peer_id: Uuid,
-    #[serde(default)]
     pub can_receive_video_layers: bool,
     pub rooms: Vec<String>,
     pub outgoing: Vec<FlowBinding>,
@@ -1436,7 +1434,6 @@ impl From<crate::host::RoomResult> for ReplyResult {
             RoomResult::WatchReady { server_time } => Self::WatchReady { server_time },
             RoomResult::Done => Self::Done,
             RoomResult::Deleted { data_removed } => Self::Deleted { data_removed },
-            RoomResult::Topology { topology } => Self::Topology { topology },
             RoomResult::Invite { key } => Self::Invite { key },
             RoomResult::InviteState { invitation } => Self::InviteState { invitation },
             RoomResult::Error { code } => Self::Error { code },
@@ -1615,14 +1612,11 @@ pub enum WatchSource {
         url: String,
     },
     Website {
-        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional_watch_url")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional_watch_url")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         media_url: Option<String>,
     },
-}
-fn optional_watch_url<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(value).map(Some)
 }
 impl WatchSource {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {

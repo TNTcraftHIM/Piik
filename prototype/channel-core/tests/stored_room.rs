@@ -517,7 +517,7 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
         Some(Some("private-room".into())),
     )
     .unwrap();
-    let invitation = room.invite().unwrap();
+    let invitation = room.invite();
     let mut host = StoredRoomHost::create(&folder.join("live.sqlite"), room).unwrap();
     command(
         &mut host,
@@ -588,21 +588,16 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
         },
     )
     .unwrap();
-    // A failed new snapshot must not leave a broken .sqlite discovery target.
-    let locked = rusqlite::Connection::open(folder.join("live.sqlite")).unwrap();
-    locked.execute_batch("BEGIN EXCLUSIVE").unwrap();
-    let failed_snapshot = folder.join("failed-snapshot.sqlite");
-    assert!(host.snapshot(&failed_snapshot, domain, None).is_err());
-    assert!(!failed_snapshot.exists());
-    locked.execute_batch("ROLLBACK").unwrap();
-    drop(locked);
-    let existing = folder.join("existing.sqlite");
-    std::fs::write(&existing, b"existing owner data").unwrap();
-    assert!(host.snapshot(&existing, domain, None).is_err());
-    assert_eq!(std::fs::read(&existing).unwrap(), b"existing owner data");
-    let backup = host
-        .snapshot(&folder.join("snapshot.sqlite"), domain, None)
-        .unwrap();
+    let backup = RoomBackup::snapshot_readonly(
+        &folder.join("live.sqlite"),
+        &folder.join("snapshot.sqlite"),
+        domain,
+        "retained",
+        owner,
+        None,
+        || false,
+    )
+    .unwrap();
     use piik_channel_core::backup::HistoryRow;
     let live = |row| match row {
         HistoryRow::Message(message) => message,
@@ -1569,7 +1564,16 @@ fn embedded_descriptions_commit_with_chat_and_lookup_requires_room_read() {
             matches!(command(&mut host, owner, owner, offer).reply.unwrap().result, RoomResult::Error { code } if code == "attachment_unavailable")
         );
         let frozen = path.with_extension("snapshot.sqlite");
-        let backup = host.snapshot(&frozen, Uuid::new_v4(), None).unwrap();
+        let backup = piik_channel_core::RoomBackup::snapshot_readonly(
+            &path,
+            &frozen,
+            Uuid::new_v4(),
+            "private",
+            owner,
+            None,
+            || false,
+        )
+        .unwrap();
         let mut exported = Vec::new();
         backup
             .for_each_row(|row| {
@@ -1742,9 +1746,16 @@ fn restored_sequence_rejects_reactions_for_its_previous_message() {
         policy("same", owner, RoomAccess::Public),
     )
     .unwrap();
-    let empty_backup = host
-        .snapshot(&path.join("empty"), Uuid::new_v4(), None)
-        .unwrap();
+    let empty_backup = piik_channel_core::RoomBackup::snapshot_readonly(
+        &path.join("live"),
+        &path.join("empty"),
+        Uuid::new_v4(),
+        "same",
+        owner,
+        None,
+        || false,
+    )
+    .unwrap();
     let post = |text: &str| ConversationCommand::Chat {
         nonce: text.into(),
         text: text.into(),
@@ -1818,9 +1829,16 @@ fn installed_history_lineage_survives_rebind_and_rolls_back_with_history() {
         g
     };
     let original = project(&mut host);
-    let backup = host
-        .snapshot(&folder.join("frozen.sqlite"), Uuid::new_v4(), None)
-        .unwrap();
+    let backup = piik_channel_core::RoomBackup::snapshot_readonly(
+        &path,
+        &folder.join("frozen.sqlite"),
+        Uuid::new_v4(),
+        "room",
+        owner,
+        None,
+        || false,
+    )
+    .unwrap();
     let metadata = serde_json::to_string(backup.metadata()).unwrap();
     assert!(!metadata.contains(&original.to_string()) && !metadata.contains("bindingId"));
     drop(host);

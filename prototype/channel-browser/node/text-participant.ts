@@ -12,7 +12,7 @@ import { productVersionSchema } from '../../../src/client/channel/product-versio
 await init({ module_or_path: readFileSync(new URL('../pkg/piik_channel_browser_bg.wasm', import.meta.url)) });
 const productVersion = productVersionSchema.parse(JSON.parse(channel_wire_limits()));
 type ConversationCommand = Extract<ChannelCommand, {
-  type: 'chat' | 'history' | 'interaction_ready' | 'react' | 'delete_message' | 'edit_message';
+  type: 'chat' | 'history' | 'react' | 'delete_message' | 'edit_message';
 }>;
 export interface TextHistoryOptions {
   parts?: readonly (typeof HISTORY_INLINE_IMAGES)[];
@@ -39,8 +39,7 @@ const textStateSchema = z.object({ type: z.literal('state'), state: conversation
 const eventHeaderSchema = z.object({ type: z.string() });
 type TextEvent = ChannelEvent | z.infer<typeof textWelcomeSchema> | z.infer<typeof textStateSchema>;
 
-function decodeTextEvent(raw: unknown, wireBytes: number): TextEvent | undefined {
-  if (wireBytes > CHANNEL_EVENT_BYTES) throw new Error('Channel event exceeds frame limit');
+function decodeTextEvent(raw: unknown): TextEvent | undefined {
   const { type } = eventHeaderSchema.parse(raw);
   checkDomainVersion(raw, productVersion);
   switch (type) {
@@ -60,7 +59,7 @@ export interface TextParticipantOptions {
   credential?: string;
   admission?: { inviteKey?: string; password?: string };
 }
-type ConversationResult = 'confirmed' | 'history_page' | 'interaction_ready' | 'reaction' | 'message_deleted' | 'message_edited';
+type ConversationResult = 'confirmed' | 'history_page' | 'reaction' | 'message_deleted' | 'message_edited';
 type Pending = {
   roomId?: string;
   expects: 'done' | 'room_created' | ConversationResult;
@@ -141,7 +140,7 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
         socket.on('error', fail);
         socket.on('message', raw => {
           try {
-            const event = decodeTextEvent(JSON.parse(raw.toString()), (raw as Buffer).byteLength);
+            const event = decodeTextEvent(JSON.parse(raw.toString()));
             if (!event) return;
             if (!welcomed && event.type === 'error') throw new Error(event.code);
             this.receive(event);
@@ -294,7 +293,6 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
 
   async editOwnMessage(message: ChannelMessage, text: string, { mentions }: Pick<ChatOptions, 'mentions'> = {}): Promise<TextMessageEdit> {
     const roomId = this.selectedRoomId();
-    if (!this.userId || message.userId !== this.userId) throw new Error('own_confirmed_message_required');
     const edit = await this.conversation({ type: 'edit_message', roomId, messageSeq: message.seq, messageId: message.id, text,
       mentions: (mentions ?? []).map(({ userId, start, end }) => ({ userId, start, end })),
     }, 'message_edited') as TextMessageEdit;
@@ -304,14 +302,6 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
 
   async react(messageSeq: number, messageId: string, reaction: string): Promise<TextReactionResult> {
     const roomId = this.selectedRoomId();
-    const socket = this.socket, session = this.sessionId, binding = this.summary().bindingId;
-    const supported = await this.conversation({ type: 'interaction_ready', roomId }, 'interaction_ready') as
-      Extract<ConversationReply['record'], { type: 'interaction_ready' }>;
-    this.checkSocket(socket);
-    if (this.sessionId !== session) throw new Error('disconnected');
-    const delivery = requireConversationDelivery(this.state?.channel.rooms.find(room => room.id === roomId));
-    if (delivery.bindingId !== binding) throw new Error('room_host_changed');
-    if (!supported.reactionIds.includes(reaction)) throw new Error('unsupported_reaction');
     return await this.conversation({ type: 'react', roomId, reaction,
       target: { type: 'message', messageSeq, messageId }, nonce: ++this.reactionNonce }, 'reaction') as TextReactionResult;
   }
@@ -399,7 +389,7 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
       this.complete(reply.requestId, undefined, new Error('invalid_response'));
       return;
     }
-    if (record.type === pending?.expects && (record.type === 'interaction_ready' || record.type === 'reaction' || record.type === 'message_deleted' || record.type === 'message_edited'))
+    if (record.type === pending?.expects && (record.type === 'reaction' || record.type === 'message_deleted' || record.type === 'message_edited'))
       this.complete(reply.requestId, record);
     if (record.type === 'history_page' && pending?.expects === 'history_page') {
       if (record.hasMore && !record.messages.length)

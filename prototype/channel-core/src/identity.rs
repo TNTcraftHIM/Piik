@@ -362,9 +362,6 @@ impl Identity {
     }
 
     pub fn user_for_credential(&self, credential: &str) -> Option<Uuid> {
-        if credential.len() > 128 {
-            return None;
-        }
         let hash = digest(credential);
         self.users
             .values()
@@ -414,7 +411,6 @@ impl Identity {
         if let Some(session) = self.sessions.get_mut(&session_id) {
             if session.connection == Some(connection) {
                 session.connection = None;
-                session.snapshot_form = SnapshotForm::Full;
                 session.disconnected_at = Some(now);
             }
         }

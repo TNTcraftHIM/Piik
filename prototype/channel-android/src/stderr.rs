@@ -31,7 +31,6 @@ fn redirect() -> io::Result<JoinHandle<()>> {
                 match reader.by_ref().take(4000).read_until(b'\n', &mut line) {
                     Ok(0) => break,
                     Ok(_) => write_log(&mut line),
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                     Err(error) => {
                         write_log(&mut format!("Rust stderr reader stopped: {error}").into_bytes());
                         break;

@@ -66,7 +66,7 @@ impl RoomBackup {
         rows: impl IntoIterator<Item = StoreResult<HistoryRow>>,
     ) -> StoreResult<Self> {
         let import = HistoryImport::new(&metadata)?;
-        let mut store = Storage::create_staging(path)?;
+        let mut store = Storage::open(path)?;
         store.stage_room(&metadata.policy, rows, import)?;
         Ok(Self { metadata, store })
     }
@@ -95,15 +95,6 @@ pub struct StoredRoomHost {
 }
 
 impl StoredRoomHost {
-    pub fn snapshot(
-        &self,
-        path: &Path,
-        domain_id: Uuid,
-        own_credential: Option<OwnCredential>,
-    ) -> StoreResult<RoomBackup> {
-        RoomBackup::from_snapshot(self.store.snapshot(path)?, domain_id, own_credential)
-    }
-
     /// Install a validated snapshot during the owner's serialized turn. Only
     /// durable policy/history survive; the replacement room has no live state.
     pub fn replace(&mut self, backup: &RoomBackup) -> StoreResult<()> {
@@ -117,24 +108,15 @@ impl StoredRoomHost {
     }
 
     pub fn from_backup(path: &Path, backup: &RoomBackup) -> StoreResult<Self> {
-        let mut store = Storage::create_staging(path)?;
-        match backup.install(&mut store) {
-            Ok(host) => Ok(Self { host, store }),
-            Err(error) => {
-                drop(store);
-                std::fs::remove_file(path)?;
-                Err(error)
-            }
-        }
+        let mut store = Storage::open(path)?;
+        let host = backup.install(&mut store)?;
+        Ok(Self { host, store })
     }
 
     /// The caller supplies a trusted, separate database path for this room.
     pub fn create(path: &Path, policy: RoomState) -> StoreResult<Self> {
         policy.validate()?;
         let store = Storage::open(path)?;
-        if store.load()?.is_some() {
-            return Err("room_already_exists".into());
-        }
         let lineage = Uuid::new_v4();
         let mut host = RoomHost::new(policy);
         host.seed_history(lineage, 0)?;
@@ -143,7 +125,6 @@ impl StoredRoomHost {
     }
 
     pub fn open(path: &Path) -> StoreResult<Self> {
-        std::fs::metadata(path)?;
         let store = Storage::open_existing(path)?;
         let policy: RoomState = serde_json::from_value(store.load()?.ok_or("room_not_found")?)
             .map_err(|error| StorageDataError(error.into()))?;
@@ -169,7 +150,7 @@ impl StoredRoomHost {
                 .map(ConversationResult::History),
             ConversationWork::Immediate(record) => Ok(ConversationResult::Immediate(record)),
         });
-        self.host.finish_peer(prepared.address, result)
+        Ok(self.host.finish_peer(prepared.address, result))
     }
 
     pub fn clear_media(

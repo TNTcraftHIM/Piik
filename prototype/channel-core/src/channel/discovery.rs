@@ -55,7 +55,7 @@ impl Repair {
             if let Some(mut at) = target {
                 while at != root {
                     let previous = parent[&at];
-                    self.segments.insert(proposal((at.min(previous), at.max(previous))));
+                    self.segments.insert(proposal(pair(at, previous)));
                     at = previous;
                 }
                 if target == Some(other) {
@@ -99,7 +99,7 @@ struct DiscoveryPlan {
     interests: BTreeMap<DiscoveryEdge, Interest>,
     completions: Vec<(DiscoveryEdge, BTreeSet<Pair>)>,
     required_retries: BTreeSet<DiscoveryEdge>,
-    advised: BTreeSet<(String, DiscoveryEdge)>,
+    advised: BTreeMap<(String, DiscoveryEdge), BTreeSet<Uuid>>,
     spare: Vec<(DiscoveryEdge, DiscoveryEdge, BTreeSet<Pair>)>,
     temporary: BTreeSet<Pair>,
 }
@@ -123,12 +123,10 @@ impl DiscoveryPlan {
         protected: &mut BTreeSet<Pair>,
         now: u64,
         limit: impl Fn(Uuid) -> usize,
-        room: impl Fn(&str) -> Option<(&'a RoomProjection, BTreeSet<Uuid>)>,
+        room: impl Fn(&str) -> &'a RoomProjection,
     ) {
-        for key @ (room_id, direct) in &self.advised {
-            let Some(repair) = repairs.get_mut(key) else {
-                continue;
-            };
+        for (key @ (room_id, direct), scope) in &self.advised {
+            let repair = repairs.get_mut(key).unwrap();
             let Some(preferred) = repair.trial.take() else {
                 continue;
             };
@@ -137,9 +135,7 @@ impl DiscoveryPlan {
                 continue;
             }
             repair.segments.clear();
-            let Some((projection, scope)) = room(room_id) else {
-                continue;
-            };
+            let projection = room(room_id);
             let (a, b) = direct.endpoints;
             let confirmed = book.confirmed_pairs(identity).collect();
             let discovery = Discovery {
@@ -160,10 +156,10 @@ impl DiscoveryPlan {
                 if !f.waiting.contains(&target) {
                     continue;
                 }
-                let tail = discovery.suffix(f, target, &scope, projection);
+                let tail = discovery.suffix(f, target, scope, projection);
                 let index = tails.len();
                 for (rank, edge, prefix, to, terminal) in
-                    discovery.crossings(f, &scope)
+                    discovery.crossings(f, scope)
                 {
                     if edge.endpoints != direct.endpoints
                         && edge.endpoints != preferred.endpoints
@@ -605,7 +601,7 @@ impl Discovery<'_> {
                         plan.keep(edge.clone(), Interest::Activity);
                     }
                 }
-                plan.advised.insert(key);
+                plan.advised.insert(key, scope.clone());
                 plan.completions.push((trial.clone(), prefix.clone()));
                 continue;
             }
@@ -642,7 +638,7 @@ impl Discovery<'_> {
         plan: &mut DiscoveryPlan,
     ) {
         let available = |a: Uuid, b: Uuid| {
-            let pair = (a.min(b), a.max(b));
+            let pair = pair(a, b);
             !self.transports.has_pair(pair) || self.transports.pending(&self.proposal(pair))
         };
         if let Some(first) = crate::connectivity::candidate(scope, graph, demand, available) {
@@ -777,13 +773,7 @@ impl Channel {
                     protected,
                     now,
                     limit,
-                    |id| {
-                        let room = self.remote.get(id)?;
-                        Some((
-                            room.projection()?,
-                            room.planning_sessions(service, None).intersection(&online).copied().collect(),
-                        ))
-                    },
+                    |id| self.remote[id].projection().unwrap(),
                 )
             },
         );

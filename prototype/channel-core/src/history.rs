@@ -332,11 +332,7 @@ impl MessageDraft {
                     .as_ref()
                     .map(|target| {
                         let original = reply
-                            .filter(|message| {
-                                message.seq == target.seq
-                                    && message.id == target.message_id
-                                    && message.seq <= last_seq
-                            })
+                            .filter(|message| message.id == target.message_id)
                             .ok_or("message_unavailable")?;
                         let mut reply = MessageReply::from_original(
                             original.seq,
@@ -460,7 +456,6 @@ impl HistoryRequest {
         message: Option<StoredMessage>,
     ) -> Result<ReactionConfirmation, &'static str> {
         let Self::React {
-            message_seq,
             message_id,
             nonce,
             event,
@@ -470,20 +465,9 @@ impl HistoryRequest {
             return Err("not_a_reaction_update");
         };
         let mut message = message
-            .filter(|message| {
-                message.message.seq == *message_seq && message.message.id == *message_id
-            })
+            .filter(|message| message.message.id == *message_id)
             .ok_or("message_unavailable")?;
         if let Some(event) = event {
-            if event.target
-                != (crate::conversation::ReactionTarget::Message {
-                    message_seq: *message_seq,
-                    message_id: *message_id,
-                })
-                || !valid_message_reaction(&event.reaction)
-            {
-                return Err("invalid_reaction");
-            }
             message.reactions.add(&event.reaction)?;
         }
         Ok(ReactionConfirmation {
@@ -505,9 +489,7 @@ impl HistoryRequest {
         else {
             return Err("not_an_attachment_read");
         };
-        let message = message
-            .filter(|message| message.message.seq == *message_seq)
-            .ok_or("attachment_unavailable")?;
+        let message = message.ok_or("attachment_unavailable")?;
         let attachment = message
             .message
             .attachments
@@ -576,18 +558,18 @@ impl HistoryPage {
         }
     }
 
-    pub fn push(&mut self, message: StoredMessage) -> Result<bool, &'static str> {
+    pub fn push(&mut self, message: StoredMessage) -> bool {
         let bytes = serde_json::to_vec(&message)
-            .map_err(|_| "invalid_history_message")?
+            .expect("a stored message has only string map keys")
             .len();
         if !self.messages.is_empty()
             && (self.messages.len() >= HISTORY_PAGE || self.bytes + bytes > HISTORY_PAGE_BYTES)
         {
-            return Ok(false);
+            return false;
         }
         self.bytes += bytes;
         self.messages.push(message);
-        Ok(self.messages.len() < HISTORY_PAGE && self.bytes < HISTORY_PAGE_BYTES)
+        self.messages.len() < HISTORY_PAGE && self.bytes < HISTORY_PAGE_BYTES
     }
 
     pub fn finish(mut self, oldest_seq: Option<u64>, before: Option<u64>) -> HistoryResult {

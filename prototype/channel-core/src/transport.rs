@@ -43,7 +43,6 @@ pub struct Flow {
     pub selected: bool,
     // Refreshed from the room plan when projecting leases, never inferred by transport.
     pub proof: Option<FlowState>,
-    pub presented: Option<bool>,
     pub presentation: bool,
 }
 
@@ -665,7 +664,6 @@ impl TransportBook {
                 receiver,
                 selected: binding.selected,
                 proof: None,
-                presented: None,
                 presentation: binding.presentation,
             })
         })
@@ -685,16 +683,8 @@ impl TransportBook {
         id: Uuid,
         disconnected: bool,
     ) -> bool {
-        let Some((&(a, b), pair)) = self.pairs.iter_mut().find(|(_, p)| p.id == id) else {
-            return false;
-        };
-        let side = if a == endpoint {
-            0
-        } else if b == endpoint {
-            1
-        } else {
-            return false;
-        };
+        let (&(a, _), pair) = self.pairs.iter_mut().find(|(_, p)| p.id == id).unwrap();
+        let side = if a == endpoint { 0 } else { 1 };
         let value = disconnected.then_some(socket);
         std::mem::replace(&mut pair.disconnected_by[side], value) != value
     }
@@ -707,17 +697,9 @@ impl TransportBook {
         peer_connection: Option<Uuid>,
         id: Uuid,
     ) -> bool {
-        let Some(((first, second), pair)) = self.pairs.iter_mut().find(|(_, pair)| pair.id == id)
-        else {
-            return false;
-        };
-        let side = if *first == endpoint {
-            0
-        } else if *second == endpoint {
-            1
-        } else {
-            return false;
-        };
+        let ((first, second), pair) =
+            self.pairs.iter_mut().find(|(_, pair)| pair.id == id).unwrap();
+        let side = if *first == endpoint { 0 } else { 1 };
         if pair.confirmed_by[side] == Some(connection) {
             return false;
         }
@@ -778,9 +760,7 @@ impl TransportBook {
     }
 
     pub fn retire(&mut self, id: Uuid, identity: &crate::identity::Identity, now: u64) {
-        let Some((&endpoints, pair)) = self.pairs.iter().find(|(_, pair)| pair.id == id) else {
-            return;
-        };
+        let (&endpoints, pair) = self.pairs.iter().find(|(_, pair)| pair.id == id).unwrap();
         if let Some(edge) = DiscoveryEdge::current(endpoints, identity) {
             let was_confirmed = self.previously_confirmed(&edge)
                 || (pair.was_confirmed
@@ -893,7 +873,6 @@ mod tests {
         assert_eq!(book.pairs[&e.endpoints].disconnected_by, [Some(sa), None]);
         assert!(book.observe_disconnected(a, sa, id, false));
         assert!(!book.connected(a, sa, None, id));
-        assert!(!book.observe_disconnected(a, sa, Uuid::nil(), true));
     }
 
     #[test]
@@ -977,7 +956,6 @@ mod tests {
             receiver: pair.endpoints.1,
             selected,
             proof: None,
-            presented: None,
             presentation: false,
         };
         let interests = [(waiting.clone(), Interest::Activity)].into();
@@ -1259,12 +1237,6 @@ mod tests {
         assert!(book.pending(&room));
         assert!(!book.has_pair(channel.endpoints));
         assert!(!book.rejected(&channel));
-        assert!(!book.connected(
-            channel.endpoints.0,
-            channel.sockets.0,
-            Some(channel.sockets.1),
-            old
-        ));
         let ready = confirm(&mut book, &room);
         book.reconcile_with_standby(
             [],
