@@ -3,8 +3,11 @@
 Reviewed your queue through `a74759a0` and reduction through `9f521fa2`.
 The active line includes the reviewed reduction, capture/NAT/codec/preview
 follow-up and mixed-version Stop correction. Private beta.85 is frozen at
-`b8b4ce77`; Windows and Linux are packaged, Android is being packaged locally.
-No public 3.0 release has been published.
+`b8b4ce77`; Windows, Linux Server and Android packages are ready with the same
+verified Web bundle. Android signing matches beta.84 and both ABI/ZIP alignment
+checks passed. Device and independent-network checks remain separate. No public
+3.0 release has been published. The later preview-slider styling fix `26365c7b`
+stays on the development line for the next candidate.
 
 ## Accepted work
 
