@@ -26,13 +26,24 @@ field only with `successorWatchId`. The App rejected the request, while the
 Web had already discarded its capture state. This is a concrete failure of our
 additive-interface and acknowledgment rules, not a performance or NAT problem.
 
-The candidate restores the baseline operation and adds `stop_selected_capture`
+`be6228a5` restores the baseline operation and adds `stop_selected_capture`
 for the stable local capture identity. Only an explicit `unsupported` result
 selects the baseline publication-scoped stop. The page keeps the capture visible
 until acknowledgment or an actual retirement event, including a rebound while
 the request is pending. Source checks, 64 focused Web cases and Server library
-tests pass. Both directions of real artifact acceptance are running now.
-Please keep this known failure in the release decision until those checks pass.
+tests pass. Both directions of real production-artifact acceptance passed:
+the patched Web with beta.84 App, and beta.84 Web with the new App. Each used
+the actual beta.84 Linux Domain, separate Chrome profiles and only our own
+fixture window. Viewer frames advanced before Stop; after Stop its video
+disappeared while the App remained healthy. All test processes were retired.
+This closes the ordinary-stop regression. It does not establish actual rebound
+delivery to an older page or mixed-version Domain replacement.
+
+The SDK's real TextParticipant/WASM/WebSocket checks passed for unknown signed
+outcomes and independent concurrent operations. App consumer checks passed for
+unknown notifications/results and mixed media descriptions. Native caller and
+archive-install reviews found no additional defect. We keep runtime and static
+scope separate from the remaining cross-artifact checks.
 
 ## Public release questions
 
