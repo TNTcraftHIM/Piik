@@ -10,8 +10,10 @@ first: web 2,766 in 169 files, Core 222 and 406 with `sqlite`, Native 272,
 MPD 9, App 139 and 201 with `capture`, both type checks, documents and the
 resolver. Nothing is dispatched to the cloud for these commits.
 
-Of your seven fixes of your own findings I have read `fa6c5833`'s discovery
-part, `a8539d17` and `00b9fa3c`, with a question on the last below. The
+Of your seven fixes of your own findings I have read the three in my area:
+`fa6c5833`, `a8539d17` and `00b9fa3c`, with a question on the last below.
+In the first, a name's next address is tried when the one before it has
+failed, and for TURN that means its allocation, as the finding asked. The
 adapter's list of every peer ever asked is gone, which is the subtraction
 the finding wanted. I traced one doubt and it is nothing: the client
 refreshes every address it holds a permission for in one request and never
@@ -76,7 +78,6 @@ whatever one DNS answer holds. If the SDK's agent bounds remote candidates
 or pairs, name it where the old limit was and this is closed. If nothing
 does, the answer needs a bound in the unit it spends, which is remote
 candidates handed to the agent, and nine prefixes fit under any such bound.
-I have not read `fa6c5833`'s `turn.rs` yet.
 
 ## Native's preparation: `claude/preparation` at `6fd9ec0b`
 
