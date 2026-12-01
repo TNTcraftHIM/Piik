@@ -170,8 +170,8 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       relayCapacity: settingsByRoom[room.id]?.relayCapacity ?? DEFAULT_RELAY_CAPACITY }));
   const state = snapshotSchema.parse({ channel: { id: "sample", ...site, ownerId: "sample-ada", roomCreationPolicy: "ordinary", hostingMode: "lightweight", historyWindow: 1000, userCount: users.length,
     rooms, can: ["create_room", "manage_site"] }, users: users.map(({ avatar: _avatar, ...user }) => user),
-    sessions: [...users.map(user => ({ id: `${user.id}-session`, userId: user.id, online: user.id !== "sample-iris", signingKey: Array(32).fill(0), ...PRODUCT_VERSION })),
-      { id: appSessionId, userId: "sample-ada", online: true, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }],
+    sessions: [...users.map(user => ({ id: `${user.id}-session`, userId: user.id, online: user.id !== "sample-iris", ...PRODUCT_VERSION })),
+      { id: appSessionId, userId: "sample-ada", online: true, ...PRODUCT_VERSION }],
     publications: Object.keys(voiceByRoom).map(roomId => ({ audience: [], id: `voice-${roomId}`, kind: "voice", roomId,
       sessionId: "sample-ada-session", userId: "sample-ada", paused: false })),
     voice: [...Object.entries(voiceByRoom).map(([roomId, voice]) => ({ sessionId: "sample-ada-session", roomId, ...voice })),

@@ -4,7 +4,7 @@ import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
-  CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT, DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE,
+  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT, DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE,
   IDENTITY_IMAGE_URL_BYTES, MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_AUDIO_SEND_BITRATE, MAX_ID_BYTES, MAX_MESSAGE_CODE_POINTS,
   MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_BYTES,
   MAX_SIGNAL_SDP_BYTES, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_BYTES, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
@@ -22,10 +22,10 @@ export const identityImageSchema = z.string().max(IDENTITY_IMAGE_URL_BYTES)
 const shortWireKey = z.string().regex(new RegExp(`^[A-Za-z0-9_-]{1,${MAX_SHORT_KEY_BYTES}}$`));
 export const roomIconSchema = shortWireKey;
 export const identityIconSchema = z.union([roomIconSchema, identityImageSchema]);
-const signingKey = z.array(z.number().int().min(0).max(255)).length(32);
+const inputSecret = z.array(z.number().int().min(0).max(255)).length(32);
 export const roomCreationPolicySchema = z.enum(["ordinary", "invite_only", "owner_only"]);
 export type RoomCreationPolicy = z.infer<typeof roomCreationPolicySchema>;
-const signedConversationPacketSchema = z.object({ sender: id, payload: z.string(), signature: z.array(z.number().int().min(0).max(255)).length(64) });
+const conversationPacketSchema = z.object({ roomId: id, bindingId: id, sender: id, recipient: id, requestId: id }).passthrough();
 export const roomInvitationSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("missing") }),
   z.object({ state: z.literal("available"), key: id }),
@@ -137,7 +137,7 @@ export const snapshotSchema = z.object({
     removableRooms: z.array(z.object({ id, name: identityNameSchema.optional(), icon: roomIconSchema.optional() })).max(CHANNEL_ROOM_LIMIT).default([]),
   }),
   users: z.array(userSummarySchema),
-  sessions: z.array(z.object({ id, userId: id, online: z.boolean(), signingKey, ...productVersionSchema.shape })).max(CHANNEL_SESSION_LIMIT),
+  sessions: z.array(z.object({ id, userId: id, online: z.boolean(), ...productVersionSchema.shape })).max(CHANNEL_SESSION_LIMIT),
   publications: z.array(publicationSchema),
   voice: z.array(z.object({ sessionId: id, roomId: id, muted: z.boolean(), deafened: z.boolean() })),
   subscriptions: z.array(id),
@@ -231,9 +231,9 @@ const replySchema = z.object({
 export const eventSchema = z.discriminatedUnion("type", [
   channelWelcomeSchema,
   replySchema,
-  z.object({ type: z.literal("conversation"), packet: signedConversationPacketSchema }),
+  z.object({ type: z.literal("conversation"), packet: conversationPacketSchema }),
   z.object({ type: z.literal("state"), state: snapshotSchema }),
-  z.object({ type: z.literal("input_state"), registrations: z.array(z.object({ publicationId: id, controllerSessionId: id, flowId: id, secret: signingKey })) }),
+  z.object({ type: z.literal("input_state"), registrations: z.array(z.object({ publicationId: id, controllerSessionId: id, flowId: id, secret: inputSecret })) }),
   z.object({ type: z.literal("host_bound"), roomId: id, bindingId: id }),
   z.object({ type: z.literal("host_input"), roomId: id, input: z.object({ bindingId: id, hostSessionId: id }).passthrough() }),
   z.object({ type: z.literal("signal"), pairId: id, fromSessionId: id, payload: receivedSignalSchema }),
@@ -320,7 +320,14 @@ export class ChannelEventDecoder {
 export type DomainReplyResult = Extract<ChannelEvent, { type: "reply" }>["result"];
 export type ChannelReply = DomainReplyResult | Extract<ConversationReply["record"], { type: "confirmed" | "history_seek_result" | "history_page" }>;
 export const HISTORY_INLINE_IMAGES = "inlineImages";
-export type SignedConversationPacket = z.infer<typeof signedConversationPacketSchema>;
+export function encodeChannelCommand(command: ChannelCommand & { requestId?: string }): string {
+  const frame = JSON.stringify(command);
+  if (command.type === "conversation" && utf8.encode(frame).byteLength > CONVERSATION_FRAME_BYTES)
+    throw new Error("control_frame_too_large");
+  return frame;
+}
+
+export type ConversationPacket = ConversationAddress & { command?: unknown; record?: unknown; notice?: unknown };
 export type RoomInvitationState = { state: "available"; url: string } | { state: "missing" };
 export interface MessageEdit { messageSeq: number; messageId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]>; editedAt: number }
 export interface ConversationAddress { roomId: string; bindingId: string; sender: string; recipient: string; requestId: string }
@@ -367,8 +374,8 @@ export type ChannelCommand =
   | { type: "join_watch"; roomId: string; id: string; mode: WatchMode | null }
   | { type: "set_watch_byte_source"; roomId: string; id: string; byteSource: WatchByteSource | null }
   | { type: "stop_watch"; successorScreenId?: string; roomId: string; id: string }
-  | (ProductVersion & { type: "join"; snapshotForm?: "conversation"; canUsePeerTransport?: boolean; name: string; signingKey: number[]; credential?: string; ownerKey?: string; sessionId?: string })
-  | { type: "conversation"; packet: SignedConversationPacket }
+  | (ProductVersion & { type: "join"; snapshotForm?: "conversation"; canUsePeerTransport?: boolean; name: string; credential?: string; ownerKey?: string; sessionId?: string })
+  | { type: "conversation"; packet: ConversationPacket }
   | { type: "set_profile"; name?: string; avatar?: string | null }
   | ({ type: "update_domain" } & Partial<DomainSettings>)
   | { type: "set_room_creation_policy"; policy: RoomCreationPolicy }

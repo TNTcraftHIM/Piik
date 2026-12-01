@@ -3,7 +3,7 @@
 use piik_channel_core::{
     conversation::{
         ConversationAddress, ConversationCommand, ConversationRequest, ConversationResult,
-        ReactionTarget, SessionSigner,
+        ReactionTarget, ConversationPacket,
     },
     history::HistoryResult,
     host::{HostAction, HostInput, HostOutput, RequestContext, RoomResult},
@@ -32,7 +32,6 @@ fn input(owner: Uuid, actor: Uuid, action: impl FnOnce(RequestContext) -> HostAc
                 (
                     session,
                     Endpoint {
-                        signing_key: SessionSigner::from_seed([1; 32]).signing_key(),
                         member: Member { user_id: session },
                         can_use_peer_transport: true,
                         connected: true,
@@ -133,8 +132,7 @@ fn peer_with_owner(
         command,
     };
     host.dispatch_peer(
-        &SessionSigner::from_seed([1; 32])
-            .sign(actor, &request)
+        &ConversationPacket::from_message(&request)
             .unwrap(),
         now,
     )
@@ -1547,8 +1545,7 @@ fn embedded_descriptions_commit_with_chat_and_lookup_requires_room_read() {
                 message_id: original.message.id,
             },
         };
-        let packet = SessionSigner::from_seed([1; 32])
-            .sign(owner, &request)
+        let packet = ConversationPacket::from_message(&request)
             .unwrap();
         let outcome = host.dispatch_peer(&packet, 2).unwrap();
         assert!(matches!(
@@ -1678,8 +1675,7 @@ fn committed_removals_reach_their_background_file_participants() {
             },
             command,
         };
-        let packet = SessionSigner::from_seed([1; 32])
-            .sign(owner, &request)
+        let packet = ConversationPacket::from_message(&request)
             .unwrap();
         // The writer's local clock is already past the channel's repair deadline.
         host.dispatch_peer(&packet, retry_at + 30_000).unwrap()

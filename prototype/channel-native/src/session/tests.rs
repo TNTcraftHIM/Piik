@@ -193,10 +193,10 @@ async fn failed_rebind_retires_only_the_room_that_cannot_reload() {
         let mut room = HostedRoom::create(&path, policy).unwrap();
         room.bind(old).unwrap();
         if id == "damaged" {
-            piik_channel_core::storage::Storage::open_existing(&path)
-                .unwrap()
-                .save(&json!({}))
-                .unwrap();
+            let mut store = piik_channel_core::storage::Storage::open_existing(&path).unwrap();
+            let mut invalid = store.load().unwrap().unwrap();
+            invalid.name.clear();
+            store.save(&invalid).unwrap();
         }
         session
             .live
@@ -295,7 +295,6 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
         endpoints: [(
             native,
             Endpoint {
-                signing_key: session.signer.signing_key(),
                 member: Member { user_id: user },
                 can_use_peer_transport: true,
                 connected: true,
@@ -886,12 +885,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                 "the shared registration completes once"
             );
             state.channel.rooms[0].delivery.as_mut().unwrap().binding_id = binding;
-            state
-                .sessions
-                .iter_mut()
-                .find(|s| s.id == native)
-                .unwrap()
-                .signing_key = session.signer.signing_key();
+
             session.state(state, &mut socket, BTreeSet::new()).await.unwrap();
             session
                 .event(
@@ -914,7 +908,6 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                                     member: Member { user_id: user },
                                     can_use_peer_transport: true,
                                     connected: true,
-                                    signing_key: session.signer.signing_key(),
                                 },
                             )]
                             .into(),
@@ -928,29 +921,23 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
             let sync =
                 Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
             assert!(matches!(sync.command, Command::HostOutput { .. }));
-            let packet = session
-                .signer
-                .sign(
-                    native,
-                    &ConversationRequest {
-                        address: ConversationAddress {
-                            room_id: "target".into(),
-                            binding_id: binding,
-                            sender: native,
-                            recipient: native,
-                            request_id: "post-restore-chat".into(),
-                        },
-                        command: ConversationCommand::Chat {
-                            mentions: vec![],
-                            reply: None,
-                            inline_images: Default::default(),
-                            text: "Saved after restore".into(),
-                            nonce: "post-restore-chat".into(),
-                            attachments: vec![],
-                        },
-                    },
-                )
-                .unwrap();
+            let packet = ConversationPacket::from_message(&ConversationRequest {
+                address: ConversationAddress {
+                    room_id: "target".into(),
+                    binding_id: binding,
+                    sender: native,
+                    recipient: native,
+                    request_id: "post-restore-chat".into(),
+                },
+                command: ConversationCommand::Chat {
+                    mentions: vec![],
+                    reply: None,
+                    inline_images: Default::default(),
+                    text: "Saved after restore".into(),
+                    nonce: "post-restore-chat".into(),
+                    attachments: vec![],
+                },
+            }).unwrap();
             session
                 .event(Event::Conversation { packet }, &mut socket)
                 .await
@@ -960,7 +947,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
             assert!(matches!(confirmation.command, Command::Conversation { .. }));
             session.release().await.unwrap();
             let mut store = piik_channel_core::storage::Storage::open(&path).unwrap();
-            assert_eq!(store.load().unwrap().unwrap()["name"], "Restored");
+            assert_eq!(store.load().unwrap().unwrap().name, "Restored");
             let HistoryResult::Page { messages, .. } = store
                 .history(&HistoryRequest::Read {
                     room_id: "target".into(),
@@ -1052,14 +1039,12 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
             id: session_id,
             user_id: user,
             online: true,
-            signing_key: [0; 32],
             version: piik_channel_core::PRODUCT_VERSION,
         },
             SessionInfo {
                 id: host,
                 user_id: owner,
                 online: true,
-                signing_key: [1; 32],
                 version: piik_channel_core::PRODUCT_VERSION,
             }],
         "watchActivities":[],"watchSubscriptions":[],"watchBytes":[],"files":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[]
@@ -1082,8 +1067,6 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
         },
         files: vec![],
         live: None,
-        recovery: None,
-        signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -1115,7 +1098,7 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
 }
 
 #[tokio::test]
-async fn resumed_session_releases_stopped_driver_and_accepts_fresh_generation() -> Result<()> {
+async fn dial_releases_stopped_driver_and_accepts_fresh_generation() -> Result<()> {
     let (mut session, mut socket, _remote, mut state) = capture_projection_session().await;
     let live = session.live.as_mut().unwrap();
     let old = live.session;
@@ -1132,7 +1115,6 @@ async fn resumed_session_releases_stopped_driver_and_accepts_fresh_generation() 
     }).await?;
     drop(held);
     session.config.server_udp = Some(fixed);
-    session.recovery = Some(Instant::now() + Duration::from_millis(RECOVERY_MS));
 
     let welcome = |session_id, state: Snapshot| Event::Welcome {
         connection_id: Uuid::new_v4(),
@@ -1144,40 +1126,19 @@ async fn resumed_session_releases_stopped_driver_and_accepts_fresh_generation() 
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     session.config.url = format!("ws://{}", listener.local_addr()?);
-    let resumed = welcome(old, state.clone());
-    let domain = async {
-        let mut remote = tokio_tungstenite::accept_async(listener.accept().await?.0).await?;
-        let join = remote.next().await.unwrap()?.into_text()?;
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&join)?["sessionId"], old.to_string());
-        let text = piik_channel_core::wire_images::StateImageEncoder::default().encode(&resumed)?;
-        remote.send(Message::Text(text.into())).await?;
-        while let Some(frame) = remote.next().await {
-            let value: serde_json::Value = serde_json::from_str(&frame?.into_text()?)?;
-            if value["requestId"] == "native-leave" {
-                remote.send(Message::Text(
-                    r#"{"type":"reply","requestId":"native-leave","result":{"type":"future_outcome"}}"#.into(),
-                )).await?;
-                assert!(matches!(remote.next().await, Some(Ok(Message::Close(_)))));
-                return Ok::<(), anyhow::Error>(());
-            }
-        }
-        anyhow::bail!("session did not leave after the failed resume")
-    };
     let mut stop = std::future::pending();
-    let (terminal, domain_result) = time::timeout(Duration::from_secs(8), async {
-        tokio::join!(session.drive(&mut stop), domain)
-    }).await?;
-    domain_result?;
-    assert!(terminal.is_err());
-    assert_eq!(session.config.credential.as_deref(), Some("resumed-fixture"));
-    assert!(session.live.is_none() && session.recovery.is_none());
+    let terminal = time::timeout(Duration::from_secs(3), session.drive(&mut stop)).await?;
+    assert!(terminal.unwrap_err().to_string().contains("native_peer_stopped"));
+    // The run owner always finishes release after drive returns.
+    let _ = session.release().await;
+    assert!(session.live.is_none());
 
     let fresh = Uuid::new_v4();
     state.sessions.iter_mut().find(|s| s.id == old).unwrap().id = fresh;
     session.event(welcome(fresh, state), &mut socket).await?;
     let live = session.live.as_ref().unwrap();
     assert_eq!(live.session, fresh);
-    live.peers.resync().await?;
+    live.peers.resync(vec![]).await?;
     session.release().await
 }
 
@@ -1190,7 +1151,6 @@ async fn release_keeps_peer_shutdown_owned_when_cancelled() {
         &mut session.live.as_mut().unwrap().commands,
         mpsc::channel(1).1,
     );
-    session.recovery = Some(Instant::now() + Duration::from_millis(RECOVERY_MS));
     {
         let mut closing = Box::pin(session.release());
         // This current-thread task cannot finish the spawned Driver until we yield.
@@ -1205,7 +1165,7 @@ async fn release_keeps_peer_shutdown_owned_when_cancelled() {
         retained && joined,
         "shutdown owner retained={retained}, joined={joined}"
     );
-    assert!(session.live.is_none() && session.recovery.is_none());
+    assert!(session.live.is_none());
 }
 
 fn projection_capture(result: oneshot::Sender<Result<CaptureLease, String>>) -> PrepareCapture {
@@ -1457,8 +1417,6 @@ async fn capture_command_completes_only_on_the_correlated_room_reply() {
         },
         files: vec![],
         live: None,
-        recovery: None,
-        signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -1576,7 +1534,6 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 id: session_id,
                 user_id: user,
                 online: true,
-                signing_key: [0; 32],
                 version: piik_channel_core::PRODUCT_VERSION,
             }],
             "files":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],
@@ -1596,8 +1553,6 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 },
                 files: vec![],
                 live: None,
-                recovery: None,
-                signer: Arc::new(SessionSigner::from_seed([1; 32])),
                 hosting: None,
                 opening: BTreeMap::new(),
                 #[cfg(feature = "capture")]

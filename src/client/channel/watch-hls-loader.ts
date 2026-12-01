@@ -43,7 +43,7 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
       const { maxTimeToFirstByteMs, maxLoadTimeMs, timeoutRetry, errorRetry } = config.loadPolicy;
       const attempt = () => {
         const controller = this.controller = new AbortController(), started = performance.now();
-        const current = () => !this.finished && this.controller === controller;
+        const current = () => !this.finished && !controller.signal.aborted && this.controller === controller;
         // A route under repair and a full session are passing: a timeout and a 503 are what a policy retries.
         const failed = (text: string) => {
           if (!current()) return;

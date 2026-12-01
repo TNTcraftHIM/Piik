@@ -79,6 +79,7 @@ impl Ready {
 enum AddressRequest {
     /// The person asks for another one.
     Replace,
+    Cancel,
     /// What asking an address by its public name found.
     Checked { origin: String, reachable: bool },
 }
@@ -233,6 +234,7 @@ pub(super) fn routes() -> axum::Router<Arc<App>> {
         .route("/api/client-launcher/reopen", post(reopen))
         .route("/api/client-launcher/owner-entry", post(owner_entry))
         .route("/api/client-launcher/address/replace", post(replace_address))
+        .route("/api/client-launcher/address/cancel", post(cancel_address))
         .route("/api/client-launcher/address/check", post(check_address))
 }
 
@@ -254,10 +256,18 @@ async fn ask(
 /// The person asks the running site for another public address. Its present one, if any, ends,
 /// and with it the links and the visits that used it.
 async fn replace_address(State(app): State<Arc<App>>) -> ApiResult {
+    change_address(&app, AddressRequest::Replace).await
+}
+
+async fn cancel_address(State(app): State<Arc<App>>) -> ApiResult {
+    change_address(&app, AddressRequest::Cancel).await
+}
+
+async fn change_address(app: &App, request: AddressRequest) -> ApiResult {
     let requests = app.launch.lock().await.as_ref()
         .filter(|launch| launch.address.borrow().is_some())
         .map(|launch| launch.address_requests.clone());
-    ask(requests.ok_or_else(no_temporary_address)?, AddressRequest::Replace).await?;
+    ask(requests.ok_or_else(no_temporary_address)?, request).await?;
     Ok(Json(json!({"asked":true})))
 }
 
@@ -612,6 +622,11 @@ async fn run(
                             let address = link.replace().await;
                             publish(&app, &domain, console, &address_state, address).await;
                         }
+                        AddressRequest::Cancel => {
+                            let address = link.cancel().await;
+                            publish(&app, &domain, console, &address_state, address).await;
+                            let _ = taken.send(());
+                        }
                         AddressRequest::Checked { origin, reachable } => {
                             let address = link.checked(&origin, reachable);
                             publish(&app, &domain, console, &address_state, address).await;
@@ -858,10 +873,24 @@ mod tests {
         assert_eq!(app.registry.lock().await.local.as_ref().unwrap().invitation(), None);
         assert_eq!(ask("check").await.0, StatusCode::CONFLICT, "nothing to check without an address");
 
-        // The person asks, with the program now in place: the name is asked, then given out.
+        // Cancelling the pending request retires that child and keeps the room available.
+        let hold = programs.path().join("hold.txt");
+        std::fs::write(&hold, "").unwrap();
         stand_in::create(programs.path(), "first-address");
+        assert_eq!(ask("replace").await.0, StatusCode::OK);
+        stand_in::wait_for_start(programs.path()).await;
+        assert_eq!(ask("replace").await.0, StatusCode::OK);
+        assert_eq!(send("cancel", false).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(ask("cancel").await.0, StatusCode::OK);
+        assert_eq!(described().await, json!({"state":"unavailable", "reason":"tunnel-stopped", "status":null}));
+        assert!(running().await && domain.allows_origin(domain.origin()));
+        assert_eq!(domain.invitation_origin(), None);
+        std::fs::remove_file(hold).unwrap();
         assert_eq!(ask("replace").await, (StatusCode::OK, json!({"asked":true})));
         becomes(published("first-address", true)).await;
+        assert_eq!(std::fs::read_to_string(programs.path().join("starts.txt")).unwrap().lines().count(), 2);
+        assert_eq!(ask("cancel").await.0, StatusCode::OK, "a stale cancel preserves the published link");
+        assert_eq!(described().await, published("first-address", true));
         let first = stand_in::origin("first-address");
         assert_eq!(domain.invitation_origin().as_deref(), Some(first.as_str()));
         assert_eq!(app.registry.lock().await.local.as_ref().unwrap().invitation().as_deref(), Some(first.as_str()));
@@ -972,7 +1001,7 @@ mod tests {
                 .send(Message::Text(
                     json!({
                         "type":"join", "major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,
-                        "name":"Owner", "ownerKey":owner_key, "signingKey":vec![1u8; 32],
+                        "name":"Owner", "ownerKey":owner_key,
                     })
                     .to_string()
                     .into(),

@@ -1,6 +1,6 @@
 import { data_frame_bytes, data_queue_frames } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import { inputFrameFits } from "../remote-control/protocol";
-import { LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
+import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
@@ -18,6 +18,8 @@ import { waitForConnectionOperation } from "../webrtc/connection-operation";
 const TRANSPORT_PREPARE_MS = 20_000;
 const INPUT_SEND_BUFFER_BYTES = 8192;
 const DATA_SEND_BUFFER_BYTES = 65536;
+
+export type ReplayCandidates = (sdp: string, completed: boolean) => void;
 
 export interface OutgoingMedia {
   kind: ChannelPublication["kind"];
@@ -99,6 +101,7 @@ export class ChannelTransport {
   private pendingOffer: { payload: ChannelSignal; senders: Map<RTCRtpSender, MediaStreamTrack | null> } | null = null;
   private localOfferFailed = false;
   private answer: ChannelSignal | null = null;
+  private replayCandidates?: ReplayCandidates;
   private candidates: NonNullable<ChannelSignal["candidate"]>[] = [];
   private linearCandidates: LinearCandidateAdmission | null = new LinearCandidateAdmission();
   private operations: Promise<void> = Promise.resolve();
@@ -147,7 +150,10 @@ export class ChannelTransport {
     });
     this.deadline = setTimeout(() => this.fail(), TRANSPORT_PREPARE_MS);
     this.pc.onicecandidate = ({ candidate }) => {
-      if (candidate) options.send({ candidate: candidate.toJSON() });
+      if (!candidate) return;
+      const ice = candidate.toJSON();
+      ice.usernameFragment ??= candidateGeneration(this.pc.localDescription, ice);
+      options.send({ candidate: ice });
     };
     this.pc.onnegotiationneeded = () => { if (!this.localOfferFailed) this.offer(); };
     this.pc.oniceconnectionstatechange = () => {
@@ -310,12 +316,14 @@ export class ChannelTransport {
   private installChannel(channel: RTCDataChannel): void {
     const bulk = channel.label === "piik-file";
     if (bulk) this.bulk = channel; else this.channel = channel;
+    let opened = channel.readyState === "open";
     const kind = bulk ? "chunk" : "control";
     const writer = this.writer(kind);
     writer.install(channel);
     const current = () => !this.closed && (bulk ? this.bulk : this.channel) === channel;
     channel.onopen = () => {
       if (!current()) return;
+      opened = true;
       this.reportRoomDataReady();
       this.reportFileDataReady();
       this.syncDeadline();
@@ -328,6 +336,10 @@ export class ChannelTransport {
         this.bulk = null;
         channel.close();
         if (!["failed", "closed"].includes(this.pc.connectionState)) this.options.bulkClosed?.();
+        if (opened && this.isRoomDataReady()) {
+          try { this.ensureBulkChannel(); }
+          catch (error) { console.warn("Could not reopen the room bulk channel", error); }
+        }
         return;
       }
       this.channel = null;
@@ -904,7 +916,7 @@ export class ChannelTransport {
       if (payload.description) {
         const description = payload.description;
         if (description.type === "answer" && (!this.pendingOffer || payload.exchangeId !== this.pendingOffer.payload.exchangeId)) return;
-        if (description.type === "offer" && this.answer && payload.exchangeId === this.answer.exchangeId) { this.replayDescription(this.answer); return; }
+        if (description.type === "offer" && this.answer && payload.exchangeId === this.answer.exchangeId) { this.replayDescription(this.answer, true); return; }
         const collision = description.type === "offer" && this.pc.signalingState !== "stable";
         this.ignoreOffer = !this.options.polite && collision;
         if (this.ignoreOffer) return;
@@ -928,7 +940,11 @@ export class ChannelTransport {
         try { await this.pc.setRemoteDescription(description); }
         finally { this.applyingRemote = false; }
         if (this.closed) return;
-        if (description.type === "answer") this.confirmSenders(offered!.senders);
+        if (description.type === "answer") {
+          this.confirmSenders(offered!.senders);
+          const sdp = offered!.payload.description?.sdp;
+          if (sdp) this.replayCandidates?.(sdp, true);
+        }
         if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
         for (const [streamId, stream] of this.receiving) {
           const flowId = this.remoteIds.get(streamId);
@@ -960,13 +976,20 @@ export class ChannelTransport {
     await addRemoteIceCandidate(this.pc, { ...ice, candidate: ice.candidate ?? "" }, origin);
   }
 
-  resync(): void {
+  resync(candidates?: ReplayCandidates): void {
     this.enqueue(async () => {
+      this.replayCandidates = candidates;
       if (this.roomDataFailed) this.options.roomData(false);
       else this.reportRoomDataReady();
       for (const [id, output] of this.sending) if (output.failed) this.options.outgoingFailed?.(id);
       this.options.send({ resync: true });
-      this.resendOffer();
+      if (this.pendingOffer) this.resendOffer();
+      else if (this.replayCandidates && this.pc.localDescription?.type === "answer" && this.answer) {
+        // A lost answer can still be requested by a duplicate offer.
+        this.replayDescription(this.answer);
+      } else if (this.pc.localDescription?.sdp) {
+        this.replayCandidates?.(this.pc.localDescription.sdp, true);
+      }
     });
   }
 
@@ -974,12 +997,13 @@ export class ChannelTransport {
     if (this.pendingOffer) this.replayDescription(this.pendingOffer.payload);
   }
 
-  private replayDescription(payload: ChannelSignal): void {
+  private replayDescription(payload: ChannelSignal, completed = false): void {
     // SDP completes its original exchange; only current flow bindings may travel with it.
     this.options.send({ ...payload, tracks: payload.tracks?.filter(track => {
       const output = this.sending.get(track.flowId);
       return output && !output.failed && output.stream.id === track.streamId;
     }) });
+    if (payload.description?.sdp) this.replayCandidates?.(payload.description.sdp, completed);
   }
 
   private outgoingTracks(): NonNullable<ChannelSignal["tracks"]> {
@@ -999,7 +1023,7 @@ export class ChannelTransport {
     const payload = { exchangeId, description: { type: description.type, sdp: description.sdp }, tracks };
     if (description.type === "offer") this.pendingOffer = { payload, senders };
     else if (description.type === "answer") this.answer = payload;
-    this.replayDescription(payload);
+    this.replayDescription(payload, description.type === "answer");
   }
 
   private enqueue(action: () => Promise<void>): void {
@@ -1046,6 +1070,7 @@ export class ChannelTransport {
     this.pendingOffer = null;
     this.stableSenders = null;
     this.answer = null;
+    this.replayCandidates = undefined;
     return released;
   }
 }

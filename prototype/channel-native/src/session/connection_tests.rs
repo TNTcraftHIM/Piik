@@ -38,7 +38,6 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
             credential: None,
             owner_key: None,
             session_id: None,
-            signing_key: [1; 32],
             can_use_peer_transport: true,
             can_prepare_udp: false,
             can_receive_video_layers: false,
@@ -115,7 +114,6 @@ async fn reader_keeps_invalid_utf8_on_carrier_recovery_path() {
         credential: None,
         owner_key: None,
         session_id: None,
-        signing_key: [1; 32],
         can_use_peer_transport: true,
         can_prepare_udp: false,
         can_receive_video_layers: false,
@@ -214,8 +212,6 @@ fn connection_session(url: String) -> Session {
         },
         files: vec![],
         live: None,
-        recovery: None,
-        signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -277,7 +273,7 @@ async fn join_advertises_udp_preparation_for_ordinary_native() -> Result<()> {
 }
 
 #[tokio::test]
-async fn stalled_handshake_releases_expired_session_before_late_join() {
+async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut session = connection_session(format!("ws://{}", listener.local_addr().unwrap()));
     let directory = tempfile::tempdir().unwrap();
@@ -299,7 +295,8 @@ async fn stalled_handshake_releases_expired_session_before_late_join() {
         response.await.unwrap()
     };
     let previous = Uuid::new_v4();
-    let (commands, mut events) = mpsc::channel(8);
+    let (commands, events) = mpsc::channel(1);
+    let probe = commands.clone();
     session.live = Some(Live {
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
@@ -307,14 +304,13 @@ async fn stalled_handshake_releases_expired_session_before_late_join() {
         room: RoomTurns {
             local: previous,
             rooms: BTreeMap::new().into(),
-            signer: session.signer.clone(),
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
-        commands: mpsc::channel(1).1,
+        commands: events,
+        offline_candidates: Vec::new(),
         pairs: BTreeSet::new(),
     });
-    session.recovery = Some(Instant::now() + Duration::from_millis(200));
     let (complete, handshake) = oneshot::channel();
     let server = async {
         let tcp = listener.accept().await.unwrap().0;
@@ -332,14 +328,14 @@ async fn stalled_handshake_releases_expired_session_before_late_join() {
         let mut server = std::pin::pin!(server);
         let mut drive = std::pin::pin!(session.drive(&mut stopped));
         tokio::select! {
-            _ = async { while events.recv().await.is_some() {} } => {},
-            result = &mut drive => panic!("session ended before recovery: {result:?}"),
-            _ = time::sleep(Duration::from_secs(2)) => panic!("expired peers stayed alive"),
-        }
-        tokio::select! {
-            endpoint = local_endpoint() => assert_eq!(endpoint, None),
-            result = &mut drive => panic!("session ended before retired endpoint read: {result:?}"),
-            _ = time::sleep(Duration::from_secs(2)) => panic!("retired endpoint read waited for handshake"),
+            _ = async {
+                for _ in 0..2 {
+                    probe.send(NativeEvent::CaptureEnded { publication_id: Uuid::new_v4(), error: None }).await.unwrap();
+                }
+                assert_eq!(local_endpoint().await, Some(previous));
+            } => {},
+            result = &mut drive => panic!("session ended during handshake: {result:?}"),
+            _ = time::sleep(Duration::from_secs(2)) => panic!("peer events blocked before handshake"),
         }
         complete.send(()).unwrap();
         let (socket, request) = tokio::select! {
@@ -351,13 +347,13 @@ async fn stalled_handshake_releases_expired_session_before_late_join() {
             matches!(
                 request.command,
                 Command::Join {
-                    session_id: None,
+                    session_id: Some(id),
                     can_use_peer_transport: true,
                     can_prepare_udp: true,
                     ..
-                }
+                } if id == previous.to_string()
             ),
-            "late handshake restored expired authority or advertised false capability"
+            "late handshake lost the running endpoint or advertised false capability"
         );
         drop(socket);
         stop.send(()).unwrap();
@@ -366,7 +362,7 @@ async fn stalled_handshake_releases_expired_session_before_late_join() {
             .unwrap()
             .unwrap();
     }
-    assert!(session.live.is_none() && session.recovery.is_none());
+    session.release().await.unwrap();
 }
 
 #[cfg(not(all(feature = "capture", target_os = "windows")))]
@@ -392,11 +388,11 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
         room: RoomTurns {
             local: previous,
             rooms: BTreeMap::new().into(),
-            signer: session.signer.clone(),
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
         commands: mpsc::channel(1).1,
+        offline_candidates: Vec::new(),
         pairs: BTreeSet::new(),
     });
     for codec_mode in [
@@ -472,7 +468,7 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let mut session = connection_session(format!("ws://{}", listener.local_addr()?));
     let previous = Uuid::new_v4();
-    let (commands, mut events) = mpsc::channel(4);
+    let (commands, events) = mpsc::channel(4);
     session.live = Some(Live {
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
@@ -480,11 +476,11 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
         room: RoomTurns {
             local: previous,
             rooms: BTreeMap::new().into(),
-            signer: session.signer.clone(),
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
-        commands: mpsc::channel(1).1,
+        commands: events,
+        offline_candidates: Vec::new(),
         pairs: BTreeSet::new(),
     });
     let server = async {
@@ -503,6 +499,5 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
     reply?;
     assert!(format!("{:#}", result.unwrap_err()).contains("admission failed: channel_full"));
     assert!(session.live.is_none());
-    assert!(events.recv().await.is_none());
     Ok(())
 }

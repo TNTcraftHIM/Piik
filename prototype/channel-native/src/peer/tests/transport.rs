@@ -58,6 +58,68 @@ async fn established_input_lane_reopens_after_peer_close_while_video_is_playing(
     result
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn established_bulk_lane_reopens_after_peer_close_while_video_is_playing() -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        let id = f.sink;
+        let flow = f.plans.last().unwrap().outgoing[0].id;
+        let ready = |f: &Fixture| {
+            let pair = &f.driver.pairs[&id];
+            pair.bulk.as_ref().is_some_and(|(token, _, _)| {
+                pair.data
+                    .senders()
+                    .current(crate::data::Lane::Bulk, *token, true)
+            })
+        };
+        f.until(|f| {
+            ready(f)
+                && f.driver.pairs[&id]
+                    .outputs
+                    .contains_key(&(flow, MediaKind::Video))
+        })
+        .await?;
+        let (_, stream) = f.output(flow, MediaKind::Video);
+        f.until(|f| f.observed(&stream, MediaKind::Video).is_some())
+            .await?;
+        let (track, ssrc, before) = f.observed(&stream, MediaKind::Video).unwrap();
+        let control = f.driver.pairs[&id].dc.as_ref().context("original control missing")?.0;
+        let original = f.driver.pairs[&id].bulk.as_ref().unwrap().0;
+        ensure!(!f.driver.pairs[&id].polite);
+        f.remote[&id]
+            .call(|engine| {
+                let channel = engine
+                    .channels
+                    .values()
+                    .find(|c| c.config.label == "piik-file")
+                    .and_then(|c| c.id)
+                    .context("peer bulk channel did not open")?;
+                engine.rtc.direct_api().close_data_channel(channel);
+                Ok(())
+            })
+            .await?;
+        f.until(|f| ready(f) && f.driver.pairs[&id].bulk.as_ref().unwrap().0 != original)
+            .await
+            .context("bulk must recover without another room snapshot")?;
+        f.until(|f| {
+            f.observed(&stream, MediaKind::Video)
+                .is_some_and(|(id, current_ssrc, ts)| {
+                    id == track && current_ssrc == ssrc && ts != before
+                })
+        })
+        .await?;
+        let pair = &f.driver.pairs[&id];
+        ensure!(pair.dc.as_ref().is_some_and(|(token, _, _)| *token == control));
+        ensure!(pair.data.senders().current(crate::data::Lane::Control, control, true));
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    f.close().await;
+    result
+}
+
 #[tokio::test]
 async fn saturated_channel_announcement_closes_only_the_unclaimed_input() -> Result<()> {
     use crate::peer::tests::support::{endpoint, exchange, open};

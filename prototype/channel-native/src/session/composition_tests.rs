@@ -121,7 +121,7 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
     let (sender, mut messages) = mpsc::channel(2);
     read_messages(&mut source, sender).await?;
     let (_carrier, ended) = watch::channel(Some(
-        Instant::now() - Duration::from_millis(RECOVERY_MS + 1),
+        Instant::now() - SIGNALING_IDLE_TIMEOUT - Duration::from_millis(1),
     ));
     let mut stopping = Box::pin(std::future::pending::<()>());
     let mut writer = RecordedSink::default();
@@ -130,10 +130,10 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
         native.connected_messages(&mut writer, &mut messages, ended, &mut stopping),
     )
     .await?;
-    let retired = native.live.is_none();
+    let retained = native.live.is_some();
     native.release().await?;
     ensure!(
-        !outcome? && retired && writer.messages.is_empty(),
+        !outcome? && retained && writer.messages.is_empty(),
         "queued Welcome revived expired carrier authority"
     );
     Ok(())
@@ -268,7 +268,8 @@ async fn capture_end_and_snapshot_preserve_a_pending_screen() -> Result<()> {
         let mut ids = Vec::new();
         for frame in &writer.messages {
             let request = Request::parse(frame.to_text()?).map_err(|(_, code)| anyhow!(code))?;
-            if let Command::Unpublish { publication_id, successor_watch_id: None } = request.command {
+            if let Command::Unpublish { publication_id, successor_watch_id } = request.command {
+                ensure!(successor_watch_id.is_none());
                 ids.push(publication_id);
             }
         }
@@ -323,7 +324,6 @@ impl Sink<Message> for RecordedSink {
     }
 }
 fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
-    let signer = Arc::new(SessionSigner::from_seed([1; 32]));
     let (commands, received) = mpsc::channel(64);
     Session {
         release_error: None,
@@ -351,15 +351,13 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
                     std::mem::take(&mut core.hosts),
                     Arc::new(tokio::sync::Semaphore::new(2)),
                 ),
-                signer: signer.clone(),
                 snapshot: watch::channel(Some(state)).0,
             },
             peers: NativePeers::new(core.session, vec![], commands),
             commands: received,
+            offline_candidates: Vec::new(),
             pairs: BTreeSet::new(),
         }),
-        recovery: None,
-        signer,
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -535,7 +533,6 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         credential: None,
         owner_key: None,
         session_id: None,
-        signing_key: [1; 32],
         can_use_peer_transport: true,
         can_prepare_udp: false,
         can_receive_video_layers: false,

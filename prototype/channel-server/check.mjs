@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import WebSocket from "ws";
 import { ChannelEventDecoder, checkDomainVersion, DomainVersionMismatch, eventSchema } from "../../src/client/channel/protocol.ts";
 import { productVersion } from "../../scripts/release-version.mjs";
-import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../../src/shared/core-limits.ts";
 
 const endpoint = process.env.CHANNEL_WS_URL ?? "ws://127.0.0.1:8791/prototype/channel";
 const origin = process.env.CHANNEL_UI_ORIGIN ?? "http://127.0.0.1:8790";
@@ -75,8 +74,7 @@ async function connect(t, join = {}) {
       return event;
     },
   };
-  const signingKey = [...Buffer.from(generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x, "base64url")];
-  socket.send(JSON.stringify({ type: "join", canUsePeerTransport: true, ...version, name: "Protocol check", signingKey, ...join }));
+  socket.send(JSON.stringify({ type: "join", canUsePeerTransport: true, ...version, name: "Protocol check", ...join }));
   client.welcome = await wait(event => ["welcome", "error", "incompatible_version"].includes(event.type), "join result");
   return client;
 }
@@ -120,7 +118,7 @@ test("the frontend accepts real cross-room publications and subscriptions", { ti
   }
 });
 
-test("authenticated users, signed conversation and selective source ownership", { timeout: 30_000 }, async t => {
+test("authenticated users, conversation and selective source ownership", { timeout: 30_000 }, async t => {
   const incompatible = await connect(t, { major: (version.major ^ 1) >>> 0 });
   assert.deepEqual(incompatible.welcome, { type: "incompatible_version", ...version });
   const owner = await connect(t, { ownerKey, name: "Owner check" });
@@ -216,7 +214,7 @@ test("authenticated users, signed conversation and selective source ownership", 
   assert.notEqual(returning.welcome.sessionId, friend.welcome.sessionId, "another page is another endpoint");
   assert.equal((await returning.request({ type: "browse", roomId, active: true })).result.type, "done");
   assert.equal((await returning.request({ type: "history", roomId })).result.type, "error",
-    "history requires a signed conversation addressed to the actual room host");
+    "history requires a conversation addressed to the actual room host");
 
   const stolen = await connect(t, { credential: other.welcome.credential, sessionId: friend.welcome.sessionId });
   if (stolen.welcome.type === "welcome") {
@@ -272,7 +270,6 @@ test("a lightweight room cancellation round-trips on the current channel protoco
   const reservation = await owner.request({ type: "create_room", room: {
     id: randomUUID(), creatorId: owner.welcome.selfProfile.id, name: "Cancelled reservation",
     icon: "couch", access: "public", hidden: false, hasPassword: false,
-    voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY,
   } });
   assert.equal(reservation.result.type, "room_created");
   assert.equal((await owner.request({ type: "cancel_room_creation", roomId: reservation.result.room.id })).result.type, "done");

@@ -941,11 +941,11 @@ mod tests {
         names.map(|name| {
             identity
                 .admit(
+                    &Default::default(),
                     Admission {
                         version: crate::PRODUCT_VERSION,
                         snapshot_form: Default::default(),
                         name,
-                        signing_key: [0; 32],
                         capabilities: PeerCapabilities {
                             can_use_peer_transport: true,
                             ..PeerCapabilities::default()

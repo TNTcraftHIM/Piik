@@ -221,7 +221,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
             "temporary admission loss erased retained local provenance"
         );
         authority.disconnect(connection, 1);
-        authority.expire(RECOVERY_MS + 2);
+        authority.expire(piik_channel_core::RECOVERY_MS + 2);
         let next_connection = Uuid::new_v4();
         let (stream, _) = listener.accept().await?;
         let mut next = tokio_tungstenite::accept_async(stream).await?;
@@ -229,7 +229,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
         let effects = authority.handle(
             next_connection,
             Request::parse(join.to_text()?).map_err(|error| anyhow!("join: {error:?}"))?,
-            RECOVERY_MS + 3,
+            piik_channel_core::RECOVERY_MS + 3,
         );
         ensure!(
             status.borrow().is_none(),

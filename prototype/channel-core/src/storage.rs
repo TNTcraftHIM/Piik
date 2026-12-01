@@ -8,9 +8,9 @@ use crate::{
         ConfirmationInput, HistoryPage, HistoryRequest, HistoryResult, StoredMessage, HISTORY_PAGE,
     },
     wire::ChatMessage,
+    RoomState,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
-use serde_json::Value;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -181,21 +181,27 @@ impl Storage {
         result
     }
 
-    pub fn load(&self) -> StoreResult<Option<Value>> {
-        self.connection
+    pub fn load(&self) -> StoreResult<Option<RoomState>> {
+        let Some(body) = self
+            .connection
             .query_row("SELECT body FROM checkpoint WHERE id=1", [], |row| {
                 row.get::<_, String>(0)
             })
             .optional()
             .map_err(read_error)?
-            .map(|body| {
-                serde_json::from_str(&body).map_err(|error| StorageDataError(error.into()).into())
-            })
-            .transpose()
+        else {
+            return Ok(None);
+        };
+        let policy: RoomState =
+            serde_json::from_str(&body).map_err(|error| StorageDataError(error.into()))?;
+        policy
+            .validate()
+            .map_err(|error| StorageDataError(error.into()))?;
+        Ok(Some(policy))
     }
 
     /// This checkpoint contains authority metadata, never confirmed messages.
-    pub fn save(&mut self, state: &Value) -> StoreResult<()> {
+    pub fn save(&mut self, state: &RoomState) -> StoreResult<()> {
         let body = serde_json::to_string(state)?;
         self.connection.execute("INSERT INTO checkpoint(id,body) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET body=excluded.body", [body])?;
         Ok(())
@@ -637,12 +643,13 @@ mod tests {
         }
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("room.sqlite");
-        let checkpoint = serde_json::json!({ "name": "Retained room" });
+        let checkpoint = RoomState::new("room".into(), "Retained room".into(), Default::default(),
+            Uuid::new_v4(), crate::wire::RoomAccess::Public, false, None).unwrap();
         let result = (|| -> StoreResult<()> {
             let mut store = Storage::open(&path)?;
             store.save(&checkpoint)?;
             drop(store);
-            assert_eq!(Storage::open(&path)?.load()?, Some(checkpoint));
+            assert_eq!(Storage::open(&path)?.load()?.unwrap().name, checkpoint.name);
             let domain_path = directory.join("channel.sqlite");
             let domain = crate::Authority::new("owner".into(), vec![]).unwrap();
             DomainStorage::open(&domain_path)?.save_header(&domain)?;
@@ -656,7 +663,7 @@ mod tests {
         let relative = std::path::PathBuf::from(format!("piik-relative-{}.sqlite", Uuid::new_v4()));
         let result = (|| -> StoreResult<()> {
             let mut store = Storage::open(&relative)?;
-            store.save(&serde_json::json!({ "name": "Relative room" }))?;
+            store.save(&checkpoint)?;
             drop(store);
             assert!(Storage::open(&relative)?.load()?.is_some());
             Ok(())
@@ -704,7 +711,6 @@ mod tests {
         let previous = policy.invite();
         let guest = Uuid::new_v4();
         policy.enter(guest, None, Some(&previous), 0, &mut Default::default()).unwrap();
-        let saved_policy = serde_json::to_value(&policy).unwrap();
         let draft = MessageDraft::new(
             guest,
             "kept".into(),
@@ -718,32 +724,25 @@ mod tests {
         .unwrap();
         {
             let mut store = Storage::open(&path).unwrap();
-            store.save(&saved_policy).unwrap();
+            store.save(&policy).unwrap();
             confirmed(&mut store, "room", &draft);
         }
         let key;
         {
             let mut store = Storage::open(&path).unwrap();
-            let value = store.load().unwrap().unwrap();
+            let mut restored = store.load().unwrap().unwrap();
             assert_eq!(
-                value, saved_policy,
+                serde_json::to_value(&restored).unwrap(), serde_json::to_value(&policy).unwrap(),
                 "opening does not rotate or rewrite the current invitation"
             );
-            let mut restored: crate::RoomState = serde_json::from_value(value).unwrap();
-            restored.validate().unwrap();
             assert!(restored.accepts_invite(&previous));
             assert!(restored.reads(guest));
             key = restored.invite();
-            store
-                .save(&serde_json::to_value(restored).unwrap())
-                .unwrap();
+            store.save(&restored).unwrap();
         }
         {
             let mut store = Storage::open(&path).unwrap();
-            let saved = store.load().unwrap().unwrap();
-            assert_eq!(saved["inviteKey"], key);
-            let mut restored: crate::RoomState = serde_json::from_value(saved).unwrap();
-            restored.validate().unwrap();
+            let mut restored = store.load().unwrap().unwrap();
             assert!(restored.accepts_invite(&key));
             assert!(!restored.accepts_invite(&previous));
             assert!(restored.reads(guest));
@@ -765,7 +764,7 @@ mod tests {
         }
         {
             let mut store = Storage::open(&path).unwrap();
-            let mut legacy = store.load().unwrap().unwrap();
+            let mut legacy = serde_json::to_value(store.load().unwrap().unwrap()).unwrap();
             legacy["inviteKey"] = serde_json::json!("");
             let invalid_path = path.with_extension("invalid.sqlite");
             let invalid_policy = serde_json::from_value(legacy.clone()).unwrap();
@@ -774,10 +773,11 @@ mod tests {
                 .unwrap();
             assert_eq!(error.to_string(), "invalid_room_policy");
             assert!(!invalid_path.exists());
-            store.save(&legacy).unwrap();
+            let raw = legacy.to_string();
+            store.connection.execute("UPDATE checkpoint SET body = ?1 WHERE id = 1", [&raw]).unwrap();
             let error = crate::StoredRoomHost::open(&path).err().unwrap();
             assert_eq!(error.to_string(), "invalid_room_policy");
-            assert_eq!(store.load().unwrap().unwrap(), legacy);
+            assert_eq!(store.connection.query_row("SELECT body FROM checkpoint WHERE id = 1", [], |row| row.get::<_, String>(0)).unwrap(), raw);
             assert_eq!(page(&mut store, "room", None).0[0].text, "Retained history");
         }
         std::fs::remove_file(path).unwrap();
@@ -836,7 +836,7 @@ mod tests {
     fn shared_moderated_history() {
         use serde_json::json;
         let mut store = Storage::open(Path::new(":memory:")).unwrap();
-        let steps: Vec<Value> =
+        let steps: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../tests/fixtures/moderated-history.json")).unwrap();
         let mut message_ids = std::collections::BTreeMap::<String, String>::new();
         let summary = |message: &ChatMessage| {
@@ -1113,7 +1113,7 @@ mod tests {
         assert!(!inserted);
         assert!(retried.inline_images.is_empty());
         assert_eq!(retried.id, expected.id);
-        assert_eq!(store.load().unwrap().unwrap(), serde_json::to_value(policy).unwrap());
+        assert_eq!(serde_json::to_value(store.load().unwrap().unwrap()).unwrap(), serde_json::to_value(policy).unwrap());
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

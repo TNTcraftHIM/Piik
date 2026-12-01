@@ -67,10 +67,10 @@ function captureProbe(name) {
     const voicePlayers = new Map();
     const record = (direction, data) => {
       const event = JSON.parse(data);
-      const conversation = event.type === 'conversation' ? JSON.parse(event.packet.payload) : undefined;
+      const conversation = event.type === 'conversation' ? event.packet : undefined;
       const command = conversation?.command ?? event.input?.action?.command;
-      const signedRecord = conversation?.record ?? conversation?.notice;
-      const recordType = signedRecord?.type;
+      const conversationRecord = conversation?.record ?? conversation?.notice;
+      const recordType = conversationRecord?.type;
       const type = command?.type ?? (['confirmed', 'live_message'].includes(recordType) ? 'chat'
         : recordType === 'history_page' ? 'history'
         : (event.output?.reply?.result?.type ?? event.result?.type) === 'history' ? 'history' : event.type);
@@ -115,8 +115,8 @@ function captureProbe(name) {
         action:event.input?.action?.type, revision:event.input?.revision ?? event.output?.revision,
         binding:event.bindingId ?? event.input?.bindingId ?? event.output?.bindingId,
         result:recordType ?? event.result?.type ?? event.output?.reply?.result?.type,
-        historyCount: recordType === 'history_page' ? signedRecord.messages.length : undefined,
-        historyReactionCount: recordType === 'history_page' ? signedRecord.messages.filter(message => message.reactions).length : undefined,
+        historyCount: recordType === 'history_page' ? conversationRecord.messages.length : undefined,
+        historyReactionCount: recordType === 'history_page' ? conversationRecord.messages.filter(message => message.reactions).length : undefined,
         code:event.code ?? event.result?.code ?? event.output?.reply?.result?.code,
         pairs: event.state?.pairs?.map(({ id, rooms, incoming, outgoing }) => ({ id, rooms,
           incoming: incoming.map(flow => flow.publicationId), outgoing: outgoing.map(flow => flow.publicationId) })),

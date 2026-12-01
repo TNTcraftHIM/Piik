@@ -50,6 +50,24 @@ class Peer extends EventTarget {
   createAnswer=vi.fn(async()=>({type:"answer" as const,sdp:sdp()}));
   getStats=vi.fn(async()=>new Map());getSenders=()=>[];getReceivers=()=>[];getTransceivers=()=>[];close=vi.fn();
 }
+test("a local trickle candidate without an API fragment belongs to its gathered ICE generation", () => {
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  const send = vi.fn();
+  const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive: vi.fn(),
+    connected: vi.fn(), roomData: vi.fn(), failed: vi.fn() });
+  try {
+    const peer = transport.pc as unknown as Peer;
+    peer.localDescription = {type: "offer", sdp: sdp("first")};
+    const ice = {candidate: "candidate:base 1 udp 1 192.0.2.1 50000 typ host", sdpMid: "video"};
+    transport.pc.onicecandidate!.call(transport.pc, {candidate: {toJSON: () => ice}} as RTCPeerConnectionIceEvent);
+    const sent = send.mock.calls[0][0].candidate;
+    expect(sent.usernameFragment).toBe("first");
+    expect(currentCandidateGeneration(transport.pc, sent, "localDescription")).toBe(true);
+    peer.localDescription = {type: "offer", sdp: sdp("next")};
+    expect(currentCandidateGeneration(transport.pc, sent, "localDescription")).toBe(false);
+  } finally { transport.close(); }
+});
+
 test("a late first SDP flush admits one bounded linear batch and leaves ordinary ICE usable",async()=>{
   const clock=vi.spyOn(performance,"now").mockReturnValue(0);
   vi.stubGlobal("RTCPeerConnection",Peer);

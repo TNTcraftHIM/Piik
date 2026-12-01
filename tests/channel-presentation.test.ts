@@ -13,7 +13,6 @@ import { messageSchema, snapshotSchema, watchActivitySchema } from "../src/clien
 import { say, setCopy, t, type CopyKey } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { AppPageMedia, type WatchMedia } from "../src/client/channel/watch-media";
-import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 
 beforeEach(() => setCopy({ lang: "zh" }));
 
@@ -36,11 +35,11 @@ it("projects joined watch people independently of transport and deduplicates the
     source: { kind: "website", url: "https://video.test/watch" }, playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 },
     viewerSessionIds: ["owner-app", "viewer-web", "viewer-app", "direct-web", "retired"] });
   const state = snapshotSchema.parse({ channel: { id: "site", name: "Site", icon: "couch", ownerId: "owner", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 4, rooms: [{
-    id: "room", name: "Room", icon: "couch", creatorId: "owner", access: "public", hidden: false, hasPassword: false, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY,
+    id: "room", name: "Room", icon: "couch", creatorId: "owner", access: "public", hidden: false, hasPassword: false, voiceBitrate: 64000, relayCapacity: 2,
     can: ["read", "manage", "moderate", "remove"], available: true, reading: true, participantSessionIds: sessions.map(([id]) => id),
     lastMessageSeq: 0, fileActivity: [], capabilities: { attachments: true },
   }] }, users: ["owner", "viewer", "direct", "relay"].map(id => ({ id, name: id, version: "a".repeat(64) })),
-    sessions: sessions.map(([id, userId]) => ({ id, userId, online: true, signingKey: Array(32).fill(0), ...PRODUCT_VERSION })),
+    sessions: sessions.map(([id, userId]) => ({ id, userId, online: true, ...PRODUCT_VERSION })),
     publications: [], voice: [], subscriptions: [], watchActivities: [activity], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
   });
   expect(watchAudience(state, activity)).toEqual([
@@ -171,13 +170,13 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const state = snapshotSchema.parse({
     channel: { id: "site", name: "Site", icon: "couch", ownerId: "self", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 3, rooms: [{
       id: "room", name: "Room", icon: "couch", creatorId: "self", access: "public", hidden: false,
-      hasPassword: false, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY, can: ["read", "manage", "moderate", "remove"], available: true, reading: true,
+      hasPassword: false, voiceBitrate: 64000, relayCapacity: 2, can: ["read", "manage", "moderate", "remove"], available: true, reading: true,
       participantSessionIds: ["self-page", "self-helper", "chat-page"], lastMessageSeq: 0,
       fileActivity: [{ sessionId: "self-helper", sending: true, receiving: false }, { sessionId: "route-peer", sending: false, receiving: true }],
       capabilities: { attachments: true },
     }] }, users: ["self", "chat", "route"].map(id => ({ id, name: id, version: "a".repeat(64) })),
     sessions: [["self-page", "self"], ["self-helper", "self"], ["chat-page", "chat"], ["route-peer", "route"]]
-      .map(([id, userId]) => ({ id, userId, online: true, signingKey: Array(32).fill(0), ...PRODUCT_VERSION })),
+      .map(([id, userId]) => ({ id, userId, online: true, ...PRODUCT_VERSION })),
     publications: [{ id: "screen", roomId: "room", sessionId: "self-helper", userId: "self", kind: "screen", paused: false,
       source: { kind: "screen", name: null }, title: null, audience: [{ sessionId: "self-page", state: "active" }],
       videoSettings: { ceiling: { resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 4_000_000 }, degradationPreference: "balanced" },

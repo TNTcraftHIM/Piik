@@ -3,15 +3,14 @@ import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import * as coreLimits from "../src/shared/core-limits";
 import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT } from "../src/shared/core-limits";
-import { ChannelEventDecoder, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
-import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
+import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
 
 const picture = "data:image/png;base64,YWJj";
 const version = "a".repeat(64);
 const snapshot = () => ({
   channel: { id: "domain", name: "Friends", icon: picture, ownerId: null, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 1, rooms: [{
     id: "room", name: "Room", icon: "couch", picture: picture as string | null, creatorId: "user", access: "public", hidden: false,
-    hasPassword: false, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY, can: ["read"], participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
+    hasPassword: false, voiceBitrate: 64000, relayCapacity: 2, can: ["read"], participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
     available: true, reading: true, capabilities: { attachments: true },
   }] },
   users: [{ id: "user", name: "Friend", version }], sessions: [], publications: [], voice: [],
@@ -48,15 +47,18 @@ it("rejects malformed or missing audience readiness", () => {
   }
 });
 
+it("bounds outgoing conversation frames by their UTF-8 size", () => {
+  const packet = { roomId: "room", bindingId: "binding", sender: "reader", recipient: "writer", requestId: "send",
+    command: { type: "chat", text: "\u754c".repeat(Math.ceil(coreLimits.CONVERSATION_FRAME_BYTES / 3)) } };
+  expect(() => encodeChannelCommand({ type: "conversation", packet })).toThrow("control_frame_too_large");
+});
+
 it("decodes a wire specimen for every declared Domain event kind", async () => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
   const host = crypto.randomUUID(), participant = crypto.randomUUID(), bindingId = crypto.randomUUID(), requestId = crypto.randomUUID();
-  using signer = new core.SessionSigner(new Uint8Array(32));
-  const packet = JSON.parse(signer.sign(host, JSON.stringify({
+  const packet = {
     roomId: "room", bindingId, sender: host, recipient: participant, requestId,
     record: { type: "history_cleared", throughSeq: 1 },
-  })));
+  };
   const fixtures = [
     welcome(),
     { type: "reply", requestId, roomId: "room", result: { type: "done" } },
@@ -107,7 +109,7 @@ it("WASM reports unknown host input before its first projection and completes th
 
 it("accepts the Core session budget and rejects one extra session", () => {
   const state = { ...snapshot(), sessions: Array.from({ length: CHANNEL_SESSION_LIMIT }, (_, index) => ({
-    id: `endpoint-${index}`, userId: "user", online: true, signingKey: Array(32).fill(0), ...PRODUCT_VERSION,
+    id: `endpoint-${index}`, userId: "user", online: true, ...PRODUCT_VERSION,
   })) };
   expect(() => decode(new ChannelEventDecoder(), { ...welcome(), state })).not.toThrow();
   state.sessions.push({ ...state.sessions[0]!, id: "extra" });

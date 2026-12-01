@@ -24,8 +24,6 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
                 member: owner,
                 can_use_peer_transport: true,
                 connected: true,
-                signing_key: piik_channel_core::conversation::SessionSigner::from_seed([1; 32])
-                    .signing_key(),
             },
         ),
         (
@@ -34,8 +32,6 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,
-                signing_key: piik_channel_core::conversation::SessionSigner::from_seed([2; 32])
-                    .signing_key(),
             },
         ),
     ]);
@@ -143,7 +139,7 @@ fn review_admit(core: &mut piik_channel_core::Authority, connection: Uuid, key: 
     core.handle(
         connection,
         piik_channel_core::wire::Request::parse(
-            &serde_json::json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key(),"name":"Review","ownerKey":(key=="owner").then_some(key)}).to_string(),
+            &serde_json::json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"name":"Review","ownerKey":(key=="owner").then_some(key)}).to_string(),
         )
         .unwrap(),
         0,
@@ -279,8 +275,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
         let reader = Uuid::new_v4();
         review_admit(&mut core, owner, "owner");
         let joined = core.handle(reader, Request::parse(&serde_json::json!({
-            "type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor, "name":"Reader", "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([2; 32]).signing_key()
-        }).to_string()).unwrap(), 0);
+            "type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor, "name":"Reader", }).to_string()).unwrap(), 0);
         let (reader_session, credential) = joined
             .events
             .into_iter()
@@ -394,8 +389,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
         if case == "requester-replaced" {
             core.handle(replacement, Request::parse(&serde_json::json!({
                 "type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor, "name":"Reader", "credential":credential, "sessionId":reader_session,
-                "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([2; 32]).signing_key()
-            }).to_string()).unwrap(), 2);
+                }).to_string()).unwrap(), 2);
         }
         let effects = match case {
             "leave" => core.handle(
@@ -1189,6 +1183,11 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                             .publications
                             .iter()
                             .any(|p| p.audience.iter().any(|a| a.session_id == viewer_session)));
+                        for pair in grace.pairs.iter().filter(|pair| pair.peer_id == viewer_session) {
+                            core.handle(source, Request { request_id: None, command: Command::LinkState {
+                                pair_id: pair.id, state: piik_channel_core::wire::LinkState::Disconnected,
+                            } }, piik_channel_core::RECOVERY_MS + 2);
+                        }
                         let retired = source_view(core.expire(piik_channel_core::RECOVERY_MS + 3));
                         assert!(
                             retired.publications.iter().all(|p| p.audience.is_empty()),
@@ -1659,7 +1658,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
     let mut core = piik_channel_core::Authority::new("owner".into(), vec![]).unwrap();
     let [writer, reader] = [Uuid::new_v4(), Uuid::new_v4()];
     let source = review_admit(&mut core, writer, "owner");
-    let signer = piik_channel_core::conversation::SessionSigner::from_seed([2; 32]).signing_key();
+
     let join_reader = |core: &mut piik_channel_core::Authority,
                        socket,
                        credential: Option<String>,
@@ -1668,7 +1667,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
             socket,
             Request::parse(
                 &json!({"type":"join","canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,
-            "name":"Viewer","signingKey":signer,"credential":credential,"sessionId":resume})
+            "name":"Viewer","credential":credential,"sessionId":resume})
                 .to_string(),
             )
             .unwrap(),

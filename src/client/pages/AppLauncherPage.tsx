@@ -6,7 +6,6 @@ import { HintComic } from "../components/living/hints";
 import { LoadingStatus } from "../components/living/WaitingStatus";
 import { AppReleaseNotice, AppUpdateStatus } from "../components/living/AppReleaseNotice";
 import { useAppUpdate } from "../lib/use-app-update";
-import { useProjectLink } from "../lib/use-project-link";
 import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
@@ -291,7 +290,7 @@ export function AppLauncherPage() {
    * site has taken the request, so the state read next says what came of it. A request the App
    * did not take fails here, and the address shown says so.
    */
-  async function askAddress(action: "check" | "replace"): Promise<void> {
+  async function askAddress(action: "check" | "replace" | "cancel"): Promise<void> {
     const finish = beginStateChange();
     try {
       const response = await launcherPost(`address/${action}`, {}, AbortSignal.timeout(20_000));
@@ -355,23 +354,15 @@ export function AppLauncherPage() {
     onResetWebsitePermissions: serverState?.websitePermissionReset ? (site: string) => manageSite(site, "website-permissions") : undefined,
   };
   const temporaryAddress = serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
-    onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} />;
+    onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
 
-  const invitationTimedOut = error?.kind === "launch" && error.reason === "tunnel-timeout";
-  const chineseGuide = chineseOrEnglish(lang) === "zh";
-  const publicAddressGuide = useProjectLink(`/docs/${chineseGuide ? "zh/" : ""}frp.html`,
-    `https://github.com/TNTcraftHIM/Piik/blob/main/docs/guide/frp${chineseGuide ? ".zh-CN" : ""}.md`, invitationTimedOut);
   const errorKey = `client.launch.failure.${error?.reason}`;
   const home = !requestedSite && !bookmarksOnly;
   const homeReady = home && !loading && error?.kind !== "load";
   const roomError = error?.kind === "launch" ? <>
-    <Pill icon="alert" tone="bad" label={t(invitationTimedOut ? "client.launch.invitationTimeout" : "client.launch.error")} alert comic="signal-failed" />
+    <Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
     {isCopyKey(errorKey) && <p className="lr-client-launch-status">{t(errorKey)}</p>}
-    {invitationTimedOut
-      ? <a className="lr-btn is-dense" href={publicAddressGuide} target="_blank" rel="noopener noreferrer">
-        {t("client.launch.publicAddressGuide")}<Glyph name="arrowRight" size={16} />
-      </a>
-      : <p className="lr-client-launch-status">{t("client.launch.retryHint")}</p>}
+    <p className="lr-client-launch-status">{t("client.launch.retryHint")}</p>
     {error.detail && <details className="lr-client-launch-technical">
       <summary>{t("client.launch.errorDetails")}</summary>
       <p className="lr-client-launch-detail">{error.detail}</p>

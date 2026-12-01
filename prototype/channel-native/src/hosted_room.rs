@@ -1,7 +1,7 @@
 //! One native room's storage and exclusive runtime ownership.
 use anyhow::{anyhow, bail, Result};
 use piik_channel_core::{
-    conversation::{ConversationOutcome, SignedPacket},
+    conversation::{ConversationOutcome, ConversationPacket},
     host::{HostInput, HostOutput, RoomSummary},
     storage::{StorageDataError, StoreResult},
     RoomBackup, RoomState, StoredRoomHost,
@@ -159,7 +159,7 @@ impl HostedRoom {
 
     pub fn dispatch_peer(
         &mut self,
-        packet: &SignedPacket,
+        packet: &ConversationPacket,
         now: u64,
     ) -> Result<ConversationOutcome, &'static str> {
         self.host.dispatch_peer(packet, now)
@@ -384,12 +384,12 @@ mod tests {
     }
 
     #[test]
-    fn signed_interactions_use_read_access_and_the_current_native_binding_without_history(
+    fn interactions_use_read_access_and_the_current_native_binding_without_history(
     ) -> Result<()> {
         use piik_channel_core::{
             conversation::{
-                ConversationAddress, ConversationCommand, ConversationRecord, ConversationReply,
-                ConversationRequest, SessionSigner,
+                ConversationAddress, ConversationCommand, ConversationRecord,
+                ConversationRequest, ConversationPacket,
             },
             host::HostAction,
             storage::Storage,
@@ -418,8 +418,8 @@ mod tests {
             Uuid::new_v4(),
             Uuid::new_v4(),
         );
-        let actor_key = SessionSigner::from_seed([1; 32]);
-        let host_key = SessionSigner::from_seed([2; 32]);
+
+
         let mut policy = RoomState::new(
             "room".into(),
             "Room".into(),
@@ -441,7 +441,6 @@ mod tests {
                     member: owner,
                     can_use_peer_transport: true,
                     connected: true,
-                    signing_key: host_key.signing_key(),
                 },
             ),
             (
@@ -450,7 +449,6 @@ mod tests {
                     member: actor,
                     can_use_peer_transport: true,
                     connected: true,
-                    signing_key: actor_key.signing_key(),
                 },
             ),
             (
@@ -459,7 +457,6 @@ mod tests {
                     member: outsider,
                     can_use_peer_transport: true,
                     connected: true,
-                    signing_key: actor_key.signing_key(),
                 },
             ),
         ]);
@@ -479,21 +476,16 @@ mod tests {
         };
         host.dispatch(input(&endpoints, binding)).unwrap();
         let packet = |sender, command| {
-            actor_key
-                .sign(
+            ConversationPacket::from_message(&ConversationRequest {
+                address: ConversationAddress {
+                    room_id: "room".into(),
+                    binding_id: binding,
                     sender,
-                    &ConversationRequest {
-                        address: ConversationAddress {
-                            room_id: "room".into(),
-                            binding_id: binding,
-                            sender,
-                            recipient: local,
-                            request_id: "action".into(),
-                        },
-                        command,
-                    },
-                )
-                .unwrap()
+                    recipient: local,
+                    request_id: "action".into(),
+                },
+                command,
+            }).unwrap()
         };
         let ready = host
             .dispatch_peer(&packet(sender, ConversationCommand::InteractionReady), 500)
@@ -525,13 +517,6 @@ mod tests {
             matches!(replies[0].content(), ConversationRecord::Reaction { event: Some(event), .. }
                 if event.occurred_at == 1000 && event.sender_user_id == actor.user_id && event.reaction == "tomato"
                 && event.target == (piik_channel_core::conversation::ReactionTarget::Person { user_id: owner.user_id }))
-        );
-        let signed = host_key.sign(local, &replies[0]).unwrap();
-        assert_eq!(
-            ConversationReply::verify(&signed, host_key.signing_key())
-                .unwrap()
-                .address,
-            replies[0].address
         );
         assert!(matches!(
             host.dispatch_peer(&action, 1001)
@@ -569,7 +554,7 @@ mod tests {
         );
         let mut store = Storage::open(&path).map_err(|e| anyhow!(e.to_string()))?;
         assert_eq!(
-            store.load().map_err(|e| anyhow!(e.to_string()))?.unwrap(),
+            serde_json::to_value(store.load().map_err(|e| anyhow!(e.to_string()))?.unwrap())?,
             original
         );
         assert!(

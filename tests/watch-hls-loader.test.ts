@@ -274,3 +274,20 @@ test("switching movies drops the old playlist even when its reader replies after
   expect(old.onSuccess).not.toHaveBeenCalled();
   expect(old.onError).not.toHaveBeenCalled();
 });
+
+test("page-source manifest retries after its timer aborts a slow attempt", async () => {
+  vi.useFakeTimers();
+  const read = vi.fn<WatchByteReader>()
+    .mockImplementationOnce(async (_id, _offset, _length, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }))
+    .mockImplementation(async () => ({ bytes: new TextEncoder().encode("#EXTM3U"), totalSize: 7, mimeType: "application/vnd.apple.mpegurl", eof: true }));
+  const policy = { ...config(), loadPolicy: Hls.DefaultConfig.manifestLoadPolicy.default };
+
+  const Loader = createWatchHlsLoader(read, new AbortController().signal, "player"), cb = callbacks();
+  new Loader(Hls.DefaultConfig).load({ ...context(), responseType: "text" }, policy, cb);
+  await vi.advanceTimersByTimeAsync(policy.loadPolicy.maxLoadTimeMs + 1000);
+  expect(cb.onError).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(cb.onSuccess).toHaveBeenCalledOnce();
+});

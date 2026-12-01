@@ -480,7 +480,7 @@ fn start_retry_preserves_later_forwarding_settings_after_initial_provider_retire
 
 #[test]
 fn watch_byte_source_and_mode_cross_the_real_room_projection() {
-    let (mut net, _writer, viewer, room) = setup();
+    let (mut net, writer, viewer, room) = setup();
     // The browser controls the watch over signaling. Its native sibling serves the bytes.
     let owner = Uuid::new_v4();
     net.command(owner, json!({"type":"join","name":"Browser","ownerKey":"owner","canUsePeerTransport":false}));
@@ -628,7 +628,7 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
     assert!(delivery
         .update(plans(net.state(viewer)), peers(net.state(viewer)))
         .is_empty());
-    // The existing authority deadline, not a new reader timer, ends this grant.
+    // Retirement after the provider loses its signal and peer paths ends this grant.
     let effects = net.authority.disconnect(resumed, 8000);
     net.deliver(effects);
     let effects = net
@@ -636,6 +636,12 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
         .expire(8000 + piik_channel_core::RECOVERY_MS - 1);
     net.deliver(effects);
     assert_eq!(net.state(viewer).watch_activities[0].byte_source, source);
+    for witness in [writer, viewer] {
+        if let Some(id) = net.state(witness).pairs.iter().find(|pair| pair.peer_id == provider_session).map(|pair| pair.id) {
+            net.command_at(witness, json!({"type":"link_state","pairId":id,"state":"disconnected"}),
+                8000 + piik_channel_core::RECOVERY_MS - 1);
+        }
+    }
     let effects = net.authority.expire(8000 + piik_channel_core::RECOVERY_MS);
     net.deliver(effects);
     assert!(net.state(viewer).watch_activities[0].byte_source.is_none());

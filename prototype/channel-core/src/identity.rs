@@ -2,7 +2,7 @@ use crate::{access::digest, wire::SnapshotForm};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -103,8 +103,14 @@ pub struct Session {
     pub snapshot_form: SnapshotForm,
     pub version: crate::ProductVersion,
     pub disconnected_at: Option<u64>,
-    pub signing_key: [u8; 32],
     pub capabilities: PeerCapabilities,
+}
+
+impl Session {
+    fn expired(&self, now: u64, witnessed: &BTreeSet<Uuid>) -> bool {
+        self.disconnected_at.is_some_and(|at| now.saturating_sub(at) >= RECOVERY_MS)
+            && !witnessed.contains(&self.id)
+    }
 }
 
 #[derive(Clone)]
@@ -118,7 +124,6 @@ pub struct Identity {
 pub struct Admission<'a> {
     pub snapshot_form: SnapshotForm,
     pub version: crate::ProductVersion,
-    pub signing_key: [u8; 32],
     pub capabilities: PeerCapabilities,
     pub credential: Option<&'a str>,
     pub owner_key: Option<&'a str>,
@@ -144,7 +149,6 @@ pub struct Member {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Endpoint {
-    pub signing_key: [u8; 32],
     pub member: Member,
     pub connected: bool,
     pub can_use_peer_transport: bool,
@@ -232,7 +236,6 @@ impl Identity {
                     session.id,
                     Endpoint {
                         member: self.member(session.user_id).expect("admitted session"),
-                        signing_key: session.signing_key,
                         connected: session.connection.is_some(),
                         can_use_peer_transport: session.capabilities.can_use_peer_transport,
                     },
@@ -274,6 +277,7 @@ impl Identity {
 
     pub fn admit(
         &mut self,
+        witnessed: &BTreeSet<Uuid>,
         input: Admission<'_>,
         connection: Uuid,
         now: u64,
@@ -308,9 +312,7 @@ impl Identity {
                     .find(|session| {
                         session.user_id == user_id
                             && session.id == token
-                            && session
-                                .disconnected_at
-                                .is_none_or(|at| now.saturating_sub(at) < RECOVERY_MS)
+                            && !session.expired(now, witnessed)
                     })
                     .map(|session| session.id)
             });
@@ -341,11 +343,10 @@ impl Identity {
             connection: None,
             snapshot_form: input.snapshot_form,
             disconnected_at: None,
-            signing_key: input.signing_key,
             version: input.version,
             capabilities: input.capabilities,
         });
-        session.signing_key = input.signing_key;
+
         session.version = input.version;
         let peer_transport_withdrawn = session.capabilities.can_use_peer_transport
             && !input.capabilities.can_use_peer_transport;
@@ -416,14 +417,10 @@ impl Identity {
         }
     }
 
-    pub fn expired(&self, now: u64) -> Vec<Uuid> {
+    pub fn expired(&self, now: u64, witnessed: &BTreeSet<Uuid>) -> Vec<Uuid> {
         self.sessions
             .values()
-            .filter(|session| {
-                session
-                    .disconnected_at
-                    .is_some_and(|at| now.saturating_sub(at) >= RECOVERY_MS)
-            })
+            .filter(|session| session.expired(now, witnessed))
             .map(|session| session.id)
             .collect()
     }
@@ -468,7 +465,6 @@ mod tests {
         Admission {
             version: crate::PRODUCT_VERSION,
             snapshot_form: Default::default(),
-            signing_key: [1; 32],
             capabilities: PeerCapabilities {
                 can_use_peer_transport: true,
                 ..PeerCapabilities::default()
@@ -484,14 +480,14 @@ mod tests {
     fn owner_admission_only_saves_a_new_or_changed_personal_credential() {
         let mut identity = Identity::new("owner".into());
         assert!(identity.admission_changes_user(None, Some("owner")));
-        let owner = identity.admit(input(Some("owner"), None, None), Uuid::new_v4(), 0).unwrap();
+        let owner = identity.admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 0).unwrap();
         assert!(!identity.admission_changes_user(None, Some("owner")));
 
         let mut restored = identity.export_users();
         restored[0].credential = digest("former credential");
         identity.restore_users(identity.owner_id, restored).unwrap();
         assert!(identity.admission_changes_user(None, Some("owner")));
-        identity.admit(input(Some("owner"), None, None), Uuid::new_v4(), 1).unwrap();
+        identity.admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 1).unwrap();
         assert_eq!(identity.user_for_credential(&owner.credential), Some(identity.owner_id));
         assert!(!identity.admission_changes_user(None, Some("owner")));
     }
@@ -500,13 +496,14 @@ mod tests {
     fn open_site_creates_distinct_users_but_credentials_and_page_sessions_are_independent() {
         let mut identity = Identity::new("owner".into());
         let first = identity
-            .admit(input(None, None, None), Uuid::new_v4(), 0)
+            .admit(&BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0)
             .unwrap();
         let second = identity
-            .admit(input(None, None, None), Uuid::new_v4(), 0)
+            .admit(&BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0)
             .unwrap();
         let page = identity
             .admit(
+                &BTreeSet::new(),
                 input(None, Some(&first.credential), None),
                 Uuid::new_v4(),
                 0,
@@ -517,6 +514,7 @@ mod tests {
         assert_ne!(first.session_id, page.session_id);
         let foreign_resume = identity
             .admit(
+                &BTreeSet::new(),
                 input(
                     None,
                     Some(&first.credential),
@@ -529,6 +527,7 @@ mod tests {
         assert_ne!(foreign_resume.session_id, second.session_id);
         let owner = identity
             .admit(
+                &BTreeSet::new(),
                 input(Some("owner"), Some(&first.credential), None),
                 Uuid::new_v4(),
                 0,
@@ -540,7 +539,7 @@ mod tests {
         let sessions = identity.sessions.len();
         assert_eq!(
             identity
-                .admit(input(None, Some("invalid"), None), Uuid::new_v4(), 0)
+                .admit(&BTreeSet::new(), input(None, Some("invalid"), None), Uuid::new_v4(), 0)
                 .err(),
             Some("invalid_credential")
         );
@@ -549,6 +548,7 @@ mod tests {
         assert_eq!(
             identity
                 .admit(
+                    &BTreeSet::new(),
                     input(Some("wrong-owner"), Some(&first.credential), None),
                     Uuid::new_v4(),
                     0
@@ -558,6 +558,7 @@ mod tests {
         );
         let recovered_owner = identity
             .admit(
+                &BTreeSet::new(),
                 input(Some("owner"), Some("invalid"), None),
                 Uuid::new_v4(),
                 0,
@@ -573,11 +574,12 @@ mod tests {
         let first_connection = Uuid::new_v4();
         let second_connection = Uuid::new_v4();
         let first = identity
-            .admit(input(None, None, None), first_connection, 0)
+            .admit(&BTreeSet::new(), input(None, None, None), first_connection, 0)
             .unwrap();
         identity.disconnect(first.session_id, first_connection, 1_000);
         let next = identity
             .admit(
+                &BTreeSet::new(),
                 input(
                     None,
                     Some(&first.credential),
@@ -595,9 +597,10 @@ mod tests {
         );
         identity.disconnect(first.session_id, second_connection, 4_000);
         identity.disconnect(first.session_id, second_connection, 15_000);
-        assert_eq!(identity.expired(24_000), vec![first.session_id]);
+        assert_eq!(identity.expired(24_000, &BTreeSet::new()), vec![first.session_id]);
         let fresh = identity
             .admit(
+                &BTreeSet::new(),
                 input(
                     None,
                     Some(&first.credential),
@@ -614,10 +617,10 @@ mod tests {
     fn saved_users_restore_identity_and_credentials_without_roles() {
         let mut identity = Identity::new("owner".into());
         let owner = identity
-            .admit(input(Some("owner"), None, None), Uuid::new_v4(), 0)
+            .admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 0)
             .unwrap();
         let friend = identity
-            .admit(input(None, None, None), Uuid::new_v4(), 0)
+            .admit(&BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0)
             .unwrap();
         let before = serde_json::to_value(identity.export_users()).unwrap();
         let mut restored = Identity::new("owner".into());

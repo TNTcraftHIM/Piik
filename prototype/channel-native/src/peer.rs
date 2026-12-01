@@ -122,7 +122,7 @@ impl Drop for ExternalLease {
     }
 }
 
-const MAX_ICE_CANDIDATES: usize = 128;
+pub(crate) const MAX_ICE_CANDIDATES: usize = 128;
 
 /// Local H264 ingest requires the same received-video adaptation as room relays.
 pub fn supports_external_input() -> bool {
@@ -636,7 +636,7 @@ enum Input {
         oneshot::Sender<()>,
     ),
     Signal(Uuid, Signal, oneshot::Sender<()>),
-    Resync(oneshot::Sender<()>),
+    Resync(Vec<(Uuid, Signal)>, oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
     ConnectionMetrics(
         String,
@@ -674,7 +674,7 @@ pub(crate) enum Event {
     Track(Uuid, Track),
     Channel(Uuid, Arc<Channel>),
     Dc(Uuid, Uuid, bool),
-    Bulk(Uuid, Uuid),
+    Bulk(Uuid, Uuid, bool),
     OutputFailed {
         pair: Uuid,
         key: TrackKey,
@@ -1019,8 +1019,16 @@ impl NativePeers {
                         Turn::Input(Input::AttachRetained(retained, id, scope, done)) => {
                             let _ = done.send(d.attach_retained(retained, id, scope).await);
                         }
-                        Turn::Input(Input::Resync(done)) => {
+                        Turn::Input(Input::Resync(candidates, done)) => {
                             d.resync().await;
+                            for (id, payload) in candidates {
+                                let Some(pair) = d.pairs.get(&id) else { continue };
+                                let Some(candidate) = &payload.candidate else { continue };
+                                let Some(ufrag) = candidate.username_fragment.clone() else { continue };
+                                if pair.pc.current_candidate(ufrag, candidate.origin.is_some()).await {
+                                    d.send_signal(id, payload).await;
+                                }
+                            }
                             let _ = done.send(());
                         }
                         #[cfg(test)]
@@ -1116,7 +1124,7 @@ impl NativePeers {
                                 | Event::Track(id, _)
                                 | Event::Channel(id, _)
                                 | Event::Dc(id, _, _)
-                                | Event::Bulk(id, _) => Some(*id),
+                                | Event::Bulk(id, ..) => Some(*id),
                             };
                             if let Err(error) = d.event(event).await {
                                 eprintln!("Native pair event failed: {error}");
@@ -1212,9 +1220,9 @@ impl NativePeers {
         self.input.send(Input::Signal(pair_id, payload, tx)).await?;
         Ok(rx.await?)
     }
-    pub async fn resync(&self) -> Result<()> {
+    pub async fn resync(&self, candidates: Vec<(Uuid, Signal)>) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.input.send(Input::Resync(tx)).await?;
+        self.input.send(Input::Resync(candidates, tx)).await?;
         Ok(rx.await?)
     }
     pub async fn prepare_capture(
@@ -2295,12 +2303,17 @@ impl Driver {
             let dc = p.pc.create_channel("piik-room").await?;
             self.install_dc(id, dc).await?;
         }
-        let p = self.pairs.get(&id).unwrap();
+        self.ensure_bulk(id).await?;
+        self.ensure_input(id).await
+    }
+
+    async fn ensure_bulk(&mut self, id: Uuid) -> Result<()> {
+        let p = &self.pairs[&id];
         if !p.plan.rooms.is_empty() && !p.polite && !p.room_data_failed && p.bulk.is_none() {
             let dc = p.pc.create_channel("piik-file").await?;
             self.install_dc(id, dc).await?;
         }
-        self.ensure_input(id).await
+        Ok(())
     }
 
     async fn ensure_input(&mut self, id: Uuid) -> Result<()> {
@@ -2644,7 +2657,7 @@ impl Driver {
                         }
                     },
                     ChannelEvent::Close => {
-                        let was_open = lane == Lane::Input && ready.open();
+                        let was_open = ready.open();
                         if ready.set(false) {
                             if lane != Lane::Input {
                                 bytes.closed(peer, lane, token).await;
@@ -2652,7 +2665,7 @@ impl Driver {
                             let event = if lane == Lane::Control {
                                 Event::Dc(id, token, false)
                             } else if lane == Lane::Bulk {
-                                Event::Bulk(id, token)
+                                Event::Bulk(id, token, was_open)
                             } else {
                                 Event::InputClosed(id, token, was_open)
                             };
@@ -2979,7 +2992,7 @@ impl Driver {
                     if origin.is_some()
                         && !p
                             .pc
-                            .can_signal_linear(candidate.ufrag().unwrap_or_default().to_owned())
+                            .current_candidate(candidate.ufrag().unwrap_or_default().to_owned(), true)
                             .await
                     {
                         return Ok(());
@@ -3084,7 +3097,7 @@ impl Driver {
                     }
                 }
             }
-            Event::Bulk(id, token) => {
+            Event::Bulk(id, token, was_open) => {
                 if let Some(p) = self.pairs.get_mut(&id) {
                     if p.bulk
                         .as_ref()
@@ -3095,6 +3108,11 @@ impl Driver {
                             task.abort();
                             let _ = task.await;
                             let _ = dc.close().await;
+                        }
+                        if was_open && p.connected() && p.data.control_open() {
+                            if let Err(error) = self.ensure_bulk(id).await {
+                                eprintln!("Native bulk channel could not reopen: {error}");
+                            }
                         }
                     }
                 }

@@ -866,7 +866,7 @@ mod tests {
         assert_eq!(domain.owner_key(), owner_key);
         let redeem = |ticket: &str| {
             let mut join = Request::parse(&json!({"type":"join","name":"Operator","ownerKey":ticket,
-                "major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"signingKey":vec![0;32]}).to_string()).unwrap();
+                "major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor}).to_string()).unwrap();
             let mut hub = domain.hub.lock().unwrap();
             hub.redeem_launch(&mut join);
             let Command::Join { owner_key, .. } = join.command else { unreachable!() };
@@ -887,7 +887,7 @@ mod tests {
         let (credential, mut backup) = {
             let mut hub = domain.hub.lock().unwrap();
             let join = Request::parse(&json!({"type":"join","name":"Operator","ownerKey":owner_key,
-                "major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"signingKey":vec![0;32]}).to_string()).unwrap();
+                "major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor}).to_string()).unwrap();
             let effects = hub.authority.handle(Uuid::new_v4(), join, 0);
             let credential = effects.events.into_iter().find_map(|(_, event)| match event {
                 Event::Welcome { credential, .. } => Some(credential), _ => None,
@@ -948,7 +948,7 @@ mod tests {
         hub.request(
             connection,
             request(
-                json!({"type":"join","canUsePeerTransport":false,"name":"Owner","ownerKey":"owner","signingKey":vec![0;32]}),
+                json!({"type":"join","canUsePeerTransport":false,"name":"Owner","ownerKey":"owner"}),
             ),
         );
         drain(&mut receiver);

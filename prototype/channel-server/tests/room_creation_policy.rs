@@ -1,5 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
-use piik_channel_core::{conversation::SessionSigner, PRODUCT_VERSION};
+use piik_channel_core::{conversation::ConversationPacket, PRODUCT_VERSION};
 use piik_channel_prototype::domain::Domain;
 use serde_json::{json, Value};
 use std::{net::UdpSocket, path::Path, process::Stdio, time::Duration};
@@ -103,8 +103,7 @@ async fn join(origin: &str, owner: bool) -> (Socket, Value) {
         "minor": PRODUCT_VERSION.minor,
         "canUsePeerTransport": false,
         "name": "Room policy check",
-        "signingKey": SessionSigner::from_seed([if owner { 1 } else { 2 }; 32]).signing_key()
-    });
+        });
     if owner {
         join["ownerKey"] = json!(OWNER_KEY);
     }
@@ -189,9 +188,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
         "creatorId": welcome["selfProfile"]["id"],
         "access": "public",
         "hidden": false,
-        "hasPassword": false,
-        "voiceBitrate": piik_channel_core::DEFAULT_VOICE_BITRATE,
-        "relayCapacity": piik_channel_core::DEFAULT_RELAY_CAPACITY
+        "hasPassword": false, "voiceBitrate": 64000, "relayCapacity": 2
     });
     let rejected = request(&mut guest, json!({"type": "create_room", "room": room})).await;
     assert_eq!(rejected["code"], "room_creation_restricted", "{rejected}");
@@ -249,8 +246,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     let created = request(&mut owner, json!({
         "type": "create_room",
         "room": {"id": Uuid::new_v4(), "name": "Hosted picture", "icon": "couch", "access": "public", "hidden": false,
-            "creatorId": welcome["selfProfile"]["id"], "hasPassword": false,
-            "voiceBitrate": piik_channel_core::DEFAULT_VOICE_BITRATE, "relayCapacity": piik_channel_core::DEFAULT_RELAY_CAPACITY},
+            "creatorId": welcome["selfProfile"]["id"], "hasPassword": false, "voiceBitrate": 64000, "relayCapacity": 2},
         "picture": picture
     })).await;
     assert_eq!(created["type"], "room_created", "{created}");

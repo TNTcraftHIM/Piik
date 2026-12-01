@@ -85,8 +85,10 @@ impl ServerUdp {
                 && local.is_ipv4() == address.is_ipv4()
                 && (local.ip().is_unspecified() || local.ip() == address.ip())
         });
-        Ok(mapped
-            .map(|(_, external)| Candidate::server_reflexive(*external, address, "udp"))
-            .transpose()?)
+        let mut alias = mapped.map(|(_, external)| Candidate::server_reflexive(*external, address, "udp")).transpose()?;
+        if let (Some(candidate), Some(ufrag)) = (&mut alias, base.ufrag()) {
+            candidate.set_ufrag(ufrag);
+        }
+        Ok(alias)
     }
 }

@@ -2,7 +2,7 @@ use piik_channel_core::{
     backup::PersistedMessage,
     byte_delivery::{self, ByteEffect, BytePlan, ByteReply},
     conversation::{
-        self, ConversationAddress, ConversationReply, SessionSigner as SharedSigner, SignedPacket,
+        self, ConversationAddress, ConversationReply, ConversationPacket,
     },
     history::{
         ConfirmationInput, HistoryRequest, HistoryResult, MessageDraft, HISTORY_PAGE,
@@ -220,33 +220,8 @@ pub fn reaction_result(request: &str, message: &str) -> Result<String, JsValue> 
 }
 
 #[wasm_bindgen]
-pub struct SessionSigner(SharedSigner);
-
-#[wasm_bindgen]
-impl SessionSigner {
-    #[wasm_bindgen(constructor)]
-    pub fn new(seed: &[u8]) -> Result<Self, JsValue> {
-        Ok(Self(SharedSigner::from_seed(
-            seed.try_into().map_err(|_| error("invalid_request"))?,
-        )))
-    }
-    pub fn signing_key(&self) -> Vec<u8> {
-        self.0.signing_key().to_vec()
-    }
-    pub fn sign(&self, sender: &str, payload: &str) -> Result<String, JsValue> {
-        let sender = Uuid::parse_str(sender).map_err(|_| error("invalid_request"))?;
-        encode(
-            &self
-                .0
-                .sign(sender, &parse::<serde_json::Value>(payload)?)
-                .map_err(error)?,
-        )
-    }
-}
-
-#[wasm_bindgen]
 pub fn verify_conversation(packet: &str, local: &str, state: &str) -> Result<String, JsValue> {
-    let packet = parse::<SignedPacket>(packet)?;
+    let packet = parse::<ConversationPacket>(packet)?;
     let local = Uuid::parse_str(local).map_err(|_| error("invalid_request"))?;
     let view: conversation::ConversationView = parse(state)?;
     encode(&view.verify(&packet, local).map_err(error)?)
@@ -332,7 +307,7 @@ impl RoomHost {
         encode(
             &self
                 .room
-                .prepare_peer(&parse::<SignedPacket>(packet)?, now)
+                .prepare_peer(&parse::<ConversationPacket>(packet)?, now)
                 .map_err(error)?,
         )
     }
@@ -431,6 +406,7 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "CHANNEL_ROOM_LIMIT": MAX_ROOMS,
         "PROFILE_PAGE_SIZE": PROFILE_PAGE_SIZE,
         "CHANNEL_EVENT_BYTES": wire::CHANNEL_MESSAGE_BYTES,
+        "CONVERSATION_FRAME_BYTES": conversation::CONVERSATION_FRAME_BYTES,
         "MAX_ID_BYTES": wire::ID_BYTES,
         "MAX_NAME_UNITS": wire::NAME_UTF16_LIMIT,
         "MAX_SHORT_KEY_BYTES": wire::SHORT_KEY_BYTES,
@@ -455,11 +431,6 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "REMOTE_INPUT_COMMAND_BYTES": input::INPUT_COMMAND_BYTES,
         "REMOTE_TEXT_BYTES": input::INPUT_TEXT_BYTES,
     }))
-}
-
-#[wasm_bindgen]
-pub fn session_recovery_ms() -> f64 {
-    piik_channel_core::RECOVERY_MS as f64
 }
 
 #[wasm_bindgen]

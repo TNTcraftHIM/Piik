@@ -3,14 +3,38 @@ mod support;
 use piik_channel_core::wire::ReplyResult;
 use piik_channel_core::{
     conversation::{
-        verify, ConversationAddress, ConversationCommand, ConversationRecord,
-        ConversationReply, ConversationRequest, ConversationView, SessionSigner, SignedPacket,
+        ConversationAddress, ConversationCommand, ConversationRecord,
+        ConversationReply, ConversationRequest, ConversationView, ConversationPacket,
     },
-    wire::{Event, RoomAccess},
+    wire::{Event, Request, RoomAccess},
 };
 use serde_json::json;
 use support::RoomNetwork;
 use uuid::Uuid;
+
+#[test]
+fn conversation_budget_counts_the_original_frame_and_reports_the_outer_request() {
+    use piik_channel_core::conversation::CONVERSATION_FRAME_BYTES;
+
+    let mut frame = json!({
+        "type":"conversation","requestId":"outer","packet":{
+            "roomId":"room\u{754c}","bindingId":Uuid::new_v4(),"sender":Uuid::new_v4(),
+            "recipient":Uuid::new_v4(),"requestId":"inner","command":{"type":"history"}
+        }
+    }).to_string();
+    frame.push_str(&" ".repeat(CONVERSATION_FRAME_BYTES - frame.len()));
+    assert!(Request::parse(&frame).is_ok());
+    assert!(Request::parse_first(&frame).is_ok());
+    frame.push(' ');
+    assert_eq!(Request::parse(&frame).err(), Some((Some("outer".into()), "control_frame_too_large")));
+    let error = Request::parse_first(&frame).err().expect("oversized conversation");
+    assert!(matches!(*error, Event::Reply { request_id, result: ReplyResult::Error { code }, .. }
+        if request_id == "outer" && code == "control_frame_too_large"));
+
+    let leave = format!(r#"{{"type":"leave"}}{}"#, " ".repeat(CONVERSATION_FRAME_BYTES));
+    assert!(Request::parse(&leave).is_ok());
+    assert!(Request::parse_first(&leave).is_ok());
+}
 
 fn join(network: &mut RoomNetwork, connection: Uuid) -> Uuid {
     network
@@ -28,8 +52,8 @@ fn relay(
     network: &mut RoomNetwork,
     connection: Uuid,
     target: Uuid,
-    packet: &SignedPacket,
-) -> SignedPacket {
+    packet: &ConversationPacket,
+) -> ConversationPacket {
     let effects = network.command(
         connection,
         json!({"type":"conversation","packet":packet,"requestId":"chat"}),
@@ -54,7 +78,7 @@ fn relay(
         .expect("domain forwards to the intended endpoint")
 }
 
-fn refused(network: &mut RoomNetwork, connection: Uuid, target: Uuid, packet: &SignedPacket, code: &str) {
+fn refused(network: &mut RoomNetwork, connection: Uuid, target: Uuid, packet: &ConversationPacket, code: &str) {
     let effects = network.command(
         connection,
         json!({"type":"conversation","packet":packet,"requestId":"chat"}),
@@ -68,12 +92,12 @@ fn refused(network: &mut RoomNetwork, connection: Uuid, target: Uuid, packet: &S
     }
 }
 
-fn rejected(network: &mut RoomNetwork, connection: Uuid, packet: &SignedPacket, code: &str) {
+fn rejected(network: &mut RoomNetwork, connection: Uuid, packet: &ConversationPacket, code: &str) {
     refused(network, connection, connection, packet, code);
 }
 
 #[test]
-fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirmation() {
+fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirmation() {
     let mut network = RoomNetwork::new();
     let owner = Uuid::new_v4();
     let reader = Uuid::new_v4();
@@ -117,38 +141,33 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         recipient: owner_session,
         request_id: "chat".into(),
     };
-    let signer = SessionSigner::from_seed([1; 32]);
-    let packet = signer
-        .sign(
-            reader_session,
-            &ConversationRequest {
-                address: address.clone(),
-                command: ConversationCommand::Chat {
-                    mentions: vec![],
-                    reply: None,
-                    inline_images: Default::default(),
-                    text: "Works without ICE".into(),
-                    nonce: "one-write".into(),
-                    attachments: vec![piik_channel_core::AttachmentDescriptor {
-                        id: Uuid::new_v4(),
-                        name: "sample.bin".into(),
-                        size: 3,
-                        media_type: "image/x-piik-test".into(),
-                        sha256: piik_channel_core::attachment::sha256_hex(b"abc"),
-                    }],
-                },
-            },
-        )
-        .unwrap();
+
+    let packet = ConversationPacket::from_message(&ConversationRequest {
+        address: address.clone(),
+        command: ConversationCommand::Chat {
+            mentions: vec![],
+            reply: None,
+            inline_images: Default::default(),
+            text: "Works without ICE".into(),
+            nonce: "one-write".into(),
+            attachments: vec![piik_channel_core::AttachmentDescriptor {
+                id: Uuid::new_v4(),
+                name: "sample.bin".into(),
+                size: 3,
+                media_type: "image/x-piik-test".into(),
+                sha256: piik_channel_core::attachment::sha256_hex(b"abc"),
+            }],
+        },
+    }).unwrap();
     let mut future = serde_json::to_value(&address).unwrap();
     future["command"] = json!(["future_action"]);
-    let array = signer.sign(reader_session, &future).unwrap();
+    let array = ConversationPacket::from_message(&future).unwrap();
     rejected(&mut network, reader, &array, "invalid_conversation");
     future["command"] = json!({"type":"future_action","detail":1});
-    let signed = signer.sign(reader_session, &future).unwrap();
-    let delivered = relay(&mut network, reader, owner, &signed);
-    assert_eq!(delivered.payload, signed.payload);
-    assert_eq!(delivered.signature, signed.signature);
+    let outbound = ConversationPacket::from_message(&future).unwrap();
+    let delivered = relay(&mut network, reader, owner, &outbound);
+    assert_eq!(serde_json::to_value(&delivered).unwrap(), serde_json::to_value(&outbound).unwrap());
+
     let error = network.conversation(&room, &delivered).replies().unwrap().remove(0);
     assert!(matches!(&error.body, piik_channel_core::conversation::WriterBody::Record(ConversationRecord::Error { code }) if code == "unsupported"));
     let reader_view: ConversationView = serde_json::from_value(serde_json::to_value(network.state(reader)).unwrap()).unwrap();
@@ -156,8 +175,8 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         "type":"react", "nonce":1, "reaction":"heart", "futureCommand":true,
         "target":{"type":"person","userId":network.policy(&room).creator_id,"futureTarget":true}
     });
-    let signed = signer.sign(reader_session, &future).unwrap();
-    let delivered = relay(&mut network, reader, owner, &signed);
+    let outbound = ConversationPacket::from_message(&future).unwrap();
+    let delivered = relay(&mut network, reader, owner, &outbound);
     let replies = network.conversation(&room, &delivered).replies().unwrap();
     assert!(matches!(replies[0].content(), ConversationRecord::Reaction { event: Some(_), .. }));
     for field in ["record", "notice"] {
@@ -165,12 +184,12 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         reply[field] = serde_json::to_value(replies[0].content()).unwrap();
         reply[field]["futureRecord"] = json!(true);
         reply[field]["event"]["target"]["futureTarget"] = json!(true);
-        let signed = signer.sign(owner_session, &reply).unwrap();
-        let mut envelope = serde_json::to_value(&signed).unwrap();
+        let outbound = ConversationPacket::from_message(&reply).unwrap();
+        let mut envelope = serde_json::to_value(&outbound).unwrap();
         envelope["futurePacket"] = json!(true);
         let packet = serde_json::from_value(envelope).unwrap();
         let delivered = relay(&mut network, owner, reader, &packet);
-        assert_eq!(delivered.payload, signed.payload);
+        assert_eq!(serde_json::to_value(&delivered).unwrap(), serde_json::to_value(&packet).unwrap());
         let result = serde_json::to_value(reader_view.verify(&delivered, reader_session).unwrap()).unwrap();
         assert_eq!(result["role"], field);
         assert_eq!(result[field]["event"]["reaction"], "heart");
@@ -181,7 +200,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
             } else {
                 unknown[field]["snapshot"] = json!({"type": future});
             }
-            let packet = signer.sign(owner_session, &unknown).unwrap();
+            let packet = ConversationPacket::from_message(&unknown).unwrap();
             let result = serde_json::to_value(reader_view.verify(&packet, reader_session).unwrap()).unwrap();
             if field == "record" {
                 assert_eq!(result["role"], "unknown_record");
@@ -191,16 +210,16 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
             }
         }
         reply[field]["event"]["target"] = json!({"type":"person"});
-        let malformed = signer.sign(owner_session, &reply).unwrap();
+        let malformed = ConversationPacket::from_message(&reply).unwrap();
         assert!(matches!(reader_view.verify(&malformed, reader_session), Err("invalid_conversation")));
     }
     for field in ["record", "notice"] {
         let mut reply = serde_json::to_value(address.reply()).unwrap();
         reply[field] = json!({"type":"future_result","detail":2});
-        let signed = signer.sign(owner_session, &reply).unwrap();
-        let delivered = relay(&mut network, owner, reader, &signed);
-        assert_eq!(delivered.payload, signed.payload);
-        assert_eq!(delivered.signature, signed.signature);
+        let outbound = ConversationPacket::from_message(&reply).unwrap();
+        let delivered = relay(&mut network, owner, reader, &outbound);
+        assert_eq!(serde_json::to_value(&delivered).unwrap(), serde_json::to_value(&outbound).unwrap());
+
         let result = serde_json::to_value(reader_view.verify(&delivered, reader_session).unwrap()).unwrap();
         if field == "record" {
             assert_eq!(result["role"], "unknown_record");
@@ -232,10 +251,10 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
             effects
         });
         for reply in replies {
-            let returned = signer.sign(owner_session, &reply).unwrap();
+            let returned = ConversationPacket::from_message(&reply).unwrap();
             let returned = relay(&mut network, owner, reader, &returned);
             serde_json::from_value::<ConversationView>(serde_json::to_value(network.state(reader)).unwrap()).unwrap().verify(&returned, reader_session).unwrap();
-            let parsed: ConversationReply = verify(&returned, signer.signing_key()).unwrap();
+            let parsed: ConversationReply = serde_json::from_value(serde_json::to_value(&returned).unwrap()).unwrap();
             if let ConversationRecord::Confirmed { message, inserted } = parsed.content() {
                 assert_eq!(*inserted, !retry);
                 if retry {
@@ -275,18 +294,13 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         0,
         "a locked private-room directory does not reveal its message head"
     );
-    let history = signer
-        .sign(
-            reader_session,
-            &ConversationRequest {
-                address: address.clone(),
-                command: ConversationCommand::History {
-                    before: None,
-                    parts: vec!["unknownPart".into(), "inlineImages".into(), "inlineImages".into()],
-                },
-            },
-        )
-        .unwrap();
+    let history = ConversationPacket::from_message(&ConversationRequest {
+        address: address.clone(),
+        command: ConversationCommand::History {
+            before: None,
+            parts: vec!["unknownPart".into(), "inlineImages".into(), "inlineImages".into()],
+        },
+    }).unwrap();
     let forwarded = relay(&mut network, reader, owner, &history);
     let replies = network.conversation(&room, &forwarded).replies().unwrap();
     assert_eq!(replies.len(), 1);
@@ -300,24 +314,19 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         "invalid_conversation_sender",
     );
     let mut forged = packet.clone();
-    forged.payload.push(' ');
+    forged.address.sender = Uuid::new_v4();
     rejected(
         &mut network,
         reader,
         &forged,
-        "invalid_conversation_signature",
+        "invalid_conversation_sender",
     );
     let mut peer_address = address.clone();
     peer_address.recipient = reader_session;
-    let peer_packet = signer
-        .sign(
-            reader_session,
-            &ConversationRequest {
-                address: peer_address,
-                command: ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] },
-            },
-        )
-        .unwrap();
+    let peer_packet = ConversationPacket::from_message(&ConversationRequest {
+        address: peer_address,
+        command: ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] },
+    }).unwrap();
     rejected(
         &mut network,
         reader,
@@ -331,7 +340,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         .find(|session| session.id == reader_session)
         .unwrap()
         .user_id;
-    let private_reply = signer.sign(owner_session, &replies[0]).unwrap();
+    let private_reply = ConversationPacket::from_message(&replies[0]).unwrap();
     // Resuming the same binding must verify its current read policy before
     // relaying private history from a preceding turn.
     let summary = piik_channel_core::host::RoomSummary::from_policy(&network.policy(&room));
@@ -402,7 +411,7 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     let view = state.channel.rooms.iter().find(|value| value.id == room).unwrap();
     let pair = state.pairs.iter().find(|pair| pair.peer_id == owner_session).unwrap().id;
     let owner_user = state.sessions.iter().find(|s| s.id == owner_session).unwrap().user_id;
-    let signer = SessionSigner::from_seed([1; 32]);
+
     let address = ConversationAddress {
         room_id: room.clone(),
         binding_id: view.delivery.as_ref().unwrap().binding_id,
@@ -410,7 +419,7 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
         recipient: owner_session,
         request_id: "online-chat".into(),
     };
-    let packet = signer.sign(reader_session, &ConversationRequest {
+    let packet = ConversationPacket::from_message(&ConversationRequest {
         address: address.clone(),
         command: ConversationCommand::Chat {
             text: "committed before permission check".into(),
@@ -421,13 +430,13 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     let forwarded = relay(&mut network, reader, owner, &packet);
     let replies = network.conversation(&room, &forwarded).replies().unwrap();
     assert!(matches!(replies[0].content(), ConversationRecord::Confirmed { message, inserted: true } if message.message.seq == 1));
-    let confirmed = signer.sign(owner_session, &replies[0]).unwrap();
+    let confirmed = ConversationPacket::from_message(&replies[0]).unwrap();
 
     let live = ConversationReply {
         address: ConversationAddress { recipient: observer_session, ..replies[0].address.clone() },
         body: piik_channel_core::conversation::WriterBody::Notice(replies[0].content().broadcast().unwrap()),
     };
-    let live = signer.sign(owner_session, &live).unwrap();
+    let live = ConversationPacket::from_message(&live).unwrap();
 
     // Confirming the transport changes the room's routes while its writer still holds this reply.
     let link = json!({"type":"link_state","pairId":pair,"state":"connected"});
@@ -438,13 +447,13 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     network.deliver(route);
 
     // A retry of this committed write produces the same idempotent confirmation.
-    let mut retry: ConversationRequest = verify(&packet, signer.signing_key()).unwrap();
+    let mut retry: ConversationRequest = serde_json::from_value(serde_json::to_value(&packet).unwrap()).unwrap();
     retry.address.request_id = "retry-chat".into();
-    let packet = signer.sign(reader_session, &retry).unwrap();
+    let packet = ConversationPacket::from_message(&retry).unwrap();
     let forwarded = relay(&mut network, reader, owner, &packet);
     let replies = network.conversation(&room, &forwarded).replies().unwrap();
     assert!(matches!(replies[0].content(), ConversationRecord::Confirmed { message, inserted: false } if message.message.seq == 1));
-    let confirmed = signer.sign(owner_session, &replies[0]).unwrap();
+    let confirmed = ConversationPacket::from_message(&replies[0]).unwrap();
     // This real permission check will fail. Read remains available after the writer answers.
     let change = json!({"type":"revoke_room_access","roomId":room,"userId":owner_user});
     let covering = network.authority.handle(owner, piik_channel_core::wire::Request::parse(&change.to_string()).unwrap(), 102);
@@ -452,12 +461,12 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     let blocked = network.command(owner, json!({"type":"conversation","packet":confirmed,"requestId":"writer-send"}));
     assert!(!blocked.events.iter().any(|(_, event)| matches!(event, Event::Conversation { .. })));
     let mut forged = confirmed.clone();
-    forged.signature[0] ^= 1;
-    rejected(&mut network, owner, &forged, "invalid_conversation_signature");
+    forged.address.sender = Uuid::new_v4();
+    rejected(&mut network, owner, &forged, "invalid_conversation_sender");
     rejected(&mut network, observer, &confirmed, "invalid_conversation_sender");
     let mut stale = replies[0].clone();
     stale.address.binding_id = Uuid::new_v4();
-    rejected(&mut network, owner, &signer.sign(owner_session, &stale).unwrap(), "invalid_conversation_scope");
+    rejected(&mut network, owner, &ConversationPacket::from_message(&stale).unwrap(), "invalid_conversation_scope");
     let fanout = network.command(owner, json!({"type":"conversation","packet":live}));
     assert!(fanout.events.is_empty());
     let after = network.deliver(covering);
@@ -582,7 +591,7 @@ fn unsupported_read_policy_recovers_through_one_writer_sync() {
     assert_eq!(audience(&network), piik_channel_core::wire::AudienceState::Active);
     let binding = network.state(reader).channel.rooms.iter().find(|r| r.id == room)
         .unwrap().delivery.as_ref().unwrap().binding_id;
-    let history = SessionSigner::from_seed([1; 32]).sign(reader_session, &ConversationRequest {
+    let history = ConversationPacket::from_message(&ConversationRequest {
         address: ConversationAddress {
             room_id: room.clone(), binding_id: binding, sender: reader_session,
             recipient: writer_session, request_id: "chat".into(),

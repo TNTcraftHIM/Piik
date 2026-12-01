@@ -686,8 +686,8 @@ async function roomOwner(initial, serverRoom) {
   await action(0, `loadLatestHistory(${JSON.stringify(serverRoom)})`);
   const serverWS = (await sample(0)).conversationWS[serverRoom];
   assert(serverWS?.sent.chat > 0 && serverWS.received.chat > 0 && serverWS.sent.history > 0 && serverWS.received.history > 0,
-    "Server room chat and signed history use the domain WebSocket");
-  await until("another current reader receives the Server's signed confirmation", () => evaluate(2,
+    "Server room chat and history use the domain WebSocket");
+  await until("another current reader receives the Server's confirmation", () => evaluate(2,
     `${hook}.snapshot().messagesByRoom[${JSON.stringify(serverRoom)}]`), messages => messages?.some(message => message.text === "Server room through the domain WebSocket"));
   assert((await view(0)).state.pairs.every(pair =>
     pair.rooms.length === 0 && pair.incoming.length === 0 && pair.outgoing.length === 0),
@@ -712,25 +712,24 @@ async function roomOwner(initial, serverRoom) {
   assert(initialHostedWS[0]?.received.chat > 0 && initialHostedWS[0].sent.chat > 0
     && initialHostedWS[1]?.sent.chat > 0 && initialHostedWS[1].received.chat > 0
     && initialHostedWS[1].sent.history > 0 && initialHostedWS[1].received.history > 0,
-    "Browser owner and participant exchange signed conversation through the domain WebSocket");
+    "Browser owner and participant exchange conversation through the domain WebSocket");
 
   const forgedText = "Ordinary-user fake live reply must be rejected";
   const request = await evaluate(2, `(async () => {
     const session = ${hook}.session, value = ${hook}.snapshot();
     const entry = value.state.channel.rooms.find(room => room.id === ${JSON.stringify(room)});
-    const { signer } = await session.conversation.identity;
     if (value.sessionId === entry.delivery.hostSessionId) throw new Error('Expected ordinary participant');
     const requestId = crypto.randomUUID();
-    const packet = JSON.parse(signer.sign(value.sessionId, JSON.stringify({
+    const packet = {
       roomId: entry.id, bindingId: entry.delivery.bindingId, sender: value.sessionId,
       recipient: entry.delivery.hostSessionId, requestId,
       record: { type: 'live_message', message: { id: crypto.randomUUID(), seq: 2,
         userId: entry.creatorId, text: ${JSON.stringify(forgedText)}, time: Date.now(), attachments: [] } }
-    })));
+    };
     session.write({ type: 'conversation', packet, requestId });
     return requestId;
   })()`);
-  const rejectedReply = await until("Domain refuses the signed reply to its sender", async () =>
+  const rejectedReply = await until("Domain refuses the reply to its sender", async () =>
     (await sample(2)).protocol.find(event => event.direction === "received" && event.type === "reply"
       && event.request === request && event.code === "invalid_conversation_sender"), Boolean);
   assert.equal(await evaluate(1, `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}].some(message => message.text === ${JSON.stringify(forgedText)})`), false);
@@ -831,22 +830,22 @@ async function roomOwner(initial, serverRoom) {
     await action(2, `${method}(${JSON.stringify(room)})`);
     const records = (await sample(2)).protocol.filter(event => event.direction === 'received'
       && event.type === 'conversation' && event.room === room);
-    const signedPage = records.findLast(event => event.result === 'history_page');
-    assert(signedPage, 'a signed history request completes with a page');
-    assert(signedPage.historyCount > 0 && signedPage.historyCount <= 50, 'a history page advances within the 50-record limit');
-    assert(!historyPages.some(previous => previous.requestId === signedPage.request), 'each page has a fresh request');
-    assert.equal(records.filter(event => event.request === signedPage.request).length, 1);
-    assert.equal(signedPage.historyReactionCount, signedPage.historyCount, 'each history message includes its signed reaction snapshot');
+    const historyPage = records.findLast(event => event.result === 'history_page');
+    assert(historyPage, 'a history request completes with a page');
+    assert(historyPage.historyCount > 0 && historyPage.historyCount <= 50, 'a history page advances within the 50-record limit');
+    assert(!historyPages.some(previous => previous.requestId === historyPage.request), 'each page has a fresh request');
+    assert.equal(records.filter(event => event.request === historyPage.request).length, 1);
+    assert.equal(historyPage.historyReactionCount, historyPage.historyCount, 'each history message includes its reaction snapshot');
     const current = await evaluate(2, `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}].map(message =>
       ({ seq: message.seq, characters: message.text.length }))`);
-    assert.equal(current.length, page.length + signedPage.historyCount, 'each signed page adds distinct rows');
+    assert.equal(current.length, page.length + historyPage.historyCount, 'each page adds distinct rows');
     if (page.length) assert(current[0].seq < page[0].seq, 'the history cursor advances to older rows');
     page = current;
-    historyPages.push({ requestId: signedPage.request, messages: signedPage.historyCount, reactionSnapshots: signedPage.historyReactionCount });
+    historyPages.push({ requestId: historyPage.request, messages: historyPage.historyCount, reactionSnapshots: historyPage.historyReactionCount });
   }
   assert(historyPages[0].messages < 50, 'escaped messages reach the byte limit before the record limit');
   assert.deepEqual(page.slice(-100).map(message => message.characters), Array(100).fill(2000),
-    'signed pages retain all 100 maximum-size test messages');
+    'pages retain all 100 maximum-size test messages');
   assert(page.every((message, index) => index === 0 || message.seq === page[index - 1].seq + 1),
     'history pagination preserves every confirmed sequence without gaps or duplicates');
   const hostedWS = await Promise.all([0, 1, 2].map(async index => (await sample(index)).conversationWS[room] ?? null));
@@ -859,10 +858,10 @@ async function roomOwner(initial, serverRoom) {
   await writeFile(join(output, "room-owner-result.json"), JSON.stringify({ passed: true,
     scenarios: ["private invitation initial admission", "owner IndexedDB history", "no room data in domain SQLite",
       "cross-room shared transport", "room voice", "owner signaling resume", "scoped shutdown", "retained paused directory",
-      "owner reopen without capture revival", "maximum valid history page", "participant-signed fake reply rejected", "normal chat after rejected reply"],
+      "owner reopen without capture revival", "maximum valid history page", "participant fake reply rejected", "normal chat after rejected reply"],
     conversationTransport: { serverRoomWS: serverWS, hostedRoomWS: hostedWS, rejectedReply },
     domainMessageCopies: 0, maximumHistoryPage: { messageLimitPerPage: 50, retainedMessages: 100, charactersPerMessage: 2000,
-      pages: historyPages, transport: "signed WebSocket records" } }, null, 2));
+      pages: historyPages, transport: "WebSocket records" } }, null, 2));
   console.log("Browser owns policy/history and room activities; domain only retains its directory; unrelated media survives owner shutdown");
 }
 

@@ -34,7 +34,7 @@ const participant = new TextParticipant({
 Without `credential`, Welcome issues a new identity, which the participant
 emits as a `credential` event: persist it only if you want to keep that
 identity, as a secret. A restored credential keeps the user and room grants;
-each process creates a fresh session and signing key.
+each process creates a fresh session.
 
 With `roomId` omitted, `connect()` joins the site and the caller selects a room
 with `browse()`. Each instance reads one selected room, and `reconnect()`
@@ -116,7 +116,7 @@ try {
 ```
 
 `deleteOwnMessage()` takes a confirmed message from the selected room and waits
-for the room writer's signed deletion receipt. It rejects another author's
+for the room writer's deletion receipt. It rejects another author's
 message with `own_confirmed_message_required`, including when the participant
 manages the room. If the receipt is lost, read history again to check whether
 the message remains. `editOwnMessage(message, text, { mentions })` edits your
@@ -216,7 +216,7 @@ const result = await participant.react(confirmed.seq, confirmed.id, 'heart');
 consumeCounts(result.snapshot.counts);
 ```
 
-It returns the signed reaction record: its nonce, the count snapshot in
+It returns the reaction record: its nonce, the count snapshot in
 `snapshot.counts` and a message-targeted live event. Repeated successful calls
 add counts; this is not a per-user toggle or vote. The room Host refuses a
 reaction ID it does not offer with `invalid_interaction`, and applies its rate
@@ -235,7 +235,7 @@ count snapshot with a null event. A rejected call is not retried.
 - `failure` reports a connection failure after Welcome. Command failures
   reject their own promises. `disconnected` signals socket retirement.
   `reconnect()` explicitly resumes the same instance's identity and room
-  intent. `stop()` closes the participant and frees its signing resources.
+  intent. `stop()` closes the participant and waits for its socket to retire.
 
 When the room Host changes, the participant browses the room again, and
 commands waiting on the previous Host reject with `room_unavailable`.
@@ -245,6 +245,6 @@ Attach a `live` listener once per participant. It stays registered across
 `history()`. Only fresh broadcasts trigger the listener when browsing resumes.
 An embedding application removes its own listener with `off('live', onMessage)`.
 
-The reader keeps only the current session keys and room conversation facts. The
-shared Core verifier checks signatures, the current host and recipient and room
-authorization, and rejects unknown signed conversation record types.
+The reader keeps only the current sessions and room conversation facts. The
+shared Core verifier checks the current host, recipient and room
+authorization, and reports unfamiliar replies as unknown outcomes.

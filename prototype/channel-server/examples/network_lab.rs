@@ -2,16 +2,12 @@
 //! No pair, candidate, SDP, preparation deadline or readiness is manufactured here.
 use anyhow::{bail, Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use piik_channel_core::{
-    conversation::SessionSigner,
-    wire::{Command, Event},
-};
+use piik_channel_core::wire::{Command, Event};
 use piik_channel_native::{
     peer::{NativeEvent, NativePeers},
     session::{self, Config, RoomFile},
 };
 use piik_channel_prototype::domain::Domain;
-use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -96,11 +92,6 @@ async fn host(path: PathBuf) -> Result<()> {
     .await
 }
 async fn participant() -> Result<()> {
-    let mut seed = [0; 32];
-    SystemRandom::new()
-        .fill(&mut seed)
-        .map_err(|_| anyhow::anyhow!("session key generation failed"))?;
-    let signer = SessionSigner::from_seed(seed);
     let mut request =
         format!("{}/prototype/channel", ORIGIN.replace("http:", "ws:")).into_client_request()?;
     request.headers_mut().insert("Origin", ORIGIN.parse()?);
@@ -119,7 +110,6 @@ async fn participant() -> Result<()> {
             credential: None,
             owner_key: None,
             session_id: None,
-            signing_key: signer.signing_key(),
             can_use_peer_transport: true,
             can_prepare_udp,
             can_receive_video_layers: true,

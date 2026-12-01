@@ -37,7 +37,7 @@ sibling `web/` tree without Node.
 
 | Owner | Responsibility and dependency boundary |
 | --- | --- |
-| `prototype/channel-core` | Domain admission, room authority, signed conversation/history, activity/publication plans, transport leases, wire, storage, routing and file rules; no Browser/Native/Server adapter dependency |
+| `prototype/channel-core` | Domain admission, room authority, conversation/history, activity/publication plans, transport leases, wire, storage, routing and file rules; no Browser/Native/Server adapter dependency |
 | `prototype/channel-browser/src` | WASM calls, IndexedDB transactions and participant-owned file storage |
 | `src/client/channel` | Browser session, peer carrier, media, room hosting, conversation, voice, files and attended input over core-owned plans |
 | `prototype/channel-native/src/session.rs`, `hosted_room.rs` | Authenticated Native participant, SQLite-backed rooms and admitted peer resources |
@@ -87,7 +87,7 @@ authorization and media lifecycles.
 | Browser/App discovery and approval | `src/client/channel/app-link.ts`, shared discovery/picker schemas, Server `app.rs` and `app_sites.rs` |
 | Encoded capture/media | Native `capture`, `media` and `peer.rs`; platform producers retain their source clock and resource ownership |
 | Attended input | Core `input.rs`, Browser `channel/input.ts` and Native `input`; consent follows the current publication/page lease |
-| Files | Core `attachment.rs`/`byte_delivery.rs`, Browser attachment/storage adapters and Native `byte_delivery.rs` |
+| File and shared-media bytes | Core `attachment.rs`/`byte_delivery.rs`, Browser `byte-delivery.ts` with attachment/watch consumers, and Native `byte_delivery.rs` |
 | Configuration and persistence | Rust startup/App composition and Core storage owners; runtime setup in the [Server/App guide](../../prototype/channel-server/README.md) |
 | Release/update metadata | Existing packaging scripts and Rust `release.rs`; identity/compatibility in [versioning](./versioning.md) and operations in [deployment](../deployment.md) |
 

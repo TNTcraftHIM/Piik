@@ -640,8 +640,8 @@ mod tests {
                 Some(generation.as_str())
             );
         }
-        assert!(peer.can_signal_linear(generation.clone()).await);
-        assert!(!peer.can_signal_linear("stale".into()).await);
+        assert!(peer.current_candidate(generation.clone(), true).await);
+        assert!(!peer.current_candidate("stale".into(), true).await);
         peer.create_channel("ordinary-owner").await?;
         let sdp = peer.offer()
             .await?
@@ -807,13 +807,13 @@ mod tests {
             engine.linear_enabled = true;
             Ok(engine.rtc.direct_api().local_ice_credentials().ufrag)
         }).await?;
-        assert!(peer.can_signal_linear(generation.clone()).await);
+        assert!(peer.current_candidate(generation.clone(), true).await);
         peer.call(|engine| {
             engine.event(RtcEvent::IceConnectionStateChange(str0m::IceConnectionState::Connected));
             assert!(!engine.rtc.is_connected());
             Ok(())
         }).await?;
-        assert!(!peer.can_signal_linear(generation).await);
+        assert!(!peer.current_candidate(generation, true).await);
         peer.close().await?;
         runtime.close().await;
         Ok(())

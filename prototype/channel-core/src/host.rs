@@ -1008,7 +1008,6 @@ mod tests {
                     session,
                     Endpoint {
                         member: Member { user_id: session },
-                        signing_key: [0; 32],
                         can_use_peer_transport: true,
                         connected: true,
                     },
@@ -1121,7 +1120,7 @@ mod tests {
     fn counted_reactions_commit_after_storage_and_follow_each_publication_lifetime() {
         use crate::conversation::{
             ConversationAddress, ConversationCommand, ConversationRecord, ConversationRequest,
-            ConversationResult, ConversationWork, ReactionSnapshot, ReactionTarget, SessionSigner,
+            ConversationResult, ConversationWork, ReactionSnapshot, ReactionTarget, ConversationPacket,
             INTERACTION_REACTIONS,
         };
         let owner = Member {
@@ -1136,7 +1135,7 @@ mod tests {
             Uuid::new_v4(),
             Uuid::new_v4(),
         );
-        let key = SessionSigner::from_seed([5; 32]);
+
         let endpoints = [(local, owner), (first, sharer), (second, sharer)]
             .into_iter()
             .map(|(session, member)| {
@@ -1146,7 +1145,6 @@ mod tests {
                         member,
                         can_use_peer_transport: true,
                         connected: true,
-                        signing_key: key.signing_key(),
                     },
                 )
             })
@@ -1217,7 +1215,7 @@ mod tests {
                 },
             };
             let prepared = host
-                .prepare_peer(&key.sign(local, &request).unwrap(), now)
+                .prepare_peer(&ConversationPacket::from_message(&request).unwrap(), now)
                 .unwrap();
             let result = if fail {
                 Err("storage_failed")
@@ -1387,7 +1385,6 @@ mod tests {
             .unwrap(),
         );
         let endpoint = |member| Endpoint {
-            signing_key: [1; 32],
             member,
             can_use_peer_transport: true,
             connected: true,
@@ -1489,7 +1486,6 @@ mod tests {
                 endpoints: BTreeMap::from([(
                     session,
                     Endpoint {
-                        signing_key: [1; 32],
                         member: owner,
                         can_use_peer_transport: true,
                         connected: true,
@@ -1604,33 +1600,32 @@ impl RoomHost {
     /// Only the authenticated domain input can replace these authority facts.
     pub fn prepare_peer(
         &mut self,
-        packet: &crate::conversation::SignedPacket,
+        packet: &crate::conversation::ConversationPacket,
         now: u64,
     ) -> Result<crate::conversation::PreparedConversation, &'static str> {
         use crate::conversation::{
-            verify, ConversationAddress, ConversationCommand, ConversationRecord,
-            SignedBody, ConversationWork, PreparedConversation, ReactionSnapshot,
+            ConversationCommand, ConversationRecord,
+            ConversationBody, ConversationWork, PreparedConversation, ReactionSnapshot,
             ReactionTarget, INTERACTION_REACTIONS,
         };
         let authority = self.authority.as_ref().ok_or("room_host_offline")?;
         let endpoint = authority
             .endpoints
-            .get(&packet.sender)
+            .get(&packet.address.sender)
             .ok_or("session_expired")?;
-        let address: ConversationAddress = verify(packet, endpoint.signing_key)?;
-        if address.sender != packet.sender
-            || address.recipient != authority.host_session_id
+        let address = packet.address.clone();
+        if address.recipient != authority.host_session_id
             || address.binding_id != authority.binding_id
             || address.room_id != self.room.policy().id
             || !crate::wire::valid_id(&address.request_id)
         {
             return Err("invalid_conversation_scope");
         }
-        let body = SignedBody::read(packet, &address, authority.host_session_id)?;
+        let body = ConversationBody::read(packet, &address, authority.host_session_id)?;
         if body.role != crate::conversation::ConversationRole::Command {
             return Err("invalid_conversation_scope");
         }
-        let command = match serde_json::from_str(body.raw.get()) {
+        let command = match serde::Deserialize::deserialize(body.raw) {
             Ok(command) => command,
             Err(_) => {
                 return Ok(PreparedConversation {
@@ -1707,7 +1702,7 @@ impl RoomHost {
                 let repeated = nonce
                     <= authority
                         .reaction_nonces
-                        .get(&packet.sender)
+                        .get(&packet.address.sender)
                         .copied()
                         .unwrap_or(0);
                 let event = if repeated {
@@ -1715,7 +1710,7 @@ impl RoomHost {
                 } else {
                     Some(self.room.reaction(
                         endpoint.member,
-                        packet.sender,
+                        packet.address.sender,
                         reaction,
                         target.clone(),
                         &authority.endpoints,

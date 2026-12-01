@@ -181,7 +181,7 @@ enter the reading window.
 
 A retry returns the existing confirmation while the message is retained.
 Automatic retries stay within the advertised recovery window. An expired send
-requires a new explicit action. Signatures apply to live packets.
+requires a new explicit action.
 [Conversation transport](./channel-network-design.md#authority-and-information-boundaries)
 
 [Matrix transaction identifiers](https://spec.matrix.org/latest/client-server-api/#transaction-identifiers)
@@ -300,6 +300,11 @@ No per-piece verification metadata is required for this model.
 For each active file, select paths from its authorized holder to the interested
 recipients over confirmed connections. The [network model](./channel-network-design.md#room-bootstrap-and-activity-paths)
 owns route admission and repair; file work adds range demand and progress.
+
+One Core byte-delivery engine serves file and forwarded-media ranges under their
+separate plans. It owns request admission, shared ranges and cancellation.
+Browser and Native adapters execute its effects; their connection owners hold
+the physical control and bulk channels.
 
 1. Authorize message attachments against current room access and the retained
    message. A digest identifies bytes, not permission.
@@ -454,7 +459,7 @@ protocol.
 
 The writer checks the aggregate byte budget, declared dimensions, raster
 signature and attachment binding. Live sends require the thumbnail role and
-reject original bytes supplied as a thumbnail. The signed conversation frame
+reject original bytes supplied as a thumbnail. The conversation frame
 budget covers the complete message including encoding overhead. Reading a
 thumbnail requires no file route. Original-image and avatar
 enlargement reuse one local lightbox; closing it keeps the conversation and file

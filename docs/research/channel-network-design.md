@@ -81,7 +81,7 @@ the existing complete client view only for an admitted recipient; it does not in
 private-room grants from the common activity. Binding and revision checks still
 fence the whole projection, including host retirement and recovery.
 Each connection may select a conversation view at Join. The domain constructs
-that view from the same admission, binding and signing facts, without media
+that view from the same admission, session and binding facts, without media
 plans or pictures. The default remains the full view. Reconnection selects
 anew; final Leave uses the departing connection's view after removing it.
 Room admission, initial offer/answer and broken-tree repair instructions travel
@@ -102,10 +102,9 @@ The room writer alone confirms and stores conversation. The domain operator can
 read the forwarded text and inline images. Other file bytes and pull control use
 room peer paths.
 
-Endpoints sign the original payload bytes with their Ed25519 session keys.
-Domain admission supplies verification keys. Receivers verify before parsing and
-use current room grants and the host binding to authorize delivery. Queued output
-rechecks current authority.
+The domain binds the packet sender to its authenticated WebSocket session.
+Receivers check the recipient, current room grants, host binding and operation
+role. Queued output rechecks current authority.
 Writer commits, send retries and history reads follow the
 [room-data model](./channel-storage-and-identity.md#confirmed-history).
 
@@ -135,7 +134,7 @@ The App's own domain keeps one local identity and storage namespace independent
 of its listener port and temporary public URL. Only its currently bound local
 entry receives automatic App access; this does not merge external site approvals.
 
-A user may have distinct Browser and Native endpoints, each with its own signing
+A user may have distinct Browser and Native endpoints, each with its own session
 identity, transports and activities. One App uses one Native endpoint per domain
 for its rooms; each room retains its own authority and data. Hosting availability
 does not imply reading, watching or voice participation. Recovery uses identity,
@@ -354,6 +353,12 @@ receiving method or leave. The
 media element can load an ordinary cross-origin file even when a script cannot
 read its bytes. Manifest-based formats retain their own fetch and timeline rules.
 
+The reader's deadline includes waiting for a read-window slot. HLS and DASH use
+their player's load policy; the HLS loader performs only the retries delegated
+to it. The MP4 reader repeats a timed-out range while its player remains active.
+Other errors return to the existing route selection. Seek, replacement and
+player retirement cancel the corresponding reads.
+
 When a discovered media URL loads in the sharer's Browser player, that player
 owns playback in the Piik stage. Prepare it before replacing the current share;
 retire the discovery page after the room confirms the new activity. Loading
@@ -525,7 +530,7 @@ Native capture preview follows this same presentation-edge rule.
 The association belongs to the Browser's live watch. Unwatch, access removal or
 session expiry removes it. Losing App control clears the helper while retaining
 ordinary viewing when domain signaling is writable; otherwise the existing
-authority-recovery window applies. Necessary transit for other viewers and App
+session recovery applies. Necessary transit for other viewers and App
 room hosting retain their own lifetimes. Failed assistance keeps healthy playback
 and uses the existing candidate-failure memory, rather than a second retry loop.
 
@@ -841,7 +846,10 @@ a decoded frame. Shared link failure reconciles all affected flows through the
 same transport owner. Retiring room-data work ends its queued and waiting sends
 while preserving the pair's picture and input work. A new room-data lease may
 acquire fresh channels on that same pair. Temporary ICE disconnection retains its Pair; confirmed
-failure retires it and allows the room to establish a replacement. Signaling
+failure retires it and allows the room to establish a replacement. The original
+creator also replaces an opened bulk channel that closes while its connection,
+control channel and room grant remain. The replacement's actual Open event
+resumes waiting byte requests without a new room snapshot. Signaling
 resynchronization replays current connection, room data and media facts alongside
 unfinished negotiation. A local report does not confirm that the room received
 it. These events carry the state; there is no periodic probe protocol.
@@ -893,7 +901,7 @@ current process registration.
 | --- | --- |
 | Room owner changes views, minimizes or closes an in-page panel | Keep hosting; visibility is not authority. |
 | A Browser page closes | End its personal activities and Browser-hosted rooms; App hosting continues without handoff. |
-| A hosting runtime loses domain signaling | Keep its bounded recovery window; expiry pauses its live rooms. |
+| A hosting runtime loses domain signaling | Retain its existing activities while reconnecting; channel admission determines whether its session can resume. |
 | A Browser's local App control connection ends | End that connection's Native activities; Browser media and App hosting remain independent. |
 | App hosting stops or its process ends | Pause its rooms and release runtime activities/connections; saved data remains. |
 | An administration page closes while Server hosts | The explicitly running service continues. |
@@ -903,14 +911,23 @@ current process registration.
 | A sharer stops/leaves, or a relay leaves | Retire the stopped publication or repair the departed relay's paths; keep unrelated flows and their transport leases. |
 | A file's original sender leaves | Use another admitted online holder; otherwise wait for a source to return. |
 | Room access is removed | Stop affected activities/new delivery; downloaded bytes cannot be recalled. |
-| Domain authority is lost | Apply bounded recovery, not indefinite use of stale permissions. |
+| Domain authority is lost | No new grants; returning endpoints reconcile with the channel's current authority. |
 
-Signaling recovery uses one 20-second deadline. Failure to replace
-a socket does not extend its deadline; successful authenticated reconciliation
-ends it. Local stop takes effect immediately. One scope's retirement cannot
-release another room's healthy source or transport lease.
-Within that window the retained room binding still owns existing captures;
-temporary unavailability rejects new room operations without retiring that binding.
+The channel owns session expiry and uses the same decision for collection and
+resume. A disconnected session survives the 20-second recovery period while
+an online peer's current socket confirms their existing connection and has not
+reported it disconnected. Historical confirmation or another disconnected
+endpoint cannot supply that evidence. Without a current witness, the channel
+retires the session once that period has elapsed. Room revocation and explicit
+departure still retire their own grants.
+
+Browser and Native keep existing media while reconnecting. They continue to
+handle peer events and local Stop; they do not replay commands from the old
+socket. On resume, current state is reconciled and retained trickle candidates
+follow the SDP exchange to which they belong. A refused or new session releases
+the previous session's resources. Temporary signaling loss rejects new room
+operations without releasing an existing capture binding. One scope's retirement
+cannot release another room's healthy source or transport lease.
 Physical-connection invalidations belong to this binding until the room host
 confirms a covering state. Resume applies them before route reconciliation, so
 a replacement connection cannot inherit the retired connection's readiness or

@@ -114,6 +114,12 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
     assert_publisher_audience(&net, Some(helper));
     let effects = net.authority.disconnect(native, 200);
     net.deliver(effects);
+    for witness in [owner, browser] {
+        if let Some(id) = net.state(witness).pairs.iter().find(|pair| pair.peer_id == helper).map(|pair| pair.id) {
+            net.command_at(witness, json!({"type":"link_state","pairId":id,"state":"disconnected"}),
+                200 + piik_channel_core::RECOVERY_MS - 1);
+        }
+    }
     let effects = net.authority.expire(200 + piik_channel_core::RECOVERY_MS);
     net.deliver(effects);
     assert_publisher_audience(&net, None);

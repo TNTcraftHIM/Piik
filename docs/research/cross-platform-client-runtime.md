@@ -93,7 +93,8 @@ upstream source below was reviewed at cloudflared 2026.8.3.
 
 Quick Tunnel defaults to explicit QUIC, which disables its HTTP/2 fallback.
 Piik requests `--protocol auto` and `--max-edge-addr-retries 0`: try QUIC once,
-then let cloudflared fall back within the 30-second startup budget. On a
+then let cloudflared fall back while the local site is available. The App waits for the
+first registration until the provider exits or the user stops waiting. On a
 network with UDP sunk, the previous arguments timed out at 30 seconds without
 trying TCP, and these connected in about 11 seconds. This affects HTTP/WebSocket
 control only; media routes keep their owners. DNS failures, API rejection and
@@ -115,8 +116,8 @@ The recorder extracts these fixed facts without copying provider text or URLs.
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public
 entry is published after cloudflared assigns an origin and registers a
-connection, and after the App has asked that origin within the same 30-second
-startup budget: an answer publishes it as reachable, and an origin still silent
+connection. Registration starts a 30-second window for the App to ask the public
+origin for its own health marker: an answer publishes it as reachable, and an origin still silent
 at the deadline is published as unreachable. A cloudflared exit while the
 origin is being asked publishes nothing. cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)

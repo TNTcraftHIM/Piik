@@ -8,7 +8,7 @@ Delivery readiness and published 2.x verification have separate records.
 ## Current Evidence
 
 - **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
-  and 3.1 passed both pairing directions through real admission, signed chat
+  and 3.1 passed both pairing directions through real admission, chat
   and orderly leave. The standalone Server rejected a different major without
   consuming the launch ticket. Packaged Linux and Windows Sites connected to
   the App of the adjacent build, in both directions, through real Browser
@@ -24,6 +24,12 @@ Delivery readiness and published 2.x verification have separate records.
   through a site-session outage. After the Domain returned, the Host reused the
   selected window and a fresh Viewer subscription received frames. Local Stop
   worked while the Domain was unavailable and prevented revival after reconnect.
+  A separate Windows control interrupted only the Native endpoint's signaling
+  for forty seconds while the other endpoints stayed admitted. The selected
+  Viewer continued receiving frames on the same publication and pair, without
+  another Watch action. Local Stop during a second interruption ended the source
+  and did not republish it on resume. Browser negotiation controls also covered
+  offer collision and recovery after a lost answer and its trickle candidates.
   Denied rejoin and retired-control cleanup have controlled lifecycle coverage.
   Physical microphone/camera and other desktop-platform acceptance remain open.
 - **Windows App window.** Isolated WebView2 runs verified window and process
@@ -75,6 +81,10 @@ Delivery readiness and published 2.x verification have separate records.
   inside the page without reopening picture-in-picture.
   Local forwarding controls preserved room-writer and chat operation
   while applying the configured media and file policy.
+  Separate real RTC controls closed only an established bulk channel. Browser
+  recovered the same waiting byte read without another room projection; Native
+  reopened that lane while retaining the control channel and video track/SSRC.
+  These are controlled local connections, not evidence of a regional NAT success rate.
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
   and voice-activation threshold/hold. Open mode loaded no gate worklet.

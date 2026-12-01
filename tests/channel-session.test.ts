@@ -95,7 +95,6 @@ beforeAll(async () => {
 });
 
 const profileVersion = "0".repeat(64);
-const testSigningKey = Array.from(Buffer.from("8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "hex"));
 beforeEach(() => {
   const browserHistory = { state: null as unknown, replaceState: vi.fn((state: unknown, _title: string, url?: string | URL | null) => {
     browserHistory.state = state;
@@ -104,7 +103,7 @@ beforeEach(() => {
   vi.stubGlobal("history", browserHistory);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]),
     { status: 206, headers: { "Content-Type": "video/mp4" } })));
-  vi.spyOn(ChannelConversation.prototype, "initialize").mockResolvedValue(testSigningKey);
+  vi.spyOn(ChannelConversation.prototype, "initialize").mockResolvedValue(undefined);
   vi.stubGlobal("MediaStream", RoomMediaStream);
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8", clockRate: 90000 }] }) });
   vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }] }) });
@@ -184,7 +183,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
         historyLineage: crypto.randomUUID(), lastMessageSeq: 0, fileActivity: [],
         available: true, reading: id === "first", capabilities: { attachments: true },
         delivery: { hostSessionId: "host", bindingId: "binding" } })) },
-    users: [{ id: "self", name: "Me", version: profileVersion }], sessions: [{ id: "endpoint", userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+    users: [{ id: "self", name: "Me", version: profileVersion }], sessions: [{ id: "endpoint", userId: "self", online: true, ...PRODUCT_VERSION }],
     publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [], invitationOrigin: "https://channel.test",
   } });
   if (read) {
@@ -701,7 +700,7 @@ test("confirmed room events own personal feedback across text, attachments and t
     state.channel.ownerId = "self-user-1234";
     state.channel.rooms.forEach(room => { room.creatorId = "self-user-1234"; });
     state.users.push({ id: "friend-user-1234", name: "Friend", version: profileVersion }, { id: "bystander", name: "Other", version: profileVersion });
-    state.sessions.push({ id: "native-endpoint", userId: "self-user-1234", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: "native-endpoint", userId: "self-user-1234", online: true, ...PRODUCT_VERSION });
     state.publications.push({ id: "own-screen", roomId: "first", sessionId: "native-endpoint", userId: "self-user-1234", kind: "screen",
       paused: false, audience: [], source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]) });
     socket.receive({ type: "state", state });
@@ -1193,6 +1192,29 @@ test("room admission succeeds when History rejects invitation cleanup", async ()
   } finally { session.close(); }
 });
 
+test("Join waits for the conversation runtime to initialize", async () => {
+  vi.mocked(ChannelConversation.prototype.initialize).mockRestore();
+  let release!: () => void;
+  const initialized = new Promise<void>(resolve => { release = resolve; });
+  const initializeRuntime = vi.fn(() => initialized);
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime,
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  vi.stubGlobal("location", new URL("https://channel.test/"));
+  vi.stubGlobal("WebSocket", ChannelSocket);
+  const session = new ChannelSession();
+  try {
+    session.start();
+    const socket = ChannelSocket.current;
+    const opened = socket.onopen?.();
+    await vi.waitFor(() => expect(initializeRuntime).toHaveBeenCalledOnce());
+    expect(socket.sent).toHaveLength(0);
+    release();
+    await opened;
+    expect(socket.sent.map(command => command.type)).toEqual(["join"]);
+  } finally { release(); session.close(); }
+});
+
 test("a browser without WebAssembly reports its capability failure before joining", async () => {
   vi.mocked(ChannelConversation.prototype.initialize).mockRestore();
   vi.stubGlobal("WebAssembly", undefined);
@@ -1256,7 +1278,7 @@ test.each(["rejection", "disconnect"])("new identity %s retains the saved identi
     ChannelSocket.current.receive({ type: "error", code: "invalid_credential" });
     session.joinAsNewIdentity(); await ChannelSocket.current.onopen?.();
     state.users = [{ id: "new-user", name: "New user", version: profileVersion }];
-    state.sessions = [{ id: "new-session", userId: "new-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
+    state.sessions = [{ id: "new-session", userId: "new-user", online: true, ...PRODUCT_VERSION }];
     state.channel.rooms = [];
     ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "new-credential", sessionId: "new-session", state });
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", self: { id: "new-user" } });
@@ -1337,7 +1359,7 @@ test("unread lookup skips seek when the room has no history lineage", async () =
   } finally { session.close(); }
 });
 
-test("an unknown signed outcome retires only the addressed room request", async () => {
+test("an unknown outcome retires only the addressed room request", async () => {
   const fixture = await setup();
   const { session, peer, socket } = fixture;
   try {
@@ -1730,7 +1752,7 @@ test("a reconnect keeps the interaction and retires the previous socket's ready 
   } finally { session.close(); }
 });
 
-test("a subscription waiting for its signer stays off replacement sockets for the same binding", async () => {
+test("a subscription waiting for its runtime stays off replacement sockets for the same binding", async () => {
   const fixture = await setup(1000, false);
   const state = structuredClone(fixture.session.getSnapshot().state!);
   fixture.session.close();
@@ -1742,7 +1764,7 @@ test("a subscription waiting for its signer stays off replacement sockets for th
   const welcome = { type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state };
   const session = new ChannelSession();
   let release!: () => void;
-  const signerWait = new Promise<void>(resolve => { release = resolve; });
+  const runtimeWait = new Promise<void>(resolve => { release = resolve; });
   const admit = (socket: ChannelSocket) => {
     socket.receive(welcome);
     const browse = socket.sent.find(command => command.type === "browse" && command.active)!;
@@ -1755,29 +1777,29 @@ test("a subscription waiting for its signer stays off replacement sockets for th
     admit(socket);
     return socket;
   };
-  const signedCommands = (socket: ChannelSocket) => socket.sent.filter(frame => frame.type === "conversation")
-    .map(frame => JSON.parse((frame.packet as { payload: string }).payload).command.type);
+  const conversationCommands = (socket: ChannelSocket) => socket.sent.filter(frame => frame.type === "conversation")
+    .map(frame => (frame.packet as { command: { type: string } }).command.type);
   try {
     session.start();
     const original = ChannelSocket.current;
     await original.onopen?.();
-    // Hold the first subscription at the signer's await while later joins and sends use the real signer.
-    const signer = ChannelConversation.prototype["ready"];
-    const lookup = vi.spyOn(ChannelConversation.prototype as unknown as { ready: typeof signer }, "ready");
+    // Hold the first subscription at runtime readiness while later joins and sends continue.
+    const ready = ChannelConversation.prototype["ready"];
+    const lookup = vi.spyOn(ChannelConversation.prototype as unknown as { ready: typeof ready }, "ready");
     lookup.mockImplementationOnce(async function (this: ChannelConversation) {
-      const identity = await signer.call(this);
-      await signerWait;
+      const identity = await ready.call(this);
+      await runtimeWait;
       return identity;
     });
     admit(original);
-    await vi.waitFor(() => expect(signedCommands(original)).toEqual(["history"]));
+    await vi.waitFor(() => expect(conversationCommands(original)).toEqual(["history"]));
     const middle = await reconnect();
-    await vi.waitFor(() => expect(signedCommands(middle)).toEqual(["interaction_ready", "history"]));
+    await vi.waitFor(() => expect(conversationCommands(middle)).toEqual(["interaction_ready", "history"]));
     const last = await reconnect();
-    await vi.waitFor(() => expect(signedCommands(last)).toEqual(["interaction_ready", "history"]));
+    await vi.waitFor(() => expect(conversationCommands(last)).toEqual(["interaction_ready", "history"]));
     release();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(signedCommands(last)).toEqual(["interaction_ready", "history"]);
+    expect(conversationCommands(last)).toEqual(["interaction_ready", "history"]);
   } finally { release(); session.close(); }
 });
 
@@ -2157,8 +2179,8 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
   const state = structuredClone(session.getSnapshot().state!);
   const nativeSessionId = crypto.randomUUID();
   state.users.push({ id: "friend", name: "Friend", version: profileVersion });
-  state.sessions.push({ id: "source", userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-    { id: nativeSessionId, userId: "self", online: false, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: "source", userId, online: true, ...PRODUCT_VERSION },
+    { id: nativeSessionId, userId: "self", online: false, ...PRODUCT_VERSION });
   state.publications.push({ audience: [], id: "screen", roomId: "first", sessionId: "source", userId, kind: "screen",
     source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false });
   socket.receive({ type: "state", state });
@@ -2193,7 +2215,7 @@ test.each(["replacement", "resume"])("a retained watch re-associates an App endp
   const description = vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockResolvedValue({ sessionId: previous, roomIds: [] });
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
-  state.sessions.push({ id: previous, userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: previous, userId: "self", online: true, ...PRODUCT_VERSION });
   state.publications.push({ audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen",
     source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false });
   state.subscriptions = ["screen"];
@@ -2223,7 +2245,7 @@ test.each(["replacement", "resume"])("a retained watch re-associates an App endp
     let ready!: (value: { sessionId: string; roomIds: string[] }) => void;
     description.mockImplementationOnce(() => new Promise(resolve => { ready = resolve; }));
     state.sessions = state.sessions.filter(endpoint => endpoint.id !== current);
-    state.sessions.push({ id: current, userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: current, userId: "self", online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     await vi.waitFor(() => expect(description).toHaveBeenCalledTimes(2));
     // Native's independent Welcome may follow this page's endpoint State.
@@ -2257,7 +2279,7 @@ test.each([false, true])("local Native playback provenance follows endpoint life
     kind: "screen" as const, source: { kind: "screen" as const, name: null }, title: null,
     videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }));
   state.publications = publications;
-  state.sessions.push(...[native, remote].map(id => ({ id, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION })));
+  state.sessions.push(...[native, remote].map(id => ({ id, userId, online: true, ...PRODUCT_VERSION })));
   state.pairs[0].incoming = publications.map(({ id }) => ({ id: `${id}-flow`, publicationId: id, selected: true, inputFlowId: null }));
   try {
     socket.receive({ type: "state", state });
@@ -2504,7 +2526,7 @@ test("personal voice playback follows user identity without sending room command
     const initial = session.getSnapshot().state!;
     const friend = { id: "friend", name: "Friend", version: profileVersion };
     const state = { ...initial, users: [...initial.users, friend],
-      sessions: [...initial.sessions, { id: "friend-first", userId: friend.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }] };
+      sessions: [...initial.sessions, { id: "friend-first", userId: friend.id, online: true, ...PRODUCT_VERSION }] };
     socket.receive({ type: "state", state });
     const sent = socket.sent.length;
     session.setVoiceVolume(friend.id, 1.7);
@@ -2512,7 +2534,7 @@ test("personal voice playback follows user identity without sending room command
     expect(session.getSnapshot().voicePlaybackByUser.get(friend.id)).toEqual({ volume: 1.7, muted: true });
     expect(socket.sent).toHaveLength(sent);
     socket.receive({ type: "state", state: { ...state,
-      sessions: [...initial.sessions, { id: "friend-reconnected", userId: friend.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }] } });
+      sessions: [...initial.sessions, { id: "friend-reconnected", userId: friend.id, online: true, ...PRODUCT_VERSION }] } });
     expect(session.getSnapshot().voicePlaybackByUser.get(friend.id)).toEqual({ volume: 1.7, muted: true });
     session.setVoiceMuted(friend.id, false);
     expect(session.getSnapshot().voicePlaybackByUser.get(friend.id)).toEqual({ volume: 1.7, muted: false });
@@ -3164,7 +3186,7 @@ test("closing during microphone permission releases the pending context and late
   expect(raw.stop).toHaveBeenCalledOnce();
 });
 
-test("an expired resume cannot reclaim the screen publisher on a fresh connection", async () => {
+test.each(["stop offline", "replace identity"])("a signaling outage preserves the screen until %s", async ending => {
   const { session, socket } = await setup(1000, false);
   const oldTrack = remoteTrack("video"), newTrack = remoteTrack("video");
   const capture = vi.fn().mockResolvedValueOnce(remoteStream("old", [oldTrack])).mockResolvedValueOnce(remoteStream("new", [newTrack]));
@@ -3188,21 +3210,25 @@ test("an expired resume cannot reclaim the screen publisher on a fresh connectio
     const pending = ChannelSocket.current;
     await pending.onopen?.();
     expect(pending.sent[0]).toMatchObject({ type: "join", sessionId: "endpoint" });
-    await vi.advanceTimersByTimeAsync(19_000);
-    expect(oldTrack.stop).toHaveBeenCalledOnce();
-    const welcome = { type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state };
-    pending.receive(welcome);
-    expect(session.getSnapshot().sessionId).toBeNull();
-    const fresh = ChannelSocket.current;
-    expect(fresh).not.toBe(pending);
-    await fresh.onopen?.();
-    expect(fresh.sent[0]).toMatchObject({ type: "join", credential: "credential" });
-    expect(fresh.sent[0]).not.toHaveProperty("sessionId");
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(oldTrack.stop).not.toHaveBeenCalled();
+    expect(session.getSnapshot().sessionId).toBe("endpoint");
+    const welcome = { type: "welcome", ...PRODUCT_VERSION, credential: "credential", state };
+    const fresh = pending;
+    if (ending === "stop offline") {
+      await session.stopScreen(first.id);
+      expect(oldTrack.stop).toHaveBeenCalledOnce();
+      expect(pending.sent.some(command => command.type === "unpublish")).toBe(false);
+      fresh.receive({ ...welcome, sessionId: "endpoint", state });
+      expect(fresh.sent).toContainEqual({ type: "unpublish", publicationId: first.id });
+      return;
+    }
     state.sessions = state.sessions.map(value => value.id === "endpoint" ? { ...value, id: "new-endpoint" } : value);
     state.channel.rooms[0].participantSessionIds = ["new-endpoint"];
     state.publications = [];
     fresh.receive({ ...welcome, sessionId: "new-endpoint", state });
     expect(session.getSnapshot().sessionId).toBe("new-endpoint");
+    expect(oldTrack.stop).toHaveBeenCalledOnce();
     expect((await publish(fresh)).id).not.toBe(first.id);
     expect(newTrack.stop).not.toHaveBeenCalled();
   } finally { session.close(); }
@@ -3221,15 +3247,15 @@ test("a new admitted session can request a microphone while retired permission i
   try {
     socket.close();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(session.getSnapshot().sessionId).toBeNull();
-    expect(contexts[0].close).toHaveBeenCalledOnce();
-    expect(await oldJoin).toMatchObject({ name: "AbortError" });
-    expect(session.getSnapshot().pending.has("voice:first")).toBe(false);
+    expect(session.getSnapshot().sessionId).toBe("endpoint");
     session.reconnect();
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
     state.sessions = state.sessions.map(value => value.id === "endpoint" ? { ...value, id: "new-endpoint" } : value);
     resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "new-endpoint", state });
+    expect(contexts[0].close).toHaveBeenCalledOnce();
+    expect(await oldJoin).toMatchObject({ name: "AbortError" });
+    expect(session.getSnapshot().pending.has("voice:first")).toBe(false);
     nextJoin = session.joinVoice("first").catch(error => error);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     grants.shift()!(remoteStream("late-source", [late]));
@@ -4292,7 +4318,7 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
     const description = publish.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
     const nativeSessionId = crypto.randomUUID(), captureId = crypto.randomUUID();
     const state = { ...session.getSnapshot().state!,
-      sessions: [...session.getSnapshot().state!.sessions, { id: nativeSessionId, userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+      sessions: [...session.getSnapshot().state!.sessions, { id: nativeSessionId, userId: "self", online: true, ...PRODUCT_VERSION }],
       publications: [{ audience: [], title: null, ...description, paused: false, sessionId: "endpoint", userId: "self" }] };
     socket.receive({ type: "state", state });
     let prepared!: (command: Record<string, unknown>) => void;
@@ -7495,7 +7521,7 @@ test.each(["timeout", "cancel"])("same draft retries its prepared attachment aft
   } finally { session.close(); }
 });
 
-test("a room permission check settles only the chat with the signed request id", async () => {
+test("a room permission check settles only the chat with the request id", async () => {
   const { session, socket, peer } = await setup();
   try {
     const sending = session.sendMessage("first", "same draft");
@@ -7949,7 +7975,7 @@ test("stopping a watch during signaling recovery closes its input before retirin
       channel: { ...base.channel, id: domainId, ownerId: userId, rooms: base.channel.rooms.map(room => ({ ...room, creatorId: userId,
         participantSessionIds: [viewer], delivery: { hostSessionId: source, bindingId } })) },
       users: [{ id: userId, name: "Viewer", version: profileVersion }, { id: sourceUser, name: "Source", version: profileVersion }],
-      sessions: [{ id: viewer, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }, { id: source, userId: sourceUser, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+      sessions: [{ id: viewer, userId, online: true, ...PRODUCT_VERSION }, { id: source, userId: sourceUser, online: true, ...PRODUCT_VERSION }],
     };
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: viewer, state: initial });
     const flow = { id: flowId, publicationId, selected: true, inputFlowId: null };
@@ -8011,7 +8037,7 @@ test("relayed input uses the current snapshot across rerouting, revocation and r
   const downstream = (inputFlowId: string, selected = true) => ({ id: pairId, peerId: viewer, canReceiveVideoLayers: false,
     rooms: ["first"], incoming: [], outgoing: [{ id: routeId, publicationId, selected, inputFlowId }] });
   let state = { ...base, channel, users: [{ id: userId, name: "Viewer", version: profileVersion }],
-    sessions: [local, viewer, source, alternate].map(id => ({ id, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION })),
+    sessions: [local, viewer, source, alternate].map(id => ({ id, userId, online: true, ...PRODUCT_VERSION })),
     publications: [{ id: publicationId, roomId: "first", sessionId: source, userId, kind: "screen" as const,
       source: { kind: "screen" as const, name: null }, title: null, audience: [], paused: false,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]) }],
@@ -10073,7 +10099,7 @@ test("a replacement video waits for proof without treating the old input's retir
 });
 
 test("bulk waits for its own open and buffer while control and media remain available", async () => {
-  const { session, media, state, sent, pc } = await setupRoomMedia();
+  const { session, media, sent, pc } = await setupRoomMedia();
   try {
     const [control, bulk] = pc.channels;
     pc.connected(); control.open();
@@ -10095,11 +10121,7 @@ test("bulk waits for its own open and buffer while control and media remain avai
     await new Promise(resolve => setTimeout(resolve, 0));
     bulk.close();
     await expect(closing).rejects.toThrow("data_channel_unavailable");
-    const allocationFailure = new DOMException("Data channel IDs exhausted", "OperationError");
-    vi.spyOn(pc, "createDataChannel").mockImplementationOnce(() => { throw allocationFailure; });
-    await expect(media.sendData("z", "chunk", new Uint8Array([5]))).rejects.toBe(allocationFailure);
     await media.sendData("z", "control", "still-open");
-    media.update("a", state);
     expect(pc.channels).toHaveLength(3);
     const replacement = pc.channels[2];
     expect(replacement.label).toBe("piik-file");
@@ -10110,6 +10132,13 @@ test("bulk waits for its own open and buffer while control and media remain avai
     expect(replacement.send.mock.calls).toEqual([[new Uint8Array([5])], [new Uint8Array([6])]]);
     await media.sendData("z", "control", "still-open-after-replacement");
     expect(control.send).toHaveBeenLastCalledWith("still-open-after-replacement");
+    replacement.close();
+    const unopened = pc.channels[3];
+    unopened.close();
+    expect(pc.channels).toHaveLength(4);
+    const allocationFailure = new DOMException("Data channel IDs exhausted", "OperationError");
+    vi.spyOn(pc, "createDataChannel").mockImplementationOnce(() => { throw allocationFailure; });
+    await expect(media.sendData("z", "chunk", new Uint8Array([5]))).rejects.toBe(allocationFailure);
     expect(RoomPeerConnection.instances).toEqual([pc]);
     expect(pc.close).not.toHaveBeenCalled();
     expect(sent.some(command => command.type === "room_data_state" && !command.ready)).toBe(false);
@@ -10754,6 +10783,77 @@ test("shared media negotiates stereo reception in both offer directions without 
     expect(failed).not.toHaveBeenCalled();
     for (const track of [voice, audio, video]) expect(track.stop).not.toHaveBeenCalled();
   } finally { for (const transport of transports) transport.close(); }
+});
+
+test.each(["offer", "answer"] as const)("resumed Welcome recovers offline ICE for a lost %s exchange", async lost => {
+  RoomPeerConnection.instances = [];
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  const { session, socket } = await setup(1000, false);
+  const peerId = lost === "offer" ? "z" : "a";
+  const pairId = "pair";
+  const state = structuredClone(session.getSnapshot().state!);
+  state.pairs = [{ id: pairId, peerId, canReceiveVideoLayers: false, rooms: [], incoming: [], outgoing: [] }];
+  socket.receive({ type: "state", state });
+  const local = RoomPeerConnection.instances[0];
+  const outbound: ChannelSignal[] = [];
+  const remote = new ChannelTransport({ polite: lost === "offer", iceServers: [], send: signal => outbound.push(signal),
+    receive() {}, connected() {}, roomData() {}, failed: vi.fn() });
+  const remotePc = RoomPeerConnection.instances[1];
+  const sdp = "v=0\r\no=- 10 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:data\r\na=ice-ufrag:current\r\n";
+  for (const pc of [local, remotePc]) {
+    vi.spyOn(pc, "createOffer").mockResolvedValue({ type: "offer", sdp });
+    vi.spyOn(pc, "createAnswer").mockResolvedValue({ type: "answer", sdp });
+  }
+  const signals = (wire: ChannelSocket) => wire.sent.filter(c => c.type === "signal").map(c => c.payload as ChannelSignal);
+  const receive = (wire: ChannelSocket, payload: ChannelSignal) => wire.receive({ type: "signal", pairId, fromSessionId: peerId, payload });
+  const candidate = {candidate: "candidate:base 1 udp 1 192.0.2.1 50000 typ host", sdpMid: "data", usernameFragment: "current"};
+  try {
+    local.onnegotiationneeded!();
+    await vi.waitFor(() => expect(signals(socket).some(s => s.description?.type === "offer")).toBe(true));
+    const localOffer = signals(socket).find(s => s.description?.type === "offer")!;
+    let remoteOffer: ChannelSignal | undefined;
+    if (lost === "answer") {
+      remotePc.onnegotiationneeded!();
+      await vi.waitFor(() => expect(outbound.some(s => s.description?.type === "offer")).toBe(true));
+      remoteOffer = outbound.find(s => s.description?.type === "offer")!;
+      remote.signal(localOffer); // The impolite peer ignores our colliding offer and its ICE.
+      remote.signal({candidate});
+      receive(socket, remoteOffer);
+      await vi.waitFor(() => expect(signals(socket).some(s => s.description?.type === "answer")).toBe(true));
+      expect(remotePc.addIceCandidate).not.toHaveBeenCalled();
+    }
+    socket.close();
+    const pc = local as unknown as RTCPeerConnection;
+    pc.onicecandidate!.call(pc, {candidate: {toJSON: () => ({...candidate})}} as RTCPeerConnectionIceEvent);
+    session.reconnect();
+    const fresh = ChannelSocket.current;
+    await fresh.onopen?.();
+    fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    await vi.waitFor(() => expect(signals(fresh).some(s => s.candidate)).toBe(true));
+    let replay = signals(fresh);
+    expect(replay.map(s => s.description?.type ?? (s.resync ? "resync" : "ICE"))).toEqual(["resync", lost, "ICE"]);
+    if (remoteOffer) {
+      // Drop this first replay. The outstanding remote offer still needs its cached answer and ICE.
+      fresh.sent.length = 0;
+      const original = signals(socket).find(s => s.description?.type === "answer")!;
+      local.localDescription!.sdp = sdp.replace("10 1 IN", "10 2 IN");
+      receive(fresh, remoteOffer);
+      await vi.waitFor(() => expect(signals(fresh)).toHaveLength(2));
+      replay = signals(fresh);
+      expect(replay[0]).toEqual(original);
+      expect(replay[1].candidate).toEqual(candidate);
+    }
+    // An old remote SDP already exists: a candidate arriving before its exchange cannot be buffered.
+    if (!remoteOffer) remotePc.remoteDescription = {type: "answer", sdp: sdp.replace("a=mid:data","a=mid:old")};
+    remotePc.addIceCandidate.mockImplementation(async () => {
+      expect(remotePc.remoteDescription?.sdp).toContain("a=mid:data");
+    });
+    for (const payload of replay.filter(s => !s.resync)) remote.signal(payload);
+    await vi.waitFor(() => expect(remotePc.addIceCandidate).toHaveBeenCalledWith(candidate));
+    expect(remotePc.addIceCandidate).toHaveBeenCalledTimes(1);
+    expect(remotePc.remoteDescription?.type).toBe(lost);
+    expect(remotePc.close).not.toHaveBeenCalled();
+  } finally { remote.close(); session.close(); }
 });
 
 test.each(["offer", "answer"])("resync recovers a lost %s on the same transport with its original track manifest", async lost => {
@@ -11779,8 +11879,8 @@ test.each(["watch", "voice", "voice and watch"])("live room interactions follow 
   try {
     const state = structuredClone(session.getSnapshot().state!);
     state.users.push({ id: "friend-user-1234", name: "Friend", version: profileVersion });
-    state.sessions.push({ id: "other", userId: "friend-user-1234", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-      { id: "another-page", userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: "other", userId: "friend-user-1234", online: true, ...PRODUCT_VERSION },
+      { id: "another-page", userId: "self", online: true, ...PRODUCT_VERSION });
     state.voice = ["other", "another-page"].map(sessionId => ({ roomId: "third", sessionId, muted: true, deafened: false }));
     state.publications = [{ audience: [], id: "screen", roomId: "first", sessionId: "other", userId: "friend-user-1234", kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
@@ -13063,7 +13163,7 @@ test.each(["close during handshake", "close during admission", "rejected handsha
   const state = structuredClone(page.current().getSnapshot().state!);
   state.channel.ownerId = null; state.channel.rooms = [];
   state.users = [{ id: "archived-user", name: "Archived", version: profileVersion }];
-  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
+  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, ...PRODUCT_VERSION }];
   try {
     const completion = page.channel.restoreRoomBackup(new Blob()).catch(error => error);
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
@@ -13165,7 +13265,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
   const offline = { ...state.channel.rooms[0], available: false, delivery: undefined, reading: false, participantSessionIds: [] };
   const imported = { ...state.channel.rooms[0], id: "imported", creatorId: "archived-user", name: "First", available: false, delivery: undefined };
   state.channel.rooms = [imported]; state.channel.ownerId = null; state.users = [{ id: "archived-user", name: "Archived", version: profileVersion }];
-  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
+  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, ...PRODUCT_VERSION }];
   try {
     const importing = page.channel.restoreRoomBackup(new Blob());
     const hiddenWriter = outcome.startsWith("hidden-");
@@ -13727,7 +13827,7 @@ test("a tab with a partial room view preserves the shared identity's read cursor
     expect(session.getSnapshot().readByRoom).toEqual({ [publicRoom.id]: 8 });
   } finally { session.close(); }
 });
-test("a foreground read can advance after a signed row precedes the room summary", async () => {
+test("a foreground read can advance after a row precedes the room summary", async () => {
   const { session, socket, peer } = await setup(1000, false, "");
   try {
     const state = structuredClone(session.getSnapshot().state!);
@@ -13933,6 +14033,18 @@ test("optional screen buffering reports unsupported and rejected assignments wit
 });
 
 class WatchTestVideo extends EventTarget {
+  // Node can lose abort cleanup during GC: https://github.com/nodejs/node/issues/63954
+  // A video element removes every listener registered with the aborted signal.
+  override addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) {
+    if (typeof options === "object" && options.signal) {
+      const { signal, ...rest } = options;
+      if (signal.aborted) return;
+      options = rest;
+      signal.addEventListener("abort", () => this.removeEventListener(type, listener, rest), { once: true });
+    }
+    super.addEventListener(type, listener, options);
+  }
+
   currentTime = 0; duration = 120; playbackRate = 1; paused = true; ended = false; readyState = 2;
   src = ''; error = null;
   buffered = { length: 1, start: () => 0, end: () => 120 };
@@ -14556,8 +14668,8 @@ test("local unwatch removes only this endpoint's audience entry through recovery
   const state = structuredClone(session.getSnapshot().state!);
   const viewing = (snapshot: typeof state, roomId: string) => roomActivityPeople(snapshot, roomId).find(person => person.id === "self")?.viewing;
   state.users.push({ id: "source-user", name: "Source", version: profileVersion });
-  state.sessions.push({ id: "source", userId: "source-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-    { id: "self-other", userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: "source", userId: "source-user", online: true, ...PRODUCT_VERSION },
+    { id: "self-other", userId: "self", online: true, ...PRODUCT_VERSION });
   state.channel.rooms.forEach(room => {
     room.participantSessionIds = ["endpoint", "self-other", "source"];
   });
@@ -14601,8 +14713,8 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
   vi.stubGlobal("document", { createElement: () => video });
   const state = structuredClone(session.getSnapshot().state!);
   state.users.push({ id: "owner", name: "Owner", version: profileVersion }, { id: "other-viewer", name: "Other", version: profileVersion });
-  state.sessions.push({ id: "owner-endpoint", userId: "owner", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-    { id: "other-endpoint", userId: "other-viewer", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: "owner-endpoint", userId: "owner", online: true, ...PRODUCT_VERSION },
+    { id: "other-endpoint", userId: "other-viewer", online: true, ...PRODUCT_VERSION });
   state.channel.rooms[0].participantSessionIds = ["endpoint", "owner-endpoint", "other-endpoint"];
   const activity = { id: "owned-watch", roomId: "first", sessionId: "owner-endpoint", userId: "owner",
     viewerSessionIds: ["endpoint", "other-endpoint"], source: { kind: "media" as const, url: "https://media.test/owned.mp4" },
@@ -16967,7 +17079,7 @@ test("discovering the App clears a watched publication's remote playback error w
   const localEndpoint = "z";
   vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockResolvedValue({ sessionId: localEndpoint, roomIds: [] });
   try {
-    state.sessions.push({ id: localEndpoint, userId: session.getSnapshot().self!.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: localEndpoint, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     session.screenPresentation("one-flow", streams[0], "failed", 3);
     expect(session.screenPlaybackError("one")).toBe(3);
@@ -16988,7 +17100,7 @@ test.each([false, true])("manual picture retry restores Browser viewing before A
   const helper = crypto.randomUUID();
   vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockResolvedValue({ sessionId: helper, roomIds: [] });
   try {
-    state.sessions.push({ id: helper, userId: session.getSnapshot().self!.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: helper, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
@@ -18112,7 +18224,7 @@ test("OBS commit blocks candidate cancellation across both source-transfer confi
       type: "state",
       state: {
         ...before,
-        sessions: [...before.sessions, { id: native, userId: user, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+        sessions: [...before.sessions, { id: native, userId: user, online: true, ...PRODUCT_VERSION }],
         publications: [
           {
             ...publication,
@@ -18763,7 +18875,7 @@ async function debugChannelSession() {
   vi.spyOn(console, "info").mockImplementation(() => {});
   const { ChannelSession: DebugSession } = await import("../src/client/channel/session");
   const { ChannelConversation: DebugConversation } = await import("../src/client/channel/conversation");
-  vi.spyOn(DebugConversation.prototype, "initialize").mockResolvedValue(testSigningKey);
+  vi.spyOn(DebugConversation.prototype, "initialize").mockResolvedValue(undefined);
   const { exportBrowserDebug } = await import("../src/client/lib/debug");
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   const { readFile } = await import("node:fs/promises");
@@ -19928,7 +20040,7 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
   } finally { session.close(); }
 });
 
-test("an idle App connection survives site expiry and starts a capture after rejoining", async () => {
+test("an idle App connection survives a site outage and starts a capture under a fresh admission", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const original = session.getSnapshot().state!;
@@ -19941,7 +20053,7 @@ test("an idle App connection survives site expiry and starts a capture after rej
     vi.useFakeTimers();
     socket.close();
     await vi.advanceTimersByTimeAsync(21_000);
-    expect(session.getSnapshot().sessionId).toBeNull();
+    expect(session.getSnapshot().sessionId).toBe("endpoint");
     expect(session.getSnapshot().appConnected).toBe(true);
     const replacement = ChannelSocket.current;
     const pageId = crypto.randomUUID(), nativeId = crypto.randomUUID();

@@ -1,5 +1,5 @@
 // Platform-neutral room hosting and backup transactions over the shared wire.
-import type { ChannelMessage, ChatOptions, ConversationNotice, ConversationReply, MessageReactions, RoomSummary, SignedConversationPacket } from "../../../src/client/channel/protocol";
+import type { ChannelMessage, ChatOptions, ConversationNotice, ConversationReply, MessageReactions, RoomSummary, ConversationPacket } from "../../../src/client/channel/protocol";
 
 export type DeletedHistoryRow = { seq: number; retryKey: string };
 export type RetainedMessage = Omit<ChannelMessage, "reply"> & { reply?: Pick<NonNullable<ChatOptions["reply"]>, "seq" | "notify">; reactions: MessageReactions };
@@ -33,7 +33,7 @@ export interface HostedRoom {
   summary(): RoomSummary | Promise<RoomSummary>;
   bind(bindingId: string): Promise<void>;
   dispatch(input: unknown, options?: HostDispatchOptions): Promise<unknown>;
-  dispatchPeer(packet: SignedConversationPacket, now: number, signal?: AbortSignal, publish?: (output: unknown) => void): Promise<PeerDelivery>;
+  dispatchPeer(packet: ConversationPacket, now: number, signal?: AbortSignal, publish?: (output: unknown) => void): Promise<PeerDelivery>;
   clearMedia(bindingId: string): Promise<{ historyLineage: string; throughSeq: number; replies: ConversationNotice[] }>;
   broadcastRecipients(requester: string): Promise<string[]>;
   snapshot(signal?: AbortSignal): Promise<BrowserRoomSnapshot>;

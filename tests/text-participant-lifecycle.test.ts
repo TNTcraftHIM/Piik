@@ -79,7 +79,7 @@ test.each(['welcome', 'admission', 'browse'] as const)('stop fences the pending 
   socket.readyState = 1; socket.emit('open');
   receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local, selfProfile: { id: user },
     state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
-      delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] } });
+      delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, ...PRODUCT_VERSION }] } });
   if (phase !== 'welcome') await Promise.resolve();
   if (phase === 'browse') {
     receive({ type: 'reply', requestId: socket.sent.at(-1)!.requestId, result: { type: 'done' } });
@@ -105,7 +105,7 @@ test.each(['welcome', 'admission', 'browse'] as const)('stop fences the pending 
   expect(socket.eventNames()).toEqual([]);
 });
 
-test.each(['revoked', 'rebound'] as const)('a %s room retires signed requests while preserving pending browse', async change => {
+test.each(['revoked', 'rebound'] as const)('a %s room retires requests while preserving pending browse', async change => {
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
   vi.useFakeTimers();
   const [local, user, host, binding] = Array.from({ length: 4 }, () => randomUUID());
@@ -113,7 +113,7 @@ test.each(['revoked', 'rebound'] as const)('a %s room retires signed requests wh
   const connected = client.connect(), socket = boundary.socket;
   const receive = (event: object) => socket.emit('message', Buffer.from(JSON.stringify(event)));
   const room = { id: 'room', can: ["read"], available: true, reading: true, delivery: { hostSessionId: host, bindingId: binding } };
-  const state = { channel: { hostingMode: 'lightweight', rooms: [room] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] };
+  const state = { channel: { hostingMode: 'lightweight', rooms: [room] }, sessions: [{ id: host, ...PRODUCT_VERSION }] };
   socket.readyState = 1; socket.emit('open');
   receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture', sessionId: local, selfProfile: { id: user }, state });
   await Promise.resolve();
@@ -178,9 +178,7 @@ test.each(['revoked', 'rebound'] as const)('a %s room retires signed requests wh
 
 test('concurrent stop callers await the same leave and socket retirement, including its failure', async () => {
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
-  const { SessionSigner } = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
   vi.useFakeTimers();
-  const free = vi.spyOn(SessionSigner.prototype, 'free');
   const [local, host, binding, user] = Array.from({ length: 4 }, () => randomUUID());
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', roomId: 'room', name: 'Fixture' });
   const connected = client.connect(), socket = boundary.socket;
@@ -188,7 +186,7 @@ test('concurrent stop callers await the same leave and socket retirement, includ
   socket.readyState = 1; socket.emit('open');
   receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local, selfProfile: { id: user },
     state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
-      delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] } });
+      delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, ...PRODUCT_VERSION }] } });
   await Promise.resolve();
   receive({ type: 'reply', requestId: socket.sent.at(-1)!.requestId, result: { type: 'done' } });
   await connected;
@@ -203,17 +201,15 @@ test('concurrent stop callers await the same leave and socket retirement, includ
   const finishedBeforeLeave = finished;
   receive({ type: 'reply', requestId: socket.sent.at(-1)!.requestId, result: { type: 'error', code: 'leave_failed' } });
   await Promise.resolve(); await Promise.resolve();
-  const finishedBeforeClose = finished, freedBeforeClose = free.mock.calls.length;
+  const finishedBeforeClose = finished;
   socket.readyState = 3; socket.emit('close');
   const results = await Promise.all([firstResult, secondResult, historyResult]);
   expect(results.map(result => result instanceof Error ? result.message : result)).toEqual(['leave_failed', 'leave_failed', 'disconnected']);
   expect(finishedBeforeLeave).toBe(false);
   expect(finishedBeforeClose).toBe(false);
-  expect(freedBeforeClose).toBe(0);
   expect(socket.sent.filter(command => command.type === 'leave')).toHaveLength(1);
   expect(socket.terminate).toHaveBeenCalledOnce();
   expect(finished).toBe(true);
-  expect(free).toHaveBeenCalledOnce();
   expect(socket.eventNames()).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
   await expect(client.chat('after close')).rejects.toThrow('closed');
@@ -225,7 +221,7 @@ test.each(['receipt-first', 'close-first'] as const)('browse readiness follows %
   const [local, host, binding, user] = Array.from({ length: 4 }, () => randomUUID());
   const welcome = { type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local, selfProfile: { id: user },
     state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
-      delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: Array(32).fill(0), ...PRODUCT_VERSION }] } };
+      delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, ...PRODUCT_VERSION }] } };
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', roomId: 'room', name: 'Fixture' });
   const ready = vi.fn(); client.on('ready', ready);
   const first = client.connect().catch(error => error as Error), old = boundary.socket;

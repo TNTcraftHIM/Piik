@@ -1,5 +1,5 @@
 use piik_channel_core::{
-    conversation::{ConversationAddress, ConversationCommand, ConversationRequest, SessionSigner},
+    conversation::{ConversationAddress, ConversationCommand, ConversationRequest, ConversationPacket},
     host::RoomSummary,
     input::InputRegistration,
     wire::{Event, ReplyResult, Request, RoomAccess, Signal, UdpObservation, UdpSignal},
@@ -49,13 +49,13 @@ fn native_reader_accepts_every_known_domain_event() {
 
     let mut authority = Authority::new("owner".into(), vec![]).unwrap();
     let connection = Uuid::from_u128(1);
-    let signer = SessionSigner::from_seed([1; 32]);
+
     let mut command =
         |input: Value| authority.handle(connection, Request::parse(&input.to_string()).unwrap(), 0);
     let admitted = command(json!({
         "type": "join", "major": PRODUCT_VERSION.major, "minor": PRODUCT_VERSION.minor,
         "canUsePeerTransport": false, "name": "Owner", "ownerKey": "owner",
-        "signingKey": signer.signing_key(),
+
     }));
     let greeting = emitted(&admitted, |event| matches!(event, Event::Welcome { .. }));
     let Event::Welcome {
@@ -131,7 +131,7 @@ fn native_reader_accepts_every_known_domain_event() {
             }],
         },
         Conversation => &Event::Conversation {
-            packet: signer.sign(*session_id, &conversation).unwrap(),
+            packet: ConversationPacket::from_message(&conversation).unwrap(),
         },
         Signal => &Event::Signal {
             pair_id: Uuid::from_u128(5),

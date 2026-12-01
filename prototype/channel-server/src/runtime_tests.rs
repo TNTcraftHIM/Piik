@@ -55,9 +55,6 @@ impl Endpoint {
             command["canUsePeerTransport"] = json!(true);
             command["major"] = json!(PRODUCT_VERSION.major);
             command["minor"] = json!(PRODUCT_VERSION.minor);
-            command["signingKey"] = json!(
-                piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key()
-            );
         }
         hub.request(self.id, Request::parse(&command.to_string()).unwrap());
     }
@@ -128,8 +125,7 @@ fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
     let mut checkpoint: Value = serde_json::from_str(&body).unwrap();
     checkpoint["state"]["hostedRooms"]["studio"] = json!({
         "id":"studio","name":"Studio","icon":"data:image/png;base64,iVBORw0KGgo=",
-        "creatorId":identity.1,"access":"private","hidden":true,"hasPassword":false,
-        "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,"relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY
+        "creatorId":identity.1,"access":"private","hidden":true,"hasPassword":false
     });
     for unsupported in [old_checkpoint, checkpoint] {
         db.execute("UPDATE checkpoint SET body=?1", [unsupported.to_string()]).unwrap();
@@ -152,9 +148,11 @@ fn previous_domain_sqlite_format_is_rejected_without_modification() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("channel.sqlite");
     let authority = Authority::new("old-owner".into(), vec![]).unwrap();
-    let mut old = storage::Storage::open(&path).unwrap();
-    old.save(&serde_json::to_value(authority.export_backup()).unwrap()).unwrap();
-    drop(old);
+    drop(storage::Storage::open(&path).unwrap());
+    rusqlite::Connection::open(&path).unwrap().execute(
+        "INSERT INTO checkpoint(id,body) VALUES(1,?1)",
+        [serde_json::to_string(&authority.export_backup()).unwrap()],
+    ).unwrap();
     let original = std::fs::read(&path).unwrap();
     let result = Domain::open(directory.path(), Some("new-owner"), "http://localhost".into(), None, vec![]);
     assert!(result.err().unwrap().to_string().contains("unsupported_storage_version"));
@@ -331,7 +329,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     assert!(saved.get("access").is_none());
     assert!(saved.get("passwordHash").is_none());
     let join=Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
-        "name":"Visitor","signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap();
+        "name":"Visitor",}).to_string()).unwrap();
     assert!(restored
         .handle(Uuid::new_v4(), join, 1)
         .events
@@ -424,9 +422,7 @@ fn complete_host_turn(
         .unwrap();
     let work = host.dispatch(input).unwrap();
     if let Some(policy) = work.policy {
-        room_store
-            .save(&serde_json::to_value(policy).unwrap())
-            .unwrap();
+        room_store.save(&policy).unwrap();
     }
     let history = work
         .history
@@ -477,9 +473,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         )
         .unwrap(),
     );
-    room_store
-        .save(&serde_json::to_value(host.policy()).unwrap())
-        .unwrap();
+    room_store.save(host.policy()).unwrap();
     operator.request(
         &mut hub,
         json!({"type":"admit_room", "room":host.summary()}),
@@ -540,9 +534,8 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     database.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
     operator.request(&mut hub, json!({"type":"update_room","icon":"couch","roomId":"hosted","name":"Private","access":"private","hidden":false,"requestId":"make-private"}));
     complete_host_turn(&mut hub, &mut operator, &mut host, &mut room_store);
-    assert_eq!(
-        room_store.load().unwrap().unwrap()["access"],
-        "private",
+    assert!(
+        room_store.load().unwrap().unwrap().access == RoomAccess::Private,
         "the real room store committed first"
     );
     assert_eq!(
@@ -680,7 +673,7 @@ fn stored_turn(
 #[tokio::test]
 async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     use piik_channel_core::{
-        conversation::{ConversationAddress, ConversationRecord, ConversationReply, SessionSigner, WriterBody},
+        conversation::{ConversationAddress, ConversationRecord, ConversationReply, ConversationPacket, WriterBody},
         history::StoredMessage,
         wire::{ChatMessage, RoomAccess},
         StoredRoomHost,
@@ -723,11 +716,11 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
             json!({"type":"browse","roomId":"living","active":true}),
         );
         let binding = stored_turn(&mut hub, &mut host, &mut room);
-        let history = SessionSigner::from_seed([1; 32]).sign(reader.session, &json!({
+        let history = ConversationPacket::from_message(&json!({
             "roomId":"living","bindingId":binding,"sender":reader.session,
             "recipient":host.session,"requestId":"history","command":{"type":"history","before":null}
         })).unwrap();
-        let page = SessionSigner::from_seed([1; 32]).sign(host.session, &json!({
+        let page = ConversationPacket::from_message(&json!({
             "roomId":"living","bindingId":binding,"sender":host.session,
             "recipient":reader.session,"requestId":"history",
             "record":{"type":"history_page","messages":[],"hasMore":false,"oldestSeq":null,"before":null}
@@ -760,10 +753,9 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
                 },
             }),
         };
-        let packet = SessionSigner::from_seed([1; 32])
-            .sign(host.session, &confirmation)
+        let packet = ConversationPacket::from_message(&confirmation)
             .unwrap();
-        // This session's grace period expires on the signed history request.
+        // This session's grace period expires on the history request.
         let disconnected = hub.authority.disconnect(leaving.id, 0);
         hub.apply(disconnected);
         reader.drain();
@@ -815,7 +807,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
 fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
     use piik_channel_core::{
         conversation::{
-            ConversationAddress, ConversationCommand, ConversationRequest, SessionSigner,
+            ConversationAddress, ConversationCommand, ConversationRequest, ConversationPacket,
         },
         history::HistoryResult,
         wire::RoomAccess,
@@ -861,7 +853,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
         json!({"type":"browse", "roomId":"living", "active":true}),
     );
     stored_turn(&mut hub, &mut sender, &mut rooms[0].0);
-    let signer = SessionSigner::from_seed([1; 32]);
+
     let sender_session = sender.session;
     let reader_session = reader.session;
     let peer = |host: &mut StoredRoomHost, binding, command| {
@@ -875,7 +867,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
             },
             command,
         };
-        host.dispatch_peer(&signer.sign(reader_session, &request).unwrap(), now())
+        host.dispatch_peer(&ConversationPacket::from_message(&request).unwrap(), now())
             .unwrap()
             .result
             .map(|result| match result {
@@ -1013,8 +1005,6 @@ async fn send_request(socket: &mut Socket, mut value: Value) {
         value["canUsePeerTransport"] = json!(true);
         value["major"] = json!(PRODUCT_VERSION.major);
         value["minor"] = json!(PRODUCT_VERSION.minor);
-        value["signingKey"] =
-            json!(piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key());
     } else if value.get("requestId").is_none() {
         value["requestId"] = json!(Uuid::new_v4().to_string());
     }
@@ -1398,7 +1388,7 @@ async fn incompatible_major_leaves_launch_ticket_for_one_compatible_join() {
                 "minor": version.minor,
                 "name": "Owner",
                 "ownerKey": ticket,
-                "signingKey": piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key(),
+
             }).to_string().into())).await.unwrap();
             tokio::time::timeout(Duration::from_secs(5), event(&mut socket)).await.unwrap()
         }
@@ -1560,7 +1550,7 @@ async fn invitation_origin_is_only_a_second_exact_http_entry() {
 async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
     use piik_channel_core::conversation::{
         ConversationAddress, ConversationCommand, ConversationRecord, ConversationReply,
-        ConversationRequest, SessionSigner,
+        ConversationRequest, ConversationPacket,
     };
     let folder = tempfile::tempdir().unwrap();
     let (address, stop, task, _) = start_server(folder.path()).await;
@@ -1591,12 +1581,7 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
         .delivery
         .clone()
         .unwrap();
-    let host_key = state
-        .sessions
-        .iter()
-        .find(|peer| peer.id == delivery.host_session_id)
-        .unwrap()
-        .signing_key;
+
     send_request(
         &mut socket,
         json!({"type":"browse", "roomId":"living", "active":true}),
@@ -1626,37 +1611,32 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
         state.channel.rooms.iter().any(|room| room.id == "living" && room.reading)
     })
     .await;
-    let signer = SessionSigner::from_seed([1; 32]);
+
     for index in 0..50 {
         let request_id = format!("message-{index}");
-        let packet = signer
-            .sign(
-                session,
-                &ConversationRequest {
-                    address: ConversationAddress {
-                        room_id: "living".into(),
-                        binding_id: delivery.binding_id,
-                        sender: session,
-                        recipient: delivery.host_session_id,
-                        request_id: request_id.clone(),
-                    },
-                    command: ConversationCommand::Chat {
-                        mentions: vec![],
-                        reply: None,
-                        inline_images: Default::default(),
-                        text: format!("Saved message {index}"),
-                        nonce: request_id.clone(),
-                        attachments: vec![],
-                    },
-                },
-            )
-            .unwrap();
+        let packet = ConversationPacket::from_message(&ConversationRequest {
+            address: ConversationAddress {
+                room_id: "living".into(),
+                binding_id: delivery.binding_id,
+                sender: session,
+                recipient: delivery.host_session_id,
+                request_id: request_id.clone(),
+            },
+            command: ConversationCommand::Chat {
+                mentions: vec![],
+                reply: None,
+                inline_images: Default::default(),
+                text: format!("Saved message {index}"),
+                nonce: request_id.clone(),
+                attachments: vec![],
+            },
+        }).unwrap();
         send_request(&mut socket, json!({"type":"conversation", "packet":packet})).await;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 match event(&mut socket).await {
                     Event::Conversation { packet } => {
-                        let reply = ConversationReply::verify(&packet, host_key).unwrap();
+                        let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                         if reply.address.request_id == request_id
                             && matches!(reply.content(), ConversationRecord::Confirmed { .. })
                         {
@@ -1674,7 +1654,7 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
             let live = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     if let Event::Conversation { packet } = event(&mut observer).await {
-                        break ConversationReply::verify(&packet, host_key).unwrap();
+                        break serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                     }
                 }
             })
@@ -1687,28 +1667,23 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
             observer.close(None).await.unwrap();
         }
     }
-    let packet = signer
-        .sign(
-            session,
-            &ConversationRequest {
-                address: ConversationAddress {
-                    room_id: "living".into(),
-                    binding_id: delivery.binding_id,
-                    sender: session,
-                    recipient: delivery.host_session_id,
-                    request_id: "page".into(),
-                },
-                command: ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] },
-            },
-        )
-        .unwrap();
+    let packet = ConversationPacket::from_message(&ConversationRequest {
+        address: ConversationAddress {
+            room_id: "living".into(),
+            binding_id: delivery.binding_id,
+            sender: session,
+            recipient: delivery.host_session_id,
+            request_id: "page".into(),
+        },
+        command: ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] },
+    }).unwrap();
     send_request(&mut socket, json!({"type":"conversation", "packet":packet})).await;
     let (mut messages, mut frames) = (0, 0);
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match event(&mut socket).await {
                 Event::Conversation { packet } => {
-                    let reply = ConversationReply::verify(&packet, host_key).unwrap();
+                    let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                     if reply.address.request_id != "page" {
                         continue;
                     }
@@ -1997,7 +1972,7 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
 
 use piik_channel_core::conversation::{
     ConversationAddress, ConversationCommand, ConversationRecord, ConversationReply,
-    ConversationRequest, SessionSigner,
+    ConversationRequest, ConversationPacket,
 };
 
 async fn room_conversation(
@@ -2016,35 +1991,25 @@ async fn room_conversation(
         .delivery
         .as_ref()
         .unwrap();
-    let key = state
-        .sessions
-        .iter()
-        .find(|peer| peer.id == delivery.host_session_id)
-        .unwrap()
-        .signing_key;
+
     let request_id = Uuid::new_v4().to_string();
-    let packet = SessionSigner::from_seed([1; 32])
-        .sign(
-            session,
-            &ConversationRequest {
-                address: ConversationAddress {
-                    room_id: room_id.into(),
-                    binding_id: delivery.binding_id,
-                    sender: session,
-                    recipient: delivery.host_session_id,
-                    request_id: request_id.clone(),
-                },
-                command,
-            },
-        )
-        .unwrap();
+    let packet = ConversationPacket::from_message(&ConversationRequest {
+        address: ConversationAddress {
+            room_id: room_id.into(),
+            binding_id: delivery.binding_id,
+            sender: session,
+            recipient: delivery.host_session_id,
+            request_id: request_id.clone(),
+        },
+        command,
+    }).unwrap();
     send_request(socket, json!({"type":"conversation", "packet":packet})).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         let mut records = vec![];
         loop {
             match event(socket).await {
                 Event::Conversation { packet } => {
-                    let reply = ConversationReply::verify(&packet, key).unwrap();
+                    let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                     if reply.address.request_id != request_id {
                         continue;
                     }
@@ -2092,8 +2057,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     send_request(
         &mut creator,
         json!({"type":"create_room","room":{"id":"new","name":"Hidden guest room","icon":"couch",
-        "creatorId":Uuid::nil(),"access":"private","hidden":true,"hasPassword":false,
-        "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,"relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY}}),
+        "creatorId":Uuid::nil(),"access":"private","hidden":true,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2}}),
     )
     .await;
     let room = tokio::time::timeout(Duration::from_secs(10), async {
@@ -2160,8 +2124,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     send_request(
         &mut creator,
         json!({"type":"create_room","room":{"id":"other","name":"Other guest room","icon":"couch",
-        "creatorId":Uuid::nil(),"access":"public","hidden":false,"hasPassword":false,
-        "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,"relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY}}),
+        "creatorId":Uuid::nil(),"access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2}}),
     )
     .await;
     let mut other_creation_state: Option<Snapshot> = None;
@@ -2312,11 +2275,11 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     assert_eq!(report["compactionFailures"], 0);
     assert!(report["clearedRooms"].as_u64().unwrap() >= 2);
     let delivery = state.channel.rooms.iter().find(|r| r.id == room.id).unwrap().delivery.as_ref().unwrap();
-    let key = state.sessions.iter().find(|s| s.id == delivery.host_session_id).unwrap().signing_key;
+
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Event::Conversation { packet } = event(&mut reader).await {
-                let reply = ConversationReply::verify(&packet, key).unwrap();
+                let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                 if matches!(reply.content(), ConversationRecord::RoomMediaCleared { through_seq: 1 }) {
                     assert_eq!(reply.address.binding_id, delivery.binding_id);
                     assert_eq!(reply.address.recipient, session);
@@ -3266,8 +3229,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
         &mut operator,
         json!({"type":"create_room","room":{
             "id":"source","name":"Backup source","icon":"couch","creatorId":Uuid::nil(),
-            "access":"public","hidden":false,"hasPassword":false,
-            "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,"relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY
+            "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2
         }}),
     )
     .await;
@@ -3321,8 +3283,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
     let settings = json!({
         "type":"create_room",
         "room":{"id":"living","name":"Imported conversation","icon":"couch",
-                "creatorId":source_author,"access":"private","hidden":true,"hasPassword":false,
-                "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,"relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY}
+                "creatorId":source_author,"access":"private","hidden":true,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2}
     });
     let reply = json!({
         "nonce":"second", "id":Uuid::new_v4(), "seq":2, "userId":Uuid::new_v4(),
@@ -3575,8 +3536,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
     let request = || Request::parse(&json!({
         "type":"create_room", "requestId":"create", "room":{
             "id":"draft","name":"Living room","icon":"couch","creatorId":Uuid::nil(),
-            "access":"public","hidden":false,"hasPassword":false,
-            "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,"relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY
+            "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2
         }
     }).to_string()).unwrap();
 
@@ -3689,8 +3649,7 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     socket.send(Message::Text(json!({
         "type":"create_room", "requestId":"create", "room":{
             "id":"delayed","name":"Living room","icon":"couch","creatorId":Uuid::nil(),
-            "access":"public","hidden":false,"hasPassword":false,
-            "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,"relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY
+            "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2
         }
     }).to_string().into())).await.unwrap();
     socket.send(Message::Text(json!({

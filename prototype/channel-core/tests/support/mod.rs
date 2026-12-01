@@ -44,12 +44,6 @@ impl RoomNetwork {
             value["minor"] = json!(piik_channel_core::PRODUCT_VERSION.minor);
             value.as_object_mut().unwrap().entry("canUsePeerTransport").or_insert(json!(true));
         }
-        if value["type"] == "join" && value.get("signingKey").is_none() {
-            value["signingKey"] = json!(piik_channel_core::conversation::SessionSigner::from_seed(
-                [1; 32]
-            )
-            .signing_key());
-        }
         let effects =
             self.authority
                 .handle(connection, Request::parse(&value.to_string()).unwrap(), now);
@@ -177,8 +171,7 @@ impl RoomNetwork {
         id
     }
 
-    // The default admission fixture binds this actual signing key. Room data
-    // executes at the room's SQLite owner rather than returning through domain events.
+    // The room's SQLite owner executes the request.
     #[allow(dead_code)]
     pub fn peer_request(
         &mut self,
@@ -187,7 +180,7 @@ impl RoomNetwork {
         command: piik_channel_core::conversation::ConversationCommand,
     ) -> piik_channel_core::conversation::ConversationOutcome {
         use piik_channel_core::conversation::{
-            ConversationAddress, ConversationRequest, SessionSigner,
+            ConversationAddress, ConversationRequest, ConversationPacket,
         };
         let host_connection = self.hosts[room].connection;
         let delivery = self.states[&host_connection]
@@ -210,8 +203,7 @@ impl RoomNetwork {
             },
             command,
         };
-        let packet = SessionSigner::from_seed([1; 32])
-            .sign(sender, &request)
+        let packet = ConversationPacket::from_message(&request)
             .unwrap();
         self.hosts
             .get_mut(room)
@@ -230,7 +222,7 @@ impl RoomNetwork {
     pub fn conversation(
         &mut self,
         room: &str,
-        packet: &piik_channel_core::conversation::SignedPacket,
+        packet: &piik_channel_core::conversation::ConversationPacket,
     ) -> piik_channel_core::conversation::ConversationOutcome {
         self.hosts
             .get_mut(room)

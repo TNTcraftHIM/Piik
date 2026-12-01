@@ -1,18 +1,16 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { snapshotSchema, type ChannelMessage, type StoredMessage } from '../src/client/channel/protocol';
-import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 
-test('Node text conversation ignores unrelated media descriptions and retains signed delivery checks', async () => {
+test('Node text conversation ignores unrelated media descriptions and retains delivery checks', async () => {
   const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
   await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
   const [host, local, user, owner, binding] = Array.from({ length: 5 }, () => randomUUID());
-  const signer = new rust.SessionSigner(randomBytes(32));
   const message = { id: randomUUID(), seq: 1, userId: user, text: 'fixture', time: 1, attachments: [] };
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(server, 'listening');
@@ -37,12 +35,12 @@ test('Node text conversation ignores unrelated media descriptions and retains si
         const state = snapshotSchema.parse({
           channel: { id: randomUUID(), name: 'Fixture', icon: 'couch', ownerId: owner, roomCreationPolicy: 'ordinary', askUnnamedMemberName: false, hostingMode: 'lightweight', historyWindow: 100, userCount: 2,
             rooms: [{ id: 'room', name: 'Room', icon: 'couch', creatorId: owner, access: 'public', hidden: false,
-              hasPassword: false, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY, can: ["read"], available: true, reading: true,
+              hasPassword: false, voiceBitrate: 64000, relayCapacity: 2, can: ["read"], available: true, reading: true,
               participantSessionIds: [local], lastMessageSeq: 1, fileActivity: [], capabilities: { attachments: true },
               delivery: { hostSessionId: host, bindingId: binding } }] },
           users: [{ id: user, name: 'Text fixture', version: '0'.repeat(64) }],
-          sessions: [{ id: local, userId: user, online: true, signingKey: command.signingKey, ...PRODUCT_VERSION },
-            { id: host, userId: owner, online: true, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }],
+          sessions: [{ id: local, userId: user, online: true, ...PRODUCT_VERSION },
+            { id: host, userId: owner, online: true, ...PRODUCT_VERSION }],
           publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [],
           files: [], pairs: [], iceServers: [],
         });
@@ -61,10 +59,9 @@ test('Node text conversation ignores unrelated media descriptions and retains si
             if (event.type !== 'conversation') return;
             const { role, ...address } = JSON.parse(rust.verify_conversation(JSON.stringify(event.packet), host, JSON.stringify(textState)));
             expect(role).toBe("command");
-            const request = JSON.parse(event.packet.payload);
+            const request = event.packet;
             const reply = (record: object, field = "record") => {
-              const payload = JSON.stringify({ ...address, sender: host, recipient: local, [field]: record }, null, 2);
-              const packet = { ...JSON.parse(signer.sign(host, payload)), futurePacketHint: true };
+              const packet = { ...address, sender: host, recipient: local, [field]: record, futurePacketHint: true };
               socket.send(JSON.stringify({ type: 'conversation', packet }));
             };
             if (request.command.type === 'history') {
@@ -109,8 +106,8 @@ test('Node text conversation ignores unrelated media descriptions and retains si
         });
       } else if (command.type === 'browse') {
         // One network read can contain both the Browse receipt and the first reader broadcast.
-        const packet = JSON.parse(signer.sign(host, JSON.stringify({ roomId: 'room', bindingId: binding,
-          sender: host, recipient: local, requestId: randomUUID(), notice: { type: 'live_message', message } })));
+        const packet = ({ roomId: 'room', bindingId: binding,
+          sender: host, recipient: local, requestId: randomUUID(), notice: { type: 'live_message', message } });
         request.socket.cork();
         socket.send(JSON.stringify({ type: 'reply', roomId: 'room', requestId: command.requestId, result: { type: 'done' } }));
         socket.send(JSON.stringify({ type: 'conversation', packet }));
@@ -165,7 +162,7 @@ test('Node text conversation ignores unrelated media descriptions and retains si
       expect(commands.filter(command => command === 'join')).toHaveLength(1);
       expect(client.summary()).toMatchObject({ reading: true, bindingId: binding });
     }
-    // A signed receipt can arrive during the old socket's closing handshake.
+    // A receipt can arrive during the old socket's closing handshake.
     const send = client.chat('notice');
     const reconnect = client.reconnect();
     const [result] = await Promise.allSettled([send, reconnect]);
@@ -178,7 +175,7 @@ test('Node text conversation ignores unrelated media descriptions and retains si
     expect(errors).toEqual([]);
   } finally {
     await client.stop();
-    signer.free();
+
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -270,47 +267,39 @@ test('reconnect during stop preserves the socket until leave receives its reply'
   }
 });
 
-test('narrow conversation verification keeps authority required and signed records closed', async () => {
+test('narrow conversation verification keeps authority required and records closed', async () => {
   const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
   await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
   const [host, local, binding] = Array.from({ length: 3 }, () => randomUUID());
-  const signer = new rust.SessionSigner(randomBytes(32));
-  const other = new rust.SessionSigner(randomBytes(32));
   const address = { roomId: 'room', bindingId: binding, sender: host, recipient: local, requestId: 'reply' };
   const state = { channel: { rooms: [{ id: 'room', can: ["read"], available: true,
-    delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] };
+    delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, ...PRODUCT_VERSION }] };
   const record = { type: 'history_page', messages: [], hasMore: false, oldestSeq: null, before: null };
-  const packet = (change = {}) => signer.sign(host, JSON.stringify({ ...address, ...change, record }));
+  const packet = (change = {}) => JSON.stringify({ ...address, ...change, record });
   const verify = (value: string, view: unknown = state) => rust.verify_conversation(value, local, JSON.stringify(view));
-  try {
-    expect(JSON.parse(verify(packet()))).toEqual({ role: "record", ...address, record });
-    const altered = { ...JSON.parse(packet()), payload: JSON.stringify({ ...address, requestId: 'changed', record }) };
-    expect(() => verify(JSON.stringify(altered))).toThrow();
-    const hostedHere = { ...state, channel: { rooms: [{ ...state.channel.rooms[0], delivery: { hostSessionId: local, bindingId: binding } }] } };
-    expect(() => verify(packet(), hostedHere)).toThrow();
-    const nullRecord = signer.sign(host, JSON.stringify({ ...address, record: null }));
-    expect(() => verify(nullRecord)).toThrow();
-    expect(() => verify(packet(), { ...state, sessions: [{ id: host, signingKey: [...other.signing_key()], ...PRODUCT_VERSION }] })).toThrow();
-    expect(() => verify(packet({ bindingId: randomUUID() }))).toThrow();
-    expect(() => verify(packet({ recipient: randomUUID() }))).toThrow();
-    for (const can of [[], undefined, 'read']) {
-      expect(() => verify(packet(), { ...state, channel: { rooms: [{ ...state.channel.rooms[0], can }] } })).toThrow();
-    }
-    expect(() => verify(packet(), { ...state, sessions: [{ id: host }] })).toThrow();
-    const futureRecord = signer.sign(host, JSON.stringify({ ...address, record: { type: 'future-conversation-record' } }));
-    expect(JSON.parse(verify(futureRecord))).toEqual({ role: "unknown_record", ...address });
-    const futureNotice = signer.sign(host, JSON.stringify({ ...address, notice: { type: "future_notice" } }));
-    expect(JSON.parse(verify(futureNotice))).toEqual({ role: "ignored" });
-    expect(() => verify(packet({ notice: { type: "future_notice" } }))).toThrow();
-  } finally { signer.free(); other.free(); }
+  expect(JSON.parse(verify(packet()))).toEqual({ role: "record", ...address, record });
+  const hostedHere = { ...state, channel: { rooms: [{ ...state.channel.rooms[0], delivery: { hostSessionId: local, bindingId: binding } }] } };
+  expect(() => verify(packet(), hostedHere)).toThrow();
+  const nullRecord = JSON.stringify({ ...address, record: null });
+  expect(() => verify(nullRecord)).toThrow();
+  expect(() => verify(packet({ bindingId: randomUUID() }))).toThrow();
+  expect(() => verify(packet({ recipient: randomUUID() }))).toThrow();
+  for (const can of [[], undefined, 'read']) {
+    expect(() => verify(packet(), { ...state, channel: { rooms: [{ ...state.channel.rooms[0], can }] } })).toThrow();
+  }
+  expect(() => verify(packet(), { ...state, sessions: [] })).toThrow();
+  const futureRecord = JSON.stringify({ ...address, record: { type: 'future-conversation-record' } });
+  expect(JSON.parse(verify(futureRecord))).toEqual({ role: "unknown_record", ...address });
+  const futureNotice = JSON.stringify({ ...address, notice: { type: "future_notice" } });
+  expect(JSON.parse(verify(futureNotice))).toEqual({ role: "ignored" });
+  expect(() => verify(packet({ notice: { type: "future_notice" } }))).toThrow();
 });
 
-test('text pagination, replies and mentions use signed Core commands and host confirmations', async () => {
+test('text pagination, replies and mentions use Core commands and host confirmations', async () => {
   const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
   await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
   const [host, local, user, owner, binding] = Array.from({ length: 5 }, () => randomUUID());
-  const signer = new rust.SessionSigner(randomBytes(32));
   const room = new rust.RoomHost(rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
     creatorId: owner, access: 'public', hidden: false, password: null })));
   const pageSize = rust.history_page_size();
@@ -331,13 +320,13 @@ test('text pagination, replies and mentions use signed Core commands and host co
       const command = JSON.parse(raw.toString());
       if (command.type === 'join') {
         room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: 1,
-          endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
+          endpoints: { [local]: { member: { userId: user }, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
           selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
-            delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] } }));
+            delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, ...PRODUCT_VERSION }] } }));
       } else if (command.type === 'conversation') {
-        const request = JSON.parse(command.packet.payload);
+        const request = command.packet;
         received.push(request.command);
         const prepared = JSON.parse(room.prepare_peer(JSON.stringify(command.packet), 10n));
         let result = prepared.work;
@@ -359,7 +348,7 @@ test('text pagination, replies and mentions use signed Core commands and host co
         const { replies } = JSON.parse(room.finish_peer(JSON.stringify(prepared.address), JSON.stringify(result)));
         for (const reply of replies) {
           if (reply.record.type === 'history_page' && malformedPage === 'empty-more') reply.record.hasMore = true;
-          socket.send(JSON.stringify({ type: 'conversation', packet: JSON.parse(signer.sign(host, JSON.stringify(reply))) }));
+          socket.send(JSON.stringify({ type: 'conversation', packet: (reply) }));
         }
       } else socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
     } catch (error) { errors.push(error); socket.terminate(); }
@@ -403,18 +392,17 @@ test('text pagination, replies and mentions use signed Core commands and host co
     expect(live).toEqual([]);
     expect(errors).toEqual([]);
   } finally {
-    await client.stop(); room.free(); signer.free();
+    await client.stop(); room.free();
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
 
-test('text retries keep one nonce across a lost confirmation and sign the current host binding', async () => {
+test('text retries keep one nonce across a lost confirmation and address the current host binding', async () => {
   const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
   await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
   const [host, local, user, owner] = Array.from({ length: 4 }, () => randomUUID());
-  const signer = new rust.SessionSigner(randomBytes(32));
   const policy = rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
     creatorId: owner, access: 'public', hidden: false, password: null }));
   let room: InstanceType<typeof rust.RoomHost> | undefined, binding: string, loseConfirmation = true;
@@ -436,13 +424,13 @@ test('text retries keep one nonce across a lost confirmation and sign the curren
       if (command.type === 'join') {
         room?.free(); room = new rust.RoomHost(policy); binding = randomUUID();
         room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: 1,
-          endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
+          endpoints: { [local]: { member: { userId: user }, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
           selfProfile: { id: user }, state: { channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
-            delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] } }));
+            delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, ...PRODUCT_VERSION }] } }));
       } else if (command.type === 'conversation') {
-        const request = JSON.parse(command.packet.payload);
+        const request = command.packet;
         attempts.push({ requestId: request.requestId, bindingId: request.bindingId, nonce: request.command.nonce });
         const prepared = JSON.parse(room!.prepare_peer(JSON.stringify(command.packet), 10n));
         let result = prepared.work;
@@ -460,7 +448,7 @@ test('text retries keep one nonce across a lost confirmation and sign the curren
         for (const reply of replies) if (reply.record.type === 'confirmed') original ??= reply.record.message;
         if (loseConfirmation) { loseConfirmation = false; socket.terminate(); }
         else for (const reply of replies) socket.send(JSON.stringify({ type: 'conversation',
-          packet: JSON.parse(signer.sign(host, JSON.stringify(reply))) }));
+          packet: (reply) }));
       } else socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
     } catch (error) { errors.push(error); socket.terminate(); }
   }));
@@ -492,7 +480,7 @@ test('text retries keep one nonce across a lost confirmation and sign the curren
     expect(broadcasts).toHaveLength(3);
     expect(errors).toEqual([]);
   } finally {
-    await client.stop(); room?.free(); signer.free();
+    await client.stop(); room?.free();
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -504,14 +492,13 @@ test('text message reactions use Core counted-history nonce semantics', async ()
   const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
   const [host, user, owner] = Array.from({ length: 3 }, () => randomUUID());
   let local = randomUUID(), binding = randomUUID(), revision = 0;
-  const signer = new rust.SessionSigner(randomBytes(32));
   const room = new rust.RoomHost(rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
     creatorId: owner, access: 'public', hidden: false, password: null })));
   const message = { id: randomUUID(), seq: 1, userId: owner, text: 'react here', time: 1, attachments: [] };
   let stored = { ...message, reactions: { revision: 0, counts: {} as Record<string, number> } };
   let now = 1000;
   const state = () => ({ channel: { hostingMode: 'lightweight', rooms: [{ id: 'room', can: ["read"], available: true, reading: true,
-    delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, signingKey: [...signer.signing_key()], ...PRODUCT_VERSION }] });
+    delivery: { hostSessionId: host, bindingId: binding } }] }, sessions: [{ id: host, ...PRODUCT_VERSION }] });
   const received: Record<string, unknown>[] = [], errors: unknown[] = [];
   const reactPackets: unknown[] = [];
   const process = (packet: unknown) => {
@@ -541,17 +528,17 @@ test('text message reactions use Core counted-history nonce semantics', async ()
       const command = JSON.parse(raw.toString());
       if (command.type === 'join') {
         room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: ++revision,
-          endpoints: { [local]: { member: { userId: user }, signingKey: command.signingKey, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
+          endpoints: { [local]: { member: { userId: user }, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
           selfProfile: { id: user }, state: state() }));
       } else if (command.type === 'conversation') {
-        const request = JSON.parse(command.packet.payload);
+        const request = command.packet;
         received.push(request.command);
         if (request.command.type === 'react') reactPackets.push(command.packet);
         const replies = process(command.packet);
         for (const reply of replies) {
-          socket.send(JSON.stringify({ type: 'conversation', packet: JSON.parse(signer.sign(host, JSON.stringify(reply))) }));
+          socket.send(JSON.stringify({ type: 'conversation', packet: (reply) }));
         }
       } else socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
     } catch (error) { errors.push(error); socket.terminate(); }
@@ -578,7 +565,7 @@ test('text message reactions use Core counted-history nonce semantics', async ()
     expect(received.every(command => ['react', 'history'].includes(command.type as string))).toBe(true);
     expect(errors).toEqual([]);
   } finally {
-    await client.stop(); room.free(); signer.free();
+    await client.stop(); room.free();
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }

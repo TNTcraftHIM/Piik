@@ -1,10 +1,13 @@
 # Shared channel core
 
 `piik-channel-core` owns the prototype's domain authority, room rules, wire types,
-conversation signatures, routes and file delivery. Browser/WASM, Native and Server
+room conversation, routes and file/watch byte delivery. Browser/WASM, Native and Server
 depend on this library; it does not depend on those adapters.
 The default build has no I/O dependencies. The optional `sqlite` feature supplies
 the existing storage and `StoredRoomHost` adapter.
+
+`NewRoom` supplies defaults for a new room. The lower-level `create_room`
+command registers a complete `RoomSummary`; its caller supplies the room policy.
 
 From the repository root:
 

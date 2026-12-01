@@ -1,5 +1,5 @@
 use piik_channel_core::{
-    conversation::{ConversationAddress, ConversationCommand, ConversationRequest, SessionSigner},
+    conversation::{ConversationAddress, ConversationCommand, ConversationRequest, ConversationPacket},
     host::{HostAction, HostInput, RoomHost},
     wire::{Command, Request, RoomAccess},
     RoomState, PRODUCT_VERSION,
@@ -40,7 +40,6 @@ fn domain_reads_each_known_command_kind() {
     let resource = Uuid::from_u128(5);
     let pair = Uuid::from_u128(6);
 
-    let signer = SessionSigner::from_seed([1; 32]);
     let mut host = RoomHost::new(
         RoomState::new(
             "room".into(),
@@ -72,21 +71,16 @@ fn domain_reads_each_known_command_kind() {
     .unwrap();
     let output = host.finish(None).unwrap();
 
-    let packet = signer
-        .sign(
+    let packet = ConversationPacket::from_message(&ConversationRequest {
+        address: ConversationAddress {
+            room_id: room.clone(),
+            binding_id: binding,
             sender,
-            &ConversationRequest {
-                address: ConversationAddress {
-                    room_id: room.clone(),
-                    binding_id: binding,
-                    sender,
-                    recipient: host_session,
-                    request_id: "conversation".into(),
-                },
-                command: ConversationCommand::InteractionReady,
-            },
-        )
-        .unwrap();
+            recipient: host_session,
+            request_id: "conversation".into(),
+        },
+        command: ConversationCommand::InteractionReady,
+    }).unwrap();
 
     let playback =
         json!({"timeline":"media","position":12.5,"paused":false,"rate":1.5,"anchorTime":1000});
@@ -97,7 +91,7 @@ fn domain_reads_each_known_command_kind() {
         Command::Join { .. } => json!({
             "type":"join","name":"Reader",
             "major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
-            "signingKey":signer.signing_key(),
+
         }),
         Command::SetProfile { .. } => json!({"type":"set_profile","name":"Reader"}),
         Command::Profiles { .. } => json!({"type":"profiles","ids":[user]}),

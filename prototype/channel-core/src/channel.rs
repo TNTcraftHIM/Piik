@@ -223,7 +223,8 @@ impl Channel {
         connection: Uuid,
         now: u64,
     ) -> Result<Admitted, &'static str> {
-        let admitted = self.identity.admit(input, connection, now)?;
+        let witnessed = self.transports.witnessed_sessions(&self.identity);
+        let admitted = self.identity.admit(&witnessed, input, connection, now)?;
         self.reconcile(now);
         Ok(admitted)
     }
@@ -478,7 +479,8 @@ impl Channel {
     }
 
     pub fn expire_sessions(&mut self, now: u64) -> (bool, Vec<RetiredRoomReply>) {
-        let expired = self.identity.expired(now);
+        let witnessed = self.transports.witnessed_sessions(&self.identity);
+        let expired = self.identity.expired(now, &witnessed);
         if expired.is_empty() {
             return (false, Vec::new());
         }
@@ -1105,13 +1107,12 @@ impl Channel {
     pub(crate) fn relay_conversation(
         &mut self,
         session: Uuid,
-        packet: crate::conversation::SignedPacket,
+        packet: crate::conversation::ConversationPacket,
     ) -> Result<Option<(Uuid, Event, ConversationDelivery)>, &'static str> {
-        if packet.sender != session {
+        if packet.address.sender != session {
             return Err("invalid_conversation_sender");
         }
-        let sender = &self.identity.sessions[&session];
-        let address = crate::conversation::verify_address(&packet, sender.signing_key)?;
+        let address = packet.address.clone();
         let room = self
             .remote
             .get(&address.room_id)
@@ -1142,8 +1143,8 @@ impl Channel {
             .get(&participant)
             .ok_or("session_expired")?;
         let member = self.identity.member(endpoint.user_id)?;
-        use crate::conversation::{ConversationRecord, ConversationRole, SignedBody};
-        let body = SignedBody::read(&packet, &address, binding.session())?;
+        use crate::conversation::{ConversationRecord, ConversationRole, ConversationBody};
+        let body = ConversationBody::read(&packet, &address, binding.session())?;
         let authorized = room.online_read_access(member, participant).ok_or("room_access_required")?;
         let denial = if !authorized {
             Some("room_access_required")
@@ -1173,7 +1174,7 @@ impl Channel {
         let mut changed = false;
         if body.role == ConversationRole::Record && body.kind == "confirmed" {
             if let Ok(ConversationRecord::Confirmed { message, .. }) =
-                serde_json::from_str(body.raw.get())
+                serde::Deserialize::deserialize(body.raw)
             {
                 let seq = message.message.seq;
                 if seq == 0 || seq > i64::MAX as u64 {
@@ -2232,9 +2233,8 @@ impl Channel {
         }).collect();
         ConversationSnapshot {
             channel: ConversationChannelInfo { hosting_mode: self.hosting_mode, rooms },
-            sessions: self.identity.sessions.values().map(|session| SigningSession {
+            sessions: self.identity.sessions.values().map(|session| ConversationSession {
                 id: session.id,
-                signing_key: session.signing_key,
                 version: session.version,
             }).collect(),
         }
@@ -2362,7 +2362,6 @@ impl Channel {
                     id: session.id,
                     user_id: session.user_id,
                     online: session.connection.is_some(),
-                    signing_key: session.signing_key,
                     version: session.version,
                 })
                 .collect(),

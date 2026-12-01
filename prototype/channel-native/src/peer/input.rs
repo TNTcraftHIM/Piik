@@ -385,7 +385,6 @@ pub(super) mod tests {
                 id: id(3),
                 user_id: id(3),
                 online: true,
-                signing_key: [0; 32],
                 version: piik_channel_core::PRODUCT_VERSION,
             }],
             publications: vec![PublicationInfo {

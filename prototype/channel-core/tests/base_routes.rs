@@ -2015,6 +2015,11 @@ fn idle_file_copies_hold_no_room_data_grant_and_signaling_recovery_preserves_act
         network.state(viewer).files[0].source_id,
         Some(source_session)
     );
+    for witness in [viewer, host] {
+        if let Some(pair) = physical_pair(&network, witness, source_session) {
+            network.command_at(witness, json!({"type":"link_state","pairId":pair,"state":"disconnected"}), 201);
+        }
+    }
     let effects = network
         .authority
         .expire(200 + piik_channel_core::RECOVERY_MS);
@@ -3973,8 +3978,7 @@ fn confirmed_business_pairs_follow_room_scope_sockets_and_flow_leases() {
     let effects = network.authority.handle(resumed, Request::parse(&json!({
         "type":"join", "canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,
         "name":"Returning viewer","credential":credential,"sessionId":b,
-        "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()
-    }).to_string()).unwrap(), 101);
+        }).to_string()).unwrap(), 101);
     let mut synced = BTreeSet::new();
     for (_, event) in &effects.events {
         if let Event::HostInput { room_id, input } = event {
@@ -4548,6 +4552,7 @@ fn standby_carries_no_business_and_retires_on_leave_or_recovery_expiry() {
                 let before_expiry = network.authority.expire(expires_at - 1);
                 network.deliver(before_expiry);
                 assert!(standby(&network));
+                network.command_at(source, json!({"type":"link_state","pairId":pair,"state":"disconnected"}), expires_at);
                 let expired = network.authority.expire(expires_at);
                 network.deliver(expired);
                 assert!(network.state(source).pairs.iter().all(|p| p.id != pair));
@@ -5861,6 +5866,11 @@ fn watch_uses_an_alternate_while_a_file_keeps_the_relays_only_slot() {
     check_tree(&net, &members, &links, &peer_receivers);
     let effects = net.authority.disconnect(viewer, 200);
     net.deliver(effects);
+    for witness in [source, relay, alternate] {
+        if let Some(pair) = physical_pair(&net, witness, v) {
+            net.command_at(witness, json!({"type":"link_state","pairId":pair,"state":"disconnected"}), 201);
+        }
+    }
     let effects = net.authority.expire(200 + piik_channel_core::RECOVERY_MS);
     net.deliver(effects);
     links.retain(|&(_, receiver)| receiver != v);
@@ -5900,7 +5910,7 @@ fn resuming_without_peer_transport_retires_media_and_file_routes_but_keeps_room_
     assert!(old_output.projection.relay_session_ids.contains(&participant));
     let sync = net.authority.handle(resumed, request(json!({"type":"join","name":"Same reader",
         "credential":credential,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"sessionId":participant,
-        "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()})), 101);
+        })), 101);
     let pending = net.authority.handle(owner, request(json!({"type":"host_output","roomId":room,"output":old_output})), 101);
     assert!(!pending.events.iter().any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. } | Event::Reply { room_id: Some(_), .. })));
     net.deliver(pending);
@@ -6460,4 +6470,143 @@ fn prepared_branch_waits_for_downstream_transport() {
         downstream_link(&mut network, "connected");
         assert!(adopted(&network));
     }
+}
+
+#[test]
+fn only_the_current_online_peer_witness_retains_a_disconnected_session() {
+    for witness_leaves in [false, true] {
+        let mut net = RoomNetwork::new();
+        let [source, viewer, current, returning] = [(); 4].map(|_| Uuid::new_v4());
+        let (a, source_credential) = join(&mut net, source, None);
+        let (b, credential) = join(&mut net, viewer, None);
+        let host = Uuid::new_v4();
+        join(&mut net, host, None);
+        let room = net.create(host, RoomAccess::Public, false);
+        let screen = publish(&mut net, source, &room, "screen");
+        command(
+            &mut net,
+            viewer,
+            json!({"type":"subscribe","publicationId":screen,"enabled":true}),
+        );
+        let pair = physical_pair(&net, source, b).unwrap();
+        connect(&mut net, [source, viewer], pair);
+        let effects = net.authority.disconnect(viewer, 200);
+        net.deliver(effects);
+        let late = 201 + piik_channel_core::RECOVERY_MS;
+        let effects = net.authority.expire(late);
+        net.deliver(effects);
+        assert_eq!(
+            physical_pair(&net, source, b),
+            Some(pair),
+            "online peer retains pair"
+        );
+        let resume = json!({"type":"join","name":"return","credential":credential,"sessionId":b});
+        let effects = net.command_at(returning, resume, late);
+        assert!(effects
+            .events
+            .iter()
+            .any(|(_, e)| matches!(e,Event::Welcome{session_id,..} if *session_id==b)));
+        connect(&mut net, [source, returning], pair);
+
+        net.command_at(
+            current,
+            json!({"type":"join","name":"host","credential":source_credential,"sessionId":a}),
+            late + 1,
+        );
+        let disconnected = net.authority.disconnect(returning, late + 2);
+        net.deliver(disconnected);
+        let report = |state| json!({"type":"link_state","pairId":pair,"state":state});
+        net.command_at(current, report("connected"), late + 3);
+        if witness_leaves {
+            net.command_at(current, json!({"type":"leave"}), late + 4);
+        } else {
+            net.command_at(current, report("disconnected"), late + 4);
+        }
+        net.command_at(source, report("connected"), late + 5);
+        let expired = net
+            .authority
+            .expire(late + 3 + piik_channel_core::RECOVERY_MS);
+        net.deliver(expired);
+        assert!(net.state(host).sessions.iter().all(|s| s.id != b));
+    }
+}
+
+#[test]
+fn offline_viewer_loses_revoked_private_screen_even_while_its_peer_witnesses_it() {
+    let mut net = RoomNetwork::new();
+    let [host, viewer] = [(); 2].map(|_| Uuid::new_v4());
+    let (host_id, _) = join(&mut net, host, None);
+    let (viewer_id, credential) = join(&mut net, viewer, None);
+    let room = net.create(host, RoomAccess::Private, true);
+    let invite = net
+        .command(
+            host,
+            json!({"type":"room_invite","roomId":room,"requestId":"invite"}),
+        )
+        .events
+        .into_iter()
+        .find_map(|(_, event)| match event {
+            Event::Reply {
+                result: ReplyResult::Invite { key },
+                ..
+            } => Some(key),
+            _ => None,
+        })
+        .unwrap();
+    command(
+        &mut net,
+        viewer,
+        json!({"type":"enter_room","roomId":room,"inviteKey":invite}),
+    );
+    let screen = publish(&mut net, host, &room, "screen");
+    command(
+        &mut net,
+        viewer,
+        json!({"type":"subscribe","publicationId":screen,"enabled":true}),
+    );
+    let pair = physical_pair(&net, viewer, host_id).unwrap();
+    connect(&mut net, [host, viewer], pair);
+    let (_, flow) = screen_input(&net, viewer, host_id, screen).unwrap();
+    command(
+        &mut net,
+        viewer,
+        json!({"type":"flow_state","pairId":pair,"flowId":flow.id,"state":"decoded"}),
+    );
+    let user = net
+        .state(host)
+        .sessions
+        .iter()
+        .find(|s| s.id == viewer_id)
+        .unwrap()
+        .user_id;
+    let sends_screen = |net: &RoomNetwork| {
+        net.state(host)
+            .pairs
+            .iter()
+            .any(|p| p.id == pair && p.outgoing.iter().any(|flow| flow.publication_id == screen))
+    };
+    assert!(sends_screen(&net));
+    let disconnected = net.authority.disconnect(viewer, 200);
+    net.deliver(disconnected);
+    let late = 201 + piik_channel_core::RECOVERY_MS;
+    let expired = net.authority.expire(late);
+    net.deliver(expired);
+    assert!(sends_screen(&net));
+    net.command_at(
+        host,
+        json!({"type":"revoke_room_access","roomId":room,"userId":user}),
+        late + 1,
+    );
+    assert!(!sends_screen(&net));
+    let returning = Uuid::new_v4();
+    net.command_at(
+        returning,
+        json!({"type":"join","name":"return","credential":credential,"sessionId":viewer_id}),
+        late + 2,
+    );
+    assert!(net
+        .state(returning)
+        .publications
+        .iter()
+        .all(|p| p.id != screen));
 }

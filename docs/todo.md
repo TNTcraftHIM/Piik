@@ -44,17 +44,13 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Retained capture viewing continuity.** Separate signaling recovery from
-  the lifetime of working peer media. Verify current connection evidence across
-  session resume and collection, local Stop while disconnected, and viewing
-  continuation without another Watch action. Whole-site recovery remains a
-  separate design question.
+- [ ] **Whole-site recovery.** Define the authority and activity lifetimes when
+  the channel and all online peer witnesses are lost together. Individual
+  endpoint recovery and a full site restart have different admission outcomes.
 - [ ] **App entry and invitation feedback.** Complete first approval without a
   page reload, keep the App action label stable, and show pending link checks.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
-  on the affected network. Review the all-stage invitation timeout against
-  provider-owned request and retry lifetimes. Mobile entry responsiveness
-  follows desktop work.
+  on the affected network. Mobile entry responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Verify the opt-in timing report during a real delayed
