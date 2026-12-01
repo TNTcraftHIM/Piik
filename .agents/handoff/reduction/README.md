@@ -70,6 +70,19 @@ and the Java and Go files. Twenty removals touch such code. Their rows in
 `code/` say "no" in the last column, and each was removed only on what the
 text itself proves.
 
+The cloud validation (`repository-hygiene.yml` dispatched with `app_checks`)
+compiled the Rust crates on Linux for this branch. Against the same run on
+the implementation line it shows one difference, an unused parameter on
+platforms without an input shortcut, which is finished. Three tests of
+`prototype/channel-server/tests/native_session.rs` fail there on both lines
+alike, so they are not from the pass:
+`app_external_origin_is_exact_and_owned_startup_restores_it`,
+`app_relay_capacity_confirms_the_native_endpoint_without_changing_the_browser`
+and `app_host_outlives_its_page_and_restores_rooms_only_after_real_admission`.
+Each reads a reply field that comes back empty. While validation fails, the
+candidate builds for macOS and Android do not run, so those two remain to be
+compiled.
+
 ## The commits
 
 | Commit | What |

@@ -189,6 +189,7 @@ impl Desktop {
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
+            let _ = key;
             bail!("input_platform_unavailable")
         }
     }
