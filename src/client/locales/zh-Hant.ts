@@ -19,6 +19,7 @@ export const zhHant = {
   "watch.forward.stop": "停止轉發",
   "watch.forward.prepare": "選擇要轉發的影片",
   "watch.forward.choose": "選擇原始影片資源。確認後開始使用本機上傳頻寬。",
+  "watch.forward.addressShared": "房間裡的人也會收到這部影片的網址。如果網站把登入資訊放在網址裡，他們也會收到。",
   "watch.forward.enableNamed": "轉發 {name}",
   "watch.forward.none": "此網頁暫未發現可轉發的影片資源。",
   "watch.forward.peer": "從分享者接收",

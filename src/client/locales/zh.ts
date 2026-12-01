@@ -37,6 +37,7 @@ export const zh = {
   "watch.forward.stop": "停止转发",
   "watch.forward.prepare": "选择要转发的视频",
   "watch.forward.choose": "选择原始视频资源。确认后开始使用本机上传带宽。",
+  "watch.forward.addressShared": "房间里的人也会收到这个视频的地址。如果网站把登录信息放在地址里，他们也会收到。",
   "watch.forward.enableNamed": "转发 {name}",
   "watch.forward.none": "此网页暂未发现可转发的视频资源。",
   "watch.forward.peer": "从分享者接收",

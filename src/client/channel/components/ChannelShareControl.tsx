@@ -478,7 +478,7 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
               void run(() => channel.watchMediaChoices(activityId, controller.signal, publish), publish); }} />}
         {busy && <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={cancel} />}
       </> : <>
-        {sources.choices.length > 0 && <><p>{t("watch.forward.choose")}</p><div className="lr-source-picker-list" data-text-list>
+        {sources.choices.length > 0 && <><p>{t("watch.forward.choose")}</p><p>{t("watch.forward.addressShared")}</p><div className="lr-source-picker-list" data-text-list>
           {sources.choices.map(choice => {
             const source = new URL(choice.displayURL), name = choice.name || source.host;
             return <CaptureSourceCard key={choice.id} title={name} description={source.host + source.pathname}

@@ -19,6 +19,7 @@ export const ja = {
   "watch.forward.stop": "転送を停止",
   "watch.forward.prepare": "転送する動画を選択",
   "watch.forward.choose": "元の動画リソースを選択してください。確認後、アップロード帯域を使用します。",
+  "watch.forward.addressShared": "ルームにいる人にもこの動画のアドレスが届きます。サイトがアドレスにログイン情報を含めている場合は、それも届きます。",
   "watch.forward.enableNamed": "「{name}」を転送",
   "watch.forward.none": "このページでは転送できる動画がまだ見つかりません。",
   "watch.forward.peer": "共有者から受信",

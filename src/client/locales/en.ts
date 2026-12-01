@@ -39,6 +39,7 @@ export const en: Record<CopyKey, string> = {
   "watch.forward.stop": "Stop forwarding",
   "watch.forward.prepare": "Choose video to forward",
   "watch.forward.choose": "Choose the original video resource. Confirming starts using this device’s upload bandwidth.",
+  "watch.forward.addressShared": "People in the room also receive this video’s address. If the site keeps sign-in information in the address, they receive that too.",
   "watch.forward.enableNamed": "Forward {name}",
   "watch.forward.none": "No video resource is available to forward on this webpage yet.",
   "watch.forward.peer": "Receive from sharer",

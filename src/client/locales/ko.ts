@@ -20,6 +20,7 @@ export const ko = {
   "watch.forward.stop": "전달 중지",
   "watch.forward.prepare": "전달할 동영상 선택",
   "watch.forward.choose": "원본 동영상 리소스를 선택하세요. 확인하면 업로드 대역폭을 사용해요.",
+  "watch.forward.addressShared": "방에 있는 사람들도 이 동영상의 주소를 받아요. 사이트가 주소에 로그인 정보를 넣어 두었다면 그것도 함께 받아요.",
   "watch.forward.enableNamed": "{name} 전달",
   "watch.forward.none": "이 페이지에서 전달할 동영상 리소스를 아직 찾지 못했어요.",
   "watch.forward.peer": "공유자에게서 받기",
