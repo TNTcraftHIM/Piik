@@ -111,7 +111,9 @@ pub enum Command {
         room_id: String,
     },
     CreateRoom {
-        room: crate::host::RoomSummary,
+        room: crate::host::RoomCreationSettings,
+        #[serde(default)]
+        has_password: bool,
         #[serde(
             default,
             deserialize_with = "avatar",

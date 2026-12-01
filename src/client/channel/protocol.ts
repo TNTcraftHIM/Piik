@@ -4,7 +4,7 @@ import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
-  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT, DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE,
+  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT,
   IDENTITY_IMAGE_URL_BYTES, MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_AUDIO_SEND_BITRATE, MAX_ID_BYTES, MAX_MESSAGE_CODE_POINTS,
   MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_BYTES,
   MAX_SIGNAL_SDP_BYTES, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_BYTES, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
@@ -358,13 +358,16 @@ export interface RoomSettings extends Pick<DomainSettings, "name" | "icon"> {
   relayCapacity?: number;
   allowServiceRelay?: boolean;
 }
-export function createRoomCommand(settings: RoomSettings, creatorId: string, serverHosted: boolean): Extract<ChannelCommand, { type: "create_room" }> {
+const roomCreationSettingsSchema = roomSummarySchema.pick({
+  name: true, icon: true, access: true, hidden: true, voiceBitrate: true, relayCapacity: true,
+}).partial({ voiceBitrate: true, relayCapacity: true });
+
+export function createRoomCommand(settings: RoomSettings, serverHosted: boolean): Extract<ChannelCommand, { type: "create_room" }> {
   const password = settings.access === "private" && settings.password ? settings.password : undefined;
-  const { voiceBitrate = DEFAULT_ROOM_VOICE_BITRATE, relayCapacity = DEFAULT_RELAY_CAPACITY } = settings;
   return {
-    type: "create_room",
-    room: roomSummarySchema.parse({ ...settings, id: "new", creatorId, hasPassword: Boolean(password), voiceBitrate, relayCapacity }),
-    ...(serverHosted ? { picture: settings.picture ?? undefined, password, allowServiceRelay: settings.allowServiceRelay } : {}),
+    type: "create_room", room: roomCreationSettingsSchema.parse(settings),
+    ...(serverHosted ? { picture: settings.picture ?? undefined, password, allowServiceRelay: settings.allowServiceRelay }
+      : { hasPassword: Boolean(password) }),
   };
 }
 
@@ -382,7 +385,7 @@ export type ChannelCommand =
   | { type: "profiles"; ids?: string[]; after?: string; query?: string }
   | { type: "input_register"; publicationId: string; flowId: string; secret: number[] }
   | { type: "host_register"; room: RoomSummary; resumeBinding?: string }
-  | { type: "create_room"; room: RoomSummary; picture?: string; password?: string; allowServiceRelay?: boolean }
+  | { type: "create_room"; room: z.infer<typeof roomCreationSettingsSchema>; hasPassword?: boolean; picture?: string; password?: string; allowServiceRelay?: boolean }
   | { type: "cancel_room_creation"; roomId: string }
   | { type: "admit_room"; room: RoomSummary }
   | { type: "delete_room"; roomId: string; deleteData: boolean }

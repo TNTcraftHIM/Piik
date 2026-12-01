@@ -117,7 +117,7 @@ fn domain_reads_each_known_command_kind() {
         }),
         Command::HostRegister { .. } => json!({"type":"host_register","room":summary}),
         Command::CancelRoomCreation { .. } => json!({"type":"cancel_room_creation","roomId":room}),
-        Command::CreateRoom { .. } => json!({"type":"create_room","room":summary}),
+        Command::CreateRoom { .. } => json!({"type":"create_room","room":{"name":"Friends","icon":"couch","access":"public","hidden":false}}),
         Command::AdmitRoom { .. } => json!({"type":"admit_room","room":summary}),
         Command::DeleteRoom { .. } => json!({"type":"delete_room","roomId":room,"deleteData":false}),
         Command::HostUnsupported { .. } => json!({

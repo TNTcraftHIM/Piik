@@ -115,7 +115,7 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
     let created = command(
         &mut reopened,
         returning,
-        json!({"type":"create_room","room":summary}),
+        json!({"type":"create_room","room":summary.creation_settings()}),
     );
     assert!(created.events.iter().any(|(_, event)| matches!(event, Event::Reply { result: ReplyResult::RoomCreated { room }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { room }, .. } if room.id != deleted && room.creator_id == policy.creator_id)));
     let administrator = Uuid::new_v4();
@@ -476,7 +476,7 @@ fn abandoned_reservations_and_stopped_guest_rooms_release_active_slots() {
     }
     let live = room(&mut network, creator, "public", false);
     let summary = piik_channel_core::host::RoomSummary::from_policy(&network.policy(&live));
-    let reserve = json!({"type":"create_room","room":summary,"requestId":"reserve"});
+    let reserve = json!({"type":"create_room","room":summary.creation_settings(),"requestId":"reserve"});
     for _ in 1..32 {
         assert!(command(&mut network, creator, reserve.clone())
             .events

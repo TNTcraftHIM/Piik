@@ -184,20 +184,20 @@ pub(super) async fn create_copy(
         let (command, submission) =
             native_backup::open_room_copy(archive).map_err(backup::upload_error)?;
         let Command::CreateRoom {
-            mut room,
+            room,
             picture,
             password,
             allow_service_relay,
+            ..
         } = command
         else {
             return Err(creation_error("expected_create_room"));
         };
-        room.has_password = password.is_some();
         let (domain_id, creation) = {
             let hub = authority.lock().unwrap();
             let creation = hub
                 .authority
-                .prepare_hosted_creation(session, connection, room)
+                .prepare_hosted_creation(session, connection, room, password.is_some())
                 .map_err(creation_error)?;
             (hub.authority.identity().0, creation)
         };

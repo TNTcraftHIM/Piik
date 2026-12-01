@@ -26,18 +26,41 @@ pub struct RoomSummary {
     pub relay_capacity: u8,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomCreationSettings {
+    pub name: String,
+    icon: crate::wire::RoomIcon,
+    access: RoomAccess,
+    hidden: bool,
+    #[serde(default = "default_voice_bitrate")]
+    voice_bitrate: u32,
+    #[serde(default = "default_relay_capacity")]
+    relay_capacity: u8,
+}
+
+fn default_voice_bitrate() -> u32 { crate::DEFAULT_VOICE_BITRATE }
+fn default_relay_capacity() -> u8 { crate::DEFAULT_RELAY_CAPACITY }
+
+impl RoomCreationSettings {
+    pub(crate) fn assigned(self, id: String, creator_id: Uuid, has_password: bool) -> RoomSummary {
+        RoomSummary {
+            id, creator_id, has_password, name: self.name, icon: self.icon,
+            access: self.access, hidden: self.hidden, voice_bitrate: self.voice_bitrate,
+            relay_capacity: self.relay_capacity,
+        }
+    }
+}
+
+/// Settings sent to a writer after the site has allocated the room identity.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewRoom {
     pub id: String,
-    name: String,
-    icon: crate::wire::RoomIcon,
+    #[serde(flatten)]
+    settings: RoomCreationSettings,
     picture: Option<String>,
-    access: RoomAccess,
-    hidden: bool,
     password: Option<String>,
-    voice_bitrate: Option<u32>,
-    relay_capacity: Option<u8>,
     allow_service_relay: Option<bool>,
 }
 
@@ -48,36 +71,16 @@ impl NewRoom {
         picture: Option<String>,
         allow_service_relay: Option<bool>,
     ) -> Self {
-        Self {
-            id: room.id.clone(),
-            name: room.name.clone(),
-            icon: room.icon.clone(),
-            access: room.access,
-            hidden: room.hidden,
-            voice_bitrate: Some(room.voice_bitrate),
-            relay_capacity: Some(room.relay_capacity),
-            password,
-            picture,
-            allow_service_relay,
-        }
+        Self { id: room.id.clone(), settings: room.creation_settings(), password, picture, allow_service_relay }
     }
 
     pub fn into_policy(self, creator_id: Uuid) -> Result<RoomState, &'static str> {
+        let settings = self.settings;
         let mut policy = RoomState::new(
-            self.id,
-            self.name,
-            self.icon,
-            creator_id,
-            self.access,
-            self.hidden,
-            self.password,
+            self.id, settings.name, settings.icon, creator_id, settings.access, settings.hidden, self.password,
         )?;
-        if let Some(capacity) = self.relay_capacity {
-            policy.relay_capacity = capacity;
-        }
-        if let Some(bitrate) = self.voice_bitrate {
-            policy.voice_bitrate = bitrate;
-        }
+        policy.relay_capacity = settings.relay_capacity;
+        policy.voice_bitrate = settings.voice_bitrate;
         policy.appearance.picture = self.picture;
         if let Some(allowed) = self.allow_service_relay {
             policy.allow_service_relay = allowed;
@@ -88,6 +91,13 @@ impl NewRoom {
 }
 
 impl RoomSummary {
+    pub fn creation_settings(&self) -> RoomCreationSettings {
+        RoomCreationSettings {
+            name: self.name.clone(), icon: self.icon.clone(), access: self.access, hidden: self.hidden,
+            voice_bitrate: self.voice_bitrate, relay_capacity: self.relay_capacity,
+        }
+    }
+
     pub fn new_policy(
         &self,
         password: Option<String>,

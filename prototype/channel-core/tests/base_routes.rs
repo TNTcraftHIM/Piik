@@ -3809,7 +3809,7 @@ fn check_file_repair(hosted: bool, two_relays: bool) {
         .unwrap();
         let creation = network
             .authority
-            .prepare_hosted_creation(session, actor, RoomSummary::from_policy(&policy))
+            .prepare_hosted_creation(session, actor, RoomSummary::from_policy(&policy).creation_settings(), false)
             .unwrap();
         network
             .authority
@@ -4207,7 +4207,7 @@ fn check_hosted_file_shortcut(warmed: bool) {
     .unwrap();
     let creation = network
         .authority
-        .prepare_hosted_creation(b, relay, RoomSummary::from_policy(&policy))
+        .prepare_hosted_creation(b, relay, RoomSummary::from_policy(&policy).creation_settings(), false)
         .unwrap();
     network
         .authority

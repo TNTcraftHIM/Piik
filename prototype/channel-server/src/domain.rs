@@ -265,15 +265,16 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
             return;
         }
         let Command::CreateRoom {
-            room,
+            has_password,
             password,
             picture,
             allow_service_relay,
+            ..
         } = &mut request.command
         else {
             unreachable!()
         };
-        room.has_password = password.is_some();
+        *has_password = password.is_some();
         let password = password.take();
         let picture = picture.take();
         let allow_service_relay = *allow_service_relay;
@@ -963,7 +964,7 @@ mod tests {
             None,
         )
         .unwrap();
-        hub.request(connection, request(json!({"type":"create_room","room":RoomSummary::from_policy(&policy),"requestId":"create"})));
+        hub.request(connection, request(json!({"type":"create_room","room":RoomSummary::from_policy(&policy).creation_settings(),"requestId":"create"})));
         policy.id = drain(&mut receiver)
             .into_iter()
             .find_map(|event| match event {

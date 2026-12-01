@@ -180,7 +180,7 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
     this.checkSocket(this.socket);
     if (!this.state || !this.userId) throw new Error('disconnected');
     if (this.state.channel.hostingMode !== 'hosted') throw new Error('room_writer_required');
-    return await this.request(createRoomCommand(settings, this.userId, true), 'room_created') as RoomSummary;
+    return await this.request(createRoomCommand(settings, true), 'room_created') as RoomSummary;
   }
 
   async setProfile({ name, avatar }: ProfileUpdate): Promise<void> {

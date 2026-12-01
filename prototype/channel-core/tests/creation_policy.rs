@@ -21,14 +21,38 @@ fn denied(effects: Effects, code: &str) {
 
 #[test]
 fn creation_chooses_defaults_but_stored_policy_and_summary_state_them() {
-    let request: piik_channel_core::host::NewRoom = serde_json::from_value(json!({
-        "id":"room", "name":"Room", "icon":"couch", "access":"public", "hidden":false
-    })).unwrap();
-    let policy = request.into_policy(Uuid::new_v4()).unwrap();
-    assert_eq!(policy.voice_bitrate, piik_channel_core::DEFAULT_VOICE_BITRATE);
-    assert_eq!(policy.relay_capacity, piik_channel_core::DEFAULT_RELAY_CAPACITY);
+    let mut site = RoomNetwork::new();
+    let creator = Uuid::new_v4();
+    site.command(creator, json!({"type":"join","name":"Creator"}));
+    let settings = json!({"name":"Room","icon":"couch","access":"public","hidden":false});
+    let create = |site: &mut RoomNetwork, settings| site.command(
+        creator, json!({"type":"create_room","room":settings,"requestId":"create"}),
+    );
+    let assigned = |effects: Effects| effects.events.into_iter().find_map(|(_, event)| match event {
+        Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room),
+        _ => None,
+    }).unwrap();
+    let summary = assigned(create(&mut site, settings.clone()));
+    let policy = summary.new_policy(None, None, None).unwrap();
+    assert_eq!(summary.voice_bitrate, piik_channel_core::DEFAULT_VOICE_BITRATE);
+    assert_eq!(summary.relay_capacity, piik_channel_core::DEFAULT_RELAY_CAPACITY);
+    assert_eq!(summary.voice_bitrate, policy.voice_bitrate);
+    assert_eq!(summary.relay_capacity, policy.relay_capacity);
+
+    let mut custom = settings;
+    custom["voiceBitrate"] = json!(96_000);
+    custom["relayCapacity"] = json!(4);
+    let selected = assigned(create(&mut site, custom.clone()));
+    assert_eq!((selected.voice_bitrate, selected.relay_capacity), (96_000, 4));
+    let writer = selected.new_policy(None, None, None).unwrap();
+    assert_eq!((writer.voice_bitrate, writer.relay_capacity), (96_000, 4));
+    for (field, code) in [("voiceBitrate", "invalid_audio_bitrate"), ("relayCapacity", "invalid_relay_capacity")] {
+        let mut invalid = custom.clone();
+        invalid[field] = json!(0);
+        denied(create(&mut site, invalid), code);
+    }
     let stored = serde_json::to_value(&policy).unwrap();
-    let summary = serde_json::to_value(RoomSummary::from_policy(&policy)).unwrap();
+    let summary = serde_json::to_value(summary).unwrap();
     for field in ["voiceBitrate", "relayCapacity"] {
         let mut incomplete = stored.clone();
         incomplete.as_object_mut().unwrap().remove(field);
@@ -77,7 +101,8 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
         .managed_room_ids
         .contains(&guest_public));
     assert!(site.state(stranger).channel.managed_room_ids.is_empty());
-    for action in ["create_room", "admit_room", "host_register"] {
+    denied(site.command(guest, json!({"type":"create_room", "room":guest_summary.creation_settings()})), "room_creation_restricted");
+    for action in ["admit_room", "host_register"] {
         denied(
             site.command(guest, json!({"type":action, "room":guest_summary})),
             "room_creation_restricted",
@@ -85,6 +110,7 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
     }
     let private = site.create(guest, RoomAccess::Private, true);
     let private_summary = RoomSummary::from_policy(&site.policy(&private));
+    denied(site.command(guest, json!({"type":"create_room", "room":private_summary.creation_settings(), "hasPassword":true})), "room_creation_restricted");
     let turn = site.authority.handle(
         guest,
         Request::parse(&json!({"type":"browse","roomId":private,"active":true}).to_string())
@@ -198,7 +224,7 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
         json!({"type":"set_room_creation_policy","policy":"owner_only"}),
     );
     denied(
-        restored.command(guest, json!({"type":"create_room","room":private_summary})),
+        restored.command(guest, json!({"type":"create_room","room":private_summary.creation_settings()})),
         "room_creation_restricted",
     );
     restored.create(owner, RoomAccess::Public, false);
@@ -224,7 +250,7 @@ fn only_creating_session_can_cancel_an_unbound_room() {
     site.command(stranger, json!({"type":"join","name":"Other"}));
     let bound = site.create(creator, RoomAccess::Public, false);
     let summary = RoomSummary::from_policy(&site.policy(&bound));
-    let create = json!({"type":"create_room","room":summary});
+    let create = json!({"type":"create_room","room":summary.creation_settings()});
     let mut pending = String::new();
     for _ in 1..32 {
         pending = site

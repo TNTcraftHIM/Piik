@@ -309,9 +309,10 @@ impl Authority {
         &self,
         session: Uuid,
         connection: Uuid,
-        summary: host::RoomSummary,
+        room: host::RoomCreationSettings,
+        has_password: bool,
     ) -> Result<RoomCreation, &'static str> {
-        let creation = self.channel.prepare_creation(session, summary)?;
+        let creation = self.channel.prepare_creation(session, room, has_password)?;
         if self.hosting_mode() != wire::HostingMode::Hosted || creation.connection != connection {
             return Err("disconnected");
         }
@@ -408,8 +409,8 @@ impl Authority {
                 effects.done(connection, request.request_id);
                 return effects;
             }
-            Command::CreateRoom { room, .. } => {
-                match self.channel.create_room(session_id, room.clone()) {
+            Command::CreateRoom { room, has_password, .. } => {
+                match self.channel.create_room(session_id, room.clone(), *has_password) {
                     Ok(room) => {
                         self.broadcast(None, &mut effects);
                         effects.events.push((

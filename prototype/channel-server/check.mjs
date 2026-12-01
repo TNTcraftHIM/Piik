@@ -5,7 +5,6 @@ import { test } from "node:test";
 import WebSocket from "ws";
 import { ChannelEventDecoder, checkDomainVersion, DomainVersionMismatch, eventSchema } from "../../src/client/channel/protocol.ts";
 import { productVersion } from "../../scripts/release-version.mjs";
-import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../../src/shared/core-limits.ts";
 
 const endpoint = process.env.CHANNEL_WS_URL ?? "ws://127.0.0.1:8791/prototype/channel";
 const origin = process.env.CHANNEL_UI_ORIGIN ?? "http://127.0.0.1:8790";
@@ -269,9 +268,7 @@ test("a lightweight room cancellation round-trips on the current channel protoco
     ?? (await owner.wait(event => event.type === "state" && event.state.channel.rooms.some(room => room.available),
       "registered fixture room")).state.channel.rooms.find(room => room.available);
   const reservation = await owner.request({ type: "create_room", room: {
-    id: randomUUID(), creatorId: owner.welcome.selfProfile.id, name: "Cancelled reservation",
-    icon: "couch", access: "public", hidden: false, hasPassword: false,
-    voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY,
+    name: "Cancelled reservation", icon: "couch", access: "public", hidden: false,
   } });
   assert.equal(reservation.result.type, "room_created");
   assert.equal((await owner.request({ type: "cancel_room_creation", roomId: reservation.result.room.id })).result.type, "done");

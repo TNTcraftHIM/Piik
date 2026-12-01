@@ -1763,7 +1763,7 @@ export class ChannelSession {
     const serverHosted = this.view.state!.channel.hostingMode === "hosted";
     let room: RoomSummary | undefined;
     try {
-      await this.request(createRoomCommand(settings, this.view.self!.id, serverHosted), event => {
+      await this.request(createRoomCommand(settings, serverHosted), event => {
         if (event.type === "room_created") room = event.room;
       });
     } catch (error) {
@@ -2205,10 +2205,11 @@ export class ChannelSession {
   private async importHostedRoomCopy(archive: Blob, settings: RoomSettings, current: () => void): Promise<{ roomId: string; cached: boolean }> {
     const credential = this.credential, sessionId = this.view.sessionId;
     if (!credential || !sessionId) throw new Error("disconnected");
-    const command = createRoomCommand(settings, this.view.self!.id, this.view.state!.channel.hostingMode === "hosted");
+    const creatorId = this.view.self!.id;
+    const command = createRoomCommand(settings, true);
     const { metadata, archive: writerArchive, contents } = await prepareHostedRoomArchive(archive, { kind: "room_copy", settings: command }, current);
     const hosted = new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` });
-    const room = await hosted.importCopy(writerArchive, command.room.creatorId, sessionId);
+    const room = await hosted.importCopy(writerArchive, creatorId, sessionId);
     try {
       current();
       await this.waitForState(() => this.view.state?.channel.rooms.some(candidate =>

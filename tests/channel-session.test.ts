@@ -555,10 +555,11 @@ test("a hosted site creates and binds the room before the browser enters it", as
     const pending = session.createRoom({ name: "Hosted room", icon: "couch", picture, access: "private", hidden: true, password: "fixture", allowServiceRelay: false });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("create_room"));
     const create = socket.sent.at(-1)!;
-    expect(create).toMatchObject({ type: "create_room", room: { icon: "couch", access: "private", hidden: true, hasPassword: true },
+    expect(create).toMatchObject({ type: "create_room", room: { icon: "couch", access: "private", hidden: true },
       picture, password: "fixture", allowServiceRelay: false });
-    expect(create.room).not.toHaveProperty("picture");
-    socket.receive({ type: "reply", requestId: create.requestId, result: { type: "room_created", room: { ...create.room as object, id: "hosted-room" } } });
+    expect(create.room).toEqual({ name: "Hosted room", icon: "couch", access: "private", hidden: true });
+    socket.receive({ type: "reply", requestId: create.requestId, result: { type: "room_created", room: { ...create.room as object,
+      id: "hosted-room", creatorId: "self", hasPassword: true, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY } } });
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "browse", roomId: "hosted-room", active: true }));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     expect(await pending).toBe("hosted-room");
@@ -6175,7 +6176,8 @@ function acceptCreatedRoom(socket: ChannelSocket): void {
   const request = socket.sent.findLast(command => command.type === "create_room")!;
   expect(request.type).toBe("create_room");
   socket.receive({ type: "reply", requestId: request.requestId, result: { type: "room_created",
-    room: { ...(request.room as object), id: "domain-created-room" } } });
+    room: { voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY, ...(request.room as object),
+      id: "domain-created-room", creatorId: "self", hasPassword: request.hasPassword ?? Boolean(request.password) } } });
 }
 
 test("Browser room writers survive a socket replacement and retire together on leave", async () => {
@@ -12669,8 +12671,7 @@ test("a copy without room information round-trips real ZIP content and remaps hi
     expect(history).toEqual([original, row]);
     expect(await content.get(attachment.sha256)!.text()).toBe("owned copy bytes");
     const hostedCopySettings = { type: "create_room" as const, room: {
-      id: "new", creatorId: author, name: "Hosted copy", icon: "couch", access: "public" as const, hidden: false,
-      hasPassword: false, voiceBitrate: 64_000, relayCapacity: 4,
+      name: "Hosted copy", icon: "couch", access: "public" as const, hidden: false, relayCapacity: 4,
     } };
     const { archive: requestArchive } = await backupArchive.prepareHostedRoomArchive(archive,
       { kind: "room_copy", settings: hostedCopySettings }, () => {});
@@ -18591,7 +18592,7 @@ test("hosted room copy waits for the server's new room and restores originals un
   const metadata = { kind: "room_copy", version: 2, authors: {}, retainedFiles: [retained] } as backupArchive.BackupMetadata;
   vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockImplementation(async (_blob, target) => {
     expect(target.kind === "room_copy" && target.settings).toMatchObject({ type: "create_room", password: "fresh",
-      room: { id: "new", creatorId: "self", name: "A new room", access: "private", hidden: true, hasPassword: true } });
+      room: { name: "A new room", icon: "couch", access: "private", hidden: true } });
     return { metadata: metadata as Extract<backupArchive.BackupMetadata, { kind: "room_copy" }>,
       archive: writerArchive, contents: new Map([[retained.attachment.sha256, original]]) };
   });

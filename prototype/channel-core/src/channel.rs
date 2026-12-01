@@ -914,9 +914,10 @@ impl Channel {
     pub(crate) fn create_room(
         &mut self,
         session: Uuid,
-        room: RoomSummary,
+        room: crate::host::RoomCreationSettings,
+        has_password: bool,
     ) -> Result<RoomSummary, &'static str> {
-        let creation = self.prepare_creation(session, room)?;
+        let creation = self.prepare_creation(session, room, has_password)?;
         self.reserve_creation(&creation)?;
         Ok(creation.summary)
     }
@@ -956,7 +957,8 @@ impl Channel {
     pub(crate) fn prepare_creation(
         &self,
         session: Uuid,
-        mut room: RoomSummary,
+        room: crate::host::RoomCreationSettings,
+        has_password: bool,
     ) -> Result<crate::RoomCreation, &'static str> {
         let endpoint = self
             .identity
@@ -964,10 +966,9 @@ impl Channel {
             .get(&session)
             .ok_or("disconnected")?;
         let connection = endpoint.connection.ok_or("disconnected")?;
-        room.id = Uuid::new_v4().to_string();
-        room.creator_id = self.identity.member(endpoint.user_id)?.user_id;
+        let creator = self.identity.member(endpoint.user_id)?.user_id;
         Ok(crate::RoomCreation {
-            summary: room,
+            summary: room.assigned(Uuid::new_v4().to_string(), creator, has_password),
             session,
             connection,
         })

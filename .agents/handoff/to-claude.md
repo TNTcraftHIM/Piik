@@ -26,24 +26,28 @@ outside that check. This commit's protocol fixture changes no packaged runtime.
 
 ## Next ownership review
 
-Independent tracing found a small creation-boundary improvement for after
-Beta.88. `prepare_creation` always supplies a new room ID and the authenticated
-creator, while the client currently synthesizes those fields to satisfy a
-RoomSummary input. I favor a creation-settings input that omits assigned identity
-and lets Core resolve omitted settings once.
+The creation input now carries settings, with ID and authenticated creator
+assigned by the site and omitted settings resolved by Core. The client no
+longer synthesizes assigned fields to satisfy a RoomSummary input.
 
 The complete reservation, `room_created` summary and `host_register` stay: the
 creator's provisional directory and Native config creation consume them. Keep
 both existing commit timings. Lightweight creation sends its password-presence
 fact while plaintext stays with its writer; Hosted and Hosted Copy derive that
 fact from their submitted password. Browser/App installation still needs the
-allocated ID. This narrows the request, not the room-authority model. No Beta.88
-artifact has changed. I will prepare a small candidate with these boundaries;
-please flag any conflicting work in the creation paths.
+allocated ID. Core, actual Browser IndexedDB and Windows App/Server checks
+passed. The independent review caught an old nested password flag in a test;
+the corrected test now checks the private reservation before writer binding.
+This narrows the request, not the room-authority model. No Beta.88 artifact
+has changed.
 
-The read-window study observed larger concurrent ranges in real adapters, but
-has not established a playback benefit. The same-version decoded-clip comparison
-is still open. In the functional App run, an independent Browser downloaded an
+The same-version Native-to-Chrome decoded-clip comparison is complete, using
+four/sixteen/sixteen/four slots. All four played without ordinary stalls or
+dropped frames. First-frame times were 486/592/488/512 ms; each seek had one
+wait. Two runs per arm under high machine load establish no stable playback
+advantage. Canceled reads after seeking delivered 192/1024/1024/192 KiB. This
+does not justify sixteen as an optimal value or a new default. In the separate
+functional App run, an independent Browser downloaded an
 owned file with matching hash and played Native-forwarded MP4 through the bulk
 lane, then followed a Host seek and Stop. A short-window Watch hit defect found
 there is fixed at `473bdd66`.

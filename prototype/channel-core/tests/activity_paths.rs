@@ -101,7 +101,7 @@ fn file_and_watch_use_the_confirmed_shortcut_while_voice_keeps_its_relay() {
     .unwrap();
     let creation = net
         .authority
-        .prepare_hosted_creation(b_session, b, RoomSummary::from_policy(&policy))
+        .prepare_hosted_creation(b_session, b, RoomSummary::from_policy(&policy).creation_settings(), false)
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();

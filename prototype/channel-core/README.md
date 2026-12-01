@@ -6,8 +6,9 @@ depend on this library; it does not depend on those adapters.
 The default build has no I/O dependencies. The optional `sqlite` feature supplies
 the existing storage and `StoredRoomHost` adapter.
 
-`NewRoom` supplies defaults for a new room. The lower-level `create_room`
-command registers a complete `RoomSummary`; its caller supplies the room policy.
+`create_room` takes room settings. The site assigns the ID and creator, and the
+Core resolves omitted voice bitrate and relay capacity before returning the
+complete room summary. The writer installs the room under its assigned ID.
 
 From the repository root:
 

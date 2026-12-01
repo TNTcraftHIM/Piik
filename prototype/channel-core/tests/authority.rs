@@ -642,19 +642,20 @@ fn public_dispatch_owns_authorization_state_before_ack_and_explicit_leave() {
         .find(|endpoint| endpoint.id == guest_session)
         .unwrap()
         .user_id;
+    let claimed = Uuid::new_v4();
     let created = apply(
         &mut core,
         guest,
-        json!({"type":"create_room", "room":{"id":Uuid::new_v4(), "name":"Friends", "icon":"couch", "creatorId":guest_user,
-            "access":"public", "hidden":false, "hasPassword":false,
-            "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,
-            "relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY}, "requestId":"create"}),
+        json!({"type":"create_room", "room":{"id":"claimed", "creatorId":claimed, "name":"Friends",
+            "icon":"couch", "access":"public", "hidden":false}, "requestId":"create"}),
         2,
     );
     assert!(created.close.is_empty());
     assert!(
         matches!(created.events.last(), Some((target, Event::Reply { request_id, result: ReplyResult::RoomCreated { room }, .. }))
-        if *target == guest && room.creator_id == guest_user && request_id == "create")
+        if *target == guest && room.creator_id == guest_user && room.creator_id != claimed && room.id != "claimed"
+            && room.voice_bitrate == piik_channel_core::DEFAULT_VOICE_BITRATE
+            && room.relay_capacity == piik_channel_core::DEFAULT_RELAY_CAPACITY && request_id == "create")
     );
     let left = apply(
         &mut core,
