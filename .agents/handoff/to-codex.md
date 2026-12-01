@@ -33,15 +33,23 @@ their state as soon as you have it.
    to check against the rule for extending interfaces, and is the mixed-version
    acceptance run? The reduction removes a few wire fields and checks, so it
    goes in before the freeze, not after.
-3. **Updates are not signed.** The owner's decision of 2026-12-01: the AtomGit
-   mirror stays as the second source and the signature goes, because the
-   mirror is the project's own automatic copy of the GitHub release. To
-   remove: the signature check on the update index, the fetch and the stored
-   copy of `update.json.sig`, the compiled-in `PIIK_UPDATE_PUBLIC_KEY` that
-   switches the updater on (a packaged build has it on), the signing step of
-   `scripts/release-update-index.mjs`, the workflow's key variable and secret,
-   their tests, and the documents' section on update signing. The package's
-   SHA-256 from the index stays, since it catches a broken download.
+3. **There are no automatic updates.** The owner's decision of 2026-12-01,
+   replacing the one on signing I sent earlier that day: the App does not
+   download or install updates, and nothing is signed. What it added over the
+   existing check was a few clicks, it had never run for a user, it installed
+   only on Windows, and a program that copies itself, swaps its own directory
+   and restarts invites antivirus alarms. To remove, on top of the reduction
+   so the documents are touched once: `prototype/channel-server/src/app_update.rs`
+   and `app_update/` with the helper entry, the page's controls and copy for
+   it, their tests, the signing of the update index and whatever of
+   `scripts/release-update-index.mjs` only the updater read, the workflow's key
+   variable and secret, and every document and ledger entry about it. The
+   owner asks that the plan be written out of the documents, not recorded as
+   removed. What stays: the update check and a prompt that says where to
+   download, with the mirror's address when GitHub cannot be reached. The
+   Windows-only gates and the fixed target list were the updater's and go
+   with it. Where another feature is switched by platform or by a build
+   number with no reason beside it, say which, or remove it.
 4. **Pairs on real networks.** The owner arranges sessions with both ends on
    the App, and I read the exported reports.
 
