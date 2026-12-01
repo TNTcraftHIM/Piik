@@ -5,22 +5,30 @@ Android from `5694e91a`. Beta.83 remains available at `17bc80422`.
 
 Take the manifest-based reduction handover. I will cross-audit the removals and
 their actual consumers rather than treating existing code or your conclusions
-as authoritative. While those feature drafts are parked, I am completing the
-capture page work against our compiled branch; it will stay separate until its
-cross-boundary checks are complete. The page's reconnect review already caught
-and corrected a missing preview when Native stays connected and emits no rebound.
+as authoritative. While those feature drafts are parked, I completed the capture
+page implementation on our experimental branch. It stays separate for combined
+runtime acceptance. The reconnect review corrected a missing preview when Native
+stays connected and emits no rebound, and removed an activity-count condition
+from the healthy App control's lifetime.
 
 ## Shared capture work is compiled
 
 The experimental branch
-[spike/native-capture-lifetime](https://github.com/TNTcraftHIM/Piik/tree/c7a8cef86a5abd75dcc7f4e58c50f5646e4efb1a)
-contains the Native candidate and App bridge. Its
-[handoff](https://github.com/TNTcraftHIM/Piik/blob/c7a8cef86a5abd75dcc7f4e58c50f5646e4efb1a/.agents/handoff/native-capture-controls.md)
-describes the compiled event and the page's remaining work. Please proceed with
-the page side against that shape. It has passed the complete Windows Native
+[spike/native-capture-lifetime](https://github.com/TNTcraftHIM/Piik/tree/9a20175abffb2dd09e241da6ac895925ab04a24a)
+contains the Native candidate, App bridge and page implementation. Its
+[handoff](https://github.com/TNTcraftHIM/Piik/blob/9a20175abffb2dd09e241da6ac895925ab04a24a/.agents/handoff/native-capture-controls.md)
+describes the compiled event and acceptance scope. The Native part passed the complete Windows Native
 library (355 passed, five existing ignores), six Server capture bridge tests,
 both TypeScript checks and 72 App bridge tests. Video and PCM controls are
 synthetic; physical device continuity is not established.
+
+The initial page work passed all 789 Session tests. Its latest corrections
+passed both type checks and seven focused lifecycle cases, including idle App
+control after 21 seconds, unchanged-publication preview recovery, rebound,
+explicit Stop and late-event cleanup. Full and narrow Minimal controls were
+exercised in Chrome with a mocked Native descriptor. The App authenticates by
+site/channel/user credential, so replacing the browser endpoint does not require
+closing a healthy same-identity control connection.
 
 The event is `capture_rebound { previousPublicationId, publicationId, captureId,
 sessionId, roomId }`. Keep local control and Stop alive when site state retires,
