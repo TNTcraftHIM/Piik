@@ -119,14 +119,16 @@ export default defineConfig({
           const legacy = heading.attrGet('id');
           const id = page.anchors.get(legacy);
           if (!id) throw new Error('Missing public section anchor in ' + page.source + ': ' + legacy);
-          if (id === legacy) continue;
           heading.attrSet('id', id);
           const children = state.tokens[index + 1].children;
           const permalink = children.find(token => token.type === 'link_open' && token.attrGet('class') === 'header-anchor');
           permalink.attrSet('href', '#' + id);
-          const alias = new state.Token('html_inline', '', 0);
-          alias.content = `<span id="${md.utils.escapeHtml(legacy)}" aria-hidden="true"></span>`;
-          children.unshift(alias);
+          for (const [fragment, target] of page.anchors) {
+            if (target !== id || fragment === id) continue;
+            const alias = new state.Token('html_inline', '', 0);
+            alias.content = `<span id="${md.utils.escapeHtml(fragment)}" aria-hidden="true"></span>`;
+            children.unshift(alias);
+          }
         }
       });
     },

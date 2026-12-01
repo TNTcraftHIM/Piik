@@ -83,9 +83,6 @@ export function applyVideoCodecPreference(
   transceiver: RTCRtpTransceiver,
   preference: BrowserVideoCodecPreference,
 ): boolean {
-  if (typeof RTCRtpSender === "undefined") {
-    return false;
-  }
   const codecs = videoCapabilities();
   const vp8 = vp8Codecs(codecs);
   if (

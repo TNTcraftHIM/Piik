@@ -16,6 +16,8 @@ tsconfig.json
 .agents/skills/ponytail/LICENSE
 .agents/skills/ponytail/UPSTREAM.md
 .agents/skills/stop-that-shit/SKILL.md
+.agents/skills/stop-that-shit/LICENSE
+.agents/skills/stop-that-shit/UPSTREAM.md
 .agents/skills/unslop/SKILL.md
 .agents/skills/unslop/UPSTREAM.md
 .agents/skills/unslop/LICENSE
@@ -23,8 +25,6 @@ tsconfig.json
 .github/pull_request_template.md
 .github/workflows/repository-hygiene.yml
 docs/README.md
-docs/standards/README.md
-docs/project-memory.md
 docs/status.md
 docs/todo.md
 docs/verification-status.md

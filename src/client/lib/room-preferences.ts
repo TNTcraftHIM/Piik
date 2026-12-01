@@ -22,7 +22,7 @@ const roomPreferencesSchema = z.object({
     muted: z.object({ message: z.boolean().optional(), throw: z.boolean().optional() }).optional(),
     clips: z.object({ message: feedbackClipSchema.optional(), throw: feedbackClipSchema.optional() }).optional(),
   }).default({ enabled: false, volume: 1 }),
-  roomListFolded: z.boolean().catch(false).default(false),
+  roomListFolded: z.boolean().default(false),
   roomLayout: roomLayoutSchema.optional(),
   screenBufferTargetMs: z.number().min(0).max(SCREEN_BUFFER_TARGET_MAX_MS).nullable().default(null),
   pictureFit: z.enum(["contain", "cover", "fill"]).default("contain"),
@@ -75,7 +75,7 @@ function storedRoomPreferences(): RoomPreferences {
       result = roomPreferencesSchema.safeParse(raw);
     }
     if (result.success) {
-      if (stored && typeof structuredClone === "function") {
+      if (stored) {
         cached = { stored, preferences: result.data };
       }
       return result.data;

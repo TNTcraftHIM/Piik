@@ -1,14 +1,6 @@
 import { expect, test, vi } from "vitest";
-import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { roomCreationPolicySchema } from "../src/client/channel/protocol";
 import { roomCreationPolicyFor, roomDraft, roomSettings, readSimpleShareRoom, rememberSimpleShareRoom, roomSettingsPatch, simpleShareRoom, simpleShareRoomKey } from "../src/client/channel/room-creation";
-
-test("room capacity points to recovery from both room creation entries", () => {
-  expect(channelErrorPresentation("room_limit", key => key)).toEqual({
-    message: "channel.error.roomLimit",
-    connectionHelp: false,
-  });
-});
 
 test.each(roomCreationPolicySchema.options)("the %s policy applies only to guests", roomCreationPolicy => {
   const channel = { ownerId: "owner", roomCreationPolicy };

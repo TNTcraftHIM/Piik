@@ -15,8 +15,6 @@ function deliveredNothingSample(
   if (
     sampleTimestampMs === null ||
     sampleWindowMs === null ||
-    !Number.isFinite(sampleTimestampMs) ||
-    !Number.isFinite(sampleWindowMs) ||
     sampleWindowMs < 1_000 ||
     sampleWindowMs > 5_000 ||
     intervalFramesDecoded !== 0
@@ -47,11 +45,6 @@ function deliveredVideoSample(
     frameWidth === null ||
     frameHeight === null ||
     intervalFramesDecoded === null ||
-    !Number.isFinite(sampleTimestampMs) ||
-    !Number.isFinite(sampleWindowMs) ||
-    !Number.isFinite(frameWidth) ||
-    !Number.isFinite(frameHeight) ||
-    !Number.isFinite(intervalFramesDecoded) ||
     frameWidth <= 0 ||
     frameHeight <= 0 ||
     sampleWindowMs < 1_000 ||
@@ -132,7 +125,6 @@ export class P2pQualityProbe {
   private lastCandidateTimestampMs: number | null = null;
   private lastCurrentTimestampMs: number | null = null;
   private consecutiveApprovedWindows = 0;
-  private consecutiveRejectedWindows = 0;
   private consecutiveFrameDeficit = 0;
 
   observe(
@@ -140,10 +132,7 @@ export class P2pQualityProbe {
     candidate: ConnectionMetrics,
   ): CandidateQualityProbeResult {
     const candidateTimestampMs = candidate.sampleTimestampMs;
-    if (
-      candidateTimestampMs === null ||
-      !Number.isFinite(candidateTimestampMs)
-    ) {
+    if (candidateTimestampMs === null) {
       this.resetRuns();
       return "pending";
     }
@@ -161,7 +150,6 @@ export class P2pQualityProbe {
     if (
       !current ||
       current.sampleTimestampMs === null ||
-      !Number.isFinite(current.sampleTimestampMs) ||
       (this.lastCurrentTimestampMs !== null &&
         current.sampleTimestampMs <= this.lastCurrentTimestampMs)
     ) {
@@ -185,18 +173,13 @@ export class P2pQualityProbe {
         return "pending";
       }
       this.consecutiveApprovedWindows += 1;
-      this.consecutiveRejectedWindows = 0;
       return this.consecutiveApprovedWindows >= PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS
         ? "approved"
         : "pending";
     }
     this.consecutiveApprovedWindows = 0;
     this.consecutiveFrameDeficit = 0;
-    this.consecutiveRejectedWindows += 1;
-    return this.consecutiveRejectedWindows >=
-      PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS
-      ? "rejected"
-      : "pending";
+    return "pending";
   }
 
   reset(): void {
@@ -207,12 +190,10 @@ export class P2pQualityProbe {
 
   private resetRuns(): void {
     this.consecutiveApprovedWindows = 0;
-    this.consecutiveRejectedWindows = 0;
     this.consecutiveFrameDeficit = 0;
   }
 }
 
 export type CandidateQualityProbeResult =
   | "pending"
-  | "approved"
-  | "rejected";
+  | "approved";

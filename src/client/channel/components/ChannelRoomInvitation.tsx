@@ -50,7 +50,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   const [retry, setRetry] = useState(0);
   const [includeInvite, setIncludeInvite] = useState(can(room, "manage"));
   const available = channel.connection === "connected" && room.available;
-  const busy = channel.invitationPending(room.id);
+  const busy = channel.pending.has(`invite:${room.id}`);
   const { getRoomInvite } = channel;
   useLayoutEffect(() => {
     // The active writer may have committed the replacement before the action replies.
@@ -74,7 +74,11 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     busy={busy} disabled={!available || busy || invitation.state === "loading"}
     onClick={() => { void run(() => channel.createRoomInvite(room.id)); }} />;
   // A site whose public address is gone has nothing to hand out until it has one again.
-  if (!roomURL) return <p role="status">{t("invite.room.noAddress")}</p>;
+  if (!roomURL) {
+    const status = channel.state?.invitationStatus;
+    return <p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
+      : status === "unavailable" ? "invite.room.addressUnavailable" : "invite.room.noAddress", { action: t("client.launch.address.acquire") })}</p>;
+  }
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")
       : room.hasPassword ? t("invite.room.passwordNote")

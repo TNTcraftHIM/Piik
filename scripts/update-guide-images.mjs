@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -69,7 +68,6 @@ async function capture(selector, name) {
 if (!values.only) await execute(process.execPath, [fileURLToPath(import.meta.resolve('tsx/cli')), '--tsconfig',
   fileURLToPath(new URL('./tsconfig.json', import.meta.url)),
   fileURLToPath(new URL('./update-guide-diagrams.tsx', import.meta.url))]);
-await mkdir(output, { recursive: true });
 try {
   await run('set', 'viewport', '1280', '900');
   for (const theme of ['light', 'dark']) {

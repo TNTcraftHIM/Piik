@@ -217,6 +217,8 @@ impl PeerState {
 }
 
 pub struct NativePeers {
+    #[cfg(feature = "capture")]
+    capture_owner: Option<Arc<RetainedCaptures>>,
     watches: crate::watch::Receiver,
     cancel: watch::Sender<bool>,
     input: mpsc::Sender<Input>,
@@ -234,6 +236,7 @@ pub struct CaptureLease {
     pub id: Uuid,
     pub session_id: Uuid,
     pub scope: CaptureScope,
+    pub binding: Option<watch::Receiver<Option<CaptureBinding>>>,
     ready: oneshot::Receiver<Result<()>>,
     codec: Arc<std::sync::OnceLock<crate::capture::VideoCodec>>,
     required_audio: Option<oneshot::Receiver<Result<()>>>,
@@ -298,11 +301,10 @@ impl CaptureAudio {
         #[cfg(not(feature = "capture"))]
         true
     }
-    pub fn configure(&self, settings: SourceAudioSettings) -> Result<()> {
-        settings.validate()?;
+    pub fn configure(&self, _settings: SourceAudioSettings) -> Result<()> {
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
         #[cfg(feature = "capture")]
-        self.control.settings.send_replace(settings);
+        self.control.settings.send_replace(_settings);
         Ok(())
     }
     pub fn audio_state(&self) -> Option<watch::Receiver<SourceAudioState>> {
@@ -318,6 +320,12 @@ impl Drop for CaptureAudio {
         self.control.stop();
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CaptureLifetime {
+    NetworkSession,
+    PageControl,
+}
+
 #[derive(Clone)]
 pub struct CaptureScope {
     pub publication_id: Uuid,
@@ -336,6 +344,19 @@ impl CaptureScope {
         })
     }
 }
+#[derive(Clone)]
+pub struct CaptureBinding {
+    pub scope: CaptureScope,
+    pub session_id: Uuid,
+    pub remote: Option<crate::input::Source>,
+    pub input_state: Option<watch::Receiver<crate::input::SourceView>>,
+}
+#[cfg(feature = "capture")]
+#[path = "peer/retained_capture.rs"]
+mod retained_capture;
+#[cfg(feature = "capture")]
+pub(crate) use retained_capture::RetainedCaptures;
+
 /// The existing Native snapshot supplies authority while a page awaits input.
 #[derive(Clone)]
 pub struct InputAuthority {
@@ -381,6 +402,8 @@ enum LocalProducer {
 }
 #[cfg(feature = "capture")]
 struct CaptureProducer {
+    lifetime: CaptureLifetime,
+    binding: watch::Sender<Option<CaptureBinding>>,
     target: crate::capture::Target,
     #[cfg(target_os = "windows")]
     show_capture_border: bool,
@@ -562,6 +585,7 @@ impl CaptureLease {
     /// must not stop its video or revoke its unchanged input source.
     pub fn adopt_previous(&mut self, previous: &mut Self) {
         if self.producer == previous.producer {
+            self.binding = previous.binding.take();
             #[cfg(feature = "capture")]
             {
                 self.control = previous.control.take();
@@ -587,12 +611,24 @@ impl Drop for CaptureLease {
         self.stop();
     }
 }
+#[cfg(all(test, feature = "capture", target_os = "windows"))]
+pub(crate) struct SelectedFixture {
+    pub feed: crate::media::video::Video,
+    pub control: crate::media::local::Control,
+    pub changed: watch::Receiver<Option<CaptureBinding>>,
+    pub ended: oneshot::Receiver<Result<(), String>>,
+}
+
 enum Input {
+    #[cfg(feature = "capture")]
+    AttachRetained(RetainedCaptures, Uuid, CaptureScope, oneshot::Sender<Result<()>>),
     ObservePreparation(PreparationUpdates),
     #[cfg(test)]
     BlockOutput(Command, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture"))]
     InstallCaptureFixture(CaptureScope, bool, oneshot::Sender<()>),
+    #[cfg(all(test, feature = "capture", target_os = "windows"))]
+    InstallSelected(CaptureScope, CaptureLifetime, oneshot::Sender<Result<SelectedFixture>>),
     Registrations(Vec<piik_channel_core::input::InputRegistration>),
     Update(
         Vec<PairInfo>,
@@ -601,8 +637,8 @@ enum Input {
         Vec<piik_channel_core::watch_delivery::WatchBytePlan>,
         oneshot::Sender<()>,
     ),
-    Signal(Uuid, Signal, oneshot::Sender<Result<()>>),
-    Resync(oneshot::Sender<Result<()>>),
+    Signal(Uuid, Signal, oneshot::Sender<()>),
+    Resync(oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
     ConnectionMetrics(
         String,
@@ -623,7 +659,7 @@ enum Input {
         String,
         oneshot::Sender<Result<PreparedExternal>>,
     ),
-    CommitCapture(Uuid, oneshot::Sender<Result<CaptureInput>>),
+    CommitCapture(Uuid, CaptureLifetime, oneshot::Sender<Result<CaptureInput>>),
     CaptureCurrent(Uuid, bool, oneshot::Sender<bool>),
 }
 pub(crate) enum Event {
@@ -686,6 +722,7 @@ pub(crate) struct SourceReady {
     pub media: InitialMedia,
 }
 pub(crate) enum InitialMedia {
+    AttachedVideo,
     Rtp(Vec<rtp::Packet>),
     Video(crate::EncodedFrame),
 }
@@ -796,7 +833,7 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
-            if output.confirm(codec)? {
+            if output.confirm(codec) {
                 stable.insert(output.id);
             }
         }
@@ -860,6 +897,19 @@ impl NativePeers {
         desktop: Option<crate::input::Desktop>,
         server_udp: Option<Arc<server_udp::ServerUdp>>,
     ) -> Self {
+        Self::for_session(session_id, ice_servers, commands, snapshot, desktop, server_udp,
+            #[cfg(feature = "capture")] None)
+    }
+
+    pub(crate) fn for_session(
+        session_id: Uuid,
+        ice_servers: Vec<IceServer>,
+        commands: mpsc::Sender<NativeEvent>,
+        snapshot: watch::Receiver<Option<Snapshot>>,
+        desktop: Option<crate::input::Desktop>,
+        server_udp: Option<Arc<server_udp::ServerUdp>>,
+        #[cfg(feature = "capture")] retained: Option<RetainedCaptures>,
+    ) -> Self {
         // Callback events are control-only. They must never await the PC driver that
         // invokes them. RTP has a separate bounded queue and separate poll tasks.
         let (cancel, mut cancelled) = watch::channel(false);
@@ -870,6 +920,10 @@ impl NativePeers {
         let watches = Watches::new(session_id);
         let watch_input = watches.receiver();
         let (retirement_failed, mut failure) = mpsc::channel(1);
+        #[cfg(feature = "capture")]
+        let capture_owner = retained.map(Arc::new);
+        #[cfg(feature = "capture")]
+        let retention = capture_owner.as_ref().map_or_else(std::sync::Weak::new, Arc::downgrade);
         let task = tokio::spawn(async move {
             let transport = transport::Runtime::new(server_udp.clone());
             let mut d = Driver {
@@ -970,9 +1024,13 @@ impl NativePeers {
                         Turn::Input(Input::ConnectionMetrics(room, publication, done)) => {
                             let _ = done.send(d.connection_metrics(&room, publication).await);
                         }
+                        #[cfg(feature = "capture")]
+                        Turn::Input(Input::AttachRetained(retained, id, scope, done)) => {
+                            let _ = done.send(d.attach_retained(retained, id, scope).await);
+                        }
                         Turn::Input(Input::Resync(done)) => {
                             d.resync().await;
-                            let _ = done.send(Ok(()));
+                            let _ = done.send(());
                         }
                         #[cfg(test)]
                         Turn::Input(Input::BlockOutput(command, blocked)) => {
@@ -983,6 +1041,10 @@ impl NativePeers {
                             }).await;
                             let _ = blocked.send(());
                             send.await;
+                        }
+                        #[cfg(all(test, feature = "capture", target_os = "windows"))]
+                        Turn::Input(Input::InstallSelected(scope, lifetime, done)) => {
+                            let _ = done.send(d.selected_fixture(scope, lifetime));
                         }
                         #[cfg(all(test, feature = "capture"))]
                         Turn::Input(Input::InstallCaptureFixture(scope, audio_only, installed)) => {
@@ -1000,7 +1062,7 @@ impl NativePeers {
                         }
                         Turn::Input(Input::Captures(done)) => {
                             #[cfg(feature = "capture")]
-                            let publications = d
+                            let mut publications: Vec<_> = d
                                 .local_producers
                                 .iter()
                                 .filter(|(_, c)| !c.producer.is_stopped())
@@ -1012,6 +1074,10 @@ impl NativePeers {
                                         .map(|(publication, _)| *publication),
                                 )
                                 .collect();
+                            #[cfg(feature = "capture")]
+                            if let Some(owner) = retention.upgrade() {
+                                publications.extend(owner.current_publications(d.session));
+                            }
                             #[cfg(not(feature = "capture"))]
                             let publications = vec![];
                             let _ = done.send(publications);
@@ -1020,8 +1086,8 @@ impl NativePeers {
                         Turn::Input(Input::PrepareCapture(scope, replaces, options, done)) => {
                             let _ = done.send(d.prepare_capture(scope, replaces, options).await);
                         }
-                        Turn::Input(Input::CommitCapture(id, done)) => {
-                            let _ = done.send(d.commit_capture(id).await);
+                        Turn::Input(Input::CommitCapture(id, lifetime, done)) => {
+                            let _ = done.send(d.commit_capture(id, lifetime).await);
                         }
                         #[cfg(feature = "capture")]
                         Turn::Input(Input::PrepareExternal(scope, replaces, offer, done)) => {
@@ -1035,7 +1101,7 @@ impl NativePeers {
                                 eprintln!("Native pair signaling failed: {error}");
                                 d.fail(id, RetirementReason::SignalingFailed).await;
                             }
-                            let _ = done.send(Ok(()));
+                            let _ = done.send(());
                         }
                         Turn::Event(event) => {
                             let id = match &event {
@@ -1097,10 +1163,16 @@ impl NativePeers {
                 }
             };
             // Every exit, including a failed child, retires through the same close.
+            #[cfg(feature = "capture")]
+            if result.is_ok() {
+                if let Some(owner) = retention.upgrade() { d.detach_sources(&owner); }
+            }
             let closed = d.close().await.context("pair retirement task failed");
             result.and(closed)
         });
         Self {
+            #[cfg(feature = "capture")]
+            capture_owner,
             watches: watch_input,
             cancel,
             input,
@@ -1147,12 +1219,12 @@ impl NativePeers {
     pub async fn signal(&self, pair_id: Uuid, payload: Signal) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.input.send(Input::Signal(pair_id, payload, tx)).await?;
-        rx.await?
+        Ok(rx.await?)
     }
     pub async fn resync(&self) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.input.send(Input::Resync(tx)).await?;
-        rx.await?
+        Ok(rx.await?)
     }
     pub async fn prepare_capture(
         &self,
@@ -1160,7 +1232,6 @@ impl NativePeers {
         replaces: Option<Uuid>,
         options: CaptureOptions,
     ) -> Result<CaptureLease> {
-        options.encoding_execution.validate()?;
         #[cfg(feature = "capture")]
         {
             let (tx, rx) = oneshot::channel();
@@ -1175,9 +1246,9 @@ impl NativePeers {
             anyhow::bail!("capture_unavailable")
         }
     }
-    pub async fn commit_capture(&self, id: Uuid) -> Result<CaptureInput> {
+    pub async fn commit_capture(&self, id: Uuid, lifetime: CaptureLifetime) -> Result<CaptureInput> {
         let (tx, rx) = oneshot::channel();
-        self.input.send(Input::CommitCapture(id, tx)).await?;
+        self.input.send(Input::CommitCapture(id, lifetime, tx)).await?;
         rx.await?
     }
     pub async fn prepare_external(
@@ -1186,7 +1257,6 @@ impl NativePeers {
         replaces: Option<Uuid>,
         offer: String,
     ) -> Result<PreparedExternal> {
-        anyhow::ensure!(supports_external_input(), "external_input_unavailable");
         #[cfg(feature = "capture")]
         {
             let (tx, rx) = oneshot::channel();
@@ -1220,6 +1290,13 @@ impl NativePeers {
         self.input.send(Input::InstallCaptureFixture(scope, audio_only, installed)).await?;
         Ok(ready.await?)
     }
+    #[cfg(all(test, feature = "capture", target_os = "windows"))]
+    pub(crate) async fn selected_fixture(&self, scope: CaptureScope, lifetime: CaptureLifetime) -> Result<SelectedFixture> {
+        let (done, result) = oneshot::channel();
+        self.input.send(Input::InstallSelected(scope, lifetime, done)).await?;
+        result.await?
+    }
+
     pub async fn capture_publications(&self) -> Result<Vec<Uuid>> {
         let (tx, rx) = oneshot::channel();
         self.input.send(Input::Captures(tx)).await?;
@@ -1236,7 +1313,21 @@ impl NativePeers {
             .await?;
         reply.await?
     }
+    #[cfg(feature = "capture")]
+    pub(crate) async fn attach_retained(&self, retained: RetainedCaptures, id: Uuid, scope: CaptureScope) -> Result<()> {
+        let (done, result) = oneshot::channel();
+        self.input.send(Input::AttachRetained(retained, id, scope, done)).await?;
+        result.await?
+    }
+
     pub async fn close(&mut self) -> Result<()> {
+        // A final close retires this actor's sources even when the Session survives.
+        #[cfg(feature = "capture")]
+        drop(self.capture_owner.take());
+        self.disconnect().await
+    }
+
+    pub(crate) async fn disconnect(&mut self) -> Result<()> {
         let _ = self.cancel.send(true);
         (&mut self.task).await?.inspect_err(|error| {
             eprintln!("Native peer driver stopped: {error:#}");
@@ -1310,6 +1401,9 @@ impl Driver {
                 producer.stop().await;
             }
             for capture in self.local_producers.values() {
+                if let Some(details) = capture.producer.capture() {
+                    details.producer.output.send_replace(None);
+                }
                 capture.producer.stop();
             }
             for (_, mut capture) in self.local_producers.drain() {
@@ -1667,6 +1761,7 @@ impl Driver {
             capture.pending_audio = Some((id, control.clone()));
             return Ok(CaptureLease {
                 id,
+                binding: None,
                 session_id: self.session,
                 scope,
                 ready,
@@ -1704,8 +1799,10 @@ impl Driver {
         .await?;
         let id = producer.video;
         let (ended, completion) = oneshot::channel();
+        let (binding, updates) = watch::channel(None);
         let lease = CaptureLease {
             id,
+            binding: Some(updates),
             session_id: self.session,
             scope: scope.clone(),
             ready,
@@ -1726,6 +1823,8 @@ impl Driver {
             PreparedSource {
                 scope,
                 producer: LocalProducer::Capture(CaptureProducer {
+                    lifetime: CaptureLifetime::NetworkSession,
+                    binding,
                     target,
                     #[cfg(target_os = "windows")]
                     show_capture_border,
@@ -1760,10 +1859,10 @@ impl Driver {
         }
     }
 
-    async fn commit_capture(&mut self, id: Uuid) -> Result<CaptureInput> {
+    async fn commit_capture(&mut self, id: Uuid, lifetime: CaptureLifetime) -> Result<CaptureInput> {
         #[cfg(not(feature = "capture"))]
         {
-            let _ = id;
+            let _ = (id, lifetime);
             anyhow::bail!("capture_unavailable");
         }
         #[cfg(feature = "capture")]
@@ -1824,6 +1923,7 @@ impl Driver {
                     });
                 (target.screen_source(), input)
             } else {
+                anyhow::ensure!(lifetime == CaptureLifetime::NetworkSession, "capture_unavailable");
                 self.inputs.end_source(publication);
                 (
                     piik_channel_core::wire::ScreenSource {
@@ -1845,6 +1945,9 @@ impl Driver {
             self.relay.retain(&self.sources.keys().copied().collect());
             let capture = self.local_producers.get_mut(&id).unwrap();
             capture.selected = true;
+            if let Some(video) = capture.producer.capture_mut() {
+                video.lifetime = lifetime;
+            }
             let external = capture.producer.capture().is_none();
             let prepared = std::mem::take(&mut capture.prepared);
             // The new source is selected before waiting for the predecessor's cleanup.
@@ -2527,7 +2630,7 @@ impl Driver {
                             if !ready.open() {
                                 continue;
                             }
-                            match data::control(message.as_slice()) {
+                            match piik_channel_core::conversation::decode_control(message.as_slice()).ok() {
                                 Some(ControlFrame::File(control)) => {
                                     files.control(peer, token, control).await
                                 }
@@ -3513,6 +3616,9 @@ impl Driver {
         self.sources.insert(source.id, source.clone());
         self.refresh_outputs().await;
         match media {
+            InitialMedia::AttachedVideo => {
+                if let Some(video) = source.video() { video.request_keyframe(); }
+            }
             InitialMedia::Rtp(packets) => {
                 for packet in packets {
                     self.relay.write(source.id, packet);

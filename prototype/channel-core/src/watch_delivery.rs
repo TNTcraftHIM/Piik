@@ -273,14 +273,8 @@ impl WatchDelivery {
     pub fn cancel(&mut self, request_id: Uuid) -> Vec<WatchEffect> {
         self.stop(request_id, "watch_read_cancelled", false)
     }
-    pub fn request_failed(&mut self, request_id: Uuid, code: &str) -> Vec<WatchEffect> {
-        let code = match code {
-            "watch_path_unavailable" => "watch_path_unavailable",
-            "watch_read_busy" => "watch_read_busy",
-            "watch_source_changed" => "watch_source_changed",
-            _ => "watch_source_failed",
-        };
-        self.stop(request_id, code, true)
+    pub fn request_failed(&mut self, request_id: Uuid) -> Vec<WatchEffect> {
+        self.stop(request_id, "watch_path_unavailable", true)
     }
     pub fn peer_closed(&mut self, peer: Uuid) -> Vec<WatchEffect> {
         let ids: Vec<_> = self
@@ -544,7 +538,7 @@ impl WatchDelivery {
     pub fn read_result(
         &mut self,
         request_id: Uuid,
-        result: Result<WatchReadResult, String>,
+        result: Option<WatchReadResult>,
     ) -> Vec<WatchEffect> {
         let Some(pending) = self
             .pending
@@ -553,7 +547,7 @@ impl WatchDelivery {
         else {
             return vec![];
         };
-        let Ok(result) = result else {
+        let Some(result) = result else {
             return self.stop(request_id, "watch_source_failed", true);
         };
         if !valid_response(
@@ -568,9 +562,7 @@ impl WatchDelivery {
         self.finish(request_id, result)
     }
     fn finish(&mut self, request_id: Uuid, result: WatchReadResult) -> Vec<WatchEffect> {
-        let Some(pending) = self.pending.remove(&request_id) else {
-            return vec![];
-        };
+        let pending = self.pending.remove(&request_id).unwrap();
         let Some(peer) = pending.consumer else {
             return vec![WatchEffect::Received { request_id, result }];
         };
@@ -729,7 +721,7 @@ mod tests {
         for request in requests {
             let frames = source.read_result(
                 request,
-                Ok(WatchReadResult {
+                Some(WatchReadResult {
                     // Printable quotes require the largest permitted JSON escaping.
                     mime_type: "\"".repeat(128),
                     total_size: Some(u64::MAX),
@@ -832,7 +824,7 @@ mod tests {
         let bytes: Vec<_> = (0..WATCH_WINDOW_BYTES).map(|i| i as u8).collect();
         let response = source.read_result(
             request,
-            Ok(WatchReadResult {
+            Some(WatchReadResult {
                 mime_type: "video/mp4".into(),
                 total_size: Some(offset + bytes.len() as u64),
                 bytes: bytes.clone(),
@@ -935,7 +927,7 @@ mod tests {
 
             let response = source.read_result(
                 sibling,
-                Ok(WatchReadResult {
+                Some(WatchReadResult {
                     mime_type: "video/mp4".into(),
                     total_size: Some(18),
                     bytes: vec![42],
@@ -986,7 +978,7 @@ mod tests {
             .update(vec![replacement], peers())
             .iter()
             .any(|e| matches!(e, WatchEffect::CancelRead {request_id} if *request_id == id(21))));
-        assert!(source.read_result(id(21), Err("late".into())).is_empty());
+        assert!(source.read_result(id(21), None).is_empty());
     }
     #[test]
     fn deferred_pulls_share_capacity_and_retire_without_reading() {
@@ -1112,7 +1104,7 @@ mod tests {
         viewer.update(vec![plan(Some(id(2)), vec![], true)], peers());
         viewer.read(key(), id(20), 7, 10);
         viewer.read(key(), id(21), 17, 10);
-        let failed = viewer.request_failed(id(20), "watch_path_unavailable");
+        let failed = viewer.request_failed(id(20));
         assert!(failed
             .iter()
             .any(|e| matches!(e, WatchEffect::Failed { request_id, .. } if *request_id == id(20))));
@@ -1138,7 +1130,7 @@ mod tests {
         source.control(id(2), pull);
         let response = source.read_result(
             id(20),
-            Ok(WatchReadResult {
+            Some(WatchReadResult {
                 mime_type: "video/mp4".into(),
                 total_size: Some(10),
                 bytes: vec![],

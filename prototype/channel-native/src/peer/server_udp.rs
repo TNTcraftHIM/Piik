@@ -33,10 +33,6 @@ impl ServerUdp {
         for &(bind, advertised) in bindings {
             if let Some(advertised) = advertised {
                 ensure!(
-                    bind.is_ipv4() == advertised.is_ipv4(),
-                    "UDP mapping address families differ"
-                );
-                ensure!(
                     !advertised.ip().is_unspecified() && advertised.port() != 0,
                     "UDP public address must be concrete"
                 );
@@ -63,7 +59,6 @@ impl ServerUdp {
                 mappings.push((local, advertised));
             }
         }
-        ensure!(!sockets.is_empty(), "No Server UDP listener available");
         Ok(Arc::new(Self {
             sockets,
             mappings,

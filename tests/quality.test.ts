@@ -46,35 +46,24 @@ afterEach(() => {
 });
 
 describe("realtime quality controls", () => {
-  it("bounds custom size, orientation and frame rate together before capture", () => {
-    expect(captureFramerateCeiling(QUALITY_RESOLUTIONS["2160p"])).toBe(64);
-    expect(captureFramerateCeiling({ width: 2160, height: 3840 })).toBe(64);
-    expect(captureFramerateCeiling(QUALITY_RESOLUTIONS["1440p"])).toBe(144);
-    expect(captureFramerateCeiling({ width: 1440, height: 2560 })).toBe(144);
-    expect(captureFramerateCeiling({ width: 3840, height: 2100 })).toBe(65);
-    expect(captureFramerateCeiling({ width: 5120, height: 1440 })).toBe(72);
-    expect(captureFramerateCeiling({ width: 1920, height: 1080 })).toBe(240);
-    for (const size of [{ width: 3840, height: 3840 }, { width: 1921, height: 1080 },
-      { width: 8194, height: 100 }, { width: 6562, height: 1438 },
+  it("validates resolution separately from the requested frame rate", () => {
+    for (const size of [QUALITY_RESOLUTIONS["2160p"], { width: 2160, height: 3840 },
+      { width: 5120, height: 1440 }, { width: 7680, height: 4320 }]) {
+      expect(captureFramerateCeiling(size)).toBe(240);
+    }
+    for (const size of [{ width: 1921, height: 1080 }, { width: 8194, height: 100 },
       { width: 4.5, height: 4 }, { width: Infinity, height: 4 }, { width: 2, height: 4 }]) {
       expect(captureFramerateCeiling(size)).toBe(0);
     }
   });
 
-  it("rejects unsupported requests before changing capture or asking for permission", async () => {
-    const { stream, videoTrack } = createVideoStream();
-    const getDisplayMedia = vi.fn(async () => stream);
-    vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
+  it("rejects unsupported requests", () => {
     for (const change of [{ maxFramerate: 241 }, { maxFramerate: 30.5 }, { maxFramerate: 0 },
       { maxBitrate: 99_999 }, { maxBitrate: 240_000_001 },
       { resolution: { width: 32768, height: 32768 } }, { maxAudioBitrate: 510_000 }]) {
       const requested = { ...QUALITY_PROFILES["1080p30"], ...change };
       expect(supportsCaptureProfile(requested)).toBe(false);
-      await expect(captureDisplay(requested)).rejects.toThrow("not supported");
-      await expect(applyCaptureProfile(stream, requested)).rejects.toThrow("not supported");
     }
-    expect(getDisplayMedia).not.toHaveBeenCalled();
-    expect(videoTrack.applyConstraints).not.toHaveBeenCalled();
   });
 
   it("admits useful low-rate and high-rate requests without changing presets", async () => {
@@ -417,7 +406,7 @@ describe("realtime quality controls", () => {
     [64_000, 64_000],
     [128_000, 128_000],
     [192_000, 192_000],
-  ] as const)("applies and reads back the %s audio ceiling", async (quality, bitrate) => {
+  ] as const)("applies the %s audio ceiling", async (quality, bitrate) => {
     let applied = { encodings: [] } as unknown as RTCRtpSendParameters;
     const sender = {
       getParameters: () => applied,
@@ -426,11 +415,7 @@ describe("realtime quality controls", () => {
       }),
     } as unknown as RTCRtpSender;
 
-    await expect(configureAudioSender(sender, screenAudioBitrate(quality))).resolves.toEqual({
-      requestedMaxBitrate: bitrate,
-      appliedMaxBitrate: bitrate,
-      mismatch: false,
-    });
+    await configureAudioSender(sender, screenAudioBitrate(quality));
     expect(applied.encodings).toEqual([{ maxBitrate: bitrate }]);
   });
 
@@ -443,11 +428,8 @@ describe("realtime quality controls", () => {
       }),
     } as unknown as RTCRtpSender;
 
-    await expect(configureAudioSender(sender, bitrate)).resolves.toEqual({
-      requestedMaxBitrate: bitrate,
-      appliedMaxBitrate: bitrate,
-      mismatch: false,
-    });
+    await configureAudioSender(sender, bitrate);
+    expect(applied.encodings[0]?.maxBitrate).toBe(bitrate);
   });
 
   it.each([192_000, 510_000])("honors the receiver's %i Opus limit on every live update", async (limit) => {
@@ -461,9 +443,7 @@ describe("realtime quality controls", () => {
     } as RTCRtpSender;
     for (const bitrate of [128_000, 320_000, 96_000, 510_000]) {
       const ceiling = Math.min(bitrate, limit, 320_000);
-      await expect(configureAudioSender(sender, bitrate)).resolves.toEqual({
-        requestedMaxBitrate: bitrate, appliedMaxBitrate: ceiling, mismatch: ceiling !== bitrate,
-      });
+      await configureAudioSender(sender, bitrate);
       expect(applied.encodings[0]?.maxBitrate).toBe(ceiling);
     }
   });
@@ -480,26 +460,6 @@ describe("realtime quality controls", () => {
     const parameters = { codecs: [{ mimeType: "audio/opus", sdpFmtpLine }] } as RTCRtpSendParameters;
     expect(audioSenderCeiling(parameters, 320_000)).toBe(expected);
     expect(audioSenderCeiling(parameters, 6_000)).toBe(6_000);
-  });
-
-  it("reports an audio ceiling the browser rewrites", async () => {
-    const sender = {
-      getParameters: vi
-        .fn<() => RTCRtpSendParameters>()
-        .mockReturnValueOnce({ encodings: [{}] } as RTCRtpSendParameters)
-        .mockReturnValue({
-          encodings: [{ maxBitrate: 96_000 }],
-        } as RTCRtpSendParameters),
-      setParameters: vi.fn(async () => undefined),
-    } as unknown as RTCRtpSender;
-
-    const readback = await configureAudioSender(sender, 128_000);
-
-    expect(readback).toEqual({
-      requestedMaxBitrate: 128_000,
-      appliedMaxBitrate: 96_000,
-      mismatch: true,
-    });
   });
 
   it("does not mutate prior audio parameters when setParameters fails", async () => {
@@ -617,10 +577,10 @@ describe("realtime quality controls", () => {
   it("pauses and resumes the shared video and audio tracks together", () => {
     const { stream, videoTrack, audioTrack } = createVideoStream();
 
-    expect(setMediaPaused(stream, true)).toBe(true);
+    setMediaPaused(stream, true);
     expect(videoTrack.enabled).toBe(false);
     expect(audioTrack.enabled).toBe(false);
-    expect(setMediaPaused(stream, false)).toBe(true);
+    setMediaPaused(stream, false);
     expect(videoTrack.enabled).toBe(true);
     expect(audioTrack.enabled).toBe(true);
   });

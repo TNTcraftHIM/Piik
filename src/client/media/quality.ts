@@ -79,19 +79,14 @@ export const MIN_VIDEO_BITRATE = 100_000;
 export interface VideoCaptureLimits {
   maxVideoResolution: QualityResolution;
   maxVideoPixels: number;
-  maxVideoMacroblocksPerSecond: number;
   maxVideoFramerate: number;
   maxVideoBitrate: number;
 }
 
-// Current output boundary, independent of descriptive wire bounds and UI presets.
-// H.264 Level 5.2 bounds frame area, processing rate and bitrate independently.
-// Keep a finite 240 fps scheduling budget; ultrawide/high-refresh inputs need
-// not fit a named preset. Actual output still depends on the source and encoder.
+// Shared request bounds. The active capture and encoder own actual output.
 export const VIDEO_CAPTURE_LIMITS: VideoCaptureLimits = {
   maxVideoResolution: { width: 8192, height: 8192 },
-  maxVideoPixels: 36_864 * 16 * 16,
-  maxVideoMacroblocksPerSecond: 2_073_600,
+  maxVideoPixels: 8192 * 8192,
   maxVideoFramerate: 240,
   maxVideoBitrate: 240_000_000,
 };
@@ -99,10 +94,8 @@ export const VIDEO_CAPTURE_LIMITS: VideoCaptureLimits = {
 export function captureFramerateCeiling(size: QualityResolution, limits = VIDEO_CAPTURE_LIMITS): number {
   if (![size.width, size.height].every(value => Number.isInteger(value) && value >= 4 && value % 2 === 0)
     || size.width > limits.maxVideoResolution.width || size.height > limits.maxVideoResolution.height
-    || size.width * size.height > limits.maxVideoPixels
-    || Math.ceil(size.width / 16) * Math.ceil(size.height / 16) * 256 > VIDEO_CAPTURE_LIMITS.maxVideoPixels) return 0;
-  return Math.floor(Math.min(limits.maxVideoFramerate, limits.maxVideoMacroblocksPerSecond /
-    (Math.ceil(size.width / 16) * Math.ceil(size.height / 16))));
+    || size.width * size.height > limits.maxVideoPixels) return 0;
+  return Math.floor(limits.maxVideoFramerate);
 }
 
 export function supportsCaptureProfile(profile: QualityProfile, limits = VIDEO_CAPTURE_LIMITS,
@@ -112,10 +105,6 @@ export function supportsCaptureProfile(profile: QualityProfile, limits = VIDEO_C
     profile.maxFramerate <= captureFramerateCeiling(profile.resolution, limits) &&
     profile.maxBitrate >= MIN_VIDEO_BITRATE && profile.maxBitrate <= limits.maxVideoBitrate &&
     screenAudioBitrate(profile.maxAudioBitrate) <= maxAudioBitrate;
-}
-
-function requireCaptureProfile(profile: QualityProfile): void {
-  if (!supportsCaptureProfile(profile)) throw new Error("Capture quality is not supported by this implementation");
 }
 
 export const QUALITY_PROFILES = {
@@ -197,12 +186,6 @@ export interface VideoSenderParameterReadback {
   mismatches: Array<keyof VideoSenderParameterValues>;
 }
 
-export interface AudioSenderParameterReadback {
-  requestedMaxBitrate: number;
-  appliedMaxBitrate: number | null;
-  mismatch: boolean;
-}
-
 export function screenAudioBitrate(
   bitrate: number | undefined,
 ): number {
@@ -253,7 +236,6 @@ function captureConstraints(profile: VideoCeiling): MediaTrackConstraints {
 }
 
 export async function captureDisplay(profile: QualityProfile, signal?: AbortSignal): Promise<MediaStream> {
-  requireCaptureProfile(profile);
   if (!navigator.mediaDevices?.getDisplayMedia) {
     throw new Error("getDisplayMedia unavailable");
   }
@@ -269,12 +251,7 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
     throw error;
   }
 
-  const videoTrack = stream.getVideoTracks()[0];
-  if (!videoTrack) {
-    stream.getTracks().forEach((track) => track.stop());
-    complete("failed", { reason: "no-video-track" });
-    throw new Error("display capture produced no video track");
-  }
+  const videoTrack = stream.getVideoTracks()[0]!;
   for (const audioTrack of stream.getAudioTracks()) {
     audioTrack.contentHint = "music";
   }
@@ -290,7 +267,6 @@ export type BrowserCaptureSource = "browser" | "camera";
 
 export async function captureBrowserSource(profile: QualityProfile, source: BrowserCaptureSource, deviceId = "", signal?: AbortSignal): Promise<MediaStream> {
   if (source !== "camera") return captureDisplay(profile, signal);
-  requireCaptureProfile(profile);
   const stream = await acquireUserMedia({ audio: false,
     video: cameraCaptureConstraints(profile.resolution, profile.maxFramerate, deviceId) }, signal);
   const track = stream.getVideoTracks()[0];
@@ -306,7 +282,6 @@ export async function applyCaptureProfile(
   stream: MediaStream,
   profile: QualityProfile,
 ): Promise<void> {
-  requireCaptureProfile(profile);
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     throw new Error("capture stream has no video track");
@@ -341,16 +316,12 @@ function videoTrackOwnsCaptureConstraints(track: MediaStreamTrack): boolean {
     "frameRate" in capabilities;
 }
 
-export function setMediaPaused(stream: MediaStream, paused: boolean): boolean {
-  const videoTrack = stream.getVideoTracks()[0];
-  if (!videoTrack) {
-    return false;
-  }
+export function setMediaPaused(stream: MediaStream, paused: boolean): void {
+  if (!stream.getVideoTracks()[0]) return;
   for (const track of stream.getTracks()) {
     track.enabled = !paused;
     debugTrack(track, { event: "pause", paused });
   }
-  return true;
 }
 
 function requestedScaleResolutionDownBy(
@@ -510,7 +481,7 @@ export function audioSenderCeiling(current: RTCRtpSendParameters, requestedMaxBi
 export async function configureAudioSender(
   sender: RTCRtpSender,
   requestedMaxBitrate: number,
-): Promise<AudioSenderParameterReadback> {
+): Promise<void> {
   const current = sender.getParameters();
   const parameters = {
     ...current,
@@ -521,11 +492,4 @@ export async function configureAudioSender(
   }
   parameters.encodings[0]!.maxBitrate = audioSenderCeiling(current, requestedMaxBitrate);
   await sender.setParameters(parameters);
-  const appliedMaxBitrate =
-    sender.getParameters().encodings[0]?.maxBitrate ?? null;
-  return {
-    requestedMaxBitrate,
-    appliedMaxBitrate,
-    mismatch: appliedMaxBitrate !== requestedMaxBitrate,
-  };
 }

@@ -141,7 +141,26 @@ export class HTMLVideoMedia implements WatchMedia {
   private mp4?: WatchMp4Media;
   private dash?: WatchDashMedia;
   private failure: Error | null = null;
-  constructor(url: string | ((signal: AbortSignal) => Promise<WatchResourceLease>) | WatchResourceSource, format?: WatchFormat, private timeline?: WatchTimeline) {
+  private directFile?: "file" | "unknown";
+  get needsFinitePreview(): boolean { return this.directFile !== undefined; }
+  private seekableRanges(): [number, number][] {
+    const { seekable } = this.video;
+    return Array.from({ length: seekable.length }, (_, index): [number, number] => [seekable.start(index), seekable.end(index)])
+      .filter(([start, end]) => Number.isFinite(start) && Number.isFinite(end) && end > start);
+  }
+  hasSeekableTimeline(position = this.video.currentTime): boolean {
+    const { duration } = this.video;
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position) || position < 0 || position > duration) return false;
+    return this.seekableRanges().some(([start, end]) => start <= position && position <= end);
+  }
+  async resolveDirectPreview(signal: AbortSignal): Promise<boolean> {
+    await this.setup;
+    signal.throwIfAborted();
+    if (!this.needsFinitePreview) return false;
+    if (this.directFile === "file") await this.ready(signal);
+    return this.directFile === "unknown" || !this.hasSeekableTimeline();
+  }
+  constructor(url: string | ((signal: AbortSignal) => Promise<WatchResourceLease>) | WatchResourceSource, format?: WatchFormat, private timeline?: WatchTimeline, allowDirectPreview = false) {
     this.video.addEventListener("volumechange", this.nativeVolumeChanged);
     this.syncOutput();
     if (this.detachOutput.getWaiting()) void this.detachOutput.ready.then(() => {
@@ -149,14 +168,14 @@ export class HTMLVideoMedia implements WatchMedia {
     });
     this.video.playsInline = true;
     this.video.preload = "auto";
-    this.setup = this.load(url, format).catch(error => {
+    this.setup = this.load(url, format, allowDirectPreview).catch(error => {
       if (this.lifetime.signal.aborted) return;
       this.failure = error instanceof Error ? error : new Error("watch_media_failed"); this.video.dispatchEvent(new Event("error"));
       throw error;
     });
     void this.setup.catch(() => {});
   }
-  private async load(source: string | ((signal: AbortSignal) => Promise<WatchResourceLease>) | WatchResourceSource, format?: WatchFormat): Promise<void> {
+  private async load(source: string | ((signal: AbortSignal) => Promise<WatchResourceLease>) | WatchResourceSource, format: WatchFormat | undefined, allowDirectPreview: boolean): Promise<void> {
     let url: string;
     if (format === "dash") {
       if (this.timeline === "program") throw new Error("watch_live_timeline_unsupported");
@@ -207,7 +226,9 @@ export class HTMLVideoMedia implements WatchMedia {
     const hlsProbe = probe?.format === "hls" ? probe : undefined;
     try {
       signal.throwIfAborted();
-      if (detected === "unknown" && this.timeline !== "media") throw new Error("watch_source_inspection_unavailable");
+      if (detected === "unknown" && this.timeline !== "media" && !allowDirectPreview)
+        throw new Error("watch_source_inspection_unavailable");
+      if (allowDirectPreview && (detected === "file" || detected === "unknown")) this.directFile = detected;
       if (detected === "hls") {
         if (hlsModule === undefined) hlsModule = await probeWatchHls();
         signal.throwIfAborted();
@@ -253,7 +274,9 @@ export class HTMLVideoMedia implements WatchMedia {
   async patch(value: WatchMediaPatch): Promise<void> {
     await this.setup;
     this.lifetime.signal.throwIfAborted();
-    if (value.position !== undefined) this.video.currentTime = this.hlsTimeline?.localPosition(value.position) ?? value.position;
+    if (value.position !== undefined)
+      this.video.currentTime = this.directFile ? watchSeekPosition(value.position, this.seekableRanges(), value.position - this.video.currentTime)
+        : this.hlsTimeline?.localPosition(value.position) ?? value.position;
     if (value.rate !== undefined) this.video.playbackRate = value.rate;
     if (value.paused !== undefined) {
       this.pendingOutputPlay = !value.paused;

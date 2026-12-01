@@ -106,8 +106,8 @@ function LocalSpeaker({ x, silent, waves = 1, animate = false }: {
   </>;
 }
 
-function AudioHint({ theme, action, maxPercent = 200 }: Parameters<HintScene>[0] & {
-  action: "volume" | "mute" | "unmute"; maxPercent?: 100 | 200;
+function AudioHint({ theme, action }: Parameters<HintScene>[0] & {
+  action: "volume" | "mute" | "unmute";
 }) {
   const volume = action === "volume";
   return <>
@@ -120,7 +120,7 @@ function AudioHint({ theme, action, maxPercent = 200 }: Parameters<HintScene>[0]
         <LocalSpeaker x={x} waves={index || !volume ? 3 : 1} silent={silent ? "muted" : undefined} animate={index === 1} />
         <Pawn x={x + 123} yb={79} s={11} color={YOU} eyes className={index && !silent ? "vls-pb-listen" : undefined} />
         {volume ? <text x={x + 60} y={86} textAnchor="middle" fill="var(--ink)"
-          fontFamily="inherit" fontSize={13} fontWeight={700}>{index ? maxPercent : maxPercent / 2}%</text> : null}
+          fontFamily="inherit" fontSize={13} fontWeight={700}>{index ? 200 : 100}%</text> : null}
       </g>;
     })}
   </>;
@@ -287,7 +287,6 @@ export const PLAYBACK_SCENES: Record<PlaybackHintKind, HintScene> = {
   "hint-local-play": (props) => <PlaybackHint {...props} paused={false} />,
   "hint-local-pause": (props) => <PlaybackHint {...props} paused />,
   "hint-volume": (props) => <AudioHint {...props} action="volume" />,
-  "hint-volume-basic": (props) => <AudioHint {...props} action="volume" maxPercent={100} />,
   "hint-mute": (props) => <AudioHint {...props} action="mute" />,
   "hint-unmute": (props) => <AudioHint {...props} action="unmute" />,
   "hint-no-audio": NoAudioHint,

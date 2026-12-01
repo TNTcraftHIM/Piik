@@ -19,7 +19,7 @@ a nickname, you can select **Skip** and edit your profile later.
 
 ## Choose your interface
 
-**Full** is the default. Choose **More options → Interface → Minimal** to keep the picture central.
+**Full** is the default. Choose **Minimal** in the room overview to keep the picture central.
 Use **Start sharing** from the site overview, select a source, then open the
 invitation beside the room name. The room list and chat open on demand.
 Both layouts keep controls for joined voice and the room tool.
@@ -63,8 +63,9 @@ grant access only to their room. Switching to public keeps an existing private
 key, but ordinary public access does not grant later private access. Resetting
 a private invitation invalidates its old links without revoking admitted users. To replace
 its link, expand **Reset room invitation**, then select **Confirm invitation reset**.
-Rooms with a password also offer **Password-required link**. New visitors use that password;
-people who already have access can enter directly.
+For a room with a password, its owner chooses **Password-free invitation** or
+**Password-required link**. New visitors on the password-required link enter
+that password; people who already have access can enter directly.
 The site owner opens **Site settings** by selecting the site name above the room
 list. The option **Ask members without a nickname to choose one** is off by default.
 
@@ -218,9 +219,8 @@ owns platform requirements.
   picture. Viewers hear it without joining room voice. It ends when the share stops.
 - **Room voice** is a separate conversation with its own membership and listening controls.
 
-Enabling commentary and room voice together can send your voice twice. Keep
-the one you need. Use headphones; system-sound capture can also recapture
-voices playing in your browser. See [sharing sound controls](./sharing.md#exclude-a-voice-app-from-screen-audio).
+Use headphones; system-sound capture can also recapture voices playing in your
+browser. See [sharing sound controls](./sharing.md#exclude-a-voice-app-from-screen-audio).
 
 ## Keep the room beside a picture or game
 

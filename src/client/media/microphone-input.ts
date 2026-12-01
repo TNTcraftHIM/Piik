@@ -28,7 +28,6 @@ export class MicrophoneInput {
   private gateNode: AudioWorkletNode | null = null;
   private gateSettings: VoiceGateSettings = { mode: "push", threshold: SPEAKING_LEVEL, pressed: false };
   private gateOpen = false;
-  private configuring = false;
   onProcessingError?: (error: "voice_noise_processing_failed" | "voice_gate_failed") => void;
   private readonly samples = new Float32Array(256);
   private readonly lifetime = new AbortController();
@@ -63,10 +62,8 @@ export class MicrophoneInput {
   /** Prepare before committing; the existing voice owner supplies the capture policy. */
   async configure(captured: MediaStream, enhanced: boolean): Promise<void> {
     if (this.signal.aborted) throw new DOMException('Microphone closed', 'AbortError');
-    if (this.configuring) throw new Error('microphone_processing_busy');
     if (enhanced && !supportsStrongerSuppression()) throw new Error('voice_noise_processing_unsupported');
     if (captured === this.captured && enhanced === Boolean(this.suppressor)) return;
-    this.configuring = true;
     let prepared: AudioWorkletNode | null = null;
     try {
       if (enhanced && !this.suppressor) prepared = await this.worklet(noiseWorkletURL, 'NoiseSuppressorWorklet', {
@@ -89,7 +86,6 @@ export class MicrophoneInput {
       if (this.signal.aborted) throw error;
       throw new Error('voice_noise_processing_failed', { cause: error });
     } finally {
-      this.configuring = false;
       if (prepared) retireWorklet(prepared);
     }
   }
@@ -100,7 +96,6 @@ export class MicrophoneInput {
    */
   async gate(mode: MicrophoneMode): Promise<void> {
     if (this.signal.aborted) throw new DOMException('Microphone closed', 'AbortError');
-    if (this.configuring) throw new Error('microphone_processing_busy');
     const current = this.gateNode;
     if (mode === "open") {
       if (!current) return;
@@ -111,7 +106,6 @@ export class MicrophoneInput {
     }
     this.gateSettings = { ...this.gateSettings, mode, pressed: false };
     if (current) { current.port.postMessage(this.gateSettings); return; }
-    this.configuring = true;
     let prepared: AudioWorkletNode | null = null;
     try {
       prepared = await this.worklet(gateWorkletURL, VOICE_GATE_PROCESSOR, { numberOfInputs: 1, numberOfOutputs: 1 });
@@ -129,7 +123,6 @@ export class MicrophoneInput {
       if (this.signal.aborted) throw error;
       throw new Error('voice_gate_failed', { cause: error });
     } finally {
-      this.configuring = false;
       if (prepared) retireWorklet(prepared);
     }
   }

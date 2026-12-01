@@ -3,7 +3,7 @@ mod support;
 use piik_channel_core::wire::ReplyResult;
 use piik_channel_core::{
     conversation::{
-        verify, verify_delivery, ConversationAddress, ConversationCommand, ConversationRecord,
+        verify, ConversationAddress, ConversationCommand, ConversationRecord,
         ConversationReply, ConversationRequest, ConversationView, SessionSigner, SignedPacket,
     },
     wire::{Event, RoomAccess},
@@ -212,10 +212,6 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
     let mut confirmed = None;
     for retry in [false, true] {
         let forwarded = relay(&mut network, reader, owner, &packet);
-        assert_eq!(
-            verify_delivery(&forwarded, owner_session, network.state(owner)).unwrap(),
-            address
-        );
         let mut described = serde_json::to_value(network.state(owner)).unwrap();
         described["watchActivities"] = json!([{"playback":{"timeline":"future-timeline"}}]);
         described["pairs"] = json!([{"futureTransport":true}]);
@@ -238,7 +234,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
         for reply in replies {
             let returned = signer.sign(owner_session, &reply).unwrap();
             let returned = relay(&mut network, owner, reader, &returned);
-            verify_delivery(&returned, reader_session, network.state(reader)).unwrap();
+            serde_json::from_value::<ConversationView>(serde_json::to_value(network.state(reader)).unwrap()).unwrap().verify(&returned, reader_session).unwrap();
             let parsed: ConversationReply = verify(&returned, signer.signing_key()).unwrap();
             if let ConversationRecord::Confirmed { message, inserted } = parsed.content() {
                 assert_eq!(*inserted, !retry);
@@ -384,7 +380,7 @@ fn signed_conversation_uses_domain_carriage_without_payload_grants_or_a_second_c
     let policy = network.policy(&room);
     network.restore_room(owner, policy);
     rejected(&mut network, reader, &packet, "invalid_conversation_scope");
-    assert!(verify_delivery(&packet, owner_session, network.state(owner)).is_err());
+    assert!(serde_json::from_value::<ConversationView>(serde_json::to_value(network.state(owner)).unwrap()).unwrap().verify(&packet, owner_session).is_err());
     network.authority.disconnect(owner, 113);
     rejected(&mut network, reader, &packet, "room_host_offline");
 }

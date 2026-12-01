@@ -11,7 +11,7 @@ import { ChannelUser } from "./ChannelUser";
 import { roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
 import { can } from "../protocol";
 
-const MAX_FACES = 4;
+const MAX_FACES = 3;
 
 /** Room presence shares its identity projection with the couch. */
 export function ChannelRoomListItem({ channel, room, selected, settingsOpen, unopened, onSelect, onManage, ordering, compact = false }: {
@@ -27,7 +27,7 @@ export function ChannelRoomListItem({ channel, room, selected, settingsOpen, uno
   const present = state && !ordering && can(room, "read") && room.available
     ? roomPeople(state, room.id, channel.profiles, channel) : [];
   const duplicates = duplicateMemberNames(present);
-  const shownFaces = present.length > MAX_FACES ? MAX_FACES - 1 : present.length;
+  const shownFaces = Math.min(present.length, MAX_FACES);
   const showPeople = !compact && present.length > 0;
   const screens = state?.publications.filter(source => source.roomId === room.id && source.kind === "screen") ?? [];
   const watches = state?.watchActivities.filter(source => source.roomId === room.id) ?? [];

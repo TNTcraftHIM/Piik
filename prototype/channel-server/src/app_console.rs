@@ -138,19 +138,6 @@ fn text(language: Option<&str>, english: &str, chinese: &str) -> String {
     }
 }
 
-fn display_address(value: &str) -> Option<String> {
-    let mut url = url::Url::parse(value).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    url.set_query(None);
-    url.set_fragment(None);
-    Some(url.to_string())
-}
-
 pub(super) fn site_addresses(
     language: Option<&str>,
     local: Option<&str>,
@@ -167,7 +154,6 @@ pub(super) fn site_addresses(
         (invitation_english, invitation_chinese, invitation),
     ]
     .map(|(english, chinese, value)| {
-        let address = display_address(value?)?;
-        Some(format!("{}\n  {address}", text(language, english, chinese)))
+        Some(format!("{}\n  {}", text(language, english, chinese), value?))
     })
 }

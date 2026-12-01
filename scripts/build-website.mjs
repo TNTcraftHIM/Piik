@@ -119,7 +119,6 @@ const outputPath = path => relative(fileURLToPath(output), resolve(path)).replac
 for (const [path, metadata] of Object.entries(pageAssets.metafile.outputs)) {
   if (!metadata.entryPoint) continue;
   const name = entries.get(resolve(metadata.entryPoint));
-  if (!name) throw new Error(`Unknown website entry: ${metadata.entryPoint}`);
   assets.set(name + extname(path), outputPath(path));
 }
 for (const [page, base] of [

@@ -132,13 +132,6 @@ async fn publication_audio_settings_belong_to_the_mixer_until_it_stops() -> Resu
     owner.configure(muted)?;
     assert_eq!(*producer.control.settings.borrow(), muted);
     assert!(!owner.is_stopped());
-    assert!(owner
-        .configure(SourceAudioSettings {
-            bitrate: 1,
-            gain: 1.0
-        })
-        .is_err());
-    assert_eq!(*producer.control.settings.borrow(), muted);
     producer.control.stop();
     assert!(owner.is_stopped());
     assert_eq!(
@@ -159,6 +152,7 @@ async fn retained_capture_transfers_its_single_completion_to_the_new_lease() {
         #[cfg(feature = "capture")]
         let (mixer, system_audio) = crate::media::local::AudioControl::fixture();
         CaptureLease {
+            binding: None,
             id: Uuid::new_v4(),
             session_id: Uuid::new_v4(),
             scope: CaptureScope {

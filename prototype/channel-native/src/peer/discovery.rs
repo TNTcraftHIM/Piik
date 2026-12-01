@@ -91,15 +91,25 @@ impl IceServerUrl {
 }
 pub(super) struct Config {
     pub(super) bases: Vec<Base>,
+    updates: mpsc::Receiver<Base>,
+    generation: String,
     urls: Vec<IceServerUrl>,
     linear: Option<Arc<Mutex<linear::Linear>>>,
 }
 impl Config {
-    pub fn new(bases: Vec<Base>, urls: &[IceServerUrl], linear_ufrag: Option<String>) -> Self {
+    pub fn new(
+        bases: Vec<Base>,
+        urls: &[IceServerUrl],
+        generation: String,
+        linear: bool,
+        updates: mpsc::Receiver<Base>,
+    ) -> Self {
         Self {
             bases,
+            updates,
             urls: urls.iter().filter(|url| !url.is_turn).cloned().collect(),
-            linear: linear_ufrag.map(|ufrag| Arc::new(Mutex::new(linear::Linear::new(ufrag)))),
+            linear: linear.then(|| Arc::new(Mutex::new(linear::Linear::new(generation.clone())))),
+            generation,
         }
     }
 }
@@ -169,15 +179,22 @@ pub(super) fn route(engines: &mut HashMap<Uuid, Box<Engine>>, packet: &Datagram)
 }
 
 pub(super) async fn gather(handle: Transport, config: Config) {
-    let mut dns: FuturesUnordered<_> = config
-        .urls
-        .into_iter()
-        .map(|url| async move {
+    gather_with(handle, config, |url| tokio::net::lookup_host((url.host, url.port))).await;
+}
+
+async fn gather_with<F, A>(handle: Transport, mut config: Config, lookup: impl Fn(IceServerUrl) -> F)
+where
+    F: std::future::Future<Output = std::io::Result<A>>,
+    A: IntoIterator<Item = SocketAddr>,
+{
+    let resolve = || config.urls.iter().cloned().map(|url| {
+        let query = lookup(url);
+        async move {
             // Reuse the existing finite preparation lookup window. DNS waits do
             // not hold the pump or serialize other configured fallback servers.
             tokio::time::timeout(
                 Duration::from_secs(5),
-                tokio::net::lookup_host((url.host.as_str(), url.port)),
+                query,
             )
             .await
             .ok()
@@ -185,24 +202,73 @@ pub(super) async fn gather(handle: Transport, config: Config) {
             .map(|addresses| {
                 let mut families = HashSet::new();
                 addresses
+                    .into_iter()
                     .filter(|address| families.insert(address.is_ipv4()))
                     .take(2)
                     .collect::<Vec<_>>()
             })
-        })
-        .collect();
+        }
+    }).collect::<FuturesUnordered<_>>();
+    let mut dns = resolve();
     let mut probes = FuturesUnordered::new();
     let mut attempted = HashSet::new();
-    while !dns.is_empty() || !probes.is_empty() {
+    let mut servers = Vec::new();
+    let mut refreshed = Vec::new();
+    let mut watching = true;
+    let mut initial = true;
+    let mut resolve_on_change = false;
+    let mut probe = |probes: &mut FuturesUnordered<_>, base: &Base, server: SocketAddr, late: bool| {
+        if attempted.len() < super::super::MAX_ICE_CANDIDATES
+            && base.local.is_ipv4() == server.is_ipv4()
+            && attempted.insert((base.local, server))
+        {
+            let linear = config.linear.as_ref().filter(|_| base.local.is_ipv4() && !late);
+            probes.push(binding(
+                handle.clone(),
+                base.clone(),
+                server,
+                linear.cloned(),
+                late.then(|| config.generation.clone()),
+            ));
+        }
+    };
+    while watching || !dns.is_empty() || !probes.is_empty() {
+        // Coalesce interface additions during a lookup. A fresh base still
+        // gets one resolution on the changed network if no IPv4 result arrived.
+        if dns.is_empty() && resolve_on_change {
+            resolve_on_change = false;
+            if watching && !servers.iter().any(SocketAddr::is_ipv4) {
+                initial = false;
+                dns = resolve();
+            }
+        }
         tokio::select! {
             Some(addresses)=dns.next(),if !dns.is_empty()=> {
                 for server in addresses.into_iter().flatten() {
-                    for base in &config.bases {
-                        if attempted.len() >= super::super::MAX_ICE_CANDIDATES { break; }
-                        if base.local.is_ipv4() != server.is_ipv4() || !attempted.insert((base.local,server)) { continue; }
-                        let linear = config.linear.as_ref().filter(|_| base.local.is_ipv4());
-                        probes.push(binding(handle.clone(),base.clone(),server,linear));
+                    if servers.contains(&server) { continue; }
+                    servers.push(server);
+                    if initial {
+                        for base in &config.bases {
+                            probe(&mut probes, base, server, false);
+                        }
                     }
+                    for base in &refreshed {
+                        probe(&mut probes, base, server, true);
+                    }
+                }
+            }
+            update=config.updates.recv(),if watching => {
+                if let Some(base) = update {
+                    for &server in &servers {
+                        probe(&mut probes, &base, server, true);
+                    }
+                    if !servers.iter().any(SocketAddr::is_ipv4) {
+                        resolve_on_change = true;
+                    }
+                    if !dns.is_empty() || resolve_on_change { refreshed.push(base); }
+                } else {
+                    watching = false;
+                    if !initial { dns.clear(); }
                 }
             }
             Some(result)=probes.next(),if !probes.is_empty()=> {
@@ -256,7 +322,8 @@ async fn binding(
     handle: Transport,
     base: Base,
     server: SocketAddr,
-    linear: Option<&Arc<Mutex<linear::Linear>>>,
+    linear: Option<Arc<Mutex<linear::Linear>>>,
+    generation: Option<String>,
 ) -> Result<()> {
     let local = base.local;
     let mut request = Message::new();
@@ -269,26 +336,36 @@ async fn binding(
         server,
         replies,
     };
+    let started_in = generation.clone();
     handle
         .call(move |e| {
-            ensure!(
-                e.discovery_routes.len() < super::super::MAX_ICE_CANDIDATES,
-                "STUN discovery route limit"
-            );
+            if let Some(ufrag) = started_in {
+                ensure!(
+                    e.refreshed_bases.is_some()
+                        && e.rtc.direct_api().local_ice_credentials().ufrag == ufrag,
+                    "interface discovery retired"
+                );
+            }
             e.discovery_routes.insert(transaction, route);
             Ok(())
         })
         .await?;
     let mut slot = None;
     let result = observe(&base, server, request, incoming, || {
-        slot = linear.and_then(|state| state.lock().unwrap().sent(local, server));
+        slot = linear.as_ref().and_then(|state| state.lock().unwrap().sent(local, server));
     })
     .await;
     let mapped = result.as_ref().ok().copied();
-    let linear = linear.cloned();
     handle
         .call(move |e| {
             e.discovery_routes.remove(&transaction);
+            if let Some(ufrag) = generation {
+                if e.refreshed_bases.is_none()
+                    || e.rtc.direct_api().local_ice_credentials().ufrag != ufrag
+                {
+                    return Ok(());
+                }
+            }
             let registered = match mapped {
                 Some(mapped) => e
                     .rtc
@@ -383,6 +460,78 @@ async fn observe(
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "android"))]
+    #[tokio::test]
+    async fn new_ipv4_base_resolves_again_after_empty_dns_and_retires_with_watcher() -> Result<()> {
+        use crate::peer::{server_udp::ServerUdp, tests::support::endpoint};
+
+        let fixed = ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;
+        let runtime = Runtime::new(Some(fixed));
+        let (peer, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (updates, receiver) = mpsc::channel(1);
+        let (base, generation) = peer.call(move |engine| {
+            engine.refreshed_bases = Some(updates);
+            let socket = engine.sockets[0].clone();
+            Ok((Base { local: socket.local_addr()?, socket }, engine.rtc.direct_api().local_ice_credentials().ufrag))
+        }).await?;
+        let mut ice = IceServer::default();
+        ice.urls.push("stun:observer.invalid:3478".into());
+        let config = Config::new(vec![], &urls(&[ice]), generation.clone(), false, receiver);
+        let (queries, mut requests) = mpsc::unbounded_channel::<oneshot::Sender<Vec<SocketAddr>>>();
+        let mut discovery = Box::pin(gather_with(peer.clone(), config, move |_| {
+            let (reply, addresses) = oneshot::channel();
+            queries.send(reply).unwrap();
+            async move { Ok(addresses.await.unwrap()) }
+        }));
+        assert!(futures_util::poll!(&mut discovery).is_pending());
+        requests.try_recv()?.send(vec![]).unwrap();
+        assert!(futures_util::poll!(&mut discovery).is_pending());
+        assert!(requests.try_recv().is_err());
+
+        let local = base.local;
+        peer.call(move |engine| {
+            engine.refreshed_bases.as_ref().unwrap().try_send(base).unwrap();
+            Ok(())
+        }).await?;
+        assert!(futures_util::poll!(&mut discovery).is_pending());
+        let observer = UdpSocket::bind("127.0.0.1:0").await?;
+        requests.try_recv()?.send(vec![observer.local_addr()?]).unwrap();
+        let task = tokio::spawn(discovery);
+        let mapped: SocketAddr = "203.0.113.5:41000".parse()?;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut bytes = [0; 1024];
+            let (size, from) = observer.recv_from(&mut bytes).await?;
+            assert_eq!(from, local);
+            let mut request = Message::new();
+            request.unmarshal_binary(&bytes[..size])?;
+            let mut response = Message::new();
+            response.build(&[
+                Box::new(BINDING_SUCCESS), Box::new(request.transaction_id),
+                Box::new(XorMappedAddress { ip: mapped.ip(), port: mapped.port() }),
+            ])?;
+            observer.send_to(&response.raw, from).await?;
+            while let Some(event) = events.recv().await {
+                if let Event::Candidate(_, c, None) = event {
+                    if c.addr() == mapped {
+                        assert_eq!(c.local(), local);
+                        assert_eq!(c.ufrag(), Some(generation.as_str()));
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }
+            }
+            anyhow::bail!("candidate stream closed");
+        }).await??;
+        peer.call(|engine| {
+            engine.stop_host_refresh();
+            Ok(())
+        }).await?;
+        tokio::time::timeout(Duration::from_secs(2), task).await??;
+        assert!(requests.recv().await.is_none());
+        peer.close().await?;
+        runtime.close().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn ordinary_transactions_emit_one_linear_batch_without_registering_fake_local_mappings(
     ) -> Result<()> {
@@ -421,7 +570,8 @@ mod tests {
                 peer.clone(),
                 base.clone(),
                 server.local_addr()?,
-                Some(&linear),
+                Some(linear.clone()),
+                None,
             ));
             let mut bytes = [0; 1024];
             let (n, from) = tokio::select! {
@@ -556,7 +706,7 @@ mod tests {
                     .push(format!("stun:{}", server.local_addr()?));
                 servers.push(server);
             }
-            let config = Config::new(bases, &urls(&[configured]), Some(generation.clone()));
+            let config = Config::new(bases, &urls(&[configured]), generation.clone(), true, mpsc::channel(1).1);
             let mut discovery = tokio::spawn(gather(peer.clone(), config));
 
             let mut requests = [[None; 2]; 3];
@@ -722,7 +872,7 @@ mod tests {
             assert_eq!(result.password, "configured-password");
             parsed.push(result.clone());
         }
-        let stun = Config::new(Vec::new(), &parsed, None);
+        let stun = Config::new(Vec::new(), &parsed, String::new(), false, mpsc::channel(1).1);
         assert_eq!(stun.urls.len(), 9);
         assert!(stun.urls.iter().all(|url| !url.is_turn));
         Ok(())

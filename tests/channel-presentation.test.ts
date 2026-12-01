@@ -1,7 +1,7 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { memberName } from "../src/client/channel/member-name";
 import { historyProfileIds } from "../src/client/channel/message-history";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChannelRoomListItem } from "../src/client/channel/components/ChannelRoomListItem";
@@ -10,9 +10,11 @@ import { ChannelActivityIndicators } from "../src/client/channel/components/Chan
 import type { ChannelController } from "../src/client/channel/types";
 import { firstUnreadMessageId, messageDateFormats, roomActivityPeople, roomPeople, roomSessionViewing, receivingUdpPreparation, screenAudience, screenTitle, watchAudience } from "../src/client/channel/presentation";
 import { messageSchema, snapshotSchema, watchActivitySchema } from "../src/client/channel/protocol";
-import { say, t, type CopyKey } from "../src/client/ui/copy";
+import { say, setCopy, t, type CopyKey } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { AppPageMedia, type WatchMedia } from "../src/client/channel/watch-media";
+
+beforeEach(() => setCopy({ lang: "zh" }));
 
 const english = (key: CopyKey) => t("en", key);
 const chinese = (key: CopyKey) => t("zh", key);

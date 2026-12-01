@@ -151,7 +151,6 @@ impl Drop for Popup {
     }
 }
 struct PageView {
-    process_failed_token: i64,
     popups: Rc<RefCell<VecDeque<Popup>>>,
     // Both WebViews drop before their native window.
     caption: caption::Caption,
@@ -199,9 +198,6 @@ impl PageView {
 
 impl Drop for PageView {
     fn drop(&mut self) {
-        unsafe {
-            let _ = self.view.webview().remove_ProcessFailed(self.process_failed_token);
-        }
         let pending = std::mem::take(&mut *self.popups.borrow_mut());
         drop(pending);
         self.media.borrow().retired.send_replace(true);
@@ -1256,7 +1252,6 @@ fn page_view(
     let popup_events = events.clone();
     let window_id = window.id();
     let failures = events.clone();
-    let mut process_failed_token = 0;
     unsafe {
         website_permissions(&view)?;
         view.webview().add_NewWindowRequested(
@@ -1307,11 +1302,10 @@ fn page_view(
                 }
                 Ok(())
             })),
-            &mut process_failed_token,
+            &mut Default::default(),
         )?;
     }
     Ok(PageView {
-        process_failed_token,
         popups,
         caption,
         view,

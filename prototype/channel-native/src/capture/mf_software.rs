@@ -13,7 +13,7 @@ use windows::{
     },
 };
 
-use super::worker::MAX_AU;
+use crate::media::MAX_AU;
 
 pub(super) struct AccessUnit {
     pub bytes: Vec<u8>,
@@ -88,7 +88,6 @@ pub(super) struct Encoder {
 
 impl Encoder {
     pub fn new(settings: Settings) -> Result<Self> {
-        settings.validate()?;
         let com = Com::start()?;
         unsafe {
             let activation = Activation::find()?
@@ -134,7 +133,6 @@ impl Encoder {
     }
 
     pub fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
-        ensure!(bitrate > 0, "H264 bitrate must be positive");
         unsafe {
             self.api
                 .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate))?;
@@ -267,10 +265,6 @@ impl Encoder {
             let keyframe = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
             let buffer = sample.ConvertToContiguousBuffer()?;
             let length = buffer.GetCurrentLength()? as usize;
-            ensure!(
-                length > 0 && length <= MAX_AU,
-                "software H264 AU exceeds bound"
-            );
             let mut pixels = ptr::null_mut();
             buffer.Lock(&mut pixels, None, None)?;
             let mut bytes = slice::from_raw_parts(pixels, length).to_vec();
@@ -332,6 +326,5 @@ fn declare_sdr_color(bytes: &mut Vec<u8>) -> Result<()> {
     for (range, sps) in replacements.into_iter().rev() {
         bytes.splice(range, sps);
     }
-    ensure!(bytes.len() <= MAX_AU, "software H264 AU exceeds bound");
     Ok(())
 }

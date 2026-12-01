@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { assertAppBundleLayout, collectAppBundleLayout } from "../scripts/app-bundle-layout.mjs";
+import { collectAppBundleLayout } from "../scripts/app-bundle-layout.mjs";
 import { appPackageTarget } from "../scripts/app-package-targets.mjs";
 
 function fixture() {
@@ -12,7 +12,7 @@ function fixture() {
 }
 
 describe("App bundle layout", () => {
-  it("embeds the complete deterministic package tree and detects later changes", () => {
+  it("embeds the complete deterministic package tree", () => {
     const root = fixture();
     const entrypoint = appPackageTarget("windows-amd64")!.appName;
     try {
@@ -30,15 +30,6 @@ describe("App bundle layout", () => {
         { path: "web/index.html", kind: "file" },
       ] });
       expect(JSON.stringify(layout)).not.toContain(root);
-      expect(() => assertAppBundleLayout(root, layout)).toThrow("entrypoint must be a file");
-      writeFileSync(join(root, entrypoint), "executable");
-      expect(() => assertAppBundleLayout(root, layout)).not.toThrow();
-      writeFileSync(join(root, ".extra"), "late resource");
-      expect(() => assertAppBundleLayout(root, layout)).toThrow("entries changed");
-      rmSync(join(root, ".extra"));
-      rmSync(join(root, "web", ".hidden"));
-      expect(() => assertAppBundleLayout(root, layout)).toThrow("entries changed");
-      rmSync(join(root, entrypoint));
       mkdirSync(join(root, entrypoint));
       expect(() => collectAppBundleLayout(root, entrypoint, { pendingEntrypoint: true }))
         .toThrow("entrypoint must be a file");

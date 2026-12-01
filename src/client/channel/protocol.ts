@@ -150,6 +150,7 @@ export const snapshotSchema = z.object({
   // Where people outside this site are invited to. Absent while the site has no such address:
   // the page's own address is not a substitute, since nobody else may be able to open it.
   invitationOrigin: z.string().url().optional(),
+  invitationStatus: z.string().optional(),
 });
 export const signalSchema = z.object({
   udp: z.never().optional(),
@@ -172,8 +173,6 @@ const receivedSignalSchema = z.union([
   signalSchema,
 ]);
 export const channelTopologySchema = z.object({
-  serviceAvailable: z.boolean(),
-  serviceEnabled: z.boolean(),
   bindingId: id,
   transitSession: id.nullable(),
   sessionIds: z.array(id),
@@ -181,7 +180,7 @@ export const channelTopologySchema = z.object({
     .refine(pair => pair.first < pair.second)),
   screen: z.object({ publicationId: id, sourceSessionId: id, edges: z.array(z.object({
     sender: id, receiver: id, selected: z.boolean(), proof: shortWireKey.nullable(),
-    presented: z.boolean().nullable(), presentation: z.boolean(),
+    presentation: z.boolean(),
   })) }).nullable(),
 });
 export type ChannelTopology = z.infer<typeof channelTopologySchema>;
@@ -288,8 +287,6 @@ export class ChannelEventDecoder {
     if (wireBytes > CHANNEL_EVENT_BYTES) throw new Error("Channel event exceeds frame limit");
     const { type } = typeHeaderSchema.parse(raw);
     if (!eventTypes.has(type)) return;
-    if (wireBytes > 1024 * 1024 && record(raw) && type === "reply" && record(raw.result) && raw.result.type === "profiles")
-      throw new Error("Profile page exceeds frame limit");
     let fullBytes = wireBytes;
     if (record(raw) && (raw.type === "welcome" || raw.type === "state") && record(raw.state)) {
       const channel = raw.state.channel;

@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { Btn } from "../../components/living/primitives";
 import { formatMediaTime } from "../../media/media-time";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
-import { watchSeekPosition, watchVolumeLocked, type WatchMedia } from "../watch-media";
+import { HTMLVideoMedia, watchSeekPosition, watchVolumeLocked, type WatchMedia } from "../watch-media";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 
 export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, children }: {
@@ -17,8 +17,11 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
   const presentation = media.presentation;
   const video = presentation?.kind === "video" ? presentation.element : undefined;
   const audio = presentation?.kind === "video" ? presentation.audio ?? presentation.element : undefined;
+  const needsFinitePreview = media instanceof HTMLVideoMedia && media.needsFinitePreview;
+  const [shareable, setShareable] = useState(false);
   const [paused, setPaused] = useState(true);
   const [position, setPosition] = useState(0);
+  const [duration, setDuration] = useState(NaN);
   const [seekWindow, setSeekWindow] = useState({ start: 0, end: 0 });
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
@@ -28,8 +31,10 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
     const host = container.current;
     if (!host || !video || !audio) return;
     const update = () => {
+      if (media instanceof HTMLVideoMedia && media.needsFinitePreview) setShareable(media.hasSeekableTimeline());
       setPaused(video.paused);
       setPosition(video.currentTime);
+      setDuration(video.duration);
       const seekable = video.seekable, last = seekable.length - 1;
       setSeekWindow(last < 0 ? { start: 0, end: 0 } : {
         start: seekable.start(0), end: seekable.end(last),
@@ -37,7 +42,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       setVolume(video.volume);
       setMuted(audio.muted);
     };
-    const events = ["durationchange", "timeupdate", "progress", "play", "pause", "volumechange"];
+    const events = ["loadedmetadata", "durationchange", "loadeddata", "canplay", "timeupdate", "progress", "seeked", "play", "pause", "volumechange"];
     host.append(video);
     events.forEach(event => video.addEventListener(event, update));
     update();
@@ -45,17 +50,24 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       events.forEach(event => video.removeEventListener(event, update));
       if (video.parentElement === host) host.removeChild(video);
     };
-  }, [video, audio]);
+  }, [video, audio, media]);
 
+  const waiting = needsFinitePreview && !shareable;
+  const finiteDuration = Number.isFinite(duration) && duration > 0;
+  const elapsed = finiteDuration ? position : position - seekWindow.start;
+  const total = finiteDuration ? duration : seekWindow.end - seekWindow.start;
+  const rangeFill = seekWindow.end > seekWindow.start
+    ? Math.min(100, Math.max(0, 100 * (position - seekWindow.start) / (seekWindow.end - seekWindow.start))) : 0;
   return <div className="c3-settings-panels c3-private-watch-preview">
     <div className="c3-private-watch-content">
       <h3 ref={heading} tabIndex={-1}>{t("screen.localPreview")}</h3>
       {sourceName && <p className="lr-source-option-copy"><strong>{sourceName}</strong></p>}
-      <p>{t("watch.privatePreviewHelp")}</p>
+      <p>{t(waiting ? "watch.privatePreviewWaiting" : "watch.privatePreviewHelp")}</p>
       {video && audio && <>
         <div className="c3-private-watch-picture" ref={container} />
         <div className="c3-watch-timeline">
-          <input type="range" aria-label={t("watch.privatePreviewPosition")} min={seekWindow.start}
+          <input className="lr-range" type="range" style={{ "--range-fill": `${rangeFill}%` } as CSSProperties}
+            aria-label={t("watch.privatePreviewPosition")} min={seekWindow.start}
             max={seekWindow.end} step="any" value={position} disabled={busy || seekWindow.end <= seekWindow.start}
             onChange={event => {
               const time = Number(event.currentTarget.value);
@@ -76,8 +88,8 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
             <AudioVolumeControl label="playback.volumeBasic" max={1} compact disabled={busy} volume={volume}
               onVolume={level => { video.volume = level; audio.muted = false; }} />
           </span>}
-          <span className="c3-watch-time">{formatMediaTime(position - seekWindow.start)}{seekWindow.end > seekWindow.start &&
-            " / " + formatMediaTime(seekWindow.end - seekWindow.start)}</span>
+          <span className="c3-watch-time">{formatMediaTime(elapsed)}{total > 0 &&
+            " / " + formatMediaTime(total)}</span>
         </div>
       </>}
       {error && <ChannelSettingsError error={error} />}
@@ -87,7 +99,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       <Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
         disabled={busy} onClick={onDiscard} />
       <Btn icon="play" title={confirmLabel} cap={confirmLabel} tone="primary" size="compact"
-        busy={busy} disabled={busy || !video} onClick={onConfirm} />
+        busy={busy} disabled={busy || !video || waiting} onClick={onConfirm} />
     </div>
   </div>;
 }

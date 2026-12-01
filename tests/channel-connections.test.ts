@@ -202,13 +202,13 @@ describe("channel connection presentation", () => {
     expect(graph.nodes.filter(node => node.host).map(node => node.id)).toEqual(["host"]);
     const nori = graph.nodes.filter(node => node.identity === "self-user");
     expect(nori.map(node => [node.id, node.endpointLabel])).toEqual([
-      ["app", "connection.endpoint"], ["self", "connection.webpage"],
+      ["app", "connection.endpoint"], ["self", "connection.endpoint"],
     ]);
     const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
     expect(html).toContain(say("connection.roomLinkLegend"));
     expect(html.match(/class="lr-person"/g)).toHaveLength(4);
-    expect(html.match(/class="lr-route-edge /g)).toHaveLength(graph.edges.length);
-    expect(html).toContain("is-pending");
+    expect(html.match(/class="lr-route-edge /g)).toHaveLength(3);
+    expect(html).not.toContain("is-pending");
     expect(html).not.toContain("Outside");
     expect(html).not.toContain(say("connection.siteForwarding"));
   });
@@ -261,13 +261,13 @@ describe("channel connection presentation", () => {
     expect(otherSource.nodes.find(node => node.id === "app")?.host).toBe(true);
     expect(otherSource.nodes.find(node => node.id === "friend")?.host).toBe(false);
     fixture.topology.screen!.edges.push({ ...fixture.topology.screen!.edges[0], sender: "friend", receiver: "app", presentation: false });
-    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1];
+    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1];
     expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori<ul><li>App · ${say("common.host")} ← Kiki`);
     fixture.topology.screen = null;
     const untyped = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(untyped.nodes.find(node => node.id === "app")).toMatchObject({ label: "Nori", endpointLabel: "connection.endpoint" });
     expect(untyped.nodes.find(node => node.id === "app")?.endpointKind).toBeUndefined();
-    expect(untyped.nodes.find(node => node.id === "self")).toMatchObject({ label: "Nori", endpointLabel: "connection.webpage" });
+    expect(untyped.nodes.find(node => node.id === "self")?.endpointKind).toBeUndefined();
   });
 
   it("keeps each person's physical endpoints and only labels an App from its actual display hop", () => {
@@ -281,7 +281,7 @@ describe("channel connection presentation", () => {
     expect(html).toContain(say("connection.localDisplayHint"));
     expect(html.match(/class="lr-person"/g)).toHaveLength(3);
     expect(html.match(/class="lr-person-head lr-person-avatar" href="\/favicon\.png"/g)).toHaveLength(1);
-    expect(html.match(/class="lr-route-edge /g)).toHaveLength(graph.edges.length);
+    expect(html.match(/class="lr-route-edge /g)).toHaveLength(2);
     fixture.state.users.find(user => user.id === "friend-user")!.name = "Nori";
     fixture.topology.screen!.edges = fixture.topology.screen!.edges.map(edge => ({ ...edge, presentation: false }));
     expect(renderToStaticMarkup(createElement(ChannelConnectionReport, fixture))).not.toContain(say("connection.localDisplayHint"));

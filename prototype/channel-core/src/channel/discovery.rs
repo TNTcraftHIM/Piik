@@ -55,7 +55,7 @@ impl Repair {
             if let Some(mut at) = target {
                 while at != root {
                     let previous = parent[&at];
-                    self.segments.insert(proposal((at.min(previous), at.max(previous))));
+                    self.segments.insert(proposal(pair(at, previous)));
                     at = previous;
                 }
                 if target == Some(other) {
@@ -640,7 +640,7 @@ impl Discovery<'_> {
         plan: &mut DiscoveryPlan,
     ) {
         let available = |a: Uuid, b: Uuid| {
-            let pair = (a.min(b), a.max(b));
+            let pair = pair(a, b);
             !self.transports.has_pair(pair) || self.transports.pending(&self.proposal(pair))
         };
         if let Some(first) = crate::connectivity::candidate(scope, graph, demand, available) {

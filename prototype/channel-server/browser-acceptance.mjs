@@ -4,20 +4,20 @@ import assert from "node:assert/strict";
 import { fixture } from "./browser-fixture.mjs";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { appRoom, nativeRoom } from "./browser-native-acceptance.mjs";
 // On Windows the daemon can inherit a CLI pipe. Wait for the command's exit,
 // rather than execFile's close event, which would also wait for that daemon.
-function run(executable, args, options = {}) {
+function run(executable, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let stdout = "", stderr = "";
     child.stdout.on("data", bytes => { stdout += bytes; });
     child.stderr.on("data", bytes => { stderr += bytes; });
-    const timer = setTimeout(() => { child.kill(); reject(new Error("agent-browser command timed out")); }, options.timeout ?? 35_000);
+    const timer = setTimeout(() => { child.kill(); reject(new Error("agent-browser command timed out")); }, 35_000);
     child.once("error", error => { clearTimeout(timer); reject(error); });
     child.once("exit", code => {
       clearTimeout(timer);
@@ -53,9 +53,7 @@ async function browser(index, ...args) {
   // Omitting launch options on later commands selects a different Browser context.
   const { stdout } = await run(executable, ["--session", sessions[index], "--json",
     ...(backupOnly ? ["--download-path", output] : [...(roomsOnly ? ["--download-path", join(temporary, "downloads")] : []), "--args", "--no-sandbox,--autoplay-policy=no-user-gesture-required",
-      "--init-script", join(temporary, `${index}.js`)]), ...args], {
-    timeout: 35_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
-  });
+      "--init-script", join(temporary, `${index}.js`)]), ...args]);
   const result = JSON.parse(stdout);
   assert(result.success, result.error ?? `agent-browser ${args[0]} failed`);
   return result.data;
@@ -1691,7 +1689,5 @@ try {
       process.exitCode = 1;
     }
   });
-  await Promise.allSettled([...active.map(index => `${index}.js`), "picture.png", "notes.txt"].map(name => unlink(join(temporary, name))));
-  if (roomsOnly) await rm(join(temporary, "downloads"), { recursive: true, force: true });
-  await rmdir(temporary);
+  await rm(temporary, { recursive: true, force: true });
 }

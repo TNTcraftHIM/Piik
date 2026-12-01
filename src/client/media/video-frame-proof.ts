@@ -5,16 +5,11 @@ interface OptionalVideoFrameCallbacks {
   cancelVideoFrameCallback?: (handle: number) => void;
 }
 
-type VideoWithFrameCallback = HTMLVideoElement & {
-  webkitDecodedFrameCount?: number;
-};
-
 export function observeCompositedVideoFrame(
   video: HTMLVideoElement,
   expectedStream: MediaStream | null,
   onFrame: () => void,
 ): () => void {
-  const target = video as VideoWithFrameCallback;
   const frameCallbacks = video as unknown as OptionalVideoFrameCallbacks;
   const requestVideoFrameCallback =
     frameCallbacks.requestVideoFrameCallback?.bind(video);
@@ -27,7 +22,7 @@ export function observeCompositedVideoFrame(
       video.removeEventListener(event, checkReady);
     }
   };
-  const initialDecodedFrames = decodedFrameCount(target);
+  const initialDecodedFrames = decodedFrameCount(video);
   const baselineDecodedFrames = expectedStream === null && initialDecodedFrames !== null ? 0 : initialDecodedFrames;
   const baselineCurrentTime = video.currentTime;
 
@@ -52,7 +47,7 @@ export function observeCompositedVideoFrame(
       if (compositedFrameObserved) finish();
       return;
     }
-    const currentDecodedFrames = decodedFrameCount(target);
+    const currentDecodedFrames = decodedFrameCount(video);
     const decodedFrameAdvanced =
       baselineDecodedFrames !== null && currentDecodedFrames !== null
         ? currentDecodedFrames > baselineDecodedFrames
@@ -99,14 +94,10 @@ export function observeCompositedVideoFrame(
   return stop;
 }
 
-function decodedFrameCount(video: VideoWithFrameCallback): number | null {
+function decodedFrameCount(video: HTMLVideoElement): number | null {
   if (typeof video.getVideoPlaybackQuality === "function") {
     const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
-    const count = totalVideoFrames - droppedVideoFrames;
-    return Number.isFinite(count) ? count : null;
+    return totalVideoFrames - droppedVideoFrames;
   }
-  return typeof video.webkitDecodedFrameCount === "number" &&
-    Number.isFinite(video.webkitDecodedFrameCount)
-    ? video.webkitDecodedFrameCount
-    : null;
+  return null;
 }

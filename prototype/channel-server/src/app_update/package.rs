@@ -366,7 +366,6 @@ pub(super) fn extract(archive: &Path, stage: &Path, entrypoint: &str) -> Result<
             fs::create_dir_all(destination)?;
             continue;
         }
-        ensure!(entry.is_file(), "Invalid update entry");
         expanded = expanded
             .checked_add(entry.size())
             .context("Update package is too large")?;

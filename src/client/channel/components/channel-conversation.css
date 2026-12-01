@@ -75,8 +75,9 @@
 .c3-message-meta time { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); font-variant-numeric: tabular-nums; }
 .c3-message p { white-space: pre-wrap; font-size: inherit; line-height: inherit; margin: 0; }
 .c3-message.is-continuation { margin-top: 4px; padding-inline-start: calc(var(--chat-avatar-width) + var(--chat-author-gap)); }
-.c3-message-date { display: flex; align-items: center; gap: 12px; margin-top: 24px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-message-date::before, .c3-message-date::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.c3-message-date { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 24px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-message ~ .c3-message-date::before, .c3-message ~ .c3-message-date::after,
+.c3-unread-divider::before, .c3-unread-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .c3-message-date:first-child { margin-top: 8px; }
 .c3-message-date > time { flex: none; }
 .c3-message-date + .c3-message { margin-top: 12px; }

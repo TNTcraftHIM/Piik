@@ -125,9 +125,7 @@ async fn finish(
     file.write_all(&prefix)?;
     progress(received, package.size, source);
     while let Some(chunk) = response.chunk().await? {
-        received = received
-            .checked_add(chunk.len() as u64)
-            .context("Update body is too large")?;
+        received += chunk.len() as u64;
         ensure!(received <= package.size, "Update body exceeds signed size");
         hash.update(&chunk);
         file.write_all(&chunk)?;

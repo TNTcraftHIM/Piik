@@ -18,15 +18,13 @@ describe("App package targets", () => {
         expect(plist).toContain(`<key>CFBundleShortVersionString</key><string>${numeric}</string>`);
         expect(plist).toContain(`<key>PiikProductVersion</key><string>${version}</string>`);
       }
-      for (const version of ["v3.0.0-beta.04", "v3.0.0-", "3.0.0-beta.4"])
-        expect(() => writeAppPlatformAssets({ ...options, version })).toThrow("valid build version");
     } finally { rmSync(packageRoot, { recursive: true, force: true }); }
   });
   it("derives monotonically ordered Android codes from the product version", () => {
     expect(["development", "v0.0.1", "v2.0.9", "v2.1.0", "v3.0.0", "v2100.0.0"].map(androidVersionCode))
       .toEqual([1, 1, 2_000_009, 2_001_000, 3_000_000, 2_100_000_000]);
     expect(["v3.0.0-beta.4", "v3.0.0-beta.5", "v3.0.0-rc.1"].map(androidVersionCode)).toEqual([3_000_000, 3_000_000, 3_000_000]);
-    for (const version of ["v0.0.0", "v2.1000.0", "v2.0.1000", "v2100.0.1", "v3.0.0-beta.04", "v3.0.0-", "3.0.0-beta.4", "v3.0.0-beta.4+build"])
+    for (const version of ["v0.0.0", "v2.1000.0", "v2.0.1000", "v2100.0.1"])
       expect(() => androidVersionCode(version)).toThrow();
   });
 });

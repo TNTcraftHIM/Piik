@@ -2,7 +2,7 @@
 //! independently when its finite queue cannot keep up.
 use super::{clock::SourceTime, Rate, RtpCodec};
 use crate::EncodedFrame;
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -256,10 +256,7 @@ impl Video {
                 "encoded video format changed without replacing its feed"
             );
         } else {
-            self.0
-                .codec
-                .set(codec)
-                .map_err(|_| anyhow::anyhow!("video format already admitted"))?;
+            let _ = self.0.codec.set(codec);
         }
         Ok(())
     }
@@ -480,9 +477,7 @@ impl Input {
         }
         // The allocator owns admission. A grant it no longer fits after
         // planning keeps the cheapest flowing representation until the next plan.
-        let (video, selection) = selected
-            .or(cheapest)
-            .context("a flowing feed has no selectable representation")?;
+        let (video, selection) = selected.or(cheapest).unwrap();
         let required = if matches!(demand, EncodingDemand::Limited(_)) {
             let mut state = self.state.lock().unwrap();
             let incumbent = state
@@ -748,7 +743,7 @@ impl Input {
             notified.await;
         }
     }
-    fn needs(&self, video: &Video) -> bool {
+    pub(super) fn needs(&self, video: &Video) -> bool {
         let state = self.state.lock().unwrap();
         state.active
             && !state.closed

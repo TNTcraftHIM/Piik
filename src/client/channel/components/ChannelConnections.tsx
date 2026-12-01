@@ -5,7 +5,7 @@ import type { ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } fro
 import { Btn } from "../../components/living/primitives";
 import { FloatingPanel } from "../../components/living/FloatingPanel";
 import { ConnectionDetails } from "../../components/living/ConnectionDetails";
-import { RouteGraph, connectionEndpointIcon, type RouteGraphNode } from "../../components/living/RouteGraph";
+import { RouteGraph } from "../../components/living/RouteGraph";
 import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
@@ -43,21 +43,12 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
   metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean; showGraph?: boolean;
 }) {
   const { t } = useCopy();
-  const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
-  const endpointKinds = new Set(graph?.nodes.filter(node => node.kind === "person" && node.endpointLabel).map(node => node.endpointKind));
-  const endpointLegend: [RouteGraphNode["endpointKind"], string][] = [
-    ["app", "App"], ["webpage", t("connection.webpage")], [undefined, t("connection.endpoint", { number: "1" })],
-  ];
+  const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles, metrics) : null;
   const rows = channelConnectionRows(state, sessionId, topology, metrics, t);
   return <div className="c3-connection-report">
     {graph && <RouteGraph {...graph} label={topology?.screen ? undefined : t("connection.room")}
       emptyLabel={t(topology?.screen ? "connection.noScreenPath" : "connection.noRoomLinks")} />}
     {!!graph?.edges.length && <p className="c3-connection-note">{t(topology?.screen ? "connection.pathLegend" : "connection.roomLinkLegend")}</p>}
-    {endpointKinds.size > 0 && <ul className="c3-connection-note c3-route-legend">
-      {endpointLegend.filter(([kind]) => endpointKinds.has(kind)).map(([kind, name]) => <li key={name}>
-        <Glyph name={connectionEndpointIcon(kind)} size={14} />{name}
-      </li>)}
-    </ul>}
     {hasSelectedLocalDisplay(topology, sessionId)
       && <p className="c3-connection-note">{t("connection.localDisplayHint")}</p>}
     {metrics.some(sample => sample.ownerSessionId !== sessionId && sample.media === "video")

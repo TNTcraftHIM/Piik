@@ -88,7 +88,8 @@ pub(super) fn run(
     clock: CaptureClock,
     timing: FrameTiming,
 ) -> Result<()> {
-    let (device, mut current) = {
+    let requested_max = (timing == FrameTiming::Capture).then_some(settings.fps);
+    let (device, fitted_initial) = {
         let mut state = shared.state.lock().unwrap();
         loop {
             if state.stop {
@@ -105,6 +106,7 @@ pub(super) fn run(
         }
     };
     let context = unsafe { device.GetImmediateContext()? };
+    let (mut current, initial_limit) = codec.encoding_settings(fitted_initial, requested_max);
     let mut encoder = Encoder::new(codec, current)?;
     let mut converter = Converter::new(&device, current)?;
     let mut staging = None;
@@ -112,10 +114,10 @@ pub(super) fn run(
     let mut presentation = Presentation::default();
     let started = Instant::now();
     let mut policy = QualityPolicy::new(codec, settings.degradation_preference, 0);
-    let requested_max = (timing == FrameTiming::Capture).then_some(settings.fps);
-    let mut usage = super::software_usage::SoftwareUsage::new(requested_max.unwrap_or(30), 0);
-    let mut frame_limit = requested_max;
-    let mut cadence = Cadence::new(settings.fps);
+    let usage_max = (timing == FrameTiming::Capture).then_some(settings.fps);
+    let mut usage = super::software_usage::SoftwareUsage::new(usage_max.unwrap_or(30), 0);
+    let mut frame_limit = initial_limit;
+    let mut cadence = Cadence::new(initial_limit.unwrap_or(settings.fps));
     let mut admission_rate = AdmissionRate::default();
     let mut dropper = FrameDropper::new();
     dropper.set_rates(current.bitrate as f32 / 1000.0, 0.0);
@@ -166,10 +168,22 @@ pub(super) fn run(
                 fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
             },
         );
-        let next_limit = policy.restrictions().frame_rate_limit(requested_max);
+        let next = policy.restrictions().apply(
+            fitted(
+                Settings {
+                    bitrate: current.bitrate,
+                    ..settings
+                },
+                &frame,
+            ),
+            requested_max,
+        );
+
+        let (next, codec_limit) = codec.encoding_settings(next, requested_max);
+        let next_limit = policy.restrictions().frame_rate_limit(codec_limit);
         if next_limit != frame_limit {
             frame_limit = next_limit;
-            usage.target_frame_rate(frame_limit.unwrap_or(30));
+            usage.target_frame_rate(policy.restrictions().frame_rate_limit(usage_max).unwrap_or(30));
             cadence = Cadence::new(frame_limit.unwrap_or(settings.fps));
             if frame_limit.is_some() && !force {
                 cadence.accept(frame.qpc);
@@ -184,16 +198,6 @@ pub(super) fn run(
                 }
             }
         }
-        let next = policy.restrictions().apply(
-            fitted(
-                Settings {
-                    bitrate: current.bitrate,
-                    ..settings
-                },
-                &frame,
-            ),
-            requested_max,
-        );
         if (next.width, next.height, next.fps) != (current.width, current.height, current.fps) {
             current = next;
             encoder = Encoder::new(codec, current)?;

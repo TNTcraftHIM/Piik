@@ -1,7 +1,7 @@
 // "枕头大乱斗 PILLOW BRAWL" — the fictional local two-player game on 阿团's PC (Film A).
 // Its own cute night-time palette keeps it readable as "what's on the shared screen".
-import { h, s, T, ST, E, prog, clamp, lerp, rng, noise, show, TAU } from '../../engine/core.js';
-import { C, CAST, person, burst } from '../../engine/art.js';
+import { h, s, ST, E, prog, clamp, lerp, rng, show, TAU, rad } from '../../engine/core.js';
+import { C, person, burst } from '../../engine/art.js';
 
 const G = { night: '#2b2457', night2: '#3b3274', pink: '#ff8fb8', mint: '#7fe0c4', star: '#ffe08a', wood: '#c98b5a', wood2: '#b07548', pillow: '#fbf7ff' };
 
@@ -13,9 +13,8 @@ function pillow(parent) {
 }
 
 /** Build the game inside a w×h box. Returns {el, select(t, o), fight(t, o)}. */
-const ZH = { title: '枕头大乱斗', sub: 'PILLOW BRAWL', cpu: '电脑', wait: '等待中…', p1: 'P1 阿团', p2: 'P2 小圆', n1: '阿团', n2: '小圆' };
-export function game(parent, { w: dw = 1584, hgt: dh = 875, S = null } = {}) {
-  const L = S ? { ...S.game, n1: S.names.tuan, n2: S.names.yuan } : ZH;
+export function game(parent, { w: dw = 1584, hgt: dh = 875, S } = {}) {
+  const L = { ...S.game, n1: S.names.tuan, n2: S.names.yuan };
   const w = 1584, hgt = 875; // internal layout units; displayed at dw×dh
   const el = s('svg', { width: dw, height: dh, viewBox: `0 0 ${w} ${hgt}`, preserveAspectRatio: 'xMidYMid slice', style: 'position:absolute;left:0;top:0' }, parent);
   const defs = s('defs', {}, el);
@@ -158,5 +157,4 @@ export function game(parent, { w: dw = 1584, hgt: dh = 875, S = null } = {}) {
     },
   };
 }
-const rad = d => (d * Math.PI) / 180;
 let gameCount = 0;

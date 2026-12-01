@@ -1,5 +1,5 @@
 import { HintComic } from "../../components/living/hints";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { Btn, Chip } from "../../components/living/primitives";
 import { useCopy, type Copy } from "../../ui/copy";
 import type { RoomLayout } from "../../lib/room-preferences";
@@ -29,8 +29,8 @@ export function ChannelInterfaceControl({ value, onChange, label }: {
 }
 
 /** An optional first-use choice; creation and personal preference stay with the page. */
-export function ChannelInterfaceSuggestion({ value, onChange, onDismiss, hint }: {
-  value: RoomLayout; onChange(value: RoomLayout): void; onDismiss(): void; hint?: string;
+export function ChannelInterfaceSuggestion({ value, onChange, onDismiss }: {
+  value: RoomLayout; onChange(value: RoomLayout): void; onDismiss(): void;
 }) {
   const { t } = useCopy();
   const headingId = useId();
@@ -48,26 +48,7 @@ export function ChannelInterfaceSuggestion({ value, onChange, onDismiss, hint }:
     <footer><Btn icon="check" size="compact" title="channel.interfaceControl.useView" cap="channel.interfaceControl.useView" onClick={() => onChange(draft)} />
       <Btn icon="arrowRight" size="dense" quiet title={{ text: t("channel.interfaceControl.skip") }}
       cap={{ text: t("channel.interfaceControl.skip") }} onClick={onDismiss} />
-      <span>{hint ?? t("channel.interfaceControl.changeLater")}</span>
+      <span>{t("channel.interfaceControl.changeLater")}</span>
     </footer>
   </section>;
-}
-
-/** The launcher sets a default for sites that have no local choice yet. */
-export function LauncherInterfaceControl({ value, onChange }: {
-  value?: RoomLayout; onChange(value: RoomLayout): void;
-}) {
-  const { t } = useCopy();
-  const controls = useRef<HTMLDivElement>(null);
-  const label = t("channel.interfaceControl.newSiteLayout");
-  function choose(layout: RoomLayout) {
-    onChange(layout);
-    requestAnimationFrame(() => controls.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus());
-  }
-  return <div ref={controls}>{value
-    ? <ChannelInterfaceControl value={value} label={label} onChange={onChange} />
-    : <details className="c3-launcher-layout"><summary>{label}</summary>
-      <ChannelInterfaceSuggestion value="full" hint={t("channel.interfaceControl.newSiteHint")} onChange={choose} onDismiss={() => choose("full")} />
-    </details>}
-  </div>;
 }

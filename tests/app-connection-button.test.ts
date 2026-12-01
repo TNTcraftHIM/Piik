@@ -34,7 +34,7 @@ describe("shared App connection entry", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(AppConnectionButton, { connected: true, available: false }));
     expect(html).toContain("lr-app-connect is-ready");
-    expect(html).toContain(`aria-label="${t("en", "client.connect.manage")}"`);
+    expect(html).toContain(`aria-label="${t("en", "client.connect.ready")}"`);
     expect(html).not.toContain('aria-busy="true"');
   });
 
@@ -83,7 +83,7 @@ describe("shared App connection entry", () => {
     for (const connected of [true, undefined]) {
       const ready = render(connected);
       expect(ready).toContain("lr-app-connect is-ready is-quiet");
-      expect(ready).toContain(`aria-label="${t("en", "client.connect.manage")}"`);
+      expect(ready).toContain(`aria-label="${t("en", "client.connect.ready")}"`);
     }
   });
 
@@ -1101,7 +1101,7 @@ it("keeps source enumeration failures distinct from access denial and App recove
   const render = (nativeSources: Parameters<typeof CaptureSourcePicker>[0]["nativeSources"]) =>
     renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources, initialTab: "window", browserSupported: true,
-      onBrowser: vi.fn(), onNative: vi.fn(), onPreview: async () => null,
+      onBrowser: vi.fn(), onNative: vi.fn(), onCamera: vi.fn(), onPreview: async () => null,
       onRefresh: vi.fn(), onCancel: vi.fn(),
     }));
   expect(render({ kind: "failed", error: "portal_failed" })).toContain(t("en", "host.sourcePicker.failed"));

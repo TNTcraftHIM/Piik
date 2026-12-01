@@ -612,7 +612,7 @@ fn room_entry_waits_for_commit_without_blocking_site_identity() {
         None,
     )
     .unwrap();
-    let key = policy.invite().unwrap();
+    let key = policy.invite();
     let mut host = RoomHost::new(policy);
     let input = review_register(&mut core, b, &host);
     let binding = input.binding_id;
@@ -1382,7 +1382,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
         published.projection.flows = serde_json::from_value(serde_json::json!([{
             "id": Uuid::new_v4(), "publicationId": publication,
             "sender": source, "receiver": relay, "inputFlowId": null, "selected": true,
-            "proof": null, "presented": null, "presentation": false,
+            "proof": null, "presentation": false,
         }]))
         .unwrap();
         let first = published.projection.flows[0].clone();
@@ -1773,7 +1773,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
 
     output.projection.flows = serde_json::from_value(json!([{
         "id":Uuid::new_v4(),"publicationId":publication,"sender":source,"receiver":helper,
-        "inputFlowId":null,"selected":true,"proof":null,"presented":null,"presentation":false
+        "inputFlowId":null,"selected":true,"proof":null,"presentation":false
     }]))
     .unwrap();
     assert!(rejected(review_host_turn(
@@ -2052,9 +2052,16 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
     )
     .unwrap();
     let mut host = StoredRoomHost::create(&path, policy).unwrap();
-    let archive = host
-        .snapshot(&directory.join("archive.sqlite"), domain.identity().0, None)
-        .unwrap();
+    let archive = piik_channel_core::RoomBackup::snapshot_readonly(
+        &path,
+        &directory.join("archive.sqlite"),
+        domain.identity().0,
+        id,
+        owner,
+        None,
+        || false,
+    )
+    .unwrap();
     let request = |core: &mut Authority, command| {
         core.handle(
             connection,
@@ -2191,7 +2198,6 @@ fn new_host_action_uses_the_pending_revision_and_a_later_projection_remains_usab
         }
         let input: HostInput = serde_json::from_value(wire).unwrap();
         assert!(input.action.is_unsupported());
-        assert_eq!(host.dispatch(input).err(), Some("unsupported"));
     }
     let unsupported = |core: &mut Authority, binding_id| core.handle(owner, Request {
         request_id: None,

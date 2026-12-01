@@ -204,7 +204,7 @@ impl Entry {
 pub(crate) struct Encodings {
     baseline: Option<Entry>,
     supplied: Option<Entry>,
-    derived: HashMap<(Uuid, String), Entry>,
+    derived: Vec<Entry>,
     inputs: HashMap<(Uuid, String), Weak<Input>>,
     pub pumps: FuturesUnordered<Pump>,
     time: SourceTime,
@@ -216,7 +216,7 @@ impl Encodings {
         Self {
             baseline: None,
             supplied: None,
-            derived: HashMap::new(),
+            derived: Vec::new(),
             inputs: HashMap::new(),
             pumps: FuturesUnordered::new(),
             time,
@@ -287,55 +287,69 @@ impl Encodings {
                 select(demand, video, false);
             }
         }
+        let mut groups = std::collections::BTreeMap::<u32, Vec<&VideoDemand>>::new();
         for demand in next {
-            let bitrate = match demand.encoding {
-                EncodingRequest::Forward => continue,
+            match demand.encoding {
+                EncodingRequest::Encode(rate) => groups.entry(rate).or_default().push(demand),
                 EncodingRequest::Paused => {
                     if let Some(input) = demand.input.upgrade() {
                         input.set_active(false);
                     }
-                    continue;
                 }
-                EncodingRequest::Encode(bitrate) => bitrate,
-            };
-            // During restoration, the existing worker keeps serving its reader
-            // until IDR adoption. Only an Encode demand requires the new format.
-            let key = demand.key();
-            if self
-                .derived
-                .get(&key)
-                .is_some_and(|entry| entry.format != external.map(|(_, format)| format))
-            {
-                self.derived.remove(&key).unwrap().retire();
+                EncodingRequest::Forward => {}
             }
-            if let Some(entry) = self.derived.get_mut(&key) {
-                if select(demand, &entry.video, true) && entry.encoding != demand.encoding {
-                    if let Err(error) = entry.control.set_bitrate(bitrate) {
-                        eprintln!("Native output encoding failed: {error:#}");
-                        let entry = self.derived.remove(&key).unwrap();
+        }
+        let format = external.map(|(_, format)| format);
+        for (&rate, readers) in &groups {
+            let request = EncodingRequest::Encode(rate);
+            let exact = self
+                .derived
+                .iter()
+                .position(|e| e.format == format && e.encoding == request);
+            let incumbent = exact.or_else(|| self.derived.iter().position(|entry| {
+                if entry.format != format || matches!(entry.encoding, EncodingRequest::Encode(old) if groups.contains_key(&old)) {
+                    return false;
+                }
+                let mut seen = false;
+                for d in next {
+                    if d.input.upgrade().is_some_and(|input| input.needs(&entry.video)) {
+                        if d.encoding != request { return false; }
+                        seen = true;
+                    }
+                }
+                seen
+            }));
+            if let Some(i) = incumbent {
+                let entry = &mut self.derived[i];
+                let mut selected = false;
+                for d in readers {
+                    selected |= select(d, &entry.video, true);
+                }
+                if selected && entry.encoding != request {
+                    if let Err(error) = entry.control.set_bitrate(rate) {
+                        let entry = self.derived.swap_remove(i);
                         failed.push((entry.video.clone(), Err(error)));
                         entry.retire();
                     } else {
-                        entry.encoding = demand.encoding;
+                        entry.encoding = request;
                     }
                 }
             } else {
-                failed.extend(self.join_retired().await);
                 let video = Video::new(self.time.clone(), self.changed.clone());
                 let requests = video.requests();
-                if !select(demand, &video, true) {
+                for d in readers {
+                    select(d, &video, true);
+                }
+                failed.extend(self.join_retired().await);
+                if !video.needed() {
                     continue;
                 }
-                match encode(bitrate) {
+                match encode(rate) {
                     Ok(encoding) => {
-                        let entry =
-                            self.entry(encoding, video, demand.encoding, requests, external);
-                        self.derived.insert(key, entry);
+                        let entry = self.entry(encoding, video, request, requests, external);
+                        self.derived.push(entry);
                     }
-                    Err(error) => {
-                        eprintln!("Native output encoding failed: {error:#}");
-                        failed.push((video, Err(error)));
-                    }
+                    Err(error) => failed.push((video, Err(error))),
                 }
             }
         }
@@ -366,12 +380,11 @@ impl Encodings {
             self.baseline.take();
             true
         } else {
-            let id = self
-                .derived
+            self.derived
                 .iter()
-                .find(|(_, e)| e.video.same(video))
-                .map(|(id, _)| id.clone());
-            id.is_some_and(|id| self.derived.remove(&id).is_some())
+                .position(|e| e.video.same(video))
+                .map(|i| self.derived.swap_remove(i))
+                .is_some()
         };
         if let Err(error) = &result {
             eprintln!(
@@ -389,18 +402,14 @@ impl Encodings {
             .baseline
             .iter()
             .chain(self.supplied.iter())
-            .chain(self.derived.values())
+            .chain(self.derived.iter())
         {
             entry.video.observe_rate(entry.video.needed(), now);
         }
-        let retired: Vec<_> = self
-            .derived
-            .iter()
-            .filter(|(_, e)| !e.video.needed())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in retired {
-            self.derived.remove(&id).unwrap().retire();
+        for i in (0..self.derived.len()).rev() {
+            if !self.derived[i].video.needed() {
+                self.derived.swap_remove(i).retire();
+            }
         }
     }
     pub fn has_derived(&self) -> bool {
@@ -408,8 +417,8 @@ impl Encodings {
     }
     pub fn take_failed(&mut self) -> Vec<Video> {
         self.derived
-            .drain()
-            .map(|(_, entry)| {
+            .drain(..)
+            .map(|entry| {
                 let video = entry.video.clone();
                 entry.retire();
                 video
@@ -423,7 +432,7 @@ impl Encodings {
         if let Some(entry) = self.baseline.take() {
             entry.retire();
         }
-        for (_, entry) in self.derived.drain() {
+        for entry in self.derived.drain(..) {
             entry.retire();
         }
         while self.pumps.next().await.is_some() {}

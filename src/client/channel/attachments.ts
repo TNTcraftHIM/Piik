@@ -272,7 +272,7 @@ export class ChannelAttachments {
     const store = this.store, scope = this.scope;
     const current = () => this.store === store && this.rooms.some(room => room.id === roomId
       && can(room, "read") && room.historyLineage === lineage);
-    if (!scope || !store || !lineage || !Number.isSafeInteger(throughSeq) || throughSeq < 0 || !current()) throw new Error("room_unavailable");
+    if (!scope || !store || !current()) throw new Error("room_unavailable");
     const id = cacheRoom(scope, roomId), previous = this.retainedClears.get(id);
     if (previous?.pending) {
       await previous.pending;

@@ -15,7 +15,7 @@ import { useCopy } from "../../ui/copy";
 import { SharingSettings } from "../../components/living/SharingSettings";
 import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
-import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, captureFramerateCeiling, matchingQualityProfileId, type QualityProfile } from "../../media/quality";
+import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
 import type { AppPageMediaSelection, NativeCaptureSources } from "../app-link";
 import type { ChannelController } from "../types";
@@ -90,7 +90,7 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
     <summary ref={summary}>{t("screen.shareTitle")}</summary>
     {open && <form onSubmit={event => {
       event.preventDefault();
-      if (!disabled && !pending) void run(() => channel.setScreenTitle(sharing.id, draft.trim() || null), close);
+      void run(() => channel.setScreenTitle(sharing.id, draft.trim() || null), close);
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
       <label htmlFor={id}>{t("screen.shareTitle")}</label>
       <span className="lr-input"><input id={id} value={draft} maxLength={MAX_NAME_UNITS} placeholder={automatic}
@@ -380,8 +380,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
         picture={<>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={busy || qualityPending}
           onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
           <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={busy}
-          onChange={resolution => setQuality({ ...quality, resolution,
-            maxFramerate: Math.min(quality.maxFramerate, captureFramerateCeiling(resolution, VIDEO_CAPTURE_LIMITS)) })} />
+          onChange={resolution => setQuality({ ...quality, resolution })} />
           <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={busy}
             onChange={next => setQuality({ ...quality, ...next })} />
           <VideoCodecControl value={codecMode} lockedReason={encoderLocked}
@@ -412,7 +411,7 @@ export function ChannelShareControl({ channel, roomId, publicationId, watchActiv
             onDevice={deviceId => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { deviceId })); }}
             onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
           <ChannelSettingsError error={microphoneAction.error} />
-          <AudioBitrateControl value={sourceAudio?.bitrate ?? quality.maxAudioBitrate ?? 128_000}
+          <AudioBitrateControl value={sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate)}
           disabled={busy || qualityPending}
           onChange={bitrate => {
             if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
@@ -651,9 +650,10 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
     }); } : undefined} /> : preview ? <PrivateWatchPreview media={preview} busy={busy} confirmLabel={confirmLabel}
       sourceName={(staged && source?.name) || sourceCandidate?.title}
       onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, preview), onClose); }}
-      discardLabel={pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
-      onDiscard={() => { void run(() => channel.discardWatchPreview(roomId, preview)); }}>
-      {changeAddress}</PrivateWatchPreview>
+      discardLabel={!page ? "watch.changeAddress" : pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
+      onDiscard={() => { void run(() => page ? channel.discardWatchPreview(roomId, preview) : channel.cancelScreenSelection(roomId)); }}>
+      {page?.sharesVideoLink && <p>{t("watch.forward.addressShared")}</p>}
+      {page && changeAddress}</PrivateWatchPreview>
       : page ? <div className="c3-settings-panels c3-external-input">
       <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{page.url}</span></p>
       {pageSources ? <>
@@ -723,7 +723,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
       </div></div> : <form className="c3-settings-panels c3-external-input" onSubmit={event => {
       event.preventDefault();
       // One address and one press: which kind of address it is, and how it reaches people, is the session's to find out.
-      if (!busy && validURL) void run(() => channel.watchTogether(roomId, url.trim()), outcome => { if (outcome === "started") onClose(); });
+      void run(() => channel.watchTogether(roomId, url.trim()), outcome => { if (outcome === "started") onClose(); });
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
       <p>{t("watch.urlHelp")}</p>
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">

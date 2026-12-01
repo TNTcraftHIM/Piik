@@ -485,16 +485,15 @@ impl Recorder {
         // Fields are reviewed values, never an upstream error string, address, SDP or
         // preparation key.
         let fact = serde_json::json!({"pair": pair_alias(pair), "event": event});
-        if let Ok(message) = serde_json::to_string(&fact) {
-            buffer.note_session(fact);
-            buffer.push(
-                &Record::builder()
-                    .level(log::Level::Info)
-                    .args(format_args!("{message}"))
-                    .build(),
-                "piik.rtc",
-            );
-        }
+        let message = fact.to_string();
+        buffer.note_session(fact);
+        buffer.push(
+            &Record::builder()
+                .level(log::Level::Info)
+                .args(format_args!("{message}"))
+                .build(),
+            "piik.rtc",
+        );
     }
     #[cfg(any(test, all(feature = "capture", windows)))]
     fn system_audio_source(&self, process: Option<(u32, bool)>) {
@@ -798,32 +797,6 @@ mod tests {
         assert!(archive.by_name("events.ndjson").is_ok());
     }
 
-    #[test]
-    fn preparation_checks_summary_serializes_reviewed_fields() {
-        let event = RtcPairEvent::PreparationChecksFinished {
-            checks: PreparationChecks {
-                pool_opened: 64,
-                pool_primed: 13,
-                checks_sent: 13,
-                ready_sent: true,
-                ..PreparationChecks::default()
-            },
-        };
-        assert_eq!(
-            serde_json::to_value(event).unwrap(),
-            serde_json::json!({
-                "stage": "preparation_checks_finished",
-                "pool_opened": 64,
-                "pool_primed": 13,
-                "search_targets_sent": 0,
-                "checks_sent": 13,
-                "authenticated_reply": false,
-                "ready_sent": true,
-                "ready_received": false,
-            })
-        );
-    }
-
     #[cfg(all(feature = "capture", windows))]
     #[test]
     fn capture_samples_keep_sources_and_stage_counts_separate() {
@@ -844,7 +817,7 @@ mod tests {
             );
             return;
         }
-        let source = CaptureFrames::start().unwrap();
+        let source = CaptureFrames::start();
         source.callback();
         source.received();
         // Counting needs nothing switched on.
@@ -854,7 +827,7 @@ mod tests {
         source.callback();
         source.cadence_skipped();
         source.received();
-        let second_source = CaptureFrames::start().unwrap();
+        let second_source = CaptureFrames::start();
         second_source.callback();
 
         let active = snapshot().capture_sources;

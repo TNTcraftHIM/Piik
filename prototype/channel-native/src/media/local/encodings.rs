@@ -117,9 +117,8 @@ fn install_lower(
 }
 
 async fn report_failure(
-    events: &mpsc::Sender<Event>,
+    route: &watch::Receiver<Option<CaptureOutput>>,
     capture: &VideoControl,
-    publication_id: Uuid,
     source: Uuid,
     video: Video,
     layers: &Layers,
@@ -130,7 +129,7 @@ async fn report_failure(
     tokio::select! {
         biased;
         _ = capture.stopped() => Ok(()),
-        sent = events.send(Event::EncodingFailed { publication_id, source, video, retired_supply }) => sent.map_err(Into::into),
+        _ = CaptureOutput::event(route, |publication_id| Event::EncodingFailed { publication_id, source, video, retired_supply }) => Ok(()),
     }
 }
 
@@ -144,11 +143,11 @@ pub(super) async fn run(
     control: Control,
     ready: oneshot::Sender<Result<()>>,
     ready_sources: mpsc::Sender<SourceReady>,
-    events: mpsc::Sender<Event>,
+    route: watch::Receiver<Option<CaptureOutput>>,
+    published_source: Arc<OnceLock<Source>>,
     mut cancelled: watch::Receiver<bool>,
     mut demands: watch::Receiver<Vec<VideoDemand>>,
     mut changes: mpsc::Receiver<VideoSettingsRequest>,
-    bandwidth_changed: Arc<Notify>,
 ) -> Option<String> {
     let changed = Arc::new(Notify::new());
     let frames = Video::new(time.clone(), changed.clone());
@@ -186,18 +185,20 @@ pub(super) async fn run(
             layers: Some(layers.clone()),
             feed: SourceFeed::Video(frames.clone()),
         };
+        let _ = published_source.set(source.clone());
         tokio::select! {
             _ = control.video.stopped() => return Ok(()),
             _ = cancelled.changed() => return Ok(()),
             sent = ready_sources.send(SourceReady { source, media: InitialMedia::Video(frame) }) => sent?,
         }
+        drop(ready_sources);
+        drop(cancelled);
         let _ = ready.take().unwrap().send(Ok(()));
         encodings.baseline(encoding.take().unwrap(), frames.clone(), requests);
         let mut ended = Ok(());
         while !encodings.pumps.is_empty() || preparing.is_some() {
             tokio::select! {
                 _ = control.video.stopped() => return Ok(()),
-                _ = cancelled.changed() => return Ok(()),
                 request = changes.recv(), if preparing.is_none() => {
                     let Some(request) = request else { return Ok(()); };
                     if request.result.is_closed() { continue; }
@@ -244,10 +245,10 @@ pub(super) async fn run(
                         capture.encode(Settings { bitrate, ..settings }, codec)
                     }).await;
                     frames.write(prepared.first);
-                    bandwidth_changed.notify_one();
+                    if let Some(output) = route.borrow().as_ref() { output.bandwidth.notify_one(); }
                     for (video, result) in failed {
                         ended = result;
-                        report_failure(&events, &control.video, publication_id, source_id, video, &layers).await?;
+                        report_failure(&route, &control.video, source_id, video, &layers).await?;
                     }
                     let _ = request.result.send(Ok(()));
                 },
@@ -259,14 +260,14 @@ pub(super) async fn run(
                     }).await;
                     for (video, result) in failed {
                         ended = result;
-                        report_failure(&events, &control.video, publication_id, source_id, video, &layers).await?;
+                        report_failure(&route, &control.video, source_id, video, &layers).await?;
                     }
                 },
                 _ = changed.notified() => {},
                 Some((video, result)) = encodings.pumps.next(), if !encodings.pumps.is_empty() => {
                     if let Some(result) = encodings.retired_or_failed(&video, result) {
                         ended = result;
-                        report_failure(&events, &control.video, publication_id, source_id, video, &layers).await?;
+                        report_failure(&route, &control.video, source_id, video, &layers).await?;
                     }
                 }
             }
@@ -289,7 +290,6 @@ pub(super) async fn run(
         }
         let _ = request.result.send(Err(anyhow!("capture_unavailable")));
     }
-    drop(preparing);
     if let Some(encodings) = encodings {
         encodings.stop().await;
     }
@@ -310,12 +310,9 @@ pub(super) async fn run(
     if let Some(ready) = ready {
         let _ = ready.send(result.and(Err(Aborted.into())));
     }
-    if !*cancelled.borrow() {
-        tokio::select! {
-            _ = events.send(Event::CaptureEnded { publication_id, source: source_id }) => {},
-            _ = cancelled.changed() => {},
-        }
-    }
+    CaptureOutput::event(&route, |publication_id| Event::CaptureEnded {
+        publication_id, source: source_id,
+    }).await;
     error
 }
 

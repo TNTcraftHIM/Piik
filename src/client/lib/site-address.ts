@@ -6,8 +6,7 @@ export function siteEntryURL(value: string): URL | null {
   try {
     const address = value.trim();
     const url = new URL(address.includes("://") ? address : `https://${address}`);
-    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password &&
-      !/\s/.test(decodeURIComponent(url.hostname)) ? url : null;
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url : null;
   } catch { return null; }
 }
 

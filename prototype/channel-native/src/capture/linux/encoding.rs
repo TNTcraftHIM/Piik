@@ -20,7 +20,6 @@ use tokio::sync::Notify;
 #[derive(Default)]
 struct State {
     stop: bool,
-    started: bool,
     done: bool,
     error: Option<String>,
     force: bool,
@@ -162,7 +161,7 @@ impl Encoding {
                 if state.done {
                     return state.error.take().map(|error| Err(anyhow!(error)));
                 }
-                state.stop || !state.started
+                state.stop
             };
             if waiting {
                 available.await;
@@ -561,6 +560,7 @@ async fn run(
 ) -> Result<()> {
     let clock = frames.clock();
     let capture_timing = frames.timing() == FrameTiming::Capture;
+    let requested_max = capture_timing.then_some(settings.fps);
     let source = frames.control();
     let output_pad = sink
         .static_pad("sink")
@@ -591,7 +591,6 @@ async fn run(
         }
         gst::PadProbeReturn::Ok
     });
-    shared.state.lock().unwrap().started = true;
     shared.available.notify_waiters();
     let mut input = codec.input.sink();
     let mut messages = messages.filter(|message| {
@@ -600,9 +599,8 @@ async fn run(
             gst::MessageType::Error | gst::MessageType::Eos
         ))
     });
-    let requested_max = capture_timing.then_some(settings.fps);
     let mut frame_limit = requested_max;
-    let mut cadence = Cadence::new(settings.fps);
+    let mut cadence = Cadence::new(requested_max.unwrap_or(settings.fps));
     let mut admission_rate = AdmissionRate::default();
     let mut input_rate = None;
     let mut last_rate_update_ms = 0;
@@ -676,7 +674,17 @@ async fn run(
             );
             feedback.policy.restrictions()
         };
-        let next_limit = restrictions.frame_rate_limit(requested_max);
+        let next = restrictions.apply(
+            Settings {
+                bitrate: current.bitrate,
+                ..settings
+            }
+            .fitted(f64::from(raw.info.width()), f64::from(raw.info.height())),
+            requested_max,
+        );
+
+        let (next, codec_limit) = VideoCodec::H264.encoding_settings(next, requested_max);
+        let next_limit = restrictions.frame_rate_limit(codec_limit);
         if next_limit != frame_limit {
             frame_limit = next_limit;
             cadence = Cadence::new(frame_limit.unwrap_or(settings.fps));
@@ -702,14 +710,6 @@ async fn run(
                 }
             }
         }
-        let next = restrictions.apply(
-            Settings {
-                bitrate: current.bitrate,
-                ..settings
-            }
-            .fitted(f64::from(raw.info.width()), f64::from(raw.info.height())),
-            requested_max,
-        );
         let force = force
             || (current.width, current.height, current.fps) != (next.width, next.height, next.fps);
         current = next;

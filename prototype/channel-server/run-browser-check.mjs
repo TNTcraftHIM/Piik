@@ -2,20 +2,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { acceptanceServerExecutable } from "./acceptance-server-executable.mjs";
-import { freeUdpPort } from "./acceptance-udp-port.mjs";
+import { freePort, freeUdpPort } from "./acceptance-udp-port.mjs";
 
-async function freePort() {
-  const socket = createServer();
-  await new Promise(resolve => socket.listen(0, "127.0.0.1", resolve));
-  const port = socket.address().port;
-  await new Promise(resolve => socket.close(resolve));
-  return port;
-}
 const corePort = await freePort(), uiPort = await freePort();
 const origin = `http://127.0.0.1:${uiPort}`;
 const args = process.argv.slice(2);
@@ -81,9 +73,6 @@ try {
     const exited = once(child, "exit");
     child.kill();
     await exited;
-  }
-  if (relative(tmpdir(), directory).startsWith("..") || !basename(directory).startsWith("piik-room-host-check-")) {
-    throw new Error("Unexpected acceptance data directory");
   }
   await rm(directory, { recursive: true, force: true });
 }

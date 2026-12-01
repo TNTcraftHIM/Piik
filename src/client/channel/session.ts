@@ -36,13 +36,13 @@ import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, ty
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
-import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
+import { CHANNEL_EVENT_BYTES, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
 import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
 import { HostAudio } from "../media/host-audio";
-import { readPreferredQuality, savePreferredQuality, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
-import { SCREEN_BUFFER_TARGET_MAX_MS, type ScreenPlaybackError } from "../media/viewer-playback";
+import { readPreferredQuality, savePreferredQuality, screenAudioBitrate, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { type ScreenPlaybackError } from "../media/viewer-playback";
 import { browserCaptureDevices } from "../media/capture-devices";
 import type { RoomInteractionSession, RoomInteraction } from "../lib/room-interactions";
 import { RoomReader } from "./room-reader";
@@ -129,7 +129,7 @@ function captureSource(track: MediaStreamTrack | undefined, camera = false): Scr
     || /^(?:current-)?web-contents-media-stream:\/\/[A-F0-9]{32}$/.test(label))) return { kind: "screen", name: null };
   let name = "";
   for (const character of label) {
-    if (name.length + character.length > 64) break;
+    if (name.length + character.length > MAX_NAME_UNITS) break;
     name += character;
   }
   return { kind: camera ? "camera" : "screen", name: name || null };
@@ -251,6 +251,7 @@ export class ChannelSession {
     appConnected: false,
     forwardingLimit: -1,
     ownedScreens: new Set(),
+    nativeShares: [],
     localScreens: new Set(),
     state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
@@ -300,6 +301,14 @@ export class ChannelSession {
   private readingRooms = new Set<string>();
   private outgoingMessages = new Map<string, {
     bindingId: string; content: string; files: PreparedFile[]; command: Extract<ChannelCommand, { type: "chat" }>;
+  }>();
+  private nativeShares = new Map<string, {
+    roomId: string;
+    roomName: string;
+    title: string;
+    captureId: string;
+    share: ScreenShare;
+    sessionId: string;
   }>();
   private captureLifetime = new AbortController();
   private readonly pendingActions = new Set<string>();
@@ -374,9 +383,7 @@ export class ChannelSession {
 
   getSnapshot = (): ChannelView => this.view;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
-  stats = () => this.media.stats();
   setScreenBufferTarget = (target: number | null): void => {
-    if (target !== null && (!Number.isFinite(target) || target < 0 || target > SCREEN_BUFFER_TARGET_MAX_MS)) return;
     saveRoomPreferences({ screenBufferTargetMs: target });
     this.patch({ screenBufferTargetMs: target });
     this.media.refreshScreenBufferTarget();
@@ -455,6 +462,9 @@ export class ChannelSession {
   }
 
   private patch(patch: Partial<ChannelView>): void {
+    for (const [id, capture] of this.nativeShares) {
+      if (this.app?.captureId(id) !== capture.captureId) this.nativeShares.delete(id);
+    }
     const ownedScreens = new Set(this.app?.screens);
     const pending = new Set(this.pendingActions);
     for (const stage of this.stages.values()) {
@@ -478,6 +488,7 @@ export class ChannelSession {
     const state = "state" in patch ? patch.state : this.view.state;
     this.view = { ...this.view, ...patch,
       nativePreparation: "nativePreparation" in patch ? patch.nativePreparation : this.scopedNativePreparation(state),
+      nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
       hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
@@ -490,7 +501,6 @@ export class ChannelSession {
   };
 
   setFeedbackSound = (patch: Partial<RoomPreferences["feedbackSound"]>): void => {
-    if (patch.volume !== undefined && !Number.isFinite(patch.volume)) return;
     const update = (current: RoomPreferences["feedbackSound"]) => ({
       ...current, ...patch,
       ...(patch.muted && { muted: { ...current.muted, ...patch.muted } }),
@@ -654,7 +664,9 @@ export class ChannelSession {
       this.endRecovery();
       const resumed = this.view.sessionId === event.sessionId;
       if (this.view.sessionId && !resumed) this.releaseSessionResources();
-      if (!resumed) this.releaseHosts();
+      const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
+      if (this.historyOwner !== undefined && this.historyOwner !== identityKey) this.releaseApp();
+      if (!resumed) this.hosting.release();
       this.credential = event.credential;
       const saved = !this.provisionalCreator && stored(credentialKey, event.credential) === event.credential;
       const owner = event.state.sessions.find(session => session.id === event.sessionId)?.userId === event.state.channel.ownerId;
@@ -674,7 +686,6 @@ export class ChannelSession {
         }
       }
       this.profileLoads.clear(); this.missingProfiles.clear();
-      const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
       const forwardingLimit = resumed ? this.view.forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
       this.forwardingBudget ??= this.conversation.forwardingBudget();
       if (resumed) this.forwardingBudget?.reconnected();
@@ -982,6 +993,21 @@ export class ChannelSession {
     else this.attachments.reset();
     for (const update of result.capacity) this.write(update);
     for (const command of result.commands) this.send(command);
+    this.restoreNativePreviews();
+  }
+
+  private restoreNativePreviews(): void {
+    const app = this.app;
+    if (this.view.connection !== "connected" || !app?.connected) return;
+    for (const [id, capture] of this.nativeShares) {
+      const publication = this.roomSnapshot?.publications.find(value => value.kind === "screen" && value.id === id && value.roomId === capture.roomId);
+      if (!publication || capture.sessionId !== publication.sessionId) continue;
+      const stage = this.stage(capture.roomId);
+      if (!stage.screen) stage.restoreScreen(capture.share);
+      this.rememberLocalEndpoint(app, capture.sessionId);
+      if (this.watching.has(id) || this.pendingActions.has(`watch:${id}`) || this.intents.get(id)?.state === "left") continue;
+      void this.watch(id, capture.roomId, this.captureLifetime.signal).catch(() => {});
+    }
   }
 
   /** The site's address for other people, which the site states and may be without. */
@@ -1058,7 +1084,6 @@ export class ChannelSession {
       else {
         if (command.type === "browse" && command.active) this.readingRooms.add(command.roomId);
         this.write({ ...command, requestId });
-        if (command.type === "room_invite") this.patch({});
       }
     }).finally(() => {
       this.retireRequest(requestId);
@@ -1145,7 +1170,7 @@ export class ChannelSession {
   }
 
   private applyHistoryRemovals(roomId: string, history: RoomHistory, throughSeq: number, messageSeqs: number[]): void {
-    const removed = history.remove(throughSeq, messageSeqs, this.view.state?.channel.historyWindow ?? 1000);
+    const removed = history.remove(throughSeq, messageSeqs, this.view.state!.channel.historyWindow);
     this.patch(this.historyView([roomId]));
     this.attachments.removeMessages(roomId, removed);
     this.readings.get(roomId)?.reader.removeMessages(removed);
@@ -1228,7 +1253,6 @@ export class ChannelSession {
     const request = this.requests.get(requestId);
     if (!request) return false;
     this.requests.delete(requestId);
-    if (request.kind === "room_invite") this.patch({});
     return true;
   }
 
@@ -1239,10 +1263,11 @@ export class ChannelSession {
     return undefined;
   }
 
-  private releaseHosts(): void {
-    this.hosting.release();
+  private releaseApp(): void {
+    this.nativeShares.clear();
     const app = this.app;
     this.app = undefined;
+    app?.stopCaptures();
     app?.close();
   }
 
@@ -1264,6 +1289,7 @@ export class ChannelSession {
           onClose: () => {
             if (this.app !== app) return;
             this.app = undefined;
+            this.nativeShares.clear();
             for (const stage of this.stages.values()) {
               if (stage.screen) stage.forgetInactiveScreen(stage.screen.id);
             }
@@ -1272,8 +1298,21 @@ export class ChannelSession {
           },
           onCaptureState: (id, error) => {
             if (this.app !== app) return;
+            if (!app.captureId(id)) this.nativeShares.delete(id);
             this.forgetInactiveScreen(id);
             this.patch(error ? { error } : {});
+          },
+          onCaptureRebound: ({ previousPublicationId, publicationId, captureId, sessionId, roomId }) => {
+            const capture = this.nativeShares.get(previousPublicationId);
+            if (this.app !== app || capture?.captureId !== captureId || capture.roomId !== roomId) return;
+            this.nativeShares.delete(previousPublicationId);
+            this.stages.get(roomId)?.stopScreen(previousPublicationId);
+            this.retireWatch(previousPublicationId);
+            capture.share = { ...capture.share, id: publicationId, audioChange: undefined, microphoneChange: undefined, requestedAudioBitrate: undefined };
+            capture.sessionId = sessionId;
+            this.nativeShares.set(publicationId, capture);
+            this.restoreNativePreviews();
+            this.patch({});
           },
           onInputState: (id, state) => {
             if (this.app === app) this.patch({ remoteControls: new Map(this.view.remoteControls).set(id, state) });
@@ -1638,7 +1677,6 @@ export class ChannelSession {
 
   findUnreadMessage = async (roomId: string, after: number, signal: AbortSignal): Promise<ChannelMessage | null> => {
     signal.throwIfAborted();
-    if (!Number.isSafeInteger(after) || after < 0) throw new Error("invalid_cursor");
     const sessionId = this.view.sessionId;
     const room = this.view.state?.channel.rooms.find(room => room.id === roomId);
     const bindingId = room?.delivery?.bindingId;
@@ -1654,12 +1692,11 @@ export class ChannelSession {
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       guard();
-      let seq: number | null | undefined;
+      let seq!: number | null;
       await this.request({ type: "history_seek", roomId, after }, event => {
         if (event.type === "history_seek_result") seq = event.seq;
       }, roomId, { signal, bindingId });
       guard();
-      if (seq === undefined) throw new Error("invalid_response");
       if (seq === null) return null;
       try {
         const message = await this.ensureMessage(roomId, seq, { signal, bindingId });
@@ -2368,12 +2405,7 @@ export class ChannelSession {
     if (!invitation) throw new Error("invalid_response");
     return invitation;
   };
-  invitationPending = (roomId: string): boolean => {
-    for (const request of this.requests.values()) if (request.kind === "room_invite" && request.roomId === roomId) return true;
-    return false;
-  };
-  createRoomInvite = async (roomId: string): Promise<string> => {
-    if (this.invitationPending(roomId)) throw new Error("operation_pending");
+  createRoomInvite = (roomId: string): Promise<string> => this.action(`invite:${roomId}`, async () => {
     let key: string | undefined;
     await this.request({ type: "room_invite", roomId }, event => {
       if (event.type !== "invite") throw new Error("invalid_response");
@@ -2381,7 +2413,7 @@ export class ChannelSession {
     });
     if (!key) throw new Error("invalid_response");
     return this.roomInvitationURL(roomId, key);
-  };
+  }, false);
   revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => this.request({ type: "revoke_room_access", roomId, userId }), false);
   watch = (publicationId: string, roomId?: string, signal?: AbortSignal): Promise<void> =>
     this.openScreenWatch(publicationId, roomId, signal, false);
@@ -2744,8 +2776,7 @@ export class ChannelSession {
     this.unleave(id);
     const start = performance.now();
     await this.request({ type: "join_watch", roomId: player.roomId, id, mode }, event => {
-      if (!player.signal.aborted && event.type === "watch_ready"
-        && typeof event.serverTime === "number") player.calibrate(event.serverTime, start);
+      if (!player.signal.aborted && event.type === "watch_ready") player.calibrate(event.serverTime, start);
     }, player.roomId, { signal: player.signal });
     player.signal.throwIfAborted();
   }
@@ -2787,11 +2818,26 @@ export class ChannelSession {
     };
     this.patch({});
   }, false);
-  startWatch = (roomId: string, rawURL: string): Promise<void> => this.action(`screen:${roomId}`, async () => {
+  startWatch = (roomId: string, rawURL: string): Promise<"started" | "choosing"> => this.action(`screen:${roomId}`, async () => {
     const source = this.watchSource(rawURL);
     const selection = this.selectSource(roomId);
-    const media = new HTMLVideoMedia(source.url, directWatchFormat(new URL(source.url)));
+    const format = directWatchFormat(new URL(source.url));
+    const media = new HTMLVideoMedia(source.url, format, undefined, true);
+    if (format === undefined || format === "file") {
+      selection.prepared = { source, media };
+      try {
+        if (await media.resolveDirectPreview(selection.controller.signal)) {
+          this.patch({});
+          return "choosing";
+        }
+      } catch (error) {
+        this.finishSourceSelection(roomId, selection);
+        throw error;
+      }
+      delete selection.prepared;
+    }
     await this.commitWatch(roomId, source, media, selection);
+    return "started";
   }, false);
   /** One address and one button: an embeddable page, a media address, or a webpage the linked App opens. */
   watchTogether = (roomId: string, rawURL: string): Promise<"started" | "choosing"> => {
@@ -2800,7 +2846,7 @@ export class ChannelSession {
       return this.prepareWatchEmbed(roomId, url).then(() => "choosing" as const);
     const page = URL.canParse(url) && directWatchFormat(new URL(url)) === undefined && this.view.appConnected && this.view.pagePlayer;
     return page ? this.prepareWatchPage(roomId, url).then(() => "choosing" as const)
-      : this.startWatch(roomId, url).then(() => "started" as const);
+      : this.startWatch(roomId, url);
   };
   private watchSource(rawURL: string): Extract<WatchSource, { kind: "media" }> {
     try { return watchSourceSchema.parse({ kind: "media", url: new URL(rawURL).href }) as Extract<WatchSource, { kind: "media" }>; }
@@ -2826,7 +2872,9 @@ export class ChannelSession {
       return page instanceof AppPage ? { pageId: page.id, url: page.url, candidates: page.candidates, activityId } : undefined;
     }
     const selection = this.stages.get(roomId)?.sourceSelection, page = selection?.page;
-    return page ? { pageId: page.id, url: page.url, candidates: page.candidates, watchSources: selection?.watchSources } : undefined;
+    const source = selection?.prepared?.source;
+    return page ? { pageId: page.id, url: page.url, candidates: page.candidates, watchSources: selection?.watchSources,
+      sharesVideoLink: source?.kind === "website" && !!source.mediaUrl } : undefined;
   };
   selectWatchPage = async (roomId: string, candidateId: string, activityId?: string, mode?: "choose-source" | "original-page"): Promise<boolean> => {
     if (activityId) { await this.selectWatchingPage(activityId, candidateId); return true; }
@@ -3008,6 +3056,8 @@ export class ChannelSession {
   confirmWatchPreview = (roomId: string, preview: WatchMedia): Promise<void> => this.action(`screen:${roomId}`, async () => {
     const selection = this.stages.get(roomId)?.sourceSelection, prepared = selection?.prepared;
     if (!selection || !prepared || prepared.media !== preview) throw new Error("watch_source_unavailable");
+    if (preview instanceof HTMLVideoMedia && preview.needsFinitePreview && !preview.hasSeekableTimeline())
+      throw new Error("watch_source_inspection_unavailable");
     await preview.ready(selection.controller.signal);
     await preview.patch({ paused: true });
     selection.controller.signal.throwIfAborted();
@@ -3164,6 +3214,8 @@ export class ChannelSession {
     try {
       await player.ready(selection.controller.signal);
       const initial = await media.read();
+      if (media instanceof HTMLVideoMedia && media.needsFinitePreview && !media.hasSeekableTimeline(initial.position))
+        throw new Error("watch_source_inspection_unavailable");
       if (!current()) throw new DOMException("Cancelled", "AbortError");
       this.stage(player.roomId).useWatch(id, player);
       selection.committing = true;
@@ -3174,8 +3226,7 @@ export class ChannelSession {
       canRetry = false;
       await this.request({ type: "start_watch", roomId, id, source, ...(replaceId ? { replaceId } : {}), ...(byteSource ? { byteSource } : {}),
         playback: { timeline: initial.live ? "program" : "media", position: initial.position, paused: true, rate: initial.rate, anchorTime: 0 } }, event => {
-        if (event.type === "watch_ready" && typeof event.serverTime === "number")
-          player.calibrate(event.serverTime, start);
+        if (event.type === "watch_ready") player.calibrate(event.serverTime, start);
       }, roomId).catch(error => {
         canRetry = error instanceof ChannelCommandRejected;
         if (canRetry) startSocket = null;
@@ -3264,6 +3315,7 @@ export class ChannelSession {
   }
   joinWatch = (id: string, mode?: WatchMode): Promise<void> => this.openWatchVideo(id, mode, false);
   private openWatchVideo = (id: string, mode: WatchMode | undefined, reportError: boolean): Promise<void> => this.action(`watch-video:${id}`, async () => {
+    debugEvent("watch", "join-requested", { activityId: id, requestedRoute: mode ?? "auto", manual: mode !== undefined });
     if (mode) {
       if (mode === "peer" && this.waitingFor(id)?.browser) {
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
@@ -3294,6 +3346,7 @@ export class ChannelSession {
     }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
+    debugEvent("watch", "join-route-attempt", { activityId: id, route: mode, manual });
     if (mode === "peer") {
       const source = activity.byteSource;
       if (!source) throw new Error("watch_source_unavailable");
@@ -3672,7 +3725,7 @@ export class ChannelSession {
     const actual = browser ? { ...share.microphone, enabled: !!local.audio?.microphoneEnabled }
       : this.app?.sourceMicrophone(publicationId) ?? { enabled: false, deviceId: "", volume: 1 };
     return { ...actual, browser, canDisable: browser ? !!local.audio : !!this.app?.hasSourceAudioControl(publicationId),
-      available: browser ? !!local.audio?.commentaryAvailable : !!this.app?.hasSourceAudioControl(publicationId),
+      available: browser ? !!local.audio?.outputGainAvailable : !!this.app?.hasSourceAudioControl(publicationId),
       requested: share.microphoneChange?.current() ? share.microphoneChange.requested?.settings ?? actual : actual };
   };
 
@@ -3771,7 +3824,7 @@ export class ChannelSession {
     if (!local && !canMute) return undefined;
     const sourceAudioAvailable = local ? !!local.audio?.sourceAudioAvailable : !!this.app?.hasSourceAudio(publicationId);
     const hasAudio = local ? !!local.audio?.audioAvailable : sourceAudioAvailable || !!this.app?.sourceMicrophone(publicationId)?.enabled;
-    return { ...share.volume, bitrate: share.profile.maxAudioBitrate ?? 128_000,
+    return { ...share.volume, bitrate: screenAudioBitrate(share.profile.maxAudioBitrate),
       sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute,
       busy: stage.sourceEditPending && !this.app?.hasSourceAudioControl(publicationId) };
   };
@@ -3784,7 +3837,7 @@ export class ChannelSession {
     if (!share || stage.sourceEditPending && !(settings.bitrate === undefined && (stopping || native)))
       return Promise.reject(new Error("capture_unavailable"));
     const volume = { level: settings.level ?? share.volume.level, muted: settings.muted ?? share.volume.muted };
-    const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? share.profile.maxAudioBitrate ?? 128_000 };
+    const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? screenAudioBitrate(share.profile.maxAudioBitrate) };
     if (!supportsCaptureProfile(profile) || !Number.isFinite(volume.level) || volume.level < 0 || volume.level > 2) return Promise.reject(new Error("invalid_audio_settings"));
     let appliedVolume = share.volume, appliedProfile = share.profile;
     if (settings.bitrate !== undefined) share.requestedAudioBitrate = settings.bitrate;
@@ -3873,6 +3926,8 @@ export class ChannelSession {
       await app.commitCapture(share.id, prepared.captureId);
       ownsPreparation = false;
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      this.nativeShares.set(share.id, { roomId, roomName: this.view.state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
+        title: target.title, captureId: prepared.captureId, sessionId: prepared.sessionId, share });
       share.native = native;
       share.paused = undefined;
       share.codec ??= share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
@@ -3932,8 +3987,10 @@ export class ChannelSession {
     } else throw new Error("not_publication_owner");
   };
   stopScreen = (publicationId: string, successorWatchId?: string): Promise<void> => this.action(`stop:${publicationId}`, async () => {
+    const local = this.local.get(publicationId);
+    const app = this.app;
+    const native = this.nativeShares.get(publicationId);
     if (successorWatchId) {
-      const local = this.local.get(publicationId);
       if (local) {
         await this.request({ type: "unpublish", publicationId, successorWatchId }, undefined, local.roomId);
         if (this.local.get(publicationId) !== local) throw new DOMException("Capture replaced", "AbortError");
@@ -3944,12 +4001,28 @@ export class ChannelSession {
         await this.app.stopCapture(publicationId, successorWatchId);
       }
     }
-    for (const stage of this.stages.values()) stage.stopScreen(publicationId);
-    // stop_capture also retires a pending Native candidate for a Browser incumbent.
     if (successorWatchId) {
+      this.nativeShares.delete(publicationId);
+      for (const stage of this.stages.values()) stage.stopScreen(publicationId);
       this.retireWatch(publicationId);
       this.refreshActivity();
-    } else await Promise.all([this.app?.stopCapture(publicationId), this.retireScreenPublication(publicationId)]);
+      return;
+    }
+
+    const stopping = app?.stopCapture(publicationId);
+    if (local && !native) {
+      for (const stage of this.stages.values()) stage.stopScreen(publicationId);
+      await Promise.all([stopping, this.retireScreenPublication(publicationId)]);
+      return;
+    }
+
+    const browserStopped = local && this.retireScreenPublication(publicationId);
+    const [stopped] = await Promise.all([stopping, browserStopped]);
+    if (!stopped || this.app !== app || app?.captureId(stopped) || this.local.has(stopped)) return;
+
+    this.nativeShares.delete(stopped);
+    for (const stage of this.stages.values()) stage.stopScreen(stopped);
+    await this.retireScreenPublication(stopped);
   }, false);
 
   private async retireScreenPublication(publicationId: string): Promise<void> {
@@ -3985,7 +4058,6 @@ export class ChannelSession {
   };
 
   setVoiceVolume = (userId: string, volume: number): void => {
-    if (!Number.isFinite(volume)) return;
     this.setVoicePlayback(userId, { volume: Math.min(2, Math.max(0, volume)) });
   };
 
@@ -4030,7 +4102,7 @@ export class ChannelSession {
     for (const stage of this.stages.values()) stage.close();
     this.stages.clear();
     this.intents.clear();
-    this.app?.stopCaptures();
+    this.app?.stopCaptures(this.nativeShares);
     this.input.reset();
     this.attachments.reset();
     this.watchBytes.reset();
@@ -4100,7 +4172,7 @@ export class ChannelSession {
     this.recoveryDeadline = setTimeout(() => {
       this.recoveryDeadline = null;
       this.releaseSessionResources();
-      this.releaseHosts();
+      this.hosting.release();
       this.patch({ sessionId: null, state: null, self: null, error: "session_expired" });
       // An in-flight Join can still name the session whose media just expired.
       if (this.socket) this.reconnect();
@@ -4126,7 +4198,8 @@ export class ChannelSession {
     this.endRecovery();
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
-    this.releaseHosts();
+    this.hosting.release();
+    this.releaseApp();
     this.write({ type: "leave" });
     const socket = this.socket;
     this.socket = null;

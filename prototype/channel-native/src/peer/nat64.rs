@@ -101,7 +101,7 @@ impl Bootstrap {
         Vec::new()
     }
     pub fn resolved(&mut self, prefixes: Vec<Prefix>) -> Vec<Candidate> {
-        self.prefixes = Some(prefixes.into_iter().take(PREFIX_LIMIT).collect());
+        self.prefixes = Some(prefixes);
         let mut aliases = Vec::new();
         // Release each pending slot before deriving to preserve the shared bound.
         while !self.pending.is_empty() {
@@ -129,10 +129,7 @@ impl Bootstrap {
             let text = candidate.to_sdp_string();
             let ip = endpoint.ip().to_string();
             let mut fields: Vec<_> = text.split_whitespace().collect();
-            let Some(field) = fields.get_mut(4) else {
-                continue;
-            };
-            *field = &ip;
+            fields[4] = &ip;
             if let Ok(alias) = Candidate::from_sdp_string(&fields.join(" ")) {
                 self.emitted.insert(endpoint);
                 aliases.push(alias);

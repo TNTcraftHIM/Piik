@@ -382,9 +382,6 @@ async fn latest(
     mirror: bool,
 ) -> Option<PublishedRelease> {
     let mut endpoint = Url::parse(endpoint).ok()?;
-    if !matches!(endpoint.scheme(), "http" | "https") {
-        return None;
-    }
     let deadline = Instant::now() + PROVIDER_TIMEOUT;
     let mut latest: Option<PublishedRelease> = None;
     for page in 1..=10 {

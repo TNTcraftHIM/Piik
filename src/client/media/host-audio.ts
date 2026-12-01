@@ -29,7 +29,6 @@ export class HostAudio {
   get sourceAudioAvailable(): boolean { return this.source.getAudioTracks().some(track => track.readyState === "live"); }
   get audioAvailable(): boolean { return this.sourceAudioAvailable || this.microphone !== null; }
   get outputGainAvailable(): boolean { return this.context !== null && this.destination !== null; }
-  get commentaryAvailable(): boolean { return this.outputGainAvailable; }
   get microphoneEnabled(): boolean { return this.microphone !== null; }
   output(volume = this.volume): MediaStream {
     if (volume !== this.volume) {

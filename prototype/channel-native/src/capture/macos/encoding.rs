@@ -243,7 +243,7 @@ fn run(
     let mut policy = QualityPolicy::new(VideoCodec::H264, settings.degradation_preference, 0);
     let requested_max = (frames.timing() == FrameTiming::Capture).then_some(settings.fps);
     let mut frame_limit = requested_max;
-    let mut cadence = Cadence::new(settings.fps);
+    let mut cadence = Cadence::new(requested_max.unwrap_or(settings.fps));
     let mut admission_rate = AdmissionRate::default();
     let mut dropper = FrameDropper::new();
     dropper.set_rates(settings.bitrate as f32 / 1000.0, 0.0);
@@ -286,7 +286,9 @@ fn run(
                 },
             );
             let restrictions = policy.restrictions();
-            let next_limit = restrictions.frame_rate_limit(requested_max);
+            let fitted = restrictions.apply(fitted, requested_max);
+            let (fitted, codec_limit) = VideoCodec::H264.encoding_settings(fitted, requested_max);
+            let next_limit = restrictions.frame_rate_limit(codec_limit);
             if next_limit != frame_limit {
                 frame_limit = next_limit;
                 cadence = Cadence::new(frame_limit.unwrap_or(settings.fps));
@@ -304,7 +306,6 @@ fn run(
                     }
                 }
             }
-            let fitted = restrictions.apply(fitted, requested_max);
             if codec.as_ref().is_none_or(|codec| !codec.fits(fitted)) {
                 // Each encode returns only after its one callback; no old AU is
                 // in flight when this session is invalidated on a size change.

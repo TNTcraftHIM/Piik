@@ -45,6 +45,11 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
     finish();
   };
 
+  const backgroundStatus = background.error === "in_use" ? "voice.shortcuts.backgroundInUse"
+    : background.error ? "voice.shortcuts.backgroundFailed"
+      : background.pending && !recording ? "voice.shortcuts.backgroundPending" : undefined;
+  const hasBackgroundBinding = background.report?.microphone === "registered" || background.report?.listening === "registered";
+
   return <section className="c3-voice-shortcuts" aria-labelledby={id}>
     <header>
       <h3 id={id}>{t("voice.shortcuts.title")}</h3>
@@ -52,10 +57,7 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
     </header>
     {background.available ? <>
       <SwitchItem checked={background.enabled} onChange={background.enable} label={t("voice.shortcuts.background")} />
-      <p role="status">{t(background.error === "in_use" ? "voice.shortcuts.backgroundInUse"
-        : background.error ? "voice.shortcuts.backgroundFailed" : background.pending && !recording ? "voice.shortcuts.backgroundPending"
-          : background.report && (background.report.microphone === "registered" || background.report.listening === "registered")
-            ? "voice.shortcuts.backgroundEnabled" : "voice.shortcuts.scope")}</p>
+      <p role="status">{backgroundStatus ? t(backgroundStatus) : hasBackgroundBinding || recording ? "" : t("voice.shortcuts.scope")}</p>
     </> : <p>{t("voice.shortcuts.scope")}</p>}
     {voiceShortcutActions.filter(action => action !== "talk" || pushToTalk).map(action => {
       const name = actionName(action);
@@ -88,7 +90,7 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
             : native === "unavailable" ? t("voice.shortcuts.backgroundBindingUnavailable")
               : native === "registered" ? t("voice.shortcuts.backgroundBindingRegistered")
                 // The App registers toggles only; holding to talk stays with the focused page.
-                : action === "talk" && background.enabled ? t("voice.shortcuts.scope") : ""}</p>
+                : action === "talk" && hasBackgroundBinding ? t("voice.shortcuts.scope") : ""}</p>
       </div>;
     })}
   </section>;

@@ -162,9 +162,6 @@ impl HostedRoom {
         packet: &SignedPacket,
         now: u64,
     ) -> Result<ConversationOutcome, &'static str> {
-        if self.binding().is_none() {
-            return Err("stale_room_host");
-        }
         self.host.dispatch_peer(packet, now)
     }
 

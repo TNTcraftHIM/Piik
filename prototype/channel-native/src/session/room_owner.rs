@@ -45,7 +45,6 @@ pub(super) struct Completion {
     pub result: Result<Finish>,
     _accepted: Admission,
     _delivered: oneshot::Sender<()>,
-    _capacity: OwnedSemaphorePermit,
 }
 
 pub(super) struct Rooms {
@@ -54,7 +53,6 @@ pub(super) struct Rooms {
     output: Option<mpsc::UnboundedSender<Completion>>,
     pub finished: mpsc::UnboundedReceiver<Completion>,
     tasks: JoinSet<String>,
-    delivery: Arc<Semaphore>,
     execution: Arc<Semaphore>,
     pub carrier: Arc<AtomicBool>,
     #[cfg(test)]
@@ -69,18 +67,17 @@ impl std::ops::Deref for Rooms {
 }
 impl From<BTreeMap<String, HostedRoom>> for Rooms {
     fn from(hosts: BTreeMap<String, HostedRoom>) -> Self {
-        static EXECUTION: LazyLock<(Arc<Semaphore>, usize)> = LazyLock::new(|| {
+        static EXECUTION: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
             let n = std::thread::available_parallelism().map_or(2, |n| n.get().max(2));
-            (Arc::new(Semaphore::new(n)), n)
+            Arc::new(Semaphore::new(n))
         });
-        Self::with_execution(hosts, EXECUTION.0.clone(), EXECUTION.1)
+        Self::with_execution(hosts, EXECUTION.clone())
     }
 }
 impl Rooms {
     pub(super) fn with_execution(
         hosts: BTreeMap<String, HostedRoom>,
         execution: Arc<Semaphore>,
-        delivery_width: usize,
     ) -> Self {
         let (output, finished) = mpsc::unbounded_channel();
         let mut rooms = Self {
@@ -89,7 +86,6 @@ impl Rooms {
             output: Some(output),
             finished,
             tasks: JoinSet::new(),
-            delivery: Arc::new(Semaphore::new(delivery_width)),
             execution,
             carrier: Arc::new(AtomicBool::new(true)),
             #[cfg(test)]
@@ -141,17 +137,11 @@ impl Rooms {
         );
         let output = self.output.as_ref().expect("live room registry").clone();
         let execution = self.execution.clone();
-        let delivery = self.delivery.clone();
         self.tasks.spawn(async move {
             if let Some(mut prior) = prior {
                 let _ = prior.wait_for(|released| *released).await;
             }
             while let Some(request) = inbox.recv().await {
-                let capacity = delivery
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .expect("live room capacity");
                 let permit = execution
                     .clone()
                     .acquire_owned()
@@ -189,7 +179,6 @@ impl Rooms {
                         carrier: request.carrier,
                         result,
                         _accepted: request.accepted,
-                        _capacity: capacity,
                         _delivered: sent,
                     })
                     .is_err()
@@ -289,7 +278,7 @@ mod shutdown_tests {
 
     #[tokio::test]
     async fn stopped_actor_closes_completion_stream_and_reports_join_error() {
-        let mut rooms = Rooms::with_execution(BTreeMap::new(), Arc::new(Semaphore::new(0)), 1);
+        let mut rooms = Rooms::with_execution(BTreeMap::new(), Arc::new(Semaphore::new(0)));
         rooms.reserve("pending", Uuid::new_v4());
         rooms
             .post("pending", false, false, |_| Ok(Box::new(|_, _| Ok(vec![]))))

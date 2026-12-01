@@ -55,15 +55,15 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
     setMode(next);
     return true;
   };
-  const pinRequested = () => {
-    if (requested.current && presentation("pinned")) requested.current = false;
+  const openRequestedOverlay = () => {
+    if (requested.current && presentation("editing")) requested.current = false;
   };
   const showOverlay = async () => {
     requested.current = true;
-    if (detached) pinRequested();
+    if (detached) openRequestedOverlay();
     else if (!await panel.current?.open()) requested.current = false;
   };
-  useLayoutEffect(pinRequested, [readyDocument, surface.document]);
+  useLayoutEffect(openRequestedOverlay, [readyDocument, surface.document]);
   useLayer(mode === "editing" && detached, () => presentation("pinned"), false, surface.document);
   const label = overlay ? t("channel.roomTool.roomPanel") : panelOpen ? t("channel.roomTool.returnRoomToPage")
     : inline ? t("channel.roomTool.roomPanel")

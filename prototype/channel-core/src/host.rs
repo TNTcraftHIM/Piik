@@ -258,9 +258,6 @@ pub enum RoomResult {
     Deleted {
         data_removed: bool,
     },
-    Topology {
-        topology: crate::topology::RoomTopology,
-    },
     Invite {
         key: String,
     },
@@ -939,7 +936,6 @@ struct Pending {
     before: RoomRuntime,
     action: HostAction,
     reply: Option<RoomReply>,
-    history: bool,
 }
 
 struct RoomAuthority {
@@ -1062,7 +1058,7 @@ mod tests {
             if voice {
                 host.room.set_relay_capacity(reader, id(6), Some(0)).unwrap();
             }
-            host.room.reconcile(&endpoints, 0);
+            host.room.reconcile_with_pairs(&endpoints, 0, &Default::default());
             assert!(host.room.flows().next().is_none());
             if voice {
                 for session in [source, receiver] {
@@ -1234,7 +1230,6 @@ mod tests {
                 })
             };
             host.finish_peer(prepared.address, result)
-                .unwrap()
                 .replies()
                 .unwrap()
                 .remove(0)
@@ -1593,7 +1588,7 @@ impl RoomHost {
         }
     }
     pub fn seed_history(&mut self, history_lineage: Uuid, last_seq: u64) -> Result<(), &'static str> {
-        if self.authority.is_some() || history_lineage.is_nil() || last_seq > i64::MAX as u64 {
+        if history_lineage.is_nil() || last_seq > i64::MAX as u64 {
             return Err("invalid_history_seed");
         }
         self.room.history_lineage = history_lineage;
@@ -1619,9 +1614,6 @@ impl RoomHost {
             SignedBody, ConversationWork, PreparedConversation, ReactionSnapshot,
             ReactionTarget, INTERACTION_REACTIONS,
         };
-        if self.pending.is_some() {
-            return Err("room_operation_pending");
-        }
         let authority = self.authority.as_ref().ok_or("room_host_offline")?;
         let endpoint = authority
             .endpoints
@@ -1805,14 +1797,9 @@ impl RoomHost {
         &mut self,
         address: crate::conversation::ConversationAddress,
         mut result: Result<crate::conversation::ConversationResult, &'static str>,
-    ) -> Result<crate::conversation::ConversationOutcome, &'static str> {
+    ) -> crate::conversation::ConversationOutcome {
         use crate::conversation::{ConversationRecord, ConversationResult};
-        let authority = self.authority.as_mut().ok_or("room_host_offline")?;
-        if address.binding_id != authority.binding_id
-            || address.recipient != authority.host_session_id
-        {
-            return Err("invalid_conversation_scope");
-        }
+        let authority = self.authority.as_mut().expect("dispatched room input");
         if let Ok(ConversationResult::History(HistoryResult::Sent(confirmation))) = &result {
             self.room.last_message_seq = self
                 .room
@@ -1862,14 +1849,14 @@ impl RoomHost {
             }
         }
         let edited = matches!(&result, Ok(ConversationResult::History(HistoryResult::MessageEdited(_))));
-        Ok(crate::conversation::ConversationOutcome {
+        crate::conversation::ConversationOutcome {
             address,
             result,
             projection_update: update_projection.then(|| self.output(None)),
             notice_recipients: removed_files.map_or_else(|| if edited { self.current_readers() } else { Vec::new() }, |participants| {
                 self.readers_and_file_participants(&participants)
             }),
-        })
+        }
     }
 
     /// Called inside the host adapter's serialized room turn.
@@ -1933,12 +1920,6 @@ impl RoomHost {
     }
 
     pub fn dispatch(&mut self, input: HostInput) -> Result<HostWork, &'static str> {
-        if input.action.is_unsupported() {
-            return Err("unsupported");
-        }
-        if self.pending.is_some() {
-            return Err("room_operation_pending");
-        }
         if self
             .authority
             .as_ref()
@@ -2021,7 +2002,7 @@ impl RoomHost {
                     peer,
                     ready,
                 } => {
-                    self.room.room_data_state(context.session_id, *peer, *ready)?;
+                    self.room.room_data_state(context.session_id, *peer, *ready);
                 }
                 HostAction::Command { command: Command::EnterRoom { password, invite_key, .. }, .. } => {
                     if self.room.enter(
@@ -2126,17 +2107,12 @@ impl RoomHost {
             before,
             action: input.action,
             reply,
-            history: work.history.is_some(),
         });
         Ok(work)
     }
 
     pub fn finish(&mut self, history: Option<HistoryResult>) -> Result<HostOutput, &'static str> {
-        let pending = self.pending.as_ref().ok_or("no_room_operation")?;
-        if pending.history != history.is_some() {
-            return Err("history_result_required");
-        }
-        let mut pending = self.pending.take().unwrap();
+        let mut pending = self.pending.take().ok_or("no_room_operation")?;
         if let Some(result) = history {
             let HistoryResult::Attachment {
                 author_id,
@@ -2144,10 +2120,10 @@ impl RoomHost {
                 attachment,
             } = result
             else {
-                return Err("invalid_file_operation");
+                unreachable!()
             };
             let HostAction::Command { context, command } = &pending.action else {
-                return Err("invalid_file_operation");
+                unreachable!()
             };
             let result = match command {
                 Command::FileOffer { sha256, .. }
@@ -2171,7 +2147,7 @@ impl RoomHost {
                     false,
                     *enabled,
                 ),
-                _ => Err("invalid_file_operation"),
+                _ => unreachable!(),
             };
             if let Err(code) = result {
                 pending.reply.as_mut().unwrap().result = RoomResult::Error { code: code.into() };

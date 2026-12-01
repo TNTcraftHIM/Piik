@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_CHAT_CODE_POINTS, normalizeChatText, REACTION_IDS, isThrow } from "./room-interactions.js";
+import { REACTION_IDS } from "./room-interactions.js";
 import { MIN_AUDIO_BITRATE } from "./core-limits.js";
 
 export const VIEWER_QUALITY_EVIDENCE_INTERVAL_MS = 2_000;
@@ -11,18 +11,12 @@ const opaqueIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9_-]+$/);
 
-const chatPayloadSchema = z.object({ kind: z.literal("chat"),
-  text: z.string().min(1).max(MAX_CHAT_CODE_POINTS * 2)
-    .refine(value => normalizeChatText(value) === value) }).strict();
+const chatPayloadSchema = z.object({ kind: z.literal("chat"), text: z.string() }).strict();
 const reactionPayloadSchema = z.object({ kind: z.literal("reaction"),
-  reaction: z.string().min(1).max(32).regex(/^[a-z][a-z0-9-]*$/),
-  targetPeerId: opaqueIdSchema.optional() }).strict()
-  .refine(payload => !isThrow(payload.reaction) || !!payload.targetPeerId,
-  { message: "Throwing a prop requires a participant" });
-// Commands require a registered effect; received events may carry a future
-// display-only identifier. Identity, payload shape and target bounds stay strict.
+  reaction: z.enum(REACTION_IDS),
+  targetPeerId: opaqueIdSchema.optional() }).strict();
 export const interactionPayloadSchema = z.discriminatedUnion("kind", [
-  chatPayloadSchema, reactionPayloadSchema.safeExtend({ reaction: z.enum(REACTION_IDS) }),
+  chatPayloadSchema, reactionPayloadSchema,
 ]);
 export type InteractionPayload = z.infer<typeof interactionPayloadSchema>;
 
@@ -50,7 +44,7 @@ export const maxAudioBitrateSchema = z.number().int().min(MIN_AUDIO_BITRATE).max
 
 export const videoCeilingSchema = z.object({
   resolution: qualityResolutionSchema,
-  maxFramerate: z.number().positive().max(Number.MAX_SAFE_INTEGER),
+  maxFramerate: z.number().positive(),
   maxBitrate: positiveUint32Schema,
 });
 export type VideoCeiling = z.infer<typeof videoCeilingSchema>;

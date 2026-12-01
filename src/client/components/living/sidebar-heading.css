@@ -1,0 +1,14 @@
+.lr-sidebar-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.lr-sidebar-heading .lr-sidebar-heading-title {
+  flex: 1;
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-weight-strong);
+}

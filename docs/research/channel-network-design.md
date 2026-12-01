@@ -44,7 +44,7 @@ Management and activities overlap: owners and ordinary users can share, watch
 and forward. A file sender supplies bytes, not room management. A P2P relay is a
 participating endpoint, not a separately deployed server; sending, receiving and
 forwarding can coexist. The [activity model](#activity-and-lifecycle) owns runtime
-lifetimes. Moving a room requires explicit transfer of operation and saved state.
+lifetimes.
 
 ## Authority And Information Boundaries
 
@@ -59,11 +59,8 @@ metadata, private policy or history. Opening a site establishes or restores a
 personal identity. Channel policy determines who can create rooms. Creators
 manage their rooms. Admission permits
 conversation, voice, sharing, watching and interactions without role groups or
-participation switches.
-The site operator may remove any room binding from the
-channel directory, including a hidden or offline room. Reading its content
-requires ordinary room admission. Source owners separately consent to remote input.
-[Room maintenance](./server-hosting-plan.md#room-maintenance)
+participation switches. [Room maintenance](./server-hosting-plan.md#room-maintenance)
+owns what a site operator may remove.
 
 Public rooms admit site users through ordinary links. Private rooms require their
 host's invitation or password after the site connection; hidden rooms disclose
@@ -127,8 +124,6 @@ reads resume only after the writer supplies a covering projection.
 Confirmation follows the requester's current session and room permission facts;
 another participant leaving cannot invalidate it. Room entry uses that same
 authenticated session and confirmation boundary after the site handshake.
-Domain Join/Welcome use one explicit protocol version, rejecting incompatible
-endpoints before admission.
 Domain and room data may reside on different devices; an App may compose both
 runtimes locally.
 The domain's public listener serves its Web UI and signaling; local approval and
@@ -152,28 +147,13 @@ those forwarding endpoints.
 
 ### Capacity And Identity
 
-The current support and acceptance scale is **20 distinct users participating
-in realtime activity per room**, with multiple rooms on one site. Browser and
-App endpoints belonging to the same user do not represent two people. This is
-not a new hard person-count admission rule: routing candidates, automatic relay
-selection and file-source recovery keep their existing owners. Pure conversation
-does not require a peer route. Future scale increases extend the same model and
-its resource acceptance rather than adding another room or participant type.
-
-Physical endpoints retain a separate finite resource budget. It must accommodate
-the accepted multi-room scale, including App endpoints and explicit Server
-hosting. Relay fanout remains an independent forwarding preference, not a site
-or room headcount. The [room-data model](./channel-storage-and-identity.md#identity-and-profile-reading)
+The [runtime reference](../../prototype/channel-server/README.md)
+owns the acceptance scale per room, current resource values and capacity checks.
+Pure conversation does not require a peer route. Relay fanout is a forwarding
+preference, not a site or room headcount. The
+[room-data model](./channel-storage-and-identity.md#identity-and-profile-reading)
 owns retained identity and bounded profile reads; historical users do not consume
-live connection capacity. The [runtime reference](../../prototype/channel-server/README.md)
-owns current resource values and explicit capacity checks.
-
-## Forwarding Architecture
-
-The architecture is **Channel → Room → Activity / 频道 → 房间 → 业务**.
-One channel graph holds peer connections. Each room uses its authorized subgraph,
-and each source uses paths within that subgraph for its actual recipients.
-The [forwarding plan](./channel-forwarding-plan.md) defines peer transport eligibility, grants, budgets and validation.
+live connection capacity.
 
 ## Routing Foundation
 
@@ -193,6 +173,7 @@ Screen helper intent identifies the upstream receiver for assisted viewing. Voic
 subscriptions, attachment requests and byte-provider requests likewise identify
 endpoints before delivery starts. Channel discovery reconciles requests with
 current room grants and endpoint generations.
+
 | Traffic | Route and lifecycle |
 | --- | --- |
 | Room commands and conversation | Domain WebSocket to the current room host. [Authority and information boundaries](#authority-and-information-boundaries) |
@@ -217,7 +198,7 @@ File delivery requires content verification; each relay owns forwarding, finite
 buffers and cancellation without saving a complete copy. Use negotiated message limits,
 bufferedAmount and bufferedamountlow under the
 [WebRTC DataChannel API](https://www.w3.org/TR/webrtc/#rtcdatachannel).
-Alternative paths and holders permit repair, not automatic room-owner takeover.
+Alternative paths and holders permit repair.
 
 ### Synchronized Video Sources
 
@@ -271,6 +252,11 @@ playlist; an opaque or failed inspection retains the original-player/App-forward
 choice instead of assuming VOD. Explicit known files and declared ordinary
 viewer timelines retain their existing paths.
 
+When a direct media URL has an uncertain timeline, the sharer can play it
+privately. Sharing can begin once the player reports a finite positive duration
+and a seekable range containing the current position, even while the rest of
+the file is still loading. Known files start normally once ready.
+
 Preparing another source preserves the current one. Cancellation during
 preparation releases only the candidate. The room confirms the replacement
 when the new source is submitted. The sharer identifies the prior activity when
@@ -285,6 +271,13 @@ input permission are not transferred.
 Native capture retirement uses the App's current capture lease and releases it
 after room confirmation; a refusal preserves that capture. Ordinary stop remains
 immediate and prevents a pending confirmation from restoring the player.
+
+If the site connection or room session drops, the App keeps a committed capture
+while the selecting page retains control of the App. The sharer can still stop
+capture locally. After fresh room admission, the App can publish the same
+device again under a new publication. Viewers must subscribe again.
+Stopping capture, losing the page or its App control connection, a denied
+rejoin, or device failure ends the capture.
 
 A viewer's selected stage window can outlive its media. When a source stops,
 the window retains its title and sharer while playback resources retire.
@@ -450,12 +443,11 @@ Stopping local playback removes local viewing demand, not an admitted forwarding
 duty. A relay receives the needed stream without presenting it locally; Browser
 relaying can still require decode/re-encode work.
 
-Do not add a shortest-path optimizer above the existing router or derive an edge
-from a pair of nicknames on a diagram. A reachable A-B and B-C do not prove A-C.
+No edge is derived from a pair of nicknames on a diagram: a reachable A-B and
+B-C do not prove A-C.
 New candidates follow the same availability/direct-convergence rules, ICE checks,
-source-path admission, capacity reservation and commit proof. A healthy route stays
-until an admitted replacement is proved. Optional optimization without overlap
-capacity waits or stops; it cannot interrupt working playback.
+source-path admission, capacity reservation and commit proof, under the forwarding
+model's rules for [changing a working path](./channel-forwarding-plan.md#improving-a-working-path).
 Viewing changes alone do not trigger a global rewire or remove a needed bridge.
 
 The room's routing controller shares connection facts, admission and repair
@@ -467,8 +459,6 @@ demand; the controller selects distribution.
 Any admitted, capable participant with capacity may relay without watching
 that publication. A shorter screen candidate must prove reachability, source
 supply and actual capacity.
-Different publications can share a physical pair. Stopping one removes only its
-work, preserving unrelated calls, transfers and connection leases.
 
 Playback buffering is a page-local preference, remembered for the Browser origin.
 Automatic leaves the receiver target unset; a custom 0..4000 ms target applies
@@ -490,12 +480,11 @@ present only in the lobby or another room may assist discovery and connection
 setup through the site's existing signaling permissions.
 
 A confirmed relay leg can support preparation of its missing leg while the
-direct attempt continues. This uses spare connection capacity and yields to
-necessary work under the [shared pool's admission policy](./channel-forwarding-plan.md#route-planning-procedure).
+direct attempt continues, under the [shared pool's admission policy](./channel-forwarding-plan.md#route-planning-procedure).
 
-Each endpoint's room limit counts outgoing deliveries on behalf of others
-across screen publications, including deliveries being prepared. Zero disables
-that assistance. Each viewer has one selected input per publication. A
+Assistance counts against the helper's
+[contribution budget](./channel-forwarding-plan.md#contribution-budget).
+Each viewer has one selected input per publication. A
 replacement may receive frames within the same forwarding budget to prove it
 can take over before the old input is released.
 
@@ -549,17 +538,10 @@ its owner declines it through the saved room setting `allowServiceRelay`, using
 the ordinary policy update and commit boundary. New rooms, including copies,
 start with it allowed; whole-room backups retain the saved choice.
 
-The service ranks after every participant path when a route is assigned: the
-routing owner assigns it a receiver only when no participant path can serve
-that receiver then. A scarce output goes to the service only when that serves
-more receivers in total. A receiver already served through the service keeps
-that route until it fails or demand ends, even if a participant path appears
-later; a screen viewer can still take the direct path from its source that any
-relayed viewer can take. The service does not replace a healthy P2P path, and
-the domain rejects a projection that gives the service a kind its operator has
-not offered. The domain registers only its own Native's current authenticated
-session and connection;
-room plans bind service work to that exact live connection. Reconnection retires
+The forwarding model owns [how the service ranks](./channel-forwarding-plan.md#server-transit-by-payload)
+against participant paths. The domain rejects a projection that gives the
+service a kind its operator has not offered. The domain registers only its own
+Native's current authenticated session and connection; room plans bind service work to that exact live connection. Reconnection retires
 old leases and derives fresh ones from the saved choice and current availability.
 Disabling the service withdraws its work without clearing room preferences;
 disabling a room's preference withdraws only that room's optional service work.
@@ -580,18 +562,14 @@ the Server's configured UDP entry must also be reachable.
 ### Start On Existing Paths, Then Converge
 
 A confirmed pair can carry either admitted direction. Each activity selects its own sending branches.
-Room managers set default fanout from one to twenty, initially two.
-Each Browser or App can set a positive forwarding limit across its rooms,
-including when the endpoint also hosts or publishes. Zero declines transit
-while retaining the room default for originating media and required hosting
-branches. A screen publisher can override its own share's direct limit.
+Room managers set default fanout from one to twenty, initially two. The
+forwarding model owns the [publication and personal limits](./channel-forwarding-plan.md#contribution-budget).
 A helper's display edge has its own role. Increased capacity serves waiting
 viewers while healthy branches keep playing.
-[Publication and contribution limits](./channel-forwarding-plan.md#contribution-budget)
 
-A change to the room default or a screen publisher's direct limit uses one bounded
-transition for each affected screen. Only branches the sender still authorizes
-can carry media during that transition. Screen replacement retains forwarding,
+The forwarding model owns the
+[transition](./channel-forwarding-plan.md#contribution-budget) when the room
+default or a screen publisher's direct limit changes. Screen replacement retains forwarding,
 decoded and presentation proof. Other activities select their own admitted
 parents when demand, capacity or confirmed connectivity changes.
 
@@ -600,7 +578,7 @@ parents when demand, capacity or confirmed connectivity changes.
    suffix on ready room paths. Prove picture readiness; an open control
    DataChannel is not a decoded frame.
 2. While that path plays, the same availability/direct-convergence/quality owner
-   may prepare a bounded alternative parent or branch using room-wide eligible
+   may prepare an alternative parent or branch using room-wide eligible
    peers; there is no separate fallback or shortest-path router.
 3. Reserve the actual overlap resources, prepare the candidate, and require its
    media proof and the applicable non-regression evidence before committing.
@@ -620,17 +598,17 @@ pair once. A different parent or a newly confirmed source pair opens another
 comparison. Resuming a share can finish a comparison interrupted by its pause.
 Viewing toggles and unrelated membership updates preserve the previous attempt
 when the parent and source pair stay the same.
-Once useful attempts finish, the present runtime keeps the working route: it
-reconciles on events and does not probe periodically. This describes current
-behaviour and not the intent. The [canon](../canon.md#media-and-network) asks
-that the topology keep improving quietly, and how it does so is undecided in
+Once useful attempts finish, the runtime keeps the working route: it
+reconciles on events and does not probe periodically. The
+[canon](../canon.md#media-and-network) asks instead that the topology keep
+improving quietly; how it does so is open in
 [ADR-0018](../adr/0018-quiet-topology-improvement.md).
 A physical failure wakes the affected plans. Healthy independent branches keep their flows while room authority remains valid.
 
 Availability work takes priority over optional optimization. Without overlap
-capacity, leave healthy playback in place and defer or finish the optional
-attempt. A bounded-gap change belongs only to necessary availability repair,
-under the forwarding model's rules for [changing a working path](./channel-forwarding-plan.md#improving-a-working-path).
+capacity, healthy playback stays and the optional attempt waits or ends; a
+bounded-gap change belongs only to necessary availability repair. The forwarding
+model owns the rules for [changing a working path](./channel-forwarding-plan.md#improving-a-working-path).
 Source generation, current route and operation identity fence late callbacks;
 new work cannot inherit completion from a retired candidate.
 
@@ -676,7 +654,7 @@ able to receive its replacement; the standard
 preserve reception from `sendrecv`, while `sendonly` becomes `inactive`.
 
 Reuse is conditional on the same domain, compatible peer/session/authority
-identity and capacity. Do not share transports across unrelated domains.
+identity and capacity, so unrelated domains never share a transport.
 Reusing code is not one global operation queue: serialize changes to a physical
 connection, but let independent room/publication operations progress independently.
 Source replacement keeps its publication and changes its source generation;
@@ -707,20 +685,19 @@ describes media/data prioritization.
 Browser media relays decode received tracks; eligible ordinary outputs reuse
 node-local encoding groups under [ADR-0014](../adr/0014-browser-node-local-encoding-pool.md).
 Forwarding owns input consumption until its last output retires, independently
-of local watching. Do not budget Browser relays as packet-only SFUs. The
+of local watching. A Browser relay therefore costs more than a packet-only SFU. The
 [WebRTC relay sample](https://webrtc.github.io/samples/src/content/peerconnection/multiple-relay/)
 demonstrates forwarding, not unlimited inexpensive multi-hop video.
-Keep paths short and validate simultaneous voice/video/file work on actual endpoints.
 
 ### Reachability And Repair
 
 A user needs an authorized path for the activity, not a direct connection to
 every other user. Joining or repairing a tree uses mature ICE/STUN handling and
-the existing bounded retry principles. Reuse reachable participants as relays;
-do not add an all-pairs probe, full mesh or periodic topology rebalance.
+the retry rule below. Reachable participants serve as relays; there is
+no all-pairs probe or full mesh.
 The room can propose a missing connection across an activity's directed paths
 even when the physical graph is connected. The channel owns its admission and
-retention under the [forwarding procedure](./channel-forwarding-plan.md#version-boundary).
+retention under the [forwarding procedure](./channel-forwarding-plan.md#one-channel-connection-graph).
 With unchanged endpoint signaling generations, a failed required physical pair
 becomes eligible again after the channel's five-second cooldown. The room's
 five-second repair wake reconsiders publication-local media refusals while
@@ -798,7 +775,8 @@ operations own their deadlines. With STUN only, an ordinary connection ends
 preparation. With TURN configured and the selected path's origin unknown,
 preparation runs to its bounded end.
 When the local survey is stable and the remote survey is sequential, the retained
-socket alternates between two predicted targets. Authenticated traffic fixes one
+socket alternates between two predicted targets, `last + 4*step` and
+`last + 8*step`. Authenticated traffic fixes one
 target before replies; both peers complete within the preparation's shared limits.
 One retained endpoint and one irregular observation can use random-port preparation:
 the irregular side opens 256 sockets toward the retained tuple;
@@ -831,8 +809,7 @@ retirement cancels it and waits for its task, including queued updates.
 The Server entry binds both address families on the actual HTTP port by default,
 before opening domain data. Configured listeners must all bind successfully;
 IPv6 sockets are v6-only so both families can use that port. Local binding and an
-optional public IP/port mapping are separate facts. An FRP backend on loopback
-requires an explicit loopback bind; wildcard enumeration advertises real interfaces.
+optional public IP/port mapping are separate facts.
 Candidate availability is evaluated across the bound listeners: a family without
 an advertisable address does not invalidate another family's usable candidates.
 The service owns these sockets until its peer connections retire. Ordinary Native
@@ -850,7 +827,7 @@ socket user retires the reader and mapping. Exclusive pair retirement cancels it
 address producer before waiting for unrelated delivery queues. Both paths join
 the watcher and request best-effort deactivation through the library lifecycle.
 
-Prepare a replacement, prove it usable, commit, then release old work. The Channel wire exposes room topology as sessionIds and pairs. Each activity
+The Channel wire exposes room topology as sessionIds and pairs. Each activity
 selects its parents, so RoomDelivery needs no shared nextHops. RoomDataState
 reports whether the authorized room data lane is healthy. Voice retains its own media proof.
 Channel negotiation can arrive before the local room projection. The physical
@@ -867,7 +844,7 @@ acquire fresh channels on that same pair. Temporary ICE disconnection retains it
 failure retires it and allows the room to establish a replacement. Signaling
 resynchronization replays current connection, room data and media facts alongside
 unfinished negotiation. A local report does not confirm that the room received
-it. Use these existing events; add no periodic probe protocol.
+it. These events carry the state; there is no periodic probe protocol.
 
 A tree cannot connect two groups when no permitted, reachable edge joins them.
 An available participant relay or an accepted external fallback is needed in that
@@ -892,15 +869,15 @@ and App endpoints resolve to the same user for presentation; the sharer's own
 preview is omitted. A signaling interruption alone does not end a valid watch.
 The same room projection supplies the sharer and other authorized viewers;
 users without room access receive no audience information.
-The source owner and controlled device authorize remote input for a publication,
-source generation and controller session. Domain/room administration alone grants
-no desktop control. Changing the focused picture never retargets an input grant.
 
+The [remote-control standard](../standards/remote-control.md) owns input grants,
+targets and release. Changing the focused picture never retargets an input grant.
 Input follows the committed screen flow back to its source, using a separate
 encrypted logical DataChannel on the same peer connection. File readiness keeps
 its room data grant scope; input failure does not retire other consumers or affect
-domain-carried conversation. A failed route trial preserves current grants, while replacing
-the selected flow retires the affected grants and held input. Native input uses
+domain-carried conversation. A failed route trial preserves current grants,
+while replacing the selected flow retires the affected grants and held input.
+Native input uses
 the existing capture-source identity and page-owned capture lifetime. One App
 process owns the physical desktop executor across its approved sites; hosting a
 room does not extend a closed page's permission to control that desktop.
@@ -909,8 +886,8 @@ delivers their keys only to the source endpoint. Room operators and relays do no
 receive them. A lost input channel propagates retirement along the remaining
 selected hops without closing media. Transport retirement releases held input;
 removing or replacing an authenticated registration also retires its cipher.
-The App's global stop returns active sources to explicit approval. Its key is a
-Browser preference; the App holds only the current process registration.
+The App's global stop shortcut is a Browser preference; the App holds only the
+current process registration.
 
 | Event | Outcome |
 | --- | --- |
@@ -1136,12 +1113,11 @@ Software replacement failure ends that encoding. Device removal keeps its
 existing recovery owner; successful hardware under load keeps the existing
 quality-adaptation policy.
 
+The media standard owns the [Native codec choice](../standards/media-quality.md#codec-decision).
 Native Auto prefers available VP8 when the selecting Browser cannot receive H264.
-Otherwise it tries hardware H264, then available software VP8 after failed or
-timed-out first independent output. Stop the failed encoder before replacement
-on the same capture/clock. Sender capability is not preview support. The admitted
-codec family stays fixed for source changes/derived outputs; manual unsupported selection fails
-before permission. [Fidelity](./media-fidelity.md) owns colour/tone mapping.
+The replacement encoder uses the same capture and clock. Sender capability is not
+preview support. A manual selection the device cannot encode fails before
+permission. [Fidelity](./media-fidelity.md) owns colour/tone mapping.
 
 macOS maps original ScreenCaptureKit sample time to host time and copies each
 image out of its finite pool once. Stop drains callbacks before releasing conversion

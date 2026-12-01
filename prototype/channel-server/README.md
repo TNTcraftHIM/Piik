@@ -112,8 +112,8 @@ continue to follow their own permissions.
 
 ### Development Server
 
-Use Rust 1.91 or newer, the repository's Node/npm environment and installed npm
-dependencies. Build the [standalone frontend](../channel-browser/README.md)
+Use the project's pinned Rust toolchain, the repository's Node/npm environment
+and installed npm dependencies. Build the [standalone frontend](../channel-browser/README.md)
 first, and rebuild it after changing the shared Rust core. From the repository
 root, start Rust in one terminal:
 
@@ -127,8 +127,7 @@ cargo +1.91.0 run --manifest-path prototype/channel-server/Cargo.toml
 The value above is a placeholder. Supply a generated owner seed through
 your local environment when creating a site. Thereafter its database owns the
 owner key; changing or removing the environment value does not rotate it.
-Keep the key and hosting backups private and out of
-committed files and saved logs. Server does not print key-bearing URLs.
+Server does not print key-bearing URLs.
 
 The [Compose recipe](../../deploy/container/compose.yaml) keeps the root filesystem
 read-only. `piik-data` holds durable site/room data; the separate `piik-tmp` disk
@@ -154,7 +153,8 @@ cargo +1.91.0 run --manifest-path prototype/channel-server/Cargo.toml -- owner-l
 ```
 
 With a packaged Server, run `./piik-server owner-link` (Windows: `.\piik-server.exe owner-link`).
-Open the printed link in your owner browser profile within 60 seconds. It can be used once.
+Open the printed link in your owner browser profile within 60 seconds, which
+leaves time for a browser to start and load the site. It can be used once.
 The browser saves the owner credential for later visits. Ordinary users open
 `http://127.0.0.1:8790/` directly and can create their own rooms.
 Beside a room title, copy its public-room link or, as its owner, a private-room
@@ -261,8 +261,8 @@ entry is suitable for a local trial.
 Check `/healthz` locally and through the public origin; the current response is
 `piik-channel-prototype`. Then verify picture and sound between two devices in a
 Server-hosted room. A successful webpage or health response does not prove the
-UDP media path. Preserve the complete data directory and replace the executable
-and its matching Web bundle together when updating;
+UDP media path. When updating, keep the complete data directory and replace the
+executable and its matching Web bundle together;
 [deployment and recovery](../../docs/deployment.md) owns the release procedure.
 
 ## Local App Link
@@ -332,9 +332,7 @@ App-owned site saves its launch selection: the next App run starts that mode and
 enters the new ready owner address, rather than reopening an expired invitation.
 Ownership follows the running App's exact local and invitation origins, not a
 hostname pattern. This preference grants no site access or capture permission;
-its launcher checkbox clears it, as does revoking its current origin. Older saved
-temporary URLs have no ownership information: start the site from the launcher
-and select the startup checkbox again on its current entry.
+its launcher checkbox clears it, as does revoking its current origin.
 The shared launcher offers **Local network** and **Public address**. Local uses a
 temporary certificate on the selected IPv4 address, including a virtual-LAN
 adapter; its fingerprint is printed locally. Follow the existing
@@ -409,8 +407,7 @@ adaptation; [TODO](../../docs/todo.md) tracks its remaining integration.
 Browser capture retains its existing behavior.
 
 Approval covers room hosting and local window/screen capture and belongs to an
-exact site origin. Earlier room-only consent requires approval again, preserving
-the site's room-data namespace. Discovery exposes only the local
+exact site origin. Discovery exposes only the local
 approval address; the authorized health response supplies the process token.
 The token never appears in launch or room invitation URLs. Native verifies the
 Browser account through its authenticated site identity before opening its room data.
@@ -458,9 +455,8 @@ query parameter. `PIIK_CHANNEL_APP_WEB_DIR` selects the built frontend and
 
 ## Local OBS input
 
-With a supported desktop App connected, choose **Start sharing → OBS / WHIP**.
-Copy Server and Bearer Token into OBS's WHIP stream settings, using H.264 video
-and optional Opus audio. This input is local to the App's computer and works with
+The [sharing guide](../../docs/guide/sharing.md#share-video-and-audio-from-obs)
+gives the OBS steps. This input is local to the App's computer and works with
 either Local network or Public address mode. The receiving page, room admission
 and ordinary viewer routes remain the existing owners.
 
@@ -475,40 +471,30 @@ Before OBS starts sharing, **Cancel OBS input** closes its pending input while
 preserving an existing screen share. Cancellation is disabled while a source
 change is being committed.
 
-The shared Native capability controls availability. Android currently lacks the
+The shared Native capability controls availability. Android lacks the
 received-video adaptation used by this input and does not expose this choice.
-Windows, stock Alpine and Flathub OBS-to-Browser media and retirement have been exercised;
-other desktop packages and platforms still need their runtime acceptance.
 
 On Linux, Piik also offers a local-interface media address for OBS packages
 whose ICE backend omits loopback addresses. The socket accepts only traffic
-arriving through Linux loopback; the input stays on this machine. Stock Alpine
-OBS Studio 32.1.2 and Flathub OBS Studio 33.0.1 with libnice passed picture,
-sound and stop/restart checks with Firefox on a separate network. FFmpeg WHIP
-remains supported. Other distribution packages still need their own runtime checks.
+arriving through Linux loopback; the input stays on this machine. FFmpeg WHIP
+remains supported. [Verification status](../../docs/verification-status.md)
+records which OBS packages and platforms have been exercised.
+
+To check another Linux package, open OBS input in Piik and keep the sharing
+page open. In OBS on the same computer, select WHIP, copy the endpoint and
+bearer from that page, and stream a moving scene with audible sound using H264
+and Opus. Have a second room participant watch and listen. Stop streaming in
+OBS, confirm the picture ends, then restart with the same settings and confirm
+the viewer can watch and hear the new stream. Record the OBS package and
+version, whether its log reaches `Connected`, and the viewer result for each
+start. Keep the endpoint and bearer out of the report.
 
 ## Watching video together
 
-Choose **Start sharing → Browser → Watch together**. Paste the address. For a direct link or supported embedded player, select
-**Start watching together**. Direct links can point to video files,
-supported HLS streams or clear static DASH (`.mpd`) streams.
-For a YouTube video or Short, play the preview in the official
-player, then confirm sharing. Browser viewers can watch without an App or
-extension. If preparing an embedded player is unavailable, the explicit App
-webpage entry remains available. A hidden embedded player pauses locally;
-**Start local playback** returns it to the shared position.
-
-With the Windows App connected, **Open webpage and select video**
-opens a separate website window. After loading or signing in, choose the video
-you want to share. To pick a source or tracks yourself, expand **Choose the
-playback method yourself** and select the video there. When offered, **Playback
-method** changes delivery and **Track options** lets you choose video and audio
-tracks. Select **Start watching together** to share, or
-**Switch video** to replace your current share. For **Sync video on its webpage**,
-viewers open the same page in their App, select the matching video and confirm
-with **Watch together**. Sources with a direct link let browser viewers try the
-original site. When available, **Receive from sharer** uses the sharer's App.
-With App forwarding, the App sends the original encoded bytes through the room's peer paths;
+The [sharing guide](../../docs/guide/sharing.md#watch-a-webpage-video-together)
+gives the steps. If preparing an embedded player is unavailable, the explicit
+App webpage entry remains available. A hidden embedded player pauses locally;
+**Start local playback** returns it to the shared position. With App forwarding, the App sends the original encoded bytes through the room's peer paths;
 the [website verification record](../../docs/verification-status.md) records current limits.
 The sharer controls play, pause, position and speed. Each viewer controls local
 sound and can stop watching independently.
@@ -620,7 +606,7 @@ decode and presentation evidence.
 The full room layout is the default. An empty site without a saved interface choice
 offers the optional minimal layout below **Create your first room**. Choosing
 or skipping saves the preference in this Browser origin; invitations and existing
-rooms remain direct. Change it later under **More options → Interface**.
+rooms remain direct. Change it later in the room overview.
 
 Open `/__tooltip-preview` on the Vite service for the shared controls catalogue,
 including room management, invitations, App connection and error states.
@@ -705,10 +691,9 @@ Each screen keeps its own distribution plan. Startup reuses eligible confirmed c
 including required non-viewing transit. If those paths cannot carry the picture,
 the same plan seeks an alternative through the source or ready media relays.
 The plan may prepare a direct source path for a leaf or an internal relay while
-retaining playback. Each affected viewer must decode, pass the shared quality
-comparison and supply a prewarmed frame; pure transit proves forwarding. The
-room commits that branch together, keeping its prepared inputs and outputs.
-Players adopt their existing candidate elements and source sound, preserving
+retaining playback; the
+[convergence rules](../../docs/research/channel-network-design.md#start-on-existing-paths-then-converge)
+decide when the room commits that branch. Players adopt their existing candidate elements and source sound, preserving
 volume and pause. Candidate failure, changed viewing demand or expiry keeps the
 required old paths; view toggles do not restart spent attempts.
 Compatible data and media flows reuse physical peer connections. A relay can stop
@@ -722,7 +707,8 @@ same publication plan to repair failed participant paths.
 The 2.x-specific SFU-only and peer-only operator policies are not implemented.
 WebRTC owns ICE and congestion control.
 
-A signaling interruption has one 20-second recovery window. A resumed endpoint
+A signaling interruption has one
+[recovery window](../../docs/research/channel-network-design.md#activity-and-lifecycle). A resumed endpoint
 retains its committed media and resumes unfinished negotiation on the same
 connections; expiry releases captures and transports. Offline
 stop, unwatch and leave take effect locally and are reconciled on reconnect.
@@ -791,7 +777,6 @@ Storage failure leaves the send unconfirmed and preserves existing records.
 User credentials are stored as digests, and room passwords as password hashes.
 The room owner retains a private invitation's digest and recoverable key so it
 can read the current link. The site's bootstrap key is private hosting data.
-Sessions, captures and routes are not restored after a process restart.
 
 Domain hosting metadata version 2 contains domain authority version 6.
 Portable site archives use version 3. Room storage and backups have separate
@@ -862,8 +847,7 @@ Network repair retains written progress. Completed copies may supply later
 requests, and idle copies alone do not keep room connections alive. If all copies
 disappear, the message remains but its file is unavailable.
 
-The composer allows up to eight attachments per message. File transfers stream
-through a bounded range window across rooms, separate from the media/control
+File transfers stream through a bounded range window across rooms, separate from the media/control
 queues. The Browser writes temporary files through OPFS and verifies the full
 size and digest before preview or download. Recognized PNG/JPEG/GIF/WebP images
 use the same file model.
@@ -966,7 +950,7 @@ the maintenance build and publication jobs; ordinary branch pushes stay quiet.
 Browser checks require `agent-browser` and a current browser. Set
 `AGENT_BROWSER_EXECUTABLE_PATH` to choose the installed Chrome/Chromium executable;
 otherwise the CLI uses its managed browser. Record the actual browser version
-with acceptance results. The runner
+with acceptance results, since evidence applies only to the tested runtime. The runner
 chooses free loopback ports and temporary test keys, starts its own Rust/Vite
 services, runs acceptance, and stops them on exit. It does not leave a preview
 service running or restart another instance. Default acceptance covers multiple

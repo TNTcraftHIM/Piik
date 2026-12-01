@@ -8,7 +8,7 @@ These instructions cover the 3.0 internal test. For the public release, see the 
 
 English · [简体中文](./troubleshooting.zh-CN.md) · [Documentation](./README.md)
 
-Find the symptom that matches what you see. If the problem continues, [save a diagnostic report](#reporting-a-problem) before refreshing.
+Find the symptom that matches what you see. If the problem continues, [save a diagnostic report](#reporting-a-problem).
 
 ## Common problems
 
@@ -313,8 +313,8 @@ under [Reporting a problem](#reporting-a-problem).
 
 ### No screen picker
 
-Allow screen recording when your OS asks. Browser screen capture needs HTTPS or
-`localhost`; try sharing from a desktop computer. In the source picker, choose
+Allow screen recording when your OS asks. Browser screen capture needs a
+[secure page](#microphone-or-remote-controls-are-unavailable); try sharing from a desktop computer. In the source picker, choose
 **Browser → Share a screen** to open the browser's screen, window or tab
 chooser. Missing App sources are covered below.
 
@@ -383,7 +383,7 @@ with the codec comparison. If both codecs fail, also check
 
 ### When video will not connect
 
-1. **Viewer.** If you see **No route to this picture yet**, keep the picture open to watch automatically when a route becomes available. If **Retry picture** appears, select it. If the browser still cannot decode or play the picture, try the same share in another browser. If the sharer’s preview works and you joined through a **public address**, try another network such as a phone hotspot. For a **local or virtual LAN address**, stay connected and [check local access and UDP firewall rules](#local-invitation-will-not-open).
+1. **Viewer.** If you see **Waiting for picture**, keep the picture open to watch automatically when a route becomes available. If **Retry picture** appears, select it. If the browser still cannot decode or play the picture, try the same share in another browser. If the sharer’s preview works and you joined through a **public address**, try another network such as a phone hotspot. For a **local or virtual LAN address**, stay connected and [check local access and UDP firewall rules](#local-invitation-will-not-open).
 2. **Person sharing.** Check that the preview for that share is playing. If the preview is blank, check the selected window or screen.
 3. **Site operator and room manager.** Ask whether the site offers screen forwarding. If you manage the room, check **Use site forwarding** under **Room settings → Network**. If you turn it on, select **Save**. Piik can use the site when participants cannot deliver the picture.
 
@@ -458,22 +458,10 @@ If it persists, include the Windows version and an [App report](#reporting-a-pro
 [DWM Custom Projection Border](https://windhawk.net/mods/dwm-custom-projection-border)
 is a third-party Windhawk mod for x64 Windows that can hide the border while keeping the same
 capture method. It changes Windows' desktop compositor and affects other apps'
-capture indicators too. Follow the mod's Windows version requirements.
-
-1. Install [Windhawk](https://windhawk.net/) from its official website.
-2. In Windhawk's global **Settings → Advanced settings → More advanced settings**,
-   append `dwm.exe` to **Process inclusion list** and save. Keep existing entries.
-3. Find and install **DWM Custom Projection Border**. In the mod's settings,
-   turn on **Disable border** and save.
-4. Stop and restart sharing in Piik, then check whether the border disappears.
-
-To undo this, disable the mod and restart sharing. Remove the `dwm.exe` entry
-if you added it only for this mod. If desktop problems appear or a Windows
-update breaks compatibility, disable the mod first.
-
-See the [mod author's instructions](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/dwm-custom-projection-border.wh.cpp)
-and [Windhawk's process settings](https://github.com/ramensoftware/windhawk/wiki/Injection-targets-and-critical-system-processes)
-for current setup details.
+capture indicators too. Follow the [mod author's instructions](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/dwm-custom-projection-border.wh.cpp),
+then restart sharing in Piik. To undo it, disable the mod and restart sharing.
+If you added `dwm.exe` to Windhawk's global **Process inclusion list** only for
+this mod, remove that entry too.
 
 </details>
 
@@ -522,9 +510,9 @@ For room voice, follow these steps:
 
 1. Both people use **Join voice** in the same room and allow microphone access. In that room's voice controls, check that the microphone is on.
 2. The speaker checks browser microphone permission, input device and input volume
-   in **Voice settings**. Microphone access needs HTTPS or `localhost`.
-3. Check whether you paused listening or muted that person locally. These controls
-   are separate from video mute; **Pause listening** leaves your microphone on.
+   in **Voice settings**. Microphone access needs a [secure page](#microphone-or-remote-controls-are-unavailable).
+3. Check whether you turned off **Listen to voice** or muted that person locally. These controls
+   are separate from video mute; turning off listening leaves your microphone on.
 
 If voice reports a connection failure, compare [WebRTC settings](./network.md#browser-webrtc-restrictions)
 and another network. See [room voice](./room-tools.md#room-voice) for its controls.
@@ -546,16 +534,14 @@ If muting source sound leaves the echo audible, try turning off the host's **sha
 
 1. Open the complete HTTPS invitation generated by the current App. For a local
    invitation, [confirm its certificate](#local-https-certificate-warning) first.
-   A plain HTTP LAN page can play video, chat and listen to voice, but cannot use
-   the secure microphone/camera capture or remote-control APIs. Changing only the
+   Browsers allow screen, microphone and camera capture and the remote-control
+   APIs only on an HTTPS or `localhost` page (a secure context). A plain HTTP LAN
+   page can still play video, chat and listen to voice. Changing only the
    URL scheme does not enable HTTPS; `localhost` means the current device.
 2. For a microphone, review this site's browser permission and selected input.
 3. For remote control, update the sharer's App and the site, then refresh the watching
-   page. The sharer must use desktop App window/screen capture and enable control;
-   Browser and camera capture cannot receive remote input. Android can share its
-   screen and control a desktop as a watcher, but cannot receive remote control;
-   its sharing page therefore has no enable-control action. Follow the
-   [authorization steps](./room-tools.md#let-a-friend-control-your-shared-screen).
+   page. Check that the share is one that [can receive control](./remote-control.md#start-remote-control)
+   and follow the [authorization steps](./room-tools.md#let-a-friend-control-your-shared-screen).
 
 If your browser cannot accept the local certificate, use a reachable **public address** or another HTTPS address
 with a trusted certificate.
@@ -569,10 +555,9 @@ with a trusted certificate.
    The sharer installs external drivers from the official source; Piik includes no
    input SDK or driver. Turn Remote control off and on after installation.
 3. The Viewer connects a standard-layout controller and presses a button so the
-   browser detects it, then obtains remote control. Piik automatically uses the
-   first connected controller with the browser's standard mapping. Keep the viewing
-   page focused and join the corresponding player in the game. If all controller
-   slots are occupied, disconnect an unused controller or end that watcher's remote control.
+   browser detects it, then obtains remote control. Keep the viewing page focused
+   and join the corresponding player in the game. If all controller slots are
+   occupied, disconnect an unused controller or end that watcher's remote control.
 
 Watchers only need their browser. Driver checks and installation belong on the sharer.
 

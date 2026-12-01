@@ -65,7 +65,7 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run }:
   };
   return <div className="c3-settings-panels c3-voice-settings">
     <section aria-labelledby={id}>
-      <h3 id={id}>{t("voice.settings.sharedMicrophone")}</h3>
+      <h3 id={id}>{t("host.device.microphone")}</h3>
       <MicrophoneModeSettings channel={channel} disabled={busy} captured={enabled}
         talk={shortcuts.bindings.talk} mac={shortcuts.mac}
         onChange={mode => { void run(() => channel.setMicrophoneMode(mode, false)); }} />

@@ -221,7 +221,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
             .is_empty());
     }
     let Some(piik_channel_core::conversation::ControlFrame::Watch(error)) =
-        crate::data::control(&terminal.bytes)
+        piik_channel_core::conversation::decode_control(&terminal.bytes).ok()
     else {
         return Err(anyhow!("expected Watch error"));
     };
@@ -304,7 +304,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
         loop {
             if let Some(ChannelEvent::Message(bytes)) = remote_control.poll().await {
                 if let Some(piik_channel_core::conversation::ControlFrame::Watch(control)) =
-                    crate::data::control(bytes.as_slice())
+                    piik_channel_core::conversation::decode_control(bytes.as_slice()).ok()
                 {
                     for effect in consumer.control(session, control) {
                         if let WatchEffect::Failed { request_id, .. } = effect {
@@ -324,7 +324,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
             tokio::select! {
                 event = remote_control.poll() => {
                     if let Some(ChannelEvent::Message(bytes)) = event {
-                        if let Some(piik_channel_core::conversation::ControlFrame::Watch(control)) = crate::data::control(bytes.as_slice()) {
+                        if let Some(piik_channel_core::conversation::ControlFrame::Watch(control)) = piik_channel_core::conversation::decode_control(bytes.as_slice()).ok() {
                             for effect in consumer.control(session, control) {
                                 ensure!(!matches!(effect, WatchEffect::Failed { request_id, .. } if request_id == surviving), "B consumer failed after A retirement");
                             }

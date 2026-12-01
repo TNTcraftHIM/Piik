@@ -101,8 +101,6 @@ pub struct EncodedFrame {
 pub(crate) const RTP_PACKETS: usize = 256;
 pub(crate) const MAX_AU: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_AU_PACKETS: usize = 4096;
-// VP8 carries up to six descriptor bytes per packet. H264 overhead is smaller.
-pub(crate) const MAX_PACKET_DESCRIPTOR: usize = 6;
 // One directed flow owns each kind; a publication can have several hop flows.
 pub(crate) type TrackKey = (Uuid, MediaKind);
 #[derive(Clone, Debug)]
@@ -136,7 +134,6 @@ pub(crate) fn supported(codec: &RtpCodec, kind: MediaKind) -> bool {
         MediaKind::Video if codec.clock_rate == 90000 => {
             codec.mime_type.eq_ignore_ascii_case("video/VP8")
                 || (codec.mime_type.eq_ignore_ascii_case("video/H264")
-                    && fmtp(codec, "packetization-mode") == Some("1")
                     && h264_level(codec).is_some())
         }
         _ => false,
@@ -213,10 +210,9 @@ pub(crate) fn compatible(source: &RtpCodec, negotiated: &RtpCodec) -> bool {
         return false;
     }
     if source.mime_type.eq_ignore_ascii_case("video/H264") {
-        return source.clock_rate == 90_000
-            && h264_format(source)
-                .zip(h264_format(negotiated))
-                .is_some_and(|((_, source), (_, negotiated))| source == negotiated);
+        return h264_format(source)
+            .zip(h264_format(negotiated))
+            .is_some_and(|((_, source), (_, negotiated))| source == negotiated);
     }
     true
 }

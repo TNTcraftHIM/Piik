@@ -52,7 +52,7 @@ export function sampleRoomTopology(state: ChannelSnapshot, roomId: string, publi
   const delivery = room.delivery!;
   const screen = state.publications.find(value => value.roomId === roomId && value.id === publicationId && value.kind === "screen");
   const sessionIds = [...new Set([delivery.hostSessionId, ...room.participantSessionIds])].sort();
-  return { serviceAvailable: room.serviceRelay?.available ?? false, serviceEnabled: room.serviceRelay?.enabled ?? false,
+  return {
     bindingId: delivery.bindingId, transitSession: null, sessionIds, pairs: [],
     screen: screen ? { publicationId: screen.id, sourceSessionId: screen.sessionId, edges: [] } : null };
 }
@@ -228,7 +228,6 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     },
     interactionsByRoom: new Map(interaction ? [["friday", interaction]] : []), publicationReactions, roomBackupAvailable, nativeRoomOpenFailure: async () => undefined,
     getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample` }),
-    invitationPending: () => false,
     createRoomInvite: async (roomId: string) => {
       const next = `${invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample`}-new`;
       setInvites(previous => ({ ...previous, [roomId]: next })); received(); return next;
@@ -244,7 +243,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     sourceSelectionCommitting: () => false,
     browserCapturePreparation: () => undefined,
     pagePlayer: false, externalScreenInputAvailable: false, watchPage: () => undefined, watchPreview: () => undefined,
-    startWatch: async () => received(),
+    startWatch: async () => { received(); return "started"; },
     prepareWatchEmbed: async () => { throw new Error("watch_media_unsupported"); },
     confirmWatchPreview: async () => { throw new Error("watch_source_unavailable"); },
     discardWatchPreview: async () => { throw new Error("watch_source_unavailable"); },

@@ -204,9 +204,3 @@ impl Decoder {
         Ok(())
     }
 }
-impl Drop for Decoder {
-    fn drop(&mut self) {
-        // Invalidate while the callback context and its transfer session live.
-        drop(self.session.take());
-    }
-}

@@ -177,7 +177,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
     connection
         .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), host.clone())?
         .await?;
-    let root_a = connection.media_source(page).unwrap().resource_id;
+    let root_a = connection.scoped_source(page, None).unwrap().resource_id;
     let ids_a = admitted_ids(&connection, page, root_a).await?;
     facts.version.store(1, Ordering::SeqCst);
     let b = connection
@@ -207,7 +207,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
             host.clone(),
         )?
         .await?;
-    let root_b = connection.media_source(candidate_page).unwrap().resource_id;
+    let root_b = connection.scoped_source(candidate_page, None).unwrap().resource_id;
     let ids_b = admitted_ids(&connection, candidate_page, root_b).await?;
     assert!(ids_a.iter().all(|id| !ids_b.contains(id)));
     let before = facts.requests.lock().unwrap().len();
@@ -226,9 +226,9 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
         );
     }
     // Native preparation does not retire another Page. Session commit explicitly retires the predecessor.
-    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
+    assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
     assert_eq!(
-        connection.media_source(candidate_page).unwrap().resource_id,
+        connection.scoped_source(candidate_page, None).unwrap().resource_id,
         root_b
     );
     assert_eq!(admitted_ids(&connection, page, root_a).await?, ids_a);

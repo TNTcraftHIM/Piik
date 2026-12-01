@@ -79,7 +79,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     const refresh = async (returned = false) => {
       if (!available) return;
       if (pending.current) {
-        if (returned && isClientActivated()) pending.current.recheck?.();
+        if (returned) pending.current.recheck?.();
         return;
       }
       if (automaticFailed.current && !connected) return;
@@ -91,10 +91,8 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       if (help.current?.matches(":popover-open") || (!connected && !isClientActivated())) return;
       healthCheck.current?.abort();
       const current = healthCheck.current = new AbortController();
-      const native = discovery;
-      if (current.signal.aborted) return;
       try {
-        const health = await native.health({ signal: current.signal, waitForPermission: false, port: connectedPort });
+        const health = await discovery.health({ signal: current.signal, waitForPermission: false, port: connectedPort });
         if (!current.signal.aborted && !pending.current) {
           rememberBuild(health);
           if (!connected) setState(health ? "ready" : "idle");
@@ -108,9 +106,9 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     };
     // Launch/remembered activation is intent, not proof of current permission.
     // Recheck on return without keeping a media session or a polling timer alive.
-    const onFocus = () => { void refresh(true).catch(() => undefined); };
+    const onFocus = () => { void refresh(true); };
     const onVisible = () => { if (document.visibilityState === "visible") onFocus(); };
-    void refresh().catch(() => undefined);
+    void refresh();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     const unwatch = watchClientActivation(onFocus);
@@ -155,14 +153,13 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     pending.current = attempt;
     if (!automatic) showHelp();
     const signal = attempt.controller.signal;
-    let native: AppDiscovery | undefined;
     let approving = false;
     let waking = false;
     const verifyApproval = async (reported = false) => {
       if (!approval || approving || signal.aborted) return;
       approving = true;
-      const health = await native?.health({ signal, waitForPermission: Boolean(attempt.popup), port: Number(approval.port) }).catch(error => {
-        const issue = native?.compatibilityIssue(error);
+      const health = await discovery.health({ signal, waitForPermission: Boolean(attempt.popup), port: Number(approval.port) }).catch(error => {
+        const issue = discovery.compatibilityIssue(error);
         if (!signal.aborted && issue) finish(issue);
         return null;
       });
@@ -171,7 +168,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       if (health) {
         rememberBuild(health);
         try { await activate(health); }
-        catch (error) { if (!signal.aborted) finish(native?.compatibilityIssue(error) ?? "unavailable"); }
+        catch (error) { if (!signal.aborted) finish(discovery.compatibilityIssue(error) ?? "unavailable"); }
       } else if (reported) finish("unavailable");
       else if (attempt.popup?.closed) finish("idle");
     };
@@ -230,14 +227,12 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     const discover = async () => {
       setState("busy");
       try {
-        native = discovery;
-        if (signal.aborted) return;
-        const url = await native.connect({ signal, waitForPermission: !attempt.automatic });
+        const url = await discovery.connect({ signal, waitForPermission: !attempt.automatic });
         if (signal.aborted) return;
         if (!url) { finish("unavailable"); return; }
         // A compatible App was found; health may only see an older, approved App.
-        const health = await native.health({ signal, waitForPermission: !attempt.automatic }).catch(error => {
-          if (native?.compatibilityIssue(error)) return null;
+        const health = await discovery.health({ signal, waitForPermission: !attempt.automatic }).catch(error => {
+          if (discovery.compatibilityIssue(error)) return null;
           throw error;
         });
         if (signal.aborted) return;
@@ -260,7 +255,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         setAutomaticHint(attempt.automatic);
         setState("approval");
       } catch (error) {
-        if (!signal.aborted) finish(native?.compatibilityIssue(error) ?? "unavailable");
+        if (!signal.aborted) finish(discovery.compatibilityIssue(error) ?? "unavailable");
       }
     };
     if (wake && wakeURL) {
@@ -290,7 +285,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     waking: "client.connect.returnToBrowser",
     busy: "client.connect.discovering",
     approving: "client.connect.approving",
-    ready: connected === false ? "client.connect.action" : "client.connect.manage",
+    ready: connected === false ? "client.connect.action" : "client.connect.ready",
   } as const)[state]);
   const navigationDiagnosis = isAppConnectionIssue(navigationIssue)
     ? diagnoseChannelFact({ area: "app", state: navigationIssue }) : null;
@@ -321,10 +316,10 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       }} disabled={!available}>
       <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : failed ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
-      <span className="lr-cap">{siteAction ? controlLabel : "App"}</span>
+      <span className="lr-cap">App</span>
     </button>
   </Tooltip>
-    {ready && management && window.piikNativeWindow !== "integrated" && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(management.url)}
+    {ready && management && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(management.url)}
       target="_blank" rel="noopener noreferrer" aria-label={t("client.launcher.manageSites")}>
       <Glyph name="star" size={16} /><span className="lr-cap">{t("client.launcher.manageSites")}</span>
     </a>}

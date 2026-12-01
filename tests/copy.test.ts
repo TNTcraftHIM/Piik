@@ -4,7 +4,6 @@ import { locales, primaryLanguages, resolveLang } from "../src/client/locales";
 
 import {
   isCopyKey,
-  say,
   setCopy,
   t,
   type CopyKey,
@@ -187,13 +186,6 @@ describe("copy catalog", () => {
     copy.setCopy({ lang });
     expect(stored.get("piik:ui-lang")).toBe(lang);
     expect([...stored.keys()]).toEqual(keysBeforeSelection);
-  });
-
-  it("say() follows the current language", () => {
-    setCopy({ lang: "zh" });
-    expect(say("common.copied")).toBe("已复制");
-    setCopy({ lang: "en" });
-    expect(say("common.copied")).toBe("Copied");
   });
 
   it("keeps the document language aligned with the selected catalog", () => {

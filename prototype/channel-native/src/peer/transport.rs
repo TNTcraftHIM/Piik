@@ -2,10 +2,7 @@
 use super::metrics::{StreamCounters, VideoOutput};
 use super::{server_udp::ServerUdp, Event};
 use crate::diagnostics::{rtc_pair, RtcPairEvent, TransportFailure};
-use crate::media::{
-    MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport, MAX_AU, MAX_AU_PACKETS,
-    MAX_PACKET_DESCRIPTOR,
-};
+use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport};
 use crate::peer::{IceServer, PeerState};
 use anyhow::{anyhow, ensure, Context, Result};
 use piik_channel_core::wire::Description;
@@ -272,10 +269,6 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
     codecs
 }
 fn validate_local_offer(offer: &SdpOffer) -> Result<()> {
-    ensure!(
-        (1..=2).contains(&offer.media_lines.len()),
-        "local input requires one video and optional audio track"
-    );
     let mut video = 0;
     let mut audio = 0;
     for line in &offer.media_lines {
@@ -463,6 +456,7 @@ pub(crate) struct Engine {
     handle: Transport,
     sockets: Vec<Arc<UdpIo>>,
     connectivity_tasks: JoinSet<()>,
+    refreshed_bases: Option<mpsc::Sender<discovery::Base>>,
     #[cfg(not(target_os = "android"))]
     host_refresh: Option<HostRefresh>,
     nat64: Option<nat64::Bootstrap>,
@@ -646,7 +640,7 @@ impl Runtime {
                                 if !engine.rtc.is_alive() || (!engine.handle.turn_possible && engine.rtc.has_send_consent()) {
                                     return Ok(false);
                                 }
-                                let (socket, target) = prepared.commit(id)?;
+                                let (socket, target) = prepared.commit()?;
                                 socket.set_nonblocking(true)?;
                                 let socket = Arc::new(UdpIo::new(UdpSocket::from_std(socket)?)?);
                                 let local_addr = socket.local_addr()?;
@@ -1050,7 +1044,12 @@ impl Runtime {
                 .refresh_host_candidates(monitor, socket, seen)
         });
         let shared_hosts = bases.iter().filter(|b| handle.shares(&b.socket)).map(|b| b.local).collect();
-        let linear_ufrag = linear.then(|| rtc.direct_api().local_ice_credentials().ufrag);
+        let generation = rtc.direct_api().local_ice_credentials().ufrag;
+        #[cfg(not(target_os = "android"))]
+        let watch_bases = refresh.is_some() && urls.iter().any(|url| !url.is_turn);
+        #[cfg(target_os = "android")]
+        let watch_bases = false;
+        let (new_bases, updates) = mpsc::channel(super::MAX_ICE_CANDIDATES);
         let engine = Engine {
             #[cfg(test)]
             test_drop_stun: false,
@@ -1071,6 +1070,7 @@ impl Runtime {
             handle: handle.clone(),
             sockets,
             connectivity_tasks: JoinSet::new(),
+            refreshed_bases: watch_bases.then_some(new_bases),
             #[cfg(not(target_os = "android"))]
             host_refresh: None,
             nat64: (!local_input && (has_ipv6 || can_refresh_ipv6))
@@ -1106,7 +1106,7 @@ impl Runtime {
                 Box::new(engine),
                 (!local_input).then(|| {
                     (
-                        discovery::Config::new(bases, &urls, linear_ufrag),
+                        discovery::Config::new(bases, &urls, generation, linear, updates),
                         turn::Setup {
                             urls,
                             ready: turn_ready,
@@ -1285,7 +1285,6 @@ impl Transport {
     }
     pub async fn offer(&self) -> Result<Option<Description>> {
         self.call(|e| {
-            ensure!(!e.events.local(), "local input is receive-only");
             ensure!(e.pending.is_none(), "pending transport offer");
             // Browser addTrack can send on one of our offered media sections.
             // Output retirement/reuse owns only that section's sending half.
@@ -1351,12 +1350,6 @@ impl Transport {
     ) -> Result<Option<Description>> {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
-            if e.events.local() {
-                ensure!(
-                    !e.remote && kind == "offer",
-                    "local input does not renegotiate"
-                );
-            }
             let remote_media = parsed
                 .media_lines
                 .iter()
@@ -1503,7 +1496,6 @@ impl Transport {
 
     pub async fn add_candidate(&self, candidate: String) -> Result<()> {
         self.call(move |e| {
-            ensure!(!e.events.local(), "local input does not trickle ICE");
             let candidate = Candidate::from_sdp_string(&candidate)?;
             e.rtc.add_remote_candidate(candidate.clone());
             e.nat64_candidate(candidate);
@@ -1536,7 +1528,6 @@ impl Transport {
             closed: closed.clone(),
         });
         self.call(move |e| {
-            ensure!(!e.events.local(), "local input does not use data channels");
             e.channels.insert(
                 token,
                 ChannelState {
@@ -1562,7 +1553,6 @@ impl Transport {
         rids: Vec<String>,
     ) -> Result<(mpsc::Receiver<String>, Arc<Notify>, String)> {
         self.call(move |e| {
-            ensure!(!e.events.local(), "local input is receive-only");
             let (tx, rx) = mpsc::channel(8);
             let writable = Arc::new(Notify::new());
             let companion = e
@@ -1729,13 +1719,6 @@ impl Transport {
             let stream = direct
                 .stream_tx_by_mid(mid, (!rid.is_empty()).then(|| Rid::from(rid.as_str())))
                 .context("missing RTP writer")?;
-            let payload_bytes: usize = packets.iter().map(|p| p.payload.len()).sum();
-            ensure!(
-                packets.len() <= MAX_AU_PACKETS
-                    && payload_bytes <= MAX_AU + packets.len() * MAX_PACKET_DESCRIPTOR,
-                "access unit exceeds output limit"
-            );
-            // The representation limit above is not a paced backlog budget.
             // Keep at most one whole AU in this stream's unsent queue.
             if !can_send || stream.queue_info().is_none_or(|q| q.packet_count() != 0) {
                 out.waiting.insert(rid);
@@ -1856,10 +1839,10 @@ impl Track {
     pub fn presentation(&self, timestamp: u32, ssrc: u32) -> Option<Instant> {
         let reports = self.reports.lock().unwrap();
         let (sr, at) = reports.get(&ssrc)?;
-        Some(advance(
+        Some(crate::media::clock::advance(
             *at,
             timestamp.wrapping_sub(sr.rtp_time) as i32 as i64,
-            self.first_codec.rtp_codec.clock_rate,
+            u64::from(self.first_codec.rtp_codec.clock_rate),
         ))
     }
     pub async fn request_keyframe(&self, ssrc: u32) -> Result<()> {
@@ -1869,14 +1852,6 @@ impl Track {
                 Ok(())
             })
             .await
-    }
-}
-fn advance(at: Instant, ticks: i64, rate: u32) -> Instant {
-    let d = Duration::from_nanos(ticks.unsigned_abs() * 1_000_000_000 / u64::from(rate));
-    if ticks >= 0 {
-        at + d
-    } else {
-        at - d
     }
 }
 fn ntp(time: SystemTime) -> u64 {
@@ -1919,6 +1894,7 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
 impl Engine {
     #[cfg(not(target_os = "android"))]
     fn stop_host_refresh(&mut self) {
+        self.refreshed_bases.take();
         if let Some(watcher) = &mut self.host_refresh {
             watcher.stop.take();
         }
@@ -1932,6 +1908,15 @@ impl Engine {
         }
         for candidate in candidates {
             if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+                let local = candidate.addr();
+                if local.is_ipv4() {
+                    if let Some(updates) = &self.refreshed_bases {
+                        let wildcard = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), local.port());
+                        if let Some(socket) = self.sockets.iter().find(|s| s.local_addr().ok() == Some(wildcard)) {
+                            let _ = updates.try_send(discovery::Base { socket: socket.clone(), local });
+                        }
+                    }
+                }
                 if candidate.addr().is_ipv4() && self.handle.shares_ipv4() {
                     self.shared_hosts.push(candidate.addr());
                     shared.push(candidate.clone());

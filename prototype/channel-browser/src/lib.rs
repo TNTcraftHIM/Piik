@@ -147,11 +147,6 @@ pub fn backup_record_bytes() -> usize {
     piik_channel_core::backup::RECORD_BYTES
 }
 
-#[wasm_bindgen]
-pub fn message_mention_limit() -> usize {
-    piik_channel_core::history::MESSAGE_MENTION_LIMIT
-}
-
 fn parse_backup<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, JsValue> {
     if input.len() > piik_channel_core::backup::RECORD_BYTES {
         return Err(error("backup_record_too_large"));
@@ -161,20 +156,9 @@ fn parse_backup<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, JsValu
 
 #[wasm_bindgen]
 pub fn prepare_confirmation(draft: &str, input: &str) -> Result<String, JsValue> {
-    let draft = parse::<MessageDraft>(draft)?;
-    let confirmation = MessageDraft::new(
-        draft.user_id,
-        draft.nonce,
-        draft.text,
-        draft.attachments,
-        draft.inline_images,
-        draft.mentions,
-        draft.reply,
-        draft.time,
-    )
-    .map_err(error)?
-    .prepare_confirmation(parse::<ConfirmationInput>(input)?)
-    .map_err(error)?;
+    let confirmation = parse::<MessageDraft>(draft)?
+        .prepare_confirmation(parse::<ConfirmationInput>(input)?)
+        .map_err(error)?;
     encode(&HistoryResult::Sent(confirmation))
 }
 
@@ -196,7 +180,7 @@ impl HistoryPage {
     pub fn push(&mut self, row: &str, target: Option<String>) -> Result<bool, JsValue> {
         let mut row = parse::<PersistedMessage>(row)?.0;
         hydrate_reply(&mut row, target.as_deref())?;
-        self.0.push(row).map_err(error)
+        Ok(self.0.push(row))
     }
 
     pub fn finish(self, oldest_seq: Option<u64>, before: Option<u64>) -> Result<String, JsValue> {
@@ -218,7 +202,7 @@ pub fn edit_result(request: &str, message: &str) -> Result<String, JsValue> {
         parse(request)? else { return Err(error("invalid_request")) };
     let mut row = parse::<Option<PersistedMessage>>(message)?
         .map(|row| row.0)
-        .filter(|row| row.message.id == message_id && row.message.seq == message_seq)
+        .filter(|row| row.message.id == message_id)
         .ok_or_else(|| error("message_unavailable"))?;
     let edited_at = row.edit_text(author_id, text, mentions, now).map_err(error)?;
     encode(&HistoryResult::MessageEdited(piik_channel_core::history::MessageEdit {
@@ -357,7 +341,7 @@ impl RoomHost {
             parse(result)?;
         let (replies, broadcast, projection_update) = match result {
             Ok(result) => {
-                let mut outcome = self.room.finish_peer(address, Ok(result)).map_err(error)?;
+                let mut outcome = self.room.finish_peer(address, Ok(result));
                 let projection_update = outcome.projection_update.take();
                 let (replies, broadcast) = outcome.delivery().map_err(error)?;
                 (replies, broadcast, projection_update)
@@ -460,6 +444,7 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "MAX_ATTACHMENT_NAME_CODE_POINTS": attachment::ATTACHMENT_NAME_CHARS,
         "MAX_MESSAGE_CODE_POINTS": history::MESSAGE_TEXT_CHARS,
         "MAX_REPLY_TEXT_UNITS": history::REPLY_TEXT_UTF16_LIMIT,
+        "MESSAGE_MENTION_LIMIT": history::MESSAGE_MENTION_LIMIT,
         "MAX_WATCH_URL_BYTES": wire::WATCH_URL_BYTES,
         "MAX_WATCH_RATE": wire::WATCH_RATE_LIMIT,
         "MAX_SIGNAL_SDP_BYTES": wire::SIGNAL_SDP_BYTES,
@@ -644,23 +629,23 @@ impl WatchDelivery {
                 .peer_closed(Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?),
         )
     }
-    pub fn read_failed(&mut self, request_id: &str, code: &str) -> Result<Vec<JsValue>, JsValue> {
+    pub fn read_failed(&mut self, request_id: &str) -> Result<Vec<JsValue>, JsValue> {
         watch_effects(self.0.read_result(
             Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            Err(code.into()),
+            None,
         ))
     }
     pub fn read_result(&mut self, request_id: &str, result: &str) -> Result<Vec<JsValue>, JsValue> {
         watch_effects(self.0.read_result(
             Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            Ok(parse(result)?),
+            Some(parse(result)?),
         ))
     }
-    pub fn request_failed(&mut self, request_id: &str, code: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(self.0.request_failed(
-            Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            code,
-        ))
+    pub fn request_failed(&mut self, request_id: &str) -> Result<Vec<JsValue>, JsValue> {
+        watch_effects(
+            self.0
+                .request_failed(Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?),
+        )
     }
 }
 #[wasm_bindgen]

@@ -239,12 +239,7 @@ impl Channel {
         let rollback = |channel: &Channel| crate::Rollback::new(
             channel, prior, context.connection, context.request_id.clone(), None,
         );
-        let user_id = self
-            .identity
-            .sessions
-            .get(&session_id)
-            .ok_or("session_expired")?
-            .user_id;
+        let user_id = self.identity.sessions[&session_id].user_id;
         let mut events = Vec::new();
         let mut broadcast = false;
         let mut checkpoint = None;
@@ -311,7 +306,7 @@ impl Channel {
                 if !payload.valid() {
                     return Err("invalid_signal");
                 }
-                let peer = self.peer(session_id, pair_id).ok_or("unassigned_pair")?;
+                let peer = self.peer(session_id, pair_id).unwrap();
                 if let Some(udp) = &payload.udp {
                     if !self.can_prepare_udp(session_id, peer)
                         || !match udp {
@@ -368,21 +363,16 @@ impl Channel {
                 events.extend(self.input_states());
             }
             Command::LinkState { pair_id, state } => {
-                let peer = self.peer(session_id, pair_id).ok_or("unassigned_pair")?;
+                let peer = self.peer(session_id, pair_id).unwrap();
                 if matches!(state, LinkState::Disconnected) {
-                    let socket = self.identity.sessions[&session_id]
-                        .connection
-                        .ok_or("disconnected")?;
                     broadcast = self
                         .transports
-                        .observe_disconnected(session_id, socket, pair_id, true);
+                        .observe_disconnected(session_id, context.connection, pair_id, true);
                     if broadcast {
                         observed_peer = Some(peer);
                     }
                 } else if matches!(state, LinkState::Connected) {
-                    let connection = self.identity.sessions[&session_id]
-                        .connection
-                        .ok_or("disconnected")?;
+                    let connection = context.connection;
                     if self
                         .transports
                         .observe_disconnected(session_id, connection, pair_id, false)
@@ -693,7 +683,6 @@ impl Channel {
     }
 
     fn input_source(&self, controller: Uuid, publication: Uuid, flow: Uuid) -> Option<Uuid> {
-        self.identity.sessions.get(&controller)?;
         self.remote
             .values()
             .filter(|room| room.is_bound())
@@ -1004,7 +993,6 @@ impl Channel {
         if room.creator_id != member.user_id {
             return Err("forbidden");
         }
-        self.identity.member(room.creator_id)?;
         self.validate_room_summary(&room)?;
         if let Some(current) = self.remote.get(&room.id) {
             return if current.summary().creator_id == room.creator_id {
@@ -1122,11 +1110,7 @@ impl Channel {
         if packet.sender != session {
             return Err("invalid_conversation_sender");
         }
-        let sender = self
-            .identity
-            .sessions
-            .get(&session)
-            .ok_or("session_expired")?;
+        let sender = &self.identity.sessions[&session];
         let address = crate::conversation::verify_address(&packet, sender.signing_key)?;
         let room = self
             .remote
@@ -1302,16 +1286,11 @@ impl Channel {
                 HostAction::RemoveHostedRoom { context }
             }
             Command::RoomDataState {
-                room_id,
                 pair_id,
                 ready,
+                ..
             } => {
-                let peer = self
-                    .peer(context.session_id, pair_id)
-                    .ok_or("unassigned_pair")?;
-                if !self.transports.serves_room(pair_id, &room_id) {
-                    return Err("not_assigned_room_data");
-                }
+                let peer = self.peer(context.session_id, pair_id).unwrap();
                 HostAction::RoomDataState {
                     context,
                     peer,
@@ -1329,7 +1308,7 @@ impl Channel {
             } => {
                 let flow = self
                     .flow_direction(context.session_id, pair_id, flow_id, state)
-                    .ok_or("unassigned_flow")?;
+                    .unwrap();
                 HostAction::FlowState {
                     context,
                     flow_id,
@@ -2158,14 +2137,12 @@ impl Channel {
                             receiver: flow.receiver,
                             selected: flow.selected,
                             proof: flow.proof,
-                            presented: flow.presented,
                             presentation: flow.presentation,
                         })
                         .collect(),
                 })
             })
             .transpose()?;
-        let relay = self.service_relay(view.room.manages() && projection.allow_service_relay);
         let mut scope = room.planning_sessions(self.service_endpoint, None);
         // A confirmed physical pair can outlive either current signaling socket.
         let confirmed: BTreeSet<_> = self
@@ -2197,8 +2174,6 @@ impl Channel {
             })
             .collect();
         Ok(RoomTopology {
-            service_available: relay.available,
-            service_enabled: relay.enabled,
             binding_id: binding.id(),
             transit_session: projection
                 .views
@@ -2406,6 +2381,7 @@ impl Channel {
             ),
             ice_servers: self.ice_servers.clone(),
             invitation_origin: None,
+            invitation_status: None,
         }
     }
 }

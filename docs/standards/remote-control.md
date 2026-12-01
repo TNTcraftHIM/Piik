@@ -40,8 +40,7 @@ to one process-wide source owner, not to several simultaneous shares.
 
 ## Release And Failure
 
-Viewers apply valid control-state transitions even with unfamiliar descriptive
-metadata. An unavailable update retires local input and pending requests.
+An unavailable update retires local input and pending requests.
 The input session validates control state and correlation with the current
 request and grant.
 [Compatibility rules](./versioning.md#extending-interfaces)
@@ -57,7 +56,8 @@ neutralizes gamepads while keeping grants suspended.
 
 Disconnecting a gamepad neutralizes and removes only its device; ending remote
 control releases every input owned by that Viewer. The sharer's stop shortcut
-ends all remote input.
+ends all remote input, resets each enabled source to **Ask each time**, and
+clears its control password.
 
 Optional input drivers and third-party input SDKs stay external on every
 platform: Piik does not download, install or bundle them. Each approved Viewer

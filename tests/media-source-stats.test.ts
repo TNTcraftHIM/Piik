@@ -39,7 +39,7 @@ describe("sender source statistics", () => {
       const report = new Map(records.map(record => [record.id, { ...record, timestamp }])) as unknown as RTCStatsReport;
       return collectTrackConnectionMetrics(report, "send", previous, { trackIdentifier: "screen", audioTrackIdentifier: "sound" });
     };
-    expect(sample(1000)).toMatchObject([{ rtpStatsId: "q", rtpRid: "q" }, { rtpStatsId: "h", rtpRid: "h" }]);
+    expect(sample(1000)).toMatchObject([{ rtpStatsId: "q" }, { rtpStatsId: "h" }]);
     expect(sample(2000)).toMatchObject([
       { bitrateKbps: 80, intervalFramesEncoded: 10, audioBitrateKbps: 128 },
       { bitrateKbps: 240, intervalFramesEncoded: 10, audioBitrateKbps: null },

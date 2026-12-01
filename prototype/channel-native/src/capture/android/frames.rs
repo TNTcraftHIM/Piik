@@ -1,5 +1,5 @@
 use super::graphics::{Display, Image};
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, Result};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -13,22 +13,19 @@ pub(super) struct Clock {
     instant: Instant,
 }
 impl Clock {
-    pub fn new() -> Result<Self> {
-        Ok(Self {
-            nanos: Self::now()?,
+    pub fn new() -> Self {
+        Self {
+            nanos: Self::now(),
             instant: Instant::now(),
-        })
+        }
     }
-    pub fn now() -> Result<i64> {
+    pub fn now() -> i64 {
         let mut time = libc::timespec {
             tv_sec: 0,
             tv_nsec: 0,
         };
-        ensure!(
-            unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } == 0,
-            "clock_gettime failed"
-        );
-        Ok(time.tv_sec * 1_000_000_000 + time.tv_nsec)
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+        time.tv_sec * 1_000_000_000 + time.tv_nsec
     }
     pub fn project(self, nanos: i64) -> Instant {
         let delta = nanos - self.nanos;
@@ -62,7 +59,7 @@ impl Frames {
         Ok(Self {
             state: Arc::new(watch::channel(State::Live(None)).0),
             display: Display::new()?,
-            clock: Clock::new()?,
+            clock: Clock::new(),
         })
     }
     pub fn stop(&self, error: Option<String>) {

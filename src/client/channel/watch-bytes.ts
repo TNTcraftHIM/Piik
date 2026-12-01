@@ -112,7 +112,7 @@ export class WatchBytes {
       if (effect.type === "received") this.finish(effect.requestId, effect.result);
       else if (effect.type === "failed") {
         this.finish(effect.requestId, new Error(effect.code));
-      } else if (effect.type === "read") this.effects(runtime, runtime.delivery.read_failed(effect.requestId, "watch_source_unavailable"));
+      } else if (effect.type === "read") this.effects(runtime, runtime.delivery.read_failed(effect.requestId));
       else if (effect.type === "send_control" || effect.type === "send_chunk") {
         const key = effect.type === "send_control" ? effect.control.key : effect.key;
         const source = this.plans.find(plan => plan.activityId === key.activityId && plan.roomId === key.roomId)?.source;
@@ -135,7 +135,7 @@ export class WatchBytes {
               const error = this.controlFrame(runtime, { type: "error", key, requestId, code: "watch_path_unavailable" });
               return this.send(effect.peer, "control", error, terminalAllowed).catch(() => {});
             }
-            this.effects(runtime, runtime.delivery.request_failed(requestId, "watch_path_unavailable"));
+            this.effects(runtime, runtime.delivery.request_failed(requestId));
           });
       }
     }

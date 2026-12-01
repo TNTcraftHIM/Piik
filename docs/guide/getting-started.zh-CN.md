@@ -69,7 +69,7 @@
 
 1. 启动站点前，选择**公网地址 → 使用已有地址**，填写不含路径、查询参数或邀请片段的 HTTPS 站点地址。
 2. 将站点的 HTTP 和 WebSocket 请求转发到页面显示的**本机转发目标**，初始为
-   `http://127.0.0.1:8787`。frpc 与 App 运行在同一台电脑上；不要转发独立的 App 管理／发现端口。
+   `http://127.0.0.1:8787`。frpc 与 App 运行在同一台电脑上。独立的 App 管理／发现端口只供本机使用，不是站点入口，不要转发。
 3. 在代理侧配置域名和受信任的证书，可参考 [frp HTTPS 转 HTTP 示例](https://gofrp.org/en/docs/examples/https2http/)。
    保持 App 和代理运行，再从房间界面复制邀请链接。
 
@@ -112,7 +112,7 @@
 
 先阅读 3.0 内测包附带的升级说明；没有另行要求时，沿用原数据目录，更新 App 后刷新所用网页。
 提示 `unsupported_storage_version` 或 `unsupported_domain_checkpoint` 时，请参阅
-[如何重新打开已有数据](./troubleshooting.zh-CN.md#内测-app-提示-unsupportedstorageversion)。
+[如何重新打开已有数据](./troubleshooting.zh-CN.md#内测-app-提示-unsupported_storage_version)。
 公开的 2.x 下载不是本次 3.0 内测更新。
 
 ## 使用已有站点分享

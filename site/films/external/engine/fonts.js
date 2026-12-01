@@ -10,7 +10,6 @@ export function fontURL(meta, font, lang) {
 export async function loadFonts(meta, lang) {
   const jobs = [];
   for (const f of meta.fonts || []) {
-    if (f.langs && !f.langs.includes(lang)) continue;
     const url = fontURL(meta, f, lang);
     const key = `${f.family}|${f.weight || ''}|${url}`;
     if (!loaded.has(key)) {

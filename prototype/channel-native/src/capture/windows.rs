@@ -52,14 +52,9 @@ pub struct Capture {
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
 impl Capture {
-    pub fn audio(&self, target: Target) -> Result<super::AudioCapture> {
-        super::AudioCapture::start(target)
-    }
-
     pub fn start(
         target: Target,
         fps: u32,
-        _audio: bool,
         show_capture_border: bool,
         execution: EncodingExecution,
     ) -> Result<Self> {
@@ -91,10 +86,7 @@ impl Capture {
         self.frames.control()
     }
     pub async fn set_fps(&self, fps: u32) -> Result<()> {
-        ensure!(
-            fps > 0 && !self.control().is_stopped(),
-            "capture unavailable"
-        );
+        ensure!(!self.control().is_stopped(), "capture unavailable");
         self.fps.store(fps, Ordering::Relaxed);
         Ok(())
     }

@@ -18,7 +18,7 @@ import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import type { AppUpdateView } from "../lib/use-app-update";
 import previewRelease from "./preview-release.json";
 import { AudioBitrateControl, PicturePreferenceControl, PictureSettingsSummary, QualityPresets, ResolutionControl, VideoRateControls, VideoCodecControl } from "../components/living/QualityPresets";
-import { VIDEO_CAPTURE_LIMITS, QUALITY_PROFILES, captureFramerateCeiling, matchingQualityProfileId, type QualityProfile } from "../media/quality";
+import { VIDEO_CAPTURE_LIMITS, QUALITY_PROFILES, matchingQualityProfileId, type QualityProfile } from "../media/quality";
 import { POSTER, SOURCES, previewCameras, previewSource } from "./preview-sources";
 import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
@@ -136,9 +136,7 @@ export function ControlsPreview() {
             onSelect={id => setQuality(current => ({ ...QUALITY_PROFILES[id], maxAudioBitrate: current.maxAudioBitrate }))} />}
           pictureSummary={<PictureSettingsSummary value={quality} />}
           picture={<><ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={false}
-            onChange={resolution => setQuality(current => ({ ...current, resolution,
-              maxFramerate: Math.min(current.maxFramerate, captureFramerateCeiling(resolution)),
-            }))} />
+            onChange={resolution => setQuality(current => ({ ...current, resolution }))} />
             <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={false}
               onChange={change => setQuality(current => ({ ...current, ...change }))} />
             <PicturePreferenceControl value={quality.degradationPreference} disabled={false}

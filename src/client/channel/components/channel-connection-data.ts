@@ -32,7 +32,8 @@ function connectionSessionName(state: ChannelSnapshot, sessionId: string, t: Tra
 }
 
 export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, sessionId: string,
-  topology: ChannelTopology, t: Translate, profiles?: ReadonlyMap<string, ChannelUser>) {
+  topology: ChannelTopology, t: Translate, profiles?: ReadonlyMap<string, ChannelUser>,
+  metrics: readonly ChannelConnectionSample[] = []) {
   const screen = topology.screen;
   const rootId = screen?.sourceSessionId ?? null;
   const edges: RouteGraphEdge[] = screen ? screen.edges.map(edge => ({
@@ -41,6 +42,7 @@ export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, s
     route: edge.presentation ? undefined : hopRoute(topology, edge.sender, edge.receiver),
   })) : topology.pairs.map(pair => ({ from: pair.first, to: pair.second, selected: true, ready: pair.confirmed }));
   const apps = new Set(screen?.edges.filter(edge => edge.presentation).map(edge => edge.sender));
+  for (const sample of metrics) if (sample.ownerSessionId !== sessionId) apps.add(sample.ownerSessionId);
   const display = new Set(screen?.edges.filter(edge => edge.presentation).map(edge => edge.receiver));
   const room = state.channel.rooms.find(room => room.id === roomId);
   const ids = screen ? [...new Set([screen.sourceSessionId, ...edges.flatMap(edge => [edge.from, edge.to])])]
@@ -53,7 +55,7 @@ export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, s
   const users = new Map(state.users.map(user => [user.id, user]));
   const groups = new Map(userIds.map(userId => [userId, people.filter(id => identity(id) === userId).sort()]));
   const endpointKind = (id: string) => apps.has(id) ? "app" as const
-    : display.has(id) || id === sessionId ? "webpage" as const : undefined;
+    : display.has(id) ? "webpage" as const : undefined;
   const endpoint = (id: string) => {
     const kind = endpointKind(id);
     const siblings = groups.get(identity(id)) ?? [];

@@ -33,16 +33,16 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
       sessionId, roomId: "room", muted: false, deafened: false,
     })), subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
   } satisfies z.input<typeof snapshotSchema>);
-  const topology: ChannelTopology = { serviceAvailable: false, serviceEnabled: false, bindingId: "binding", transitSession: null,
+  const topology: ChannelTopology = { bindingId: "binding", transitSession: null,
     sessionIds: [], pairs: roomOnly ? [] : [
       { first: "friend", second: "host", confirmed: true }, { first: "host", second: "self", confirmed: true },
     ], screen: mode === "app" ? { publicationId: "screen-host", sourceSessionId: "host", edges: [
-    { sender: "host", receiver: "app", selected: true, proof: "forwardable", presented: null, presentation: false },
-    { sender: "app", receiver: "self", selected: true, proof: "decoded", presented: null, presentation: true },
-    { sender: "app", receiver: "friend", selected: false, proof: null, presented: false, presentation: false },
+    { sender: "host", receiver: "app", selected: true, proof: "forwardable", presentation: false },
+    { sender: "app", receiver: "self", selected: true, proof: "decoded", presentation: true },
+    { sender: "app", receiver: "friend", selected: false, proof: null, presentation: false },
   ] } : mode === "both" || mode === "unwatched" ? { publicationId: "screen-host", sourceSessionId: "host", edges: mode === "unwatched" ? [] : [
-    { sender: "host", receiver: "self", selected: true, proof: "decoded", presented: true, presentation: false },
-    { sender: "self", receiver: "friend", selected: true, proof: "decoded", presented: true, presentation: false },
+    { sender: "host", receiver: "self", selected: true, proof: "decoded", presentation: false },
+    { sender: "self", receiver: "friend", selected: true, proof: "decoded", presentation: false },
   ] } : null };
   const metric = (publicationId: string, peerId: string, direction: "send" | "receive", media: "video" | "audio", ownerSessionId = "self"): ChannelConnectionSample => ({
     pairId: `pair-${peerId}`, flowId: `${publicationId}-${direction}`, publicationId, peerId, direction, media,
@@ -64,11 +64,10 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
   }
   if (forwarding) {
     state.sessions.push({ ...state.sessions.find(session => session.id === "host")!, id: "site-service" });
-    topology.serviceAvailable = topology.serviceEnabled = true;
     topology.transitSession = "site-service";
     const path = ["host", "site-service", "self", "friend"];
     topology.screen!.edges = path.slice(1).map((receiver, index) => ({ sender: path[index], receiver, selected: true,
-      proof: "forwardable", presented: null, presentation: false }));
+      proof: "forwardable", presentation: false }));
     topology.pairs = [];
     for (const sample of metrics) if (sample.peerId === "host") {
       sample.peerId = "site-service"; sample.pairId = "pair-site-service";
@@ -90,18 +89,18 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
     state.channel.rooms[0].delivery!.hostSessionId = "app";
     topology.pairs = [];
     topology.screen = { publicationId: "screen-self", sourceSessionId: "app", edges: [
-      { sender: "app", receiver: "self", selected: true, proof: "decoded", presented: true, presentation: true },
-      { sender: "app", receiver: "friend", selected: true, proof: "forwardable", presented: null, presentation: false },
+      { sender: "app", receiver: "self", selected: true, proof: "decoded", presentation: true },
+      { sender: "app", receiver: "friend", selected: true, proof: "forwardable", presentation: false },
     ] };
     state.publications.find(value => value.id === "screen-self")!.sessionId = "app";
   }
   if (mode === "multiple-endpoints") {
     state.sessions.push({ ...state.sessions.find(value => value.id === "friend")!, id: "friend-app" });
     topology.screen = { publicationId: "screen-host", sourceSessionId: "host", edges: [
-      { sender: "host", receiver: "app", selected: true, proof: "forwardable", presented: null, presentation: false },
-      { sender: "app", receiver: "self", selected: true, proof: "decoded", presented: true, presentation: true },
-      { sender: "app", receiver: "friend-app", selected: true, proof: "forwardable", presented: null, presentation: false },
-      { sender: "friend-app", receiver: "friend", selected: true, proof: "decoded", presented: true, presentation: true },
+      { sender: "host", receiver: "app", selected: true, proof: "forwardable", presentation: false },
+      { sender: "app", receiver: "self", selected: true, proof: "decoded", presentation: true },
+      { sender: "app", receiver: "friend-app", selected: true, proof: "forwardable", presentation: false },
+      { sender: "friend-app", receiver: "friend", selected: true, proof: "decoded", presentation: true },
     ] };
   }
   if (mode === "room-links") {

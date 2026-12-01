@@ -721,7 +721,7 @@ mod tests {
                 paused: false, audience: vec![], screen: Some(piik_channel_core::wire::ScreenInfo { predecessor: None, direct_limit: None, source: Default::default(), title: None }),
                 video_settings: None,
             });
-            let input = driver.commit_capture(prepared.lease.id).await?;
+            let input = driver.commit_capture(prepared.lease.id, CaptureLifetime::NetworkSession).await?;
             assert!(input.remote.is_none() && input.state.is_none());
             assert!(driver.capture_audio.is_empty());
             assert_eq!(driver.sources.len(), 2);
@@ -878,7 +878,7 @@ mod tests {
                 candidate_control.stop();
                 assert_eq!(
                     driver
-                        .commit_capture(candidate)
+                        .commit_capture(candidate, CaptureLifetime::NetworkSession)
                         .await
                         .err()
                         .unwrap()
@@ -891,7 +891,7 @@ mod tests {
                 release.send(())?;
             } else {
                 {
-                    let commit = driver.commit_capture(candidate);
+                    let commit = driver.commit_capture(candidate, CaptureLifetime::NetworkSession);
                     tokio::pin!(commit);
                     tokio::select! {
                         ready = waiting => ready?,

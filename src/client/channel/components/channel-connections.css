@@ -5,7 +5,7 @@
 .c3-connection-room { margin: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
 .c3-connection-report { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
 .c3-connection-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.c3-route-person, .c3-route-endpoint {
+.c3-route-person {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -19,10 +19,9 @@
 .c3-route-card { fill: var(--paper); stroke: var(--line); }
 .c3-route-person { font-size: 12px; font-weight: 650; }
 .c3-route-person > .lr-person { width: 25px; height: 30px; }
-.c3-route-person > svg, .c3-route-endpoint > svg { flex: none; }
-.c3-route-endpoint { justify-content: center; border: 1px solid var(--line); font-size: 10px; line-height: 1; }
+.c3-route-person > svg { flex: none; }
 .c3-route-person > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-route-person[data-you], .c3-route-endpoint[data-you] { border: 1.5px dashed var(--you); }
+.c3-route-person[data-you] { border: 1.5px dashed var(--you); }
 .c3-route-person[data-service] { color: var(--route-sfu); }
 .c3-route-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; padding: 0; }
 .c3-route-legend > li { display: inline-flex; align-items: center; gap: 5px; }

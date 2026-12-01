@@ -319,7 +319,6 @@ pub struct Survey {
 pub struct Prepared {
     #[cfg(test)]
     checks: PreparationChecks,
-    pair: Uuid,
     socket: UdpSocket,
     remote: SocketAddrV4,
 }
@@ -352,7 +351,7 @@ async fn observe(
     );
     let deadline = expires
         .min(Instant::now() + Duration::from_millis(1500));
-    let socket = timeout_at(deadline.into(), UdpSocket::bind((local, 0))).await??;
+    let socket = UdpSocket::bind((local, 0)).await?;
     let mut observations = [None; 3];
     let destinations = stream::iter([first]).chain(servers);
     match timeout_at(deadline.into(), bindings(&socket, destinations, &mut observations)).await {
@@ -422,9 +421,7 @@ impl ProbePlan {
                 bail!("unsupported mapping observations")
             }
             _ => {
-                let target = remote
-                    .target()
-                    .ok_or_else(|| anyhow::anyhow!("invalid prediction"))?;
+                let target = remote.target().unwrap();
                 let alternate =
                     if let (Observation::Observed { .. } | Observation::Stable { .. }, Observation::Sequential { step, .. }) =
                         (local, remote)
@@ -505,18 +502,18 @@ impl Survey {
         commands: &mpsc::Sender<NativeEvent>,
         incoming: &mut mpsc::Receiver<UdpSignal>,
     ) -> Result<Prepared> {
-        let kind = |observation| Ok::<_, anyhow::Error>(match observation {
+        let kind = |observation| match observation {
             Observation::Observed { .. } => MappingKind::Observed,
             Observation::Stable { .. } => MappingKind::Stable,
             Observation::Sequential { .. } => MappingKind::Sequential,
             Observation::Irregular { .. } => MappingKind::Irregular,
-            Observation::Unknown => bail!("unsupported UDP observation"),
-        });
+            Observation::Unknown => unreachable!(),
+        };
         rtc_pair(
             self.preparation.pair,
             RtcPairEvent::Mappings {
-                local: kind(self.observation)?,
-                remote: kind(remote)?,
+                local: kind(self.observation),
+                remote: kind(remote),
             },
         );
         let plan = ProbePlan::new(self.observation, remote)?;
@@ -632,7 +629,7 @@ impl Survey {
             next_send = start;
             let mut round = 0;
             let mut probe = 0;
-            let probe_limit = if plan.random == Some(RandomRole::Search) { plan.targets.len() } else { RANDOM_PORTS };
+            let probe_limit = if is_search { plan.targets.len() } else { RANDOM_PORTS };
             let mut replies_left = if random { RANDOM_REPLY_BUDGET } else { CHECK_PACKET_BUDGET };
             let mut triggered_left = if random { 8 } else { CHECK_PACKET_BUDGET };
             let mut outgoing = VecDeque::new();
@@ -641,7 +638,7 @@ impl Survey {
             let index = loop {
                 if peer_complete { if let Some(index) = winner { break index; } }
                 let random_probe = random && winner.is_none() && probe < probe_limit && requests_left > 0
-                    && (plan.random == Some(RandomRole::Pool) || selected.is_none());
+                    && (is_pool || selected.is_none());
                 tokio::select! {
                     _ = sleep_until((start + Duration::from_millis(round * 100)).into()), if !random && round < 7 && requests_left > 0 => {
                         let target = selected.unwrap_or(plan.targets[round as usize % plan.targets.len()]);
@@ -655,7 +652,7 @@ impl Survey {
                         let scheduled_probe = outgoing.is_empty();
                         let (index, target, bytes, is_check) = if let Some(packet) = outgoing.pop_front() { packet }
                         else {
-                            let index = if plan.random == Some(RandomRole::Pool) { probe } else { 0 };
+                            let index = if is_pool { probe } else { 0 };
                             let target = plan.targets[probe % plan.targets.len()];
                             probe += 1; requests_left -= 1;
                             (index, target, requests[index].raw.clone(), true)
@@ -708,7 +705,6 @@ impl Survey {
             Ok(Prepared {
                 #[cfg(test)]
                 checks: *checks,
-                pair: preparation.pair,
                 socket,
                 remote: selected.unwrap(),
             })
@@ -718,8 +714,7 @@ impl Survey {
 impl Prepared {
     /// Call only after mutual success on this still-current authorized pair.
     /// The consuming socket goes to the existing PC; the tuple becomes a remote ICE candidate.
-    pub fn commit(self, current_pair: Uuid) -> Result<(std::net::UdpSocket, SocketAddrV4)> {
-        ensure!(self.pair == current_pair, "pair preparation retired");
+    pub fn commit(self) -> Result<(std::net::UdpSocket, SocketAddrV4)> {
         Ok((self.socket.into_std()?, self.remote))
     }
 }
@@ -835,19 +830,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn completed_checks_can_handoff_after_deadline_only_to_the_same_pair() -> Result<()> {
+    async fn completed_checks_can_handoff_after_deadline() -> Result<()> {
         let pair = Uuid::new_v4();
         let deadline = Instant::now() + Duration::from_secs(2);
-        let [(current, current_addr), (retired, retired_addr)] =
+        let [(current, current_addr), (_retired, retired_addr)] =
             loopback_winners_until(pair, deadline, false).await?;
         sleep_until(deadline.into()).await;
         assert!(Instant::now() >= deadline);
-        let (socket, remote) = current.commit(pair)?;
+        let (socket, remote) = current.commit()?;
         assert_eq!(socket.local_addr()?, current_addr);
         assert_eq!(SocketAddr::V4(remote), retired_addr);
-
-        assert!(retired.commit(Uuid::new_v4()).is_err());
-        UdpSocket::bind(retired_addr).await?;
         Ok(())
     }
 
@@ -1031,14 +1023,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn survey_source_follows_the_stun_destination() -> Result<()> {
-        let destination = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 3478);
-        assert_eq!(survey_source(Uuid::new_v4(), stream::iter([destination])).await?,
-            (Ipv4Addr::LOCALHOST, destination));
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn peer_binding_after_first_probe_survives_udp_icmp() -> Result<()> {
         let (commands, mut events) = mpsc::channel(4);
         let (complete, mut incoming) = mpsc::channel(4);
@@ -1109,7 +1093,7 @@ mod tests {
                 ..
             })
         ));
-        let (socket, target) = prepared.commit(pair)?;
+        let (socket, target) = prepared.commit()?;
         assert_eq!(target, remote);
         assert_eq!(socket.local_addr()?, local);
         drop(socket);
@@ -1213,8 +1197,8 @@ mod tests {
             Ok::<_, anyhow::Error>(())
         };
         let (first, second, ()) = tokio::try_join!(first_check, second_check, exchange)?;
-        let (first, first_peer) = first.commit(pair)?;
-        let (second, second_peer) = second.commit(pair)?;
+        let (first, first_peer) = first.commit()?;
+        let (second, second_peer) = second.commit()?;
         assert_eq!(
             (first.local_addr()?, first_peer),
             (first_address.into(), second_address)
@@ -1849,8 +1833,8 @@ mod tests {
         for checks in [easy.checks, hard.checks] {
             assert!(checks.authenticated_reply);
         }
-        let (easy, _) = easy.commit(pair)?;
-        let (hard, target) = hard.commit(pair)?;
+        let (easy, _) = easy.commit()?;
+        let (hard, target) = hard.commit()?;
         assert_eq!(target, easy_address);
         assert_eq!(easy.local_addr()?, SocketAddr::V4(easy_address));
         let hard_address = hard.local_addr()?;

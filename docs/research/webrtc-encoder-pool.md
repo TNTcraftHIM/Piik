@@ -2,10 +2,11 @@
 
 The [network model](./channel-network-design.md#implementation-boundary) owns
 current 3.0 behavior. The first sections record Rust representation boundaries
-and measured worker behavior. The [pinned libwebrtc review](#pinned-baseline) and Pion/LiveKit controls describe
-2.x C++/Go work under [ADR-0013](../adr/0013-embedded-node-local-media.md).
-[H264 burst and recovery](#h264-burst-and-recovery) also contains explicitly
-labeled Rust controls; implementation generations must be read separately.
+and measured worker behavior. The [pinned libwebrtc review](#pinned-baseline)
+and the controls after it describe 2.x C++/Go work under
+[ADR-0013](../adr/0013-embedded-node-local-media.md) unless a control says it
+used the Rust path. The full 2.x record is the
+[published copy](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/webrtc-encoder-pool.md).
 
 ## 3.0 H264 Profile Compatibility
 
@@ -34,15 +35,14 @@ its original representation; each output retains its negotiated formats and
 payload mappings. Incoming SDP, expected encoding eligibility, actual SPS and
 downstream capabilities remain separate facts. The expected encoder format admits
 an encoding attempt; the produced H264 SPS establishes that feed's actual format.
-A new local encoder must supply SPS and PPS before its first IDR. Starting or
-replacing an encoder uses this same independent-frame check; a rejected
+A new local encoder supplies SPS and PPS before its first IDR. Starting or
+replacing an encoder uses this same independent-frame check, and a rejected
 replacement leaves the existing producer running.
-Reuse str0m's `CodecConfig::match_params` for H264 profile and
+Piik reuses str0m's `CodecConfig::match_params` for H264 profile and
 packetization matching. A matching receiver gets the original bytes; a required
 compatible representation uses the existing decoder and encoder pool. Every
-output sends the payload type matching the representation it actually selected.
-Profile changes never relabel queued frames. Existing keyframe adoption, source
-clocks, failure isolation and joined resource retirement remain the boundary.
+output sends the payload type of the representation it actually selected, and a
+profile change does not relabel queued frames.
 
 This follows [mediasoup's producer/consumer codec matching](https://mediasoup.org/documentation/v3/mediasoup/rtp-parameters-and-capabilities/)
 and [LiveKit's separation of WHIP forwarding and transcoding](https://docs.livekit.io/transport/media/ingress-egress/ingress/transcode/).
@@ -76,8 +76,7 @@ connection allocation.
 
 Design proposal; additional codecs and conversion dependencies are not selected.
 Prefer compatible output at the sender and reuse encoded data before considering
-conversion. Extend the existing owners rather than adding a general adaptation
-manager.
+conversion. The existing owners carry it:
 
 | Existing owner | Responsibility |
 | --- | --- |
@@ -96,11 +95,10 @@ operation that consumes it; a global codec-support boolean cannot represent them
 Use the original compatible representation or an already available source layer.
 For a configurable source, prefer selecting a compatible representation before
 encoding. For an unsupported new codec family or bit depth, expose the format
-and required action when neither is possible. New conversion paths require
-separate acceptance and measured resource cost. They extend the existing
-supported 8-bit H264 profile conversion's ownership: decode once, share
-Frames, and retain each output's quality allocation and encoding lifetime.
-Compatible outputs continue to reuse encoded data.
+and required action when neither is possible. A new conversion path extends the
+existing 8-bit H264 profile conversion's ownership: decode once, share Frames,
+and retain each output's quality allocation and encoding lifetime. Compatible
+outputs continue to reuse encoded data.
 
 Stock OBS cannot be reconfigured by a WHIP answer today. Its public
 [preferred video format API](https://docs.obsproject.com/reference-encoders#c.obs_encoder_set_preferred_video_format)
@@ -110,8 +108,8 @@ independent recording and explicit user format choices. Correct SDP advertisemen
 and automatic encoder selection are separate upstream changes. Respect WHIP's
 [non-ICE renegotiation boundary](https://www.rfc-editor.org/rfc/rfc9725.html#section-4.3.3).
 
-The current Native derivation path couples its input and output codec. A future
-cross-codec feature should separate those parameters at the existing
+The current Native derivation path couples its input and output codec. A
+cross-codec feature would separate those parameters at the existing
 `Decoding`/`Encodings` boundary, then validate one concrete input/output combination.
 It does not require a new source registry or a second scheduler. Hardware/software
 execution recovery stays with the encoding worker; congestion control stays with
@@ -119,97 +117,53 @@ the RTC SDK. Original-byte website playback does not imply Native RTP, decoding
 or encoding support for that codec. P010-to-NV12 conversion alone is not HDR
 tone mapping.
 
-An isolated Windows AV1 control on 2026-11-16 used adapter-bound hardware
+An isolated Windows AV1 control used adapter-bound hardware
 [MFTEnum2](https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mftenum2)
-enumeration, activation and real NV12 GPU samples. One 1080p60, Main 8-bit 4:2:0
-configuration produced 180 AUs over three seconds; an independent libaom software
-decoder recovered all 180 pictures with unchanged timestamps. Output averaged
-5.884 Mbps for a 6 Mbps request. Submission-to-readout p95 was 4.283 ms, including
-the helper's polling and output handling. This proves that hardware configuration, not product codec admission,
-mixed-capability forwarding, end-to-end latency or codec efficiency.
+enumeration and real NV12 GPU samples. One 1080p60 Main 8-bit 4:2:0
+configuration produced 180 AUs in three seconds, all recovered by an
+independent libaom decoder with unchanged timestamps, at 5.884 Mbps for a
+6 Mbps request. This proves that hardware configuration, not product codec
+admission, mixed-capability forwarding, end-to-end latency or codec efficiency.
 
 ### Rust Worker Cadence Control
 
-On 2026-11-14, the current Rust Windows worker path was exercised with owned
-640 × 360 textures, H264 at 4 Mbps and a real 120 fps producer for five seconds
-per mode. Auto and Software each delivered 120 frames in every second after
-their initial worker startup; neither recorded budget drops. Hardware
-input-to-output latency was 0.67/2.19 ms at p50/p95. Software encoding took
-0.46/0.64 ms, separately from its GPU-dependent readback wait of 0.43/1.08 ms.
-These separate stage measurements do not rank encoder speed. The control
-establishes no fixed 60 fps limit in that low-load encoding path.
+The Rust Windows worker with owned 640 × 360 textures, H264 at 4 Mbps and a
+120 fps producer delivered 120 frames every second after startup in both Auto
+and Software, with no budget drops: there is no fixed 60 fps limit in that
+low-load path. A Native-to-Chromium session through the production RTP sender
+decoded 120.09 fps from the same kind of source. Window capture and display
+refresh need a physical check.
 
-A single Native-to-Chromium session on `07d1e62b` used a 640 × 360 moving
-texture, H264 and the production RTP sender. The Windows source submitted
-360 frames and the encoder supplied 360 access units in three seconds.
-Chromium received and decoded 362 frames in 3.0144 seconds (120.09 fps).
-Presented frames advanced at 116.77 fps, and JavaScript observed 103.17
-video-frame callbacks per second. This run covered local SDP signaling and
-synthetic input. Window capture and display refresh require a physical check.
-
-A 2026-11-17 control of `8872d40b`'s Windows encoder implementation compared
-hardware H264, system software H264 and libvpx 1.16.0 VP8 on a Ryzen 7 9700X /
-RTX 4070 SUPER (driver 32.0.16.1742). Each instrumented debug arm ran once for
-five seconds: the same synthetic text/moving-block textures, 1920 × 1080,
-30 fps, 6 Mbps requested, one output and each implementation's current presets.
-No competing load was injected; background scheduling was uncontrolled.
-Excluding the first second, all three delivered the same 120 source frames.
-Their converted NV12 reference hashes matched, and independent FFmpeg decoding
-preserved every received frame and its dimensions. Local receipts retain
-source/binary identity, AU-to-source mappings, stage timings and luma errors.
+A single run of each Windows encoder at 1920 × 1080, 30 fps and 6 Mbps on
+synthetic text and motion (Ryzen 7 9700X, RTX 4070 SUPER), excluding the first
+second:
 
 | Common post-startup sample | Hardware H264 | Software H264 | Software VP8 |
 | --- | ---: | ---: | ---: |
 | Worker CPU over approximately 3.97 s | 187.5 ms | 1562.5 ms | 1703.1 ms |
-| Encoder adapter start-to-AU p95 | 4.17 ms | 2.46 ms | 9.97 ms |
-| Separate GPU-dependent readback p95 | Not used | 1.60 ms | 1.27 ms |
 | Source PTS-to-parent AU receipt p95 | 6.60 ms | 5.39 ms | 12.99 ms |
-| AU payload bytes over four seconds | 1,305,218 | 1,119,727 | 1,650,161 |
 | Decoded luma PSNR against matching NV12 | 57.00 dB | 54.56 dB | 53.14 dB |
 
-Worker CPU uses the post-startup user-plus-kernel delta from
-[GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes),
-including worker/driver work rather than isolated codec CPU. Hardware timing
-includes asynchronous input-to-output service; software timing excludes the
-separate readback wait. GPU-copy/conversion submission does not measure GPU
-completion. PSNR uses pooled luma error with peak 255. Keyframe counts in the
-common sample differed (4/2/2), and none used the full requested bitrate, so this
-is a comparison of actual presets, not an equal-quality codec ranking.
+Worker CPU includes worker and driver work
+([GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes)).
+Keyframe counts differed and none used the full bitrate, so this compares
+actual presets, not an equal-quality ranking. Hardware used far less CPU;
+Software H264's slightly lower latency came with more CPU and lower fidelity.
+The control gives no reason to change automatic encoder selection or to infer
+benefit under game contention.
 
-Hardware used substantially less worker CPU on this content. Software H264's
-slightly lower local latency came with more CPU and lower mean fidelity;
-the control gives no reason to change automatic selection or infer benefit
-under game contention. Real capture, packaged-App performance, network delivery,
-sustained load and perceptual quality were outside its scope.
-
-A separate owned Windows control delayed the GPU-copy handoff,
-encoder-adapter service and consumption of completed AUs. Raw-frame credit gaps
-and low output cadence appeared in all three, so neither identifies encoding
-pressure. Hardware input acceptance to observed HaveOutput delivery stayed near
-2–3 ms: the delay was injected in the adapter, not reproduced GPU contention.
-Stage timing must separate capture/copy, codec service and downstream waiting.
-Software benefit requires comparing complete input-to-AU delivery under the same
-contention, including its GPU readback and CPU work. These controls leave the
-explicit Software choice and typed E_FAIL recovery unchanged.
-
-On 2026-11-23, a synthetic D3D control exercised the Windows parent and
-worker IPC with hardware and software H.264 in local-capture and
-decoded-source timing. After access-unit backpressure cleared, the first
-requested IDR carried the newest available texture at its original timestamp.
-Independent decoding confirmed that a static local refresh preserved the
-current image and that a capture timestamped before the refresh still reached
-the output when published afterward. With decoded-source timing, a request
-after the last frame had been submitted waited for a new texture and produced
-an IDR at its original timestamp. All four runs joined the worker.
+Delaying the GPU-copy handoff, the encoder adapter or consumption of completed
+AUs each produced raw-frame credit gaps and low output cadence, so neither
+symptom identifies encoding pressure. Stage timing therefore separates
+capture/copy, codec service and downstream waiting, and a Software benefit
+needs complete input-to-AU delivery compared under the same contention. The
+explicit Software choice and typed `E_FAIL` recovery are unchanged.
 
 A Linux x264 control found that a static refresh advanced ordinary frame
-admission and skipped the next due capture. Admission now uses raw capture time;
-forced frames leave that cadence unchanged. Successful submissions retain both
-capture and presentation times, so an unsent frame is not treated as a replay.
-Local presentation advances by at least one 90 kHz RTP tick; decoded-source
-timing keeps its source timestamps. Independent decoding recovered the missing
-image in both late-delivery cases. Worker regressions also cover sub-tick capture
-spacing and a budget-dropped image later submitted by a keyframe request.
+admission and skipped the next due capture; admission now uses raw capture
+time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)
+states. A Windows D3D control confirmed that after access-unit backpressure
+cleared, a requested IDR carried the newest texture at its original timestamp.
 
 ## Pinned Baseline
 
@@ -217,7 +171,6 @@ The initial review used Chrome 152.0.7977.82. Its [DEPS][chromium-deps] pins lib
 to `6f37672d358475cd17544121a12494da454d85fb`; WebRTC references below use that
 revision, not a floating upstream branch. Source shows available mechanisms,
 not which field trials or hardware encoder a particular runtime selected.
-The initial Piik comparison used the `3c192ddd` candidate, not production.
 
 ## Actual Control Ownership
 
@@ -249,7 +202,7 @@ These are connected but different owners:
 
 For example, the adapter can request at most 3/5 of the current pixel count or
 reduce FPS to 2/3 under the corresponding preference. These are upstream rules,
-not proposed Piik constants. The default [encoder minimum][encoder-api] is
+not Piik constants. The default [encoder minimum][encoder-api] is
 320x180 pixels and can be overridden; no universal 108p floor is established.
 VP8's [libvpx adapter][vp8] disables libvpx internal resizing because WebRTC owns
 that work outside the codec. Turning on libvpx resizing alone does not restore
@@ -260,8 +213,8 @@ the omitted control chain.
 Piik's `motion` hint becomes `kFluid` in the [Chromium sink][chromium-hint].
 [VideoRtpSender][sender-hint] then sets `is_screencast=false`; this follows the
 realtime-video path even for display capture. Explicit degradation preference
-still has precedence over the hint's default. Do not assume all display capture
-uses WebRTC's special screen-content policy.
+still has precedence over the hint's default, so display capture does not
+necessarily use WebRTC's special screen-content policy.
 
 At this pin, the [media engine][media-engine] permits its automatic quality
 resizing path only when eligible and there is one configured SSRC or one active
@@ -270,22 +223,13 @@ independent version of that resizing path. The [simulcast encoder adapter][simul
 coordinates per-output codecs, rates, scaling and keyframes; it is not a pool
 across independent PeerConnections. Adding a third preset cannot establish parity.
 
-## Fixed-Output Native Gap (2026-09-08)
-
-The initial 2.x candidate exposed original plus half-size outputs at the same
-FPS (960x540 minimum at 1080p). Budgets changed bitrate but not dimensions/FPS.
-Pion transport and LiveKit forwarding did not provide the missing raw-source
-resource-adaptation chain or full RTP overhead calculation. This integration
-gap motivated the complete-pipeline attachment below; bounded mailboxes alone
-could not establish Browser adaptation parity.
-
 ## Where A Pool Can Fit
 
 [VideoEncoderFactory][encoder-factory] is a native injection point: its
-`Create(env, format)` returns a VideoEncoder without a source identifier. Browser
-JS does not expose it, and Pion has no libwebrtc factory to override. Source
-identity cannot be guessed from dimensions or timestamps; a full-chain native
-integration remains a dependency decision, not a Go cache.
+`Create(env, format)` returns a VideoEncoder without a source identifier, and
+Browser JS does not expose it. Source identity cannot be guessed from
+dimensions or timestamps; a full-chain native integration is a dependency
+decision.
 
 [EncodedImage][encoded-image] permits shared immutable payloads. Correct reuse
 still requires five independently owned contracts:
@@ -302,14 +246,19 @@ still requires five independently owned contracts:
    Share payload bytes, not mutable metadata.
 4. **Honest resource feedback:** [frame metadata][frame-metadata] matches each
    caller's timestamp and encode interval. Cheap cache hits do not describe a
-   busy physical encoder; do not fabricate CPU/QP feedback.
+   busy physical encoder; do not fabricate CPU/QP feedback. Pinned VSE has no
+   public removal counterpart to `AddAdaptationResource`, so repeated
+   registration can retain restrictions until Stop.
 5. **Original input availability:** [VideoBroadcaster][broadcaster] combines
    maximum-pixel/FPS restrictions separately from requested-resolution policy.
    Detail removed upstream cannot be recreated; preserve sibling isolation.
 
 Per-node encode cost follows compatible active representations, not a fixed
 three encodes. Usable received Native/SFU representations must bypass encoding;
-an encoder factory alone cannot supply that bypass.
+an encoder factory alone cannot supply that bypass. One encoding for a whole
+tree requires one active representation and Native/SFU intermediates: Browser
+intermediates still encode, and leaves only decode. Cost comparisons include
+lower standby encodes and split/rejoin work.
 
 ## Mature Precedent And Reuse
 
@@ -330,212 +279,113 @@ encode, so sharing representations/demand is the common boundary, not forcing
 every SFU subscriber through a codec factory.
 
 The libwebrtc [build guide][webrtc-build] requires a native GN/Ninja build;
-its headers are not a stable Go plug-in ABI. Build/update/package costs and
+its headers are not a stable plug-in ABI. Build/update/package costs and
 BSD/PATENTS/dependency notices remain part of any integration decision.
 Epic's infrastructure MIT license does not cover Unreal Engine/EpicRtc.
 
-## Executed Feasibility Probe
+## 2.x Encoder Sharing Controls
 
-The [archived 2.x recipe](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/native/probes/encoder-pool/README.md)
-used Shiguredo m152.7977.0.2 and two VSEs/VideoAdapters at 640x360@30, 2 Mbps.
-One consumer received 100 kbps for 15 seconds, then 2 Mbps for 25. Input queues
-were drained between frames: this tested externally supplied budgets, not GoogCC
-or throughput. VP8 L1T1 [DefaultTemporalLayers][vp8-default-temporal] ignores the
-RTT/loss inputs omitted by this control.
+These controls ran the pinned libwebrtc pipeline in the 2.x helper; their data
+files keep the counters without media.
 
-| Form | Physical Encode calls in six healthy seconds | Frames per consumer |
-| --- | ---: | ---: |
-| Independent encoders, stock correction | 360 | 180 / 180 |
-| Shared factory, independent VSE correction | 337 | 180 / 180 |
-| Shared factory, one upstream corrector per physical encoder | 187 | 180 / 180 |
+- **Feasibility.** Two VSEs sharing one VP8 factory at 640x360@30 with
+  externally supplied budgets: a shared factory with one upstream bitrate
+  corrector per physical encoder made 187 physical encodes for 360 consumer
+  frames, against 360 for independent encoders, while independent correctors
+  diverged and fragmented reuse. Of 288 shared payloads none mismatched in
+  reference checks; removing reference protection produced 29 mismatches
+  despite successful decoding. A factory cache alone was insufficient, and the
+  corrector's cadence and cache-hit timing still differed from VSE
+  ([data](./data/webrtc-encoder-pool.json)).
+- **Cross-level reuse.** A five-connection replay delivered byte-identical VP8
+  AUs at the Host and two relay levels, and a Native fixture shared one encoder
+  process between two compatible consumers and stopped it after the last; both
+  used forced budgets, not network selection
+  ([data](./data/webrtc-encoder-chain.json)).
+- **Delay.** With 45 ms added to each encode, a shared codec behind separate
+  VSEs decoded 391/378 frames in 30 s with 146/149 keyframes and 218 group
+  changes, while one complete shared VSE, adaptation and codec pipeline decoded
+  484/484 with no split or rejoin. This supports complete-pipeline ownership
+  over cache churn, not overload parity
+  ([data](./data/webrtc-encoder-latency.json)).
+- **Hardware H264 adapter.** One stock VSE over the MFT encoder gave
+  byte-identical AUs to two consumers and survived removal of one
+  ([data](./data/webrtc-h264-pipeline.json)).
 
-Independent [EncoderBitrateAdjuster][bitrate-adjuster] targets diverged despite
-equal nominal rates (~1.67/1.59 Mbps), fragmenting reuse. One corrector per physical
-output preserved the library policy and reused about 48% of healthy calls.
-The bounded AU cache split incompatible demands and rejoined at keyframes.
-Both paired runs reduced the weak child to 320x180 and restored 640x360 about
-24 seconds after release; the healthy child retained full size/~30 fps. Weak
-delivery differed (10.27 versus 9.47 fps), so matching dimensions did not prove parity.
+### Output Groups
 
-WebRTC checked decode usability; raw libvpx without the [stock decoder][vp8-decoder]'s
-history-dependent MFQE checked reference correctness. Of 288 shared payloads,
-none mismatched; removing reference protection produced 29 mismatches despite
-successful decoding. [Structured results](./data/webrtc-encoder-pool.json) retain
-the counters without media.
+The 2.x source kept per-consumer demand instead of a minimum across weak
+children: equal requests share one complete pipeline, and differing requests
+are isolated. An
+ablation at 80 kbps and 1.25 Mbps requests kept the healthy child at
+640x360 and about 1.08 Mbps with independent groups; one harmonic-mean output
+cut it to about 138 kbps, and one maximum output sent about 1.20 Mbps to the
+80 kbps child. Both saved encoders but lost independent budget ownership. A
+VP8 relay control with 1.25 Mbps and 80 kbps children kept 640x360 against
+320x180 but delivered 596 against 45 frames over about 20 seconds: spatial
+isolation, not weak-path cadence parity. Budgets were explicit inputs, not BWE
+observations.
 
-### Verdict And Remaining Scope
+In one control, automatic BWE left a 120 kbps-constrained child near 49 kbps
+for twelve seconds after release, while repeats recovered in 1.3 to 1.5
+seconds. The original supply was about 157 kbps on a 6 Mbps link, so capacity
+must not be confused with payload demand; the successful runs did not justify a
+new cooldown.
 
-A factory cache alone was insufficient. Sharing correction and reference state
-passed the narrow VP8 controls, but the corrector's frame-driven cadence and
-cache-hit resource timing still differed from VSE. Trusted VP8 disabled
-pre-encoder media-optimization dropping here; other codecs cannot substitute
-codec drops for that feedback. Hardware, overload, transport overhead,
-received-source bypass and perceptual parity required separate controls.
+## H264 Burst And Recovery
 
-## Cross-Level Reuse
-
-The 2.x mediaedge.Source separates received encoded RTP forwarding from complete
-locally encoded outputs. Reuse belongs behind the latter boundary:
-
-```text
-received original -> existing per-child RTP forwarding -> healthy descendants
-                 -> missing direct-child output only
-                    -> one real decode -> VSE / shared physical encoder
-                                      -> Source.WriteVideo -> child transport
-```
-
-A five-Pion-connection replay delivered byte-identical VP8 AUs at the Host and
-two relay levels, without relay derivation. Prerecorded input could not answer
-live PLI, so it did not measure capture/join latency or loss recovery.
-Separately, the Native fixture forwarded 640x360 original plus 320x180 derived
-output, shared one process between two compatible consumers, retained it after
-one left and stopped it after the last. Those were forced budgets, not automatic
-network selection. [Evidence](./data/webrtc-encoder-chain.json) records both
-boundaries; they were not a connected VSE derivation integration.
-
-One encoding for a tree requires one active representation and Native/SFU
-intermediates. Browser intermediates still encode; leaves only decode. Include
-lower standby encodes and split/rejoin work in cost comparisons.
-
-## Scheduling And Resource Follow-Up
-
-A realtime control delivered 180 frames to each healthy receiver using 180
-physical encodes, with zero decoded hash mismatch. A separate control added
-45 ms service delay per 640x360 VP8 encode, scaled with pixel area; this was
-adapter delay, not CPU/GPU saturation.
-
-| Ownership under delay | Decoded frames A/B in 30s | Churn |
-| --- | --- | --- |
-| Shared codec, separate VSEs | 391 / 378 | 146 / 149 keyframes; 115 groups, 218 changes |
-| Complete shared VSE/source-adaptation/codec pipeline | 484 / 484 | No delayed-phase split/rejoin; three configuration instances overall |
-
-Both arms recovered ~30 fps after release; neither reduced picture size until
-afterward. [Traces](./data/webrtc-encoder-latency.json) support complete-pipeline
-ownership over cache churn, not overload parity. Pinned VSE has no public removal
-counterpart to AddAdaptationResource: repeated registration can retain
-restrictions until Stop. Sharing must preserve honest physical-work feedback.
-
-### Hardware H264 Adapter Check
-
-The 2.x capture executable and probe reused the same
-[LiveEncoder/MFT implementation](https://github.com/TNTcraftHIM/Piik/blob/72ca6f2bc97df88e216a392721250309aa53bc39/native/capture/windows/h264_encoder.cpp).
-One stock VSE owned rates, dropping and resources; its adapter retained timestamps
-and immutable payloads, applied Chromium's [FPS compensation][chromium-mf], and
-paused at zero budget. The [codec initializer][codec-initializer] supplied H264
-single-temporal-layer defaults. The probe's CPU I420→NV12/upload was not zero-copy.
-
-At 640x360@30, six seconds yielded 174 byte-identical AUs per consumer; removing
-one consumer left the other receiving 60 more frames before final retirement.
-Independent Chrome WebCodecs checks validated 180 exported AUs, including six
-after that retirement, not 180 received by both consumers. [Results](./data/webrtc-h264-pipeline.json)
-establish this adapter/lifetime boundary only. Product attachment retained the
-existing D3D converter and owned decoded NV12, removing the probe CPU round-trip.
-
-### Windows Product Attachment
-
-The 2.x `OutputWorker` uses one complete stock VSE/VideoAdapter per shared local
-output, for both WGC and encoded-input derivation. The original capture, bounded
-mailbox, generation checks and cancellable pipe writer remain. H264 receives
-same-device NV12 directly; stock VP8 uses I420 readback. The returned AU retains
-its exact input timestamp rather than rounding it through WebRTC microseconds.
-The source publishes adapted dimensions through an immutable metadata snapshot;
-calling LiveKit's full track-info update for each size change would reset every
-active layer's bitrate tracker and was rejected by a focused regression.
-
-The 2.x build links the pinned SDK's libvpx rather than a second build;
-the roughly 8 MB Windows helper imports system DLLs and retains SDK notices.
-The packaged synthetic adapt/recover fixture kept ordered output for VP8 and
-H264. H264 needed two concrete integration corrections:
-
-- Allow VSE's H264 QP parser and upstream 24/37 thresholds instead of declaring
-  all hardware QP untrusted and selecting the bandwidth-quality scaler.
-- Remove the one-frame VBV override. Mean-bitrate updates alone left output at
-  about 118 kbps after restoration; dynamic VBV updates failed driver readback.
-  Removing the override restored about 1.9 Mbps while retaining CBR/low latency.
-
-Parsed QP recovery did not imply immediate resolution recovery: a 76-second
-control restored 640x360 about 29–34 seconds after budget release because the
-upstream low-QP smoother remained above its upscale threshold. No reset or new
-timer forced recovery. Intel-specific QP behavior and actual overload remain
-hardware-evidence limits.
-
-#### H264 Burst And Recovery
-
-Windows H264 scene changes expose encoded-burst and recovery tradeoffs. These
-controls retain their generation, workload and measurement boundaries:
-
-| Control | Result and decision |
-| --- | --- |
-| 2026-11-03, 2.x normal Host approval/clicks/capture/presentation, 826×612 at 5 Mbps/30 fps | Six 170–181 KB AUs, Recovery=false; 154–168 ms admission→dequeue, no segmented synchronous write >5 ms; five-click input→compositor median 235.1 ms. |
-| Same settings, Pion H264 reader/source/wire inspection with SEI included | Six 172–182 KB AUs each had one type-1 non-IDR VCL; AUD/prefix/start codes totaled 19 bytes, no SEI or trailing padding. All 139 markers matched source AUs; queue 155–170 ms. Coded picture data is not removable filler; NAL type and Recovery flag do not identify slice type. |
-| One-frame [HRD buffer](https://learn.microsoft.com/en-us/windows/win32/directshow/avenccommonbuffersize-property), initialized/live-updated in bytes | Largest AU 38 KB, median 54.5 ms and matching sampled colours, but the existing 76-second 2 Mbps→100 kbps→2 Mbps fixture stayed 320×180/~120–124 kbps with no full-size recovery. Rejected/removed, not applied to Rust MF. |
-| 2026-11-04 Rust normal App, same owned 826×612 window/ceiling, twelve changes each | Existing MF median 274 ms paint→presentation; optional LowLatencyMode 259 ms, maxima 333/360 ms. Combined path, not stage attribution or exact AU sizes from receive counters. |
-| Same-SDK Rust WGC/encoder/transport, only LowLatencyMode changed, 8 Mbps→600 kbps→8 Mbps plus healthy connection | Without request, both weak feeds stayed Original from 3–4 s after restoration; with request one remained Limited at 20 s. Its allocation matched transport feedback, so this does not prove an MFT defect. No clear presentation benefit or restoration pass; request removed. |
-
-Restored settings gave 260 ms paint→last-packet median and 4.9 ms receive→composition
-over twelve changes. A separate metadata-only build uniquely matched twelve
-presented RTP timestamps across capture/encoder/IPC/sender: MF input→output median
-1.0 ms. Eight 215–225 KB AUs took 179–265 ms from SDK admission to successful primary
-marker UDP submission at observed 5.57–7.35 Mbps. Three 9–11 KB AUs waited 223–244 ms
-behind them, then entered the SDK within 0.1 ms of marker submission. This locates
-the dominant outgoing serialization cost under unchanged workload/defaults, the
-existing whole-AU owner and SDK
+Windows H264 scene changes trade encoded bursts against recovery. In 2.x at
+826×612, 5 Mbps and 30 fps, each scene change produced a 170–182 KB access
+unit holding one non-IDR picture with 19 bytes of framing and no SEI or
+padding, so the coded data is not removable filler. On the Rust path, MF input
+to output took about 1.0 ms median, but 215–225 KB AUs took 179–265 ms from SDK
+admission to UDP submission at 5.6–7.4 Mbps, and 9–11 KB AUs behind them waited
+223–244 ms; paint-to-presentation was 274 ms median. The dominant cost is
+outgoing serialization at the existing whole-AU owner and the SDK
 [bandwidth pacer](https://github.com/algesten/str0m/blob/3b5b7ed1ff25d9432a87336a20bc2de336896db3/src/pacer/control.rs).
 
-The hardware accepted LowDelayVBR after format setup: in 65 s the largest AU fell
-226→116 KB; twelve scene changes improved 259→121 ms median paint→composition.
-BWE remained comparable with a somewhat higher median. Yet its first restoration
-ended Limited because 1.24 Mbps estimate was below 2.69 Mbps original supply cost.
-
-The existing SDK [minimum transmit demand](https://github.com/algesten/str0m/blob/3b5b7ed1ff25d9432a87336a20bc2de336896db3/src/bwe/api.rs)
-now receives selected original cost separately from desired capacity. The SDK
-fills the gap within its estimate and owns congestion suppression/probes. With
-that adapter both Original feeds first adopted 6–7 s after restoration, stayed
-from 9–10 s, and temporary encoders retired; the healthy connection stayed Original.
-This adapter is independent of the hardware rate mode.
-
-Low-start recovery rejected the VBR candidate despite its scene-change gain:
-
-| Same 640×360 input, 100 kbps→2 Mbps live update | Observed result |
+| Rate-control change | Result |
 | --- | --- |
-| LowDelayVBR initialized 2 Mbps | Returned ~2 Mbps, but low-budget QP 17 with frame dropping did not establish dynamic quality control. |
-| LowDelayVBR initialized 100 kbps | Stayed ~207 kbps; both controls retained MFT and decoded all AUs. Pinned H264 parser restored-window QP medians 18/high-start versus 50/low-start. Separate 2.x VSE received restored allocation/valid QP yet retained ~51/320×180. |
-| CBR, changing only rate mode in low-start control | ~2.07 Mbps/30 fps, QP median 17, all 341 AUs decoded. Mean readback alone was not proof; unchanged 1.728 Mbps Max did not explain VBR. Retain CBR and SDK demand adapter; remove LowDelayVBR. |
-| PeakConstrainedVBR with Chromium [paired Mean/Max updates](https://chromium.googlesource.com/chromium/src/+/cf3aaf4828707a1c8cc3c6e8f6df91d37bea418b/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc#1106) | Rust setter reported success, Max stayed initial 100 kbps while Mean read 2 Mbps; ~208 kbps/QP 50, all 342 AUs decoded. Rejected. |
+| One-frame [HRD buffer](https://learn.microsoft.com/en-us/windows/win32/directshow/avenccommonbuffersize-property) | Largest AU 38 KB, but a 2 Mbps → 100 kbps → 2 Mbps fixture stayed at 320×180 and about 120 kbps. Rejected, not applied to Rust MF. |
+| `LowLatencyMode` | 259 ms against 274 ms median paint-to-presentation; one weak feed stayed Limited 20 s after restoration while its allocation matched transport feedback. No clear benefit; request removed. |
+| LowDelayVBR | Largest AU 226 → 116 KB and scene-change latency 259 → 121 ms median, but a 100 kbps start stayed near 207 kbps after a 2 Mbps update. Removed. |
+| PeakConstrainedVBR with Chromium's [paired Mean/Max updates](https://chromium.googlesource.com/chromium/src/+/cf3aaf4828707a1c8cc3c6e8f6df91d37bea418b/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc#1106) | Max stayed at the initial 100 kbps while Mean read 2 Mbps; about 208 kbps. Rejected. |
+| CBR | About 2.07 Mbps at 30 fps from the same low start, all AUs decoded. Kept. |
 
-The 2026-11-05 API review found Microsoft's [coded AU size](https://github.com/MicrosoftDocs/win32/blob/docs/desktop-src/codecapi/avencvideocodedvideoaccessunitsize-property.md)
-is VBR-only; the pinned [pacing factor](https://github.com/algesten/str0m/blob/3b5b7ed1ff25d9432a87336a20bc2de336896db3/src/pacer/control.rs)
-is internal SDK policy. Later MF FPS compensation changes only configured versus
-observed cadence; it cannot shrink the original 30-FPS first scene AU. QP adapts
-subsequent input, not encoded bytes. Reviewed Microsoft/Chromium/FFmpeg options
-offer no additional small control meeting quality and recovery together. Keep
-the improvement boundary open rather than repeat rejected HRD/VBR/latency modes.
+The SDK [minimum transmit demand](https://github.com/algesten/str0m/blob/3b5b7ed1ff25d9432a87336a20bc2de336896db3/src/bwe/api.rs)
+receives the selected original cost separately from desired capacity; the SDK
+fills the gap within its estimate and owns congestion suppression and probes.
+With it, both original feeds were adopted 6–7 s after restoration and the
+healthy connection stayed on the original. This adapter is independent of the
+rate mode.
 
-### Budget Restoration
+Microsoft's [coded AU size](https://github.com/MicrosoftDocs/win32/blob/docs/desktop-src/codecapi/avencvideocodedvideoaccessunitsize-property.md)
+is VBR-only, the pinned pacing factor is internal SDK policy, MF FPS
+compensation cannot shrink the first scene AU, and QP adapts later input, not
+encoded bytes. The reviewed Microsoft, Chromium and FFmpeg options offer no
+small control that meets quality and recovery together, so the improvement
+stays open rather than repeating the rejected HRD, VBR and latency modes.
 
-Transport allocation and encoder resolution recover separately. Replaying the
-[publication budget repair](./node-local-media-design.md#send-queue-recovery)
-through unchanged synthetic 1080p30 input restored full resolution where the old
-trace retained 360p. The adapter also reports its clamped encoder target through
-`OnSetEncoderTargetRate`, as
-[VideoSendStream does](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/video_send_stream_impl.cc#1016);
-that correction fixes zero-valued diagnostics, not adaptation policy.
+## Budget Restoration
 
-The 2026-10-16 comparison isolates a second delay in the pinned WebRTC
-[quality scaler](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/utility/quality_scaler.cc).
-Its default down/up QP smoothers cover roughly two/ten seconds, and subsequent
-checks normally wait five seconds. Requiring 60 new frames further delays a
-low-cadence stream after each adaptation. Windows now supplies existing field
-trials for symmetric five-second smoothing, two-second base checks and 30
-required frames. Codec QP thresholds, drop handling and CPU adaptation retain
-their library defaults. There is no extra controller, quality floor or reset.
+Transport allocation and encoder resolution recover separately. In the 2.x
+helper, parsed QP recovery did not bring immediate resolution recovery: a
+76-second control restored 640x360 about 29–34 seconds after budget release
+because the pinned
+[quality scaler](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/utility/quality_scaler.cc)'s
+low-QP smoother stayed above its upscale threshold. Its default down and up
+smoothers cover roughly two and ten seconds, later checks normally wait five
+seconds, and 60 required frames further delay a low-cadence stream. The 2.x
+helper supplied field trials for symmetric five-second smoothing, two-second
+checks and 30 frames. The 3.0 Rust port in `capture/adaptation.rs` keeps the
+library defaults: 0.9995 and 0.9999 smoothers, a two-second period and 60
+samples.
 
-The controls use the same actual NV12/MFT H264 encoder and 1080p30 synthetic
-motion at a 5 Mbps ceiling. A direct-budget run constrains the encoder to
-400 kbps; the coupled run constrains a 12 Mbps Pion vnet link with 20 ms router
-delay to 400 kbps and feeds real TWCC allocation back to the encoder.
+The 2.x controls used the NV12/MFT H264 encoder with 1080p30 synthetic motion at
+a 5 Mbps ceiling, either constraining the encoder directly to 400 kbps or a
+12 Mbps Pion link to 400 kbps with real TWCC feedback:
 
-| Control | Previous settings | Selected settings |
+| Control | Before the field trials | With the field trials |
 | --- | --- | --- |
 | Direct budget: three one-second limits | 720p after each pulse; 1080p about six seconds after release | Retained 1080p through all three pulses |
 | Direct budget: fifteen-second limit | 1080p 17 seconds after release | 1080p 11 seconds after release |
@@ -543,111 +393,35 @@ delay to 400 kbps and feeds real TWCC allocation back to the encoder.
 | Coupled P2P: fifteen-second limit | Stable 1080p 22.3 seconds after release | Stable 1080p 22.2 seconds after release |
 | Coupled P2P: healthy link | Retained 1080p | Retained 1080p, about 30 fps, no router drops |
 
-Stable recovery requires five consecutive one-second samples at 1080p and at
-least 20 fps. The sustained coupled run did not improve total recovery time:
-its transport budget recovered after 7.0 seconds versus 2.8 seconds, while the
-following encoder delay shortened from 19.5 to 15.2 seconds. The constrained
-outputs reached 180p and 360p respectively; neither policy forces a minimum
-resolution. These single synthetic controls establish the selected behavior,
-not a network success rate, perceptual ranking or diagnosis of field reports.
+Stable recovery is five consecutive one-second samples at 1080p and at least
+20 fps. In the sustained coupled run the transport budget recovered after 7.0
+against 2.8 seconds while the encoder delay after it shortened from 19.5 to
+15.2 seconds, so total recovery did not improve. Neither policy forces a minimum
+resolution. These single synthetic controls are not a network success rate,
+perceptual ranking or diagnosis of field reports, and page scripts cannot apply
+these field trials to a Browser's encoder.
 
-Chrome WebCodecs decoded all 2,871 and 3,425 received picture AUs in the selected
-sustained and periodic runs, preserving each reported dimension and timestamp.
-Parameter-set-only H264 packets are configuration, not pictures. The actual
-packaged capture helper also passed the existing VP8 and H264 640x360
-adapt/recover fixture with continuous ordered output. Encoder, source and
-PeerConnection identities remained intact. Browser WebRTC playout, physical
-capture and unrelated GPU drivers are outside these synthetic checks; page
-scripts cannot apply these native field trials to the user's Browser encoder.
+## CPU Adaptation
 
-### Compatible Output Groups
-
-The 2.x source retains per-consumer demand instead of taking a minimum across
-weak children. Effective connection budgets are bounded by the same output
-ceiling; equal requests share one complete pipeline, while differing requests
-are isolated. The group's rates change in place, so a changing estimate is not
-a new encoder identity. Stable slot selection avoids changing groups due to
-map iteration. Two logical representations remain visible to a connection:
-original plus its assigned adaptive output. Additional physical codec slots
-are bounded by source admission and do not become new product quality presets.
-
-The existing forwarding source is reused per group. This duplicates bounded
-RTP buffering/projection of the original, not original encoding or decoding.
-LiveKit's `DownTrack.SetReceiver` retains the transport; the adapter preserves
-its own callback wrapper and clears old input clock references before retarget.
-Detached packet, sender-report and closure callbacks cannot mutate the new
-attachment. A source handoff follows an accepted recovery AU and requests
-recovery for the new attachment; pending members keep their current output.
-Unneeded physical codec slots stop, and a Native relay still owns one decoder
-process for all locally derived groups. Source-generation changes and rejected
-timestamps are fenced before attachment changes.
-
-The 2.x capture v7 contract supports 4 MiB AUs and independent per-slot
-activation. Windows and Linux CPU-only retirement controls passed; macOS was
-source-reviewed without SDK/physical acceptance.
-
-VP8 relay controls shared a 300/300 kbps output, split at 80/300 and rejoined,
-retaining one decoder until the final consumer left. A separate 720p moving
-source gave healthy/weak children 1.25 Mbps/80 kbps: output stayed 640x360 versus
-320x180, but delivery was 596 versus 45 frames over about 20 seconds. WebCodecs
-validated exported frames and timestamps. This proves spatial isolation, not
-weak-path cadence parity; budgets were explicit inputs, not BWE observations.
-
-A [native encoder ablation](./realtime-quality-adaptation.md#native-encoder-policy-experiments)
-replaced independent groups with one maximum or harmonic-mean output. At
-80 kbps/1.25 Mbps requests, independent groups retained the healthy child's
-640x360/~1.08 Mbps; harmonic sharing reduced it to ~138 kbps, while maximum
-sharing sent ~1.20 Mbps even to the 80 kbps child. Both saved encoders but lost
-independent budget ownership. Decode and final decoder retirement passed;
-forced-demand comparison did not measure real link capacity or perceptual quality.
-
-Windows H264 Host/Viewer controls covered profile changes, source replacement
-and restart while retaining media identity. SFU loopback covered recovery,
-late callbacks, decoded video/Opus and publication/capture/UDP retirement;
-these do not establish public-network or cross-platform acceptance.
-
-Automatic-BWE recovery was not repeatable in every control: a 120 kbps constraint
-left one run near 49 kbps for twelve seconds after release, while an unchanged
-repeat recovered original 640x360 in about 1.3 seconds. A 75-second follow-up
-recovered in 1.535 seconds and then sustained ~30 fps on both children; its
-pacer queue peaked at 57 packets and fell to at most two after recovery. The
-original supply was ~157 kbps on a 6 Mbps-capacity link, so capacity must not be
-confused with payload demand. Successful runs did not explain the missed recovery
-or establish a new cooldown/deadlock mechanism.
-
-Restricting the 720p capture subprocess to one core used only about 11.5% of
-that core and retained ~30 fps, so that control did not establish overload behavior.
-
-A subsequent 2.x VP8 control used actual AdaptiveEncoder/mailbox input at
-2560x1440, 60 fps and 12 Mbps. Baseline delivery was already ~33 fps at
-1920x1080. Eighteen seconds on one core used ~88% of that core, delivered
-~0.24 fps and took 1.4–3.8 seconds per encode. Restoring affinity recovered
-~60 fps at 1280x720. Stock statistics reported two quality adaptations and no
-CPU adaptations. The helper reported normal completion/affinity restoration,
-but its wrapper lost the exit-code handle; no OS exit-code pass is claimed.
-
-The pinned [CPU detector][cpu-detector] uses software thresholds of 85/42%
-and requires 120 frame samples, three initial
-checks and two consecutive high checks, normally every five seconds. Pixel
-changes or encode-input gaps above 1,500 ms reset sampling; insufficient samples
-report the threshold midpoint (64%), matching observations after these stalls.
-The [resource manager][resources] was connected and VP8 retained the
-[default CPU opt-in][encoder-default]. VSE samples CPU work immediately before
-encoding, not on raw arrival or discarded input.
-
-The mailbox and [VSE][vse] both reduce work entering that observer under load;
-replaying dropped input as encoded work would fabricate feedback. Pinned Call
-also [caches core count][cpu-count], so post-initialization affinity restriction
-is not a measured one-core-device or Chrome comparison. This severe helper
-limit remains unresolved; no stock-threshold change or custom CPU controller
-is justified by the control.
+Restricting a 2.x VP8 helper at 2560x1440, 60 fps and 12 Mbps to one core
+dropped delivery to about 0.24 fps with 1.4–3.8 s per encode, while stock
+statistics reported two quality adaptations and no CPU adaptation. The pinned
+[CPU detector][cpu-detector] uses software thresholds of 85/42% and needs 120
+frame samples, three initial checks and two consecutive high checks, normally
+every five seconds; pixel changes or input gaps above 1,500 ms reset sampling
+and insufficient samples report the 64% midpoint. VSE samples CPU work just
+before encoding, so dropped input never reaches the detector, and replaying it
+as encoded work would fabricate feedback. Pinned Call also
+[caches core count][cpu-count], so restricting affinity after start is not a
+one-core-device comparison. The case is unresolved; the control does not
+justify a stock-threshold change or a custom CPU controller.
 
 ## Evidence Boundary
 
 These controls retain their stated implementation and workload scope; they do
-not establish current 3.0 or cross-platform parity. Current device, overload,
-perceptual and public-network limits belong to
-[verification status](../verification-status.md); [TODO](../todo.md) owns unfinished work.
+not establish current 3.0 or cross-platform parity.
+[Verification status](../verification-status.md) owns current device, overload,
+perceptual and public-network limits; [TODO](../todo.md) owns unfinished work.
 
 [chromium-deps]: https://chromium.googlesource.com/chromium/src/+/refs/tags/152.0.7977.82/DEPS
 [chromium-hint]: https://chromium.googlesource.com/chromium/src/+/refs/tags/152.0.7977.82/third_party/blink/renderer/modules/peerconnection/media_stream_video_webrtc_sink.cc
@@ -657,7 +431,6 @@ perceptual and public-network limits belong to
 [vse]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/video_stream_encoder.cc
 [resources]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/adaptation/video_stream_encoder_resource_manager.cc
 [cpu-detector]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/adaptation/overuse_frame_detector.cc
-[encoder-default]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/api/video_codecs/video_encoder.cc
 [cpu-count]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/rtc_base/cpu_info.cc
 [video-adapter]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/call/adaptation/video_stream_adapter.cc
 [vp8]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/codecs/vp8/libvpx_vp8_encoder.cc
@@ -670,11 +443,6 @@ perceptual and public-network limits belong to
 [frame-metadata]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/frame_encode_metadata_writer.cc
 [broadcaster]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/api/video/video_broadcaster.cc
 [test-proxy]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/test/video_encoder_proxy_factory.h
-[bitrate-adjuster]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/encoder_bitrate_adjuster.cc
-[vp8-default-temporal]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/codecs/vp8/default_temporal_layers.cc
-[vp8-decoder]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/codecs/vp8/libvpx_vp8_decoder.cc
 [epic-migration]: https://github.com/EpicGames/PixelStreamingInfrastructure/blob/f826b19279ef5a8401341bc046129f1726999db2/Docs/pixel-streaming-2-migration-guide.md#L319
 [epic-settings]: https://github.com/EpicGames/PixelStreamingInfrastructure/blob/f826b19279ef5a8401341bc046129f1726999db2/Frontend/Docs/Settings%20Panel.md
 [webrtc-build]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/docs/native-code/development/README.md
-[codec-initializer]: https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/video_codec_initializer.cc
-[chromium-mf]: https://chromium.googlesource.com/chromium/src/+/refs/tags/152.0.7977.82/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc

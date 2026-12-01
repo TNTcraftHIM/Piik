@@ -218,6 +218,8 @@ fn connection_session(url: String) -> Session {
         signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
+        #[cfg(feature = "capture")]
+        retained: Default::default(),
         pending_captures: BTreeMap::new(),
         snapshot_job: None,
         room_discovery: None,
@@ -463,4 +465,44 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
         assert!(events.try_recv().is_err());
     }
     session.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let mut session = connection_session(format!("ws://{}", listener.local_addr()?));
+    let previous = Uuid::new_v4();
+    let (commands, mut events) = mpsc::channel(4);
+    session.live = Some(Live {
+        room_open_failures: Default::default(),
+        forwarding_budget: Default::default(),
+        session: previous,
+        room: RoomTurns {
+            local: previous,
+            rooms: BTreeMap::new().into(),
+            signer: session.signer.clone(),
+            snapshot: watch::channel(None).0,
+        },
+        peers: NativePeers::new(previous, vec![], commands),
+        commands: mpsc::channel(1).1,
+        pairs: BTreeSet::new(),
+    });
+    let server = async {
+        let mut socket = tokio_tungstenite::accept_async(listener.accept().await?.0).await?;
+        let frame = socket.next().await.ok_or_else(|| anyhow!("missing Join"))??;
+        let join = piik_channel_core::wire::Request::parse(frame.to_text()?).map_err(|(_, reason)| anyhow!(reason))?;
+        assert!(matches!(join.command, Command::Join { session_id: Some(id), .. } if id == previous.to_string()));
+        socket.send(Message::Text(r#"{"type":"error","code":"channel_full"}"#.into())).await?;
+        socket.close(None).await?;
+        Ok::<(), anyhow::Error>(())
+    };
+    let mut stop = std::pin::pin!(std::future::pending());
+    let (reply, result) = time::timeout(Duration::from_secs(3), async {
+        tokio::join!(server, session.drive(&mut stop))
+    }).await?;
+    reply?;
+    assert!(format!("{:#}", result.unwrap_err()).contains("admission failed: channel_full"));
+    assert!(session.live.is_none());
+    assert!(events.recv().await.is_none());
+    Ok(())
 }

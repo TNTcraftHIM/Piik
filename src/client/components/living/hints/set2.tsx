@@ -1,4 +1,4 @@
-// Hint set 2 — room & invite: code copy/shuffle, invite copy/rotate/revoke, password.
+// Hint set 2 — room & invite: code copy, invite copy/rotate/revoke.
 // Scenes follow ../Comic.tsx conventions: 320x96 canvas, 2-panel
 // before→after idiom (Frame x={4} w={152} + Frame x={164} w={152}), vls-
 // prefixed keyframes in an inline <style>, rmBlock for reduced motion.
@@ -127,47 +127,6 @@ ${rmBlock(
   </>
 );
 
-/* ------------------------------------------------------------------ */
-/* Replace a code: resting slots → rolling slots + spark. */
-/* ------------------------------------------------------------------ */
-const RoomCodeHint: HintScene = ({ theme }) => (
-  <>
-    <RoomResultMotion />
-    <style>{`
-.vls-shuf-slots{opacity:.45}
-.vls-shuf-roll{animation:vlsShufRoll var(--comic-duration,3.2s) linear var(--comic-repeat,1) both}
-.vls-shuf-spark{transform-box:fill-box;transform-origin:center;animation:vlsShufSpark var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
-@keyframes vlsShufRoll{0%{transform:translateY(0)}8%{transform:translateY(2px)}16%{transform:translateY(-2px)}24%{transform:translateY(2px)}32%{transform:translateY(-1px)}40%,100%{transform:translateY(0)}}
-@keyframes vlsShufSpark{0%,8%{opacity:0;transform:scale(.5)}16%{opacity:1;transform:scale(1.1)}22%,70%{opacity:1;transform:scale(1)}82%,100%{opacity:0}}
-${rmBlock(
-  ["vls-shuf-roll", "vls-shuf-spark"],
-  [
-    [".vls-shuf-roll", "transform:none"],
-    [".vls-shuf-spark", "opacity:1;transform:none"],
-  ],
-)}
-`}</style>
-    <Frame x={4} w={152} theme={theme} />
-    <Frame x={164} w={152} theme={theme} result />
-    <LcdBase x={41} y={25} />
-    <LcdSlots x={41} y={25} />
-    <g className="vls-room-result">
-    <LcdBase x={201} y={25} />
-    <LcdSlots x={201} y={25} className="vls-shuf-slots" />
-    <g className="vls-shuf-roll" fill={INK_STAGE} opacity={0.9}>
-      {SLOT_DX.map((dx) => (
-        <g key={dx}>
-          <rect x={202 + dx} y={43.5} width={7} height={1.8} rx={0.9} />
-          <rect x={202 + dx} y={47} width={7} height={1.8} rx={0.9} />
-          <rect x={202 + dx} y={50.5} width={7} height={1.8} rx={0.9} />
-        </g>
-      ))}
-    </g>
-    </g>
-    <Spark x={288} y={30} className="vls-shuf-spark" />
-  </>
-);
-
 /* Create a place for people; neither a room code nor sharing is required. */
 const CreateRoomHint: HintScene = ({ theme }) => <>
   <RoomResultMotion />
@@ -292,38 +251,12 @@ ${rmBlock(["vls-rev-link"], [[".vls-rev-link", "transform:none"]], false)}
   </>
 );
 
-/* ------------------------------------------------------------------ */
-/* Password entry/configuration uses the same field; no door opens until
-   the separate admission owner has accepted a credential. */
-const ScenePassword: HintScene = ({ theme }) => (
-  <>
-    <RoomResultMotion />
-    <style>{`
-.vls-pass-input{animation:vlsPassInput var(--comic-duration,3.2s) ease-out var(--comic-repeat,1) both}
-@keyframes vlsPassInput{0%,8%{transform:translateX(-12px);opacity:.2}34%,100%{transform:none;opacity:1}}
-${rmBlock(["vls-pass-input"], [[".vls-pass-input", "transform:none;opacity:1"]])}
-`}</style>
-    <Frame x={4} w={152} theme={theme} />
-    <Frame x={164} w={152} theme={theme} result />
-    {[24, 184].map((x, index) => <BrowserWindow key={x} x={x} y={19} w={112} h={61}>
-      <circle cx={x + 18} cy={38} r={4} fill="none" stroke="var(--ink)" strokeWidth={2} />
-      <path d={`M${x + 22} 38h14m-4 0v4`} stroke="var(--ink)" strokeWidth={2} fill="none" />
-      <rect x={x + 12} y={49} width={88} height={22} rx={5} fill="var(--paper)" stroke="var(--ink)" strokeWidth={2} />
-      {index ? <g className="vls-room-result"><g className="vls-pass-input" fill="var(--ink)">
-        {[23, 36, 49, 62, 75, 88].map(offset => <circle key={offset} cx={x + offset} cy={60} r={2.5} />)}
-      </g></g> : <path d={`M${x + 23} 55v10`} stroke="var(--ink)" strokeWidth={2} />}
-    </BrowserWindow>)}
-  </>
-);
-
 export const SET2_SCENES: Record<Set2Kind, HintScene> = {
   "hint-copy-code": SceneCopyCode,
-  "hint-shuffle-code": RoomCodeHint,
   "hint-create-room": CreateRoomHint,
   "hint-copy-invite": SceneCopyInvite,
   "hint-invite-link": (props) => <InviteLinkHint {...props} />,
   "hint-client-link": HintClientLink,
   "hint-rotate-invite": SceneRotateInvite,
   "hint-revoke-invite": SceneRevokeInvite,
-  "hint-password": ScenePassword,
 };

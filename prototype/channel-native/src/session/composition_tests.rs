@@ -342,7 +342,6 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
                 rooms: Rooms::with_execution(
                     std::mem::take(&mut core.hosts),
                     Arc::new(tokio::sync::Semaphore::new(2)),
-                    2,
                 ),
                 signer: signer.clone(),
                 snapshot: watch::channel(Some(state)).0,
@@ -355,6 +354,8 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
         signer,
         hosting: None,
         opening: BTreeMap::new(),
+        #[cfg(feature = "capture")]
+        retained: Default::default(),
         pending_captures: BTreeMap::new(),
         snapshot_job: None,
         room_discovery: None,

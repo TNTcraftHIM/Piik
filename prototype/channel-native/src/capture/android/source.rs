@@ -46,7 +46,6 @@ impl Capture {
             matches!(target.kind, TargetKind::Picker),
             "Android capture uses the system picker"
         );
-        ensure!(fps > 0, "invalid source FPS");
         let frames = Frames::new()?;
         let platform = Platform::new(audio, capture_id)?;
         let worker = frames.clone();
@@ -76,7 +75,6 @@ impl Capture {
         AudioCapture::start(self.platform.clone(), self.frames.clock)
     }
     pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
-        ensure!(codec.supported(), "capture_codec_unsupported");
         Encoding::start(self.frames.clone(), settings, codec)
     }
     pub(crate) async fn wait_for_input(&self) -> Result<()> {
@@ -87,10 +85,7 @@ impl Capture {
             .ok_or_else(|| anyhow!("capture_unavailable"))
     }
     pub async fn set_fps(&self, fps: u32) -> Result<()> {
-        ensure!(
-            fps > 0 && !self.control().is_stopped(),
-            "capture unavailable"
-        );
+        ensure!(!self.control().is_stopped(), "capture unavailable");
         self.fps.store(fps, Ordering::Relaxed);
         Ok(())
     }

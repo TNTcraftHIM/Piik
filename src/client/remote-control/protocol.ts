@@ -9,9 +9,9 @@ export function inputFrameFits(frame: string): boolean {
 
 // The editor can measure the command before sending. Every grant has the same hex length.
 const exampleGrant = "0".repeat(64);
-export function remoteTextFits(text: string, grant = exampleGrant): boolean {
+export function remoteTextFits(text: string): boolean {
   return text.length <= REMOTE_TEXT_BYTES && encoder.encode(text).byteLength <= REMOTE_TEXT_BYTES
-    && encoder.encode(JSON.stringify({ type: "text", text, grant })).byteLength <= REMOTE_INPUT_COMMAND_BYTES;
+    && encoder.encode(JSON.stringify({ type: "text", text, grant: exampleGrant })).byteLength <= REMOTE_INPUT_COMMAND_BYTES;
 }
 
 // F12 is reserved by Windows debuggers, including for global modified chords.
@@ -37,17 +37,16 @@ export const remoteInputStateSchema = z.object({
   // A future diagnostic has no local copy, but differs from a reply with no reason.
   reason: z.enum(["password", "retry", "busy", "gamepad"]).or(z.string().min(1).transform(() => null)).optional(),
   capabilities: z.array(z.string().min(1).max(32)).max(16).optional(),
-  coPlay: z.boolean().optional(),
   inputFailed: z.boolean().optional(),
 });
 export type RemoteInputState = z.infer<typeof remoteInputStateSchema>;
 
 export function remoteTextAvailable(state: RemoteInputState): boolean {
-  return !state.coPlay || state.capabilities?.includes("text") === true;
+  return state.capabilities?.includes("text") === true;
 }
 
 export function remoteGamepadAvailable(state: RemoteInputState): boolean {
-  return state.coPlay === true && state.capabilities?.includes("gamepad") === true;
+  return state.capabilities?.includes("gamepad") === true;
 }
 
 // Button bits follow W3C standard indices; sticks are signed 16-bit, Y down,

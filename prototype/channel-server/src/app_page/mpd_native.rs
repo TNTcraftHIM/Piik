@@ -30,7 +30,6 @@ impl OriginReader {
                         final_url,
                         Limits {
                             manifest_bytes: MAX_MANIFEST,
-                            resources: MAX_RESOURCES,
                             heap_bytes: 64 * 1024 * 1024,
                             stack_bytes: 1024 * 1024,
                         },
@@ -59,7 +58,6 @@ impl OriginReader {
         selected: Vec<Uuid>,
         stopped: watch::Receiver<bool>,
     ) -> Result<Arc<Self>> {
-        ensure!(snapshot.source_id == self.root, "watch_source_changed");
         let reader = Arc::new(Self {
             root: Uuid::new_v4(),
             context: self.context.clone(),

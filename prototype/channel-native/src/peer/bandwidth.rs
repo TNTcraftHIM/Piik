@@ -294,19 +294,12 @@ impl Driver {
                 };
                 if let Err(error) = selected {
                     eprintln!("Native video layer selection failed: {error}");
-                    failed.push(Event::OutputFailed {
-                        pair: *id,
-                        key: *key,
-                        source: output.source,
-                        output: output.id,
-                    });
+                    failed.push((*id, *key, output.source, output.id));
                 }
             }
         }
-        for failure in failed {
-            if let Err(error) = self.event(failure).await {
-                eprintln!("Native failed output retirement failed: {error}");
-            }
+        for (pair, key, source, output) in failed {
+            self.output_failed(pair, key, source, output).await;
         }
         #[cfg(feature = "capture")]
         self.reconcile_producers(&plans).await;

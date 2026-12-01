@@ -1,6 +1,6 @@
 # ADR-0015: Browser Session Lifetime Owners
 
-- Status: accepted on 2026-11-25
+- Status: accepted; [TODO](../todo.md) tracks the owners not yet separated
 - Date: 2026-11-24
 
 ## Context
@@ -9,13 +9,11 @@
 and the resources for each page activity, including room reading and history, Browser room
 hosting, the App link, screen viewing, source selection and sharing,
 watch-together, voice, and archive restore. One reconciler, `applyState`,
-retires all of them from each snapshot.
+retires all of them from each snapshot. That shape produced three recurring
+ownership problems.
 
-At the reviewed revision (`f17a57e3`), three ownership problems recur.
-
-- Lifetimes share fields. `local`, `watching`, `screenShares`,
-  `voiceParticipation` and `requests` each have several writers, including one
-  another's retirement paths.
+- Lifetimes share fields, each with several writers, including one another's
+  retirement paths.
 - Currency after an await is proved again with a different predicate at each
   site: socket identity, binding IDs, map-entry identity, symbols, a generation
   counter, abort controllers and pending keys.
@@ -40,8 +38,7 @@ owner per lifetime. This decision applies that rule to the Browser session.
    projections of owners. Edge detection compares raw snapshots.
 4. An operation's failure belongs to its caller. `action()` rejects and the
    surface that started the operation shows the result. `view.error` keeps
-   connection and session facts. `reportError`, `clearError` and `errorRoomId`
-   are removed.
+   connection and session facts only.
 5. After an await, verify the resource and operation are still current before
    publishing success or failure. A newer request may supersede work within a live binding.
 6. Replacing the session identity for an archive or domain restore is done by
@@ -55,21 +52,18 @@ owner per lifetime. This decision applies that rule to the Browser session.
 7. Inject an external dependency with a production default when a public-action
    test needs control over it.
 
-### Owners And Order
+### Owners
 
-| Step | Owner | Lifetime it owns | Leaves the class |
-| --- | --- | --- | --- |
-| 0 | First RoomReader test seam, if needed | First binding-scoped history scenario | Its private test setup |
-| 1 | `RoomReader` per room binding | History pages, follow-latest and the interaction session | `PendingHistory` in the request map, three loops that walk every request, `readings` and `historyChannel` bookkeeping |
-| 2 | Initiating dialog or page control | One result per started operation | The flags that arbitrate the global error slot |
-| 3 | `VoiceParticipation` | Participation, mute, deafen and the voice publication per room, and the microphone the rooms share | `voiceParticipation`, `microphone` and `microphoneRequest`, the voice arms of `applyState`, `reconcileLocalMedia` and `projectActivity`, and the microphone release in `action()`, `refreshActivity` and `applyState` |
-| 4 | `Stage` per room | Source selection, screen share and watch-together, which share one stage slot | `sourceSelections`, `screenShares`, both watch-player maps and the three per-share setting loops |
-| 5 | `ScreenWatches` | Viewing subscriptions and the App helper | `watching` and its playback-error edges |
-| 6 | `BrowserHosting` | Hosted rooms and their cleanup | `hostedRooms` and `hostCleanup` |
-| 7 | Identity replacement in `useChannel` | The session itself | Restore's close, reconnect and rollback inside actions |
+| Owner | Lifetime it owns |
+| --- | --- |
+| [`RoomReader`](../../src/client/channel/room-reader.ts) per room binding | History pages, follow-latest and the interaction session |
+| The initiating dialog or page control | One result per started operation |
+| [`VoiceParticipation`](../../src/client/channel/voice-participation.ts) | Participation, mute, deafen and the voice publication per room, and the microphone the rooms share |
+| [`Stage`](../../src/client/channel/stage.ts) per room | Source selection, screen share and watch-together, which share one stage slot |
+| One screen-viewing owner | Viewing subscriptions and the App helper |
+| [`BrowserHosting`](../../src/client/channel/browser-hosting.ts) | Hosted rooms and their cleanup |
+| `useChannel` | The session itself, through identity replacement |
 
-Each step can be verified and integrated independently. Step 0 adds only the
-dependency needed by the first RoomReader test.
 Request correlation stays with the session. RoomReader projects confirmed pages
 and applies live changes within the binding. Optimistic updates keep their
 operation identity until confirmation or failure.
@@ -78,27 +72,21 @@ Personal read positions retain their
 independently of a reader's active page.
 Room voice and share commentary capture separate microphones. The voice rooms
 share one microphone, which `VoiceParticipation` releases after its last
-consumer, and commentary stays with its share in step 4. The session keeps the
+consumer, and commentary stays with its share in `Stage`. The session keeps the
 local publications, personal playback and the input preference, and voice uses
 them through one interface.
 
 ## Consequences
 
-- A transition no longer carries another lifetime's state by hand. That is the
-  defect class behind most of the `preserve` and `retain` fixes in this file.
+- A transition no longer carries another lifetime's state by hand.
 - `applyState` shrinks to ordering, which becomes the explicit place to reason
   about dependencies between lifetimes.
-- Step 2 changes where failures appear. `ChannelPage.run` discards rejections
-  today and relies on the global slot, so page-level display moves first.
-- Restore result surfaces survive the planned identity disconnect. Current
+- Restore result surfaces survive the identity disconnect. Current
   authority still controls available actions; dismissing a surface does not
   undo a submitted write. Commit and uncertain-outcome semantics stay with the
   [room-data owner](../research/channel-storage-and-identity.md).
-- While a step is in progress the file it restructures is on
-  [hold](../../CONTRIBUTING.md#working-with-a-second-agent).
 - Core returns one bounded, validated history page per reply. RoomHistory merges
-  it with live changes received during the read. The shape of the per-operation
-  result surface remains open.
+  it with live changes received during the read.
 
 ## References
 

@@ -166,12 +166,9 @@ export class ChannelInput {
     if (!pair) return;
     const frame = JSON.parse(data) as Frame;
     const routed = this.route(runtime, frame, pair.peerId);
-    if (!routed || this.channels.get(pairId)?.channel !== channel) return;
+    if (!routed) return;
     if (routed.route.nextHop) {
-      const current = this.options.context();
-      if (current.sessionId && current.state && runtime.input_binding_current(JSON.stringify(routed.route.binding), current.sessionId, this.stateJson(current.state, current.sessionId))) {
-        this.options.send(routed.route.nextHop, JSON.stringify(routed.frame));
-      }
+      this.options.send(routed.route.nextHop, JSON.stringify(routed.frame));
       return;
     }
     const endpoint = this.endpoints.get(frame.publicationId);

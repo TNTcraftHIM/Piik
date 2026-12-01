@@ -1,9 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { ChannelAttachment } from "../src/client/channel/components/ChannelAttachment";
 import type { ChannelAttachments } from "../src/client/channel/attachments";
-import { t } from "../src/client/ui/copy";
+import { setCopy, t } from "../src/client/ui/copy";
+
+beforeEach(() => setCopy({ lang: "zh" }));
 
 function renderCard(availability: boolean | undefined, busy = false, error: string | null = null, mediaType = "image/png") {
   const client = {

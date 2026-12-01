@@ -102,6 +102,7 @@ export interface ChannelView {
   appPort?: number;
   backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
   ownedScreens: ReadonlySet<string>;
+  nativeShares?: readonly { id: string; roomId: string; roomName: string; title: string }[];
   /** Local playback provenance, independent of this page's capture controls. */
   localScreens: ReadonlySet<string>;
   state: ChannelSnapshot | null;
@@ -146,7 +147,7 @@ export interface ChatAttachmentPreparation {
 export type HostMediaTarget = "domain" | "app" | "browser";
 
 export interface ChannelActions {
-  startWatch(roomId: string, url: string): Promise<void>;
+  startWatch(roomId: string, url: string): Promise<"started" | "choosing">;
   /** Starts from one address; "choosing" means its page or embedded player now asks its sharer which video. */
   watchTogether(roomId: string, url: string): Promise<"started" | "choosing">;
   confirmWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;
@@ -156,7 +157,7 @@ export interface ChannelActions {
   prepareWatchEmbed(roomId: string, url: string): Promise<void>;
   watchPreview(roomId: string): WatchMedia | undefined;
   prepareWatchPage(roomId: string, url: string, activityId?: string): Promise<void>;
-  watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
+  watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; sharesVideoLink?: boolean; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
   selectWatchPage(roomId: string, candidateId: string, activityId?: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
   selectWatchBrowserSource(roomId: string, choiceId: string | null): Promise<void>;
   focusWatch(id: string): Promise<void>;
@@ -234,7 +235,6 @@ export interface ChannelActions {
   importRoomCopy(archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }>;
   restoreRoomBackup(archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }>;
   enterRoom(roomId: string, password: string): Promise<void>;
-  invitationPending(roomId: string): boolean;
   createRoomInvite(roomId: string): Promise<string>;
   getRoomInvite(roomId: string): Promise<RoomInvitationState>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;

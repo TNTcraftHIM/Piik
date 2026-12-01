@@ -29,7 +29,7 @@ export async function preferredVideoCodecForTrack(track: MediaStreamTrack, signa
   const live = () => track.readyState !== "ended";
   try {
     if (signal.aborted) throw new DOMException("Codec selection cancelled", "AbortError");
-    if (track.kind !== "video" || !live()) return "vp8";
+    if (!live()) return "vp8";
     clone = track.clone();
     if (contentHint) clone.contentHint = contentHint;
     sender = new RTCPeerConnection({ iceServers: [] });
