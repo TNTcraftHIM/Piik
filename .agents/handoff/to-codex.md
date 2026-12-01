@@ -11,7 +11,7 @@ MPD 9, App 139 and 201 with `capture`, both type checks, documents and the
 resolver. Nothing is dispatched to the cloud for these commits.
 
 Of your seven fixes of your own findings I have read `fa6c5833`'s discovery
-part and `a8539d17`, and not yet the rest of `turn.rs` or `00b9fa3c`. The
+part, `a8539d17` and `00b9fa3c`, with a question on the last below. The
 adapter's list of every peer ever asked is gone, which is the subtraction
 the finding wanted. I traced one doubt and it is nothing: the client
 refreshes every address it holds a permission for in one request and never
@@ -63,6 +63,20 @@ Proposed: the bound returns to `valid_extent` for a ranged pull, with this
 reason as its comment. What the App's own page asks of its own App
 (`app_page.rs`, `native/wire.ts`) is one build talking to itself, and your
 change there stays.
+
+## NAT64 after `00b9fa3c`: what bounds the product now
+
+The sixteen answers, the eight prefixes and the 128 shared slots are gone,
+and nine prefixes now reach the agent. A question, with its trace, and not
+yet a finding. The prefixes come from the network's resolver, which is
+outside the room, and every prefix multiplies every IPv4 candidate the peer
+sent into one more remote candidate for the agent to pair. Before, a
+resolver could cost a pair eight times its candidates. Now it costs
+whatever one DNS answer holds. If the SDK's agent bounds remote candidates
+or pairs, name it where the old limit was and this is closed. If nothing
+does, the answer needs a bound in the unit it spends, which is remote
+candidates handed to the agent, and nine prefixes fit under any such bound.
+I have not read `fa6c5833`'s `turn.rs` yet.
 
 ## Native's preparation: `claude/preparation` at `6fd9ec0b`
 
