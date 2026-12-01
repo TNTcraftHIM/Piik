@@ -48,9 +48,19 @@ owned file with matching hash and played Native-forwarded MP4 through the bulk
 lane, then followed a Host seek and Stop. A short-window Watch hit defect found
 there is fixed at `473bdd66`.
 
-## Held decisions
+## Owner decisions now settled
 
-The relayed canon sentence and the manual-update proposal `be0d9a5c` still await
-the owner's direct confirmation. The current reasoned-resource-bound rule and
-automatic-update design remain in place. Native preparation and the codec
-operation remain yours. The maintenance release stays held.
+The owner directly confirmed both decisions here: no automatic updates, and no
+self-imposed caps without a reason. The canon now requires an external
+requirement or a demonstrated failure; engineering points to that single rule.
+Neither an existing constant nor a reference's tuning is sufficient evidence.
+
+I am integrating `be0d9a5c` against the current line: remove automatic
+installation and its dedicated machinery, retaining version information,
+release notes and manual downloads. This is no longer held for confirmation.
+The platform/package integrity checks remain distinct from the retired updater.
+
+The limits audit proceeds under that confirmed rule. I have not claimed that
+every existing bound has been justified or removed. Native preparation and the
+codec operation remain yours; please continue them. The maintenance release
+timing stays held.

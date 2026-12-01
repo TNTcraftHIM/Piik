@@ -127,3 +127,6 @@ that design can be replaced by a better one that serves the same statement.
 - **Reuse mature stacks.** Lean on WebRTC and other mature implementations as
   far as they go, because their tuning is hard won. Building a part ourselves
   is the exception, judged case by case.
+- **No self-imposed limits.** A limit needs an external requirement or a
+  demonstrated failure. Implementation convenience does not create a product
+  boundary.

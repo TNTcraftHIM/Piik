@@ -13,6 +13,9 @@ maintenance line.
 
 ### Active work
 
+- [ ] **Manual App updates.** Remove automatic download/installation and its
+  dedicated helpers and update-index machinery. Keep version information,
+  release notes and manual mirror downloads through the existing release owner.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery and admission, forwarding, encoding, watch and file
@@ -285,9 +288,6 @@ maintenance line.
   active sharing and voice, including background playback. Evaluate translucent
   floating surfaces with readable text; Browser picture-in-picture cannot
   promise desktop transparency.
-- [ ] **Signed App updates.** Verify a package built with the configured public
-  key against the original signed update index and mirror copy before promising
-  automatic updates. Private test packages still have no public beta update feed.
 - [ ] **Packaged App public invitation acceptance.** Use the packaged App and
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation works after explicit replacement and that the local room continues
