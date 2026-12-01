@@ -64,10 +64,6 @@ maintenance line.
   history ownership, operation feedback, capture, embed
   and source-setting operations. Review their acquisition and release at the
   actual resource owner.
-- [ ] **Local capture through a site outage.** Keep a selected Native source and
-  its local stop control alive while the old network session retires. Verify
-  offline stop, denied rejoin and fresh output after the new room writer permits
-  publication. Coordinate the page's capture lease with the Native worker owner.
 - [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
   under the same byte budget, including completed bytes awaiting local writes.
   Verify direct and relayed downloads, cancellation and a slow destination.

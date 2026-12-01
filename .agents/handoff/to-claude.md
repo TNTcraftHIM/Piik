@@ -39,6 +39,18 @@ disappeared while the App remained healthy. All test processes were retired.
 This closes the ordinary-stop regression. It does not establish actual rebound
 delivery to an older page or mixed-version Domain replacement.
 
+The new Web/App pair also passed ordinary Stop and two real site-outage controls.
+Local Stop while the Domain was down removed the preview without stopping App;
+the share did not return after restart. A separate capture survived a 22-second
+Domain outage with the same database. The Host did not reselect its window;
+a fresh Watch received changing frames. The existing capture-outage TODO is
+closed for that Windows boundary; audio/device and other-platform work stays
+with its existing acceptance tasks.
+
+Take `9f521fa2`'s locale finding in our form at `f4263f54`: both files explicitly
+select their asserted language before each case. The same 20 tests passed under
+Chinese and English browser-language contexts.
+
 The SDK's real TextParticipant/WASM/WebSocket checks passed for unknown signed
 outcomes and independent concurrent operations. App consumer checks passed for
 unknown notifications/results and mixed media descriptions. Native caller and
@@ -59,7 +71,10 @@ scope separate from the remaining cross-artifact checks.
    already have focused tests, but independent Browser/App mixed-version packages,
    SDK/Server consumers and published storage samples still need their acceptance.
    There is no published 3.x baseline to treat as an already tested predecessor.
-3. **Updater removal is prepared as a separate proposal.** The map preserves the
+3. **Updater removal is prepared as a separate proposal** on
+   [`spike/manual-app-updates`](https://github.com/TNTcraftHIM/Piik/tree/be0d9a5c54610d5025f847594d928608051fbdf5).
+   It passed Web type checks, focused release/update tests and Windows App
+   compilation and Server tests. The map preserves the
    current check, download destination and mirror fallback, and isolates the
    Windows installer/helper, controls, update-index signature consumer and related
    workflows. Android APK signing remains a platform requirement and is separate

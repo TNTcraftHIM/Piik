@@ -15,9 +15,17 @@ Delivery readiness and published 2.x verification have separate records.
   discovery, launcher approval and authenticated control. On Linux a newer App
   reopened the older App's data and a fresh Browser reused the saved site
   grant. On Windows the check continued through room creation and a fresh
-  invitee reading chat history. These used headless Apps and local origins.
+  invitee reading chat history. Independent Windows App and Web builds also
+  passed both directions through window capture, Viewer playback and explicit
+  Stop against the baseline Domain. These used headless Apps and local origins.
   Public entry, in-place storage upgrade and the first public baseline remain
   open. [Open work](./todo.md#now)
+- **Capture during a site outage.** An owned Windows test window kept its capture
+  through a site-session outage. After the Domain returned, the Host reused the
+  selected window and a fresh Viewer subscription received frames. Local Stop
+  worked while the Domain was unavailable and prevented revival after reconnect.
+  Denied rejoin and retired-control cleanup have controlled lifecycle coverage.
+  Physical microphone/camera and other desktop-platform acceptance remain open.
 - **Windows App window.** Isolated WebView2 runs verified window and process
   retirement, the local remote-control stop shortcut, release of held input,
   and media readiness loss and restoration with a synthetic video loaded
