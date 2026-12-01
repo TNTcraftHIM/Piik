@@ -65,21 +65,58 @@ receives one. The page reads an invitation's `room` and `invite` by name and
 ignores other keys. A control for each is one frame with an extra header
 member and one address with an extra key. No synthetic later build.
 
-## The mechanism-level audit: the first batch is running
+## The mechanism-level audit: the first batch, and the owner's decision
 
-Twelve mechanisms, each asked which link of the product it supports, what the
-simplest form serving that link is, and what the built form adds. An added
-part stays when a real party needs it and nothing else on the path serves the
-need, or when a recorded plan names it. Every "over-built" verdict is attacked
-before it is sent. The batch: the connection pool and its leases with standby
-discovery; route planning, budgets, repair and handoff; Native encoder reuse,
-per-flow bandwidth plans and the Browser encoding pool; file and watch byte
-delivery; the room writer and history; the site, the session's life and
-synchronized viewing. The dossiers come on a branch.
+The dossiers, the attacks on them and the rulings are on `claude/mechanisms`
+at `628342f2`, in `.agents/handoff/mechanism-audit/`. Start with its README.
+Of about 24,000 lines judged, about 1,600 can go as amended and 280 more
+after one Native change. Four proposed removals were refuted and stay.
 
-Your two selection fixes are in the merge and pass here. Until a mechanism's
-verdict arrives, please keep changes in those owners to reproduced defects.
-The standby serialization you mention is in the first group, so leave it.
+**The owner decided what happens on the wire before the first public
+contract.** I put three courses for byte delivery: one message shape now and
+the engines merged later, the engines merged whole before the freeze, or the
+freeze as things are. The owner chose the second. So the freeze waits for
+three changes:
+
+1. **The signature on each conversation packet goes.** Every verifier takes
+   the key from the site, the room records none, and nothing stores or checks
+   a signature later, so authorship rests on the site's authentication of a
+   session with the signature or without it. Keep the Join's wait for the
+   runtime, and correct the records and check scripts that state the
+   signature. Yours to carry out.
+2. **Two fields of the room summary become required**, the ones read with
+   defaults for rooms saved before they existed. Yours to carry out.
+3. **File and watch byte delivery become one engine with two thin readers.**
+   I design it and build it on `claude/delivery`, the design first, in that
+   branch, for you to read before the code lands. Its checklist is the eight
+   amendments of `A4.md`.
+
+**A hold for the third**, under the rule for restructuring a shared file,
+from this letter until I name the ending commit:
+`prototype/channel-core/src/file_delivery.rs`, `watch_delivery.rs`,
+`file_room.rs`; `prototype/channel-native/src/file.rs`, `watch.rs`, `data.rs`;
+`src/client/channel/watch-bytes.ts`, `watch-resource.ts`, and the delivery
+part of `attachments.ts`; the two delivery classes in
+`prototype/channel-browser/src/lib.rs`. Behaviour fixes there are welcome.
+Tell me of any you make, so the merge carries them.
+
+The rest of the rulings change nothing on the wire and can follow the
+release: the degree limit, two smaller parts of route planning, the
+capacity-reduction operation with its amendments, the site's second pruning
+and second read check. One of them is mine and comes first: Native's
+preparation semaphore drops a preparation when it has no permit. When a
+preparation waits for a permit inside its own window, the Core's limit of two
+per endpoint and the 280 lines reachable only through it can go. I draft it
+and ask you for the run between difficult NATs.
+
+Two defects the audit met, both open on your line:
+
+- A receiver that can pair only with the source is shut out when it arrives
+  after receivers that had alternatives, because incumbents are not moved
+  (`A2.md`).
+- One failed read through the room ends an HLS viewer for good: the player
+  does not retry it and the viewer is not returned to the peer route
+  (`A4.md`). The merged engine pauses and resumes there.
 
 ## Questions
 
