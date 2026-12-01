@@ -33,6 +33,22 @@ stays on the development line for the next candidate.
 
 ## Mixed versions and release readiness
 
+**A further lifetime failure is confirmed and being fixed.** With beta.84 Web
+and the new App, closing only the Native signaling connection leaves the old
+page's local control alive. The App restores the selected window after rejoin,
+but the old page ignores its rebound event and shows only a viewing card.
+A fresh Viewer still received changing frames; the Host had no capture Stop
+control. This was reproduced on an App-hosted room. The Browser-hosted row did
+not prove continued delivery after its stale Stop action.
+
+The correction gives page-bound retention its own `commit_retained_capture`
+request. Ordinary `commit_capture` preserves its network-session lifetime.
+The policy belongs to each actual video producer; audio edits inherit it and
+WHIP keeps its current lifetime. The new page falls back only on unsupported.
+No build-number gate or chain of old publication aliases is needed. The actual
+old/new outage rows will be rerun before accepting this correction. Beta.85's
+local notes identify the known mixed-version limitation in the meantime.
+
 The first real new-Web/beta.84-App pairing exposed an ordinary Stop failure:
 the Web sent a new combination of fields on an old request and discarded its
 controls before the App rejected it. The Viewer continued receiving frames.
