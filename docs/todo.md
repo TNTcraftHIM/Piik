@@ -39,6 +39,8 @@ views follow during the feedback period; they do not delay that delivery.
   and tunnels in regional reachability measurements.
   Trace the reported sequential streamless Browser attempts against standby
   admission, business demand and the App's own preparation before tuning concurrency.
+  Verify first-picture latency with ordinary ICE trials sharing the channel
+  allowance, including separate rooms competing for its pending slots.
   Repeat the same-egress Android run and capture whether peer datagrams
   arrive after the STUN replies.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
@@ -69,6 +71,13 @@ views follow during the feedback period; they do not delay that delivery.
   actual resource owner.
   Agree the next file handoff first; retain request correlation and local playback
   choices at their existing owners.
+- [ ] **Local capture through a site outage.** Keep a selected Native source and
+  its local stop control alive while the old network session retires. Verify
+  offline stop, denied rejoin and fresh output after the new room writer permits
+  publication. Coordinate the page's capture lease with the Native worker owner.
+- [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
+  under the same byte budget, including completed bytes awaiting local writes.
+  Verify direct and relayed downloads, cancellation and a slow destination.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity);
@@ -291,12 +300,10 @@ views follow during the feedback period; they do not delay that delivery.
 - [ ] **Signed App updates.** Verify a package built with the configured public
   key against the original signed update index and mirror copy before promising
   automatic updates. Private test packages still have no public beta update feed.
-- [ ] **Concurrent App invitation entries.** Let local and public entries reach
-  the same running authority. Keep the local site alive while a temporary public
-  address is acquired, replaced or lost. Finish the launcher's real check/replace
-  actions and live address updates through the existing invitation owner. Keep
-  the host's verification result distinct from the carrier's lifetime, and retire
-  old public origins without retiring local rooms.
+- [ ] **Packaged App public invitation acceptance.** Use the packaged App and
+  a real Quick Tunnel from an independent Viewer network. Verify that the new
+  invitation works after explicit replacement and that the local room continues
+  through replacement or tunnel exit.
 
 - [ ] **Quiet topology improvement.** Run the matched lab control for one additional
   child on unmet demand. Compare admissions that preserve and impair receiver
@@ -383,6 +390,9 @@ views follow during the feedback period; they do not delay that delivery.
   AV1/HEVC product integration remains a separate decision. Review the
   [codec interoperability proposal](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
   before extending codec or conversion implementations.
+  Validate Native H.264 size/rate limits at encoder creation and resize before
+  removing the page's codec-independent clamp. Compare reversible manual codec
+  changes through the actual sender before proposing live automatic selection.
 - [ ] **Browser content and pool tradeoffs.** Compare text/motion hints through
   the actual startup, clone and pool paths before changing persistent content
   policy. Compare pooled and ordinary Host/relay delivery at matching quality,

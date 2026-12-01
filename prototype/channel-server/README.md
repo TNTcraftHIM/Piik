@@ -348,12 +348,16 @@ a path, query or invitation fragment. TLS and the proxy remain operator-owned;
 frp's [HTTPS-to-HTTP example](https://gofrp.org/en/docs/examples/https2http/) describes
 that proxy side. No frp process or credentials are managed by Piik.
 
-The local owner entry stays on loopback; the configured origin becomes the room
-invitation entry and exact WebSocket origin. It does not automatically receive
-device approval. The launcher reports local startup, not public reachability.
-Automatic startup saves the chosen public origin alongside its existing mode;
-changing a running entry requires exiting and restarting the App. This HTTP/WSS
-entry does not provide a media relay or change peer connectivity.
+In public address mode, the local owner entry opens on loopback and remains
+available while the public address is acquired, replaced or withdrawn. The
+local entry and current exact public origin reach the same room authority.
+Current room invitations use the public origin when available. In temporary
+address mode, the launcher can check reachability from the Host's network or
+request a replacement. A failed check reports reachability without withdrawing
+the address. Tunnel process exit or replacement withdraws the old public origin
+while local rooms continue. Automatic startup saves the selected mode and any
+configured existing address. An existing address requires its own device
+approval. This HTTP/WSS entry carries site and signaling traffic.
 
 The development command explicitly selects `cloudflared` from PATH;
 `PIIK_CHANNEL_CLOUDFLARED` can instead name an installed executable.
@@ -529,8 +533,10 @@ and synchronized viewing activity open.
 Forwarding currently supports finite media files with byte ranges and standard
 HLS VOD playlists, including variants, separate audio and initialization segments.
 Clear static DASH manifests support explicit video/audio selection and byte-range
-indexes. The viewer still needs a compatible decoder. Live/low-latency playlists,
-dynamic DASH and DRM playback are outside that forwarding support.
+indexes. The viewer still needs a compatible decoder. Live HLS uses complete
+segments with program date-time anchors, including those published by low-latency
+sources. Partial-only windows, HLS delta updates, dynamic DASH and DRM playback
+are outside that forwarding support.
 Closing the sharer's source window, changing its selected media, or ending the
 share ends the activity; closing a viewer's window only ends that viewer's watch.
 

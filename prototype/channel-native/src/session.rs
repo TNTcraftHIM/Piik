@@ -1020,14 +1020,14 @@ impl Session {
     }
 
     async fn release_network(&mut self) -> Result<()> {
-        #[cfg(feature = "capture")]
-        if let Some(live) = self.live.as_ref() {
-            live.peers.retain_selected_on_close(self.retained.clone());
-        }
-        self.release().await
+        self.release_live(true).await
     }
 
     async fn release(&mut self) -> Result<()> {
+        self.release_live(false).await
+    }
+
+    async fn release_live(&mut self, retain_capture: bool) -> Result<()> {
         if let Some(live) = &mut self.live {
             live.room.disconnected();
         }
@@ -1067,7 +1067,8 @@ impl Session {
             live.room.rooms.join(&mut self.release_error).await;
         }
         if let Some(live) = self.live.as_mut() {
-            if let Err(error) = live.peers.close().await {
+            let closed = if retain_capture { live.peers.disconnect().await } else { live.peers.close().await };
+            if let Err(error) = closed {
                 self.release_error.get_or_insert(error);
             }
         }
@@ -1955,8 +1956,7 @@ impl Session {
                         .collect::<Result<Vec<_>, _>>()?;
                     let (commands, receiver) = mpsc::channel(64);
                     let snapshot = watch::channel(None).0;
-                    #[allow(unused_mut)]
-                    let mut peers = NativePeers::with_input(
+                    let peers = NativePeers::for_session(
                         session_id,
                         ice,
                         commands,
@@ -1965,9 +1965,9 @@ impl Session {
                             .as_ref()
                             .and_then(|hosting| hosting.desktop.clone()),
                         self.config.server_udp.clone(),
+                        #[cfg(feature = "capture")]
+                        Some(self.retained.clone()),
                     );
-                    #[cfg(feature = "capture")]
-                    { peers.recovering = Some((session_id, self.retained.clone())); }
                     if let Some(updates) = self.hosting.as_ref().and_then(|h| h.preparation.clone()) {
                         peers.observe_preparation(updates).await?;
                     }

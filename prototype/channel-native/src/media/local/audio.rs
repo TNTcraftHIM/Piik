@@ -388,7 +388,7 @@ fn run(
                     },
                     frame = async { system.as_mut().unwrap().capture.recv().await }, if system.is_some() => {
                         match frame {
-                            Some(Ok(frame)) => mix.push(0, frame),
+                            Some(Ok(frame)) => { if sink.is_some() { mix.push(0, frame); } }
                             end => { failed(system.take().unwrap(), &ended(end)).await; mix.clear(0); }
                         }
                         // The biased select reads system sound first. Include already queued
@@ -401,7 +401,7 @@ fn run(
                 }
                 if let Some(frame) = microphone_frame {
                     match frame {
-                        Some(Ok(frame)) => mix.push(1, frame),
+                        Some(Ok(frame)) => { if sink.is_some() { mix.push(1, frame); } }
                         end => {
                             failed(mic.take().unwrap(), &ended(end)).await;
                             mix.clear(1);
@@ -421,9 +421,9 @@ fn run(
                     }
                     mix = Mix::default();
                 }
+                let Some(sink) = sink.as_ref() else { continue };
                 let mic_gain = microphone.volume;
                 while let Some(mut frame) = mix.pop(system.is_some() && mic.is_some(), mic_gain) {
-                    let Some(sink) = sink.as_ref() else { continue };
                     if attached_after.is_some_and(|start| frame.presentation_time < start) { continue; }
                     if output.is_none() {
                         let mut encoder = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;

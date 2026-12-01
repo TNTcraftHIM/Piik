@@ -218,9 +218,7 @@ impl PeerState {
 
 pub struct NativePeers {
     #[cfg(feature = "capture")]
-    keep_on_close: Arc<std::sync::Mutex<Option<RetainedCaptures>>>,
-    #[cfg(feature = "capture")]
-    pub(crate) recovering: Option<(Uuid, RetainedCaptures)>,
+    capture_owner: Option<Arc<RetainedCaptures>>,
     watches: crate::watch::Receiver,
     cancel: watch::Sender<bool>,
     input: mpsc::Sender<Input>,
@@ -893,6 +891,19 @@ impl NativePeers {
         desktop: Option<crate::input::Desktop>,
         server_udp: Option<Arc<server_udp::ServerUdp>>,
     ) -> Self {
+        Self::for_session(session_id, ice_servers, commands, snapshot, desktop, server_udp,
+            #[cfg(feature = "capture")] None)
+    }
+
+    pub(crate) fn for_session(
+        session_id: Uuid,
+        ice_servers: Vec<IceServer>,
+        commands: mpsc::Sender<NativeEvent>,
+        snapshot: watch::Receiver<Option<Snapshot>>,
+        desktop: Option<crate::input::Desktop>,
+        server_udp: Option<Arc<server_udp::ServerUdp>>,
+        #[cfg(feature = "capture")] retained: Option<RetainedCaptures>,
+    ) -> Self {
         // Callback events are control-only. They must never await the PC driver that
         // invokes them. RTP has a separate bounded queue and separate poll tasks.
         let (cancel, mut cancelled) = watch::channel(false);
@@ -904,9 +915,9 @@ impl NativePeers {
         let watch_input = watches.receiver();
         let (retirement_failed, mut failure) = mpsc::channel(1);
         #[cfg(feature = "capture")]
-        let keep_on_close = Arc::new(std::sync::Mutex::new(None));
+        let capture_owner = retained.map(Arc::new);
         #[cfg(feature = "capture")]
-        let retention = Arc::clone(&keep_on_close);
+        let retention = capture_owner.as_ref().map_or_else(std::sync::Weak::new, Arc::downgrade);
         let task = tokio::spawn(async move {
             let transport = transport::Runtime::new(server_udp.clone());
             let mut d = Driver {
@@ -1045,7 +1056,7 @@ impl NativePeers {
                         }
                         Turn::Input(Input::Captures(done)) => {
                             #[cfg(feature = "capture")]
-                            let publications = d
+                            let mut publications: Vec<_> = d
                                 .local_producers
                                 .iter()
                                 .filter(|(_, c)| !c.producer.is_stopped())
@@ -1057,6 +1068,10 @@ impl NativePeers {
                                         .map(|(publication, _)| *publication),
                                 )
                                 .collect();
+                            #[cfg(feature = "capture")]
+                            if let Some(owner) = retention.upgrade() {
+                                publications.extend(owner.current_publications(d.session));
+                            }
                             #[cfg(not(feature = "capture"))]
                             let publications = vec![];
                             let _ = done.send(publications);
@@ -1144,17 +1159,14 @@ impl NativePeers {
             // Every exit, including a failed child, retires through the same close.
             #[cfg(feature = "capture")]
             if result.is_ok() {
-                let retained: Option<RetainedCaptures> = retention.lock().unwrap().take();
-                if let Some(retained) = retained { d.detach_sources(&retained); }
+                if let Some(owner) = retention.upgrade() { d.detach_sources(&owner); }
             }
             let closed = d.close().await.context("pair retirement task failed");
             result.and(closed)
         });
         Self {
             #[cfg(feature = "capture")]
-            keep_on_close,
-            #[cfg(feature = "capture")]
-            recovering: None,
+            capture_owner,
             watches: watch_input,
             cancel,
             input,
@@ -1284,14 +1296,7 @@ impl NativePeers {
     pub async fn capture_publications(&self) -> Result<Vec<Uuid>> {
         let (tx, rx) = oneshot::channel();
         self.input.send(Input::Captures(tx)).await?;
-        let publications = rx.await?;
-        #[cfg(feature = "capture")]
-        if let Some((session, retained)) = &self.recovering {
-            let mut publications = publications;
-            publications.extend(retained.current_publications(*session));
-            return Ok(publications);
-        }
-        Ok(publications)
+        Ok(rx.await?)
     }
     pub async fn connection_metrics(
         &self,
@@ -1311,12 +1316,14 @@ impl NativePeers {
         result.await?
     }
 
-    #[cfg(feature = "capture")]
-    pub(crate) fn retain_selected_on_close(&self, captures: RetainedCaptures) {
-        *self.keep_on_close.lock().unwrap() = Some(captures);
+    pub async fn close(&mut self) -> Result<()> {
+        // A final close retires this actor's sources even when the Session survives.
+        #[cfg(feature = "capture")]
+        drop(self.capture_owner.take());
+        self.disconnect().await
     }
 
-    pub async fn close(&mut self) -> Result<()> {
+    pub(crate) async fn disconnect(&mut self) -> Result<()> {
         let _ = self.cancel.send(true);
         (&mut self.task).await?.inspect_err(|error| {
             eprintln!("Native peer driver stopped: {error:#}");

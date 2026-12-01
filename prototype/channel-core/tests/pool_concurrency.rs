@@ -19,9 +19,13 @@ struct Endpoint {
 }
 
 fn join(net: &mut RoomNetwork) -> Endpoint {
+    join_with_preparation(net, false)
+}
+
+fn join_with_preparation(net: &mut RoomNetwork, can_prepare_udp: bool) -> Endpoint {
     let socket = Uuid::new_v4();
     let session = net
-        .command(socket, json!({"type":"join","name":"Member"}))
+        .command(socket, json!({"type":"join","name":"Member","canPrepareUdp":can_prepare_udp}))
         .events
         .into_iter()
         .find_map(|(_, event)| match event {
@@ -177,7 +181,7 @@ fn unrelated_cold_rooms_get_connections_while_the_first_pair_is_silent() {
 #[test]
 fn fresh_shared_source_demand_precedes_an_eligible_retry_after_silence() {
     let mut net = RoomNetwork::new();
-    let source = join(&mut net);
+    let source = join_with_preparation(&mut net, true);
     let rooms: Vec<_> = (0..4)
         .map(|_| {
             let viewer = join(&mut net);
@@ -219,6 +223,45 @@ fn fresh_shared_source_demand_precedes_an_eligible_retry_after_silence() {
         "fresh viewer gets the released slot"
     );
     rooms[3].confirm(&mut net, 20_200);
+}
+
+#[test]
+fn ordinary_viewer_connects_while_two_other_viewers_stay_silent() {
+    let mut net = RoomNetwork::new();
+    let source = join(&mut net);
+    let rooms: Vec<_> = (0..3).map(|_| {
+        let viewer = join(&mut net);
+        Viewing::new(&mut net, source, viewer)
+    }).collect();
+    rooms[0].subscribe(&mut net, true, 100);
+    rooms[1].subscribe(&mut net, true, 100);
+    let silent = [rooms[0].pair(&net).unwrap(), rooms[1].pair(&net).unwrap()];
+    rooms[2].subscribe(&mut net, true, 1_000);
+    rooms[2].confirm(&mut net, 1_100);
+    assert_eq!(rooms[0].pair(&net), Some(silent[0]));
+    assert_eq!(rooms[1].pair(&net), Some(silent[1]));
+    assert!(rooms[0].input(&net).is_none() && rooms[1].input(&net).is_none());
+}
+
+#[test]
+fn four_unanswered_ordinary_viewers_hold_the_channel_slots_until_one_leaves() {
+    let mut net = RoomNetwork::new();
+    let source = join(&mut net);
+    let rooms: Vec<_> = (0..4).map(|_| {
+        let viewer = join(&mut net);
+        Viewing::new(&mut net, source, viewer)
+    }).collect();
+    let other_source = join(&mut net);
+    let other_viewer = join(&mut net);
+    let other = Viewing::new(&mut net, other_source, other_viewer);
+    for room in &rooms {
+        room.subscribe(&mut net, true, 100);
+        assert!(room.pair(&net).is_some());
+    }
+    other.subscribe(&mut net, true, 1_000);
+    assert!(other.pair(&net).is_none());
+    rooms[0].subscribe(&mut net, false, 1_100);
+    other.confirm(&mut net, 1_200);
 }
 
 #[test]

@@ -8,6 +8,9 @@ export function supportsStrongerSuppression(): boolean {
   return typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined' && 'audioWorklet' in AudioContext.prototype;
 }
 
+/** The suppression model's input rate; Web Audio resamples captured devices. */
+export const VOICE_INPUT_SAMPLE_RATE = 48_000;
+
 function retireWorklet(node: AudioWorkletNode): void {
   node.port.postMessage('close'); node.disconnect(); node.port.close();
 }
@@ -61,7 +64,7 @@ export class MicrophoneInput {
   async configure(captured: MediaStream, enhanced: boolean): Promise<void> {
     if (this.signal.aborted) throw new DOMException('Microphone closed', 'AbortError');
     if (this.configuring) throw new Error('microphone_processing_busy');
-    if (enhanced && (!supportsStrongerSuppression() || this.context.sampleRate !== 48000)) throw new Error('voice_noise_processing_unsupported');
+    if (enhanced && !supportsStrongerSuppression()) throw new Error('voice_noise_processing_unsupported');
     if (captured === this.captured && enhanced === Boolean(this.suppressor)) return;
     this.configuring = true;
     let prepared: AudioWorkletNode | null = null;

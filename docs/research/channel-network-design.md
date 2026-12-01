@@ -264,8 +264,9 @@ than inventing its own target. The Piik HLS player owns these controls; a generi
 original webpage's local time cannot represent this program coordinate.
 Native live forwarding returns a complete playlist in one existing 64 KiB read,
 refreshes on player demand, and retires removed resources after their HLS grace.
-Missing or ambiguous PDT, larger live playlists and low-latency HLS extensions
-remain unsupported. Native-only HLS creation requires an inspected ended media
+Low-latency sources with complete segments use ordinary segment playback.
+Partial-only windows, delta updates, missing or ambiguous PDT and oversized live
+playlists remain unsupported. Native-only HLS creation requires an inspected ended media
 playlist; an opaque or failed inspection retains the original-player/App-forward
 choice instead of assuming VOD. Explicit known files and declared ordinary
 viewer timelines retain their existing paths.
@@ -614,8 +615,11 @@ Both stages belong to one publication. A viewer stays connecting until its selec
 Reconcile on relevant demand, connectivity or capacity changes. A new viewer adds
 a branch; stopping viewing removes only demand that no downstream still needs;
 a departed relay repairs only affected paths. Preserve healthy unrelated branches.
-Each admitted session gets one direct attempt per publication. Viewing toggles
-and unrelated membership updates must not reset spent candidate opportunities.
+Each publication compares a viewer's relay parent with the confirmed source
+pair once. A different parent or a newly confirmed source pair opens another
+comparison. Resuming a share can finish a comparison interrupted by its pause.
+Viewing toggles and unrelated membership updates preserve the previous attempt
+when the parent and source pair stay the same.
 Once useful attempts finish, the present runtime keeps the working route: it
 reconciles on events and does not probe periodically. This describes current
 behaviour and not the intent. The [canon](../canon.md#media-and-network) asks

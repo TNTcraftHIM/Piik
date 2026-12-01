@@ -4478,11 +4478,9 @@ mod tests {
         assert!(hops(&declined, 10).is_empty() && hops(&declined, 11).is_empty());
     }
 
-    #[test]
-    fn failed_screen_shortcut_preserves_incumbent_and_cannot_prepare_again() {
-        let id = Uuid::from_u128;
+    fn screen_shortcut_room() -> (RoomRuntime, BTreeMap<Uuid, Endpoint>, BTreeSet<(Uuid, Uuid)>) {
         let (mut room, endpoints) = screen_room();
-        let mut pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (2, 3)]);
+        let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (2, 3)]);
         for flow in room.flows().collect::<Vec<_>>() {
             room.flow_state(
                 flow.id,
@@ -4495,30 +4493,124 @@ mod tests {
             .unwrap();
         }
         room.reconcile_with_pairs(&endpoints, 0, &pairs);
-        assert!(room
-            .flows()
-            .any(|flow| { flow.sender == id(3) && flow.receiver == id(2) && !flow.selected }));
+        (room, endpoints, pairs)
+    }
+
+    fn screen_shortcut(room: &RoomRuntime) -> Option<Flow> {
+        let id = Uuid::from_u128;
+        room.flows().find(|flow| flow.sender == id(3) && flow.receiver == id(2) && !flow.selected)
+    }
+
+    #[test]
+    fn screen_shortcut_interrupted_by_pause_can_resume_over_the_same_relay() {
+        let id = Uuid::from_u128;
+        let (mut room, endpoints, pairs) = screen_shortcut_room();
+        let first = screen_shortcut(&room).unwrap();
+        let incumbent: BTreeSet<_> = room.flows()
+            .filter(|flow| flow.selected)
+            .map(|flow| flow.id)
+            .collect();
+        room.set_paused(id(3), id(10), true).unwrap();
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        assert!(screen_shortcut(&room).is_none());
+        room.set_paused(id(3), id(10), false).unwrap();
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        assert_ne!(screen_shortcut(&room).unwrap().id, first.id);
+        let selected: BTreeSet<_> = room.flows()
+            .filter(|flow| flow.selected)
+            .map(|flow| flow.id)
+            .collect();
+        assert_eq!(selected, incumbent);
+    }
+
+    #[test]
+    fn screen_shortcut_retries_when_its_source_pair_is_replaced() {
+        let id = Uuid::from_u128;
+        let (mut room, endpoints, mut pairs) = screen_shortcut_room();
+        let first = screen_shortcut(&room).unwrap();
         let incumbent: BTreeSet<_> = room
             .flows()
             .filter(|flow| flow.selected)
             .map(|flow| flow.id)
             .collect();
+        room.flow_state(first.id, first.receiver, first.sender, FlowState::Failed, 1, &BTreeSet::new())
+            .unwrap();
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        assert!(screen_shortcut(&room).is_none());
         room.failed_pair(id(3), id(2));
         pairs.remove(&(id(2), id(3)));
-        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert_eq!(
             room.flows().map(|flow| flow.id).collect::<BTreeSet<_>>(),
             incumbent
         );
-        room.failed_pair(id(2), id(4));
-        pairs.remove(&(id(2), id(4)));
+        pairs.insert((id(2), id(3)));
+        room.reconcile_with_pairs(&endpoints, 4, &pairs);
+        let replacement = screen_shortcut(&room).unwrap();
+        assert_ne!(replacement.id, first.id);
+        room.reconcile_with_pairs(&endpoints, 5, &pairs);
+        assert_eq!(screen_shortcut(&room).unwrap().id, replacement.id);
+    }
+
+    #[test]
+    fn screen_shortcut_retries_once_when_the_incumbent_parent_changes() {
+        let id = Uuid::from_u128;
+        let (source, viewer, relay_a, relay_b, publication) = (id(3), id(4), id(2), id(1), id(10));
+        let (mut room, endpoints) = screen_room();
+        let mut pairs = screen_room_pairs();
+        // Keep the upstream branch in use while the viewer changes relay.
+        room.subscribe(endpoints[&relay_a].member, relay_a, publication, true, None).unwrap();
+        for flow in room.flows().collect::<Vec<_>>() {
+            room.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, 0, &BTreeSet::new()).unwrap();
+        }
+        let from = |room: &RoomRuntime, sender, selected| {
+            room.flows().find(|flow| flow.receiver == viewer && flow.sender == sender && flow.selected == selected)
+        };
+        pairs.insert((source, viewer));
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        assert!(from(&room, relay_a, true).is_some());
+        let first = from(&room, source, false).unwrap();
+        room.flow_state(first.id, viewer, source, FlowState::Failed, 2, &BTreeSet::new()).unwrap();
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        assert!(from(&room, source, false).is_none());
+
+        // The existing source output feeds both relays. Keep the source pair
+        // confirmed while the viewer repairs through the other relay.
+        room.set_screen_direct_limit(source, publication, Some(1)).unwrap();
+        pairs.insert((relay_b, viewer));
+        pairs.remove(&(relay_a, viewer));
+        room.failed_pair(relay_a, viewer);
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
+        let repaired = from(&room, relay_b, true).unwrap();
+        room.flow_state(repaired.id, viewer, relay_b, FlowState::Decoded, 4, &BTreeSet::new()).unwrap();
+        room.set_screen_direct_limit(source, publication, None).unwrap();
+        room.reconcile_with_pairs(&endpoints, 4, &pairs);
+        let second = from(&room, source, false).unwrap();
+        assert_ne!(first.id, second.id);
+        let selected: BTreeSet<_> = room.flows().filter(|flow| flow.selected).map(|flow| flow.id).collect();
+        assert!(selected.contains(&repaired.id));
+        room.reconcile_with_pairs(&endpoints, 5, &pairs);
+        assert_eq!(from(&room, source, false).unwrap().id, second.id);
+        room.flow_state(second.id, viewer, source, FlowState::Failed, 6, &BTreeSet::new()).unwrap();
+        for now in [6, 7] {
+            room.reconcile_with_pairs(&endpoints, now, &pairs);
+            assert_eq!(room.flows().map(|flow| flow.id).collect::<BTreeSet<_>>(), selected);
+        }
+    }
+
+    #[test]
+    fn expired_screen_shortcut_leaves_source_available_for_immediate_repair() {
+        let id = Uuid::from_u128;
+        let (mut room, endpoints, mut pairs) = screen_shortcut_room();
+        assert!(screen_shortcut(&room).is_some());
+        room.reconcile_with_pairs(&endpoints, SCREEN_PREPARE_MS, &pairs);
+        assert!(screen_shortcut(&room).is_none());
         room.failed_pair(id(1), id(2));
         pairs.remove(&(id(1), id(2)));
-        room.reconcile_with_pairs(&endpoints, 3, &pairs);
-        assert!(!room
+        room.reconcile_with_pairs(&endpoints, SCREEN_PREPARE_MS + 1, &pairs);
+        assert!(room
             .flows()
-            .any(|flow| flow.sender == id(3) && flow.receiver == id(2)));
+            .any(|flow| flow.sender == id(3) && flow.receiver == id(2) && flow.selected));
     }
 
     #[test]

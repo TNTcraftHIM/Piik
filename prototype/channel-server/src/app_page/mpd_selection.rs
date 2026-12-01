@@ -22,11 +22,10 @@ impl Connection {
             ensure!(candidate_id.is_none() || !media.keys().any(|(p,c)| *p == page && c.is_some() && *c != candidate_id), "watch_source_busy");
             let slot = media.entry((page, candidate_id)).or_default();
             ensure!(slot.inspection.is_none(), "watch_read_busy");
-            slot.inspection = Some(read_id);
+            slot.inspection = Some((read_id, cancelled.handle()));
         }
         let connection = self.clone();
         Ok(async move {
-            let _read = read;
             let (cancel, _) = watch::channel(false);
             let work = async {
                 let dispatch = connection
@@ -44,6 +43,7 @@ impl Connection {
                 let (context, _) = result.await?.map_err(anyhow::Error::msg)?;
                 ensure!(context.format == Format::Dash, "watch_mpd_unsupported");
                 let retired = context.retired.clone();
+                let _permit = read.permit(retired.clone()).await?;
                 let (reader, snapshot) =
                     reader::OriginReader::prepare_mpd(context, cancel.subscribe()).await?;
                 let tracks = snapshot
@@ -65,7 +65,7 @@ impl Connection {
                 let slot = media
                     .get_mut(&(page, candidate_id))
                     .ok_or_else(|| anyhow!("watch_source_retired"))?;
-                ensure!(slot.inspection == Some(read_id), "watch_source_retired");
+                ensure!(slot.inspection.as_ref().is_some_and(|(id, _)| *id == read_id), "watch_source_retired");
                 slot.mpd = Some(Arc::new(MpdCatalog {
                     reader,
                     snapshot,

@@ -1,7 +1,7 @@
 # Native capture lifetime candidate
 
 This branch contains the compiled Native candidate and App control bridge.
-It is not integrated into the product line. Its parent is `602404631`.
+It is not integrated into the product line. Its tested base is `fa775c1b`.
 
 The proposed event is `capture_rebound` with `previousPublicationId`,
 `publicationId`, `captureId`, `sessionId` and `roomId`. The bridge rekeys its
@@ -23,6 +23,6 @@ TypeScript checks and 72 App bridge checks passed. Controlled source and PCM
 tests cover delayed snapshots, lost replies, new writer confirmation, offline
 Stop and rejected room admission. Physical capture and page integration remain.
 
-The resource-owner review is still open: compare retaining sources in one
-session-owned local-media container with transfer into a recovery-only map.
-An additional small PCM optimization is not included in this frozen candidate.
+NativePeers receives its optional capture owner at construction. The owner
+controls retirement and output reattachment. Offline PCM is discarded before
+mixing while device end, errors and local Stop remain observable.
