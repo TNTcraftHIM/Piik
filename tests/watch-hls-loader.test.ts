@@ -1,4 +1,5 @@
-﻿import Hls, { type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from "hls.js";
+﻿import "./fixtures/wasm-runtime";
+import Hls, { type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 vi.mock("../src/shared/media-resource", () => ({
   mediaFragmentBytes: () => 60000000,
@@ -6,6 +7,7 @@ vi.mock("../src/shared/media-resource", () => ({
 }));
 import { createWatchHlsLoader, watchHlsUrl } from "../src/client/channel/watch-hls-loader";
 import { type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
+import { read_window } from "../prototype/channel-browser/pkg/piik_channel_browser";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const bytes = Uint8Array.from({ length: 400000 }, (_, i) => i % 251);
@@ -50,18 +52,20 @@ test("HLS ranges use four overlapping 64KiB windows and real byte/time statistic
   expect(loader.stats.bwEstimate).toBe(120000000); expect(vi.getTimerCount()).toBe(0);
 });
 
-test("concurrent HLS fetches share four source slots and a fifth fetch reports busy", async () => {
+test("concurrent HLS fetches share one read window and a fetch beyond it waits its turn", async () => {
   vi.useFakeTimers(); const reader = delayedReader(20), lifetime = new AbortController();
   const Loader = createWatchHlsLoader(reader.read, lifetime.signal);
-  const loads = Array.from({ length: 5 }, () => ({ loader: new Loader(Hls.DefaultConfig), cb: callbacks() }));
+  const loads = Array.from({ length: read_window() + 1 }, () => ({ loader: new Loader(Hls.DefaultConfig), cb: callbacks() }));
   for (const { loader, cb } of loads) loader.load(context(), config(), cb);
-  expect(loads[4].cb.onError.mock.calls[0][0].text).toBe("watch_read_busy");
-  await vi.advanceTimersByTimeAsync(5); expect(reader.peak()).toBe(4);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(reader.peak()).toBe(read_window()); expect(reader.calls).toHaveLength(read_window());
+  expect(loads.at(-1)!.cb.onError).not.toHaveBeenCalled();
   loads[0].loader.abort();
-  await vi.advanceTimersByTimeAsync(300);
+  await vi.advanceTimersByTimeAsync(5); expect(reader.calls).toHaveLength(read_window() + 1);
+  await vi.advanceTimersByTimeAsync(1000);
   expect(loads[0].cb.onAbort).toHaveBeenCalledOnce(); expect(loads[0].cb.onSuccess).not.toHaveBeenCalled();
-  expect(loads.slice(1, 4).every(x => x.cb.onSuccess.mock.calls.length === 1)).toBe(true);
-  expect(reader.peak()).toBe(4); expect(reader.active()).toBe(0); expect(vi.getTimerCount()).toBe(0);
+  expect(loads.slice(1).every(x => x.cb.onSuccess.mock.calls.length === 1)).toBe(true);
+  expect(reader.peak()).toBe(read_window()); expect(reader.active()).toBe(0); expect(vi.getTimerCount()).toBe(0);
 });
 
 test("first-byte and overall deadlines cancel Reader I/O without late callbacks", async () => {
@@ -78,6 +82,22 @@ test("first-byte and overall deadlines cancel Reader I/O without late callbacks"
   await vi.advanceTimersByTimeAsync(200);
   expect(other.onSuccess).not.toHaveBeenCalled(); expect(other.onError).not.toHaveBeenCalled();
   expect(reader.active()).toBe(0); expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([
+  ["watch_media_timeout", "timeout", undefined],
+  ["watch_read_busy", "error", 503],
+  ["watch_source_failed", "error", 0],
+] as const)("a reader's %s reaches hls.js as a %s its load policy can retry", async (code, report, status) => {
+  const read = vi.fn<WatchByteReader>(async () => { throw new Error(code); });
+  const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal, "reader"), cb = callbacks();
+  new Loader(Hls.DefaultConfig).load(context(), config(), cb);
+  await vi.waitFor(() => expect(cb.onTimeout.mock.calls.length + cb.onError.mock.calls.length).toBe(1));
+  if (report === "timeout") expect(cb.onError).not.toHaveBeenCalled();
+  else {
+    expect(cb.onTimeout).not.toHaveBeenCalled();
+    expect(cb.onError.mock.calls[0][0]).toEqual({ code: status, text: code });
+  }
 });
 
 test("destroy suppresses callbacks and late replies", async () => {
@@ -113,7 +133,8 @@ test("out-of-order windows preserve media bytes and lifetime stop cancels siblin
   for (const item of siblings) item.loader.load(context(), config(), item.cb);
   await vi.waitFor(() => expect(pending).toHaveLength(2));
   for (const part of pending.splice(0)) part.resolve(result(part.offset, part.length));
-  await vi.waitFor(() => expect(pending).toHaveLength(4));
+  // Each sibling reads the rest of the resource at once: both together stay within the window.
+  await vi.waitFor(() => expect(pending).toHaveLength(2 * Math.ceil((bytes.length - 65536) / 65536)));
   lifetime.abort();
   await vi.waitFor(() => expect(pending.every(part => part.signal.aborted)).toBe(true));
   for (const item of siblings) {

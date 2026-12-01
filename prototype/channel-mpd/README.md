@@ -17,8 +17,9 @@ engine heap and stack budgets. The App currently supplies a 64 MiB heap and
 1 MiB stack engineering budget; these are not DASH requirements. The App's
 reader admits the selected tracks' distinct resources under its own resource
 limit (`prototype/channel-server/src/app_page/mpd_native.rs`). Encoded fragment
-limits and read windows belong to the shared media-resource owner
-(`prototype/channel-core/src/watch_delivery.rs`).
+limits belong to the shared wire definitions
+(`prototype/channel-core/src/wire.rs`), and read windows to byte delivery
+(`prototype/channel-core/src/byte_delivery.rs`).
 
 Viewer manifests contain the selected clear VOD tracks, playback timing and admitted media, initialization and index resources. Required descriptors outside the supported audio/video presentation return an unsupported-manifest result.
 

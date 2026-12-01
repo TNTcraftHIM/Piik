@@ -2,8 +2,9 @@ import { z } from "zod";
 import { downloadBlob, type DownloadOutcome, type DownloadProgress } from "../lib/download";
 import { FileStore, sameContent, type FileScope, type FileRetentionLimits, type RetainedFile, type SavedReceipt } from "./file-store";
 import { loadRoomHosting } from "./hosting";
-import type { AttachmentHash, FileDelivery } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
-import { can, attachmentMediaTypeSchema, attachmentSchema, canPreviewImage, fileKeyString, type ChannelAttachment, type ChannelCommand, type ChannelFileKey, type ChannelFilePlan, type ChannelMessage, type ChannelRoom, type ChannelPair, type ImageRendition } from "./protocol";
+import type { AttachmentHash } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import type { ByteDelivery, FileOwner } from "./byte-delivery";
+import { can, attachmentMediaTypeSchema, attachmentSchema, canPreviewImage, fileKeyString, type ChannelAttachment, type ChannelCommand, type ChannelFileKey, type ChannelFilePlan, type ChannelMessage, type ChannelRoom, type ImageRendition } from "./protocol";
 import { VisibleFileAvailability } from "./file-availability";
 import { inlineImageFile, prepareInlineImage } from "./image-preview";
 import { openTransferStorage, type TransferStorage } from "./transfer-storage";
@@ -13,15 +14,7 @@ export type AttachmentLimits = z.infer<typeof attachmentLimitsSchema>;
 export interface DraftFile { id: string; file: File }
 export interface PreparedFile extends DraftFile { attachment: ChannelAttachment; inlineImage?: ImageRendition }
 type Hosting = Awaited<ReturnType<typeof loadRoomHosting>>;
-type Effect =
-  | { type: "send_control"; peer: string; control: { type: string; key: ChannelFileKey; requestId: string } }
-  | { type: "send_chunk"; peer: string; key: ChannelFileKey; requestId: string; offset: number; frame: Uint8Array<ArrayBuffer> }
-  | { type: "cancel_chunks"; peer: string; key: ChannelFileKey; requestId: string; offset: number }
-  | { type: "read"; key: ChannelFileKey; requestId: string; offset: number; length: number }
-  | { type: "write"; key: ChannelFileKey; offset: number; bytes: Uint8Array<ArrayBuffer> }
-  | { type: "complete"; key: ChannelFileKey }
-  | { type: "failed"; key: ChannelFileKey; code: string };
-interface Runtime { module: Hosting; delivery: FileDelivery; lifetime: AbortController }
+export type FileDelivery = Pick<ByteDelivery, "setFiles" | "startDownload" | "cancelDownload" | "written">;
 interface Sink {
   lifetime: AbortController;
   file: FileSystemFileHandle; directory: FileSystemDirectoryHandle; name: string;
@@ -53,15 +46,18 @@ function throwStorageError(error: unknown, fallback?: string): never {
   throw error;
 }
 const aborted = () => new DOMException("Cancelled", "AbortError");
+/** The engine's codes as the attachment card names them; the others keep their names. */
+const downloadFailures: Readonly<Record<string, string>> = {
+  unavailable: "file_source_unavailable", forbidden: "file_source_unavailable", source_failed: "file_source_unavailable",
+  busy: "file_transfer_busy", invalid_range: "invalid_file_range", invalid_response: "invalid_file_range",
+  interrupted: "file_transfer_interrupted", hash_mismatch: "attachment_hash_mismatch",
+};
 
 /** Participant-owned readable files and active sinks; Rust owns range and route decisions. */
-export class ChannelAttachments {
+export class ChannelAttachments implements FileOwner {
   private sessionId: string | null = null;
   private lifetime = new AbortController();
-  private runtime: Promise<Runtime> | null = null;
   private plans: ChannelFilePlan[] = [];
-  private roomPeers: [string, string[]][] = [];
-  private expiry: ReturnType<typeof setTimeout> | undefined;
   private rooms: ChannelRoom[] = [];
   private availability = new VisibleFileAvailability(() => this.rooms, command => this.command(command),
     () => this.changed(), key => this.messageRemoved(key), () => this.observationLimit());
@@ -78,9 +74,8 @@ export class ChannelAttachments {
   private downloads = new Map<string, Download>();
   private listeners = new Set<() => void>();
   constructor(private command: (command: ChannelCommand) => Promise<void>,
-    private sendData: (peer: string, kind: "control" | "chunk", data: string | Uint8Array, allowed: () => boolean, request?: string) => Promise<void>,
+    private delivery: FileDelivery,
     private messageRemoved: (key: Pick<ChannelFileKey, "roomId" | "messageSeq">) => boolean = () => false,
-    private cancelChunks?: (peer: string, request: string) => void,
     private observationLimit: () => number = () => 0,
     private confirmedMessage?: (key: ChannelFileKey) => ChannelMessage | undefined,
     private fileDataReady: (peer: string, roomId: string) => boolean = () => false) {}
@@ -135,37 +130,8 @@ export class ChannelAttachments {
     const module = await this.module(); signal?.throwIfAborted();
     return attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
   };
-  private ensure(): Promise<Runtime> {
-    if (!this.sessionId) return Promise.reject(new Error("disconnected"));
-    if (this.runtime) return this.runtime;
-    const lifetime = this.lifetime, session = this.sessionId;
-    const runtime = this.module().then(module => {
-      lifetime.signal.throwIfAborted();
-      const runtime = { module, delivery: new module.FileDelivery(session), lifetime };
-      try {
-        this.invoke(runtime, () => this.project(runtime));
-      } catch (error) {
-        runtime.delivery.free();
-        throw error;
-      }
-      return runtime;
-    });
-    // A failed load is not a runtime; the next demand loads again.
-    runtime.catch(() => { if (this.runtime === runtime) this.runtime = null; });
-    return this.runtime = runtime;
-  }
-  private current(runtime: Runtime): boolean { return this.lifetime === runtime.lifetime && !runtime.lifetime.signal.aborted; }
-  private project(runtime: Runtime): Effect[] { return runtime.delivery.update(JSON.stringify(this.plans), JSON.stringify(this.roomPeers), BigInt(Date.now())); }
-  private invoke(runtime: Runtime, work: () => Effect[], peer?: string): void {
-    if (!this.current(runtime)) return;
-    this.effects(runtime, work(), peer);
-    clearTimeout(this.expiry);
-    const deadline = runtime.delivery.next_deadline();
-    this.expiry = deadline === undefined ? undefined : setTimeout(() => this.invoke(runtime,
-      () => runtime.delivery.expire(BigInt(Date.now()))), Math.max(0, Number(deadline) - Date.now()));
-  }
 
-  update(sessionId: string, scope: FileScope, plans: ChannelFilePlan[], rooms: ChannelRoom[], pairs: Pick<ChannelPair, "peerId" | "rooms">[]): void {
+  update(sessionId: string, scope: FileScope, plans: ChannelFilePlan[], rooms: ChannelRoom[]): void {
     if ((this.sessionId && this.sessionId !== sessionId) || (this.scope && (this.scope.domainId !== scope.domainId || this.scope.userId !== scope.userId))) this.reset();
     this.sessionId = sessionId;
     const opening = !this.store;
@@ -176,7 +142,7 @@ export class ChannelAttachments {
     plans = plans.filter(plan => authorized.has(plan.roomId) && !this.messageRemoved(plan));
     const previousPlans = this.plans;
     this.rooms = rooms; this.plans = plans;
-    this.roomPeers = pairs.map(pair => [pair.peerId, pair.rooms]);
+    this.delivery.setFiles(plans);
     let changed = this.availability.update(scope, previous);
     for (const entry of this.sinks.values()) {
       if (!authorized.has(entry.key.roomId)) {
@@ -241,7 +207,6 @@ export class ChannelAttachments {
         }
       }).catch(() => {});
     }
-    if (plans.length || this.runtime) void this.ensure().then(runtime => this.invoke(runtime, () => this.project(runtime))).catch(() => {});
     for (const room of rooms) if (can(room, "read") && room.available && previous.some(old => old.id === room.id
       && (!old.available || old.delivery?.bindingId !== room.delivery?.bindingId))) this.resume(room.id);
   }
@@ -342,7 +307,7 @@ export class ChannelAttachments {
     for (const entry of this.sinks.values()) {
       if (matches(entry.key)) void this.stopSink(entry, new Error("attachment_unavailable"));
     }
-    if (this.runtime) void this.runtime.then(runtime => this.invoke(runtime, () => this.project(runtime))).catch(() => {});
+    this.delivery.setFiles(this.plans);
     void this.store?.removeMessages(roomId, removed).catch(() => {});
     this.changed();
   }
@@ -553,31 +518,14 @@ export class ChannelAttachments {
       });
     }
   }
-  data(peer: string, kind: "control" | "chunk", data: string | Uint8Array): void {
-    void this.ensure().then(runtime => this.invoke(runtime, () => kind === "control"
-      ? runtime.delivery.control(peer, data as string, BigInt(Date.now()))
-      : runtime.delivery.chunk(peer, data as Uint8Array), peer)).catch(() => {});
-  }
-  private refreshPeerProgress(peer: string): void {
+  /** A lane of the pair opened or closed: the progress of the files it supplies says so. */
+  peerState(peer: string): void {
     for (const plan of this.plans.filter(plan => plan.upstream === peer)) {
       const entry = this.sinks.get(fileKeyString({ roomId: plan.roomId, messageSeq: plan.messageSeq, attachmentId: plan.attachment.id }));
       if (!entry?.progress || entry.progress.state === "finishing") continue;
       const state = this.transferState(plan, entry.progress.state === "receiving");
       if (state !== entry.progress.state) { entry.progress = { ...entry.progress, state }; this.changed(); }
     }
-  }
-  peerState(peer: string, available: boolean): void {
-    this.refreshPeerProgress(peer);
-    if (this.runtime) void this.runtime.then(runtime => this.invoke(runtime, () => available ? this.project(runtime) : runtime.delivery.peer_unavailable(peer))).catch(() => {});
-  }
-  bulkClosed(peer: string): void {
-    this.refreshPeerProgress(peer);
-    if (this.runtime) void this.runtime.then(runtime => {
-      for (const plan of this.plans) if (plan.upstream === peer || plan.downstream.includes(peer)) {
-        const key = { roomId: plan.roomId, messageSeq: plan.messageSeq, attachmentId: plan.attachment.id };
-        this.invoke(runtime, () => runtime.delivery.peer_closed(JSON.stringify(key), peer, "data_channel_unavailable"));
-      }
-    }).catch(() => {});
   }
   private matchesRead(key: ChannelFileKey, attachment: ChannelAttachment): boolean {
     if (!this.matchesPlan({ key, attachment })) return false;
@@ -638,21 +586,10 @@ export class ChannelAttachments {
     if (inlineImage?.original) return inlineImageFile(inlineImage, attachment.name);
     const id = fileKeyString(key), source = this.sources.get(id);
     if (source && sameContent(source.attachment, attachment)) return source.file;
-    const scope = this.scope, revision = this.cacheRevision;
-    // Runtime initialization is shared; cancellation only retires this wait.
-    let cancel!: () => void;
-    const cancelled = new Promise<never>((_, reject) => {
-      cancel = () => reject(aborted());
-      signal.addEventListener("abort", cancel, { once: true });
-    });
-    let runtime: Runtime;
-    try { runtime = await Promise.race([this.ensure(), cancelled]); }
-    finally { signal.removeEventListener("abort", cancel); }
-    signal.throwIfAborted();
-    if (this.messageRemoved(key) || (scope && !this.cacheReadable(scope, key, revision))) throw new Error("attachment_unavailable");
+    if (!this.sessionId) throw new Error("disconnected");
+    if (this.scope && !this.cacheReadable(this.scope, key, this.cacheRevision)) throw new Error("attachment_unavailable");
     const room = this.rooms.find(room => room.id === key.roomId);
-    if (!this.current(runtime) || !room || !can(room, "read")) throw new Error("room_unavailable");
-    if (!this.matchesRead(key, attachment)) throw new Error("attachment_unavailable");
+    if (!room || !can(room, "read")) throw new Error("room_unavailable");
     if (source && room.available) this.withdraw(source, true);
     let entry = this.sinks.get(id);
     if (entry?.clearing) throw new Error("attachment_unavailable");
@@ -664,7 +601,7 @@ export class ChannelAttachments {
       if (!room.available) throw new Error("room_unavailable");
       const consumers = new Set<symbol>();
       const plan = this.filePlan(key);
-      entry = { key, attachment, consumers, ready: this.createSink(runtime, key, consumers),
+      entry = { key, attachment, consumers, ready: this.createSink(key, consumers),
         progress: { received: 0, total: attachment.size, state: plan ? this.transferState(plan) : "waiting" } };
       this.sinks.set(id, entry);
       this.requestReceive(entry);
@@ -675,20 +612,21 @@ export class ChannelAttachments {
       const cleanup = () => { signal.removeEventListener("abort", cancel); active.consumers.delete(consumer); };
       const cancel = () => {
         cleanup(); reject(aborted());
-        if (!active.consumers.size) void this.stopSink(active, aborted(), runtime);
+        if (!active.consumers.size) void this.stopSink(active, aborted());
       };
       signal.addEventListener("abort", cancel, { once: true });
       active.ready.then(sink => sink.promise).then(file => { cleanup(); resolve(file); }, error => { cleanup(); reject(error); });
       if (signal.aborted) cancel();
     });
   }
-  private async createSink(runtime: Runtime, key: ChannelFileKey, consumers: Set<symbol>): Promise<Sink> {
+  private async createSink(key: ChannelFileKey, consumers: Set<symbol>): Promise<Sink> {
+    const lifetime = this.lifetime;
     const storage = this.transferStorage ??= openTransferStorage();
     const { directory } = await storage.catch(error => {
       if (this.transferStorage === storage) this.transferStorage = undefined;
       return throwStorageError(error, "file_storage_unavailable");
     });
-    runtime.lifetime.signal.throwIfAborted();
+    lifetime.signal.throwIfAborted();
     const name = crypto.randomUUID(), file = await directory.getFileHandle(name, { create: true }).catch(throwStorageError);
     let writer: FileSystemWritableFileStream;
     try { writer = await file.createWritable(); }
@@ -697,128 +635,97 @@ export class ChannelAttachments {
     const promise = new Promise<File>((yes, no) => { resolve = yes; reject = no; });
     void promise.catch(() => {});
     const sink: Sink = { lifetime: new AbortController(), directory, name, file, writer, complete: false, tail: Promise.resolve(), promise, resolve, reject };
-    if (!this.current(runtime) || !consumers.size || this.sinks.get(fileKeyString(key))?.consumers !== consumers) {
+    if (lifetime.signal.aborted || !consumers.size || this.sinks.get(fileKeyString(key))?.consumers !== consumers) {
       await this.disposeSink(sink, aborted()); throw aborted();
     }
     try {
-      this.invoke(runtime, () => runtime.delivery.start(JSON.stringify(key)));
+      await this.delivery.startDownload(key);
       return sink;
     } catch (error) {
-      if (this.sinks.get(fileKeyString(key))?.consumers === consumers) void this.cancelDelivery(key, runtime);
+      if (this.sinks.get(fileKeyString(key))?.consumers === consumers) this.delivery.cancelDownload(key);
       await this.disposeSink(sink, errorOf(error)); throw error;
     }
   }
-  private effects(runtime: Runtime, effects: Effect[], peer?: string): void {
-    const failedResponses = new Set<string>();
-    for (const effect of effects) {
-      const key = "key" in effect ? effect.key : effect.control.key;
-      const request = effect.type === "send_chunk" || effect.type === "cancel_chunks"
-        ? JSON.stringify([effect.peer, key.roomId, key.messageSeq, key.attachmentId, effect.offset, effect.requestId]) : undefined;
-      if (effect.type === "cancel_chunks") {
-        this.cancelChunks?.(effect.peer, request!);
-      } else if (effect.type === "send_control" || effect.type === "send_chunk") {
-        const peer = effect.peer, isError = effect.type === "send_control" && effect.control.type === "error";
-        const terminal = isError || (effect.type === "send_control" && effect.control.type === "cancel");
-        const kind = effect.type === "send_control" ? "control" : "chunk";
-        const data = effect.type === "send_control" ? JSON.stringify(effect.control) : effect.frame;
-        const allowed = () => this.current(runtime) && (request === undefined || !failedResponses.has(request))
-          && this.rooms.some(room => room.id === key.roomId && can(room, "read") && room.available)
-          && this.roomPeers.some(([id, rooms]) => id === peer && rooms.includes(key.roomId))
-          && (terminal || !this.messageRemoved(key) && this.plans.some(plan => plan.roomId === key.roomId && plan.messageSeq === key.messageSeq
-            && plan.attachment.id === key.attachmentId && (plan.upstream === peer || plan.downstream.includes(peer))));
-        void this.sendData(peer, kind, data, allowed, request)
-          .catch(error => {
-            if (terminal || !this.current(runtime)) return;
-            if (request !== undefined) {
-              if (failedResponses.has(request)) return;
-              failedResponses.add(request);
-              this.cancelChunks?.(peer, request);
-            }
-            const code = errorOf(error).message;
-            this.invoke(runtime, () => runtime.delivery.peer_failed(JSON.stringify(key), peer,
-              effect.type === "send_control" ? effect.control.requestId : effect.requestId, code === "data_channel_busy" ? "file_transfer_busy" : code));
-          });
-      } else if (effect.type === "read") {
-        const id = fileKeyString(key), source = this.sources.get(id);
-        const failed = () => {
-          if (!this.current(runtime)) return;
-          const effects = runtime.delivery.request_failed(JSON.stringify(key), effect.requestId, "file_source_unavailable") as Effect[];
-          // A cancelled range can still discover that this holder has lost its file.
-          if (source) this.withdraw(source);
-          this.effects(runtime, effects);
-        };
-        if (!source) { failed(); continue; }
-        const original = source.file;
-        const read = (file: File) => file.slice(effect.offset, effect.offset + effect.length).arrayBuffer();
-        const deliver = (bytes: ArrayBuffer) => this.invoke(runtime, () =>
-          runtime.delivery.read_result(JSON.stringify(key), BigInt(effect.offset), effect.requestId, new Uint8Array(bytes)));
-        void read(original).then(deliver, () => {
-          if (source.selectedFile === original) source.selectedFile = undefined;
-          // Retention can adopt a readable copy while the selected file's read is pending.
-          if (this.current(runtime) && this.sources.get(id) === source && source.file !== original) {
-            return read(source.file).then(deliver, failed);
-          }
-          failed();
-        });
-      } else {
-        const entry = this.sinks.get(fileKeyString(key));
-        if (!entry) continue;
-        const sinkFailed = (error: unknown) => { void this.stopSink(entry, errorOf(error)); };
-        void entry.ready.then(sink => {
-          if (entry.clearing) return;
-          if (effect.type === "failed") { if (!sink.complete) return this.stopSink(entry, new Error(effect.code)); return; }
-          sink.tail = sink.tail.then(async () => {
-            if (this.sinks.get(fileKeyString(key)) !== entry || !entry.progress) return;
-            sink.lifetime.signal.throwIfAborted();
-            if (effect.type === "write") {
-              const bytes = effect.bytes;
-              await sink.writer.write({ type: "write", position: effect.offset, data: bytes }).catch(throwStorageError);
-              sink.lifetime.signal.throwIfAborted();
-              if (!this.current(runtime) || this.sinks.get(fileKeyString(key)) !== entry) return;
-              // Count the completed write even when the selected upstream is no longer live.
-              const progress = entry.progress, plan = this.filePlan(key);
-              const receiving = progress.state === "receiving" || (peer !== undefined && plan?.upstream === peer);
-              entry.progress = { ...progress, received: effect.offset + bytes.length, state: this.transferState(plan, receiving) };
-              this.changed();
-              this.invoke(runtime, () => runtime.delivery.written(JSON.stringify(key), BigInt(effect.offset), bytes.length));
-            } else {
-              // Complete is emitted only after shared Rust verifies the digest and written ranges.
-              entry.receive = undefined;
-              entry.progress = { ...entry.progress, state: "finishing" }; this.changed();
-              await sink.writer.close().catch(throwStorageError); sink.lifetime.signal.throwIfAborted();
-              const file = await sink.file.getFile();
-              sink.lifetime.signal.throwIfAborted();
-              if (!this.current(runtime) || this.sinks.get(fileKeyString(key)) !== entry) return;
-              if (file.size !== entry.attachment.size) throw new Error("file_size_mismatch");
-              sink.complete = true;
-              const retained = await this.retain(key, entry.attachment, file,
-                () => this.sinks.get(fileKeyString(key)) === entry);
-              sink.lifetime.signal.throwIfAborted();
-              if (!this.current(runtime) || this.sinks.get(fileKeyString(key)) !== entry || entry.clearing || this.messageRemoved(key)) return;
-              const readable = retained ?? file;
-              entry.progress = null;
-              this.installSource({ key, attachment: entry.attachment, file: readable, status: idle, storage: retained ? "retained" : "session-cache" });
-              void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {}); sink.resolve(readable);
-              if (retained) {
-                try {
-                  await sink.directory.removeEntry(sink.name);
-                  await this.stopSink(entry, "released");
-                }
-                catch { /* The existing temporary owner retries cleanup on reset. */ }
-              }
-            }
-          }).catch(sinkFailed);
-        }).catch(sinkFailed);
+  /** Reads a held file for the engine. A file this session can no longer read is withdrawn. */
+  async read(key: ChannelFileKey, offset: number, length: number): Promise<Uint8Array> {
+    const id = fileKeyString(key), source = this.sources.get(id);
+    if (!source) throw new Error("file_source_unavailable");
+    const original = source.file;
+    const read = async (file: File) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+    try { return await read(original); }
+    catch (error) {
+      if (source.selectedFile === original) source.selectedFile = undefined;
+      // Retention can adopt a readable copy while the selected file's read is pending.
+      if (this.sources.get(id) === source && source.file !== original) {
+        try { return await read(source.file); } catch { /* Withdrawn below. */ }
       }
+      this.withdraw(source);
+      throw error;
     }
   }
-  private async cancelDelivery(key: ChannelFileKey, runtime?: Runtime): Promise<void> {
-    try {
-      const owner = runtime ?? await this.runtime;
-      if (owner) this.invoke(owner, () => owner.delivery.cancel(JSON.stringify(key)));
-    } catch { /* Local file cleanup still owns the writer and its pending writes. */ }
+  /** One write at a time, in file order; the sink answers with `written`, or fails and cancels the download. */
+  write(key: ChannelFileKey, offset: number, bytes: Uint8Array<ArrayBuffer>, peer?: string): void {
+    this.sinkWork(key, async (entry, sink) => {
+      await sink.writer.write({ type: "write", position: offset, data: bytes }).catch(throwStorageError);
+      sink.lifetime.signal.throwIfAborted();
+      if (this.sinks.get(fileKeyString(key)) !== entry || !entry.progress) return;
+      // Count the completed write even when the selected upstream is no longer live.
+      const progress = entry.progress, plan = this.filePlan(key);
+      const receiving = progress.state === "receiving" || (peer !== undefined && plan?.upstream === peer);
+      entry.progress = { ...progress, received: offset + bytes.length, state: this.transferState(plan, receiving) };
+      this.changed();
+      this.delivery.written(key, offset, bytes.length);
+    });
   }
-  private async stopSink(entry: PendingSink, reason: Error | "clear" | "released", runtime?: Runtime): Promise<void> {
+  /** Emitted only after the shared Rust reader has verified the digest of every written byte. */
+  complete(key: ChannelFileKey): void {
+    this.sinkWork(key, async (entry, sink) => {
+      entry.receive = undefined;
+      entry.progress = { ...entry.progress!, state: "finishing" }; this.changed();
+      await sink.writer.close().catch(throwStorageError); sink.lifetime.signal.throwIfAborted();
+      const file = await sink.file.getFile();
+      sink.lifetime.signal.throwIfAborted();
+      if (this.sinks.get(fileKeyString(key)) !== entry) return;
+      if (file.size !== entry.attachment.size) throw new Error("file_size_mismatch");
+      sink.complete = true;
+      const retained = await this.retain(key, entry.attachment, file,
+        () => this.sinks.get(fileKeyString(key)) === entry);
+      sink.lifetime.signal.throwIfAborted();
+      if (this.sinks.get(fileKeyString(key)) !== entry || entry.clearing || this.messageRemoved(key)) return;
+      const readable = retained ?? file;
+      entry.progress = null;
+      this.installSource({ key, attachment: entry.attachment, file: readable, status: idle, storage: retained ? "retained" : "session-cache" });
+      void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {}); sink.resolve(readable);
+      if (retained) {
+        try {
+          await sink.directory.removeEntry(sink.name);
+          await this.stopSink(entry, "released");
+        }
+        catch { /* The existing temporary owner retries cleanup on reset. */ }
+      }
+    });
+  }
+  failed(key: ChannelFileKey, code: string): void {
+    const entry = this.sinks.get(fileKeyString(key));
+    void entry?.ready.then(sink => {
+      if (!entry.clearing && !sink.complete) return this.stopSink(entry, new Error(downloadFailures[code] ?? code));
+    }).catch(() => {});
+  }
+  /** Queues work on the download's sink; a failure stops the sink, which cancels the download. */
+  private sinkWork(key: ChannelFileKey, work: (entry: PendingSink, sink: Sink) => Promise<void>): void {
+    const entry = this.sinks.get(fileKeyString(key));
+    if (!entry) return;
+    const sinkFailed = (error: unknown) => { void this.stopSink(entry, errorOf(error)); };
+    void entry.ready.then(sink => {
+      if (entry.clearing) return;
+      sink.tail = sink.tail.then(async () => {
+        if (this.sinks.get(fileKeyString(key)) !== entry || !entry.progress) return;
+        sink.lifetime.signal.throwIfAborted();
+        await work(entry, sink);
+      }).catch(sinkFailed);
+    }).catch(sinkFailed);
+  }
+  private async stopSink(entry: PendingSink, reason: Error | "clear" | "released"): Promise<void> {
     const { key } = entry, id = fileKeyString(key);
     if (this.sinks.get(id) !== entry) return;
     const clearFile = reason === "clear";
@@ -829,7 +736,7 @@ export class ChannelAttachments {
     const authorized = this.rooms.some(room => room.id === key.roomId && can(room, "read"));
     if (authorized) this.changed(); // Room loss and reset publish the whole update.
     if (reason === "released") return;
-    void this.cancelDelivery(key, runtime);
+    this.delivery.cancelDownload(key);
     if (authorized) void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {});
     const disposals = this.sinkDisposals;
     const disposal = entry.ready.then(sink => this.disposeSink(sink, clearFile ? aborted() : reason, clearFile), () => {});
@@ -846,13 +753,12 @@ export class ChannelAttachments {
     }
   }
   reset(): void {
-    clearTimeout(this.expiry); this.expiry = undefined;
     this.lifetime.abort();
-    if (this.runtime) void this.runtime.then(runtime => runtime.delivery.free()).catch(() => {});
+    this.delivery.setFiles([]);
     const downloads = [...this.downloads.values()];
     this.availability.disconnect();
     this.retainedClears.clear();
-    this.savedReceipts.clear(); this.sources.clear(); this.downloads.clear(); this.runtime = null; this.plans = []; this.rooms = []; this.roomPeers = []; this.sessionId = null; this.scope = null; this.store = null;
+    this.savedReceipts.clear(); this.sources.clear(); this.downloads.clear(); this.plans = []; this.rooms = []; this.sessionId = null; this.scope = null; this.store = null;
     // Abort handlers run synchronously and must not send cancellation for the retired session.
     for (const entry of this.sinks.values()) void this.stopSink(entry, aborted());
     for (const download of downloads) download.controller.abort();

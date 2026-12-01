@@ -1,6 +1,5 @@
 use crate::wire::{FlowBinding, FlowState, PairInfo, UdpPreparation};
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -294,20 +293,6 @@ impl TransportBook {
                     .get(key)
                     .is_some_and(|(edge, _)| **edge == pending.edge)
         });
-        // An activity can leave a pair with only standby interest.
-        let mut standby: Vec<_> = self
-            .discovery
-            .keys()
-            .filter_map(|&key| {
-                let interest = self.pairs[&key].interest;
-                (interest <= Interest::Room).then_some((Reverse(interest), key))
-            })
-            .collect();
-        standby.sort_unstable();
-        for (_, key) in standby.into_iter().skip(1) {
-            self.release(key);
-        }
-
         self.trim_standby(&degree_limit);
         let mut prefixes = BTreeMap::<_, Vec<_>>::new();
         for (edge, prefix) in completions {
@@ -555,18 +540,6 @@ impl TransportBook {
                     || (replace_activity && pair.interest == Interest::Activity))
         };
         let mut victims = BTreeSet::new();
-        if discovery.is_some() && priority <= Interest::Room {
-            if let Some(&standby) = self
-                .discovery
-                .keys()
-                .find(|key| self.pairs[key].interest <= Interest::Room)
-            {
-                if !reclaimable(&standby, &self.pairs[&standby]) {
-                    return false;
-                }
-                victims.insert(standby);
-            }
-        }
         let incident = |key: PairKey, endpoint| key.0 == endpoint || key.1 == endpoint;
         if discovery.is_some_and(|(_, _, limited)| limited) {
             for endpoint in [key.0, key.1] {

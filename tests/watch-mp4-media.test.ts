@@ -1,4 +1,5 @@
-﻿import { afterEach, expect, test, vi } from "vitest";
+﻿import "./fixtures/wasm-runtime";
+import { afterEach, expect, test, vi } from "vitest";
 import type { Movie, Track } from "mp4box";
 import { isWatchMp4, WatchMp4Media } from "../src/client/channel/watch-mp4-media";
 import { HTMLVideoMedia, canReceivePeerWatch, createResourceWatchMedia } from "../src/client/channel/watch-media";
@@ -237,6 +238,7 @@ test.each([false, true])("MP4 module load failure never falls through to the URL
   const load = vi.fn(() => loading);
   vi.doMock("mp4box", load);
   try {
+    await import("./fixtures/wasm-runtime");
     const { createResourceWatchMedia } = await import("../src/client/channel/watch-media");
     setup(); const register = worker(), lifetime = new AbortController();
     const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first, { hlsDeadlineOwner: "reader" });

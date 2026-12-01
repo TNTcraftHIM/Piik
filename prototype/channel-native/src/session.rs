@@ -729,7 +729,7 @@ pub enum HostCommand {
     },
     RegisterWatchReader {
         resource_id: Uuid,
-        reader: Arc<dyn crate::watch::Reader>,
+        reader: Arc<dyn crate::byte_delivery::Reader>,
         result: oneshot::Sender<Result<WatchReaderRegistration, String>>,
     },
     RevokeWatchReader {

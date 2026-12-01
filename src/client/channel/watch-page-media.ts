@@ -8,7 +8,7 @@ import { debugEvent } from "../lib/debug";
 
 export interface WatchIndexedChoice { candidate: NativePageIndexedCandidate; inspection?: IndexedTrackInspection; error?: string }
 export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: NativePageMpdCatalog; error?: string }
-export interface WatchMediaSources { choices: readonly NativePageMediaChoice[]; indexed: readonly WatchIndexedChoice[]; mpd: readonly WatchMpdChoice[]; error?: string; retryIndexed?: () => Promise<void> }
+export interface WatchMediaSources { currentChoiceId?: string | null; currentURL?: string | null; choices: readonly NativePageMediaChoice[]; indexed: readonly WatchIndexedChoice[]; mpd: readonly WatchMpdChoice[]; error?: string; retryIndexed?: () => Promise<void> }
 
 export function directForwardMediaURL(choice: NativePageMediaChoice): string | undefined {
   if ((choice.format === "file" || choice.format === "hls") && watchSourceSchema.safeParse({ kind: "media", url: choice.displayURL }).success) return choice.displayURL;
@@ -31,7 +31,7 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
         dirty = false;
         try {
           signal.throwIfAborted();
-          const { choices, indexedCandidates, mpdCandidates } = await page.mediaSources(candidateId, signal);
+          const { currentChoiceId, currentURL, choices, indexedCandidates, mpdCandidates } = await page.mediaSources(candidateId, signal);
           signal.throwIfAborted();
           if (dirty) continue;
           inspecting = new AbortController();
@@ -48,7 +48,7 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
           }));
           checking.throwIfAborted();
           const mpd = mpdCandidates.map(candidate => ({ ...current.mpd.find(value => value.candidate.id === candidate.id), candidate }));
-          current = { choices, indexed, mpd, retryIndexed: indexed.some(choice => choice.error) ? retryIndexed : undefined };
+          current = { currentChoiceId, currentURL, choices, indexed, mpd, retryIndexed: indexed.some(choice => choice.error) ? retryIndexed : undefined };
         } catch (error) {
           signal.throwIfAborted();
           if (dirty) continue;

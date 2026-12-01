@@ -585,7 +585,7 @@ fn cold_voice_file_and_watch_byte_repair_use_the_only_room_reader() {
 
 fn deliver_repaired_file(network: &RoomNetwork, peers: [(Uuid, Uuid); 3]) {
     use piik_channel_core::{
-        file_delivery::{FileDelivery, FileEffect},
+        byte_delivery::{ByteDelivery, ByteEffect, BytePlan, ByteReply},
         file_room::FileKey,
     };
     use std::collections::{BTreeMap, VecDeque};
@@ -602,50 +602,52 @@ fn deliver_repaired_file(network: &RoomNetwork, peers: [(Uuid, Uuid); 3]) {
     let mut nodes = BTreeMap::new();
     for (socket, session) in peers {
         let state = network.state(socket);
-        let mut node = FileDelivery::new(session);
+        let mut node = ByteDelivery::new();
         let neighbors = state
             .pairs
             .iter()
             .map(|p| (p.peer_id, p.rooms.clone()))
             .collect();
-        assert!(node.update(state.files.clone(), neighbors, 0).is_empty());
+        let plans = state
+            .files
+            .iter()
+            .map(|plan| BytePlan::file(plan, session))
+            .collect();
+        assert!(node.update(plans, neighbors).is_empty());
         nodes.insert(session, node);
     }
     let mut queue = VecDeque::new();
-    for effect in nodes.get_mut(&receiver_id).unwrap().start(key) {
+    for effect in nodes.get_mut(&receiver_id).unwrap().start_download(key) {
         queue.push_back((receiver_id, effect));
     }
     let mut received = Vec::new();
     let mut completed = false;
     while let Some((from, effect)) = queue.pop_front() {
         let (owner, next) = match effect {
-            FileEffect::SendControl { peer, control } => (
-                peer,
-                nodes.get_mut(&peer).unwrap().control(from, control, 0),
-            ),
-            FileEffect::SendChunk { peer, frame, .. } => (
+            ByteEffect::SendControl { peer, control } => {
+                (peer, nodes.get_mut(&peer).unwrap().control(from, control))
+            }
+            ByteEffect::SendChunk { peer, frame, .. } => (
                 peer,
                 nodes.get_mut(&peer).unwrap().chunk(from, &frame).unwrap(),
             ),
-            FileEffect::Read {
-                key,
+            ByteEffect::Read {
                 offset,
                 length,
                 request_id,
+                ..
             } => {
                 assert_eq!(from, source_id);
-                let range = offset as usize..offset as usize + length;
+                let reply = ByteReply {
+                    bytes: bytes[offset as usize..offset as usize + length].to_vec(),
+                    ..ByteReply::default()
+                };
                 (
                     from,
-                    nodes.get_mut(&from).unwrap().read_result(
-                        &key,
-                        offset,
-                        request_id,
-                        bytes[range].to_vec(),
-                    ),
+                    nodes.get_mut(&from).unwrap().read_result(request_id, reply),
                 )
             }
-            FileEffect::Write { key, offset, bytes } => {
+            ByteEffect::Write { key, offset, bytes } => {
                 assert_eq!(from, receiver_id);
                 assert_eq!(offset as usize, received.len());
                 received.extend_from_slice(&bytes);
@@ -657,13 +659,18 @@ fn deliver_repaired_file(network: &RoomNetwork, peers: [(Uuid, Uuid); 3]) {
                         .written(&key, offset, bytes.len()),
                 )
             }
-            FileEffect::Complete { .. } => {
+            ByteEffect::Complete { .. } => {
                 assert_eq!(from, receiver_id);
                 completed = true;
                 continue;
             }
-            FileEffect::CancelChunks { .. } => continue,
-            FileEffect::Failed { code, .. } => panic!("file transfer failed: {code}"),
+            ByteEffect::DropScope { .. }
+            | ByteEffect::DropRequest { .. }
+            | ByteEffect::CancelRead { .. } => continue,
+            ByteEffect::DownloadFailed { code, .. } => panic!("file transfer failed: {code}"),
+            effect @ (ByteEffect::Received { .. } | ByteEffect::Failed { .. }) => {
+                panic!("only the file reader asks here: {effect:?}")
+            }
         };
         queue.extend(next.into_iter().map(|effect| (owner, effect)));
     }

@@ -44,17 +44,17 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Capture lifetime across App/Web versions.** Require the controlling
-  page to request retention across a Native session change. Older pages keep
-  session-bound capture. Verify that ordinary and retained captures remain
-  stoppable after rejoin, including when only Native signaling reconnects.
-- [ ] **Voice-overlay pointer entry.** Verify the first pointer activation of
-  the main-window overlay control with its tooltip visible. Keep opening,
-  editing, pinning and returning on the same window owner.
+- [ ] **Retained capture viewing continuity.** Separate signaling recovery from
+  the lifetime of working peer media. Verify current connection evidence across
+  session resume and collection, local Stop while disconnected, and viewing
+  continuation without another Watch action. Whole-site recovery remains a
+  separate design question.
 - [ ] **App entry and invitation feedback.** Complete first approval without a
   page reload, keep the App action label stable, and show pending link checks.
-  Distinguish public-address preparation from failure in room invitations using
-  the existing publisher state. Mobile entry responsiveness follows desktop work.
+  Retest the reported Cloudflare startup exit using the new diagnostic stage
+  on the affected network. Verify running-site address replacement from the
+  matching App package without ending the local room. Mobile entry
+  responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Verify the opt-in timing report during a real delayed
@@ -110,10 +110,6 @@ maintenance line.
   action. Keep member-site field acceptance separate.
   Verify changing the selected video or its media source through private
   preview, confirmation and cancellation on the reporting website.
-  Prevent automatic selection of an advertisement from the selected player's
-  frame. Resource request order does not associate a blob player with its video;
-  establish that association or validate a selection policy on actual sources
-  before adopting a duration cutoff.
   If the original webpage closes when a viewer joins, correlate its stop reason
   with the activity, selected page and first App control close on the reporting
   Windows setup. [Original-page controls](./verification-status.md#current-evidence)

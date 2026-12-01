@@ -64,7 +64,7 @@ export function ChannelVoiceRooms({ channel, state, joined, browsingRoomId, onBr
 
   const others = density !== "rows" && listed.length > 0 && <ChannelVoiceRoomDisclosure
     count={listed.length} layoutAnchor={density === "rail" ? layout : undefined}>{rows}</ChannelVoiceRoomDisclosure>;
-  return <div ref={layout} data-density={density} className="c3-voice-room-layout" role="region" aria-label={label}>
+  return <div ref={layout} data-density={density} className="c3-voice-room-layout" data-tooltip-controls role="region" aria-label={label}>
     {density === "rows" && <div className="c3-voice-rooms-head"><h3 className="c3-voice-rooms-heading">{label}</h3><span ref={toolsHome} className="c3-voice-tools-home" /></div>}
     {/* In a bar the other rooms stand between the room's name and its controls; in the rail they end the column. */}
     {direct && row(direct, true, true, undefined, density === "bar" ? others : undefined)}
@@ -86,7 +86,7 @@ function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
       <Btn icon="headphones" size="compact" quiet cap={{ text: "+" + count }}
         title={{ text: label }} textTooltip hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
     </span>
-    <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={label} className="lr-anchored-card c3-voice-rooms-popover"
+    <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={label} className="lr-anchored-card c3-voice-rooms-popover" data-tooltip-controls
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       {children(open, () => panel.current?.hidePopover())}
     </div>

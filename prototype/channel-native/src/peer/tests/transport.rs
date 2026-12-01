@@ -122,7 +122,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         tx: commands,
     };
     let state = Arc::new(AtomicU8::new(PeerState::Connected as u8));
-    let data = crate::data::DataLink::new(pair, state.clone(), driver.events.clone());
+    let data = crate::data::DataLink::new(pair, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
         desired_bps: Some(0),
@@ -369,8 +369,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         )
         .await;
     }
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     result
 }
@@ -397,7 +396,7 @@ async fn install_retirement_pair(
         tx: commands,
     };
     let state = Arc::new(AtomicU8::new(PeerState::Connected as u8));
-    let data = crate::data::DataLink::new(id, state.clone(), driver.events.clone());
+    let data = crate::data::DataLink::new(id, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
         desired_bps: Some(0),
@@ -534,8 +533,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
         "Driver shutdown must join the removed Pair reader"
     );
     assert!(driver.retiring_pair.is_none());
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     Ok(())
 }
@@ -552,7 +550,7 @@ async fn failed_pair_retirement_reports_child_panic_after_sibling_closes() -> Re
     let mut peers = NativePeers {
         #[cfg(feature = "capture")]
         capture_owner: None,
-        watches: driver.watches.receiver(),
+        bytes: driver.bytes.receiver(),
         cancel,
         input: mpsc::channel(1).0,
         task: tokio::spawn(async move { Ok(driver.close().await?) }),
@@ -1851,18 +1849,14 @@ async fn rebinding_writer_preserves_messages_queued_for_current_channel() -> Res
     }
 
     let (failures, mut failed) = mpsc::channel(8);
-    let link = DataLink::new(
-        left.pair,
-        Arc::new(AtomicU8::new(PeerState::Connected as u8)),
-        failures,
-    );
+    let link = DataLink::new(left.pair, failures);
     let result = async {
         let senders = link.senders();
         let old_ready = link.bind(Lane::Control, Uuid::new_v4(), old);
         ensure!(old_ready.set(true));
-        let (_, scope, _lease) = message("scope owner")?;
+        let (_, scope) = message("scope owner")?;
         let record = |tag: &str| -> Result<Message> {
-            let (bytes, _, _) = message(tag)?;
+            let (bytes, _) = message(tag)?;
             Ok(Message {
                 bytes,
                 scope: scope.clone(),
@@ -2256,7 +2250,7 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
                 presentation: false, selected: true,
             }], outgoing: vec![],
         };
-        driver.update(vec![plan.clone()], vec![screen.clone()], vec![]).await;
+        driver.update(vec![plan.clone()], vec![screen.clone()], vec![], vec![]).await;
         let rtc = driver.pairs[&id].pc.clone();
         let job = driver.preparings[&id].task.abort_handle();
 
@@ -2287,19 +2281,18 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
             completed.task.abort();
             let _ = (&mut completed.task).await;
             let [(winner, port), _other] = loopback_winners(id).await?;
-            driver.update(vec![], vec![], vec![]).await;
-            driver.update(vec![plan], vec![], vec![]).await;
+            driver.update(vec![], vec![], vec![], vec![]).await;
+            driver.update(vec![plan], vec![], vec![], vec![]).await;
             ensure!(driver.pairs[&id].pc.instance != rtc.instance);
             driver.prepared(completed, Ok(Ok(winner))).await;
             let _released = std::net::UdpSocket::bind(port)?;
             driver.pairs[&id].pc.connection_metrics().await?;
         }
-        driver.update(vec![], vec![], vec![]).await;
+        driver.update(vec![], vec![], vec![], vec![]).await;
         ensure!(job.is_finished());
         peer.close().await?;
         remote.close().await;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         servers.shutdown().await;
     }

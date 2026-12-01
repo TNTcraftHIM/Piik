@@ -1,8 +1,8 @@
 use piik_channel_core::{
+    byte_delivery::ByteControl,
     conversation::{decode_control, encode_control, ControlFrame},
-    file_delivery::FileControl,
     file_room::FileKey,
-    watch_delivery::{WatchControl, WatchKey},
+    wire::WatchKey,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -29,19 +29,19 @@ fn peer_control_reader_accepts_each_known_form_and_validates_its_role() {
             fn known(frame: &ControlFrame) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
                 match frame {
                     $($family($ty::$op { .. }) => Some($meta),)+
-                    File(FileControl::Unknown(_)) | Watch(WatchControl::Unknown(_)) => None,
+                    File(ByteControl::Unknown(_)) | Watch(ByteControl::Unknown(_)) => None,
                 }
             }
             let $frames = [$( $family($ty::$op { $($fields)* }) ),+];
         };
     }
     specimens! { frames;
-        File(FileControl::Pull { key: file.clone(), request_id, offset: 64 }) => ("file", "pull", "request", "offset"),
-        File(FileControl::Cancel { key: file.clone(), request_id, offset: 64 }) => ("file", "cancel", "notice", "offset"),
-        File(FileControl::Error { key: file, request_id, code: "file_transfer_busy".into() }) => ("file", "error", "reply", "code"),
-        Watch(WatchControl::Pull { key: watch.clone(), request_id, offset: 7, length: 1 }) => ("watch", "pull", "request", "length"),
-        Watch(WatchControl::Cancel { key: watch.clone(), request_id }) => ("watch", "cancel", "notice", "requestId"),
-        Watch(WatchControl::Error { key: watch, request_id, code: "watch_read_busy".into() }) => ("watch", "error", "reply", "code"),
+        File(ByteControl::Pull { key: file.clone(), request_id, offset: 64, length: 1 }) => ("file", "pull", "request", "length"),
+        File(ByteControl::Cancel { key: file.clone(), request_id }) => ("file", "cancel", "notice", "requestId"),
+        File(ByteControl::Error { key: file, request_id, code: "busy".into() }) => ("file", "error", "reply", "code"),
+        Watch(ByteControl::Pull { key: watch.clone(), request_id, offset: 7, length: 1 }) => ("watch", "pull", "request", "offset"),
+        Watch(ByteControl::Cancel { key: watch.clone(), request_id }) => ("watch", "cancel", "notice", "requestId"),
+        Watch(ByteControl::Error { key: watch, request_id, code: "busy".into() }) => ("watch", "error", "reply", "code"),
     }
     for frame in frames {
         let (kind, operation, role, required) = known(&frame).unwrap();

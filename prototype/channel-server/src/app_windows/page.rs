@@ -66,6 +66,7 @@ enum PageEvent {
         media: Uuid,
         resource: String,
         revision: u64,
+        url: Option<String>,
         event: MediaEvent,
     },
     Reply {
@@ -599,7 +600,7 @@ impl Pages {
                         if let Some(id) = candidate_id {
                             media.candidate_choice(id, choice_id, indexed)
                         } else {
-                            media.sources(selected.frame, &selected.source.resource);
+                            media.sources(selected.frame, selected.source.url.as_deref().unwrap_or(""));
                             media.choice(choice_id, indexed).map(|choice| (choice, media.retired.subscribe()))
                         }
                     }.ok_or_else(|| anyhow!("watch_resource_unavailable"))?;
@@ -746,7 +747,8 @@ impl Pages {
                     .map(|c| {
                         let views = page.views.borrow();
                         let mut media = views[&c.view].media.borrow_mut();
-                        match candidate_id { Some(id) => media.candidate_sources(id, c.frame, &c.source.resource), None => media.sources(c.frame, &c.source.resource) }
+                        let current = c.source.url.as_deref().unwrap_or("");
+                        match candidate_id { Some(id) => media.candidate_sources(id, c.frame, current), None => media.sources(c.frame, current) }
                     })
                     .ok_or_else(|| "page_candidate_unavailable".into());
                 let _ = reply.send(result);
@@ -983,6 +985,7 @@ impl Pages {
                 media,
                 resource,
                 revision,
+                url,
                 event,
             } => {
                 let Some(candidate_id) = media_candidate_id(&page.candidates, view_key, message.frame, media) else { return };
@@ -1001,6 +1004,7 @@ impl Pages {
                     candidate.source.revision = revision;
                     candidate.source.resource = resource;
                 }
+                candidate.source.set_current_url(url);
                 page.emit(json!({"type":"page_sample","pageId":page.id,"candidateId":candidate_id,"event":event}));
             }
             PageEvent::Blocked { media } => {
@@ -1119,6 +1123,10 @@ fn retire_changed_candidate(
 }
 
 impl ReportedCandidate {
+    fn set_current_url(&mut self, url: Option<String>) {
+        self.url = url.filter(|url| url == &self.resource && page::valid_url(url));
+    }
+
     fn replaces_resource(&self, revision: u64, resource: &str) -> bool {
         self.revision != revision || !self.resource.is_empty() && self.resource != resource
     }
@@ -1157,9 +1165,8 @@ fn update_candidates(
     let selected_present = selected.is_none_or(|id| current.contains_key(&id));
     for mut source in candidates {
         source.title = source.title.chars().take(256).collect();
-        if source.url.as_ref().is_some_and(|url| !page::valid_url(url)) {
-            source.url = None;
-        }
+        let url = source.url.take();
+        source.set_current_url(url);
         if source.duration.is_some_and(|v| !v.is_finite() || v < 0.) {
             source.duration = None;
         }
@@ -1867,6 +1874,19 @@ mod candidate_tests {
         }
     }
     #[test]
+    fn repeated_declaration_waits_for_its_own_current_url() {
+        let url = "https://media.test/video.mp4";
+        let mut source = report(Uuid::new_v4(), url);
+        assert!(source.observe_resource(1, "blob:another", true, || {}));
+        source.set_current_url(Some(url.into()));
+        assert_eq!(source.url, None);
+        assert!(source.observe_resource(2, url, true, || {}));
+        source.set_current_url(None);
+        assert_eq!(source.url, None);
+        source.set_current_url(Some(url.into()));
+        assert_eq!(source.url.as_deref(), Some(url));
+    }
+    #[test]
     fn candidate_page_urls_follow_the_native_view_without_hiding_unaddressable_players() {
         let (root, popup, transient, frame) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
@@ -2017,7 +2037,7 @@ mod candidate_tests {
         let reports = |candidates, removed| PageEvent::Candidates { candidates, removed };
         for event in [
             reports(vec![report(element, "second")], vec![]),
-            PageEvent::Sample { media: element, resource: "second".into(), revision: 1, event: MediaEvent::Loadedmetadata },
+            PageEvent::Sample { media: element, resource: "second".into(), revision: 1, url: None, event: MediaEvent::Loadedmetadata },
             reports(vec![], vec![element]),
         ] {
             media.candidate_sources(id, frame, "first");

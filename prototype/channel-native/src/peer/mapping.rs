@@ -319,13 +319,13 @@ mod tests {
         let mut successor = second.clone();
         successor.id = Uuid::new_v4();
         // The normal plan update joins the removed RTC before adding its successor.
-        driver.update(vec![successor.clone()], vec![], vec![]).await;
+        driver.update(vec![successor.clone()], vec![], vec![], vec![]).await;
         let (new_local, next_updates) = started.try_recv()?;
         ensure!(updates.is_closed() && b.connection_metrics().await.is_err());
         if new_local.port() != local.port() {
             std::net::UdpSocket::bind(wildcard)?;
         }
-        driver.update(vec![], vec![], vec![]).await;
+        driver.update(vec![], vec![], vec![], vec![]).await;
         ensure!(next_updates.is_closed() && started.try_recv().is_err());
         std::net::UdpSocket::bind(SocketAddrV4::new(
             std::net::Ipv4Addr::UNSPECIFIED,
@@ -388,7 +388,7 @@ mod tests {
             candidates,
             watcher: tokio::spawn(forward(base, addresses, retired.clone())),
         });
-        let held = driver.files.hold_queue_capacity().await;
+        let held = driver.bytes.hold_queue_capacity().await;
         let mut retirement = Box::pin(
             driver.retire_pair(id, crate::diagnostics::RetirementReason::ProjectionRemoved),
         );
@@ -418,8 +418,7 @@ mod tests {
                 crate::diagnostics::RetirementReason::ProjectionRemoved,
             )
             .await;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         Ok(())
     }

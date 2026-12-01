@@ -339,8 +339,9 @@ export class ChannelTransport {
     channel.binaryType = "arraybuffer";
     channel.onmessage = ({ data }) => {
       if (!current()) return;
+      // A receiver sets no frame size of its own: the transport bounds a message.
       if (bulk && this.rooms.size && !this.dataLifetime.signal.aborted
-        && data instanceof ArrayBuffer && data.byteLength <= writer.maxFrameBytes) this.options.data?.("chunk", new Uint8Array(data));
+        && data instanceof ArrayBuffer) this.options.data?.("chunk", new Uint8Array(data));
       // Core may defer control from this pair until the room grant and plan arrive.
       else if (!bulk && typeof data === "string" && new TextEncoder().encode(data).length <= writer.maxFrameBytes) this.options.data?.("control", data);
     };
@@ -348,13 +349,13 @@ export class ChannelTransport {
     this.syncDeadline();
   }
 
-  cancelChunks(request: string): void { this.writers.get("chunk")?.cancel(request); }
+  cancelChunks(label: string): void { this.writers.get("chunk")?.cancel(label); }
 
-  async sendData(kind: "control" | "chunk", data: string | Uint8Array, allowed?: () => boolean, request?: string): Promise<void> {
+  async sendData(kind: "control" | "chunk", data: string | Uint8Array, labels?: readonly string[]): Promise<void> {
     const lifetime = this.dataLifetime.signal;
     if (!this.rooms.size || lifetime.aborted) throw new Error("peer_data_unavailable");
     if (kind === "chunk") this.ensureBulkChannel();
-    try { await this.writer(kind).send(data, allowed, request); }
+    try { await this.writer(kind).send(data, labels); }
     catch (error) {
       if (lifetime.aborted || ["failed", "closed"].includes(this.pc.connectionState)) throw new Error("peer_data_unavailable");
       throw error;
@@ -1055,7 +1056,7 @@ class ChannelWriter {
   private closed = false;
   private resume?: ReturnType<typeof setTimeout>;
   private readonly pending = new Set<{
-    data: string | Uint8Array; size: number; allowed?: () => boolean; request?: string;
+    data: string | Uint8Array; size: number; labels?: readonly string[];
     resolve: () => void; reject: (error: unknown) => void;
   }>();
   readonly maxFrameBytes: number;
@@ -1073,19 +1074,20 @@ class ChannelWriter {
     channel.addEventListener("closing", this.close);
     this.drain();
   }
-  send(data: string | Uint8Array, allowed?: () => boolean, request?: string): Promise<void> {
+  send(data: string | Uint8Array, labels?: readonly string[]): Promise<void> {
     const size = typeof data === "string" ? new TextEncoder().encode(data).length : data.byteLength;
     if (size > this.maxFrameBytes) return Promise.reject(new Error(this.kind === "control" ? "control_frame_too_large" : "file_frame_too_large"));
     if (this.closed) return Promise.reject(new Error("data_channel_unavailable"));
     if (this.pending.size >= this.maxQueuedFrames) return Promise.reject(new Error("data_channel_busy"));
     return new Promise((resolve, reject) => {
-      this.pending.add({ data, size, allowed, request, resolve, reject });
+      this.pending.add({ data, size, labels, resolve, reject });
       this.drain();
     });
   }
-  cancel(request: string): void {
+  /** Drops the queued frames that carry the label. */
+  cancel(label: string): void {
     for (const frame of this.pending) {
-      if (frame.request !== request) continue;
+      if (!frame.labels?.includes(label)) continue;
       this.pending.delete(frame);
       frame.resolve();
     }
@@ -1098,10 +1100,6 @@ class ChannelWriter {
       if (channel.bufferedAmount + frame.size > DATA_SEND_BUFFER_BYTES) break;
       this.pending.delete(frame);
       try {
-        if (frame.allowed && !frame.allowed()) {
-          frame.reject(new Error("room_unavailable"));
-          continue;
-        }
         if (typeof frame.data === "string") channel.send(frame.data);
         else channel.send(frame.data as Uint8Array<ArrayBuffer>);
         frame.resolve();

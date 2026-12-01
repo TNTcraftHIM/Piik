@@ -109,7 +109,7 @@ test.each([
   const files = vi.fn(() => JSON.stringify(fileLimits));
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: initialize,
     attachment_limits: files } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
-  const props = { ...conversationProps([1]), attachmentsAvailable, attachments: new ChannelAttachments(vi.fn(), vi.fn()),
+  const props = { ...conversationProps([1]), attachmentsAvailable, attachments: new ChannelAttachments(vi.fn(), { setFiles: vi.fn(), startDownload: vi.fn(), cancelDownload: vi.fn(), written: vi.fn() }),
     users: [{ id: "author", name: "Ada", version: "a".repeat(64) }] };
   const { container, root, button, retry } = mountComposer();
   const filesUnavailable = attachmentsAvailable;
@@ -132,7 +132,7 @@ test.each([
 });
 
 test("changing upload capability retires the old file limits read", async () => {
-  const attachments = new ChannelAttachments(vi.fn(), vi.fn());
+  const attachments = new ChannelAttachments(vi.fn(), { setFiles: vi.fn(), startDownload: vi.fn(), cancelDownload: vi.fn(), written: vi.fn() });
   let reject!: (error: Error) => void;
   const pending = new Promise<typeof fileLimits>((_, fail) => { reject = fail; });
   const read = vi.spyOn(attachments, "limits").mockReturnValueOnce(pending).mockResolvedValue(fileLimits);

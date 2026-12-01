@@ -1,8 +1,10 @@
+import "./fixtures/wasm-runtime";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, test, vi } from "vitest";
 import { HTMLVideoMedia, createResourceWatchMedia, waitForWatchMedia, type WatchMediaEvent } from "../src/client/channel/watch-media";
 import { openWatchResource } from "../src/client/channel/watch-resource";
+import { read_window } from "../prototype/channel-browser/pkg/piik_channel_browser";
 
 const rootId = "11111111-1111-4111-8111-111111111111";
 const leaseId = "22222222-2222-4222-8222-222222222222";
@@ -62,7 +64,7 @@ test("registration failure rejects and successful registration waits for its mat
   } finally { cancel.abort(); vi.unstubAllGlobals(); }
 });
 
-function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(), pageMessage?: (value: unknown, ports: MessagePort[]) => void) {
+function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(), pageMessage?: (value: unknown, ports: MessagePort[]) => void, window = read_window()) {
   const listeners = new Map<string, (event: unknown) => void>();
   const reads: unknown[] = [];
   const opened = vi.fn();
@@ -78,7 +80,7 @@ function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(
         if (pageMessage) { pageMessage(_value, ports); return; }
         const port = ports[0];
         port.onmessage = ({ data }) => {
-          if (data.type === "stat") port.postMessage({ id: data.id, size, mimeType: "video/mp4" });
+          if (data.type === "stat") port.postMessage({ id: data.id, size, mimeType: "video/mp4", window });
           if (data.type === "read") {
             const { id, ...range } = data; reads.push(range);
             const reply = () => { const bytes = new Uint8Array(data.length).fill(Math.floor(data.offset / 65536) + 1).buffer; port.postMessage({ id, bytes }, [bytes]); };
@@ -193,12 +195,12 @@ describe("page-owned virtual media HTTP", () => {
     expect((await w.fetch(undefined, "GET", "owner-page", `/__watch-media/${leaseId}/${rootId}`, "document")!).status).toBe(403);
     expect(w.fetch(undefined, "GET", "owner-page", "/prototype/channel/rooms")).toBeUndefined();
   });
-  test("stream cancel closes all four windows without prefetching a fifth", async () => {
-    const w = worker(false, 6 * 65536), response = await w.fetch()!, reader = response.body!.getReader();
+  test.each([4, 2])("the worker keeps the %s reads it is told and stream cancel prefetches none beyond them", async window => {
+    const w = worker(false, 6 * 65536, undefined, undefined, window), response = await w.fetch()!, reader = response.body!.getReader();
     expect(w.reads).toEqual([]);
     await reader.read(); await reader.cancel();
     await vi.waitFor(() => expect(w.cancelled()).toBe(true));
-    expect(w.reads).toEqual(Array.from({ length: 4 }, (_, index) => ({ type: "read", offset: index * 65536, length: 65536 })));
+    expect(w.reads).toEqual(Array.from({ length: window }, (_, index) => ({ type: "read", offset: index * 65536, length: 65536 })));
   });
   test("adjacent reads overlap but out-of-order replies preserve byte order", async () => {
     const w = worker(true, 4 * 65536), response = await w.fetch()!, reader = response.body!.getReader();
@@ -211,7 +213,7 @@ describe("page-owned virtual media HTTP", () => {
   });
 });
 
-test("fetches share four source slots and cancel releases queued siblings without retiring another fetch", async () => {
+test("fetches share one read window: reads beyond it and a fifth fetch wait, and cancel releases them without retiring another fetch", async () => {
   const controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
   const worker = Object.assign(new EventTarget(), { controller, register: async () => {} });
   vi.stubGlobal("navigator", { serviceWorker: worker });
@@ -224,20 +226,24 @@ test("fetches share four source slots and cancel releases queued siblings withou
     return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   }, lifetime.signal);
   try {
-    for (let fetch = 0; fetch < 3; fetch++) {
+    const window = read_window(), first = Array.from({ length: window + 1 }, (_, index) => index);
+    // The first fetch asks for one read beyond the window; four more fetches ask for one read each.
+    for (let fetch = 0; fetch < 5; fetch++) {
       const { port1, port2 } = new MessageChannel(); ports.push(port2);
       const event = new Event("message");
       Object.assign(event, { source: controller, ports: [port1], data: { type: "watch_resource_open", leaseId: lease.url.split("/")[2], resourceId: rootId } });
       worker.dispatchEvent(event);
-      for (let window = 0; window < (fetch === 0 ? 4 : 2); window++) port2.postMessage({ id: window + 1, type: "read", offset: (fetch === 0 ? 0 : fetch * 2 + 2) + window, length: 1 });
-      if (fetch === 0) await vi.waitFor(() => expect(signals).toHaveLength(4));
+      const reads = fetch === 0 ? first : [window + fetch];
+      reads.forEach((offset, index) => port2.postMessage({ id: index + 1, type: "read", offset, length: 1 }));
+      if (fetch === 0) await vi.waitFor(() => expect(signals).toHaveLength(window));
     }
-    // Later fetches wait instead of being rejected while the first owns all four slots.
+    // Reads beyond the window wait instead of being refused while the first fetch owns it.
     await new Promise(resolve => setTimeout(resolve, 10));
-    expect(offsets).toEqual([0, 1, 2, 3]);
+    expect(offsets).toEqual(first.slice(0, window));
     ports[0].postMessage({ type: "cancel" });
-    await vi.waitFor(() => expect(offsets).toEqual([0, 1, 2, 3, 4, 5, 6, 7]));
-    expect(signals.map(signal => signal.aborted)).toEqual([true, true, true, true, false, false, false, false]);
+    await vi.waitFor(() => expect(offsets).toHaveLength(window + 4));
+    expect(offsets.slice(window)).toEqual([window + 1, window + 2, window + 3, window + 4]);
+    expect(signals.map(signal => signal.aborted)).toEqual([...Array(window).fill(true), false, false, false, false]);
     lease.close();
     expect(signals.every(signal => signal.aborted)).toBe(true);
   } finally { lifetime.abort(); for (const port of ports) port.close(); vi.unstubAllGlobals(); }

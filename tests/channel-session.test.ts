@@ -1,3 +1,4 @@
+import "./fixtures/wasm-runtime";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { stubTransferStorage } from "./fixtures/transfer-storage";
 import { act, createElement, useSyncExternalStore } from "react";
@@ -35,7 +36,8 @@ import { MicrophoneInput } from "../src/client/media/microphone-input";
 import { ChannelTransport } from "../src/client/channel/transport";
 import { QUALITY_PROFILES, screenVideoSettings, type VideoSettings } from "../src/client/media/quality";
 import { ChannelAttachments } from "../src/client/channel/attachments";
-import { WatchBytes } from "../src/client/channel/watch-bytes";
+import { ByteDelivery, type ByteLanes } from "../src/client/channel/byte-delivery";
+import { readWatchBytes } from "../src/client/channel/watch-bytes";
 import { FileStore } from "../src/client/channel/file-store";
 import { identityIconSchema, messageSchema, publicationSchema, snapshotSchema, signalSchema, type ChannelCommand, type ChannelMessage, type ChannelSignal, type ConversationReply, type ReceivedRecord, type RoomSettings, type ScreenSource, type WatchByteSource } from "../src/client/channel/protocol";
 import type { ChannelScreenInput } from "../src/client/channel/types";
@@ -8233,6 +8235,23 @@ async function setupRoomMedia(layered = false, localSessionId = "a", buffering?:
   return { session, socket, media, state, sent, changed, pc: RoomPeerConnection.instances[0] };
 }
 
+/** One page's byte delivery and attachment owner, wired as the session wires them. */
+function deliveryPage(command: (command: ChannelCommand) => Promise<void>, lanes: ByteLanes) {
+  const delivery: ByteDelivery = new ByteDelivery(lanes, {
+    read: (key, offset, length) => files.read(key, offset, length), write: (key, offset, bytes, peer) => files.write(key, offset, bytes, peer),
+    complete: key => files.complete(key), failed: (key, code) => files.failed(key, code),
+  });
+  const files: ChannelAttachments = new ChannelAttachments(command, delivery);
+  return { delivery, files, reset: () => { delivery.reset(); files.reset(); } };
+}
+const noFileOwner = () => ({ read: vi.fn(), write: vi.fn(), complete: vi.fn(), failed: vi.fn() });
+/** The lanes of the one pair to "z" that setupRoomMedia makes, whoever the peer is. */
+const mediaLanes = (media: ChannelMedia): ByteLanes => ({
+  send: (_peer, kind, data, labels) => media.sendData("z", kind, data, labels), drop: (_peer, label) => media.cancelChunks("z", label),
+});
+const controlBody = (rust: { decode_control(bytes: Uint8Array): string }, frame: string) => JSON.parse(rust.decode_control(new TextEncoder().encode(frame))).body;
+const wireControl = (rust: { encode_control(frame: string): Uint8Array }, control: unknown) => new TextDecoder().decode(rust.encode_control(JSON.stringify(control)));
+
 const decodedReport = (framesDecoded: number) => new Map([["video", {
   id: "video", type: "inbound-rtp", kind: "video", framesDecoded,
 }]]) as unknown as RTCStatsReport;
@@ -10094,27 +10113,25 @@ test("bulk waits for its own open and buffer while control and media remain avai
   } finally { media.reset(); session.close(); }
 });
 
-test("queued room data rechecks its owner before sending without closing the shared pair", async () => {
+test("a queued bulk frame is dropped by either of its labels without closing the shared pair", async () => {
   const { session, media, pc } = await setupRoomMedia();
   try {
-    const [control] = pc.channels;
-    pc.connected(); control.open();
-    control.bufferedAmount = 65536;
-    let allowed = true;
-    const queued = media.sendData("z", "control", "old-room-content", () => allowed);
-    const rejected = expect(queued).rejects.toThrow("room_unavailable");
-    await new Promise(resolve => setTimeout(resolve, 0));
-    allowed = false;
-    control.bufferedAmount = 0; control.dispatchEvent(new Event("bufferedamountlow"));
-    await rejected;
-    expect(control.send).not.toHaveBeenCalled();
-    await media.sendData("z", "control", "current-room-content", () => true);
-    expect(control.send).toHaveBeenCalledExactlyOnceWith("current-room-content");
+    const [control, bulk] = pc.channels;
+    pc.connected(); control.open(); bulk.open();
+    bulk.bufferedAmount = 65536;
+    const byRequest = media.sendData("z", "chunk", Uint8Array.of(1), ["request-1", "scope-a"]);
+    const byScope = media.sendData("z", "chunk", Uint8Array.of(2), ["request-2", "scope-a"]);
+    const kept = media.sendData("z", "chunk", Uint8Array.of(3), ["request-3", "scope-b"]);
+    media.cancelChunks("z", "request-1");
+    media.cancelChunks("z", "scope-a");
+    bulk.bufferedAmount = 0; bulk.dispatchEvent(new Event("bufferedamountlow"));
+    await Promise.all([byRequest, byScope, kept]);
+    expect(bulk.send.mock.calls).toEqual([[Uint8Array.of(3)]]);
     expect(pc.close).not.toHaveBeenCalled();
   } finally { media.reset(); session.close(); }
 });
 
-test.each(["revoked", "source ended"] as const)("Watch Cancel checks the room grant when the path ends (%s)", async outcome => {
+test.each(["revoked", "source ended"] as const)("a viewer's Watch cancel follows the room grant when the path ends (%s)", async outcome => {
   const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   const { session, media, state, pc } = await setupRoomMedia();
@@ -10123,9 +10140,9 @@ test.each(["revoked", "source ended"] as const)("Watch Cancel checks the room gr
   const source: WatchByteSource = { sessionId: provider, resourceId, format: "file" };
   const plan = { roomId: key.roomId, activityId, source, upstream: provider, downstream: [], receiving: true };
   const providerPlan = { ...plan, upstream: null, downstream: [viewer], receiving: false };
-  const remote = new rust.WatchDelivery(provider);
-  const send = vi.fn<ConstructorParameters<typeof WatchBytes>[0]>((_peer, kind, data, allowed) => media.sendData("z", kind, data, allowed));
-  const watch = new WatchBytes(send);
+  const remote = new rust.ByteDelivery(provider);
+  const lanes = mediaLanes(media), send = vi.spyOn(lanes, "send");
+  const watch = new ByteDelivery(lanes, noFileOwner());
   const [control] = pc.channels;
   const wire = () => control.send.mock.calls.map(([frame]) => JSON.parse(frame).body);
   try {
@@ -10134,36 +10151,37 @@ test.each(["revoked", "source ended"] as const)("Watch Cancel checks the room gr
     pc.connected(); control.open();
     if (outcome === "revoked") control.bufferedAmount = 65536;
     watch.update(viewer, [plan], [{ peerId: provider, rooms: state.pairs[0].rooms }]);
-    const reading = watch.read("first", activityId, source, resourceId, 0, 64, new AbortController().signal);
-    const stopped = reading.catch(error => error);
+    const stopped = readWatchBytes(watch, key, 0, 64, new AbortController().signal).catch(error => error);
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
     if (outcome === "source ended") {
       // The recipient gets the Pull before its own room projection arrives.
       expect(wire().map(body => body.type)).toEqual(["pull"]);
-      expect(remote.control(viewer, JSON.stringify(wire()[0]))).toEqual([]);
+      expect(remote.control(viewer, control.send.mock.calls[0][0])).toEqual([]);
     } else {
       expect(control.send).not.toHaveBeenCalled();
       state.pairs[0].rooms = ["second"];
       media.update("a", state);
     }
     watch.update(viewer, [], [{ peerId: provider, rooms: state.pairs[0].rooms }]);
-    expect(await stopped).toMatchObject({ message: outcome === "revoked" ? "watch_path_unavailable" : "watch_source_changed" });
-    expect(send.mock.calls.map(([, , frame]) => JSON.parse(frame as string).body.type)).toEqual(["pull", "cancel"]);
+    expect(await stopped).toMatchObject({ message: "watch_source_changed" });
+    // The engine sends no cancel to a peer without the room's grant; the page no longer re-checks a queued pull.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(send.mock.calls.map(([, , frame]) => controlBody(rust, frame as string).type)).toEqual(outcome === "revoked" ? ["pull"] : ["pull", "cancel"]);
     control.bufferedAmount = 0; control.dispatchEvent(new Event("bufferedamountlow"));
     await media.sendData("z", "control", JSON.stringify({ body: { type: "other_room" } }));
     if (outcome === "revoked") {
-      expect(wire().map(body => body.type)).toEqual(["other_room"]);
+      expect(wire().map(body => body.type)).toEqual(["pull", "other_room"]);
     } else {
       expect(wire().map(body => body.type)).toEqual(["pull", "cancel", "other_room"]);
       expect(wire()[1]).toMatchObject({ key, requestId: wire()[0].requestId });
-      remote.control(viewer, JSON.stringify(wire()[1]));
-      expect(remote.update(JSON.stringify([providerPlan]), JSON.stringify([[viewer, ["first"]]]))).toEqual([]);
+      expect(remote.control(viewer, control.send.mock.calls[1][0])).toEqual([]);
+      expect(remote.update("[]", JSON.stringify([providerPlan]), JSON.stringify([[viewer, ["first"]]]))).toEqual([]);
     }
     expect(pc.close).not.toHaveBeenCalled();
   } finally { watch.reset(); remote.free(); media.reset(); session.close(); }
 });
 
-test.each([true, false])("Watch bulk failure only writes Error with its room grant (revoked %s)", async revoked => {
+test("a relay's failed bulk send writes one Error to its viewer and drops the rest of that reply", async () => {
   const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   const { session, media, state, pc } = await setupRoomMedia();
@@ -10171,20 +10189,22 @@ test.each([true, false])("Watch bulk failure only writes Error with its room gra
   const key = { roomId: "first", activityId, resourceId };
   const source: WatchByteSource = { sessionId: provider, resourceId, format: "file" };
   const plan = { roomId: key.roomId, activityId, source, upstream: provider, downstream: [viewer], receiving: false };
-  const upstream = new rust.WatchDelivery(provider);
-  upstream.update(JSON.stringify([{ ...plan, upstream: null, downstream: [relay] }]), JSON.stringify([[relay, ["first"]]]));
-  const send = vi.fn<ConstructorParameters<typeof WatchBytes>[0]>(async (peer, kind, data, allowed) => {
-    if (peer === viewer) return media.sendData("z", kind, data, allowed);
-    const [read] = upstream.control(relay, JSON.stringify(JSON.parse(data as string).body));
-    for (const effect of upstream.read_result(read.requestId, JSON.stringify({
-      mimeType: "video/mp4", totalSize: 131072, bytes: Array(65536).fill(read.offset ? 2 : 1), eof: read.offset === 65536,
-    }))) {
-      watch.data(provider, "chunk", Uint8Array.from(effect.frame));
+  const upstream = new rust.ByteDelivery(provider);
+  upstream.update("[]", JSON.stringify([{ ...plan, upstream: null, downstream: [relay] }]), JSON.stringify([[relay, ["first"]]]));
+  const toViewer = mediaLanes(media);
+  const send = vi.fn<ByteLanes["send"]>(async (peer, kind, data, labels) => {
+    if (peer === viewer) return toViewer.send(peer, kind, data, labels);
+    for (const effect of upstream.control(relay, data as string)) {
+      if (effect.type !== "read") continue;
+      for (const reply of upstream.read_result(effect.requestId, new Uint8Array(65536).fill(effect.offset ? 2 : 1),
+        JSON.stringify({ mediaType: "video/mp4", totalSize: 131072, eof: effect.offset === 65536 }))) {
+        if (reply.type === "send_chunk") watch.chunk(provider, reply.frame);
+      }
     }
   });
-  const watch = new WatchBytes(send);
+  const watch = new ByteDelivery({ send, drop: toViewer.drop }, noFileOwner());
   const [control, bulk] = pc.channels;
-  const healthyId = crypto.randomUUID();
+  const pull = (id: string, offset: number) => watch.control(viewer, wireControl(rust, { kind: "watch", body: { type: "pull", key, requestId: id, offset, length: 65536 } }));
   try {
     state.pairs[0].rooms = ["first", "second"];
     media.update("a", state);
@@ -10193,28 +10213,22 @@ test.each([true, false])("Watch bulk failure only writes Error with its room gra
     bulk.bufferedAmount = 65536;
     bulk.send.mockImplementationOnce(() => { throw new Error("bulk unavailable"); });
     watch.update(relay, [plan], [{ peerId: provider, rooms: ["first"] }, { peerId: viewer, rooms: state.pairs[0].rooms }]);
-    watch.data(viewer, "control", JSON.stringify({ type: "pull", key, requestId, offset: 0, length: 65536 }));
-    watch.data(viewer, "control", JSON.stringify({ type: "pull", key, requestId: healthyId, offset: 65536, length: 65536 }));
-    await vi.waitFor(() => expect(send.mock.calls.filter(([, kind]) => kind === "chunk")).toHaveLength(18));
+    pull(requestId, 0);
+    pull(crypto.randomUUID(), 65536);
+    await vi.waitFor(() => expect(send.mock.calls.filter(([, kind]) => kind === "chunk")).toHaveLength(10));
     bulk.bufferedAmount = 0; bulk.dispatchEvent(new Event("bufferedamountlow"));
-    await vi.waitFor(() => expect(bulk.send.mock.calls.map(([frame]) => frame.at(-1))).toEqual([1, ...Array(9).fill(2)]));
+    await vi.waitFor(() => expect(bulk.send.mock.calls.map(([frame]) => frame.at(-1))).toEqual([1, ...Array(5).fill(2)]));
     const terminal = send.mock.calls.filter(([peer, kind]) => peer === viewer && kind === "control");
     expect(terminal).toHaveLength(1);
-    const sentError = JSON.parse(terminal[0][2] as string).body;
-    expect(sentError).toMatchObject({ type: "error", key, requestId, code: "watch_path_unavailable" });
-    if (revoked) {
-      state.pairs[0].rooms = ["second"];
-      media.update("a", state);
-      watch.update(relay, [], [{ peerId: provider, rooms: ["first"] }, { peerId: viewer, rooms: state.pairs[0].rooms }]);
-    }
+    expect(controlBody(rust, terminal[0][2] as string)).toMatchObject({ type: "error", key, requestId, code: "source_failed" });
     control.bufferedAmount = 0; control.dispatchEvent(new Event("bufferedamountlow"));
     await media.sendData("z", "control", "other room");
-    expect(control.send.mock.calls.map(([frame]) => frame)).toEqual(revoked ? ["other room"] : [terminal[0][2], "other room"]);
+    expect(control.send.mock.calls.map(([frame]) => frame)).toEqual([terminal[0][2], "other room"]);
     expect(pc.close).not.toHaveBeenCalled();
   } finally { watch.reset(); upstream.free(); media.reset(); session.close(); }
 });
 
-test.each([true, false])("File Cancel requires the recipient's room grant (revoked %s)", async revoked => {
+test.each([true, false])("a viewer's File cancel follows the room grant (revoked %s)", async revoked => {
   const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
@@ -10228,13 +10242,8 @@ test.each([true, false])("File Cancel requires the recipient's room grant (revok
   const attachment = { id: attachmentId, name: "range.bin", size: 3, mediaType: "application/octet-stream" as const, sha256: "0".repeat(64) };
   const plan = { ...key, attachment, authorId: crypto.randomUUID(), sourceId: provider, upstream: provider, downstream: [], receiving: true };
   const scope = { domainId: "domain", userId: "self" };
-  const send = vi.fn<ConstructorParameters<typeof ChannelAttachments>[1]>((_peer, kind, data, allowed) => {
-    const frame = kind === "control"
-      ? new TextDecoder().decode(rust.encode_control(JSON.stringify({ kind: "file", body: JSON.parse(data as string) })))
-      : data;
-    return media.sendData("z", kind, frame, allowed);
-  });
-  const files = new ChannelAttachments(async () => {}, send);
+  const lanes = mediaLanes(media), send = vi.spyOn(lanes, "send");
+  const page = deliveryPage(async () => {}, lanes), { delivery, files } = page;
   const [control] = pc.channels;
   const abort = new AbortController();
   const wire = () => control.send.mock.calls.map(([frame]) => JSON.parse(frame).body);
@@ -10243,30 +10252,34 @@ test.each([true, false])("File Cancel requires the recipient's room grant (revok
     media.update("a", state);
     pc.connected(); control.open();
     if (revoked) control.bufferedAmount = 65536;
-    files.update(viewer, scope, [plan], state.channel.rooms, [{ peerId: provider, rooms: state.pairs[0].rooms }]);
+    delivery.update(viewer, [], [{ peerId: provider, rooms: state.pairs[0].rooms }]);
+    files.update(viewer, scope, [plan], state.channel.rooms);
     const reading = files.content(key, attachment, abort.signal).catch(error => error);
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
     if (revoked) {
       expect(control.send).not.toHaveBeenCalled();
       state.pairs[0].rooms = ["second"];
       media.update("a", state);
-      files.update(viewer, scope, [{ ...plan, upstream: null }], state.channel.rooms, [{ peerId: provider, rooms: state.pairs[0].rooms }]);
+      delivery.update(viewer, [], [{ peerId: provider, rooms: state.pairs[0].rooms }]);
+      files.update(viewer, scope, [{ ...plan, upstream: null }], state.channel.rooms);
     } else {
       expect(wire().map(frame => frame.type)).toEqual(["pull"]);
       abort.abort();
       expect(await reading).toMatchObject({ name: "AbortError" });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     }
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(send.mock.calls.map(([, , frame]) => JSON.parse(frame as string).type)).toEqual(["pull", "cancel"]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // The engine sends no cancel to a peer without the room's grant; the page no longer re-checks a queued pull.
+    expect(send.mock.calls.map(([, , frame]) => controlBody(rust, frame as string).type)).toEqual(revoked ? ["pull"] : ["pull", "cancel"]);
     control.bufferedAmount = 0; control.dispatchEvent(new Event("bufferedamountlow"));
     await media.sendData("z", "control", JSON.stringify({ body: { type: "other_room" } }));
-    expect(wire().map(frame => frame.type)).toEqual(revoked ? ["other_room"] : ["pull", "cancel", "other_room"]);
-    if (!revoked) expect(wire()[1]).toMatchObject({ key, requestId: wire()[0].requestId, offset: wire()[0].offset });
+    expect(wire().map(frame => frame.type)).toEqual(revoked ? ["pull", "other_room"] : ["pull", "cancel", "other_room"]);
+    if (!revoked) expect(wire()[1]).toMatchObject({ key, requestId: wire()[0].requestId });
     expect(pc.close).not.toHaveBeenCalled();
-  } finally { abort.abort(); files.reset(); media.reset(); session.close(); }
+  } finally { abort.abort(); page.reset(); media.reset(); session.close(); }
 });
 
-test("cancelled and failed file responses retire queued chunks under backpressure", async () => {
+test("a cancelled request's queued frames are dropped and a failed send reports its request once", async () => {
   const { session, media, pc } = await setupRoomMedia(false, "zz");
   const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
@@ -10277,47 +10290,37 @@ test("cancelled and failed file responses retire queued chunks under backpressur
   const attachment = { id: crypto.randomUUID(), name: "test.bin", size: bytes.length, mediaType: "application/octet-stream" as const, sha256: hash.finish() };
   const key = { roomId: "first", messageSeq: 1, attachmentId: attachment.id };
   const plan = { ...key, attachment, authorId: holder, sourceId: holder, upstream: null, downstream: [viewer], receiving: false };
-  const send = vi.spyOn(media, "sendData");
-  const files = new ChannelAttachments(async () => {}, (_peer, kind, data, allowed, request) => media.sendData("z", kind, data, allowed, request),
-    undefined, (_peer, request) => media.cancelChunks("z", request));
-  const frame = (type: string, requestId: string) => files.data(viewer, "control", JSON.stringify({ type, key, offset: 0, requestId }));
+  const lanes = mediaLanes(media), send = vi.spyOn(lanes, "send");
+  const page = deliveryPage(async () => {}, lanes), { delivery, files } = page;
+  const frame = (type: "pull" | "cancel", requestId: string) => delivery.control(viewer, wireControl(rust, { kind: "file",
+    body: type === "pull" ? { type, key, requestId, offset: 0, length: 65536 } : { type, key, requestId } }));
+  const chunks = () => send.mock.calls.filter(([, kind]) => kind === "chunk");
   try {
     pc.connected();
     const control = new RoomDataChannel("piik-room", { ordered: true });
     pc.ondatachannel!({ channel: control }); control.open();
-    files.update(holder, { domainId: "test", userId: holder }, [plan], [{ id: "first", can: ["read"], available: true }] as never,
-      [{ peerId: viewer, rooms: ["first"] }]);
+    delivery.update(holder, [], [{ peerId: viewer, rooms: ["first"] }]);
+    files.update(holder, { domainId: "test", userId: holder }, [plan], [{ id: "first", can: ["read"], available: true }] as never);
     files.confirmed("first", { seq: 1, attachments: [attachment] } as never,
       [{ id: attachment.id, file: new File([bytes], attachment.name), attachment }]);
     const old = crypto.randomUUID(), fresh = crypto.randomUUID();
     frame("pull", old);
-    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(1));
-    const count = send.mock.calls.length;
-    const capacity = rust.data_queue_frames(true);
-    for (let i = 1; i < Math.floor(capacity / count); ++i) frame("pull", old);
-    await vi.waitFor(() => expect(send.mock.calls.length).toBe(Math.floor(capacity / count) * count));
+    await vi.waitFor(() => expect(chunks().length).toBeGreaterThan(1));
+    const count = chunks().length;
     frame("cancel", old);
     frame("pull", fresh);
-    frame("cancel", old);
-    await vi.waitFor(() => expect(send.mock.calls.length).toBe((Math.floor(capacity / count) + 1) * count));
+    await vi.waitFor(() => expect(chunks()).toHaveLength(count * 2));
     const bulk = new RoomDataChannel("piik-file", { ordered: true });
     pc.ondatachannel!({ channel: bulk }); bulk.open();
     const header = (data: Uint8Array) => JSON.parse(new TextDecoder().decode(data.slice(2, 2 + new DataView(data.buffer, data.byteOffset).getUint16(0))));
     expect(bulk.send.mock.calls.map(([data]) => header(data).requestId)).toEqual(Array(count).fill(fresh));
-    bulk.bufferedAmount = 65536;
-    frame("pull", old);
-    frame("pull", fresh);
-    frame("cancel", old);
-    await vi.waitFor(() => expect(send.mock.calls.length).toBe((Math.floor(capacity / count) + 3) * count));
-    bulk.bufferedAmount = 0; bulk.dispatchEvent(new Event("bufferedamountlow"));
-    expect(bulk.send.mock.calls.map(([data]) => header(data).requestId)).toEqual(Array(count * 2).fill(fresh));
-    for (const failure of ["send", "closing"]) {
+    for (const failure of ["send", "closing"] as const) {
       send.mockClear(); bulk.send.mockClear(); control.send.mockClear();
       bulk.bufferedAmount = 65536;
       const failed = crypto.randomUUID();
       frame("pull", failed);
       if (failure === "send") frame("pull", fresh);
-      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(failure === "send" ? count * 2 : count));
+      await vi.waitFor(() => expect(chunks()).toHaveLength(failure === "send" ? count * 2 : count));
       const queued = send.mock.results.map(result => result.value);
       if (failure === "send") {
         bulk.send.mockImplementationOnce(() => { throw new DOMException("buffer full", "OperationError"); });
@@ -10328,14 +10331,17 @@ test("cancelled and failed file responses retire queued chunks under backpressur
         bulk.dispatchEvent(new Event("closing"));
       }
       await Promise.allSettled(queued);
-      expect(control.send.mock.calls.map(([data]) => JSON.parse(data))).toEqual([
-        expect.objectContaining({ type: "error", requestId: failed }),
-      ]);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      // A frame that could not be sent while the lane stands is answered once and the rest of its reply is dropped;
+      // a closed lane is the viewer's own loss. One range serves both requests, in the engine's order of consumers.
       const attempts = bulk.send.mock.calls.map(([data]) => header(data).requestId);
-      expect(attempts).toEqual(failure === "send" ? [failed, ...Array(count).fill(fresh)] : []);
+      const [refused] = attempts, served = refused === failed ? fresh : failed;
+      expect(control.send.mock.calls.map(([data]) => JSON.parse(data).body)).toEqual(failure === "send"
+        ? [expect.objectContaining({ type: "error", requestId: refused, code: "source_failed" })] : []);
+      expect(attempts).toEqual(failure === "send" ? [refused, ...Array(count).fill(served)] : []);
     }
     expect(pc.close).not.toHaveBeenCalled();
-  } finally { files.reset(); media.reset(); session.close(); }
+  } finally { page.reset(); media.reset(); session.close(); }
 });
 
 test("a connecting bulk channel has a bounded frame queue and releases admission after sending", async () => {
@@ -10356,23 +10362,20 @@ test("a connecting bulk channel has a bounded frame queue and releases admission
   } finally { media.reset(); session.close(); }
 });
 
-test("rejected file admission cancels its shared-core consumer and releases the temporary sink", async () => {
-  const cancel = vi.fn(() => []), abort = vi.fn(async () => {}), removeEntry = vi.fn(async () => {});
-  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
-    initializeRuntime: async () => {},
-    FileDelivery: class { start() { return []; } update() { return []; } next_deadline() { return undefined; } cancel = cancel; free() {} },
-  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+test("rejected file admission cancels its download in the engine and releases the temporary sink", async () => {
+  const abort = vi.fn(async () => {}), removeEntry = vi.fn(async () => {});
   stubTransferStorage({
     getFileHandle: async () => ({ createWritable: async () => ({ abort }) }), removeEntry,
   });
-  const files = new ChannelAttachments(async command => { if (command.type === "file_receive" && command.enabled) throw new Error("forbidden"); }, async () => {});
+  const delivery = { setFiles: vi.fn(), startDownload: vi.fn(async () => {}), cancelDownload: vi.fn(), written: vi.fn() };
+  const files = new ChannelAttachments(async command => { if (command.type === "file_receive" && command.enabled) throw new Error("forbidden"); }, delivery);
   const key = { roomId: "room", messageSeq: 1, attachmentId: crypto.randomUUID() };
   files.update("session", { domainId: "domain", userId: "user" }, [],
-    [{ id: key.roomId, can: ["read"], available: true }] as import("../src/client/channel/protocol").ChannelRoom[], []);
+    [{ id: key.roomId, can: ["read"], available: true }] as import("../src/client/channel/protocol").ChannelRoom[]);
   const attachment = { id: key.attachmentId, name: "file", size: 1, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   try {
     await expect(files.download(key, attachment)).rejects.toThrow("forbidden");
-    expect(cancel).toHaveBeenCalledWith(JSON.stringify(key));
+    expect(delivery.cancelDownload).toHaveBeenCalledWith(key);
     expect(abort).toHaveBeenCalledOnce(); expect(removeEntry).toHaveBeenCalledOnce();
     expect(files.status(key)).toEqual({ busy: false, error: "forbidden" });
   } finally { files.reset(); }
@@ -10400,20 +10403,20 @@ test.each(["initial", "resume"])("a stale %s file admission cannot retire a repl
   });
   let enabled = 0, disabled = 0, rejectOld!: (error: Error) => void, acceptNew!: () => void;
   const pulls: string[] = [];
-  const files = new ChannelAttachments(async command => {
+  const page = deliveryPage(async command => {
     if (command.type !== "file_receive") return;
     if (command.enabled) {
       enabled += 1;
       if (enabled === 1 && origin === "initial") await new Promise<void>((_, reject) => { rejectOld = reject; });
       else if (enabled === 2) await new Promise<void>(resolve => { acceptNew = resolve; });
     } else if (++disabled === 2 && origin === "resume") await new Promise<void>((_, reject) => { rejectOld = reject; });
-  }, async (_peer, kind, data, allowed) => {
-    expect(allowed()).toBe(true);
-    if (kind === "control" && JSON.parse(data as string).type === "pull") pulls.push(data as string);
-  });
-  const upstream = new rust.FileDelivery(source);
-  upstream.update(JSON.stringify([{ ...plan, upstream: null, downstream: [receiver], receiving: false }]), JSON.stringify([[receiver, ["room"]]]), 0n);
-  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
+  }, { send: async (_peer, kind, data) => {
+    if (kind === "control" && controlBody(rust, data as string).type === "pull") pulls.push(data as string);
+  }, drop: vi.fn() }), { delivery, files } = page;
+  const upstream = new rust.ByteDelivery(source);
+  upstream.update(JSON.stringify([{ ...plan, upstream: null, downstream: [receiver], receiving: false }]), "[]", JSON.stringify([[receiver, ["room"]]]));
+  delivery.update(receiver, [], [{ peerId: source, rooms: ["room"] }]);
+  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never);
   const oldAbort = new AbortController(), newAbort = new AbortController();
   const first = files.content(key, attachment, oldAbort.signal);
   void first.catch(() => {});
@@ -10433,15 +10436,14 @@ test.each(["initial", "resume"])("a stale %s file admission cannot retire a repl
     expect(aborts[1]).not.toHaveBeenCalled();
     // The real shared Rust source generates the response and the receiver
     // must write and verify it; the fixture does not synthesize delivery effects.
-    const reads = upstream.control(receiver, pulls.at(-1)!, 0n);
-    for (const read of reads) if (read.type === "read") {
-      const chunks = upstream.read_result(JSON.stringify(read.key), BigInt(read.offset), read.requestId, bytes);
-      for (const chunk of chunks) if (chunk.type === "send_chunk") files.data(source, "chunk", Uint8Array.from(chunk.frame));
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    for (const read of upstream.control(receiver, pulls.at(-1)!)) if (read.type === "read") {
+      for (const chunk of upstream.read_result(read.requestId, bytes)) if (chunk.type === "send_chunk") delivery.chunk(source, chunk.frame);
     }
     await expect(next).resolves.toMatchObject({ size: bytes.length });
     expect(write).toHaveBeenCalledOnce();
     expect(aborts[1]).not.toHaveBeenCalled();
-  } finally { newAbort.abort(); files.reset(); upstream.free(); }
+  } finally { newAbort.abort(); page.reset(); upstream.free(); }
 });
 
 test.each([true, false])("a verified download survives optional retention (stored=%s) and cleans only its temporary file", async stored => {
@@ -10456,24 +10458,18 @@ test.each([true, false])("a verified download survives optional retention (store
   const retain = vi.spyOn(FileStore.prototype, "retain");
   if (stored) retain.mockResolvedValue({ file: durable, evicted: [] });
   else retain.mockRejectedValue(new DOMException("Full", "QuotaExceededError"));
-  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {},
-    FileDelivery: class {
-      start() { return []; } update() { return []; } next_deadline() { return undefined; } cancel() { return []; } free() {}
-      control() { return [{ type: "complete", key }]; }
-    },
-  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   stubTransferStorage({
     getFileHandle: async () => ({ createWritable: async () => ({ close, abort: async () => {} }), getFile: async () => temporary }), removeEntry,
   });
   const command = vi.fn(async () => {});
-  const files = new ChannelAttachments(command, async () => {});
+  const files = new ChannelAttachments(command, { setFiles: vi.fn(), startDownload: vi.fn(async () => {}), cancelDownload: vi.fn(), written: vi.fn() });
   vi.spyOn(files, "limits").mockResolvedValue({ maxFileBytes: 100, maxInlineImageBytes: 65536, maxInlineImageEdge: 1280, maxAttachmentsPerMessage: 8, maxRetainedBytes: 20, maxRetainedFiles: 2 });
-  files.update("session", { domainId: "domain", userId: "user" }, [], rooms, []);
+  files.update("session", { domainId: "domain", userId: "user" }, [], rooms);
   try {
     const receiving = files.content(key, attachment, new AbortController().signal);
     await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
     expect(retain).not.toHaveBeenCalled();
-    files.data("peer", "control", "verified-complete");
+    files.complete(key);
     await expect(receiving).resolves.toBe(stored ? durable : temporary);
     expect(close).toHaveBeenCalledOnce(); expect(retain).toHaveBeenCalledOnce();
     expect(removeEntry).toHaveBeenCalledTimes(stored ? 1 : 0);
@@ -11052,22 +11048,22 @@ test("a remote data channel cannot report connectivity and a retired socket cann
   } finally { session.close(); }
 });
 
-test.each(["control", "file"] as const)("closing the %s channel during a file write retires the live progress", async closing => {
+test.each(["control", "file"] as const)("closing the %s channel during a file write keeps the download waiting for its lane", async closing => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const { session, socket } = await setup();
   let resolveWrite!: () => void;
   const pendingWrite = new Promise<void>(resolve => { resolveWrite = resolve; });
   const write = vi.fn(() => pendingWrite);
-  const peerClosed = vi.fn((key: string) => [{ type: "failed", key: JSON.parse(key), code: "data_channel_unavailable" }]);
+  const peerLost = vi.fn(() => []);
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
     ...await hosting.loadRoomHosting(),
-    FileDelivery: class {
-      start() { return []; } update() { return []; } cancel() { return []; } next_deadline() {} free() {}
+    ByteDelivery: class {
+      update() { return []; } start_download() { return []; } cancel_download() { return []; } free() {}
       chunk() { return [{ type: "write", key: keys[0], offset: 0, bytes: Uint8Array.of(1) }]; }
       written() { return []; }
-      peer_unavailable() { return []; }
-      peer_closed = peerClosed;
+      peer_ready() { return []; }
+      peer_lost = peerLost;
     },
   } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
@@ -11109,15 +11105,12 @@ test.each(["control", "file"] as const)("closing the %s channel during a file wr
     await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
     (closing === "control" ? control : bulk).close();
     expect(progress()).toEqual(["connecting", "connecting"]);
+    await vi.waitFor(() => expect(peerLost).toHaveBeenCalledWith(peer));
     resolveWrite();
-    if (closing === "control") {
-      await vi.waitFor(() => expect(session.attachments.progress(keys[0])).toMatchObject({ state: "connecting", received: 1 }));
-      socket.receive({ type: "state", state });
-      expect(session.attachments.progress(keys[0])).toMatchObject({ state: "connecting", received: 1 });
-    } else {
-      expect(await reads[0]).toMatchObject({ message: "data_channel_unavailable" });
-      expect(peerClosed).toHaveBeenCalledTimes(2);
-    }
+    // A closed lane ends no download: the engine waits for the lane, and the card says so.
+    await vi.waitFor(() => expect(session.attachments.progress(keys[0])).toMatchObject({ state: "connecting", received: 1 }));
+    socket.receive({ type: "state", state });
+    expect(session.attachments.progress(keys[0])).toMatchObject({ state: "connecting", received: 1 });
   } finally { resolveWrite(); abort.abort(); await Promise.all(reads); session.close(); }
 });
 
@@ -13297,39 +13290,36 @@ test.each(["tail", "first"])("late bulk %s fragments from a cancelled file canno
     }, removeEntry: async () => {},
   });
   const pulls: string[] = [], commands: ChannelCommand[] = [];
-  const files = new ChannelAttachments(async command => { commands.push(command); }, async (_peer, kind, data, allowed) => {
-    if (allowed() && kind === "control" && JSON.parse(data as string).type === "pull") pulls.push(data as string);
-  });
-  const upstream = new rust.FileDelivery(source);
-  upstream.update(JSON.stringify([{ ...plan, upstream: null, downstream: [receiver], receiving: false }]), JSON.stringify([[receiver, ["room"]]]), 0n);
-  const chunksFor = (pull: string): Uint8Array[] => {
-    const effects = upstream.control(receiver, pull, 0n);
-    return effects.flatMap((effect: { type: string; key: typeof key; offset: number; requestId: string; frame: number[] }) => {
-      const output = effect.type === "read" ? upstream.read_result(JSON.stringify(effect.key), BigInt(effect.offset), effect.requestId, bytes) : [effect];
-      return output.filter((next: { type: string }) => next.type === "send_chunk").map((next: { frame: number[] }) => Uint8Array.from(next.frame));
-    });
-  };
-  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
+  const page = deliveryPage(async command => { commands.push(command); }, { send: async (_peer, kind, data) => {
+    if (kind === "control" && controlBody(rust, data as string).type === "pull") pulls.push(data as string);
+  }, drop: vi.fn() }), { delivery, files } = page;
+  const upstream = new rust.ByteDelivery(source);
+  upstream.update(JSON.stringify([{ ...plan, upstream: null, downstream: [receiver], receiving: false }]), "[]", JSON.stringify([[receiver, ["room"]]]));
+  const chunksFor = (pull: string): Uint8Array[] => upstream.control(receiver, pull).flatMap((effect: { type: string; requestId: string; offset: number; length: number }) =>
+    effect.type === "read" ? upstream.read_result(effect.requestId, bytes.slice(effect.offset, effect.offset + effect.length)) : [effect])
+    .filter((next: { type: string }) => next.type === "send_chunk").map((next: { frame: Uint8Array }) => next.frame);
+  delivery.update(receiver, [], [{ peerId: source, rooms: ["room"] }]);
+  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never);
   const old = new AbortController(), next = new AbortController();
   const first = files.content(key, attachment, old.signal); void first.catch(() => {});
   try {
     await vi.waitFor(() => expect(pulls).toHaveLength(1));
     const oldChunks = chunksFor(pulls[0]);
     expect(oldChunks.length).toBeGreaterThan(1);
-    if (stale === "tail") files.data(source, "chunk", oldChunks[0]);
+    if (stale === "tail") delivery.chunk(source, oldChunks[0]);
     old.abort();
     await expect(first).rejects.toMatchObject({ name: "AbortError" });
     const replacement = files.content(key, attachment, next.signal); void replacement.catch(() => {});
     await vi.waitFor(() => expect(pulls).toHaveLength(2));
     // A retired transfer's already-queued bulk tail can follow cancellation on
     // the independent control lane, after the user has requested a fresh copy.
-    files.data(source, "chunk", oldChunks[stale === "tail" ? 1 : 0]);
-    for (const chunk of chunksFor(pulls[1])) files.data(source, "chunk", chunk);
+    delivery.chunk(source, oldChunks[stale === "tail" ? 1 : 0]);
+    for (const chunk of chunksFor(pulls[1])) delivery.chunk(source, chunk);
     const completed = await replacement;
     expect(new Uint8Array(await completed.arrayBuffer())).toEqual(bytes);
     expect(aborts[1]).not.toHaveBeenCalled();
     expect(commands.filter(command => command.type === "file_receive" && command.enabled)).toHaveLength(2);
-  } finally { next.abort(); files.reset(); upstream.free(); }
+  } finally { next.abort(); page.reset(); upstream.free(); }
 });
 
 test("a delayed source busy error cannot fail a cancelled file's successful retry", async () => {
@@ -13344,42 +13334,46 @@ test("a delayed source busy error cannot fail a cancelled file's successful retr
   const attachment = { id: crypto.randomUUID(), name: "retry.bin", size: bytes.length, mediaType: "application/octet-stream" as const, sha256: hash.finish() };
   const key = { roomId: "room", messageSeq: 33, attachmentId: attachment.id };
   const plan = { ...key, attachment, authorId: crypto.randomUUID(), sourceId: source, upstream: source, downstream: [], receiving: true };
-  const upstream = new rust.FileDelivery(source);
-  const blockers = Array.from({ length: 32 }, (_, index) => ({ ...plan, messageSeq: index + 1, attachment: { ...attachment, id: crypto.randomUUID() }, upstream: null, downstream: [receiver], receiving: false }));
-  upstream.update(JSON.stringify([...blockers, { ...plan, upstream: null, downstream: [receiver], receiving: false }]), JSON.stringify([[receiver, ["room"]]]), 0n);
-  const blockerRequests = blockers.map(() => crypto.randomUUID());
-  const blockerKeys = blockers.map(blocker => ({ roomId: blocker.roomId, messageSeq: blocker.messageSeq, attachmentId: blocker.attachment.id }));
-  for (const [index, blocked] of blockerKeys.entries()) {
-    const reads = upstream.control(receiver, JSON.stringify({ type: "pull", key: blocked, offset: 0, requestId: blockerRequests[index] }), 0n);
-    expect(reads.map((effect: { type: string }) => effect.type)).toEqual(["read"]);
+  // One large file whose extents, read by nobody, fill the source's ranges.
+  const blocker = { ...plan, messageSeq: 1, attachment: { ...attachment, id: crypto.randomUUID(), size: 1 << 30 }, upstream: null, downstream: [receiver], receiving: false };
+  const blockerKey = { roomId: blocker.roomId, messageSeq: blocker.messageSeq, attachmentId: blocker.attachment.id };
+  const upstream = new rust.ByteDelivery(source);
+  upstream.update(JSON.stringify([blocker, { ...plan, upstream: null, downstream: [receiver], receiving: false }]), "[]", JSON.stringify([[receiver, ["room"]]]));
+  const pull = (requestId: string, offset: number) => upstream.control(receiver, wireControl(rust, { kind: "file", body: { type: "pull", key: blockerKey, requestId, offset, length: 65536 } }));
+  const blockerRequests: string[] = [];
+  for (let offset = 0; ; offset += 65536) {
+    const requestId = crypto.randomUUID(), [effect] = pull(requestId, offset);
+    if (effect.type !== "read") break;
+    blockerRequests.push(requestId);
   }
   const written = new Uint8Array(bytes.length);
   stubTransferStorage({
     getFileHandle: async () => ({ createWritable: async () => ({ write: async ({ position, data }: { position: number; data: Uint8Array }) => written.set(data, position), close: async () => {}, abort: async () => {} }), getFile: async () => new File([written], "retry.bin") }), removeEntry: async () => {},
   });
-  const pulls: string[] = [], files = new ChannelAttachments(async () => {}, async (_peer, kind, data, allowed) => {
-    if (allowed() && kind === "control" && JSON.parse(data as string).type === "pull") pulls.push(data as string);
-  });
-  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never, [{ peerId: source, rooms: ["room"] }]);
+  const pulls: string[] = [];
+  const page = deliveryPage(async () => {}, { send: async (_peer, kind, data) => {
+    if (kind === "control" && controlBody(rust, data as string).type === "pull") pulls.push(data as string);
+  }, drop: vi.fn() }), { delivery, files } = page;
+  delivery.update(receiver, [], [{ peerId: source, rooms: ["room"] }]);
+  files.update(receiver, { domainId: "domain", userId: "user" }, [plan], [{ id: "room", can: ["read"], available: true }] as never);
   const old = new AbortController(), next = new AbortController();
   const first = files.content(key, attachment, old.signal); void first.catch(() => {});
   try {
     await vi.waitFor(() => expect(pulls).toHaveLength(1));
-    const rejected = upstream.control(receiver, pulls[0], 0n);
-    expect(rejected).toEqual([{ type: "send_control", peer: receiver, control: { type: "error", key, requestId: JSON.parse(pulls[0]).requestId, code: "file_transfer_busy" } }]);
+    const rejected = upstream.control(receiver, pulls[0]);
+    expect(rejected).toEqual([{ type: "send_control", peer: receiver, control: { kind: "file", body: { type: "error", key, requestId: controlBody(rust, pulls[0]).requestId, code: "busy" } } }]);
     old.abort(); await expect(first).rejects.toMatchObject({ name: "AbortError" });
-    upstream.control(receiver, JSON.stringify({ type: "cancel", key: blockerKeys[0], offset: 0, requestId: blockerRequests[0] }), 0n);
+    upstream.control(receiver, wireControl(rust, { kind: "file", body: { type: "cancel", key: blockerKey, requestId: blockerRequests[0] } }));
     const retry = files.content(key, attachment, next.signal); void retry.catch(() => {});
     await vi.waitFor(() => expect(pulls).toHaveLength(2));
-    const reads = upstream.control(receiver, pulls[1], 0n);
+    const reads = upstream.control(receiver, pulls[1]);
     expect(reads.map((effect: { type: string }) => effect.type)).toEqual(["read"]);
-    files.data(source, "control", JSON.stringify(rejected[0].control));
+    delivery.control(source, wireControl(rust, rejected[0].control));
     for (const read of reads) {
-      const chunks = upstream.read_result(JSON.stringify(read.key), BigInt(read.offset), read.requestId, bytes);
-      for (const chunk of chunks) if (chunk.type === "send_chunk") files.data(source, "chunk", Uint8Array.from(chunk.frame));
+      for (const chunk of upstream.read_result(read.requestId, bytes)) if (chunk.type === "send_chunk") delivery.chunk(source, chunk.frame);
     }
     expect(new Uint8Array(await (await retry).arrayBuffer())).toEqual(bytes);
-  } finally { next.abort(); files.reset(); upstream.free(); }
+  } finally { next.abort(); page.reset(); upstream.free(); }
 });
 
 test("socket ingress hydrates room pictures and rejection drops them until a full Welcome", async () => {
@@ -14717,9 +14711,8 @@ test.each(['none', 'direct'] as const)('a viewer who named %s route moves to the
   const activity = { id: 'watch-routes', roomId: 'first', viewerSessionIds: [], sessionId: source.sessionId, userId: 'other',
     source: { kind: 'media' as const, url: 'https://media.test/owned.mp4' }, byteSource: source,
     playback: { timeline: 'media' as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
-  vi.spyOn((session as unknown as { watchBytes: { read: (...args: unknown[]) => Promise<never> } }).watchBytes, 'read')
-    .mockImplementation((...args) => { const signal = args.at(-1) as AbortSignal;
-      return new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })); });
+  // A read the engine never answers: it waits until its player retires it.
+  vi.spyOn((session as unknown as { delivery: ByteDelivery }).delivery, 'read').mockImplementation(async () => crypto.randomUUID());
   const joins = () => socket.sent.filter(command => command.type === 'join_watch');
   const confirm = () => socket.receive({ type: 'reply', roomId: 'first', requestId: joins().at(-1)!.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
   try {
@@ -14758,10 +14751,8 @@ test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watc
   const activity = { id: 'watch-pending-source', roomId: 'first', viewerSessionIds: ['endpoint'], sessionId: source.sessionId, userId: 'other',
     source: { kind: 'media' as const, url: 'https://media.test/owned.mp4' }, byteSource: source,
     playback: { timeline: 'media' as const, position: 0, paused: false, rate: 1, anchorTime: 1000 } };
-  let readSignal!: AbortSignal;
-  const read = vi.spyOn((session as unknown as { watchBytes: { read: (...args: unknown[]) => Promise<never> } }).watchBytes, 'read')
-    .mockImplementation((...args) => { readSignal = args.at(-1) as AbortSignal;
-      return new Promise<never>((_resolve, reject) => readSignal.addEventListener('abort', () => reject(readSignal.reason), { once: true })); });
+  const delivery = (session as unknown as { delivery: ByteDelivery }).delivery;
+  const read = vi.spyOn(delivery, 'read').mockResolvedValue('watch-read'), cancel = vi.spyOn(delivery, 'cancel');
   try {
     const mode = removal === 'direct viewer' ? 'direct' as const : 'peer' as const;
     const state = { ...session.getSnapshot().state!, watchActivities: [activity], watchSubscriptions: [{ id: activity.id, mode }] };
@@ -14773,13 +14764,14 @@ test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watc
     const player = session.getSnapshot().watchPlayers.get(activity.id)!;
     if (mode === 'peer') {
       await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
-      expect(readSignal.aborted).toBe(false);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(cancel).not.toHaveBeenCalled();
     }
     const next = removal === 'activity' ? [] : [{ ...activity,
       byteSource: removal === 'replaced' ? { ...source, resourceId: crypto.randomUUID() } : undefined }];
     socket.receive({ type: 'state', state: { ...state, watchActivities: next, watchSubscriptions: next.length ? state.watchSubscriptions : [] } });
     if (mode === 'peer') {
-      expect(readSignal.aborted).toBe(true);
+      expect(cancel).toHaveBeenCalledWith('watch-read');
       expect(video.src).toBe('');
     }
     if (removal === 'activity') {
@@ -15539,7 +15531,7 @@ test('an empty first source list stays open for later sources or an explicit ori
   } finally { session.close(); }
 });
 
-test("automatic indexed selection previews usable tracks and keeps unsupported choices for manual selection", async () => {
+test("frame tracks remain available for an explicit private preview", async () => {
   localProviderVideo();
   vi.stubGlobal("MediaSource", { isTypeSupported: (mime: string) => !mime.includes("av01") && !mime.includes("ac-3") });
   const tracks = [indexedInspection("video"), indexedInspection("video"), indexedInspection("audio"), indexedInspection("audio")];
@@ -15554,6 +15546,8 @@ test("automatic indexed selection previews usable tracks and keeps unsupported c
   const prepare = vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" });
   try {
     await session.startPageWatch("first", candidateId);
+    expect(prepare).not.toHaveBeenCalled();
+    await session.selectWatchIndexedSource("first", tracks[1].candidate.id, tracks[3].candidate.id);
     expect(prepare).toHaveBeenCalledWith({ video: tracks[1].recipe, audio: tracks[3].recipe }, expect.any(AbortSignal), undefined);
     expect(session.watchPreview("first")).toBeDefined();
     expect(socket.sent.some(command => command.type === "start_watch")).toBe(false);
@@ -15562,7 +15556,8 @@ test("automatic indexed selection previews usable tracks and keeps unsupported c
     await expect(session.selectWatchIndexedSource("first", tracks[0].candidate.id)).rejects.toThrow("watch_media_unsupported");
     expect(prepare.mock.lastCall?.[0]).toEqual({ video: tracks[0].recipe });
     vi.stubGlobal("MediaSource", { isTypeSupported: () => false });
-    await expect(session.startPageWatch("first", candidateId)).rejects.toThrow("watch_media_unsupported");
+    await session.startPageWatch("first", candidateId);
+    expect(session.watchPreview("first")).toBeUndefined();
     expect(session.watchPage("first")?.watchSources?.indexed).toHaveLength(4);
   } finally { session.close(); }
 });
@@ -17323,29 +17318,33 @@ test("App activation cannot acknowledge success before Domain admission", async 
     expect(session.getSnapshot().appConnected).toBe(false);
   } finally { session.close(); }
 });
-test("one admitted Watch aggregate fits the shared bulk queue while control stays independent", async () => {
+test("the replies a source admits at once fit the shared bulk queue while control stays independent", async () => {
   const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   const { readFile } = await import("node:fs/promises");
   await rust.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
   const sourceId = crypto.randomUUID(), peer = crypto.randomUUID(), activityId = crypto.randomUUID(), resourceId = crypto.randomUUID();
-  const source = new rust.WatchDelivery(sourceId), key = { roomId: "first", activityId, resourceId };
-  source.update(JSON.stringify([{ roomId: "first", activityId, source: { sessionId: sourceId, resourceId, format: "file" },
+  const source = new rust.ByteDelivery(sourceId), key = { roomId: "first", activityId, resourceId };
+  source.update("[]", JSON.stringify([{ roomId: "first", activityId, source: { sessionId: sourceId, resourceId, format: "file" },
     upstream: null, downstream: [peer], receiving: false }]), JSON.stringify([[peer, ["first"]]]));
-  const ids = Array.from({ length: 20 * 4 }, () => crypto.randomUUID());
-  for (const requestId of ids) expect(source.control(peer, JSON.stringify({ type: "pull", key, requestId, offset: 0, length: 65536 }))[0].type).toBe("read");
+  const reads: { requestId: string; offset: number }[] = [];
+  for (let offset = 0; ; offset += 65536) {
+    const [effect] = source.control(peer, wireControl(rust, { kind: "watch", body: { type: "pull", key, requestId: crypto.randomUUID(), offset, length: 65536 } }));
+    if (effect.type !== "read") break;
+    reads.push(effect);
+  }
   const { session, media, pc } = await setupRoomMedia();
   const pending: Promise<void>[] = [], rejected: string[] = [], sizes: number[] = [];
+  const total = reads.length * 65536;
   try {
     pc.connected(); pc.channels[0].open(); pc.channels[1].open(); pc.channels[1].bufferedAmount = 65536;
-    for (const id of ids) for (const effect of source.read_result(id, JSON.stringify({
-      mimeType: '"'.repeat(128), totalSize: 65536, bytes: Array(65536).fill(7), eof: true,
-    }))) if (effect.type === "send_chunk") {
-      const frame = Uint8Array.from(effect.frame as number[]); sizes.push(frame.length);
+    for (const { requestId, offset } of reads) for (const effect of source.read_result(requestId, new Uint8Array(65536).fill(7),
+      JSON.stringify({ mediaType: '"'.repeat(128), totalSize: total, eof: offset + 65536 === total }))) if (effect.type === "send_chunk") {
+      const frame = effect.frame as Uint8Array; sizes.push(frame.length);
       pending.push(media.sendData("z", "chunk", frame).catch(error => { rejected.push(error.message); }));
     }
     await media.sendData("z", "control", "independent");
     expect(pc.channels[0].send).toHaveBeenCalledExactlyOnceWith("independent");
-    expect(sizes).toHaveLength(720); expect(Math.max(...sizes)).toBeLessThanOrEqual(8192);
+    expect(sizes).toHaveLength(rust.data_queue_frames(true)); expect(Math.max(...sizes)).toBeLessThanOrEqual(rust.data_frame_bytes(true));
     pc.channels[1].bufferedAmount = 0; pc.channels[1].dispatchEvent(new Event("bufferedamountlow"));
     await Promise.all(pending);
     expect(rejected).toEqual([]); expect(pc.channels[1].send).toHaveBeenCalledTimes(sizes.length);
@@ -18567,33 +18566,34 @@ test("a full upstream control queue preserves an admitted sibling file range", a
   const attachment = { id: key.attachmentId, name: "ranges.bin", size: 65537, mediaType: "application/octet-stream" as const, sha256: "0".repeat(64) };
   const plan = { ...key, authorId: holder, sourceId: holder, attachment, receiving: false, upstream: holder, downstream: [fast, slow] };
   const replies: { peer: string; kind: string; data: string | Uint8Array }[] = [];
-  const files = new ChannelAttachments(async () => {}, async (peer, kind, data, allowed, request) => {
-    if (peer === holder) return media.sendData("z", kind, data, allowed, request);
-    if (allowed()) replies.push({ peer, kind, data });
-  });
-  const source = new rust.FileDelivery(holder);
-  const pull = (peer: string, offset: number) => files.data(peer, "control", JSON.stringify({ type: "pull", key, offset, requestId: crypto.randomUUID() }));
+  const toHolder = mediaLanes(media);
+  const page = deliveryPage(async () => {}, { send: async (peer, kind, data, labels) => {
+    if (peer === holder) return toHolder.send(peer, kind, data, labels);
+    replies.push({ peer, kind, data });
+  }, drop: vi.fn() }), { delivery, files } = page;
+  const source = new rust.ByteDelivery(holder);
+  const pull = (peer: string, offset: number, length: number) => delivery.control(peer, wireControl(rust, { kind: "file", body: { type: "pull", key, offset, length, requestId: crypto.randomUUID() } }));
   try {
     pc.connected();
     const control = pc.channels[0]; control.open();
-    files.update(relay, { domainId: "test", userId: relay }, [plan], [{ id: "first", available: true, can: ["read"] }] as never,
-      [holder, fast, slow].map(peerId => ({ peerId, rooms: ["first"] })));
-    source.update(JSON.stringify([{ ...plan, upstream: null, downstream: [relay] }]), JSON.stringify([[relay, ["first"]]]), 0n);
-    pull(fast, 65536);
+    delivery.update(relay, [], [holder, fast, slow].map(peerId => ({ peerId, rooms: ["first"] })));
+    files.update(relay, { domainId: "test", userId: relay }, [plan], [{ id: "first", available: true, can: ["read"] }] as never);
+    source.update(JSON.stringify([{ ...plan, upstream: null, downstream: [relay] }]), "[]", JSON.stringify([[relay, ["first"]]]));
+    pull(fast, 65536, 1);
     await vi.waitFor(() => expect(control.send).toHaveBeenCalledTimes(1));
-    const [read] = source.control(relay, control.send.mock.calls[0][0], 0n);
+    const [read] = source.control(relay, control.send.mock.calls[0][0]);
     control.bufferedAmount = 65536;
     const pending = Array.from({ length: rust.data_queue_frames(false) }, () => media.sendData("z", "control", "{}"));
-    pull(slow, 0);
+    pull(slow, 0, 65536);
     await vi.waitFor(() => expect(replies.some(reply => reply.peer === slow)).toBe(true));
     control.bufferedAmount = 0;
     control.dispatchEvent(new Event("bufferedamountlow"));
     await Promise.all(pending);
-    const [chunk] = source.read_result(JSON.stringify(key), 65536n, read.requestId, Uint8Array.of(42));
-    files.data(holder, "chunk", Uint8Array.from(chunk.frame));
+    const [chunk] = source.read_result(read.requestId, Uint8Array.of(42));
+    delivery.chunk(holder, chunk.frame);
     await vi.waitFor(() => expect(replies.map(reply => [reply.peer, reply.kind])).toEqual([[slow, "control"], [fast, "chunk"]]));
-    expect(JSON.parse(replies[0].data as string).code).toBe("file_transfer_busy");
-  } finally { files.reset(); source.free(); media.reset(); session.close(); }
+    expect(controlBody(rust, replies[0].data as string).code).toBe("busy");
+  } finally { page.reset(); source.free(); media.reset(); session.close(); }
 });
 
 
@@ -18605,8 +18605,8 @@ test("two blocked file requests leave the pair's control and screen input writab
     const control = pc.channels.find(channel => channel.label === "piik-room")!;
     const input = pc.channels.find(channel => channel.label === "piik-input")!;
     bulk.bufferedAmount = 65536;
-    const first = media.sendData("z", "chunk", Uint8Array.of(1), undefined, "first-file");
-    const second = media.sendData("z", "chunk", Uint8Array.of(2), undefined, "second-file");
+    const first = media.sendData("z", "chunk", Uint8Array.of(1), ["first-file"]);
+    const second = media.sendData("z", "chunk", Uint8Array.of(2), ["second-file"]);
     await media.sendData("z", "control", "room");
     expect(media.sendInput("z", "screen-input")).toBe(true);
     expect(input.send).toHaveBeenCalledWith("screen-input");
@@ -18662,8 +18662,11 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
   const byteSource = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
   let reader: import("../src/client/channel/watch-resource").WatchByteReader | undefined;
   if (route === "peer") {
-    const { WatchBytes } = await import("../src/client/channel/watch-bytes");
-    vi.spyOn(WatchBytes.prototype, "read").mockResolvedValue({ bytes: Uint8Array.of(1), eof: true, mimeType: "video/mp4", totalSize: 1 });
+    const { ByteDelivery: SessionDelivery } = await import("../src/client/channel/byte-delivery");
+    vi.spyOn(SessionDelivery.prototype, "read").mockImplementation(async (_key, _offset, _length, settle) => {
+      settle({ bytes: Uint8Array.of(1), eof: true, mediaType: "video/mp4", totalSize: 1 });
+      return crypto.randomUUID();
+    });
     const media = await import("../src/client/channel/watch-media");
     vi.spyOn(media, "createResourceWatchMedia").mockImplementation((_source, read) => {
       reader = read;
@@ -19642,7 +19645,7 @@ test("confirming an automatically prepared preview stops at the room's refusal a
   localProviderVideo();
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/media.mp4", name: "Film", format: "file" as const };
   const { session, page, socket, candidateId, commit } = await websiteSourceSelection(async () => ({
-    choices: [choice], indexedCandidates: [], byteSource: null,
+    currentChoiceId: choice.id, choices: [choice], indexedCandidates: [], byteSource: null,
   }));
   commit.mockRestore();
   vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" });
@@ -19694,7 +19697,7 @@ test('correcting an automatic source publishes only the previewed replacement', 
   localProviderVideo();
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/B.mp4", name: "B", format: "file" as const };
   const wrong = { ...choice, id: crypto.randomUUID(), displayURL: "https://fixture.test/wrong.mp4" };
-  const { session, page, socket, candidateId, commit } = await websiteSourceSelection(async () => ({ choices: [wrong, choice], indexedCandidates: [], byteSource: null }));
+  const { session, page, socket, candidateId, commit } = await websiteSourceSelection(async () => ({ currentChoiceId: wrong.id, choices: [wrong, choice], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
   page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: ['A','B'].map(title => ({ title, id: title === 'A' ? candidateId : crypto.randomUUID(), pageURL: page.url, url: title === "A" ? wrong.displayURL : null, duration: 60 })) });
   const bytesB = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
@@ -19728,7 +19731,7 @@ test('correcting an automatic source publishes only the previewed replacement', 
 test("switching a private reader waits for its stop before preparing the next reader", async () => {
   localProviderVideo();
   const choices = ["A","B"].map((name, order) => ({ name, order, id: crypto.randomUUID(), displayURL: `https://fixture.test/${name}.mp4`, format: "file" as const }));
-  const { session, page, socket, candidateId } = await websiteSourceSelection(async () => ({ choices, indexedCandidates: [], byteSource: null }));
+  const { session, page, socket, candidateId } = await websiteSourceSelection(async () => ({ currentChoiceId: choices[0].id, choices, indexedCandidates: [], byteSource: null }));
   const prepare = vi.spyOn(page, "prepareMedia").mockImplementation(async () => ({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" }));
   try {
     await session.startPageWatch("first", candidateId);
@@ -19752,7 +19755,7 @@ test("switching a private reader waits for its stop before preparing the next re
 test.each(["cancel", "refusal"] as const)("a private borrowed-page preview preserves the current watch on %s", async outcome => {
   localProviderVideo();
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/B.mp4", name: "B", format: "file" as const };
-  const { session, socket, page, candidateId, commit } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
+  const { session, socket, page, candidateId, commit } = await websiteSourceSelection(async () => ({ currentChoiceId: choice.id, choices: [choice], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
   const nextId = crypto.randomUUID();
   const root = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };

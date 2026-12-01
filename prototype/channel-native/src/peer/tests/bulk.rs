@@ -4,96 +4,88 @@ use super::*;
 use crate::peer::tests::support::{endpoint, message, send, video_payloads, vp8};
 use piik_channel_core::{
     attachment::{sha256_hex, AttachmentDescriptor},
-    file_delivery::{FileControl, FileDelivery, FileEffect, FILE_RANGE_BYTES},
+    byte_delivery::{
+        ByteDelivery, ByteEffect, BytePlan, ByteReply, RANGE_BYTES, RANGE_FRAMES, READ_WINDOW,
+    },
     file_room::{FileKey, FilePlan},
 };
 
-fn window() -> Result<(Vec<Vec<u8>>, FileDelivery, Uuid)> {
+/// The frames of one download's whole read window, and the receiver that asked for them.
+fn window() -> Result<(Vec<Vec<u8>>, ByteDelivery, Uuid)> {
     let source = Uuid::from_u128(1);
     let peer = Uuid::from_u128(2);
-    let mut sender = FileDelivery::new(source);
-    let mut receiver = FileDelivery::new(peer);
-    let mut source_plans = Vec::new();
-    let mut receiver_plans = Vec::new();
-    let mut keys = Vec::new();
-    for index in 0..15u64 {
-        let bytes = vec![index as u8; FILE_RANGE_BYTES];
-        let key = FileKey {
-            room_id: "bulk".into(),
-            message_seq: index + 1,
-            attachment_id: Uuid::new_v4(),
-        };
-        let plan = FilePlan {
-            author_id: source,
-            room_id: key.room_id.clone(),
-            message_seq: key.message_seq,
-            attachment: AttachmentDescriptor {
-                id: key.attachment_id,
-                name: format!("{index}.bin"),
-                size: bytes.len() as u64,
-                media_type: "application/octet-stream".into(),
-                sha256: sha256_hex(&bytes),
-            },
-            source_id: Some(source),
-            upstream: None,
-            downstream: vec![peer],
-            receiving: false,
-        };
-        source_plans.push(plan.clone());
-        receiver_plans.push(FilePlan {
-            upstream: Some(source),
-            downstream: vec![],
-            receiving: true,
-            ..plan
-        });
-        keys.push((key, bytes));
-    }
-    sender.update(source_plans, vec![(peer, vec!["bulk".into()])], 0);
-    receiver.update(receiver_plans, vec![(source, vec!["bulk".into()])], 0);
+    let bytes: Vec<u8> = (0..READ_WINDOW * RANGE_BYTES)
+        .map(|position| (position / RANGE_BYTES) as u8)
+        .collect();
+    let key = FileKey {
+        room_id: "bulk".into(),
+        message_seq: 1,
+        attachment_id: Uuid::new_v4(),
+    };
+    let plan = FilePlan {
+        author_id: source,
+        room_id: key.room_id.clone(),
+        message_seq: key.message_seq,
+        attachment: AttachmentDescriptor {
+            id: key.attachment_id,
+            name: "window.bin".into(),
+            size: bytes.len() as u64,
+            media_type: "application/octet-stream".into(),
+            sha256: sha256_hex(&bytes),
+        },
+        source_id: Some(source),
+        upstream: None,
+        downstream: vec![peer],
+        receiving: false,
+    };
+    let received = FilePlan {
+        upstream: Some(source),
+        downstream: vec![],
+        receiving: true,
+        ..plan.clone()
+    };
+    let mut sender = ByteDelivery::new();
+    let mut receiver = ByteDelivery::new();
+    sender.update(
+        vec![BytePlan::file(&plan, source)],
+        vec![(peer, vec!["bulk".into()])],
+    );
+    receiver.update(
+        vec![BytePlan::file(&received, peer)],
+        vec![(source, vec!["bulk".into()])],
+    );
     let mut frames = Vec::new();
-    for (key, bytes) in keys {
-        let request_id = receiver
-            .start(key.clone())
-            .into_iter()
-            .find_map(|effect| match effect {
-                FileEffect::SendControl {
-                    control: FileControl::Pull { request_id, .. },
-                    ..
-                } => Some(request_id),
-                _ => None,
-            })
-            .context("receiver range request missing")?;
-        let effects = sender.control(
-            peer,
-            FileControl::Pull {
-                key: key.clone(),
-                offset: 0,
+    let mut pulls = 0;
+    for effect in receiver.start_download(key) {
+        let ByteEffect::SendControl { control, .. } = effect else {
+            continue;
+        };
+        pulls += 1;
+        for effect in sender.control(peer, control) {
+            let ByteEffect::Read {
                 request_id,
-            },
-            0,
-        );
-        ensure!(
-            effects.iter().any(
-                |effect| matches!(effect,FileEffect::Read{length,..}if *length==FILE_RANGE_BYTES)
-            ),
-            "range was not admitted by Core"
-        );
-        let request_id_from_read = effects
-            .iter()
-            .find_map(|effect| match effect {
-                FileEffect::Read { request_id, .. } => Some(*request_id),
-                _ => None,
-            })
-            .unwrap();
-        for effect in sender.read_result(&key, 0, request_id_from_read, bytes) {
-            if let FileEffect::SendChunk { frame, .. } = effect {
-                frames.push(frame);
+                offset,
+                length,
+                ..
+            } = effect
+            else {
+                anyhow::bail!("range was not admitted by Core");
+            };
+            let start = offset as usize;
+            let reply = ByteReply {
+                bytes: bytes[start..start + length].to_vec(),
+                ..Default::default()
+            };
+            for effect in sender.read_result(request_id, reply) {
+                if let ByteEffect::SendChunk { frame, .. } = effect {
+                    frames.push(frame);
+                }
             }
         }
     }
     ensure!(
-        frames.len() > 128 && frames.iter().map(Vec::len).sum::<usize>() < 1024 * 1024,
-        "fixture is not a normal sub1MiB pull window"
+        pulls == READ_WINDOW && frames.len() == READ_WINDOW * RANGE_FRAMES,
+        "fixture is not one whole read window"
     );
     Ok((frames, receiver, source))
 }
@@ -199,7 +191,7 @@ async fn scenario() -> Result<serde_json::Value> {
     })
     .await??;
     let (frames, mut core, source) = self::window()?;
-    let (_, scope, _lease) = message("owned bulk-window authorization")?;
+    let (_, scope) = message("owned bulk-window authorization")?;
     let scopes = vec![scope; frames.len()];
     armed.store(true, Ordering::Release);
     for (frame, scope) in frames.iter().zip(&scopes) {
@@ -248,17 +240,18 @@ async fn scenario() -> Result<serde_json::Value> {
                 "ordered file frames changed or duplicated"
             );
             let effects = core.chunk(source, &actual).map_err(anyhow::Error::msg)?;
-            for effect in effects {
-                if let FileEffect::Write { key, offset, bytes } = effect {
-                    for effect in core.written(&key, offset, bytes.len()) {
-                        if matches!(effect, FileEffect::Complete { .. }) {
-                            complete += 1;
-                        }
+            let mut effects: std::collections::VecDeque<_> = effects.into();
+            while let Some(effect) = effects.pop_front() {
+                match effect {
+                    ByteEffect::Write { key, offset, bytes } => {
+                        effects.extend(core.written(&key, offset, bytes.len()))
                     }
+                    ByteEffect::Complete { .. } => complete += 1,
+                    _ => {}
                 }
             }
         }
-        ensure!(complete == 15, "Core file digests did not all complete");
+        ensure!(complete == 1, "Core did not complete the file with its digest");
         send(&a, video, emit(93_000), Instant::now(), &writable).await?;
         tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(event) = track.poll().await {
@@ -277,7 +270,7 @@ async fn scenario() -> Result<serde_json::Value> {
 
     {
         // Retained closed file bindings must reclaim their queued receive memory.
-        for (frame, scope) in frames.iter().zip(&scopes).take(101) {
+        for (frame, scope) in frames.iter().zip(&scopes) {
             loop {
                 let ready = sent.low.notified();
                 tokio::pin!(ready);
@@ -287,7 +280,7 @@ async fn scenario() -> Result<serde_json::Value> {
             }
         }
         tokio::time::timeout(Duration::from_secs(5), async {
-            while received.rx.lock().await.len() != 101 { tokio::task::yield_now().await; }
+            while received.rx.lock().await.len() != frames.len() { tokio::task::yield_now().await; }
         }).await?;
         ensure!(b.call(|e|Ok(e.receive_memory.available_permits())).await? < RECEIVE_MEMORY);
         let retained = received.clone();
@@ -320,7 +313,7 @@ async fn scenario() -> Result<serde_json::Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ordered_bulk_window_uses_core_bound_and_keeps_media_alive() -> Result<()> {
     let after = scenario().await?;
-    ensure!(after["overflow"] == false && after["completeCoreDigests"] == 15);
+    ensure!(after["overflow"] == false && after["completeCoreDigests"] == 1);
     println!("BULK_WINDOW_RECEIPT {after}");
     Ok(())
 }

@@ -272,10 +272,17 @@ test("peer HLS preserves controlled Reader failure boundaries without publishing
       response: { url: "https://watch-media.invalid/resource", code: 0, data: undefined, text: code } };
     expect(watchHlsFailure(error, true)).toBe(code);
     expect(watchHlsFailure(error)).toBe("watch_media_unavailable");
-    expect(watchHlsFailure({ ...error, response: { ...error.response, code: 500 } }, true)).toBe("watch_media_unavailable");
+    // A reader outcome reported with a retryable status still names the reader's outcome once retries are spent.
+    expect(watchHlsFailure({ ...error, response: { ...error.response, code: 503 } }, true)).toBe(code);
   }
   expect(watchHlsFailure({ type: Hls.ErrorTypes.NETWORK_ERROR, details: Hls.ErrorDetails.FRAG_LOAD_ERROR,
     response: { url: "https://watch-media.invalid/resource", code: 0, data: undefined, text: "https://private.invalid/?token=secret" } }, true)).toBe("watch_media_unavailable");
+});
+
+test.each([Hls.ErrorDetails.FRAG_LOAD_TIMEOUT, Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT, Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT,
+  Hls.ErrorDetails.SUBTITLE_TRACK_LOAD_TIMEOUT, Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT])("a reader timeout that outlives hls.js retries (%s) names the read timeout", details => {
+  expect(watchHlsFailure({ type: Hls.ErrorTypes.NETWORK_ERROR, details }, true)).toBe("watch_media_timeout");
+  expect(watchHlsFailure({ type: Hls.ErrorTypes.NETWORK_ERROR, details })).toBe("watch_media_unavailable");
 });
 
 test("App error during readiness rejects immediately even when its pending state read succeeds", async () => {

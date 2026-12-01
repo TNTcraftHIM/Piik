@@ -104,7 +104,8 @@ Native preparation attempt; the transport adapter owns those existing limits.
 Discovery admission uses each endpoint's physical connection budget. A pair
 eligible for coordinated UDP preparation also observes two pending preparation
 trials per endpoint. The same eligibility check grants preparation and accounts
-for these trials. Standby discovery remains serial. Each attempt
+for these trials. Standby attempts can run concurrently within the same
+endpoint budgets. Each attempt
 keeps its own socket generations, deadline and recovery evidence in TransportBook.
 In-flight completions protect their confirmed prefixes
 together; withdrawing one use cannot remove another activity's path.
@@ -151,8 +152,8 @@ Ordinary endpoints admit up to 64 pending or established pairs; the
 [idle cost measurement](./network-lab.md#idle-physical-connection-cost) gives
 the cost of that many. A registered service admits up to MAX_SESSIONS minus one,
 so it can connect to every other session.
-Standby tries each endpoint's two ring neighbors and, after a failure, the next
-endpoint in that direction. DFS components
+In each channel or room scope, standby tries each endpoint's two ring
+neighbors and, after a failure, the next endpoint in that direction. DFS components
 and low-link information identify useful sparse links. Business repair can try
 other eligible pairs outside that window. The room publishes eligible forwarding
 sessions in RoomProjection.relaySessionIds. Discovery uses this set directly.
@@ -337,7 +338,7 @@ bounded ranges, and stops with the transfer. The receiving endpoint verifies
 the original's digest. A transit-only server supplies neither indefinite
 retention nor a download source after all valid holders leave. An external
 storage link is opened through its provider.
-[File delivery](../../prototype/channel-core/src/file_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
+[Byte delivery](../../prototype/channel-core/src/byte_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
 
 The [site forwarding settings](../../prototype/channel-server/README.md#site-forwarding)
 determine which traffic the operator offers.

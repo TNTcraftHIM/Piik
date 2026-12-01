@@ -312,6 +312,19 @@ describe("Webpage watch presentation", () => {
     }
   });
 
+  it("keeps the player's unobserved address available for a private preview retry", () => {
+    setCopy({ lang: "en" });
+    const candidate = { id: "player", pageURL: null, title: "Film", url: "https://video.test/film.mp4", duration: 60 };
+    const page = { pageId: "page", url: "https://video.test", candidates: [candidate], watchSources: {
+      candidateId: candidate.id, currentURL: candidate.url, choices: [], indexed: [], mpd: [],
+    } };
+    const channel = { pending: new Set(), watchPreview: () => undefined, watchPage: () => page,
+      sourceSelectionCommitting: () => false } as unknown as ChannelController;
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
+    expect(html).toMatch(/<button[^>]*aria-label="Local preview"(?![^>]*disabled)/);
+    expect(html).toContain(`aria-label="${t("en", "watch.forward.direct")}"`);
+  });
+
   it.each([false, true])("a candidate without a webpage locator retains media choices after inspection=%s", inspected => {
     setCopy({ lang: "en" });
     const candidate = { id: "player", pageURL: null, title: "Popup video", url: null, duration: 60 };

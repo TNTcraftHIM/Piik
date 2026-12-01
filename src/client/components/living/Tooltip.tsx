@@ -384,7 +384,8 @@ export function Tooltip({
       if (!entries.at(-1)?.isIntersecting) dismissPanel();
     });
     if (anchor) visibility.observe(anchor);
-    for (const element of [wrapRef.current, wrapRef.current?.firstElementChild, tipRef.current, surface]) if (element) observer.observe(element);
+    for (const element of [wrapRef.current, wrapRef.current?.firstElementChild,
+      wrapRef.current?.closest(CONTROL_GROUP_SELECTOR), tipRef.current, surface]) if (element) observer.observe(element);
     const containsControls = (node: Node) => node instanceof view.Element
       && (node.matches(CONTROL_GROUP_SELECTOR) || node.querySelector(CONTROL_GROUP_SELECTOR) !== null);
     const controls = new MutationObserver(records => {

@@ -40,7 +40,7 @@ test("the Browser room host fans out Core-selected reactions and suppresses an a
     encode_control: (json: string) => new TextEncoder().encode(json), decode_control: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const conversation = new ChannelConversation({ context: () => ({ sessionId: "host", state, connected: true }), host: () => host,
-    send: packet => { sent.push(packet); }, file: vi.fn(), reply: vi.fn() });
+    send: packet => { sent.push(packet); }, reply: vi.fn() });
   await conversation.initialize();
   const receive = async (command: object) => conversation.receive({ sender: "source", signature: [1], payload: JSON.stringify({
     roomId: "room", bindingId: "binding", sender: "source", recipient: "host", requestId: "original-id", command,
@@ -95,9 +95,9 @@ test("signed conversation uses Domain delivery without peers and still fences si
   });
   const roomHost = { dispatchPeer } as unknown as HostedRoom;
   const reader = new ChannelConversation({ context: () => ({ sessionId: sender, state, connected: true }),
-    host: () => undefined, file: vi.fn(), reply: received, send: packet => { requests.push(packet); } });
+    host: () => undefined, reply: received, send: packet => { requests.push(packet); } });
   const owner = new ChannelConversation({ context: () => ({ sessionId: host, state, connected: true }),
-    host: () => roomHost, file: vi.fn(), reply: vi.fn(), send: packet => { replies.push(packet); } });
+    host: () => roomHost, reply: vi.fn(), send: packet => { replies.push(packet); } });
   state.sessions = [{ id: host, userId: host, online: true, signingKey: await owner.initialize(), ...PRODUCT_VERSION },
     { id: sender, userId: sender, online: true, signingKey: await reader.initialize(), ...PRODUCT_VERSION }];
   try {
@@ -128,7 +128,7 @@ test("signed Web sends distinguish access, reachability and a cancelled reader",
     createSessionSigner: async () => ({ signing_key: () => new Uint8Array(32), sign, free: vi.fn() }),
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const conversation = new ChannelConversation({ context: () => ({ sessionId: "reader", state, connected: true }),
-    host: () => undefined, pending, send, file: vi.fn(), reply: vi.fn() });
+    host: () => undefined, pending, send, reply: vi.fn() });
   const history = { type: "history", roomId: room.id } as const;
 
   try {
@@ -176,7 +176,7 @@ test("retiring a room during a conversation commit does not read or broadcast fr
     verify_conversation: (json: string) => JSON.stringify({ ...JSON.parse(JSON.parse(json).payload), role: "command" }),
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const conversation = new ChannelConversation({ context: () => ({ sessionId: "host", state, connected: true }),
-    host: () => hosted, send, file: vi.fn(), reply: vi.fn() });
+    host: () => hosted, send, reply: vi.fn() });
   const address = { roomId: "room", bindingId: "binding", sender: "source", recipient: "host", requestId: "request" };
   try {
     await conversation.initialize();
@@ -189,24 +189,5 @@ test("retiring a room during a conversation commit does not read or broadcast fr
     await expect(received).resolves.toBeUndefined();
     expect(broadcastRecipients).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
-  } finally { conversation.close(); }
-});
-
-test('typed room controls dispatch watch ranges independently of attachment controls', async () => {
-  vi.spyOn(hosting, 'loadRoomHosting').mockResolvedValue({
-    createSessionSigner: async () => ({ signing_key: () => new Uint8Array(32), free: vi.fn() }),
-    decode_control: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
-  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
-  const file = vi.fn(), watch = vi.fn();
-  const conversation = new ChannelConversation({ context: () => ({ sessionId: 'local', state: null, connected: true }),
-    host: () => undefined, send: vi.fn(), reply: vi.fn(), file, watch });
-  try {
-    await conversation.initialize();
-    const body = { type: 'pull', requestId: 'request', key: { roomId: 'room', activityId: 'activity', resourceId: 'resource' }, offset: 0, length: 64 };
-    await conversation.receiveControl('peer', JSON.stringify({ kind: 'watch', body }));
-    expect(watch).toHaveBeenCalledWith('peer', JSON.stringify(body));
-    expect(file).not.toHaveBeenCalled();
-    await conversation.receiveControl('peer', JSON.stringify({ kind: 'file', body }));
-    expect(file).toHaveBeenCalledTimes(1);
   } finally { conversation.close(); }
 });

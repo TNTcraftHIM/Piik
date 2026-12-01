@@ -25,33 +25,68 @@ const MAX_LOG_LINE: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub struct Failure {
-    pub reason: &'static str,
+    ended: Ended,
     detail: String,
-    /// The child's exit code, where the failure is that it exited.
-    pub status: Option<i32>,
 }
 impl Failure {
     fn new(reason: &'static str, detail: impl std::fmt::Display) -> Self {
         Self {
-            reason,
+            ended: Ended::of(reason),
             detail: detail.to_string(),
-            status: None,
         }
     }
 }
 
 /// Why a site has no carrier: a fixed class, and the child's exit code where it exited by itself.
-/// Nothing the child wrote is part of it.
+/// Diagnostics retain only recognized progress and numeric HTTP status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ended {
     pub reason: &'static str,
     pub status: Option<i32>,
+    progress: Progress,
 }
 impl Ended {
     const fn of(reason: &'static str) -> Self {
-        Self { reason, status: None }
+        Self { reason, status: None, progress: Progress::NotObserved }
     }
 }
+/// Printed by the pinned provider as JSON progress and a plain final CLI error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Progress {
+    NotObserved,
+    RequestingAddress,
+    AddressRequestFailed,
+    AddressResponseInvalid,
+    AllocationHttpStatus(u16),
+    AddressRejected,
+    AwaitingEdgeRegistration,
+    EdgeRegistered,
+}
+
+impl Progress {
+    fn allocation(message: &str) -> Option<Self> {
+        let message = message.trim_end();
+        if message == "Requesting new quick Tunnel on trycloudflare.com..." {
+            Some(Self::RequestingAddress)
+        } else if let Some(status) = message.strip_prefix("quick tunnel provisioning failed with status ") {
+            let code = status.split_once(':').map_or(status, |(code, _)| code);
+            let status = code
+                .parse::<u16>()
+                .ok()
+                .filter(|value| code.len() == 3 && (100..=599).contains(value));
+            Some(status.map_or(Self::AddressRejected, Self::AllocationHttpStatus))
+        } else if message == "quick tunnel provisioning failed" || message.starts_with("quick tunnel provisioning failed:") {
+            Some(Self::AddressRejected)
+        } else if message.starts_with("failed to request quick Tunnel:") {
+            Some(Self::AddressRequestFailed)
+        } else if message.starts_with("failed to unmarshal quick Tunnel:") || message.starts_with("failed to read quick-tunnel response:") {
+            Some(Self::AddressResponseInvalid)
+        } else {
+            None
+        }
+    }
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.detail)
@@ -176,7 +211,7 @@ impl Link {
             },
         };
         if let Carrier::Unavailable(ended) = &self.carrier {
-            log::warn!(target: "piik.app", "no public address: {} {:?}", ended.reason, ended.status);
+            log::warn!(target: "piik.app", "no public address: {} {:?} cloudflared={:?}", ended.reason, ended.status, ended.progress);
         }
         self.address()
     }
@@ -216,7 +251,7 @@ impl Link {
             let deadline = Instant::now() + patience;
             let mut tunnel = start(&executable, &local_origin, deadline, stopped(cancelled.clone()))
                 .await
-                .map_err(|failure| Ended { reason: failure.reason, status: failure.status })?;
+                .map_err(|failure| failure.ended)?;
             // A new name can take a moment to answer. It is asked before it is given out, and one
             // that still does not answer is given out as such: the failure may be this computer's.
             let origin = tunnel.origin().to_owned();
@@ -380,7 +415,9 @@ pub async fn start(
         }
         Err(mut error) => {
             // The child that exited before it connected says with what status.
-            error.status = tunnel.close().await.status;
+            let ended = tunnel.close().await;
+            error.ended.status = ended.status;
+            error.ended.progress = ended.progress;
             Err(error)
         }
     }
@@ -400,10 +437,17 @@ async fn supervise(
     let mut ready = Some(ready);
     let mut origin = None;
     let mut registered = false;
+    let mut progress = Progress::NotObserved;
+    let mut exited = None;
     loop {
+        // On a startup exit the last CLI error may still be in a pipe. The existing
+        // startup deadline and stop signal also bound this drain. A live link ends immediately.
+        if exited.is_some() && (ready.is_none() || (stdout_closed && stderr_closed)) {
+            break;
+        }
         let line = tokio::select! {
-            _ = &mut stopped => return Ok(Ended::of("tunnel-stopped")),
-            status = child.wait() => return Ok(Ended { reason: "tunnel-exited", status: status?.code() }),
+            _ = &mut stopped => break,
+            status = child.wait(), if exited.is_none() => { exited = Some(status?); None },
             line = log_line(&mut stdout, &mut stdout_line), if !stdout_closed => {
                 let line = line?;
                 stdout_closed = line.is_none();
@@ -415,7 +459,7 @@ async fn supervise(
                 line
             },
         };
-        if let Some(line) = line {
+        if let Some(line) = line.filter(|_| ready.is_some()) {
             let entry = serde_json::from_str::<serde_json::Value>(&line).ok();
             let message = entry
                 .as_ref()
@@ -426,16 +470,29 @@ async fn supervise(
                 origin = quick_origin(message);
             }
             registered |= message.contains("Registered tunnel connection");
+            if registered {
+                progress = Progress::EdgeRegistered;
+            } else if origin.is_some() {
+                progress = Progress::AwaitingEdgeRegistration;
+            } else if let Some(observed) = Progress::allocation(message) {
+                progress = observed;
+            }
             // Dependency output is consumed, not forwarded: it may include
             // credentials and private path identifiers as structured fields.
         }
-        if registered && origin.is_some() && ready.is_some() {
+        if exited.is_none() && registered && origin.is_some() && ready.is_some() {
             if let Some(status) = child.try_wait()? {
-                return Ok(Ended { reason: "tunnel-exited", status: status.code() });
+                exited = Some(status);
+                continue;
             }
             let _ = ready.take().unwrap().send(origin.take().unwrap());
         }
     }
+    Ok(Ended {
+        reason: if exited.is_some() { "tunnel-exited" } else { "tunnel-stopped" },
+        status: exited.and_then(|status| status.code()),
+        progress,
+    })
 }
 
 async fn log_line(
@@ -614,6 +671,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_early_exit_keeps_only_the_provider_status_and_drain_is_cancellable() {
+        use tokio::io::AsyncWriteExt;
+
+        for drain in [true, false] {
+            #[cfg(windows)]
+            let mut child = Command::new("cmd.exe").args(["/d", "/c", "exit 1"]).spawn().unwrap();
+            #[cfg(unix)]
+            let mut child = Command::new("sh").args(["-c", "exit 1"]).spawn().unwrap();
+            assert_eq!(child.wait().await.unwrap().code(), Some(1));
+            let (mut writer, pipe) = tokio::io::duplex(1024);
+            let (ready, _registered) = oneshot::channel();
+            let (stop, stopped) = oneshot::channel();
+            let mut owner = tokio::spawn(async move {
+                supervise(&mut child, tokio::io::empty(), pipe, ready, stopped).await.unwrap()
+            });
+            tokio::task::yield_now().await;
+            if drain {
+                writer.write_all(b"quick tunnel provisioning failed with status 429: private-provider-text").await.unwrap();
+                drop(writer);
+                let ended = owner.await.unwrap();
+                assert_eq!(ended.status, Some(1));
+                assert_eq!(ended.progress, Progress::AllocationHttpStatus(429));
+            } else {
+                assert!(timeout(Duration::from_millis(20), &mut owner).await.is_err());
+                stop.send(()).unwrap();
+                timeout(Duration::from_secs(1), owner).await.expect("stop interrupts an open pipe").unwrap();
+            }
+        }
+        assert_eq!(Progress::allocation("failed to request quick Tunnel: Post <private>"), Some(Progress::AddressRequestFailed));
+        assert_eq!(Progress::allocation("failed to unmarshal quick Tunnel: <private>"), Some(Progress::AddressResponseInvalid));
+        assert_eq!(Progress::allocation("unrecognized private output"), None);
+    }
+
+    #[tokio::test]
+    async fn a_provider_rejection_reaches_the_existing_report_without_its_message() {
+        use std::io::Read;
+
+        let directory = tempfile::tempdir().unwrap();
+        let program = stand_in::create(directory.path(), "refused-address");
+        #[cfg(windows)]
+        let script = "@echo off\r\necho quick tunnel provisioning failed with status 429: opaque-mock-content 1>&2\r\nexit /b 1\r\n";
+        #[cfg(unix)]
+        let script = "#!/bin/sh\nprintf '%s\\n' 'quick tunnel provisioning failed with status 429: opaque-mock-content' >&2\nexit 1\n";
+        std::fs::write(&program, script).unwrap();
+        piik_channel_native::diagnostics::install().unwrap();
+        let (probe, asked) = probe(0);
+        let mut link = Link::acquiring(program, LOCAL.into(), probe);
+        let Address::Unavailable(ended) = next(&mut link).await else { panic!("expected the terminal failure") };
+        assert_eq!(ended.status, Some(1));
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        let mut output = std::io::Cursor::new(Vec::new());
+        piik_channel_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", None).unwrap();
+        let mut zip = zip::ZipArchive::new(output).unwrap();
+        let mut events = String::new();
+        zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
+        assert!(events.contains("AllocationHttpStatus(429)"));
+        assert!(!events.contains("opaque-mock-content"));
+    }
+
+    #[tokio::test]
     async fn a_lost_address_stays_lost_until_its_person_asks() {
         let directory = tempfile::tempdir().unwrap();
         let program = stand_in::create(directory.path(), "first-address");
@@ -626,7 +743,7 @@ mod tests {
         // Lost: the status the child left with is kept, and nothing is acquired unasked.
         stand_in::next(directory.path(), "second-address");
         stand_in::end(directory.path());
-        assert_eq!(next(&mut link).await, Address::Unavailable(Ended { reason: "tunnel-exited", status: Some(3) }));
+        assert_eq!(next(&mut link).await, Address::Unavailable(Ended { reason: "tunnel-exited", status: Some(3), progress: Progress::EdgeRegistered }));
         assert!(timeout(Duration::from_millis(300), link.changed()).await.is_err());
 
         // Asked: one acquisition, however often it is asked meanwhile.
@@ -683,7 +800,7 @@ mod tests {
         .await
         .expect("the name is asked");
         stand_in::end(directory.path());
-        assert_eq!(next(&mut link).await, Address::Unavailable(Ended { reason: "tunnel-exited", status: Some(3) }));
+        assert_eq!(next(&mut link).await, Address::Unavailable(Ended { reason: "tunnel-exited", status: Some(3), progress: Progress::EdgeRegistered }));
         link.close().await;
     }
 
@@ -692,7 +809,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let (probe, asked) = probe(0);
         let mut link = Link::acquiring(directory.path().join("missing"), LOCAL.into(), probe);
-        assert_eq!(next(&mut link).await, Address::Unavailable(Ended { reason: "tunnel-unavailable", status: None }));
+        assert_eq!(next(&mut link).await, Address::Unavailable(Ended::of("tunnel-unavailable")));
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         link.close().await;
     }

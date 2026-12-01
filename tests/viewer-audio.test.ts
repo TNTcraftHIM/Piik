@@ -174,6 +174,23 @@ describe("Viewer local audio", () => {
     audio.dispose();
   });
 
+  it.each([false, true])("keeps the user's mute choice (%s) when native volume takes over", muted => {
+    const video = new PlaybackVideo();
+    const audio = new ViewerAudio(video as unknown as HTMLVideoElement, vi.fn());
+    audio.bind(new AudioStream([audioTrack()]) as unknown as MediaStream);
+    audio.setLevel(1.5);
+    audio.setMuted(muted);
+    const context = PlaybackContext.instances[0];
+    context.start();
+    expect(video.muted).toBe(true);
+    video.volume = 0.4;
+    video.dispatchEvent(new Event("volumechange"));
+    expect(context.close).toHaveBeenCalledOnce();
+    expect(audio.snapshot).toMatchObject({ level: 0.4, muted });
+    expect(video.muted).toBe(muted);
+    audio.dispose();
+  });
+
   it("hands boosted playback to native volume controls without leaving two audio outputs", () => {
     const video = new PlaybackVideo();
     const audio = new ViewerAudio(video as unknown as HTMLVideoElement, vi.fn());
