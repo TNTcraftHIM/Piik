@@ -2,10 +2,9 @@ import { parse } from "sdp-transform";
 
 /** One physical pair has one finite opportunity; ordinary ICE stays unfiltered. */
 export class LinearCandidateAdmission {
-  private readonly deadline = performance.now() + 5000;
   private readonly tuples = new Set<string>();
   admit(connection: RTCPeerConnection, candidate: RTCIceCandidateInit): boolean {
-    if (performance.now() >= this.deadline || ["connected", "failed", "closed"].includes(connection.connectionState)
+    if (["connected", "failed", "closed"].includes(connection.connectionState)
       || ["connected", "completed", "failed", "closed"].includes(connection.iceConnectionState)) return false;
     const tuple = linearCandidateTuple(candidate);
     if (!tuple || !currentCandidateGeneration(connection, candidate)) return false;

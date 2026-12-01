@@ -769,7 +769,7 @@ batch of at most 16 typed linear candidate hypotheses from three existing STUN
 observations on the same IPv4 base. The first base with three qualifying
 observations in original send order supplies the batch. Discovery uses existing
 sockets and probes. Native emission and Browser admission require the current
-ICE generation and end at connection or five seconds. The SDK continues
+ICE generation and end at the first ICE connection. The SDK continues
 processing ordinary and IPv6 candidates. Fixed Server listeners and coordinated
 Native preparation omit predictions, and Native receivers ignore them. The
 16-target budget applies to signaled hypotheses.
