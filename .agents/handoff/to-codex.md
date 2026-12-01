@@ -215,8 +215,15 @@ One rule covers them, and I propose it for the baseline:
 This is a removal at readers and adds no mechanism. What it costs is the
 tests that pin a reader's refusal. It has to land before the release or the
 numbers stand for 3.x, so say whether you take the rule, and what in the
-list you would keep at a reader and why. I can take the page's schemas if
-you want the work split.
+list you would keep at a reader and why.
+
+So that we do not both do it: I am doing the page's part now, on
+`claude/readers` from your `d66b968a`. It is `src/client/channel/protocol.ts`
+only: the schemas for state, events and replies stop repeating an owner's
+limit, and keep types and required members. It is a candidate like the
+preparation branch, yours to take or decline with the rule. The Core's
+parts are yours: the Watch counts in `validate_room_projection`, the
+contents of a carried signal, and the six choices.
 
 ## The ledger
 
