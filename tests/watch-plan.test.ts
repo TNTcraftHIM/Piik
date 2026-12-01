@@ -20,10 +20,10 @@ test("a start tries the page's own source first, with the site's address behind 
   const choices = [{ id: id(1), order: 1, displayURL: "https://media.test/master.m3u8", name: "master.m3u8", format: "hls" as const },
     { id: id(2), order: 2, displayURL: "https://media.test/film.mp4", name: "film.mp4", format: "file" as const }];
   const mpd = [{ candidate: { id: id(3), order: 3, name: "manifest.mpd", hostname: "media.test" } }];
-  expect(watchOffers({ choices, indexed: [indexed(4, "video", [1280, 720]), indexed(5, "audio")], mpd })).toEqual([
-    { kind: "forward", id: id(1) }, { kind: "direct", id: id(1) }, { kind: "forward", id: id(2) }, { kind: "direct", id: id(2) },
-    { kind: "mpd", choiceId: id(3) }, { kind: "indexed", videoId: id(4), audioId: id(5) }]);
-  expect(watchOffers({ choices: [], indexed: [], mpd: [] })).toEqual([]);
+  expect(watchOffers({ choices, mpd, currentChoiceId: id(2) })).toEqual([
+    { kind: "forward", id: id(2) }, { kind: "direct", id: id(2) }]);
+  expect(watchOffers({ choices, mpd })).toEqual([]);
+  expect(watchOffers({ choices: [choices[0]], mpd: [] })).toEqual([]);
 });
 
 test("separately loaded tracks default to the largest picture and retain audio order on equal durations", () => {
@@ -38,8 +38,7 @@ test("an earlier advertisement audio track does not replace the selected picture
   const tracks = [indexed(1, "video", [1920, 1080], 4), indexed(2, "audio", undefined, 2.02322),
     indexed(3, "video", [320, 180], 4.004), indexed(4, "audio", undefined, 4.02322),
     indexed(5, "audio", undefined, 4.02322)];
-  expect(watchOffers({ choices: [], indexed: tracks, mpd: [] }))
-    .toEqual([{ kind: "indexed", videoId: id(1), audioId: id(4) }]);
+  expect(defaultIndexedTracks(tracks)).toEqual({ videoId: id(1), audioId: id(4) });
 });
 
 test("the selected player's duration guides the private preview of separately loaded tracks", () => {
@@ -47,9 +46,9 @@ test("the selected player's duration guides the private preview of separately lo
   const film = indexed(2, "video", [1280, 720], 5400);
   const audio = [indexed(3, "audio", undefined, 30), indexed(4, "audio", undefined, 5400)];
   const offer = (videos: WatchIndexedChoice[], duration?: number | null) =>
-    watchOffers({ choices: [], indexed: [...videos, ...audio], mpd: [] }, duration)[0];
-  const adOffer = { kind: "indexed", videoId: id(1), audioId: id(3) };
-  const filmOffer = { kind: "indexed", videoId: id(2), audioId: id(4) };
+    defaultIndexedTracks([...videos, ...audio], duration);
+  const adOffer = { videoId: id(1), audioId: id(3) };
+  const filmOffer = { videoId: id(2), audioId: id(4) };
   for (const videos of [[ad, film], [film, ad]]) {
     expect(offer(videos, 5399.5)).toEqual(filmOffer);
     expect(offer(videos, 30)).toEqual(adOffer);
@@ -58,7 +57,7 @@ test("the selected player's duration guides the private preview of separately lo
   const sameDuration = indexed(2, "video", [1280, 720], 30);
   expect(offer([sameDuration, ad], 30)).toEqual(adOffer);
   const samePicture = indexed(2, "video", [1920, 1080], 30);
-  expect(offer([samePicture, ad], 30)).toEqual({ kind: "indexed", videoId: id(2), audioId: id(3) });
+  expect(offer([samePicture, ad], 30)).toEqual({ videoId: id(2), audioId: id(3) });
 });
 
 test("a manifest defaults to the largest picture up to 1080 lines, the widest decoded codec among equals, and the main sound", () => {
@@ -88,13 +87,14 @@ test("a viewer's endpoint goes to the site first and to the sharer second, and o
 test.each([true, false])("the App's source order survives mixed DASH and HLS lists (DASH first: %s)", async dashFirst => {
   const { AppPage } = await import("../src/client/channel/app-link");
   const page = new AppPage(id(1), "https://page.test/watch", async () => ({
+    currentChoiceId: dashFirst ? id(3) : id(2),
     choices: [{ id: id(2), order: dashFirst ? 1 : 0, name: "Playlist", displayURL: "https://media.test/master.m3u8", format: "hls" }],
     mpdCandidates: [{ id: id(3), order: dashFirst ? 0 : 1, name: "Manifest", hostname: "media.test" }],
     indexedCandidates: [], byteSource: null,
   }), () => {}, () => {});
-  const { choices, mpdCandidates } = await page.mediaSources();
-  const offers = watchOffers({ choices, mpd: mpdCandidates.map(candidate => ({ candidate })), indexed: [] });
+  const { currentChoiceId, choices, mpdCandidates } = await page.mediaSources();
+  const offers = watchOffers({ choices, mpd: mpdCandidates.map(candidate => ({ candidate })), currentChoiceId });
   const hls = [{ kind: "forward", id: id(2) }, { kind: "direct", id: id(2) }];
   const dash = { kind: "mpd", choiceId: id(3) };
-  expect(offers).toEqual(dashFirst ? [dash, ...hls] : [...hls, dash]);
+  expect(offers).toEqual(dashFirst ? [dash] : hls);
 });

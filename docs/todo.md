@@ -44,10 +44,10 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Capture lifetime across App/Web versions.** Require the controlling
-  page to request retention across a Native session change. Older pages keep
-  session-bound capture. Verify that ordinary and retained captures remain
-  stoppable after rejoin, including when only Native signaling reconnects.
+- [ ] **Retained capture viewing continuity.** Define an authoritative handoff
+  after Native readmission, preserving the existing Viewer's intent for the
+  same controlled capture. Verify that viewing resumes without another Watch
+  action.
 - [ ] **Voice-overlay pointer entry.** Verify the first pointer activation of
   the main-window overlay control with its tooltip visible. Keep opening,
   editing, pinning and returning on the same window owner.
@@ -110,10 +110,6 @@ maintenance line.
   action. Keep member-site field acceptance separate.
   Verify changing the selected video or its media source through private
   preview, confirmation and cancellation on the reporting website.
-  Prevent automatic selection of an advertisement from the selected player's
-  frame. Resource request order does not associate a blob player with its video;
-  establish that association or validate a selection policy on actual sources
-  before adopting a duration cutoff.
   If the original webpage closes when a viewer joins, correlate its stop reason
   with the activity, selected page and first App control close on the reporting
   Windows setup. [Original-page controls](./verification-status.md#current-evidence)

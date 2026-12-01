@@ -14,10 +14,14 @@ the last delivered package; this development work is not a public release.
 - **Capture lifetime:** the new `commit_retained_capture` explicitly selects
   page-controlled retention. Ordinary `commit_capture` remains session-scoped;
   audio edits inherit the video's lifetime and WHIP retains its own path.
-  Core/Native/Server checks passed. The corrected artifact's isolated Native
-  reconnect is under Windows acceptance; ordinary Stop and outage retention
-  are separate claims. The pre-fix old-page/new-App loss of Stop remains the
-  regression to close, not a promise to support every private beta.
+  Core/Native/Server checks passed. Windows artifact acceptance now isolates
+  the Native signaling interruption while the controlling page stays open.
+  The old page's source ends and a Viewer cannot watch it after rejoin. The new
+  page retains its capture identity, restores Viewer frames, and its Stop
+  acknowledgment ends playback; rejoining afterward cannot watch the retired
+  source. These checks use an owned synthetic window. The Host's ended-card
+  projection also now recognizes its own Native preview when control and room
+  updates arrive in either order.
 - **Domain replacement:** the same beta.84 Host document did rejoin an upgraded
   beta.85 Domain, retained authority/history, and completed share/view/Stop.
   This corrects the omission in the previous letter. It does not settle the
@@ -51,9 +55,22 @@ when an endpoint needs a slot, instead of sorting all trials on every admission.
 
 The global standby serialization remains a separate tradeoff: removing it can
 unblock unrelated rooms but also starts more idle ICE work. We have not changed
-it without the matched control. The source observer also needs a single current
-resource fact across immediate samples and delayed candidate lists; that patch
-is being checked with private preview, retry and replacement.
+it without the matched control. The source observer now uses one currentSrc
+report for immediate samples and delayed candidate lists. A confirmed resource
+opens its preview automatically; unassociated frame resources remain manual
+choices. Windows UI checks covered advertisement-first loading, selecting
+another video, an HTTP failure followed by retry, cancellation, and confirming
+a replacement while a separate local Browser viewer keeps watching.
+
+**Continuous viewing across Native readmission still needs a design decision.**
+The retained App capture currently creates an ordinary new publication. Existing
+viewer intent disappears with the old Native session, so our successful artifact
+test re-entered and selected Watch. The room knows no authorized handoff between
+the two publications. Please review whether the still-admitted controlling
+page should own the activity while Native owns its replaceable producer. The
+existing per-viewer predecessor mechanism could then serve continuity without
+an old-ID alias chain. Explicit Stop and Viewer dismissal must end that intent.
+No protocol change for this proposal is included.
 
 For the first public contract, the baseline File/Watch frame and invitation
 query can remain closed choices with explicit support for a future new form.

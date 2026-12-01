@@ -3761,9 +3761,8 @@ fn signal_candidate(
     Candidate {
         username_fragment: c.ufrag().map(str::to_owned),
         candidate: Some(c.to_sdp_string()),
-        // Hypotheses are trickled outside SDP; the SDK's actual BUNDLE mid is
-        // not an empty string. Use the standard first m-line index instead.
-        sdp_mid: origin.is_none().then(String::new),
+        // Target the first bundled media section by index.
+        sdp_mid: None,
         origin,
         sdp_m_line_index: Some(0),
     }

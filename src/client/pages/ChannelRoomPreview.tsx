@@ -496,6 +496,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       setForwarding(true); preparePageSample(roomId, choice.displayURL);
     },
     selectWatchBrowserSource: async (roomId, choiceId) => {
+      if (choiceId && typeof choiceId === "object") { preparePageSample(roomId, choiceId.url); return; }
       const choice = browserSourceChoices.find(choice => choice.id === choiceId);
       if (choice) preparePageSample(roomId, choice.displayURL);
       else commitPageSelection(roomId);

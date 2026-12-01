@@ -15539,7 +15539,7 @@ test('an empty first source list stays open for later sources or an explicit ori
   } finally { session.close(); }
 });
 
-test("automatic indexed selection previews usable tracks and keeps unsupported choices for manual selection", async () => {
+test("frame tracks remain available for an explicit private preview", async () => {
   localProviderVideo();
   vi.stubGlobal("MediaSource", { isTypeSupported: (mime: string) => !mime.includes("av01") && !mime.includes("ac-3") });
   const tracks = [indexedInspection("video"), indexedInspection("video"), indexedInspection("audio"), indexedInspection("audio")];
@@ -15554,6 +15554,8 @@ test("automatic indexed selection previews usable tracks and keeps unsupported c
   const prepare = vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" });
   try {
     await session.startPageWatch("first", candidateId);
+    expect(prepare).not.toHaveBeenCalled();
+    await session.selectWatchIndexedSource("first", tracks[1].candidate.id, tracks[3].candidate.id);
     expect(prepare).toHaveBeenCalledWith({ video: tracks[1].recipe, audio: tracks[3].recipe }, expect.any(AbortSignal), undefined);
     expect(session.watchPreview("first")).toBeDefined();
     expect(socket.sent.some(command => command.type === "start_watch")).toBe(false);
@@ -15562,7 +15564,8 @@ test("automatic indexed selection previews usable tracks and keeps unsupported c
     await expect(session.selectWatchIndexedSource("first", tracks[0].candidate.id)).rejects.toThrow("watch_media_unsupported");
     expect(prepare.mock.lastCall?.[0]).toEqual({ video: tracks[0].recipe });
     vi.stubGlobal("MediaSource", { isTypeSupported: () => false });
-    await expect(session.startPageWatch("first", candidateId)).rejects.toThrow("watch_media_unsupported");
+    await session.startPageWatch("first", candidateId);
+    expect(session.watchPreview("first")).toBeUndefined();
     expect(session.watchPage("first")?.watchSources?.indexed).toHaveLength(4);
   } finally { session.close(); }
 });
@@ -19642,7 +19645,7 @@ test("confirming an automatically prepared preview stops at the room's refusal a
   localProviderVideo();
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/media.mp4", name: "Film", format: "file" as const };
   const { session, page, socket, candidateId, commit } = await websiteSourceSelection(async () => ({
-    choices: [choice], indexedCandidates: [], byteSource: null,
+    currentChoiceId: choice.id, choices: [choice], indexedCandidates: [], byteSource: null,
   }));
   commit.mockRestore();
   vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" });
@@ -19694,7 +19697,7 @@ test('correcting an automatic source publishes only the previewed replacement', 
   localProviderVideo();
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/B.mp4", name: "B", format: "file" as const };
   const wrong = { ...choice, id: crypto.randomUUID(), displayURL: "https://fixture.test/wrong.mp4" };
-  const { session, page, socket, candidateId, commit } = await websiteSourceSelection(async () => ({ choices: [wrong, choice], indexedCandidates: [], byteSource: null }));
+  const { session, page, socket, candidateId, commit } = await websiteSourceSelection(async () => ({ currentChoiceId: wrong.id, choices: [wrong, choice], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
   page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: ['A','B'].map(title => ({ title, id: title === 'A' ? candidateId : crypto.randomUUID(), pageURL: page.url, url: title === "A" ? wrong.displayURL : null, duration: 60 })) });
   const bytesB = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
@@ -19728,7 +19731,7 @@ test('correcting an automatic source publishes only the previewed replacement', 
 test("switching a private reader waits for its stop before preparing the next reader", async () => {
   localProviderVideo();
   const choices = ["A","B"].map((name, order) => ({ name, order, id: crypto.randomUUID(), displayURL: `https://fixture.test/${name}.mp4`, format: "file" as const }));
-  const { session, page, socket, candidateId } = await websiteSourceSelection(async () => ({ choices, indexedCandidates: [], byteSource: null }));
+  const { session, page, socket, candidateId } = await websiteSourceSelection(async () => ({ currentChoiceId: choices[0].id, choices, indexedCandidates: [], byteSource: null }));
   const prepare = vi.spyOn(page, "prepareMedia").mockImplementation(async () => ({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" }));
   try {
     await session.startPageWatch("first", candidateId);
@@ -19752,7 +19755,7 @@ test("switching a private reader waits for its stop before preparing the next re
 test.each(["cancel", "refusal"] as const)("a private borrowed-page preview preserves the current watch on %s", async outcome => {
   localProviderVideo();
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/B.mp4", name: "B", format: "file" as const };
-  const { session, socket, page, candidateId, commit } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
+  const { session, socket, page, candidateId, commit } = await websiteSourceSelection(async () => ({ currentChoiceId: choice.id, choices: [choice], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
   const nextId = crypto.randomUUID();
   const root = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };

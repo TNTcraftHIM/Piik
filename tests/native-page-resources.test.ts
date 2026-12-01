@@ -219,13 +219,29 @@ test.each(["URL", "stream"])("a selected empty player reports its first %s in th
   video.dispatchEvent(new Event("loadedmetadata"));
   const ready = last().resource;
   expect(ready).toEqual(kind === "URL" ? video.currentSrc : expect.stringMatching(/^[0-9a-f-]{36}$/));
-  expect(last()).toMatchObject({ kind: "sample", media, event: "loadedmetadata" });
+  expect(last()).toMatchObject({ kind: "sample", media, event: "loadedmetadata", url: kind === "URL" ? video.currentSrc : null });
   bridge.flush();
   expect(last()).toMatchObject({ kind: "candidates", candidates: [{ media, resource: ready }], removed: [] });
   if (kind === "URL") video.currentSrc = "https://media.test/next.mp4";
   else video.srcObject = {};
   video.dispatchEvent(new Event("loadedmetadata"));
   expect(last().resource).not.toBe(ready);
+});
+
+test("a repeated declaration stays unconfirmed until the player selects it again", () => {
+  const bridge = candidateBridge(), original = ownedVideo(0);
+  const video = { ...original, src: original.currentSrc, getAttribute: (name: string) => name === "src" ? original.currentSrc : null };
+  bridge.setVideos([video]);
+  const initial = JSON.parse(bridge.bodies.at(-1)!).candidates[0];
+  video.currentSrc = "https://media.test/other.mp4";
+  video.dispatchEvent(new Event("loadedmetadata"));
+  video.currentSrc = "";
+  video.dispatchEvent(new Event("emptied"));
+  const sample = () => JSON.parse(bridge.bodies.at(-1)!);
+  expect(sample()).toMatchObject({ resource: initial.resource, url: null, revision: 2 });
+  video.currentSrc = video.src;
+  video.dispatchEvent(new Event("loadedmetadata"));
+  expect(sample()).toMatchObject({ resource: initial.resource, url: video.src, revision: 2 });
 });
 
 test("an original-page read reports a detached candidate before the catalog update", async () => {
