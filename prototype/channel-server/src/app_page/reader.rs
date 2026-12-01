@@ -52,9 +52,8 @@ fn request_failure(error: reqwest::Error) -> anyhow::Error {
         error.is_timeout(), error.is_connect(), error.is_request(), error.is_redirect());
     anyhow::Error::new(error.without_url()).context(code)
 }
-#[derive(Clone)]
 struct Snapshot {
-    bytes: Arc<Vec<u8>>,
+    bytes: Vec<u8>,
     live: bool,
     children: BTreeMap<Uuid, Duration>,
 }
@@ -78,7 +77,7 @@ enum Resource {
     },
     Playlist {
         url: url::Url,
-        snapshot: Option<Snapshot>,
+        snapshot: Option<Arc<Snapshot>>,
         reload: Arc<Mutex<()>>,
     },
 }
@@ -428,7 +427,7 @@ impl OriginReader {
         }
         Ok((resolved_url, bytes))
     }
-    async fn playlist(&self, id: Uuid, url: &url::Url, reload: Arc<Mutex<()>>) -> Result<Snapshot> {
+    async fn playlist(&self, id: Uuid, url: &url::Url, reload: Arc<Mutex<()>>) -> Result<Arc<Snapshot>> {
         // Serialize only this manifest; other resources never wait on origin I/O.
         let _loading = reload.lock().await;
         let was_live = if let Some(Resource::Playlist {
@@ -447,7 +446,7 @@ impl OriginReader {
         let mut resources = self.resources.lock().await;
         maintain(&mut resources, Instant::now());
         // rewrite publishes its pending resources only after validation succeeds.
-        let snapshot = rewrite(&bytes, &resolved_url, &mut resources, was_live)?;
+        let snapshot = Arc::new(rewrite(&bytes, &resolved_url, &mut resources, was_live)?);
         for (child, grace) in &snapshot.children {
             if let Some(Resource::File { retention, .. }) = resources.get_mut(child) {
                 retention.grace = retention.grace.max(*grace);
@@ -492,12 +491,11 @@ fn parse_range(value: &str) -> Result<(u64, u64, u64)> {
 fn maintain(resources: &mut BTreeMap<Uuid, Resource>, now: Instant) {
     let referenced: BTreeSet<_> = resources
         .values()
-        .flat_map(|r| match r {
-            Resource::Playlist {
-                snapshot: Some(s), ..
-            } => s.children.keys().copied().collect::<Vec<_>>(),
-            _ => vec![],
+        .filter_map(|r| match r {
+            Resource::Playlist { snapshot, .. } => snapshot.as_ref(),
+            _ => None,
         })
+        .flat_map(|snapshot| snapshot.children.keys().copied())
         .collect();
     resources.retain(|id, resource| {
         if let Resource::File { retention, .. } = resource {
@@ -733,7 +731,7 @@ fn rewrite(
     playlist.write_to(&mut rewritten)?;
     resources.extend(pending);
     Ok(Snapshot {
-        bytes: Arc::new(rewritten),
+        bytes: rewritten,
         live,
         children,
     })
@@ -1708,7 +1706,7 @@ mod tests {
         let mut resources = BTreeMap::new();
         let output = rewrite(vod.as_bytes(), &base, &mut resources, false).unwrap();
         assert_eq!(resources.len(), 3600);
-        assert!(String::from_utf8(output.bytes.as_ref().clone())
+        assert!(String::from_utf8(output.bytes)
             .unwrap()
             .contains("#EXT-CUSTOM:harmless"));
     }
