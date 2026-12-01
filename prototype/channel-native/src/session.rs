@@ -3687,15 +3687,7 @@ fn stored_room_policy(path: &std::path::Path) -> Result<Option<RoomState>> {
             Err(_) if !path.try_exists()? => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(policy) = store.load()? else {
-            return Ok(None);
-        };
-        let policy: RoomState = serde_json::from_value(policy)
-            .map_err(|error| piik_channel_core::storage::StorageDataError(error.into()))?;
-        policy
-            .validate()
-            .map_err(|error| piik_channel_core::storage::StorageDataError(error.into()))?;
-        Ok(Some(policy))
+        store.load()
     };
     read().map_err(storage_error)
 }

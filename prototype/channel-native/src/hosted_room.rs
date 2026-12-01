@@ -554,7 +554,7 @@ mod tests {
         );
         let mut store = Storage::open(&path).map_err(|e| anyhow!(e.to_string()))?;
         assert_eq!(
-            store.load().map_err(|e| anyhow!(e.to_string()))?.unwrap(),
+            serde_json::to_value(store.load().map_err(|e| anyhow!(e.to_string()))?.unwrap())?,
             original
         );
         assert!(

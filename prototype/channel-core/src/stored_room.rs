@@ -3,7 +3,7 @@
 use crate::{
     backup::{HistoryImport, HistoryRow, OwnCredential, RoomMetadata},
     host::{HostInput, HostOutput, RoomHost, RoomSummary},
-    storage::{Storage, StorageDataError, StoreResult},
+    storage::{Storage, StoreResult},
     RoomState,
 };
 use std::path::Path;
@@ -25,7 +25,7 @@ impl RoomBackup {
         let metadata = RoomMetadata {
             version: RoomMetadata::VERSION,
             domain_id,
-            policy: serde_json::from_value(store.load()?.ok_or("room_not_found")?)?,
+            policy: store.load()?.ok_or("room_not_found")?,
             own_credential,
             retained_files: vec![],
         };
@@ -126,11 +126,7 @@ impl StoredRoomHost {
 
     pub fn open(path: &Path) -> StoreResult<Self> {
         let store = Storage::open_existing(path)?;
-        let policy: RoomState = serde_json::from_value(store.load()?.ok_or("room_not_found")?)
-            .map_err(|error| StorageDataError(error.into()))?;
-        policy
-            .validate()
-            .map_err(|error| StorageDataError(error.into()))?;
+        let policy = store.load()?.ok_or("room_not_found")?;
         let mut host = RoomHost::new(policy);
         host.seed_history(store.history_lineage()?, store.last_message_seq(&host.policy().id)?)?;
         Ok(Self { host, store })
@@ -196,8 +192,7 @@ impl StoredRoomHost {
                 return Ok(None);
             }
             if let Some(policy) = work.policy {
-                let value = serde_json::to_value(policy).map_err(|_| "storage_failed")?;
-                self.store.save(&value).map_err(|_| "storage_failed")?;
+                self.store.save(&policy).map_err(|_| "storage_failed")?;
             }
             work.history
                 .as_ref()

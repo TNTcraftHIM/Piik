@@ -193,10 +193,10 @@ async fn failed_rebind_retires_only_the_room_that_cannot_reload() {
         let mut room = HostedRoom::create(&path, policy).unwrap();
         room.bind(old).unwrap();
         if id == "damaged" {
-            piik_channel_core::storage::Storage::open_existing(&path)
-                .unwrap()
-                .save(&json!({}))
-                .unwrap();
+            let mut store = piik_channel_core::storage::Storage::open_existing(&path).unwrap();
+            let mut invalid = store.load().unwrap().unwrap();
+            invalid.name.clear();
+            store.save(&invalid).unwrap();
         }
         session
             .live
@@ -947,7 +947,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
             assert!(matches!(confirmation.command, Command::Conversation { .. }));
             session.release().await.unwrap();
             let mut store = piik_channel_core::storage::Storage::open(&path).unwrap();
-            assert_eq!(store.load().unwrap().unwrap()["name"], "Restored");
+            assert_eq!(store.load().unwrap().unwrap().name, "Restored");
             let HistoryResult::Page { messages, .. } = store
                 .history(&HistoryRequest::Read {
                     room_id: "target".into(),

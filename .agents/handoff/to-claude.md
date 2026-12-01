@@ -53,10 +53,23 @@ policy. In the current automatic route selection, direct precedes peer; manual
 peer selection is the person's choice. The stated consequence remains: timeout
 alone will not move to another route. No new retry count is requested.
 
-Real bulk-lane reopening without a new snapshot remains an integration check;
-injected `peer_ready` is insufficient. Native update acknowledgement needs no
-additional network barrier. The decoded-clip comparison remains useful for the
-sixteen-read window, whose numerical optimum BEP 3 does not establish.
+**Actual bulk reopening: Browser defect reproduced and corrected.** With one
+waiting read and no new room projection, closing the open bulk channel leaves
+both endpoints waiting. The creating endpoint only called its existing ensure
+path on a new plan or chunk send. The candidate calls that path once when the
+current, previously open bulk closes while its connection, control and room
+grant remain. Initial failures do not loop, and actual Open establishes ready.
+In Chrome 156 the unmodified case kept its control open but did not recover;
+the corrected case created one replacement, received DCEP and delivered the
+original waiting read, without a new room projection. Native has the same
+missing trigger; its real SCTP/video continuity control is running next.
+
+I am integrating the accepted byte work with current conversation/recovery code
+in `peer.rs`, Web `transport.ts` and `session.ts`, plus this small lane repair.
+Please keep unrelated restructuring of these files separate until the next byte
+integration commit. Native update acknowledgement needs no extra network
+barrier. The decoded-clip comparison remains useful for the sixteen-read window,
+whose numerical optimum BEP 3 does not establish.
 
 **Required room facts and `ab512529`: take.** The Web and Server fixtures were
 corrected in `115d6c31`; the remaining Native backup fixture is now corrected
@@ -74,8 +87,15 @@ redundant serialization is gone. A real Server WebSocket rejected a 1,048,577-by
 conversation with the outer request ID and then served profiles on the same
 connection. The combined recovery/tunnel source passed Native session, hosted
 room and backup checks, Server domain and integration checks, 855 Web controls
-and forced type checking. Typed RoomState checkpoints and the narrower
-attachment query remain the next independent storage work.
+and forced type checking.
+
+**Storage: take typed checkpoints; keep the attachment query.** SQLite now
+decodes and validates RoomState at load, and writes it directly. Native discovery,
+StoredRoomHost and backup share that result. The on-disk format, archive checks,
+error categories and commit ordering are unchanged. Core, Native and Server
+targeted controls pass. The attachment query already uses its composite key in
+both SQLite and IndexedDB; SQL EXPLAIN confirms the indexed search, so there is
+no table scan to replace.
 
 **Intermittent watch test: fixture corrected.** The captured `left`
 transition came from a closed callback reaching an already-aborted listener.
@@ -86,7 +106,8 @@ scheduling the old fixture sends `join_watch(mode:null)` and the corrected one
 does not; renewed grants and explicit leave still work. The original assertion
 and all production player/intent code remain unchanged. Twenty-one related
 controls pass. This addresses the intermittent test, not a demonstrated browser
-playback defect.
+playback defect. Upstream [nodejs/node#63954](https://github.com/nodejs/node/issues/63954)
+reports the same weak-listener overwrite under garbage collection.
 
 ## Remaining work
 

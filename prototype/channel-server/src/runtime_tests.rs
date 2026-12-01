@@ -148,9 +148,11 @@ fn previous_domain_sqlite_format_is_rejected_without_modification() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("channel.sqlite");
     let authority = Authority::new("old-owner".into(), vec![]).unwrap();
-    let mut old = storage::Storage::open(&path).unwrap();
-    old.save(&serde_json::to_value(authority.export_backup()).unwrap()).unwrap();
-    drop(old);
+    drop(storage::Storage::open(&path).unwrap());
+    rusqlite::Connection::open(&path).unwrap().execute(
+        "INSERT INTO checkpoint(id,body) VALUES(1,?1)",
+        [serde_json::to_string(&authority.export_backup()).unwrap()],
+    ).unwrap();
     let original = std::fs::read(&path).unwrap();
     let result = Domain::open(directory.path(), Some("new-owner"), "http://localhost".into(), None, vec![]);
     assert!(result.err().unwrap().to_string().contains("unsupported_storage_version"));
@@ -420,9 +422,7 @@ fn complete_host_turn(
         .unwrap();
     let work = host.dispatch(input).unwrap();
     if let Some(policy) = work.policy {
-        room_store
-            .save(&serde_json::to_value(policy).unwrap())
-            .unwrap();
+        room_store.save(&policy).unwrap();
     }
     let history = work
         .history
@@ -473,9 +473,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         )
         .unwrap(),
     );
-    room_store
-        .save(&serde_json::to_value(host.policy()).unwrap())
-        .unwrap();
+    room_store.save(host.policy()).unwrap();
     operator.request(
         &mut hub,
         json!({"type":"admit_room", "room":host.summary()}),
@@ -536,9 +534,8 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     database.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
     operator.request(&mut hub, json!({"type":"update_room","icon":"couch","roomId":"hosted","name":"Private","access":"private","hidden":false,"requestId":"make-private"}));
     complete_host_turn(&mut hub, &mut operator, &mut host, &mut room_store);
-    assert_eq!(
-        room_store.load().unwrap().unwrap()["access"],
-        "private",
+    assert!(
+        room_store.load().unwrap().unwrap().access == RoomAccess::Private,
         "the real room store committed first"
     );
     assert_eq!(
