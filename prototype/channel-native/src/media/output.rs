@@ -211,19 +211,13 @@ impl Output {
                 }
                 SourceFeed::Video(video) => {
                     let report: super::SourceReport = Default::default();
-                    let packetizer = match Packetizer::new(
+                    let packetizer = Packetizer::new(
                         source.codec(),
                         0, // The writer applies this sender's negotiated payload type.
                         ssrc,
                         video.time(),
                         report.clone(),
-                    ) {
-                        Ok(packetizer) => packetizer,
-                        Err(error) => {
-                            let _ = pc.retire_output(id).await;
-                            return Err(error);
-                        }
-                    };
+                    )?;
                     let input = match &supply {
                         Some(layers) => layers
                             .iter()
@@ -428,7 +422,7 @@ impl Output {
             },
         )
     }
-    pub fn confirm(&self, codecs: Option<Vec<RtpCodecParameters>>) -> Result<bool> {
+    pub fn confirm(&self, codecs: Option<Vec<RtpCodecParameters>>) -> bool {
         let codecs = codecs
             .map(|mut codecs| {
                 codecs.retain(|codec| {
@@ -443,7 +437,7 @@ impl Output {
             .filter(|codecs| !codecs.is_empty());
         let available = codecs.is_some();
         self.negotiated.send_replace(codecs);
-        Ok(available)
+        available
     }
     pub fn set_paused(&self, paused: bool) {
         if self.paused.send_if_modified(|current| {

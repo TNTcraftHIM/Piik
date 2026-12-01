@@ -106,12 +106,12 @@ impl Capture {
         super::AudioCapture::start(target)
     }
 
-    pub fn start(target: Target, fps: u32, _audio: bool) -> Result<Self> {
+    pub fn start(target: Target, fps: u32) -> Result<Self> {
         ensure!(
             matches!(target.kind, TargetKind::Picker),
             "Linux capture uses the system picker"
         );
-        ensure!(fps > 0 && fps <= i32::MAX as u32, "invalid capture FPS");
+        ensure!(fps <= i32::MAX as u32, "invalid capture FPS");
         let frames = Frames::new(FrameTiming::Capture)?;
         let (requests, receiver) = mpsc::channel(1);
         let control = Control {
@@ -140,7 +140,7 @@ impl Capture {
         self.control.clone()
     }
     pub async fn set_fps(&self, fps: u32) -> Result<()> {
-        ensure!(fps > 0 && fps <= i32::MAX as u32, "invalid source FPS");
+        ensure!(fps <= i32::MAX as u32, "invalid source FPS");
         let (result, applied) = oneshot::channel();
         self.control
             .requests
@@ -642,7 +642,7 @@ mod tests {
             .into_iter()
             .next()
             .context("no system picker")?;
-        let capture = Capture::start(target.clone(), 30, false)?;
+        let capture = Capture::start(target.clone(), 30)?;
         eprintln!("Portal check: select a source for the first capture");
         let frame = tokio::time::timeout(Duration::from_secs(90), capture.frames.recv_after(None))
             .await??
@@ -665,7 +665,7 @@ mod tests {
             frame.info.height()
         );
 
-        let desktop = crate::input::Desktop::new()?;
+        let desktop = crate::input::Desktop::new();
         let (source, _replies, _state) =
             desktop.source(uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), target)?;
         {

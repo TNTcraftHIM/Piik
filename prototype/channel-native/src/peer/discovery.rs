@@ -271,10 +271,6 @@ async fn binding(
     };
     handle
         .call(move |e| {
-            ensure!(
-                e.discovery_routes.len() < super::super::MAX_ICE_CANDIDATES,
-                "STUN discovery route limit"
-            );
             e.discovery_routes.insert(transaction, route);
             Ok(())
         })

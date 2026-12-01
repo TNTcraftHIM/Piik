@@ -134,7 +134,7 @@ impl Frames {
     pub fn new(timing: FrameTiming) -> Result<Self> {
         Ok(Self {
             shared: Arc::new(Shared::new(match timing {
-                FrameTiming::Capture => crate::diagnostics::CaptureFrames::start(),
+                FrameTiming::Capture => Some(crate::diagnostics::CaptureFrames::start()),
                 FrameTiming::Source => None,
             })?),
             clock: CaptureClock::new()?,

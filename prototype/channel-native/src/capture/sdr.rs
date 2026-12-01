@@ -1,6 +1,6 @@
 //! Display-referred capture becomes owned SDR once, before preview or fanout.
 use super::{Target, TargetKind};
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use windows::{
     core::Interface,
     Win32::{
@@ -37,13 +37,6 @@ impl Color {
             ColorFormat::Rgba16F
         } else {
             ColorFormat::Bgra8
-        }
-    }
-    fn texture_format(self) -> DXGI_FORMAT {
-        if self.hdr {
-            DXGI_FORMAT_R16G16B16A16_FLOAT
-        } else {
-            DXGI_FORMAT_B8G8R8A8_UNORM
         }
     }
 }
@@ -196,10 +189,6 @@ impl Sdr {
         unsafe {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             source.GetDesc(&mut desc);
-            ensure!(
-                desc.Format == color.texture_format(),
-                "capture color format changed"
-            );
             desc.Usage = D3D11_USAGE_DEFAULT;
             desc.CPUAccessFlags = 0;
             desc.MiscFlags = 0;
@@ -359,11 +348,11 @@ mod tests {
                     Height: 32,
                     MipLevels: 1,
                     ArraySize: 1,
-                    Format: Color {
-                        hdr,
-                        ..Default::default()
-                    }
-                    .texture_format(),
+                    Format: if hdr {
+                        DXGI_FORMAT_R16G16B16A16_FLOAT
+                    } else {
+                        DXGI_FORMAT_B8G8R8A8_UNORM
+                    },
                     SampleDesc: DXGI_SAMPLE_DESC {
                         Count: 1,
                         Quality: 0,

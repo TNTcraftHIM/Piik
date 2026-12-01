@@ -1,4 +1,4 @@
-use super::{Buffer, MAX_RECORDS, RECORDER};
+use super::{Buffer, RECORDER};
 use log::{Level, Record};
 use serde::Serialize;
 use std::{
@@ -72,12 +72,9 @@ pub(crate) struct CaptureFrames {
 }
 
 impl CaptureFrames {
-    pub(crate) fn start() -> Option<Arc<Self>> {
+    pub(crate) fn start() -> Arc<Self> {
         let mut state = RECORDER.0.lock().unwrap();
         let captures = &mut state.captures;
-        if captures.active.len() >= MAX_RECORDS {
-            return None;
-        }
         let source = captures.next_source;
         captures.next_source += 1;
         let counts = Arc::new(Counts {
@@ -88,7 +85,7 @@ impl CaptureFrames {
             received: 0.into(),
         });
         captures.active.insert(source, counts.clone());
-        Some(Arc::new(Self { source, counts }))
+        Arc::new(Self { source, counts })
     }
 
     fn increment(counter: &AtomicU64) {
@@ -121,14 +118,13 @@ impl Drop for CaptureFrames {
 
 impl Buffer {
     fn capture_finished(&mut self, sample: &Sample) {
-        if let Ok(json) = serde_json::to_string(sample) {
-            self.push(
-                &Record::builder()
-                    .level(Level::Info)
-                    .args(format_args!("Capture frame summary: {json}"))
-                    .build(),
-                "piik.capture",
-            );
-        }
+        let json = serde_json::to_string(sample).unwrap();
+        self.push(
+            &Record::builder()
+                .level(Level::Info)
+                .args(format_args!("Capture frame summary: {json}"))
+                .build(),
+            "piik.capture",
+        );
     }
 }

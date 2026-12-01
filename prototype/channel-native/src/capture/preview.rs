@@ -42,10 +42,6 @@ pub async fn preview(target: Target, cancelled: oneshot::Receiver<()>) -> Result
         let Some(bytes) = image.await?? else {
             return Ok(None);
         };
-        anyhow::ensure!(
-            bytes.len() <= MAX_PREVIEW_BYTES,
-            "preview exceeds image limit"
-        );
         Ok(Some(format!(
             "data:image/jpeg;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(bytes)

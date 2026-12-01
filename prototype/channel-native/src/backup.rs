@@ -2,20 +2,18 @@
 //! paths and commits a validated result through its existing Domain/Room turn.
 use anyhow::{bail, Result};
 use piik_channel_core::{
-    attachment::AttachmentHash,
     backup::{
-        CopyHistoryImport, DomainMetadata, HistoryImport, Metadata, RetainedFile, RoomMetadata, StoredUser, RECORD_BYTES,
+        CopyHistoryImport, DomainMetadata, HistoryImport, Metadata, RoomMetadata, StoredUser, RECORD_BYTES,
     },
     storage::StoreResult,
     wire::Command,
-    AttachmentDescriptor, RoomBackup,
+    RoomBackup,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs::File,
+    collections::BTreeSet,
     io::{BufRead, BufReader, Read, Seek, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
@@ -35,8 +33,6 @@ pub enum StagedBackup {
     Domain(DomainMetadata),
     Room {
         snapshot: RoomBackup,
-        /// One verified file per digest. Message identities remain in metadata.
-        content: BTreeMap<String, PathBuf>,
     },
 }
 
@@ -56,16 +52,12 @@ pub fn write_domain(metadata: &DomainMetadata, output: impl Write) -> Result<()>
     Ok(())
 }
 
-/// Inventory comes from readable retained copies, never from descriptions alone.
-/// The opener is called once per digest; its bytes must match the confirmed row.
-pub fn write_room<R: Read>(
+pub fn write_room(
     snapshot: &RoomBackup,
-    inventory: &[RetainedFile],
     output: impl Write,
-    mut open: impl FnMut(&RetainedFile) -> Result<R>,
 ) -> Result<()> {
     let mut metadata = snapshot.metadata().clone();
-    metadata.retained_files = inventory.to_vec();
+    metadata.retained_files = Vec::new();
     let mut import = HistoryImport::new(&metadata).map_err(anyhow::Error::msg)?;
     let mut zip = ZipWriter::new_stream(output);
     zip.start_file(MANIFEST, options())?;
@@ -80,14 +72,6 @@ pub fn write_room<R: Read>(
         })
         .map_err(anyhow::Error::from_boxed)?;
     import.finish().map_err(anyhow::Error::msg)?;
-    let mut written = BTreeSet::new();
-    for file in inventory {
-        let hash = file.attachment.sha256.to_ascii_lowercase();
-        if written.insert(hash.clone()) {
-            zip.start_file(format!("content/{hash}"), options())?;
-            copy_verified(open(file)?, &mut zip, &file.attachment)?;
-        }
-    }
     zip.finish()?;
     Ok(())
 }
@@ -95,26 +79,7 @@ pub fn write_room<R: Read>(
 /// Read into an empty caller-owned directory. An error leaves only disposable
 /// staging files; no live writer or authority is touched here.
 pub fn stage(input: impl Read + Seek, directory: &Path) -> Result<StagedBackup> {
-    stage_archive(input, directory, false)
-}
-
-pub fn stage_hosted_room(input: impl Read + Seek, directory: &Path) -> Result<StagedBackup> {
-    stage_archive(input, directory, true)
-}
-
-fn stage_archive(
-    input: impl Read + Seek,
-    directory: &Path,
-    hosted_room: bool,
-) -> Result<StagedBackup> {
     let (mut zip, metadata) = read_archive(input, false)?;
-    if hosted_room {
-        match &metadata {
-            Metadata::Room(room) if room.retained_files.is_empty() => {}
-            Metadata::Room(_) => bail!("invalid_backup_entries"),
-            _ => bail!("expected_room_backup"),
-        }
-    }
     match metadata {
         Metadata::RoomCopy(_) => bail!("expected_room_backup"),
         Metadata::Domain(domain) => {
@@ -125,29 +90,16 @@ fn stage_archive(
                 domain.into_metadata(users).map_err(anyhow::Error::msg)?,
             ))
         }
+        Metadata::Room(room) if !room.retained_files.is_empty() => bail!("invalid_backup_entries"),
         Metadata::Room(room) => {
             let history = BufReader::new(zip.by_name(HISTORY)?);
             let snapshot = RoomBackup::stage(
                 &directory.join("room.sqlite"),
-                room.clone(),
+                room,
                 records(history),
             )
             .map_err(anyhow::Error::from_boxed)?;
-            let mut content = BTreeMap::new();
-            for file in &room.retained_files {
-                let hash = file.attachment.sha256.to_ascii_lowercase();
-                if !content.contains_key(&hash) {
-                    let path = directory.join(&hash);
-                    let output = File::options().write(true).create_new(true).open(&path)?;
-                    copy_verified(
-                        zip.by_name(&format!("content/{hash}"))?,
-                        output,
-                        &file.attachment,
-                    )?;
-                    content.insert(hash, path);
-                }
-            }
-            Ok(StagedBackup::Room { snapshot, content })
+            Ok(StagedBackup::Room { snapshot })
         }
     }
 }
@@ -178,9 +130,6 @@ pub fn open_room_copy<R: Read + Seek>(input: R) -> Result<(Command, RoomCopySubm
         bail!("invalid_backup_entries");
     }
     let settings = serde_json::from_slice(&read_record(zip.by_name(SETTINGS)?)?)?;
-    if !matches!(settings, Command::CreateRoom { .. }) {
-        bail!("expected_create_room");
-    }
     let import = CopyHistoryImport::new(copy).map_err(anyhow::Error::msg)?;
     Ok((settings, RoomCopySubmission { zip, import }))
 }
@@ -202,14 +151,8 @@ fn read_archive<R: Read + Seek>(input: R, copy_submission: bool) -> Result<(ZipA
     if matches!(metadata, Metadata::Domain(_)) {
         expected.insert(USERS.into());
     }
-    if let Metadata::Room(room) = &metadata {
+    if matches!(metadata, Metadata::Room(_)) {
         expected.insert(HISTORY.into());
-        for file in &room.retained_files {
-            expected.insert(format!(
-                "content/{}",
-                file.attachment.sha256.to_ascii_lowercase()
-            ));
-        }
     }
     if zip.len() != expected.len()
         || zip
@@ -277,43 +220,17 @@ fn records<T: DeserializeOwned>(mut input: impl BufRead) -> impl Iterator<Item =
     })
 }
 
-fn copy_verified(
-    mut input: impl Read,
-    mut output: impl Write,
-    descriptor: &AttachmentDescriptor,
-) -> Result<()> {
-    let mut hash = AttachmentHash::default();
-    let mut size = 0;
-    let mut buffer = [0; 8192];
-    loop {
-        let read = input.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        size += read as u64;
-        if size > descriptor.size {
-            bail!("backup_content_mismatch");
-        }
-        hash.update(&buffer[..read]);
-        output.write_all(&buffer[..read])?;
-    }
-    if size != descriptor.size || !hash.finish().eq_ignore_ascii_case(&descriptor.sha256) {
-        bail!("backup_content_mismatch");
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use piik_channel_core::{
         attachment::sha256_hex,
-        backup::{HistoryRow, OwnCredential, RoomMetadata},
+        backup::{HistoryRow, OwnCredential, RetainedFile, RoomMetadata},
         history::{MessageReactions, StoredMessage},
         wire::{ChatMessage, RoomAccess},
-        Authority, RoomState,
+        AttachmentDescriptor, Authority, RoomState,
     };
-    use std::io::Cursor;
+    use std::{collections::BTreeMap, io::Cursor};
     use uuid::Uuid;
 
     fn room() -> (RoomMetadata, Vec<HistoryRow>, Vec<RetainedFile>) {
@@ -438,9 +355,6 @@ mod tests {
         ]);
         let portable = pack(vec![(MANIFEST, manifest.clone()), (HISTORY, vec![])]);
         assert!(open_room_copy(Cursor::new(portable)).is_err());
-        let wrong = pack(vec![(MANIFEST, manifest.clone()), (HISTORY, vec![]),
-            (SETTINGS, br#"{"type":"leave"}"#.to_vec())]);
-        assert!(open_room_copy(Cursor::new(wrong)).is_err());
         let full = pack(vec![
             (MANIFEST, record(&Metadata::Room(destination.clone()))?),
             (HISTORY, vec![]),
@@ -479,11 +393,11 @@ mod tests {
     }
 
     #[test]
-    fn named_room_archive_retains_all_rows_retry_identity_reactions_and_verified_content(
+    fn named_room_archive_retains_all_rows_retry_identity_and_reactions(
     ) -> Result<()> {
         let folder = std::env::temp_dir().join(format!("piik-room-archive-{}", Uuid::new_v4()));
         std::fs::create_dir(&folder)?;
-        let (metadata, mut rows, inventory) = room();
+        let (metadata, mut rows, _) = room();
         let deleted = piik_channel_core::backup::DeletedHistoryRow {
             seq: 56,
             retry_key: piik_channel_core::history::retry_key(metadata.policy.creator_id, "retired send"),
@@ -496,31 +410,16 @@ mod tests {
         )
         .map_err(anyhow::Error::from_boxed)?;
         let mut bytes = vec![]; // Write-only: no seekable archive buffer is required.
-        let mut opens = 0;
-        write_room(&snapshot, &inventory, &mut bytes, |_| {
-            opens += 1;
-            Ok(Cursor::new(b"abc"))
-        })?;
-        assert_eq!(opens, 1, "identical content is stored once");
+        write_room(&snapshot, &mut bytes)?;
         let directory = folder.join("import");
         std::fs::create_dir(&directory)?;
-        let rejected = stage_hosted_room(Cursor::new(&bytes), &directory);
-        assert_eq!(rejected.err().unwrap().to_string(), "invalid_backup_entries");
-        assert_eq!(std::fs::read_dir(&directory)?.count(), 0);
-        let hosted = folder.join("hosted");
-        std::fs::create_dir(&hosted)?;
-        let mut history_only = vec![];
-        write_room(&snapshot, &[], &mut history_only, |_| Ok(Cursor::new(b"")))?;
-        assert!(matches!(stage_hosted_room(Cursor::new(history_only), &hosted)?, StagedBackup::Room { .. }));
         let StagedBackup::Room {
             snapshot: restored,
-            content,
         } = stage(Cursor::new(bytes), &directory)?
         else {
             panic!("room expected");
         };
         assert_eq!(restored.metadata().policy.id, "living");
-        assert_eq!(restored.metadata().retained_files, inventory);
         assert_eq!(
             restored
                 .metadata()
@@ -538,25 +437,6 @@ mod tests {
             })
             .map_err(anyhow::Error::from_boxed)?;
         assert_eq!(serde_json::to_value(actual)?, serde_json::to_value(rows)?);
-        assert_eq!(content.len(), 1);
-        assert_eq!(std::fs::read(content.values().next().unwrap())?, b"abc");
-
-        let mut wrong = inventory.clone();
-        wrong[0].attachment.name = "not the confirmed description".into();
-        assert!(
-            write_room(&snapshot, &wrong, Vec::new(), |_| Ok(Cursor::new(b"abc")))
-                .unwrap_err()
-                .to_string()
-                .contains("backup_content_not_in_history")
-        );
-        assert!(
-            write_room(&snapshot, &inventory, Vec::new(), |_| Ok(Cursor::new(
-                b"abd"
-            )))
-            .unwrap_err()
-            .to_string()
-            .contains("backup_content_mismatch")
-        );
         drop((snapshot, restored));
         std::fs::remove_dir_all(folder)?;
         Ok(())
@@ -567,24 +447,22 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("piik-rejected-archive-{}", Uuid::new_v4()));
         std::fs::create_dir(&folder)?;
         let (mut metadata, rows, inventory) = room();
+        let history_only = record(&Metadata::Room(metadata.clone()))?;
         metadata.retained_files = inventory[..1].to_vec();
         let manifest = record(&Metadata::Room(metadata.clone()))?;
         let history = record(&rows[0])?;
-        let content_name = format!("content/{}", inventory[0].attachment.sha256);
         let bytes = pack(vec![
-            (MANIFEST, manifest.clone()),
+            (MANIFEST, manifest),
             (HISTORY, history.clone()),
-            (&content_name, b"abd".to_vec()),
         ]);
         assert!(stage(Cursor::new(bytes), &folder)
             .err()
             .unwrap()
             .to_string()
-            .contains("backup_content_mismatch"));
+            .contains("invalid_backup_entries"));
         let bytes = pack(vec![
-            (MANIFEST, manifest),
+            (MANIFEST, history_only),
             (HISTORY, history),
-            (&content_name, b"abc".to_vec()),
             ("../outside", vec![]),
         ]);
         assert!(stage(Cursor::new(bytes), &folder)

@@ -110,23 +110,23 @@ impl Drop for SourceHandle {
 }
 
 impl Desktop {
-    pub fn new() -> Result<Self> {
+    pub fn new() -> Self {
         // Opening the optional bus must never hold the input executor lock.
         let gamepad = gamepad::Backend::connect().ok();
         #[cfg(target_os = "windows")]
         {
-            Ok(Self::with_backend(Box::new(windows::System), gamepad))
+            Self::with_backend(Box::new(windows::System), gamepad)
         }
         #[cfg(target_os = "macos")]
         {
-            Ok(Self::with_backend(
+            Self::with_backend(
                 Box::new(macos::System::default()),
                 gamepad,
-            ))
+            )
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
-            Ok(Self::with_backend(Box::new(Unsupported), gamepad))
+            Self::with_backend(Box::new(Unsupported), gamepad)
         }
     }
 
@@ -166,7 +166,6 @@ impl Desktop {
 
     /// Browser preferences own the key; Native holds only this process binding.
     pub fn set_shortcut(&self, key: u8) -> Result<()> {
-        ensure!((1..=11).contains(&key), "invalid_input_shortcut");
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             let mut current = self.1.lock().unwrap();
@@ -919,7 +918,6 @@ struct RemoteState {
     grant: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
-    co_play: bool,
     capabilities: Vec<&'static str>,
     input_failed: bool,
 }
@@ -1330,7 +1328,6 @@ impl Executor {
                     .or_else(|| c.last.as_ref().and_then(|last| last.intent.clone())),
                 grant: c.grant.clone(),
                 reason: c.reason,
-                co_play: true,
                 capabilities,
                 input_failed: c.failed || (c.grant.is_some() && !self.releases.is_empty()),
             };

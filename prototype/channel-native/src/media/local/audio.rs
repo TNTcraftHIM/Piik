@@ -2,7 +2,7 @@
 use super::{encode_audio, RtpSource};
 use crate::{
     capture::{AudioCapture, AudioControl as CaptureControl, AudioFrame},
-    media::{MediaKind, Relay},
+    media::Relay,
     peer::{
         Event, InitialMedia, SourceAudioSettings, SourceAudioState, SourceMicrophoneSettings,
         SourceReady,
@@ -427,12 +427,12 @@ fn run(
                         encoder.complexity = 10;
                         encoder.use_cbr = true;
                         let id = Uuid::new_v4();
-                        output = Some((encoder, RtpSource::new(id, publication, MediaKind::Audio, crate::peer::codec(), 111, epoch, clock)?, true));
+                        output = Some((encoder, RtpSource::new(id, publication, crate::peer::codec(), 111, epoch, clock)?, true));
                         source.send_replace(Some(id));
                     }
                     let (encoder, rtp, first) = output.as_mut().unwrap();
                     let length = encode_audio(encoder, &mut frame.samples, *audio_settings.borrow(), &mut encoded)?;
-                    let packets = rtp.packetize_audio(encoded[..length].to_vec(), frame.presentation_time, frame.sample_position)?;
+                    let packets = rtp.packetizer.packetize_audio(encoded[..length].to_vec(), frame.presentation_time, frame.sample_position)?;
                     if *first {
                         tokio::select! {
                             result = ready_sources.send(SourceReady { source: rtp.source.clone(), media: InitialMedia::Rtp(packets) }) => { result?; }
@@ -795,7 +795,6 @@ mod tests {
         let mut source = RtpSource::new(
             Uuid::new_v4(),
             Uuid::new_v4(),
-            MediaKind::Audio,
             crate::peer::codec(),
             111,
             epoch,
@@ -845,7 +844,7 @@ mod tests {
             )?;
             let expected = reference.encode(&samples, 960, &mut reference_packet)?;
             assert_eq!(&encoded[..length], &reference_packet[..expected]);
-            let packets = source.packetize_audio(
+            let packets = source.packetizer.packetize_audio(
                 encoded[..length].to_vec(),
                 captured,
                 frame.sample_position,

@@ -179,6 +179,7 @@ impl Producer {
         Option<oneshot::Receiver<String>>,
         oneshot::Receiver<Result<()>>,
     )> {
+        #[cfg(target_os = "android")]
         let audio = !matches!(scope, crate::capture::AudioScope::Off);
         // The picture and the retained audio clock both project capture PTS to NTP.
         let now = Instant::now();
@@ -194,14 +195,13 @@ impl Producer {
         let capture = Capture::start(
             target.clone(),
             settings.fps,
-            audio,
             show_capture_border,
             execution,
         );
         #[cfg(not(any(target_os = "windows", target_os = "android")))]
         let capture = {
             let _ = (show_capture_border, execution);
-            Capture::start(target.clone(), settings.fps, audio)
+            Capture::start(target.clone(), settings.fps)
         };
         let capture = capture.inspect_err(|error| {
             log::warn!(target: "piik.capture", "Capture startup failed: {error:#}");
@@ -347,7 +347,6 @@ impl RtpSource {
     fn new(
         id: Uuid,
         publication_id: Uuid,
-        kind: MediaKind,
         codec: RtpCodec,
         payload_type: u8,
         epoch: Instant,
@@ -367,7 +366,7 @@ impl RtpSource {
                 id,
                 publication_id,
                 origin: SourceOrigin::Local,
-                kind,
+                kind: MediaKind::Audio,
                 layers: None,
                 feed: SourceFeed::Rtp {
                     codec,
@@ -377,15 +376,6 @@ impl RtpSource {
             },
             packetizer,
         })
-    }
-    fn packetize_audio(
-        &mut self,
-        bytes: Vec<u8>,
-        presentation_time: Instant,
-        sample_position: u64,
-    ) -> Result<Vec<rtc_rtp::Packet>> {
-        self.packetizer
-            .packetize_audio(bytes, presentation_time, sample_position)
     }
 }
 
@@ -587,7 +577,6 @@ pub(crate) mod tests {
         let mut audio = RtpSource::new(
             Uuid::from_u128(1 << 96),
             publication,
-            MediaKind::Audio,
             crate::peer::codec(),
             111,
             epoch,
@@ -596,7 +585,6 @@ pub(crate) mod tests {
         let mut video = RtpSource::new(
             Uuid::from_u128(2 << 96),
             publication,
-            MediaKind::Video,
             RtpCodec {
                 mime_type: "video/H264".into(),
                 clock_rate: 90_000,
@@ -618,9 +606,9 @@ pub(crate) mod tests {
         let length = encoder.encode(&pcm, 960, &mut encoded)?;
         assert_eq!(length, 320);
         let at = |millis| epoch + Duration::from_millis(millis);
-        let first_audio = audio.packetize_audio(encoded[..length].to_vec(), at(100), 0)?;
-        let second_audio = audio.packetize_audio(encoded[..length].to_vec(), at(120), 960)?;
-        let after_gap = audio.packetize_audio(encoded[..length].to_vec(), at(180), 3840)?;
+        let first_audio = audio.packetizer.packetize_audio(encoded[..length].to_vec(), at(100), 0)?;
+        let second_audio = audio.packetizer.packetize_audio(encoded[..length].to_vec(), at(120), 960)?;
+        let after_gap = audio.packetizer.packetize_audio(encoded[..length].to_vec(), at(180), 3840)?;
         assert_eq!(
             second_audio[0]
                 .header

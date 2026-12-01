@@ -5,7 +5,7 @@ use super::{
     clock::SourceTime,
     video::Video,
     vp8::{Vp8Frame, Vp8FrameMetadata},
-    H264Sps, MAX_AU, MAX_AU_PACKETS, MAX_PACKET_DESCRIPTOR,
+    H264Sps, MAX_AU, MAX_AU_PACKETS,
 };
 use crate::EncodedFrame;
 use anyhow::{ensure, Result};
@@ -104,8 +104,6 @@ impl<D: AuCodec> AccessUnit<D> {
             let mut expected = start;
             let mut head = None;
             let mut end = None;
-            let mut payload_bytes = 0;
-            let mut media_packets = 0;
             for (&sequence, fragment) in self.packets.range(start..) {
                 if sequence != expected || sequence.saturating_sub(start) >= PACKET_WINDOW {
                     break;
@@ -124,12 +122,6 @@ impl<D: AuCodec> AccessUnit<D> {
                     }
                     head = Some((sequence, fragment.time));
                 }
-                media_packets += 1;
-                payload_bytes += fragment.packet.payload.len();
-                ensure!(
-                    payload_bytes <= MAX_AU + media_packets * MAX_PACKET_DESCRIPTOR,
-                    "access unit exceeds Native media limit"
-                );
                 if fragment.packet.header.marker {
                     end = Some(sequence);
                     break;
@@ -369,10 +361,6 @@ impl Vp8 {
     }
     fn pop(&mut self) -> Result<Option<EncodedFrame>> {
         while let Some(sample) = self.builder.pop()? {
-            ensure!(
-                sample.data.len() <= MAX_AU,
-                "VP8 frame exceeds Native media limit"
-            );
             let Some(first) = sample.data.first() else {
                 continue;
             };

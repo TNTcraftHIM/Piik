@@ -53,14 +53,6 @@ enum QpUsage {
     Low,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AdaptationStatus {
-    Valid,
-    LimitReached,
-    AwaitingPreviousAdaptation,
-    InsufficientInput,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Input {
     /// Actual per-encoding input dimensions after applying the source restriction.
@@ -363,10 +355,10 @@ impl QualityPolicy {
         input: Input,
         adaptation: &mut Adaptation,
         awaiting_size: &mut Option<(bool, u32)>,
-    ) -> AdaptationStatus {
+    ) {
         // VideoStreamAdapter::HasSufficientInputForAdaptation.
         if mode == Mode::MaintainResolution && input.fps < 2 {
-            return AdaptationStatus::InsufficientInput;
+            return;
         }
         let increasing = usage == QpUsage::Low;
         if let Some((awaiting_increase, previous_pixels)) =
@@ -379,7 +371,7 @@ impl QualityPolicy {
                     input.pixels >= previous_pixels
                 }
             {
-                return AdaptationStatus::AwaitingPreviousAdaptation;
+                return;
             }
         }
 
@@ -399,13 +391,12 @@ impl QualityPolicy {
                 {
                     Self::down(mode, input, next)
                 } else {
-                    Ok(next)
+                    Some(next)
                 }
             })
         };
-        let next = match step {
-            Ok(next) => next,
-            Err(status) => return status,
+        let Some(next) = step else {
+            return;
         };
         let old_pixels = adaptation.restrictions.max_pixels.unwrap_or(UNLIMITED);
         let new_pixels = next.restrictions.max_pixels.unwrap_or(UNLIMITED);
@@ -415,42 +406,41 @@ impl QualityPolicy {
             std::cmp::Ordering::Equal => None,
         };
         *adaptation = next;
-        AdaptationStatus::Valid
     }
 
     fn down(
         mode: Mode,
         input: Input,
         mut state: Adaptation,
-    ) -> Result<Adaptation, AdaptationStatus> {
+    ) -> Option<Adaptation> {
         if mode == Mode::MaintainResolution {
             let wanted = (input.fps * 2 / 3).max(2);
             if wanted >= state.restrictions.max_fps.unwrap_or(UNLIMITED) {
-                return Err(AdaptationStatus::LimitReached);
+                return None;
             }
             state.restrictions.max_fps = Some(wanted);
             state.fps_adaptations += 1;
-            return Ok(state);
+            return Some(state);
         }
         if mode == Mode::Balanced {
             let wanted = balanced_min_fps(input.pixels);
             if wanted < state.restrictions.max_fps.unwrap_or(UNLIMITED) {
                 state.restrictions.max_fps = Some(wanted.max(2));
                 state.fps_adaptations += 1;
-                return Ok(state);
+                return Some(state);
             }
         }
         let target = input.pixels * 3 / 5;
         if target >= state.restrictions.max_pixels.unwrap_or(UNLIMITED) || target < MIN_PIXELS {
-            return Err(AdaptationStatus::LimitReached);
+            return None;
         }
         state.restrictions.max_pixels = Some(target);
         state.restrictions.target_pixels = None;
         state.resolution_adaptations += 1;
-        Ok(state)
+        Some(state)
     }
 
-    fn up(mode: Mode, input: Input, mut state: Adaptation) -> Result<Adaptation, AdaptationStatus> {
+    fn up(mode: Mode, input: Input, mut state: Adaptation) -> Option<Adaptation> {
         if mode == Mode::MaintainResolution {
             let wanted = if state.fps_adaptations == 1 {
                 UNLIMITED
@@ -458,11 +448,11 @@ impl QualityPolicy {
                 input.fps * 3 / 2
             };
             if wanted <= state.restrictions.max_fps.unwrap_or(UNLIMITED) {
-                return Err(AdaptationStatus::LimitReached);
+                return None;
             }
             state.restrictions.max_fps = (wanted != UNLIMITED).then_some(wanted);
             state.fps_adaptations -= 1;
-            return Ok(state);
+            return Some(state);
         }
         if mode == Mode::Balanced {
             let mut wanted = balanced_max_fps(input.pixels);
@@ -477,7 +467,7 @@ impl QualityPolicy {
                 }
                 state.restrictions.max_fps = (wanted != UNLIMITED).then_some(wanted);
                 state.fps_adaptations -= 1;
-                return Ok(state);
+                return Some(state);
             }
         }
         let (max_pixels, target_pixels) = if state.resolution_adaptations == 1 {
@@ -487,11 +477,11 @@ impl QualityPolicy {
             (Some(target * 12 / 5), Some(target))
         };
         if max_pixels.unwrap_or(UNLIMITED) <= state.restrictions.max_pixels.unwrap_or(UNLIMITED) {
-            return Err(AdaptationStatus::LimitReached);
+            return None;
         }
         state.restrictions.max_pixels = max_pixels;
         state.restrictions.target_pixels = target_pixels;
         state.resolution_adaptations -= 1;
-        Ok(state)
+        Some(state)
     }
 }

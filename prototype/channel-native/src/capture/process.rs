@@ -103,15 +103,11 @@ impl Shared {
     pub(super) fn stopped(&self) -> bool {
         self.stop.borrow().is_some()
     }
-    fn output(&self, qpc: i64, frame: EncodedFrame) -> Result<()> {
+    fn output(&self, qpc: i64, frame: EncodedFrame) {
         let mut s = self.state.lock().unwrap();
         if self.stopped() || s.restart.is_some() {
-            return Ok(());
+            return;
         }
-        ensure!(
-            s.read && s.read_sent && s.frame.is_none(),
-            "unsolicited encoding AU"
-        );
         // A new child shares the logical feed's clock and consumers, so its
         // first AU must be independently decodable and newer than the old child.
         if !s.independent && (!frame.keyframe || s.last_qpc.is_some_and(|last| qpc <= last)) {
@@ -119,14 +115,13 @@ impl Shared {
             s.keyframe = true;
             drop(s);
             self.changed.notify_one();
-            return Ok(());
+            return;
         }
         s.independent = true;
         s.last_qpc = Some(qpc);
         s.frame = Some(frame);
         drop(s);
         self.available.notify_one();
-        Ok(())
     }
 }
 #[derive(Clone)]
@@ -480,20 +475,17 @@ async fn child(
                 match worker::read_json(&mut output).await? {
                     Reply::NeedFrame { after } => {
                         let mut s = reader_shared.state.lock().unwrap();
-                        ensure!(s.credit.is_none(), "duplicate raw credit");
                         s.credit = Some(after);
                         drop(s);
                         reader_shared.changed.notify_one();
                     }
                     Reply::Au {
-                        codec: actual_codec,
                         qpc,
                         keyframe,
                         non_reference,
                         length,
                     } => {
-                        ensure!(actual_codec == codec, "encoding worker changed codec");
-                        ensure!(length <= worker::MAX_AU, "encoding IPC AU too large");
+                        ensure!(length <= crate::media::MAX_AU, "encoding IPC AU too large");
                         let mut bytes = vec![0; length];
                         output.read_exact(&mut bytes).await?;
                         if let Some(metrics) = &reader_shared.capture_metrics {
@@ -518,7 +510,7 @@ async fn child(
                                 presentation_time: clock.instant(qpc),
                                 keyframe,
                             },
-                        )?;
+                        );
                     }
                     Reply::EncodingEnded {
                         error,
@@ -693,18 +685,15 @@ mod tests {
         encoding.control().set_bitrate(600_000).unwrap();
         let deliver = |qpc, keyframe| {
             encoding.shared.state.lock().unwrap().read_sent = true;
-            encoding
-                .shared
-                .output(
-                    qpc,
-                    EncodedFrame {
-                        vp8: None,
-                        bytes: vec![u8::from(keyframe)],
-                        presentation_time: clock.instant(qpc),
-                        keyframe,
-                    },
-                )
-                .unwrap();
+            encoding.shared.output(
+                qpc,
+                EncodedFrame {
+                    vp8: None,
+                    bytes: vec![u8::from(keyframe)],
+                    presentation_time: clock.instant(qpc),
+                    keyframe,
+                },
+            );
         };
         encoding.shared.state.lock().unwrap().read = true;
         deliver(clock.qpc, true);

@@ -22,9 +22,7 @@ impl Descriptor {
         metadata: Option<Vp8FrameMetadata>,
         keyframe: bool,
     ) -> Result<()> {
-        let Some(first) = packets.first() else {
-            return Ok(());
-        };
+        let first = &packets[0];
         // Incoming loss and output queue drops recover at a keyframe. A source
         // switch keeps this output's counters, as it does RTP and PictureID.
         if metadata.and_then(|m| m.temporal_id).unwrap_or(0) == 0 {

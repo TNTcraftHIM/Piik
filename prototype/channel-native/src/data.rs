@@ -1,9 +1,6 @@
 //! One pair owns its reliable channel writers. Consumers own queued-work validity.
 use crate::peer::{transport::Channel, PeerState};
-use piik_channel_core::{
-    conversation::{self, ControlFrame},
-    wire::Snapshot,
-};
+use piik_channel_core::wire::Snapshot;
 use std::sync::{
     atomic::{AtomicU8, Ordering},
     Arc,
@@ -343,10 +340,6 @@ impl DataLink {
     }
 }
 
-// Pair control has one decoder; file and conversation owners consume typed frames.
-pub(crate) fn control(bytes: &[u8]) -> Option<ControlFrame> {
-    conversation::decode_control(bytes).ok()
-}
 pub(crate) fn terminal(state: &AtomicU8) -> bool {
     let state = state.load(Ordering::Acquire);
     state == PeerState::Failed as u8 || state == PeerState::Closed as u8
@@ -378,9 +371,6 @@ fn writer<S>(
                 mut scope,
                 report_failure,
             } = message;
-            if !scope.allowed() {
-                continue;
-            }
             let dc = loop {
                 if !scope.allowed() {
                     break None;
@@ -580,7 +570,7 @@ mod tests {
         for request in requests {
             for effect in source.read_result(
                 request,
-                Ok(WatchReadResult {
+                Some(WatchReadResult {
                     mime_type: "\"".repeat(128),
                     total_size: Some(u64::MAX),
                     bytes: vec![7; WATCH_WINDOW_BYTES],
