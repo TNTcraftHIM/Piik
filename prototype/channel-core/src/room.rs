@@ -80,7 +80,7 @@ pub struct RoomRuntime {
 pub struct RoomSnapshot {
     pub watch_activities: Vec<crate::wire::WatchActivity>,
     pub watch_subscriptions: Vec<crate::wire::WatchSubscription>,
-    pub watch_bytes: Vec<crate::watch_delivery::WatchBytePlan>,
+    pub watch_bytes: Vec<crate::wire::WatchBytePlan>,
     pub files: Vec<crate::file_room::FilePlan>,
     pub room: Room,
     pub publications: Vec<PublicationInfo>,
@@ -97,7 +97,7 @@ pub struct RoomRecipient {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transit_endpoint: Option<crate::host::ServiceEndpoint>,
     pub watch_subscriptions: Vec<crate::wire::WatchSubscription>,
-    pub watch_bytes: Vec<crate::watch_delivery::WatchBytePlan>,
+    pub watch_bytes: Vec<crate::wire::WatchBytePlan>,
     /// What the room's writer lets this recipient ask for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub can: Vec<Permission>,
@@ -1009,7 +1009,7 @@ impl RoomRuntime {
                     .map(move |receiver| (source, receiver))
             })
     }
-    fn watch_byte_plans(&self, session: Uuid) -> Vec<crate::watch_delivery::WatchBytePlan> {
+    fn watch_byte_plans(&self, session: Uuid) -> Vec<crate::wire::WatchBytePlan> {
         self.watch_activities
             .iter()
             .filter_map(|(id, activity)| {
@@ -1017,7 +1017,7 @@ impl RoomRuntime {
                 let receivers: BTreeSet<_> = Self::watch_receivers(&self.activity, *id).collect();
                 let (upstream, downstream, receiving) =
                     activity.bytes.branch(Some(source.session_id), &receivers, session)?;
-                Some(crate::watch_delivery::WatchBytePlan {
+                Some(crate::wire::WatchBytePlan {
                     room_id: self.policy.id.clone(),
                     activity_id: *id,
                     source: source.clone(),
