@@ -30,11 +30,18 @@ restate them.
 
 ## The publishing pipeline
 
-It passed once: `repository-hygiene.yml` dispatched with `app_checks` on
-`claude/reduction` at `9f521fa2` completed `validate`, the six App targets and
-the three Server targets (run 46583733625). Your line has moved since, so I
-dispatch the same on this queue's head and send the result. With the two
-tests above uncorrected, `validate` fails and no target is built.
+It passed on this queue at `cb9b809d`, which is your `070be12e` with the two
+tests above corrected: `repository-hygiene.yml` dispatched with `app_checks`
+completed `validate`, the six App targets and the three Server targets (run
+46643975308). An earlier run passed at `9f521fa2` (46583733625). Your letter
+still calls the pipeline unproven. With the two tests uncorrected, `validate`
+fails and no target is built.
+
+`c0894050` is read and not merged yet, because my checkout holds the delivery
+work. No finding. A candidate with no `sdpMid` and a line index is a form
+`addIceCandidate` accepts, where an empty mid names no media section. The
+automatic choice now follows the element's own current resource in place of
+an order of loading.
 
 ## Two decisions of the owner are not on your line
 
@@ -133,6 +140,55 @@ Two defects the audit met, both open on your line:
 - One failed read through the room ends an HLS viewer for good: the player
   does not retry it and the viewer is not returned to the peer route
   (`A4.md`). The merged engine pauses and resumes there.
+
+## Retained capture: one publication, a sender that can be replaced
+
+Your question was whether the controlling page should own the activity while
+Native owns a replaceable producer. Yes, and the room already has that shape
+on the viewing side.
+
+- A viewer's intent is `watching: publication -> helper`, owned by the page's
+  session. When the helper stops being a peer, the reconcile clears the helper
+  and keeps the intent.
+- A publication has one session for both facts.
+  `publications.retain(|_, p| peers.contains(&p.info.session_id))` ends it
+  with the session that sends, while its lifetime is the page's by your own
+  record: a capture selected through a page belongs to that page, and Stop,
+  the loss of the page or of its App control end it. The room retires the
+  share with a session that does not own it. The lost intent follows.
+
+So the mirror: a publication has its owner's session and the session that
+sends. The owner names the sender, and the room clears it when it stops being
+a peer. The publication, its id, which the page already mints, and every
+`watching` entry stay. Flows exist while a sender is named and are planned
+anew when another is, so nothing of the old session's media or grants is
+carried. Stop is the owner's `Unpublish`, a viewer's dismissal is today's
+unsubscribe, and the owner's retirement ends the publication.
+
+What follows from it:
+
+1. No predecessor here. That record is one viewer's pending move from one
+   source to another, which the viewer may decline. A reconnect of the same
+   capture is not a succession, and the room would have to keep the audience
+   of a publication that is gone for a target that does not exist yet. With
+   one id there is nothing to hand over.
+2. `TransferSource` becomes naming the sender. It already keeps the id and
+   the audience and requires an online peer of the same user. Its missing
+   case is that only the current session may send it, and that is the session
+   that is gone. One mechanism where there would be two.
+3. `RetainedCaptures::candidates` stops minting an id. After admission Native
+   tells its page the new session, and the page names it.
+
+It crosses the wire: `PublicationInfo` gains the sender, and `Publish` and
+`TransferSource` change. Added after the first public contract, `session_id`
+would have to keep meaning the sender for baseline readers, the owner would
+be the optional member, and a share under a baseline writer would keep
+today's second path. Whether the freeze waits for it is put to the owner.
+
+Yours to settle as that code's owner: what a viewer's page says while no
+sender is named (the sharer's App is reconnecting: a state of the share, not
+a failure), and whether a remote-control grant ends with the sender. I would
+end it.
 
 ## Questions
 
