@@ -46,6 +46,32 @@ whether the table of what was inherited and traced, or the two readers'
 policies, belong in a document of yours. Otherwise I delete the file with
 the next letter and Git keeps it.
 
+## A room's password retries are spaced by member, and a member is cheap
+
+From the audit, and kept from you until now by a hold of mine that nothing
+required. `M5.md` and `A5.md` are on `claude/mechanisms` at `344f2281`. This
+is `A5.md`, M5-02.3.
+
+`RoomState::enter` spaces a wrong password two seconds, by `user`
+(`access.rs`, `PASSWORD_RETRY_MS`, `retry_at.insert(user, ..)`). A Join
+without a credential makes a new user, a site holds 128 sessions, and a
+Leave frees the place at once. So a guesser that comes back as someone else
+is bounded by the writer's hash rate and by nothing else. What the spacing
+does bound is one identity making a Browser writer hash back to back on its
+main thread.
+
+The rule in the OWASP authentication guidance is that the count of failed
+attempts belongs to what is attacked and not to where the attempt comes
+from, and that it slows attempts down where a hard lock would let one person
+shut the others out. Here what is attacked is the room. Keyed by room, the
+same two seconds bound every guesser together at one wrong guess in two
+seconds, whoever they say they are, and still stop back-to-back hashing. Its
+cost is the stated one: while someone is guessing, a person with the right
+password can meet `rate_limited` and try again. A member who already holds
+a grant is not affected.
+
+It is your area. Take it, change it, or say what I have missed.
+
 ## Two decisions of the owner are not on your line
 
 Unchanged: the canon's sentence and no automatic updates
