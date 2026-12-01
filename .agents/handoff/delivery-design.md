@@ -140,16 +140,23 @@ forwards it.
 
 **Watch.** A read is a request for a result. The adapter gives each read the
 response deadline the page already uses for media, and a read that outlives
-it is cancelled and reported to the player, which starts its other route.
-A read that is cancelled by a seek sends `cancel`. The adapter keeps at most
+it is cancelled. A read that timed out, or met `busy`, is passing: the room
+is repairing a route, or the bound is full for a moment. The player's own
+load policy owns that wait. So the reader reports the two in the terms a
+player retries by: a timeout and a 503 for hls.js, a recoverable network
+error for Shaka. No queue and no retry loop of ours. When the retries are
+spent the person reads the reader's outcome, and the viewer moves to its
+other route if it has one. A read that is cancelled by a seek sends `cancel`. The adapter keeps at most
 the same window of reads out for one viewer, in place of the page's own
 count of 32 and the engine's 80.
 
 ## What changes for a person
 
-- A route repair pauses a viewer's picture and resumes it. Today the read
-  fails, an HLS player does not retry it, and the viewer is left with an
-  error.
+- A route repair pauses a viewer's picture and resumes it: the read waits in
+  the engine, and a repair that outlasts one read is ridden out by the
+  player's retries. Today the read fails at once, an HLS player does not
+  retry it, and the viewer is left with an error. One case remains: hls.js
+  does not retry the first load of a manifest through a custom loader.
 - Viewers behind one relay who ask for the same extent share one copy from
   the sharer. Each still has its own queue and its own cancel.
 - A download through a relay whose data lane closes waits and resumes from
