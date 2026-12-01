@@ -236,11 +236,8 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         const url = await discovery.connect({ signal, waitForPermission: !attempt.automatic });
         if (signal.aborted) return;
         if (!url) { finish("unavailable"); return; }
-        // A compatible App was found; health may only see an older, approved App.
-        const health = await discovery.health({ signal, waitForPermission: !attempt.automatic }).catch(error => {
-          if (discovery.compatibilityIssue(error)) return null;
-          throw error;
-        });
+        approval = new URL(url);
+        const health = await discovery.health({ signal, waitForPermission: !attempt.automatic, port: Number(approval.port) });
         if (signal.aborted) return;
         attempt.passiveDiscovery = false;
         rememberBuild(health);
@@ -248,7 +245,6 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
           await activate(health);
           return;
         }
-        approval = new URL(url);
         attempt.recheck = () => void verifyApproval();
         attempt.open = () => {
           if (signal.aborted || attempt.popup) return;
@@ -334,7 +330,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         if (event.target !== event.currentTarget) return;
         setHelpOpen(event.newState === "open");
         if (event.newState === "closed") setNavigationIssue(null);
-        if (event.newState === "closed" && !pending.current?.popup) pending.current?.cancel?.();
+        if (event.newState === "closed" && (!pending.current?.popup || pending.current.popup.closed)) pending.current?.cancel?.();
         if (event.newState !== "open" || !trigger.current) return;
         if (ready) checkRelease();
         event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();

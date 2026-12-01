@@ -99,14 +99,16 @@ describe("current App discovery", () => {
     }
   });
 
-  it("bounds a silent launched App probe while WebView2 still reports prompt", async () => {
+  it("waits for the selected App while WebView2 still reports prompt", async () => {
     vi.useFakeTimers();
     const location = new URL("https://site.example/?piik-client-port=39721#piik-client=1");
     const page = { location, setTimeout, clearTimeout, history: { replaceState: vi.fn() }, piikNativeWindow: "integrated" };
     Object.assign(page, { top: page });
     vi.stubGlobal("window", page);
     vi.stubGlobal("navigator", { permissions: { query: async () => ({ state: "prompt" }) } });
-    const fetcher = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => new Promise<Response>((_, reject) => {
+    let respond!: (response: Response) => void;
+    const fetcher = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => new Promise<Response>((resolve, reject) => {
+      respond = resolve;
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     }));
     vi.stubGlobal("fetch", fetcher);
@@ -115,8 +117,10 @@ describe("current App discovery", () => {
       const health = discoverChannelAppHealth({ waitForPermission: false });
       await vi.advanceTimersByTimeAsync(0);
       expect(fetcher).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:39721/health", expect.anything());
-      await vi.runAllTimersAsync();
-      await expect(health).resolves.toBeNull();
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(fetcher.mock.calls[0][1].signal.aborted).toBe(false);
+      respond(Response.json({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 39721, token: "fixture-token" }));
+      await expect(health).resolves.toMatchObject({ port: 39721 });
       expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
     } finally {
       location.search = "";

@@ -32,7 +32,7 @@ async function localPermission(): Promise<PermissionStatus | null> {
   return null;
 }
 
-/** One network deadline; each protocol adapter verifies the responding App's identity. */
+/** Race candidate listeners. Once an App is selected, its caller owns the wait. */
 export async function discoverLocalApp<T>(
   path: "health" | "connect-discovery", read: (body: unknown, port: number) => T,
   { waitForPermission = true, signal, port }: AppDiscoveryOptions,
@@ -51,14 +51,16 @@ export async function discoverLocalApp<T>(
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
+  const selectedPort = launchPort ?? port ?? null;
   let timer: number | undefined;
-  const startDeadline = () => { timer ??= window.setTimeout(() => controller.abort(), 8_000); };
-  const awaitingPermission = waitForPermission && permission?.state === "prompt";
+  const startDeadline = () => {
+    if (selectedPort === null) timer ??= window.setTimeout(() => controller.abort(), 8_000);
+  };
+  const awaitingPermission = selectedPort === null && waitForPermission && permission?.state === "prompt";
   const permissionChanged = () => { if (permission?.state !== "prompt") startDeadline(); };
   try {
     if (awaitingPermission) permission.addEventListener("change", permissionChanged);
     else startDeadline();
-    const selectedPort = launchPort ?? port ?? null;
     const ports = selectedPort === null ? Array.from({
       length: NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1,
     }, (_, index) => NATIVE_CLIENT_PORT_START + index) : [selectedPort];
@@ -71,6 +73,7 @@ export async function discoverLocalApp<T>(
       return read(await response.json(), port);
     }));
   } catch (error) {
+    if (signal?.aborted) return null;
     const incompatible = error instanceof AggregateError ? error.errors.find(compatibilityIssue) : undefined;
     if (incompatible) throw incompatible;
     debugEvent("native", "unavailable", { stage: "discovery", timedOut: controller.signal.aborted });

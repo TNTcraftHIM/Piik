@@ -467,6 +467,7 @@ describe("App connection approval", () => {
 
   it("keeps approval and subsequent management refresh on the App the user approved", async () => {
     const first = NATIVE_CLIENT_PORT_START;
+    const healthPorts: number[] = [];
     let approved = false;
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL(site) });
     vi.stubGlobal("navigator", { permissions: { query: async () => ({ state: "granted" }) } });
@@ -475,6 +476,7 @@ describe("App connection approval", () => {
       if (port !== first && port !== first + 1) throw new TypeError("No fixture App");
       const identity = { service: "piik-channel-app", ...PRODUCT_VERSION, port };
       if (url.pathname === "/connect-discovery") return Response.json({ ...identity, connectURL: `http://127.0.0.1:${port}/client` });
+      healthPorts.push(port);
       if (!approved) return new Response(null, { status: 403 });
       if (port === first) await settle();
       return Response.json({ ...identity, token: "fixture-token" });
@@ -482,6 +484,7 @@ describe("App connection approval", () => {
     const page = mount(true, "idle", false, undefined, channelAppDiscovery);
     try {
       await page.openApproval();
+      expect(healthPorts).toEqual([first]);
       expect(page.window.open).toHaveBeenCalledWith(approval, "_blank");
       approved = true;
       page.message();

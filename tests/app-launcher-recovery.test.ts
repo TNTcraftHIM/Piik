@@ -140,13 +140,13 @@ function mount(fetch: ReturnType<typeof vi.fn>, { mode, startup = false, publicO
       entry[1].callback();
       return true;
     },
-    expireRequest: () => {
-      const entry = [...timers].find(([, timer]) => timer.delay > 750);
-      expect(entry).toBeDefined();
-      const [id, { callback }] = entry!;
-      timers.delete(id);
-      callback();
+    runPendingTimers: () => {
+      for (const [id, { callback }] of [...timers]) {
+        timers.delete(id);
+        callback();
+      }
     },
+    leave: () => window.dispatchEvent(new Event("pagehide")),
   };
 }
 
@@ -653,30 +653,33 @@ describe("App launcher state recovery", () => {
   });
 });
 
-it("releases the approval page when saving a site never responds", async () => {
+it("notifies the requesting page once a delayed approval receipt arrives", async () => {
+    const site = "https://next.example", postMessage = vi.fn();
+    let confirm!: () => void;
     const fetch = vi.fn(async (_url: string, options?: { method?: string; signal?: AbortSignal }) => {
-      if (options?.method === "POST") return await new Promise<never>((_, reject) => {
+      if (options?.method === "POST") return new Promise((resolve, reject) => {
+        confirm = () => resolve(response({ ...saved, sites: [...saved.sites, site] }));
         options.signal?.addEventListener("abort", () => reject(new Error("request aborted")), { once: true });
       });
       return response();
     });
     const page = mount(fetch);
     await settle();
-    const approval = page.approveSite("https://next.example");
+    const approval = page.approveSite(site);
+    await settle();
+    page.runPendingTimers();
     await settle();
     expect(page.state.SiteBusy).toBe(true);
-    page.expireRequest();
+    page.notifyApproval(site, postMessage);
+    expect(postMessage).not.toHaveBeenCalled();
+    confirm();
     await approval;
-    expect(page.state).toMatchObject({ SiteBusy: false, SiteError: { site: "https://next.example", message: "client.connect.saveFailed" } });
-    expect(page.navigate).not.toHaveBeenCalled();
-    fetch.mockResolvedValueOnce(response({ ...saved, sites: [...saved.sites, "https://next.example"] }));
-    await page.approveSite("https://next.example");
-    expect(page.navigate).not.toHaveBeenCalled();
-    expect(page.state.SiteBusy).toBe(false);
+    page.notifyApproval(site, postMessage);
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "piik-app-approved", site }, site);
     page.cleanup();
   });
 
-it("keeps committed approval when the startup preference body stalls", async () => {
+it("keeps committed approval when leaving during a pending startup preference read", async () => {
     const nextSite = "https://next.example";
     const approved = { ...saved, sites: [...saved.sites, nextSite] };
     const fetch = vi.fn(async (url: string, options?: { method?: string; signal?: AbortSignal }) => {
@@ -690,7 +693,7 @@ it("keeps committed approval when the startup preference body stalls", async () 
     const approval = page.changeSite(nextSite, "site", true);
     await settle();
     expect(page.state).toMatchObject({ Sites: approved.sites, StartupSite: "", SiteBusy: true });
-    page.expireRequest();
+    page.leave();
     await expect(approval).resolves.toBe(false);
     expect(page.state).toMatchObject({ Sites: approved.sites, StartupSite: "", SiteBusy: false, SiteError: { site: "https://next.example", startupEnabled: true, message: "client.connect.startupSaveFailed" } });
     page.cleanup();
