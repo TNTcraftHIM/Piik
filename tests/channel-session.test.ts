@@ -18672,7 +18672,7 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
     expect(pending.context).toMatchObject({ screenWatches: [], watchActivities: [{ activityId: activity.id,
       sourceKind: "website", directMediaAvailable: true, peerPlan: null,
       player: { route, phase: "preparing", startedAt: expect.any(String), readyAt: null, readyState: 0 } }] });
-    expect(pending.milestones).toEqual(["player-created"]);
+    expect(pending.milestones).toEqual(["join-requested", "join-route-attempt", "player-created"]);
     if (reader) {
       const { signal } = new AbortController();
       await reader(byteSource.resourceId, 0, 1, signal);
@@ -18686,7 +18686,7 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
     player.presentFrame();
     const ready = await read();
     expect(ready.context.watchActivities[0].player).toMatchObject({ phase: "ready", readyAt: expect.any(String), presentedFrame: true });
-    expect(ready.milestones).toEqual(["player-created", ...(route === "peer" ? ["first-peer-bytes"] : []), "media-ready", "first-presented-frame"]);
+    expect(ready.milestones).toEqual(["join-requested", "join-route-attempt", "player-created", ...(route === "peer" ? ["first-peer-bytes"] : []), "media-ready", "first-presented-frame"]);
   } finally { session.close(); }
 });
 

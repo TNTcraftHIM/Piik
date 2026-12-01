@@ -3315,6 +3315,7 @@ export class ChannelSession {
   }
   joinWatch = (id: string, mode?: WatchMode): Promise<void> => this.openWatchVideo(id, mode, false);
   private openWatchVideo = (id: string, mode: WatchMode | undefined, reportError: boolean): Promise<void> => this.action(`watch-video:${id}`, async () => {
+    debugEvent("watch", "join-requested", { activityId: id, requestedRoute: mode ?? "auto", manual: mode !== undefined });
     if (mode) {
       if (mode === "peer" && this.waitingFor(id)?.browser) {
         const activity = this.view.state?.watchActivities.find(value => value.id === id);
@@ -3345,6 +3346,7 @@ export class ChannelSession {
     }
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
+    debugEvent("watch", "join-route-attempt", { activityId: id, route: mode, manual });
     if (mode === "peer") {
       const source = activity.byteSource;
       if (!source) throw new Error("watch_source_unavailable");
