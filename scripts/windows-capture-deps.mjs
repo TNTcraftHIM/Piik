@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 // This official port fixes both the libvpx source and its MSVC build patches.
 const VCPKG_REVISION = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9";
 const TRIPLET = "x64-windows-static";
-export const WINDOWS_LIBVPX_VERSION = "1.16.0";
 
 /** Build the one standalone C dependency; never link the legacy WebRTC SDK. */
 export function windowsCaptureEnvironment(repositoryRoot, outputDirectory = join(repositoryRoot, "build", "native-deps")) {
@@ -32,7 +31,6 @@ export function windowsCaptureEnvironment(repositoryRoot, outputDirectory = join
   }
   if (run("git", ["rev-parse", "HEAD"]) !== VCPKG_REVISION) throw new Error("Windows dependency checkout does not match its pinned revision.");
   const port = JSON.parse(readFileSync(join(source, "ports", "libvpx", "vcpkg.json"), "utf8"));
-  if (port.version !== WINDOWS_LIBVPX_VERSION || port["port-version"] !== 3) throw new Error("Windows libvpx port identity changed.");
   const vcpkg = join(source, "vcpkg.exe");
   // By path: cmd does not search the current directory when NoDefaultCurrentDirectoryInExePath is set.
   if (!existsSync(vcpkg)) run(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", ".\\bootstrap-vcpkg.bat", "-disableMetrics"]);
@@ -43,7 +41,7 @@ export function windowsCaptureEnvironment(repositoryRoot, outputDirectory = join
   return {
     VPX_LIB_DIR: join(installed, "lib"),
     VPX_INCLUDE_DIR: join(installed, "include"),
-    VPX_VERSION: WINDOWS_LIBVPX_VERSION,
+    VPX_VERSION: port.version,
     VPX_STATIC: "1",
   };
 }

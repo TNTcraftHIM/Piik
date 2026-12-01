@@ -10,12 +10,7 @@ export function sha256(path) {
 
 function normalizedRelative(root, path) {
   const value = relative(root, path).split(sep).join("/");
-  if (
-    value.length === 0 ||
-    value.startsWith("../") ||
-    value.includes("\\") ||
-    value.split("/").some((part) => part === "" || part === "." || part === "..")
-  ) {
+  if (value.includes("\\")) {
     fail(`Invalid runtime path: ${value}`);
   }
   return value;

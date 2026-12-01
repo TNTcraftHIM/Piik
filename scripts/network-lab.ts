@@ -27,7 +27,7 @@ const { values } = parseArgs({ options: {
 if (values.list) console.log(Object.entries(cases).map(([name, text]) => `${name}: ${text}`).join("\n"));
 else if (values.worker) {
   if (values.worker === "echo") await echoWorker();
-  else if (values.worker === "probe") console.log(JSON.stringify(await udpProbe(false)));
+  else if (values.worker === "probe") console.log(JSON.stringify(await udpProbe()));
   else if (values.worker === "filter") console.log(JSON.stringify(await filteringProbe()));
   else throw Error("Unknown LAB worker");
 } else {
@@ -80,7 +80,7 @@ async function run(name: keyof typeof cases): Promise<void> {
     result.calibration = await Promise.all(modes.map(async (mode, index) => {
       const probe = worker(`mapping-${index}`, network.endpoint(index), "probe");
       assert.equal((await probe.done).code, 0);
-      checkMapping(probe.records[0], mode); checkCalibration(probe.records[0], probe.records[0], "none");
+      checkMapping(probe.records[0], mode); checkCalibration(probe.records[0]);
       const filter = worker(`filter-${index}`, network.endpoint(index), "filter");
       assert.equal((await filter.done).code, 0);
       const value = filter.records[0], fullCone = fullConeNodes.includes(index);

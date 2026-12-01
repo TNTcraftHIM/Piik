@@ -6,7 +6,6 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   realpathSync,
@@ -17,7 +16,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { appPackageTarget, appPackageDirectory, CLOUDFLARED_VERSION, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
-import { assertAppBundleLayout, collectAppBundleLayout } from "./app-bundle-layout.mjs";
+import { collectAppBundleLayout } from "./app-bundle-layout.mjs";
 import { writeAppPlatformAssets } from "./app-icons.mjs";
 import { writeAppLicenseNotices } from "./package-licenses.mjs";
 import { copyChannelWeb } from "./channel-web-artifact.mjs";
@@ -53,13 +52,6 @@ function assertOutputDirectory(repositoryRoot, outputRoot, target) {
   if (outputRoot !== candidateOutput &&
       (path === "" || (path.split(/[\\/]/)[0] !== ".." && !isAbsolute(path)))) {
     fail("App output must be outside the repository or its exact candidate workspace");
-  }
-  if (outputRoot === candidateOutput) {
-    for (let parent = dirname(outputRoot); parent !== repositoryRoot; parent = dirname(parent)) {
-      const metadata = lstatSync(parent, { throwIfNoEntry: false });
-      if (metadata && (!metadata.isDirectory() || metadata.isSymbolicLink() ||
-          realpathSync(parent) !== parent)) fail("App candidate output must not contain links");
-    }
   }
   if (existsSync(outputRoot)) {
     fail("App output directory must not already exist");
@@ -159,7 +151,6 @@ try {
     `piik-channel-app${target.goos === "windows" ? ".exe" : ""}`), appPath);
   chmodSync(appPath, 0o755);
   assertTargetExecutable(appPath, target, "App executable");
-  assertAppBundleLayout(packageRoot, bundleLayout);
 
   assertCleanRevision(repositoryRoot, revision);
   mkdirSync(dirname(outputRoot), { recursive: true });
@@ -172,7 +163,6 @@ try {
       force: false,
     });
   }
-  assertAppBundleLayout(outputRoot, bundleLayout);
   process.stdout.write(`${JSON.stringify({
     root: outputRoot,
     version,

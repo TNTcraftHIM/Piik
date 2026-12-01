@@ -1,9 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { lstat, readdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
 
 import WebSocket from "ws";
 
@@ -18,7 +16,6 @@ interface CdpResult<T> {
 
 export interface CleanupResult {
   browserExited: boolean;
-  nativeExited: boolean;
   serverClosed: boolean;
   portsClosed: boolean;
   profileRemoved: boolean;
@@ -28,15 +25,10 @@ interface AsyncCloseable {
   close(): Promise<void>;
 }
 
-// A gate's server is either an in-process page server it closes directly or a
-// spawned Piik server it stops like any other child.
-export type CleanupServer = AsyncCloseable | ChildProcessWithoutNullStreams;
-
 export interface CleanupResources {
   cdp: CdpConnection | null;
-  native: ChildProcessWithoutNullStreams | null;
   chrome: ChildProcessWithoutNullStreams | null;
-  server: CleanupServer | null;
+  server: AsyncCloseable | null;
   profile: string | null;
   ports: number[];
 }
@@ -148,7 +140,6 @@ export async function launchChrome(
   debugPort: number,
   profile: string,
   flags: string[] = [],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<ChildProcessWithoutNullStreams> {
   const child = spawn(executable, [
     `--remote-debugging-port=${debugPort}`,
@@ -156,8 +147,6 @@ export async function launchChrome(
     ...flags,
     "about:blank",
   ], {
-    cwd: options.cwd,
-    env: options.env,
     stdio: "pipe",
     windowsHide: true,
   });
@@ -168,9 +157,8 @@ export async function launchChrome(
 export function withDeadline<T>(
   operation: () => Promise<T>,
   deadline: number,
-  now: () => number = Date.now,
 ): Promise<T> {
-  const remaining = Math.max(0, deadline - now());
+  const remaining = Math.max(0, deadline - Date.now());
   return new Promise<T>((resolveValue, rejectValue) => {
     const timeout = setTimeout(
       () => rejectValue(new Error("Operation deadline exceeded")),
@@ -189,15 +177,9 @@ export function withDeadline<T>(
   });
 }
 
-type JsonFetch = (
-  input: string,
-  init: { signal: AbortSignal },
-) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
-
 export async function fetchJsonBefore<T>(
   url: string,
   deadline: number,
-  fetcher: JsonFetch = fetch,
 ): Promise<T> {
   const controller = new AbortController();
   const abort = setTimeout(
@@ -206,7 +188,7 @@ export async function fetchJsonBefore<T>(
   );
   try {
     const response = await withDeadline(
-      () => fetcher(url, { signal: controller.signal }),
+      () => fetch(url, { signal: controller.signal }),
       deadline,
     );
     if (!response.ok) throw new Error("HTTP response was not successful");
@@ -238,9 +220,6 @@ export async function waitForSample<T>(
 export async function createPage(
   cdp: CdpConnection,
   url: string,
-  probe?: string,
-  newWindow = false,
-  browserContextId?: string,
 ): Promise<PageHandle> {
   const deadline = Date.now() + 15_000;
   const created = await cdp.call<{ targetId: string }>(
@@ -248,8 +227,7 @@ export async function createPage(
     {
       url: "about:blank",
       background: false,
-      newWindow,
-      ...(browserContextId ? { browserContextId } : {}),
+      newWindow: false,
     },
     undefined,
     deadline,
@@ -265,14 +243,6 @@ export async function createPage(
     cdp.call("Page.enable", {}, page.sessionId, deadline),
     cdp.call("Runtime.enable", {}, page.sessionId, deadline),
   ]);
-  if (probe) {
-    await cdp.call(
-      "Page.addScriptToEvaluateOnNewDocument",
-      { source: probe },
-      page.sessionId,
-      deadline,
-    );
-  }
   await cdp.call("Page.navigate", { url }, page.sessionId, deadline);
   await waitForSample(
     (sampleDeadline) => evaluate(
@@ -363,25 +333,14 @@ export async function cleanupRun(
   const browserExited = resources.chrome
     ? await stopProcessTree(resources.chrome)
     : true;
-  if (resources.native && processRunning(resources.native)) {
-    resources.native.stdin.once("error", () => {}); // Exit may race the stop request (EPIPE).
-    try {
-      resources.native.stdin.write("\n");
-    } catch {}
-  }
-  const nativeExited = resources.native
-    ? await stopProcessTree(resources.native)
-    : true;
   const server = resources.server;
   let serverClosed = true;
-  if (server && "close" in server) {
+  if (server) {
     try {
       await withDeadline(() => server.close(), Date.now() + 5_000);
     } catch {
       serverClosed = false;
     }
-  } else if (server) {
-    serverClosed = await stopProcessTree(server);
   }
   const portsClosed = await waitForPortsClosed(
     [...new Set(resources.ports)],
@@ -392,7 +351,6 @@ export async function cleanupRun(
     : true;
   return {
     browserExited,
-    nativeExited,
     serverClosed,
     portsClosed,
     profileRemoved,
@@ -444,12 +402,10 @@ async function runBounded(
   command: string,
   args: string[],
   timeoutMs: number,
-  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<boolean> {
   const child = spawn(command, args, {
     stdio: "pipe",
     windowsHide: true,
-    env: environment,
   });
   child.stdout.resume();
   child.stderr.resume();
@@ -497,83 +453,13 @@ function portClosed(port: number, deadline: number): Promise<boolean> {
   }), deadline);
 }
 
-export const profileCleanupScript = String.raw`
-$ErrorActionPreference = 'Stop'
-$root = [IO.Path]::GetFullPath($env:PIIK_GATE_PROFILE_TO_REMOVE)
-$temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar)
-$parent = [IO.Path]::GetDirectoryName($root).TrimEnd([IO.Path]::DirectorySeparatorChar)
-$name = [IO.Path]::GetFileName($root)
-if ($parent -ine $temp -or $name -notmatch '^piik-(access-privacy|client-loopback|client-media)-[A-Za-z0-9_-]{6}$') { exit 31 }
-$rootEntries = @([IO.Directory]::EnumerateFileSystemEntries($parent, $name, [IO.SearchOption]::TopDirectoryOnly))
-if ($rootEntries.Count -eq 0) { exit 0 }
-if ($rootEntries.Count -ne 1) { exit 34 }
-$root = $rootEntries[0]
-$rootAttributes = [IO.File]::GetAttributes($root)
-if (($rootAttributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { exit 32 }
-if (($rootAttributes -band [IO.FileAttributes]::Directory) -eq 0) { exit 34 }
-$pending = [Collections.Generic.Stack[string]]::new()
-$pending.Push($root)
-while ($pending.Count -gt 0) {
-  $directory = $pending.Pop()
-  $attributes = [IO.File]::GetAttributes($directory)
-  if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { exit 32 }
-  foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
-    $attributes = [IO.File]::GetAttributes($entry)
-    if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { exit 32 }
-    if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) { $pending.Push($entry) }
-  }
-}
-Remove-Item -LiteralPath $root -Recurse -Force
-$rootEntries = @([IO.Directory]::EnumerateFileSystemEntries($parent, $name, [IO.SearchOption]::TopDirectoryOnly))
-if ($rootEntries.Count -ne 0) { exit 33 }
-`;
-
-export function isExactGateProfile(
-  profile: string,
-  systemTemp: string,
-): boolean {
-  const candidate = resolve(profile);
-  const temp = resolve(systemTemp);
-  const same = process.platform === "win32"
-    ? dirname(candidate).toLowerCase() === temp.toLowerCase()
-    : dirname(candidate) === temp;
-  return same &&
-    /^piik-(?:access-privacy|client-loopback|client-media)-[A-Za-z0-9_-]{6}$/.test(
-      basename(candidate),
-    );
-}
-
 async function removeGateProfile(profile: string): Promise<boolean> {
-  if (!isExactGateProfile(profile, tmpdir())) return false;
-  if (process.platform !== "win32") {
-    const pending = [profile];
-    try {
-      while (pending.length > 0) {
-        const current = pending.pop()!;
-        const stat = await lstat(current).catch(error => {
-          if (current === profile && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
-          throw error;
-        });
-        if (!stat) return true;
-        if (stat.isSymbolicLink()) return false;
-        if (stat.isDirectory()) {
-          pending.push(
-            ...(await readdir(current)).map((name) => join(current, name)),
-          );
-        }
-      }
-      await rm(profile, { recursive: true });
-      return true;
-    } catch {
-      return false;
-    }
+  try {
+    await rm(profile, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
   }
-  return runBounded(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", profileCleanupScript],
-    10_000,
-    { ...process.env, PIIK_GATE_PROFILE_TO_REMOVE: profile },
-  );
 }
 
 function delay(ms: number): Promise<void> {

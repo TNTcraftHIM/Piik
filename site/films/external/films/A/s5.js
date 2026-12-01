@@ -1,13 +1,11 @@
 // Film A · Act 5 — not just games (stop-time montage), the facts, the calling card returns, logo.
-import { h, s, T, ST, O, kf, tw, prog, E, clamp, lerp, rng, noise, shake, show, pulse } from '../../engine/core.js';
-import { C, CAST, mascot, person, icon, reaction, burst, focusLines, streaks, halftone, stripes, rays } from '../../engine/art.js';
+import { h, s, T, O, prog, E, lerp, shake, show, pulse } from '../../engine/core.js';
+import { C, mascot, person, icon, focusLines, halftone, stripes } from '../../engine/art.js';
 import { ransom, ransomPop } from '../../engine/type.js';
-import { screen, heads, snap, callingCard, row, inRow, WORDMARK } from './kit.js';
-import { FACE } from './strings.js';
+import { screen, heads, snap, callingCard, row, WORDMARK } from './kit.js';
 
 /** Six flat "screens" for the montage, drawn into a 1584×875 svg. */
-const SET_ZH = { title: '设置', rows: ['显示', '声音', '网络', '账户'], tip: '妈，点这个' };
-export function montageArt(svg, set = SET_ZH) {
+export function montageArt(svg, set) {
   const W = 1584, H = 875;
   const mk = () => s('g', {}, svg);
   const out = [];
@@ -105,7 +103,7 @@ export function montageArt(svg, set = SET_ZH) {
 
 export function build(film, K) {
   const A = (b, beat = 1) => K.at(b, beat);
-  const S = film.S, EN = film.lang === 'en', F = FACE[film.lang];
+  const S = film.S, EN = film.lang === 'en';
 
   // ------------------------------------------------ S13 · NOT JUST GAMES
   const cuts = [A(27, 3), A(27, 4), A(28, 1), A(28, 2), A(28, 3), A(28, 4)];
