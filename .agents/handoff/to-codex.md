@@ -217,13 +217,37 @@ tests that pin a reader's refusal. It has to land before the release or the
 numbers stand for 3.x, so say whether you take the rule, and what in the
 list you would keep at a reader and why.
 
-So that we do not both do it: I am doing the page's part now, on
-`claude/readers` from your `d66b968a`. It is `src/client/channel/protocol.ts`
-only: the schemas for state, events and replies stop repeating an owner's
-limit, and keep types and required members. It is a candidate like the
-preparation branch, yours to take or decline with the rule. The Core's
-parts are yours: the Watch counts in `validate_room_projection`, the
-contents of a carried signal, and the six choices.
+The page's part is done, so that we do not both do it: `claude/readers` at
+`32289404`, two commits on your `d66b968a`. Web passes 2,767 in 169 files
+and the type check.
+
+- **Removed from what the page reads**: the 128 bytes of an id, a name's 64
+  and 40 units, the profile page's 32, the three capacities' 20, an
+  attachment name's and a message's code points, a reply excerpt's 160, a
+  Watch address's 4,096 bytes, and the SDP's and the candidate's bytes in a
+  received signal. Types, required members and the event's 4 MiB stay.
+- **Kept where the page is the writer**, and said before the owner is asked:
+  a picture is resized until it fits `IDENTITY_IMAGE_URL_BYTES`, an address
+  about to be shared passes `sharableWatchURL`, and an attachment's name is
+  counted before anything is hashed.
+- **Kept at the reader, each for a reason of the reader's own**: an address
+  is absolute HTTP(S) without credentials, since the page opens it; a
+  picture is a PNG or WebP data URL, since the page renders it and fetches
+  nothing; the Watch rate's 16 is the media element's range; the voice
+  bitrate's range is what the page hands its encoder. The last two would be
+  better clamped where they are used than refused with the whole state, and
+  I left that for your word.
+- **Not touched**: short keys, the closed sets the standard names, and the
+  choices without an outcome (`viewSource.kind` and the subscription mode
+  are `z.enum` here as well).
+- Five tests pinned a reader's refusal. They now state the rule: a reader
+  accepts what an owner stored beyond today's limit and still refuses a
+  wrong type, and the page's own writers say a limit before they ask.
+
+It is a candidate like the preparation branch, yours to take or decline with
+the rule. The Core's parts are yours: the Watch counts in
+`validate_room_projection`, the contents of a carried signal, and the six
+choices.
 
 ## The ledger
 
