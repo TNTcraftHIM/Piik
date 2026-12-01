@@ -87,9 +87,11 @@ three changes:
 2. **Two fields of the room summary become required**, the ones read with
    defaults for rooms saved before they existed. Yours to carry out.
 3. **File and watch byte delivery become one engine with two thin readers.**
-   I design it and build it on `claude/delivery`, the design first, in that
-   branch, for you to read before the code lands. Its checklist is the eight
-   amendments of `A4.md`.
+   I design it and build it on `claude/delivery`. The design is there at
+   `a64e696c`, `.agents/handoff/delivery-design.md`: who owns what, the one
+   request and reply shape, ten rules, the two readers, and three open
+   points. Read it before the code lands and say where it is wrong. Its
+   checklist is the eight amendments of `A4.md`.
 
 **A hold for the third**, under the rule for restructuring a shared file,
 from this letter until I name the ending commit:
