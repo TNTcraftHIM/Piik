@@ -835,8 +835,8 @@ test("a rejected initial join closes personal feedback until the session is retr
     await Promise.resolve();
     expect(contexts).toHaveLength(1);
 
-    socket.receive({ type: "error", code: "channel_full" });
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: "channel_full" });
+    socket.receive({ type: "error", code: "invalid_name" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: "invalid_name" });
     expect(contexts[0].close).toHaveBeenCalledOnce();
     document.dispatchEvent(new Event("pointerdown"));
     expect(contexts).toHaveLength(1);
@@ -1261,7 +1261,7 @@ test.each(["rejection", "disconnect"])("new identity %s retains the saved identi
     for (const field of ["credential", "ownerKey", "sessionId"]) expect(join).not.toHaveProperty(field);
     expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
     vi.useFakeTimers();
-    if (failure === "rejection") joining.receive({ type: "error", code: "channel_full" });
+    if (failure === "rejection") joining.receive({ type: "error", code: "invalid_name" });
     else {
       joining.close();
       await vi.advanceTimersByTimeAsync(1000);
@@ -3912,9 +3912,9 @@ test("a rejected camera start preserves the current session error", async () => 
   const { session, socket } = await setup();
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn().mockRejectedValue(new DOMException("Declined", "NotAllowedError")) } });
   try {
-    socket.receive({ type: "error", code: "channel_full" });
+    socket.receive({ type: "error", code: "invalid_name" });
     await expect(session.startScreen("first", "camera", "front")).rejects.toMatchObject({ name: "NotAllowedError" });
-    expect(session.getSnapshot().error).toBe("channel_full");
+    expect(session.getSnapshot().error).toBe("invalid_name");
     expect(session.getSnapshot().pending.size).toBe(0);
   } finally { session.close(); }
 });
@@ -6679,19 +6679,19 @@ test("domain settings use a domain-scoped acknowledgement and surface rejected u
 test("room management failures preserve session errors", async () => {
   const { session, socket } = await setup();
   try {
-    socket.receive({ type: "error", code: "channel_full" });
-    expect(session.getSnapshot().error).toBe("channel_full");
+    socket.receive({ type: "error", code: "invalid_name" });
+    expect(session.getSnapshot().error).toBe("invalid_name");
 
     const saving = session.updateRoom("second", { name: "Saved", icon: "couch", access: "public", hidden: false });
     const rejected = expect(saving).rejects.toThrow("room_host_offline");
     const request = socket.sent.at(-1)!;
     expect(request).toMatchObject({ type: "update_room", roomId: "second", name: "Saved" });
     expect(session.getSnapshot().pending.has("room:second")).toBe(true);
-    expect(session.getSnapshot().error).toBe("channel_full");
+    expect(session.getSnapshot().error).toBe("invalid_name");
     socket.receive({ type: "reply", roomId: "second", requestId: request.requestId,
       result: { type: "error", code: "room_host_offline" } });
     await rejected;
-    expect(session.getSnapshot().error).toBe("channel_full");
+    expect(session.getSnapshot().error).toBe("invalid_name");
     expect(session.getSnapshot().pending.has("room:second")).toBe(false);
 
   } finally { session.close(); }
@@ -13162,7 +13162,7 @@ test.each(["close during handshake", "close during admission", "rejected handsha
       await vi.waitFor(() => expect(admission.sent.some(command => command.type === "admit_room")).toBe(true));
     }
     if (phase === "rejected handshake") {
-      admission.receive({ type: "error", code: "channel_full" });
+      admission.receive({ type: "error", code: "invalid_name" });
       expect(await completion).toBeInstanceOf(Error);
       expect(ChannelSocket.current).not.toBe(admission);
       await ChannelSocket.current.onopen?.();
@@ -19985,7 +19985,7 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
       const replacement = ChannelSocket.current;
       await replacement.onopen?.();
       if (outcome === "denied") {
-        replacement.receive({ type: "error", ...PRODUCT_VERSION, code: "channel_full" });
+        replacement.receive({ type: "error", ...PRODUCT_VERSION, code: "invalid_name" });
         expect(app.readyState).toBe(3);
         expect(session.getSnapshot().nativeShares).toEqual([]);
         return;

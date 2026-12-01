@@ -223,7 +223,6 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     let bytes = connection.read_resource(page, root_b, root_b, Uuid::new_v4(), 0, 65536)?.await?;
     let manifest = String::from_utf8(Base64::decode_vec(bytes["bytesBase64"].as_str().unwrap()).unwrap())?;
     assert_eq!(manifest.matches("<BaseURL>").count(), 1);
-    assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
     assert!(connection.resource_reads.lock().unwrap().is_empty());
     connection.cancel_candidate(page, candidate_page);
     assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
@@ -273,7 +272,6 @@ async fn mpd_inspection_cancel_uses_existing_read_owner_and_releases_pending_con
         "watch_read_cancelled"
     );
     assert!(held.lock().unwrap().as_ref().unwrap().is_closed());
-    assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
     assert!(connection.resource_reads.lock().unwrap().is_empty());
     assert!(connection
         .media

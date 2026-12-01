@@ -497,7 +497,6 @@ export const ja = {
   "channel.error.roomRuntimeUnavailable": "ルームの構成要素を読み込めませんでした。ページを再読み込みしてください。",
   "channel.error.pageUpdateRequired": "サイトに接続するには、このページを再読み込みしてください。",
   "channel.error.domainUpdateRequired": "サイトの管理者に、サイトをホストする Piik App または Server の更新を依頼してください。",
-  "channel.error.channelFull": "このサイトの接続上限に達しました。使っていないページや App を閉じて再試行してください。",
   "channel.error.roomLimit": "このサイトの部屋数が上限に達しました。サイトの所有者は、使っていない部屋を部屋一覧から削除できます。",
   "channel.error.directoryStorageFailed": "ルームの操作は完了しましたが、ルーム一覧を保存できませんでした。",
   "channel.error.expectedRoomCopy": "ルームのコピーファイルを選択してください。完全バックアップには「ルームを復元」を使用します。",

@@ -4,7 +4,7 @@ import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
-  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT,
+  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, CHANNEL_ROOM_LIMIT,
   IDENTITY_IMAGE_URL_BYTES, MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_AUDIO_SEND_BITRATE, MAX_ID_BYTES, MAX_MESSAGE_CODE_POINTS,
   MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_BYTES,
   MAX_SIGNAL_SDP_BYTES, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_BYTES, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
@@ -49,7 +49,7 @@ export const roomSchema = z.object({
   relayOverride: z.number().int().min(0).max(MAX_RELAY_CAPACITY).nullable().default(null),
   members: z.array(id).optional(),
   participantSessionIds: z.array(id),
-  fileActivity: z.array(z.object({ sessionId: id, sending: z.boolean(), receiving: z.boolean() })).max(CHANNEL_SESSION_LIMIT),
+  fileActivity: z.array(z.object({ sessionId: id, sending: z.boolean(), receiving: z.boolean() })),
   available: z.boolean(), reading: z.boolean(),
   historyLineage: z.uuid().optional(),
   lastMessageSeq: z.number().int().nonnegative(),
@@ -67,7 +67,7 @@ const viewSourceSchema = z.object({ kind: z.enum(["screen", "watch"]), id });
 const publicationBaseSchema = z.object({
   id, roomId: id, sessionId: id, userId: id,
   paused: z.boolean(),
-  audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional() })).max(CHANNEL_SESSION_LIMIT),
+  audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional() })),
 });
 export const publicationSchema = z.discriminatedUnion("kind", [
   publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.number().int().min(1).max(MAX_RELAY_CAPACITY).optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: identityNameSchema.nullable() }),
@@ -123,7 +123,7 @@ export type WatchByteSource = z.infer<typeof watchByteSourceSchema>;
 export type WatchMode = "direct" | "peer";
 export const watchBytePlanSchema = z.object({ roomId: id, activityId: z.uuid(), source: watchByteSourceSchema, upstream: z.uuid().nullable(), downstream: z.array(z.uuid()), receiving: z.boolean() });
 export type WatchBytePlan = z.infer<typeof watchBytePlanSchema>;
-export const watchActivitySchema = z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewerSessionIds: z.array(id).max(CHANNEL_SESSION_LIMIT), byteSource: watchByteSourceSchema.optional() });
+export const watchActivitySchema = z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewerSessionIds: z.array(id), byteSource: watchByteSourceSchema.optional() });
 export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 export const snapshotSchema = z.object({
@@ -137,7 +137,7 @@ export const snapshotSchema = z.object({
     removableRooms: z.array(z.object({ id, name: identityNameSchema.optional(), icon: roomIconSchema.optional() })).max(CHANNEL_ROOM_LIMIT).default([]),
   }),
   users: z.array(userSummarySchema),
-  sessions: z.array(z.object({ id, userId: id, online: z.boolean(), ...productVersionSchema.shape })).max(CHANNEL_SESSION_LIMIT),
+  sessions: z.array(z.object({ id, userId: id, online: z.boolean(), ...productVersionSchema.shape })),
   publications: z.array(publicationSchema),
   voice: z.array(z.object({ sessionId: id, roomId: id, muted: z.boolean(), deafened: z.boolean() })),
   subscriptions: z.array(id),
@@ -145,7 +145,7 @@ export const snapshotSchema = z.object({
   watchSubscriptions: z.array(z.object({ id, mode: z.enum(["direct", "peer"]) })),
   watchBytes: z.array(watchBytePlanSchema),
   files: z.array(filePlanSchema),
-  pairs: z.array(z.object({ id, peerId: id, canReceiveVideoLayers: z.boolean().default(false), rooms: z.array(id), outgoing: z.array(flowBindingSchema), incoming: z.array(flowBindingSchema) })).max(CHANNEL_SESSION_LIMIT - 1),
+  pairs: z.array(z.object({ id, peerId: id, canReceiveVideoLayers: z.boolean().default(false), rooms: z.array(id), outgoing: z.array(flowBindingSchema), incoming: z.array(flowBindingSchema) })),
   iceServers: z.array(z.object({ urls: z.union([z.string(), z.array(z.string())]), username: z.string().optional(), credential: z.string().optional() })),
   // Where people outside this site are invited to. Absent while the site has no such address:
   // the page's own address is not a substitute, since nobody else may be able to open it.

@@ -341,7 +341,7 @@ pub(super) async fn owner_target(app: &App) -> Result<String, (StatusCode, Json<
     let Some(Progress::Ready(ready)) = ready.as_deref() else {
         return Err((StatusCode::CONFLICT, Json(json!({"detail":"Site is not ready"}))));
     };
-    let ticket = ready.domain.launch_ticket().map_err(super::operation_failure)?;
+    let ticket = ready.domain.launch_ticket();
     Ok(format!("{}&launch={ticket}", ready.target))
 }
 

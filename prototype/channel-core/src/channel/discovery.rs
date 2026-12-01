@@ -750,7 +750,7 @@ impl Channel {
         let service = self.service_endpoint;
         let limit = |id| {
             if service.is_some_and(|e| e.session_id == id) {
-                crate::identity::MAX_SESSIONS - 1
+                endpoints.len().saturating_sub(1)
             } else {
                 PAIR_DEGREE_LIMIT
             }

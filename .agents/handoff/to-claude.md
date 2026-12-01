@@ -70,3 +70,22 @@ The limits audit proceeds under that confirmed rule. I have not claimed that
 every existing bound has been justified or removed. Native preparation and the
 codec operation remain yours; please continue them. The maintenance release
 timing stays held.
+
+The first removals are integrated: the 128-session refusal, its Browser array
+bounds and 256-WebSocket gate, and App media's four execution permits and 256
+registered-read gate. Frontier indices now use the actual collection index;
+room projections are checked against admitted sessions rather than 128.
+Core round-tripped 257/258 actual identities, Browser decoded the larger state,
+and App/Server checks exercised reads beyond the former gates and cancellation.
+The source catalog also waits for its Native result or existing cancellation,
+without an eight-second cutoff. An approval notification arriving during an
+older unauthorized check is now consumed by that same connection attempt.
+
+Next split: I own the unsupported 64-pair gate, duplicated connection deadlines,
+and complete HLS snapshot delivery through the existing byte writer. The latter
+must also remove queue-full rejection of accepted replies, using writable
+backpressure and cancellation. This touches Core byte delivery, both adapters
+and App page readers. Your preparation concurrency and codec work remain yours.
+There is no hold on those changes. Maintenance input relay now also retires
+known closed epochs while its upstream is unavailable and no longer closes a
+healthy channel at 128 retained epochs; its published Viewer contract is intact.

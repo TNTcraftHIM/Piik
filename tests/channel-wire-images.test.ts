@@ -2,7 +2,7 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import * as coreLimits from "../src/shared/core-limits";
-import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT } from "../src/shared/core-limits";
+import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT } from "../src/shared/core-limits";
 import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
 
 const picture = "data:image/png;base64,YWJj";
@@ -107,13 +107,11 @@ it("WASM reports unknown host input before its first projection and completes th
   } finally { host.free(); }
 });
 
-it("accepts the Core session budget and rejects one extra session", () => {
-  const state = { ...snapshot(), sessions: Array.from({ length: CHANNEL_SESSION_LIMIT }, (_, index) => ({
-    id: `endpoint-${index}`, userId: "user", online: true, ...PRODUCT_VERSION,
+it("accepts the current site session list beyond 256 endpoints", () => {
+  const state = { ...snapshot(), sessions: Array.from({ length: 257 }, (_, index) => ({
+    id: `endpoint-${index}`, userId: `user-${index}`, online: true, ...PRODUCT_VERSION,
   })) };
   expect(() => decode(new ChannelEventDecoder(), { ...welcome(), state })).not.toThrow();
-  state.sessions.push({ ...state.sessions[0]!, id: "extra" });
-  expect(() => decode(new ChannelEventDecoder(), { ...welcome(), state })).toThrow();
 });
 
 it("accepts the Core room budget and rejects one extra room", () => {

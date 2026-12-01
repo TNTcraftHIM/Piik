@@ -498,7 +498,6 @@ export const ko = {
   "channel.error.roomRuntimeUnavailable": "방 구성 요소를 불러오지 못했어요. 페이지를 새로고침하고 다시 시도하세요.",
   "channel.error.pageUpdateRequired": "사이트에 연결하려면 이 페이지를 새로고침하세요.",
   "channel.error.domainUpdateRequired": "사이트 관리자에게 이 사이트를 호스팅하는 Piik App 또는 Server를 업데이트해 달라고 요청하세요.",
-  "channel.error.channelFull": "이 사이트의 연결 수가 한도에 도달했어요. 사용하지 않는 페이지나 App을 닫고 다시 시도하세요.",
   "channel.error.roomLimit": "이 사이트의 방 개수가 한도에 도달했어요. 사이트 소유자는 방 목록에서 사용하지 않는 방을 제거할 수 있어요.",
   "channel.error.directoryStorageFailed": "방 작업은 완료됐지만 방 목록을 저장하지 못했어요.",
   "channel.error.expectedRoomCopy": "방 사본 파일을 선택하세요. 전체 백업은 방 복원을 사용하세요.",

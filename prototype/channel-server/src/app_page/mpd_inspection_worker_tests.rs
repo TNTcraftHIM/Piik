@@ -139,7 +139,6 @@ async fn public_inspect_cancel_retires_actual_parser_worker_twice_before_reusing
             waiting.await?.err().unwrap().to_string(),
             "watch_read_cancelled"
         );
-        assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
         assert!(connection.resource_reads.lock().unwrap().is_empty());
         assert!(connection
             .media

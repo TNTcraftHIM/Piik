@@ -497,7 +497,6 @@ export const zhHant = {
   "channel.error.roomRuntimeUnavailable": "未能載入房間元件。請重新整理頁面後重試。",
   "channel.error.pageUpdateRequired": "請重新整理此頁面以連線至站點。",
   "channel.error.domainUpdateRequired": "請站點管理員更新託管此站點的 Piik App 或 Server。",
-  "channel.error.channelFull": "站點的同時連線數已滿。請關閉不再使用的頁面或 App 後重試。",
   "channel.error.roomLimit": "站點的房間數已達上限。站點擁有者可以在房間目錄中移除不再使用的房間。",
   "channel.error.directoryStorageFailed": "房間操作已成功，但房間目錄儲存失敗。",
   "channel.error.expectedRoomCopy": "請選擇房間副本檔案。完整備份請使用「恢復房間」。",

@@ -8,7 +8,6 @@ use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 pub const RECOVERY_MS: u64 = 20_000;
-pub const MAX_SESSIONS: usize = 128;
 pub const PROFILE_PAGE_SIZE: usize = 32;
 /// A member name, and so the longest profile query that can match one.
 pub const MEMBER_NAME_UTF16_LIMIT: usize = 40;
@@ -316,9 +315,6 @@ impl Identity {
                     })
                     .map(|session| session.id)
             });
-        if resumed.is_none() && self.sessions.len() >= MAX_SESSIONS {
-            return Err("channel_full");
-        }
         let credential = if owner {
             self.owner_credential()
         } else if existing.is_some() {
@@ -473,6 +469,40 @@ mod tests {
             credential,
             resume,
             name: "Friend",
+        }
+    }
+
+    #[test]
+    fn admitted_endpoints_round_trip_through_large_room_frontiers() {
+        use crate::{host::RoomProjection, routes::{Plan, RelayLimits}, RoomRuntime, RoomState};
+
+        let mut identity = Identity::new("owner".into());
+        let mut room = RoomRuntime::new(RoomState::new(
+            "room".into(), "Friends".into(), Default::default(), identity.owner_id,
+            crate::wire::RoomAccess::Public, false, None,
+        ).unwrap());
+        for count in 1..=258 {
+            let admitted = identity.admit(
+                &BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0,
+            ).unwrap();
+            room.browse(Member { user_id: user(&identity, &admitted) }, admitted.session_id, true).unwrap();
+            if count < 257 { continue; }
+
+            let endpoints = identity.endpoints();
+            let ids: Vec<_> = endpoints.keys().copied().collect();
+            let (source, viewer) = (ids[0], *ids.last().unwrap());
+            let mut projection = room.projection(&endpoints, identity.owner_id);
+            Plan::new(source).delivery_frontiers(
+                &[viewer].into(), &[(ids[1], [ids[2]].into())].into(),
+                &ids.iter().copied().collect(), &[(viewer, source)].into(),
+                &RelayLimits::default(), &mut projection.delivery_frontiers,
+            );
+            assert_eq!(identity.users.len(), count);
+            assert_eq!(projection.participant_session_ids, ids);
+            let decoded: RoomProjection = serde_json::from_slice(&serde_json::to_vec(&projection).unwrap()).unwrap();
+            assert!(decoded == projection);
+            let frontier = &decoded.delivery_frontiers[0];
+            assert!(frontier.crossings().any(|edge| edge == (source, viewer, true)));
         }
     }
 

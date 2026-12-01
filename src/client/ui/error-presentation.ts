@@ -61,7 +61,6 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["webassembly_unavailable"], "channel.error.webassemblyUnavailable"],
   [["room_runtime_unavailable"], "channel.error.roomRuntimeUnavailable"],
   [["page_update_required"], "channel.error.pageUpdateRequired"],
-  [["channel_full"], "channel.error.channelFull"],
   [["directory_storage_failed"], "channel.error.directoryStorageFailed"],
   [["room_data_removal_unconfirmed"], "room.settings.roomDataRemovalUnconfirmed"],
   [["hosted_room_deletion_failed"], "room.settings.hostedRoomDeletionFailed"],

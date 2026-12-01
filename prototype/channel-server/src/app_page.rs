@@ -21,9 +21,6 @@ use piik_channel_core::byte_delivery::RANGE_BYTES;
 pub use piik_channel_core::wire::WatchFormat as Format;
 pub(crate) const MAX_PAGES: usize = 64;
 const MAX_MEDIA_SLOTS: usize = MAX_PAGES * 2;
-const MAX_MEDIA_READS: usize = 4;
-// One player's window budget per supported App page. Idle pages lend their entries.
-const MAX_REGISTERED_MEDIA_READS: usize = MAX_PAGES * MAX_MEDIA_READS;
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub type Cookies = Arc<dyn Fn(String) -> BoxFuture<'static, Result<Option<String>>> + Send + Sync>;
@@ -331,22 +328,12 @@ pub struct Connection {
     events: Events,
     overflow: watch::Receiver<bool>,
     media: Mutex<BTreeMap<(Uuid, Option<Uuid>), MediaSlot>>,
-    media_reads: Arc<tokio::sync::Semaphore>,
     resource_reads: Mutex<BTreeMap<Uuid, (Uuid, AbortHandle)>>,
 }
 struct ResourceRead {
     page_id: Uuid,
     connection: Arc<Connection>,
     id: Uuid,
-}
-impl ResourceRead {
-    async fn permit(&self, mut retired: watch::Receiver<bool>) -> Result<tokio::sync::SemaphorePermit<'_>> {
-        tokio::select! {
-            biased;
-            _ = retired.wait_for(|value| *value) => bail!("watch_source_retired"),
-            permit = self.connection.media_reads.acquire() => Ok(permit?),
-        }
-    }
 }
 impl Drop for ResourceRead {
     fn drop(&mut self) {
@@ -379,7 +366,6 @@ impl Connection {
             },
             overflow: failed,
             media: Mutex::new(BTreeMap::new()),
-            media_reads: Arc::new(tokio::sync::Semaphore::new(MAX_MEDIA_READS)),
             resource_reads: Mutex::new(BTreeMap::new()),
         }
     }
@@ -595,7 +581,7 @@ impl Connection {
                     .is_some_and(|end| end <= SAFE_INTEGER),
             "invalid_watch_range"
         );
-        let (reader, stopped) = {
+        let reader = {
             let pages = self.media.lock().unwrap();
             let active = pages
                 .iter().filter(|((p, _), _)| *p == page_id).filter_map(|(_, slot)| slot.active.as_ref()).find(|a| a.source.resource_id == source_id)
@@ -605,15 +591,13 @@ impl Connection {
                         && !*active.provider_retired.borrow()
                 })
                 .ok_or_else(|| anyhow!("watch_source_retired"))?;
-            (active.reader.clone(), active.cancel.subscribe())
+            active.reader.clone()
         };
         let (lease, cancelled) = self.begin_read(page_id, read_id)?;
         Ok(async move {
             use base64ct::{Base64, Encoding};
-            let result = Abortable::new(async {
-                let _permit = lease.permit(stopped).await?;
-                reader.read(resource_id, offset, length).await
-            }, cancelled).await;
+            let _lease = lease;
+            let result = Abortable::new(reader.read(resource_id, offset, length), cancelled).await;
             let result = result.map_err(|_| anyhow!("watch_read_cancelled"))??;
             Ok(serde_json::json!({"mimeType":result.media_type,"totalSize":result.total_size,"bytesBase64":Base64::encode_string(&result.bytes),"eof":result.eof}))
         }.boxed())
@@ -626,7 +610,6 @@ impl Connection {
         let (cancel, cancelled) = AbortHandle::new_pair();
         {
             let mut reads = self.resource_reads.lock().unwrap();
-            anyhow::ensure!(reads.len() < MAX_REGISTERED_MEDIA_READS, "watch_read_busy");
             anyhow::ensure!(!reads.contains_key(&read_id), "watch_read_busy");
             reads.insert(read_id, (page_id, cancel));
         }
@@ -677,7 +660,6 @@ impl Connection {
                 }))?;
                 let (context, file) = tokio::time::timeout(Duration::from_secs(5), result).await
                     .map_err(|_| anyhow!("page_player_timeout"))??.map_err(anyhow::Error::msg)?;
-                let _permit = lease.permit(context.retired.clone()).await?;
                 file.open(context)?.read_metadata(offset, length).await
             }, cancelled).await.map_err(|_| anyhow!("watch_read_cancelled"))??;
             Ok(serde_json::json!({"mimeType":result.media_type,"totalSize":result.total_size,"bytesBase64":Base64::encode_string(&result.bytes)}))
@@ -1018,6 +1000,7 @@ mod tests {
             ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ReadResult>> + Send + '_>>
             {
                 Box::pin(async move {
+                    ensure!(!*self.stopped.borrow(), "watch_source_retired");
                     self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     anyhow::ensure!(id == self.root, "watch_resource_unavailable");
                     if offset == 1 {
@@ -1102,14 +1085,13 @@ mod tests {
         for read in &mut pending {
             assert!(futures_util::poll!(read.as_mut()).is_pending());
         }
-        let waiting_id = Uuid::new_v4();
-        let mut waiting = connection.read_resource(page, root, root, waiting_id, 0, 1).unwrap();
-        let calls = reader.calls.load(std::sync::atomic::Ordering::SeqCst);
-        assert!(futures_util::poll!(waiting.as_mut()).is_pending());
-        connection.cancel_resource(page, waiting_id);
-        assert_eq!(waiting.await.unwrap_err().to_string(), "watch_read_cancelled");
-        assert_eq!(reader.calls.load(std::sync::atomic::Ordering::SeqCst), calls);
-        assert!(connection.media_reads.try_acquire().is_err());
+        // An independent read can complete while the other registered reads wait on their sources.
+        let outstanding: Vec<_> = (pending.len()..256).map(|_| {
+            connection.read_resource(page, root, root, Uuid::new_v4(), 1, 1).unwrap()
+        }).collect();
+        let independent = connection.read_resource(page, root, root, Uuid::new_v4(), 0, 1).unwrap();
+        assert_eq!(independent.await.unwrap()["bytesBase64"], "Kg==");
+        drop(outstanding);
         connection.cancel_resource(Uuid::new_v4(), first);
         assert!(!connection.resource_reads.lock().unwrap()[&first]
             .1
@@ -1125,8 +1107,7 @@ mod tests {
             .read_resource(page, root, root, Uuid::new_v4(), 1, 1)
             .unwrap();
         assert!(futures_util::poll!(stopping.as_mut()).is_pending());
-        let mut stale = connection.read_resource(page, root, root, Uuid::new_v4(), 0, 1).unwrap();
-        assert!(futures_util::poll!(stale.as_mut()).is_pending());
+        let stale = connection.read_resource(page, root, root, Uuid::new_v4(), 0, 1).unwrap();
         let calls = reader.calls.load(std::sync::atomic::Ordering::SeqCst);
         connection.stop_media(page);
         let next = Uuid::new_v4();
@@ -1140,7 +1121,7 @@ mod tests {
             }),
             retired: watch::channel(false).1, cancel: next_cancel, provider_retired: watch::channel(false).1,
         });
-        // Poll the queued request while all four old reads still own their permits.
+        // A read accepted before replacement may first be polled afterwards.
         assert_eq!(stale.await.unwrap_err().to_string(), "watch_source_retired");
         assert_eq!(reader.calls.load(std::sync::atomic::Ordering::SeqCst), calls);
         assert_eq!(
@@ -1152,7 +1133,6 @@ mod tests {
         }
         let next_result = connection.read_resource(page, next, next, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
         assert_eq!(next_result["bytesBase64"], "Kg==");
-        assert_eq!(connection.media_reads.available_permits(), 4);
         assert!(connection
             .read_resource(page, root, root, Uuid::new_v4(), 0, 1)
             .is_err());
@@ -1185,7 +1165,7 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn metadata_waits_for_one_of_four_origin_reads_and_retires_with_its_page() {
+    async fn concurrent_metadata_reads_reach_the_origin_and_retire_with_their_page() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
@@ -1241,30 +1221,16 @@ mod tests {
             })),
             events,
         ));
-        let mut reads = vec![];
-        for _ in 0..4 {
-            let connection = connection.clone();
-            reads.push(tokio::spawn(async move {
-                connection
-                    .read_metadata(Uuid::new_v4(), None, Uuid::new_v4(), Uuid::new_v4(), 0, 16)
-                    .unwrap()
-                    .await
-            }));
+        let mut reads = Vec::new();
+        for _ in 0..5 {
+            reads.push(tokio::spawn(connection.read_metadata(
+                Uuid::new_v4(), None, Uuid::new_v4(), Uuid::new_v4(), 0, 16,
+            ).unwrap()));
         }
-        for _ in 0..4 {
-            tokio::time::timeout(Duration::from_secs(2), requests.recv())
-                .await
-                .unwrap()
-                .unwrap();
+        for _ in 0..reads.len() {
+            tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap();
         }
-        let mut fifth = connection
-            .read_metadata(Uuid::new_v4(), None, Uuid::new_v4(), Uuid::new_v4(), 0, 16)
-            .unwrap();
-        assert!(futures_util::poll!(fifth.as_mut()).is_pending());
-        assert_eq!(connection.resource_reads.lock().unwrap().len(), 5);
-        assert_eq!(connection.media_reads.available_permits(), 0);
-        assert!(requests.try_recv().is_err());
-        reads.push(tokio::spawn(fifth));
+        assert_eq!(connection.resource_reads.lock().unwrap().len(), reads.len());
         release.send_replace(true);
         for read in reads {
             assert_eq!(
@@ -1276,10 +1242,8 @@ mod tests {
                 "KioqKioqKioqKioqKioqKg=="
             );
         }
-        assert!(requests.try_recv().is_ok());
-        assert!(requests.try_recv().is_err());
-        // Keep the navigation regression. Four live HTTP bodies and one permit waiter
-        // retire with the observed document, even while their App connection stays open.
+        assert!(connection.resource_reads.lock().unwrap().is_empty());
+        // Navigation retires every existing read, even while the App connection stays open.
         release.send_replace(false);
         let mut old_page = Vec::new();
         let page = Uuid::new_v4();
@@ -1289,7 +1253,7 @@ mod tests {
                 connection.read_metadata(page, None, choice, Uuid::new_v4(), 0, 16).unwrap()
             ));
         }
-        for _ in 0..4 {
+        for _ in 0..old_page.len() {
             tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap();
         }
         retire.send_replace(true);
@@ -1299,7 +1263,6 @@ mod tests {
             assert_eq!(error.to_string(), "watch_source_retired");
         }
         assert!(requests.try_recv().is_err());
-        assert_eq!(connection.media_reads.available_permits(), 4);
         assert_eq!(
             connection
                 .read_metadata(Uuid::new_v4(), None, Uuid::new_v4(), Uuid::new_v4(), 0, 16)
@@ -1309,12 +1272,11 @@ mod tests {
                 .to_string(),
             "watch_source_retired"
         );
-        assert_eq!(connection.media_reads.available_permits(), 4);
         server.abort();
     }
 
     #[tokio::test]
-    async fn metadata_cancel_drops_http_body_and_releases_its_slot_for_the_next_read() {
+    async fn metadata_cancel_drops_http_body_and_the_next_read_succeeds() {
         use axum::{
             body::{Body, Bytes},
             extract::Request,
@@ -1413,7 +1375,6 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
         assert!(connection.resource_reads.lock().unwrap().is_empty());
         let result = connection
             .read_metadata(page, None, choice, Uuid::new_v4(), 16, 16)
@@ -1431,7 +1392,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(!format!("{error:?}").contains("grant=private"));
-        assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
         assert!(connection.resource_reads.lock().unwrap().is_empty());
         connection
             .read_metadata(page, None, choice, Uuid::new_v4(), 16, 16)
@@ -1497,7 +1457,6 @@ mod tests {
             .unwrap()
             .send(Err("late context".into()))
             .is_err());
-        assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
         assert!(connection.resource_reads.lock().unwrap().is_empty());
     }
 

@@ -1367,7 +1367,7 @@ async fn incompatible_major_leaves_launch_ticket_for_one_compatible_join() {
     let directory = tempfile::tempdir().unwrap();
     let origin = "http://localhost";
     let domain = Domain::open(directory.path(), None, origin.into(), None, vec![]).unwrap();
-    let ticket = domain.launch_ticket().unwrap();
+    let ticket = domain.launch_ticket();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel();

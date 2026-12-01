@@ -322,10 +322,10 @@ pub struct DeliveryFrontier {
     pub after: Vec<Uuid>,
     pub suffix: Vec<u8>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub terminal: BTreeSet<(u8, u8)>,
+    pub terminal: BTreeSet<(usize, usize)>,
     pub bridges: Vec<u8>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub terminal_bridges: BTreeSet<(u8, u8)>,
+    pub terminal_bridges: BTreeSet<(usize, usize)>,
 }
 
 mod frontier_wire {
@@ -334,16 +334,16 @@ mod frontier_wire {
     // covers a selected service when it has no ordinary authorized recipient view.
     #[derive(Deserialize, Serialize)]
     struct Indexed {
-        source: u8,
-        waiting: Vec<u8>,
-        before: Vec<(u8, u8)>,
-        after: Vec<u8>,
+        source: usize,
+        waiting: Vec<usize>,
+        before: Vec<(usize, usize)>,
+        after: Vec<usize>,
         suffix: Vec<u8>,
         bridges: Vec<u8>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        terminal: BTreeSet<(u8, u8)>,
+        terminal: BTreeSet<(usize, usize)>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        terminal_bridges: BTreeSet<(u8, u8)>,
+        terminal_bridges: BTreeSet<(usize, usize)>,
     }
     pub fn serialize<S: serde::Serializer>(
         frontiers: &[DeliveryFrontier],
@@ -356,12 +356,8 @@ mod frontier_wire {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        if ids.len() > crate::identity::MAX_SESSIONS {
-            return Err(serde::ser::Error::custom("too many frontier endpoints"));
-        }
         let index = |id: &Uuid| {
             ids.binary_search(id)
-                .map(|i| i as u8)
                 .map_err(|_| serde::ser::Error::custom("unknown frontier endpoint"))
         };
         let mut entries = Vec::new();
@@ -391,11 +387,11 @@ mod frontier_wire {
         deserializer: D,
     ) -> Result<Vec<DeliveryFrontier>, D::Error> {
         let (ids, entries) = <(Vec<Uuid>, Vec<Indexed>)>::deserialize(deserializer)?;
-        if ids.len() > crate::identity::MAX_SESSIONS || !ids.windows(2).all(|w| w[0] < w[1]) {
+        if !ids.windows(2).all(|w| w[0] < w[1]) {
             return Err(serde::de::Error::custom("invalid frontier endpoints"));
         }
-        let lookup = |i: u8| {
-            ids.get(i as usize)
+        let lookup = |i: usize| {
+            ids.get(i)
                 .copied()
                 .ok_or_else(|| serde::de::Error::custom("unknown frontier endpoint"))
         };
@@ -451,8 +447,8 @@ impl DeliveryFrontier {
             }
         }
         for &(i, j) in &self.terminal {
-            if self.after[j as usize] == receiver && confirmed(self.after[i as usize], receiver) {
-                incoming[j as usize].push(i as usize);
+            if self.after[j] == receiver && confirmed(self.after[i], receiver) {
+                incoming[j].push(i);
             }
         }
         let Ok(index) = self.after.binary_search(&receiver) else {
@@ -478,7 +474,7 @@ impl DeliveryFrontier {
             Some(false)
         } else {
             self.terminal_bridges
-                .contains(&(row as u8, column as u8))
+                .contains(&(row, column))
                 .then_some(true)
         }
     }

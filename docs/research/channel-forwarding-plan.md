@@ -150,8 +150,7 @@ within its resource allowance and closes a pair when its last use ends.
 
 Ordinary endpoints admit up to 64 pending or established pairs; the
 [idle cost measurement](./network-lab.md#idle-physical-connection-cost) gives
-the cost of that many. A registered service admits up to MAX_SESSIONS minus one,
-so it can connect to every other session.
+the cost of that many. A registered service can connect to every other session.
 In each channel or room scope, standby tries each endpoint's two ring
 neighbors and, after a failure, the next endpoint in that direction. DFS components
 and low-link information identify useful sparse links. Business repair can try

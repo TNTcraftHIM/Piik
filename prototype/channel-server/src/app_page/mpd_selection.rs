@@ -24,8 +24,8 @@ impl Connection {
             ensure!(slot.inspection.is_none(), "watch_read_busy");
             slot.inspection = Some((read_id, cancelled.handle()));
         }
-        let connection = self.clone();
         Ok(async move {
+            let connection = &read.connection;
             let (cancel, _) = watch::channel(false);
             let work = async {
                 let dispatch = connection
@@ -43,7 +43,6 @@ impl Connection {
                 let (context, _) = result.await?.map_err(anyhow::Error::msg)?;
                 ensure!(context.format == Format::Dash, "watch_mpd_unsupported");
                 let retired = context.retired.clone();
-                let _permit = read.permit(retired.clone()).await?;
                 let (reader, snapshot) =
                     reader::OriginReader::prepare_mpd(context, cancel.subscribe()).await?;
                 let tracks = snapshot

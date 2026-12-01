@@ -2,7 +2,7 @@ use crate::{
     file_room::FILE_REGISTRATION_LIMIT,
     history::HISTORY_WINDOW,
     host::{HostAction, HostOutput, RequestContext, RoomReply, RoomResult, RoomSummary},
-    identity::{Admission, Admitted, Identity, StoredUser, MAX_SESSIONS},
+    identity::{Admission, Admitted, Identity, StoredUser},
     remote::{Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
     transport::{Flow, TransportBook},
     wire::*,
@@ -1526,9 +1526,10 @@ impl Channel {
         }
         // One room has at most two publications per authenticated endpoint.
         // Check its transport leases at the domain boundary, never trust a host to name another room's flows.
-        const MAX_PUBLICATIONS: usize = 2 * MAX_SESSIONS;
-        const MAX_TREE_EDGES: usize = MAX_SESSIONS - 1;
         let endpoints = self.identity.endpoints();
+        let sessions = endpoints.len();
+        let max_publications = sessions.saturating_mul(2);
+        let max_tree_edges = sessions.saturating_sub(1);
         // Public Read does not make the Server socket a participant in another writer's room.
         let service_only = self.room_writer
             .map(|writer| writer.session_id)
@@ -1537,15 +1538,15 @@ impl Channel {
             Some(*session) != service_only
                 && projection.views.get(session).is_some_and(|view| view.reads())
         };
-        if projection.views.len() > MAX_SESSIONS
+        if projection.views.len() > sessions
             // Each publication can retain committed and prepared tree flows.
-            || projection.flows.len() > MAX_PUBLICATIONS * (MAX_TREE_EDGES + MAX_TREE_EDGES)
+            || projection.flows.len() > max_publications.saturating_mul(max_tree_edges).saturating_mul(2)
         {
             return Err("invalid_room_projection");
         }
-        if projection.publications.len() > MAX_PUBLICATIONS
-            || projection.voice.len() > MAX_SESSIONS
-            || projection.participant_session_ids.len() > MAX_SESSIONS
+        if projection.publications.len() > max_publications
+            || projection.voice.len() > sessions
+            || projection.participant_session_ids.len() > sessions
             || projection
                 .participant_session_ids
                 .iter()
@@ -1561,7 +1562,7 @@ impl Channel {
         let service = self.service_endpoint
             .filter(|_| projection.allow_service_relay)
             .map(|service| service.session_id);
-        if projection.relay_session_ids.len() > MAX_SESSIONS
+        if projection.relay_session_ids.len() > sessions
             || !projection.relay_session_ids.is_subset(&relay_scope)
             || projection.relay_session_ids.iter().any(|id| {
                 !endpoints.get(id).is_some_and(|e| e.can_use_peer_transport)
@@ -1574,7 +1575,7 @@ impl Channel {
         }
         let mut watch_ids = BTreeSet::new();
         let mut watch_owners = BTreeSet::new();
-        if projection.watch_activities.len() > MAX_SESSIONS {
+        if projection.watch_activities.len() > sessions {
             return Err("invalid_room_projection");
         }
         for activity in &projection.watch_activities {
@@ -1596,7 +1597,7 @@ impl Channel {
                 || activity.room_id != id
                 || activity.playback.validate().is_err()
                 || activity.source.validate().is_err()
-                || activity.viewer_session_ids.len() > MAX_SESSIONS
+                || activity.viewer_session_ids.len() > sessions
                 || viewers.len() != activity.viewer_session_ids.len()
                 || viewers.contains(&activity.session_id)
                 || viewers != subscribed
@@ -1651,12 +1652,12 @@ impl Channel {
                 || view
                     .relay_override
                     .is_some_and(|capacity| capacity > crate::MAX_RELAY_CAPACITY)
-                || view.handoffs.len() > MAX_SESSIONS + MAX_PUBLICATIONS
+                || view.handoffs.len() > sessions.saturating_add(max_publications)
                 || view.handoffs.iter().any(|p| !ordinary || match p.target {
                     crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),
                     crate::wire::ViewSource::Watch(id) => !watch_ids.contains(&id),
                 })
-                || view.watch_subscriptions.len() > MAX_SESSIONS
+                || view.watch_subscriptions.len() > sessions
                 || view
                     .watch_subscriptions
                     .iter()
@@ -1664,13 +1665,13 @@ impl Channel {
                     .collect::<BTreeSet<_>>()
                     .len()
                     != view.watch_subscriptions.len()
-                || view.watch_bytes.len() > MAX_SESSIONS
+                || view.watch_bytes.len() > sessions
                 || view
                     .watch_subscriptions
                     .iter()
                     .any(|subscription| !watch_ids.contains(&subscription.id))
-                || view.subscriptions.len() > MAX_PUBLICATIONS
-                || view.screen_helpers.len() > MAX_PUBLICATIONS
+                || view.subscriptions.len() > max_publications
+                || view.screen_helpers.len() > max_publications
                 || view.screen_helpers.iter().any(|(id, &helper)| {
                     !ordinary || !view.subscriptions.contains(id)
                         || !screen_helper_pair(*recipient, helper, &endpoints)
@@ -1722,7 +1723,7 @@ impl Channel {
                         != view.watch_subscriptions.iter().any(|s| {
                             s.id == plan.activity_id && s.mode == crate::wire::WatchMode::Peer
                         })
-                    || plan.downstream.len() > MAX_TREE_EDGES
+                    || plan.downstream.len() > max_tree_edges
                 {
                     return Err("invalid_room_projection");
                 }
@@ -1752,7 +1753,7 @@ impl Channel {
                             || file.downstream.is_empty())
                     || file.message_seq == 0
                     || file.attachment.validate().is_err()
-                    || file.downstream.len() > MAX_TREE_EDGES
+                    || file.downstream.len() > max_tree_edges
                     || file.source_id.is_some_and(|source| {
                         !projection
                             .views
@@ -1859,7 +1860,7 @@ impl Channel {
                     _ => true,
                 }
                 || publication.room_id != id
-                || publication.audience.len() > MAX_SESSIONS
+                || publication.audience.len() > sessions
                 || (publication.kind != Kind::Screen && !publication.audience.is_empty())
                 || publication
                     .audience
@@ -1999,16 +2000,16 @@ impl Channel {
             let waiting = projection.requested_pairs();
             if projection.delivery_frontiers.iter().any(|f| {
                 let ordinary = |id: &Uuid| projection.relay_session_ids.contains(id);
-                f.before.get(&f.source) != Some(&f.source) || f.before.len()+f.after.len() > MAX_SESSIONS
+                f.before.get(&f.source) != Some(&f.source) || f.before.len()+f.after.len() > sessions
                     || !f.after.windows(2).all(|w| w[0]<w[1])
                     || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
                     || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
                     || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
                         || waiting.get(&(f.source.min(id),f.source.max(id))) != Some(&true))
-                    || f.bridges.len() != (f.before.len()*f.after.len()).div_ceil(8)
-                    || f.terminal_bridges.iter().any(|&(i,j)| i as usize >= f.before.len() || j as usize >= f.after.len())
-                    || f.suffix.len() != (f.after.len()*f.after.len()).div_ceil(8)
-                    || f.terminal.iter().any(|&(i,j)| i as usize >= f.after.len() || j as usize >= f.after.len() || !ordinary(&f.after[i as usize]))
+                    || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
+                    || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
+                    || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())
+                    || f.terminal.iter().any(|&(i,j)| i >= f.after.len() || j >= f.after.len() || !ordinary(&f.after[i]))
             }) { return Err("invalid_room_projection"); }
         }
         let room = self.remote.get_mut(id).unwrap();
