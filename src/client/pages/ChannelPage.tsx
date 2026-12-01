@@ -36,7 +36,7 @@ import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor
 import { PlaybackDeviceSelect } from "../channel/components/PlaybackDeviceSelect";
 import { ChannelFeedbackSounds } from "../channel/components/ChannelFeedbackSounds";
 import { ChannelForwardingSettings } from "../channel/components/ChannelForwardingSettings";
-import { ChannelInterfaceControl, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
+import { ChannelInterfaceControl, ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, RoomHostingNote, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
@@ -347,6 +347,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const roomListRail = !bar && (roomListFolded || roomListForced);
   const roomListOpen = roomListForced && mobilePane === "rooms";
   const roomListCompact = roomListRail && !roomListOpen;
+  const roomListTrigger = useCallback(() => ownerDocument?.getElementById("c3-rooms-trigger"), [ownerDocument]);
   const toggleRoomList = () => {
     if (roomListForced) {
       setMobilePane(roomListOpen ? "room" : "rooms");
@@ -586,7 +587,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {chatInBar && (chatToggle || <span className="c3-action-space" aria-hidden="true" />)}
     </div>
     {!bar && identity}
-    <ChannelInterfaceControl value={layout} onChange={onLayoutChange} />
   </div>;
   return <div className="lr-app c3-app c3-living-app-frame">
     {stageWatches.map(activity => {
@@ -660,7 +660,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <SidebarHeading className="c3-section-label">
             {!bar && roomListToggle}
             <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
-            <div className="c3-room-list-actions">{!roomListCompact && self && (canOrderRooms || orderingRooms) && <Btn icon={orderingRooms ? "check" : "grip"} size="dense" quiet textTooltip
+            <div className="c3-room-list-actions">
+              <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger} />
+              {!roomListCompact && self && (canOrderRooms || orderingRooms) && <Btn icon={orderingRooms ? "check" : "grip"} size="dense" quiet textTooltip
               title={orderingRooms ? "room.order.done" : "room.order.edit"} pressed={orderingRooms}
               onClick={() => { setOrderingRooms(!orderingRooms); setDraggedRoom(null); setOrderAnnouncement(""); }} />}
               {!roomListCompact && canCreateRoom && <Btn icon="plus" size="dense" quiet hint="hint-create-room"

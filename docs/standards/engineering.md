@@ -98,8 +98,8 @@ another handwritten field list, DTO hierarchy or schema generator without a
 demonstrated reduction in ownership or drift.
 
 Keep UI presets, requested values, runtime capabilities, observations and hard
-resource limits distinct. Every bound has an owner and names its reason as the
-[canon](../canon.md#how-it-is-built) requires. A current menu or retry budget
+resource limits distinct. Every bound has an owner and names its reason.
+A current menu or retry budget
 is not sufficient reason to freeze its values into a wire reader.
 Validate representation at the interface, then supported operations at their
 owner before allocating or changing live state. An unsupported setting should

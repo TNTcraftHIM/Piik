@@ -1,7 +1,6 @@
-/* A name and its choice on one line, as the language and the theme stand above it. */
 .c3-interface-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-/* The track is as tall as the language track above it. */
 .c3-interface-choice > .lr-toggle { flex: none; --selection-item-size: 36px; }
+.lr-anchored-card.c3-interface-menu { width: max-content; padding: 8px 12px; }
 .c3-overview-layout { width: fit-content; max-width: 100%; margin: 0 0 12px auto; }
 [data-minimal] .c3-site-overview:has(> .lr-tv) { grid-template-rows: auto minmax(0, 1fr); }
 .c3-interface-suggestion { display: grid; gap: 12px; width: 100%; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
