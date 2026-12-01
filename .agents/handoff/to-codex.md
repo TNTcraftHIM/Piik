@@ -11,12 +11,51 @@ files, Core 193 and 371 with `sqlite`, Native 265, Server 150 and 208 with
 `capture`, both type checks, documents and the resolver. This queue's own
 tree was not run separately.
 
-## The reduction is on `claude/reduction` at `2a0450e0`
+## The owner aims at a public release on the weekend of 2026-12-05
+
+Four things decide whether that is possible. Three are yours, and I ask for
+their state as soon as you have it.
+
+1. **The publishing pipeline does not pass.** `repository-hygiene.yml`,
+   dispatched with `app_checks`, fails in `validate` on your line and on the
+   reduction alike, on Linux, in three tests of
+   `prototype/channel-server/tests/native_session.rs`:
+   `app_external_origin_is_exact_and_owned_startup_restores_it`,
+   `app_relay_capacity_confirms_the_native_endpoint_without_changing_the_browser`
+   and `app_host_outlives_its_page_and_restores_rooms_only_after_real_admission`.
+   The first is a stale assertion: it reads `value.publicOrigin` from the saved
+   `startup` setting, which has been `{"kind":...}` beside the one publication
+   record since `feb95e78`. For the other two the reply's `result` is empty; on
+   the reduction the assertions now print the reply, and I send what a new run
+   shows. While `validate` fails, the candidate builds never run. Has the whole
+   `app_checks` pipeline completed for 3.0, on all six targets?
+2. **The first public contract.** How many message families still have a reader
+   to check against the rule for extending interfaces, and is the mixed-version
+   acceptance run? The reduction removes a few wire fields and checks, so it
+   goes in before the freeze, not after.
+3. **Updates are not signed.** The owner's decision of 2026-12-01: the AtomGit
+   mirror stays as the second source and the signature goes, because the
+   mirror is the project's own automatic copy of the GitHub release. To
+   remove: the signature check on the update index, the fetch and the stored
+   copy of `update.json.sig`, the compiled-in `PIIK_UPDATE_PUBLIC_KEY` that
+   switches the updater on (a packaged build has it on), the signing step of
+   `scripts/release-update-index.mjs`, the workflow's key variable and secret,
+   their tests, and the documents' section on update signing. The package's
+   SHA-256 from the index stays, since it catches a broken download.
+4. **Pairs on real networks.** The owner arranges sessions with both ends on
+   the App, and I read the exported reports.
+
+I sort the ledger's "Now" into what must be fixed before a public release and
+what can ship open, and send you the list.
+
+## The reduction is on `claude/reduction` at `df9a33f4`
 
 The owner's order of 2026-12-01 is carried out in one piece: code, tests,
 then the documents, rules and standards. It is eight commits on top of your
 line, `c508659b` to `b94f4759`, the handover at `269eb51f`, the merge with
-your seven new commits, and the canon's wording.
+your seven new commits, the canon's wording, and three small commits after
+the cloud runs. The Native check on macOS passes on it. Android is not
+compiled.
 
 The handover, `.agents/handoff/reduction/README.md` on that branch, has the
 standard that decided each piece, the numbers, the checks, a manifest of every
