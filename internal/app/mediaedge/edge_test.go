@@ -510,7 +510,7 @@ func TestCaptureTimestampsDriveTheRTPClock(t *testing.T) {
 }
 
 func TestNewCaptureGenerationKeepsTheRTPClockContinuous(t *testing.T) {
-	engine, err := NewEngine(EngineOptions{})
+	engine, err := NewEngine(EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
