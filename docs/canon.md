@@ -121,9 +121,9 @@ that design can be replaced by a better one that serves the same statement.
   rare failure stop at its owner. The [principles](../AGENTS.md#principles)
   and the [failure boundary](./standards/engineering.md#failure-boundaries)
   say how.
-- **Limits name their reason.** Piik does what its platforms allow. A limit,
-  a lock or a refusal exists only where something outside the project requires
-  it, or a failure that was traced does, and it says which.
+- **Limits name their reason.** Piik adds no limit of its own. A limit, a lock
+  or a refusal exists only where something outside the project requires it, or
+  a failure that was traced does, and it says which.
 - **A small core, open to extension.** The core does a few things and does
   them well. The rest is added through an API, bots and plugins, which use the
   same actions and the same authority as a person.
