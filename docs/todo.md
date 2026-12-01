@@ -44,10 +44,11 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Retained capture viewing continuity.** Define an authoritative handoff
-  after Native readmission, preserving the existing Viewer's intent for the
-  same controlled capture. Verify that viewing resumes without another Watch
-  action.
+- [ ] **Retained capture viewing continuity.** Separate signaling recovery from
+  the lifetime of working peer media. Verify current connection evidence across
+  session resume and collection, local Stop while disconnected, and viewing
+  continuation without another Watch action. Whole-site recovery remains a
+  separate design question.
 - [ ] **App entry and invitation feedback.** Complete first approval without a
   page reload, keep the App action label stable, and show pending link checks.
   Distinguish public-address preparation from failure in room invitations using
