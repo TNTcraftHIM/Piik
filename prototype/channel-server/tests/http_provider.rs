@@ -35,7 +35,6 @@ async fn app_startup_precedes_first_page_http_client() -> Result<()> {
             window_navigation: None,
             cloudflared: Default::default(),
             ice_servers: vec![],
-            update: Default::default(),
         },
         async {
             let _ = stopped.await;

@@ -1,6 +1,6 @@
 //! HTTP boundary tests for current Host admission; no GUI or real identities.
 use super::*;
-use crate::app::{host_task, sites, update, whip, Config, Host, Permission, Registry};
+use crate::app::{host_task, sites, whip, Config, Host, Permission, Registry};
 use axum::{
     routing::{get, post, put},
     Router,
@@ -66,7 +66,6 @@ impl Fixture {
                 window_navigation: None,
                 cloudflared: PathBuf::new(),
                 ice_servers: vec![],
-                update: Default::default(),
             },
             port: address.port(),
             token: "owned-token".into(),
@@ -84,7 +83,6 @@ impl Fixture {
             capture_targets: Default::default(),
             capture_microphones: Default::default(),
             voice_shortcuts: Default::default(),
-            update: update::Owner::disabled(),
         });
         let router = Router::new()
             .route("/rooms/{domain}/{user}/hosting", get(describe))

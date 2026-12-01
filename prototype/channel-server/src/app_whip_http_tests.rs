@@ -24,7 +24,6 @@ fn fixture() -> (
             window_navigation: None,
             cloudflared: PathBuf::new(),
             ice_servers: vec![],
-            update: Default::default(),
         },
         port: 39721,
         token: "fixture".into(),
@@ -42,7 +41,6 @@ fn fixture() -> (
         capture_targets: Default::default(),
         capture_microphones: Default::default(),
         voice_shortcuts: Default::default(),
-        update: update::Owner::disabled(),
     });
     let binding = Uuid::new_v4();
     let state = serde_json::from_value(json!({

@@ -36,7 +36,7 @@ const endpointSchema = z.object({ service: z.enum(["piik-channel-app", "piik-cli
 const identitySchema = endpointSchema.extend({ service: z.literal("piik-channel-app"), ...productVersionSchema.shape });
 const legacyIdentitySchema = z.object({ protocol: z.number().int().positive() });
 const healthSchema = identitySchema.extend({ token: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/),
-  version: z.string().optional(), revision: z.string().optional(), packageTarget: z.string().optional(), updateSupported: z.boolean().optional(), pagePlayer: z.boolean().optional(),
+  version: z.string().optional(), revision: z.string().optional(), packageTarget: z.string().optional(), pagePlayer: z.boolean().optional(),
   externalScreenInputAvailable: z.boolean().optional(), backgroundVoiceShortcuts: z.boolean().optional() });
 type AppHealth = z.infer<typeof healthSchema>;
 const measured = z.number().finite().nonnegative();

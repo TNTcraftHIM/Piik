@@ -77,7 +77,6 @@ pub fn nativeStart<'local>(
                     window_navigation: None,
                     page_player: None,
                     ice_servers: piik_channel_prototype::ice_servers_from_environment()?,
-                    update: Default::default(),
                 };
                 anyhow::ensure!(
                     config.assets.join("index.html").is_file(),

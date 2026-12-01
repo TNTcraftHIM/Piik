@@ -23,14 +23,10 @@ export function validateMirrorRelease(source, release) {
 export async function mirrorReadiness(source, read = readMirror) {
   const version = source.tag_name, revision = source.target_commitish;
   validateMirrorSource(source);
-  const updates = source.assets?.filter(asset => ["update.json", "update.json.sig"].includes(asset.name)) ?? [];
-  if (updates.length && (updates.length !== 2 || new Set(updates.map(asset => asset.name)).size !== 2)) {
-    throw new Error("Published update metadata is incomplete");
-  }
   const mirror = await read(`/releases/tags/${encodeURIComponent(version)}`);
   if (mirror) {
     validateMirrorRelease(source, mirror);
-    const packages = source.assets?.filter(asset => asset.name?.startsWith("piik-") || ["update.json", "update.json.sig"].includes(asset.name));
+    const packages = source.assets?.filter(asset => asset.name?.startsWith("piik-"));
     const complete = packages?.length > 0 && Array.isArray(mirror.assets) && packages.every(asset => {
       const matches = mirror.assets.filter(candidate => candidate.type === "attach" && candidate.name === asset.name);
       const digest = matches[0]?.digest;

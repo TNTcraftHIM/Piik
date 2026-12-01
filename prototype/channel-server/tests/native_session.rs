@@ -927,7 +927,6 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
         page_player: None,
         cloudflared: "cloudflared".into(),
         ice_servers: vec![],
-        update: Default::default(),
     };
     for restart in [false, true] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1079,7 +1078,6 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         page_player: None,
         cloudflared: "cloudflared".into(),
         ice_servers: vec![],
-        update: Default::default(),
     };
     let app_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = app_listener.local_addr().unwrap();
@@ -1714,7 +1712,6 @@ async fn app_site_runs_without_the_tunnel_program_and_says_it_has_no_address() {
             page_player: None,
             cloudflared: folder.join("missing-cloudflared"),
             ice_servers: vec![],
-            update: Default::default(),
         },
         async {
             let _ = stopped.await;
@@ -1808,7 +1805,6 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
         page_player: None,
         cloudflared: folder.join("missing-cloudflared"),
         ice_servers: vec![json!({"urls": ["stun:public-discovery.invalid:3478"]})],
-        update: Default::default(),
     };
     let saved_identity = || -> Value {
         let db = rusqlite::Connection::open(folder.join("app.sqlite")).unwrap();
@@ -2480,7 +2476,6 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
                 page_player: None,
                 cloudflared: directory.path().join("not-installed"),
                 ice_servers: vec![],
-                update: Default::default(),
             },
             async {
                 let _ = stopped.await;
@@ -2709,7 +2704,6 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
         page_player: None,
         cloudflared: "unused".into(),
         ice_servers: vec![],
-        update: Default::default(),
     };
     let (stop, stopped) = oneshot::channel();
     let service = tokio::spawn(app::serve(

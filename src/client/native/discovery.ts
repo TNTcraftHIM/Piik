@@ -12,7 +12,7 @@ export interface AppDiscoveryOptions {
 export type AppCompatibilityIssue = "app-update" | "site-update" | "domain_update_required";
 
 export interface AppDiscovery {
-  health(options?: AppDiscoveryOptions): Promise<(Partial<AppReleaseIdentity> & { updateSupported?: boolean; managementURL?: string }) | null>;
+  health(options?: AppDiscoveryOptions): Promise<(Partial<AppReleaseIdentity> & { managementURL?: string }) | null>;
   connect(options?: AppDiscoveryOptions): Promise<string | null>;
   navigation?(signal?: AbortSignal): Promise<{ url: string; windowNavigation: boolean } | null>;
   compatibilityIssue(error: unknown): AppCompatibilityIssue | null;

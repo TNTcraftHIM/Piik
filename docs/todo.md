@@ -13,9 +13,6 @@ maintenance line.
 
 ### Active work
 
-- [ ] **Manual App updates.** Remove automatic download/installation and its
-  dedicated helpers and update-index machinery. Keep version information,
-  release notes and manual mirror downloads through the existing release owner.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery and admission, forwarding, encoding, watch and file

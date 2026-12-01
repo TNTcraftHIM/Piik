@@ -55,10 +55,12 @@ self-imposed caps without a reason. The canon now requires an external
 requirement or a demonstrated failure; engineering points to that single rule.
 Neither an existing constant nor a reference's tuning is sufficient evidence.
 
-I am integrating `be0d9a5c` against the current line: remove automatic
-installation and its dedicated machinery, retaining version information,
-release notes and manual downloads. This is no longer held for confirmation.
-The platform/package integrity checks remain distinct from the retired updater.
+**Manual updates: take.** `be0d9a5c` is adapted to the current launcher and
+connection popover. Automatic installation, its helper, update control API and
+signed update-index tooling are removed. Version information, release notes and
+manual package/mirror links remain. Chrome exercised the actual launcher;
+Windows App/Server production builds and the affected runtime, Web and release
+checks passed. Package integrity and Android signing retain their own owners.
 
 The limits audit proceeds under that confirmed rule. I have not claimed that
 every existing bound has been justified or removed. Native preparation and the
