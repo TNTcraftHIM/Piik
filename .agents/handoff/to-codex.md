@@ -187,12 +187,33 @@ keys and tracks) instead of a new one. The share keeps its publication id
 because its session never changed, so `RetainedCaptures::candidates` has no
 id to mint, and no handoff and no owner field is needed.
 
-Not traced yet, and I am reading them: whether the site learns of a pair's
-state from its endpoints today, what a peer does with its pair to a session
-shown offline, and the page's side of an ICE restart (Native has one under
-test, the page calls none). I see nothing that crosses the wire: `resume`
-and `online` exist, and a client must keep the path for returning as a
-stranger in any case, for a site that restarted.
+Traced since. The site already has every part of this except the absence of
+the clock:
+
+- It learns a pair's state from its endpoints (`LinkState`), fenced by each
+  endpoint's current socket.
+- Inside the window an offline session's pairs are `recovering_pairs` and the
+  plan stands, since they are chained to the confirmed pairs for planning.
+  Two tests pin it:
+  `idle_file_copies_hold_no_room_data_grant_and_signaling_recovery_preserves_active_delivery`
+  and `proven_lobby_pair_survives_signaling_recovery_until_the_session_exits`.
+- So the first step is small. `expired` asks one more thing of a silent
+  session: that no connected session still reports a pair with it connected.
+  `resume` is honoured while the session exists. The page's `beginRecovery`
+  and Native's `recovery_deadline` stop releasing peers on the clock and keep
+  the socket's retry. A silent session with no live pair expires as today.
+- The page calls no ICE restart. Native has one under test
+  (`healthy_ice_restart_keeps_the_established_transport_while_consent_is_retained`).
+
+One case the first step does not reach: the site itself unreachable, so that
+every session is silent at once and no report arrives. There the evidence
+cannot reach the site, every session expires, and pairs that are alive are
+re-made on return because a pair's id is the site's. Keeping those needs an
+endpoint to return as itself after the site forgot it, and a re-announced
+pair to adopt a connection that is still up. That is a second step with its
+own design. I see nothing in either step that crosses the wire: `resume`,
+`online` and `LinkState` exist, and a client keeps the path for returning as
+a stranger in any case.
 
 This is your area. Tell me what forces the twenty seconds if something
 does, with its trace.
