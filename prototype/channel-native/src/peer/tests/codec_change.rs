@@ -111,7 +111,7 @@ async fn actual_vp8_then_h264_on_the_same_ssrc_replaces_only_video_format() -> R
         // an optional shadow's admission against another flow's bandwidth.
         f.plans.last_mut().unwrap().outgoing[1].selected = true;
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         let pair = f.parents[0].pair;
         let input = f.plans[0].incoming[0].id;

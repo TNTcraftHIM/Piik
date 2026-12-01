@@ -21,7 +21,7 @@ async fn companion_rejection_waits_for_its_source_or_flow_to_change() -> Result<
             ..flow
         }];
         f.plans.push(other_plan);
-        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![]).await;
+        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
         f.until(|f| {
             let pair = &f.driver.pairs[&sink];
             [(flow.id, MediaKind::Audio), (flow.id, MediaKind::Video), (sibling.id, MediaKind::Audio)]
@@ -63,7 +63,7 @@ async fn companion_rejection_waits_for_its_source_or_flow_to_change() -> Result<
             WireCommand::FlowState { flow_id, state: FlowState::Failed, .. } if *flow_id == flow.id)));
 
         f.plans.retain(|plan| plan.id != other);
-        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![]).await;
+        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
         ensure!(!f.driver.pairs[&sink].outputs.contains_key(&(flow.id, MediaKind::Audio)),
             "retiring an unrelated pair retried rejected companion audio");
         ensure!(f.driver.pairs[&sink].rejected_outputs.get(&(flow.id, MediaKind::Audio)) == Some(&failed_audio));
@@ -436,8 +436,7 @@ async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_conne
             crate::diagnostics::RetirementReason::ProjectionRemoved,
         )
         .await;
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     remote.close().await?;
     other.close().await;
@@ -806,6 +805,7 @@ async fn repeated_media_leases_keep_sibling_av_and_use_fresh_rtp() -> Result<()>
                 fixture.plans.clone(),
                 vec![fixture.publication.clone()],
                 vec![],
+                vec![],
             )
             .await;
         fixture
@@ -846,6 +846,7 @@ async fn repeated_media_leases_keep_sibling_av_and_use_fresh_rtp() -> Result<()>
                     fixture.plans.clone(),
                     vec![fixture.publication.clone()],
                     vec![],
+                    vec![],
                 )
                 .await;
             tokio::time::timeout(Duration::from_secs(5), async {
@@ -868,6 +869,7 @@ async fn repeated_media_leases_keep_sibling_av_and_use_fresh_rtp() -> Result<()>
                 .update(
                     fixture.plans.clone(),
                     vec![fixture.publication.clone()],
+                    vec![],
                     vec![],
                 )
                 .await;

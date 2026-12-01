@@ -87,7 +87,7 @@ authorization and media lifecycles.
 | Browser/App discovery and approval | `src/client/channel/app-link.ts`, shared discovery/picker schemas, Server `app.rs` and `app_sites.rs` |
 | Encoded capture/media | Native `capture`, `media` and `peer.rs`; platform producers retain their source clock and resource ownership |
 | Attended input | Core `input.rs`, Browser `channel/input.ts` and Native `input`; consent follows the current publication/page lease |
-| Files | Core `attachment.rs`/`byte_delivery.rs`, Browser attachment/storage adapters and Native `file.rs` |
+| Files | Core `attachment.rs`/`byte_delivery.rs`, Browser attachment/storage adapters and Native `byte_delivery.rs` |
 | Configuration and persistence | Rust startup/App composition and Core storage owners; runtime setup in the [Server/App guide](../../prototype/channel-server/README.md) |
 | Release/update metadata | Existing packaging scripts and Rust `release.rs`; identity/compatibility in [versioning](./versioning.md) and operations in [deployment](../deployment.md) |
 
@@ -156,7 +156,7 @@ the [introduction design](./public-introduction.md) and the [website runbook](..
 | Domain admission, room authority and route plans | [Core](../../prototype/channel-core/src), [Domain I/O](../../prototype/channel-server/src/domain.rs) |
 | Confirmed conversation, history and storage | [Core host](../../prototype/channel-core/src/host.rs), [Browser room adapter](../../prototype/channel-browser/src/room-host.ts), [Native hosted room](../../prototype/channel-native/src/hosted_room.rs), [Browser room history](../../src/client/channel/room-history.ts) and its [window rules](../../src/client/channel/message-history.ts) |
 | Binding-scoped interaction subscriptions | [Room reader](../../src/client/channel/room-reader.ts) owns admission and retirement; [interaction session](../../src/client/lib/room-interactions.ts) owns pending reactions and effects |
-| Files and selected copies | [Core delivery](../../prototype/channel-core/src/byte_delivery.rs), [Browser attachments](../../src/client/channel/attachments.ts), [Native file owner](../../prototype/channel-native/src/file.rs) |
+| Files and selected copies | [Core delivery](../../prototype/channel-core/src/byte_delivery.rs), [Browser attachments](../../src/client/channel/attachments.ts), [Native delivery](../../prototype/channel-native/src/byte_delivery.rs) |
 | App discovery, approval and hosting | [Browser App link](../../src/client/channel/app-link.ts), [App composition](../../prototype/channel-server/src/app.rs), [site namespaces](../../prototype/channel-server/src/app_sites.rs), [local domain](../../prototype/channel-server/src/app_domain.rs) |
 | Native RTC/media and gateway mapping | [Native peer](../../prototype/channel-native/src/peer.rs), [mapping](../../prototype/channel-native/src/peer/mapping.rs), [media](../../prototype/channel-native/src/media.rs), [dependency provenance](../../prototype/channel-native/README.md#rtc-dependency) |
 | Platform source capture and encoding | [Rust capture](../../prototype/channel-native/src/capture), [upstream provenance](../../native/third_party) |

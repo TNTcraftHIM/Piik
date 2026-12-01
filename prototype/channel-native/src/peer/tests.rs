@@ -43,8 +43,7 @@ async fn stale_capture_lease_precedes_invalid_audio_endpoint() -> Result<()> {
             show_capture_border: false,
         },
     ).await;
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     assert_eq!(result.err().expect("stale replacement").to_string(), "capture_not_owned");
     Ok(())
@@ -101,8 +100,7 @@ async fn cancelled_audio_retirement_keeps_the_worker_join_owned() -> Result<()> 
     };
     completed.await?;
     ensure!(driver.capture_audio.is_empty());
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     ensure!(
         retained && worker_pending && waited,
@@ -506,8 +504,7 @@ pub(super) fn driver() -> (
             preparation_updates: None,
             snapshot: watch::channel(None).1,
             relay: Relay::default(),
-            files: Files::new(Uuid::nil()),
-            watches: Watches::new(Uuid::nil()),
+            bytes: Delivery::new(Uuid::nil()),
             inputs: input::Inputs::new(Uuid::nil(), watch::channel(None).1, None),
         },
         input,
@@ -626,7 +623,7 @@ async fn pending_udp_preparation_keeps_the_latest_plan_and_retires_with_its_leas
         incoming: vec![],
         outgoing: vec![],
     };
-    d.update(vec![plan.clone()], vec![], vec![]).await;
+    d.update(vec![plan.clone()], vec![], vec![], vec![]).await;
     assert!(d.pairs.contains_key(&plan.id) && d.preparings.len() == 1);
     let pending = &d.preparings[&plan.id];
     let task = pending.task.id();
@@ -641,11 +638,11 @@ async fn pending_udp_preparation_keeps_the_latest_plan_and_retires_with_its_leas
     };
     d.signal(plan.id, early).await?;
     plan.rooms = vec!["latest".into()];
-    d.update(vec![plan.clone()], vec![], vec![]).await;
+    d.update(vec![plan.clone()], vec![], vec![], vec![]).await;
     assert_eq!(d.preparings[&plan.id].task.id(), task);
     assert_eq!(d.pairs[&plan.id].plan.rooms, vec!["latest"]);
     assert_eq!(d.preparings[&plan.id].instance, d.pairs[&plan.id].pc.instance);
-    d.update(vec![], vec![], vec![]).await;
+    d.update(vec![], vec![], vec![], vec![]).await;
     assert!(d.preparings.is_empty() && d.pairs.is_empty() && retired.is_finished());
     while let Ok(event) = commands.try_recv() {
         assert!(
@@ -659,8 +656,7 @@ async fn pending_udp_preparation_keeps_the_latest_plan_and_retires_with_its_leas
             "normal lease retirement is not a transport failure"
         );
     }
-    d.files.close().await;
-    d.watches.close().await;
+    d.bytes.close().await;
     d.transport.close().await;
     Ok(())
 }

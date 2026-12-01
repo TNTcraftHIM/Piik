@@ -3,8 +3,8 @@ use super::{Format, MediaContext};
 #[path = "mpd_native.rs"]
 mod mpd_native;
 use anyhow::{anyhow, bail, ensure, Result};
-use piik_channel_core::watch_delivery::WATCH_WINDOW_BYTES;
-use piik_channel_native::watch::{ReadResult, Reader};
+use piik_channel_core::byte_delivery::RANGE_BYTES;
+use piik_channel_native::byte_delivery::{ReadResult, Reader};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
@@ -15,7 +15,7 @@ use std::{
 use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
-const MAX_MANIFEST: usize = piik_channel_core::watch_delivery::WATCH_MEDIA_MANIFEST_BYTES;
+const MAX_MANIFEST: usize = piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES;
 const MAX_RESOURCES: usize = 32768;
 
 fn request_failure(error: reqwest::Error) -> anyhow::Error {
@@ -112,7 +112,7 @@ impl OriginReader {
                 root,
                 0,
                 if self.context.format == Format::Hls {
-                    WATCH_WINDOW_BYTES as u32
+                    RANGE_BYTES as u32
                 } else {
                     1
                 },
@@ -230,7 +230,7 @@ impl OriginReader {
         Ok(response)
     }
     async fn window(&self, id: Uuid, offset: u64, length: u32) -> Result<ReadResult> {
-        ensure!(length > 0 && length as usize <= WATCH_WINDOW_BYTES, "invalid_watch_range");
+        ensure!(length > 0 && length as usize <= RANGE_BYTES, "invalid_watch_range");
         let resource = {
             let mut resources = self.resources.lock().await;
             maintain(&mut resources, Instant::now());
@@ -244,7 +244,7 @@ impl OriginReader {
                 let start = (offset as usize).min(bytes.len());
                 let end = start.saturating_add(length as usize).min(bytes.len());
                 Ok(ReadResult {
-                    mime_type,
+                    media_type: Some(mime_type),
                     total_size: Some(bytes.len() as u64),
                     bytes: bytes[start..end].to_vec(),
                     eof: end == bytes.len(),
@@ -257,7 +257,7 @@ impl OriginReader {
             } => {
                 ensure!(
                     !snapshot.as_ref().is_some_and(|s| s.live)
-                        || (offset == 0 && length as usize == WATCH_WINDOW_BYTES),
+                        || (offset == 0 && length as usize == RANGE_BYTES),
                     "watch_live_hls_atomic_read_required"
                 );
                 let snapshot = match snapshot {
@@ -265,7 +265,7 @@ impl OriginReader {
                     _ => self.playlist(id, &url, reload).await?,
                 };
                 ensure!(
-                    !snapshot.live || (offset == 0 && length as usize == WATCH_WINDOW_BYTES),
+                    !snapshot.live || (offset == 0 && length as usize == RANGE_BYTES),
                     "watch_live_hls_atomic_read_required"
                 );
                 let bytes = snapshot.bytes;
@@ -274,7 +274,7 @@ impl OriginReader {
                     .min(bytes.len());
                 let end = start.saturating_add(length as usize).min(bytes.len());
                 Ok(ReadResult {
-                    mime_type: "application/vnd.apple.mpegurl".into(),
+                    media_type: Some("application/vnd.apple.mpegurl".into()),
                     total_size: Some(bytes.len() as u64),
                     bytes: bytes[start..end].to_vec(),
                     eof: end == bytes.len(),
@@ -289,7 +289,7 @@ impl OriginReader {
                 if let Some(size) = size {
                     if offset >= size {
                         return Ok(ReadResult {
-                            mime_type: "application/octet-stream".into(),
+                            media_type: Some("application/octet-stream".into()),
                             total_size: Some(size),
                             bytes: vec![],
                             eof: true,
@@ -312,7 +312,7 @@ impl OriginReader {
                         "invalid_watch_range_response"
                     );
                     return Ok(ReadResult {
-                        mime_type: "application/octet-stream".into(),
+                        media_type: Some("application/octet-stream".into()),
                         total_size: Some(total),
                         bytes: vec![],
                         eof: true,
@@ -416,7 +416,7 @@ impl OriginReader {
                     }
                 }
                 Ok(ReadResult {
-                    mime_type,
+                    media_type: Some(mime_type),
                     total_size: Some(total),
                     eof: offset + available == total,
                     bytes,
@@ -769,7 +769,7 @@ fn rewrite(
     playlist.write_to(&mut rewritten)?;
     ensure!(rewritten.len() <= MAX_MANIFEST, "watch_manifest_limit");
     ensure!(
-        !(live || was_live) || rewritten.len() <= WATCH_WINDOW_BYTES,
+        !(live || was_live) || rewritten.len() <= RANGE_BYTES,
         "watch_manifest_limit"
     );
     resources.extend(pending);

@@ -21,7 +21,7 @@ async fn reused_browser_stream_binds_fresh_audio_and_video_readers_to_the_new_fl
             f.plans[0].incoming[0].id = flow;
             f.plans.last_mut().unwrap().outgoing[0].input_flow_id = Some(flow);
             f.driver
-                .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+                .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
                 .await;
             let remote = f.remote[&pair].clone();
             // An unrelated m-line forces a fresh offer with the original A/V MIDs and MSID.
@@ -99,7 +99,7 @@ async fn declared_source_withdrawal_remaps_the_same_flow_without_failing_its_pai
         f.plans.last_mut().unwrap().outgoing[1].selected = true;
         f.plans[0].rooms.clear();
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         f.until(|f| {
             [flow, sibling].iter().all(|id| {
@@ -245,6 +245,7 @@ async fn selected_screen_metrics_keep_room_voice_and_exclude_other_room() -> Res
             f.plans.clone(),
             vec![f.publication.clone(), voice.clone()],
             vec![],
+            vec![],
         )
         .await;
     f.until(|f| f.frame >= 70).await?;
@@ -269,6 +270,7 @@ async fn selected_screen_metrics_keep_room_voice_and_exclude_other_room() -> Res
         .update(
             f.plans.clone(),
             vec![f.publication.clone(), voice.clone()],
+            vec![],
             vec![],
         )
         .await;
@@ -305,7 +307,7 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
     let before = f.observed(&video.1, MediaKind::Video).unwrap();
     f.publication.paused = true;
     f.driver
-        .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+        .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
         .await;
     f.driver.reconcile_encodings().await;
     // Drain the already-transmitted AU; the upstream fixture keeps producing AV.
@@ -329,7 +331,7 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
     ensure!(f.driver.pairs[&sink].connected());
     f.publication.paused = false;
     f.driver
-        .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+        .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
         .await;
     f.driver.reconcile_encodings().await;
     f.until(|f| {
@@ -379,7 +381,7 @@ async fn physical_failure_retires_only_that_source_and_keeps_other_flow_leases()
         // against the failing flow's bandwidth.
         f.plans.last_mut().unwrap().outgoing[1].selected = true;
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         let flow = f.plans.iter().find(|p| p.id == sink).unwrap().outgoing[1].id;
         f.until(|f| {
@@ -431,7 +433,7 @@ async fn physical_failure_retires_only_that_source_and_keeps_other_flow_leases()
         // Session::state can already hold this projection while await_peer forwards
         // LinkState::Failed; writing it does not await the authority's next snapshot.
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         f.driver.resync().await;
         ensure!(
@@ -472,7 +474,7 @@ async fn physical_failure_retires_only_that_source_and_keeps_other_flow_leases()
             .clone();
         f.plans.retain(|plan| plan.id != failed);
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         ensure!(
             !f.driver.admitted.contains(&failed),
@@ -487,7 +489,7 @@ async fn physical_failure_retires_only_that_source_and_keeps_other_flow_leases()
         let fresh = replacement.id;
         f.plans.push(replacement);
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         let fresh_instance = f.driver.pairs[&fresh].pc
             .connection_metrics()
@@ -572,7 +574,7 @@ async fn early_room_data_channels_follow_physical_slots_until_room_projection_ar
             .connection_id;
         f.plans.last_mut().unwrap().rooms.clear();
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         // The remote endpoint owns creation; the Native receiver sees actual DCEP first.
         f.driver.pairs.get_mut(&sink).unwrap().polite = true;
@@ -583,7 +585,7 @@ async fn early_room_data_channels_follow_physical_slots_until_room_projection_ar
         let retired = f.driver.pairs[&sink].dc.as_ref().unwrap().0;
         for _ in 0..2 {
             f.driver
-                .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+                .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
                 .await;
             ensure!(f.driver.pairs[&sink]
                 .dc
@@ -604,7 +606,7 @@ async fn early_room_data_channels_follow_physical_slots_until_room_projection_ar
         ensure!(f.driver.pairs[&sink].dc.as_ref().unwrap().0 == current);
         f.plans.last_mut().unwrap().rooms.push("room".into());
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         f.until(|f| f.driver.pairs[&sink].reported.contains("room"))
             .await?;
@@ -612,7 +614,7 @@ async fn early_room_data_channels_follow_physical_slots_until_room_projection_ar
         let input = f.driver.pairs[&sink].input.as_ref().context("input probe")?.0;
         f.plans.last_mut().unwrap().rooms.clear();
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         ensure!(f.driver.pairs[&sink].dc.is_none() && f.driver.pairs[&sink].bulk.is_none());
         ensure!(f.driver.pairs[&sink].input.as_ref().is_some_and(|channel| channel.0 == input));
@@ -703,7 +705,7 @@ async fn room_data_channel_failure_preserves_media_on_the_same_physical_pair() -
         // readiness remains proved, but the authority never received the facts.
         take_reports(&mut f);
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         f.driver.resync().await;
         let replayed = take_reports(&mut f);
@@ -764,7 +766,7 @@ async fn room_data_channel_failure_preserves_media_on_the_same_physical_pair() -
             "resync resurrected a failed room data channel"
         );
         f.plans.last_mut().unwrap().rooms = vec!["new-room".into()];
-        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![]).await;
+        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
         f.until(|f| f.driver.pairs[&sink].reported.contains("new-room")).await?;
         f.driver.resync().await;
         let restored = take_reports(&mut f);

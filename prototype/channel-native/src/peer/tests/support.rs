@@ -84,8 +84,7 @@ impl Fixture {
             preparation_updates: None,
             snapshot: watch::channel(None).1,
             relay: Relay::default(),
-            files: Files::new(Uuid::nil()),
-            watches: Watches::new(Uuid::nil()),
+            bytes: Delivery::new(Uuid::nil()),
             inputs: input::Inputs::new(Uuid::nil(), watch::channel(None).1, None),
         };
         let publication = PublicationInfo {
@@ -190,7 +189,7 @@ impl Fixture {
             ],
         });
         f.driver
-            .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+            .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
             .await;
         for (index, pair) in [first, second].into_iter().enumerate() {
             f.start_parent(pair, 500_000 + index as u32 * 900_000)
@@ -580,28 +579,26 @@ pub(in crate::peer) async fn open_with_answer(
     Ok((local, remote, sdp))
 }
 
-pub(in crate::peer) fn message(_tag: &str) -> Result<(Vec<u8>, MessageScope, impl Clone)> {
+pub(in crate::peer) fn message(_tag: &str) -> Result<(Vec<u8>, MessageScope)> {
     let key = piik_channel_core::file_room::FileKey {
         room_id: "transport-check".into(),
         message_seq: 1,
         attachment_id: Uuid::from_u128(7),
     };
-    let (scope, lease) = crate::file::scope_fixture(key.clone());
     let bytes = piik_channel_core::conversation::encode_control(
         &piik_channel_core::conversation::ControlFrame::File(
-            piik_channel_core::file_delivery::FileControl::Cancel {
+            piik_channel_core::byte_delivery::ByteControl::Cancel {
                 key,
-                offset: 0,
                 request_id: Uuid::new_v4(),
             },
         ),
     )
     .map_err(anyhow::Error::msg)?;
-    Ok((bytes, MessageScope::File(scope), lease))
+    Ok((bytes, MessageScope::Bytes(None)))
 }
 
 pub(in crate::peer) async fn exchange(send: &Channel, receive: &Channel, tag: &str) -> Result<()> {
-    let (bytes, scope, _lease) = message(tag)?;
+    let (bytes, scope) = message(tag)?;
     ensure!(
         send.write(false, bytes.clone(), scope, false).await?,
         "small scoped message was not admitted"

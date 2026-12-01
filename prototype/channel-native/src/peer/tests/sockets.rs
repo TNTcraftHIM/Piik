@@ -166,11 +166,10 @@ async fn invalid_candidates_do_not_retire_an_established_channel() -> Result<()>
     assert_eq!(driver.pairs[&id].pc.instance, rtc.instance);
     exchange(&sent, &received, "after-rejected-candidate").await?;
     exchange(&received, &sent, "reverse-after-rejected-candidate").await?;
-    driver.update(vec![], vec![], vec![]).await;
+    driver.update(vec![], vec![], vec![], vec![]).await;
     peer.close().await?;
     remote.close().await;
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     Ok(())
 }

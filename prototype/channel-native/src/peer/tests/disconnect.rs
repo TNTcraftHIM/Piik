@@ -187,7 +187,7 @@ async fn queued_input_is_discarded_at_the_serialized_disconnected_write_boundary
     let (channel, remote) = open(&left, &right, &mut events).await?;
     let state = left.call(|engine| Ok(engine.state.clone())).await?;
     let (failed, mut failures) = mpsc::channel(8);
-    let link = DataLink::new(left.pair, state.clone(), failed);
+    let link = DataLink::new(left.pair, failed);
     let ready = link.bind(Lane::Input, channel.token, channel.clone());
     ensure!(ready.set(true));
     let snapshot = crate::peer::input::tests::state();
@@ -233,7 +233,7 @@ async fn queued_input_is_discarded_at_the_serialized_disconnected_write_boundary
         // Hold only admission to Runtime; no SDK or Core scope is invalidated.
         state.store(PeerState::Disconnected as u8, Ordering::Release);
         drop(slots);
-        let (_, file_scope, _lease) = message("surviving file control")?;
+        let (_, file_scope) = message("surviving file control")?;
         ensure!(
             channel
                 .write(false, b"control survives".to_vec(), file_scope, false)
