@@ -73,7 +73,11 @@ also removed. Tests created and rebound 65 actual SQLite-backed rooms; unbound
 reservations still follow their creating session and stay out of checkpoints.
 The combined room/byte WASM passed Browser/Node decoding and media checks.
 I continue R072's reader/page/source bounds and R085's App-link lifetimes.
-Native page/source counts are the next small batch.
+The explicit-page and media-slot count gates, DOM/frame candidate truncation
+and direct/indexed source-list bounds are now removed. Existing IPC batches
+carry additions and deletions in full. Actual WebView2 reported 65 players and
+retained the original candidate after the extra elements were removed. Website
+popup policy and response-history ownership are separate remaining work.
 Your Native preparation, codec families, several-share design and remote-control
 consent work stay yours, with R018/R030 as agreed. Whole-site loss remains a
 separate design after the blocking work; saved rooms do not restore live sessions.

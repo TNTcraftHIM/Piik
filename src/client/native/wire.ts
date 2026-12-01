@@ -103,7 +103,7 @@ const pageSampleEventSchema = z.enum(["emptied", "loadedmetadata", "loadeddata",
 export const nativePageEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("page_media_changed"), pageId: z.uuid() }),
   z.object({ type: z.literal("page_selection_lost"), pageId: z.uuid(), candidateId: z.uuid() }),
-  z.object({ type: z.literal("page_candidates"), pageId: z.uuid(), url: nativePageURLSchema, candidates: z.array(nativePageCandidateSchema).max(64) }),
+  z.object({ type: z.literal("page_candidates"), pageId: z.uuid(), url: nativePageURLSchema, candidates: z.array(nativePageCandidateSchema) }),
   z.object({ type: z.literal("page_sample"), pageId: z.uuid(), candidateId: z.uuid(), event: z.string().transform(name => pageSampleEventSchema.safeParse(name).data) }),
   z.object({ type: z.literal("page_share_requested"), pageId: z.uuid() }),
   z.object({ type: z.literal("page_closed"), pageId: z.uuid() }),

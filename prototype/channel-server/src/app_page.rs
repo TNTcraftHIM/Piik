@@ -19,8 +19,6 @@ pub mod indexed;
 mod reader;
 use piik_channel_core::byte_delivery::RANGE_BYTES;
 pub use piik_channel_core::wire::WatchFormat as Format;
-pub(crate) const MAX_PAGES: usize = 64;
-const MAX_MEDIA_SLOTS: usize = MAX_PAGES * 2;
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub type Cookies = Arc<dyn Fn(String) -> BoxFuture<'static, Result<Option<String>>> + Send + Sync>;
@@ -436,9 +434,6 @@ impl Connection {
         {
             let mut sources = self.media.lock().unwrap();
             if candidate_id.is_some() && sources.keys().any(|(p, c)| *p == page && c.is_some() && *c != candidate_id) { bail!("watch_source_busy"); }
-            if sources.len() >= MAX_MEDIA_SLOTS && !sources.contains_key(&key) {
-                bail!("page_player_limit");
-            }
             let slot = sources.entry(key).or_default();
             if slot.pending.is_some() || slot.active.is_some() {
                 bail!("watch_source_busy");

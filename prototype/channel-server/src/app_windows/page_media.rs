@@ -131,9 +131,6 @@ impl Media {
         self.active = Projection::default();
     }
     pub fn frame(&mut self, id: Uuid, ancestors: Vec<Uuid>, urls: Vec<String>) -> bool {
-        if self.frames.len() >= 64 && !self.frames.contains_key(&id) {
-            return false;
-        }
         let frame = self.frames.entry(id).or_default();
         frame.ancestors = ancestors;
         for url in urls.into_iter().filter(|v| page::valid_url(v)).take(128) {
@@ -288,16 +285,7 @@ impl Media {
             choice.direct = false;
             choice.indexed = false;
         }
-        let mut direct_count = 0;
-        let mut indexed_count = 0;
         for (order, (url, (format, size, mime_type, direct, indexed))) in found.into_iter().enumerate() {
-            let direct = direct && direct_count < 32;
-            let indexed = indexed && indexed_count < 32;
-            if !direct && !indexed {
-                continue;
-            }
-            direct_count += usize::from(direct);
-            indexed_count += usize::from(indexed);
             let request = self.response(&url).and_then(|fact| fact.3);
             let previous = self.choices.values().find(|choice| {
                 choice.url == url && (choice.file.is_none() || (choice.format == format
@@ -406,6 +394,36 @@ fn response_format(mime: &str, uri: &str) -> Option<Format> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_observed_choices_belong_to_their_frame() {
+        let mut media = Media::default();
+        let mut frames = Vec::new();
+        for _ in 0..65 {
+            let frame = Uuid::new_v4();
+            media.frame(frame, vec![], vec![]);
+            frames.push(frame);
+        }
+        let frame = *frames.last().unwrap();
+        let mut urls = Vec::new();
+        for i in 0..33 {
+            for (format, ext, size, mime) in [
+                (Format::Hls, "m3u8", None, "application/vnd.apple.mpegurl"),
+                (Format::File, "mp4", Some(1024), "video/mp4"),
+            ] {
+                let url = format!("https://media.test/{i}.{ext}");
+                media.observe_response(url.clone(), (format, size, mime.into(), None));
+                urls.push(url);
+            }
+        }
+        media.frame(frame, vec![], urls);
+        let choices = media.sources(frame, "blob:current");
+        assert_eq!(choices["choices"].as_array().unwrap().len(), 33);
+        assert_eq!(choices["indexedCandidates"].as_array().unwrap().len(), 33);
+        media.remove_frame(frame);
+        assert!(media.sources(frame, "blob:current")["choices"].as_array().unwrap().is_empty());
+        assert!(media.frames.contains_key(&frames[0]));
+    }
 
     #[test]
     fn selection_preserves_preloaded_candidates_in_the_same_view() {

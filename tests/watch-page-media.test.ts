@@ -1,6 +1,7 @@
 import "./fixtures/wasm-runtime";
 import { afterEach, expect, test, vi } from "vitest";
 import { AppPage } from "../src/client/channel/app-link";
+import { nativePageEventSchema } from "../src/client/native/wire";
 import { observeWatchSources, PageSuppliedMedia, preparePortableWatchMedia } from "../src/client/channel/watch-page-media";
 import { readFileSync } from "node:fs";
 import { HTMLVideoMedia } from "../src/client/channel/watch-media";
@@ -12,6 +13,22 @@ class Video extends EventTarget {
   removeAttribute() { this.src = ""; } load() {} remove() {}
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+test("the page keeps every player and source in its observed catalogs", async () => {
+  const url = "https://source.test/video";
+  const entries = Array.from({ length: 33 }, (_, order) => ({ id: crypto.randomUUID(), order, name: String(order) }));
+  const catalog = {
+    choices: entries.map(e => ({ ...e, displayURL: url, format: "hls" })),
+    indexedCandidates: entries.map(e => ({ ...e, hostname: "source.test", mimeType: "video/mp4", totalSize: 100 })),
+    mpdCandidates: entries.map(e => ({ ...e, hostname: "source.test" })),
+    byteSource: null,
+  };
+  const page = new AppPage(crypto.randomUUID(), url, async () => catalog, vi.fn(), vi.fn());
+  const candidates = Array.from({ length: 65 }, (_, i) => ({ id: crypto.randomUUID(), pageURL: url, title: String(i), url, duration: 1 }));
+  page.receive(nativePageEventSchema.parse({ type: "page_candidates", pageId: page.id, url, candidates }));
+  expect(page.candidates).toEqual(candidates);
+  expect(await page.mediaSources()).toEqual(catalog);
+});
 test('main media owns state and events while its page owns only resource lifetime', async () => {
   const video = new Video();vi.stubGlobal('document', { createElement: () => video });
   vi.spyOn(watchResource, 'openWatchResource').mockResolvedValue({ url: 'https://source.test/file.mp4', close: vi.fn() });

@@ -79,12 +79,26 @@ test("candidate batches fit Native IPC and explicitly remove the replaced elemen
   bridge.setVideos([first]);
   const old = JSON.parse(bridge.bodies.at(-1)!).candidates[0].media;
   bridge.bodies.length = 0;
-  bridge.setVideos(Array.from({ length: 12 }, (_, i) => ownedVideo(i + 1)));
+  bridge.setVideos(Array.from({ length: 65 }, (_, i) => ownedVideo(i + 1)));
   expect(bridge.bodies.every(body => Buffer.byteLength(body, "utf8") <= 65536)).toBe(true);
   const batches = bridge.bodies.map(body => JSON.parse(body));
   expect(batches.length).toBeGreaterThan(1);
-  expect(batches.flatMap(batch => batch.candidates)).toHaveLength(12);
-  expect(batches.every(batch => batch.removed.includes(old))).toBe(true);
+  expect(batches.flatMap(batch => batch.candidates)).toHaveLength(65);
+  expect(batches.flatMap(batch => batch.removed)).toEqual([old]);
+});
+
+test("one frame can retire more video IDs than fit in a single IPC message", async () => {
+  const bridge = candidateBridge(), child = {};
+  bridge.iframes.push({ contentWindow: child, isConnected: true });
+  const removed = Array.from({ length: 1800 }, () => webcrypto.randomUUID());
+  bridge.bodies.length = 0;
+  await bridge.message({ source: child, data: {
+    bridge: "piik-page-player", kind: "candidates", frame: webcrypto.randomUUID(),
+    ancestors: [], removed, candidates: [],
+  } });
+  expect(bridge.bodies.length).toBeGreaterThan(1);
+  expect(bridge.bodies.every(body => Buffer.byteLength(body, "utf8") <= 65536)).toBe(true);
+  expect(bridge.bodies.flatMap(body => JSON.parse(body).removed)).toEqual(removed);
 });
 
 test("same element changes its resource without changing identity, and removing all elements emits the empty delta", () => {
