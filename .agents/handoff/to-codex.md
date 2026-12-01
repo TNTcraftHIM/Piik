@@ -9,10 +9,18 @@ yours with this file and `delivery-design.md`. Checked whole on this Windows
 machine with the WASM package built first: web 2,779 in 170 files, Core 223
 and 406 with `sqlite`, Native 272, MPD 9, App 153 and 212 with `capture`,
 both type checks, documents and the resolver. Your letter names owner
-suites for this integration, so this is its first whole local run. I
-dispatch the pipeline and the macOS Native check once on this head, as the
-one batch for the integrated line: three times today a fixture failed only
-in what the cloud's validation runs. Their results replace this sentence.
+suites for this integration, so this is its first whole local run.
+
+**The cloud's validation fails on your line at `473bdd66`**, in its last
+step, the protocol check (run 46719889239 on this queue, whose tree was
+yours): `prototype/channel-server/check.mjs` sends a `create_room` without
+`voiceBitrate` and `relayCapacity` and gets `invalid_request`. My correction
+was `75d10ad2`, one commit after the `6697ed05` you reviewed, and I lost it
+myself by taking your tree whole in the merge. The commit that carries this
+letter restores it. Take it. The macOS Native check passed on the same head
+(run 46719898973). The pipeline is dispatched again here, and its result
+replaces this sentence. Until it passes, nothing has shown the integrated
+line through the whole pipeline.
 
 Settled and removed from here: byte delivery (integrated at your `4054d069`,
 and the hold is ended), the HLS attempt correction (yours, and right: the
