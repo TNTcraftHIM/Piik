@@ -3,13 +3,12 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { createServer } from "node:net";
 import { tsImport } from "tsx/esm/api";
 import { acceptanceServerExecutable } from "./acceptance-server-executable.mjs";
-import { freeUdpPort } from "./acceptance-udp-port.mjs";
+import { freePort, freeUdpPort } from "./acceptance-udp-port.mjs";
 import { nativePreviews } from "./browser-preview-acceptance.mjs";
 
 const { PRODUCT_VERSION } = await tsImport("../../src/client/channel/product-version.ts", import.meta.url);
@@ -19,13 +18,6 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
   capturedScreen, playing, progressing, audioProgressing, hook, output }) {
   const directory = await mkdtemp(join(tmpdir(), "piik-app-room-check-"));
   const origin = process.env.CHANNEL_UI_ORIGIN;
-  const freePort = async () => {
-    const probe = createServer();
-    await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
-    const port = probe.address().port;
-    await new Promise(resolve => probe.close(resolve));
-    return port;
-  };
   const port = await freePort();
   const local = `http://127.0.0.1:${port}`;
   const assets = resolve(process.env.PIIK_CHANNEL_APP_WEB_DIR ?? "build/channel-web");
@@ -569,12 +561,9 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     for (const child of [otherWeb, otherServer]) if (child?.exitCode === null && child.signalCode === null) {
       const exited = once(child, "exit"); child.kill(); await exited;
     }
-    for (const key of [process.env.PIIK_CHANNEL_OWNER_KEY]) {
-      if (key) log = log.replaceAll(key, "[test key]");
-    }
+    if (process.env.PIIK_CHANNEL_OWNER_KEY) log = log.replaceAll(process.env.PIIK_CHANNEL_OWNER_KEY, "[test key]");
     await writeFile(join(output, "app-runtime.log"), log);
     await writeFile(join(output, "app-helper-source-layers.json"), JSON.stringify(sourceLayers, null, 2));
-    if (relative(tmpdir(), directory).startsWith("..") || !basename(directory).startsWith("piik-app-room-check-")) throw new Error("Unexpected App acceptance directory");
     await rm(directory, { recursive: true, force: true });
   }
 }
@@ -808,7 +797,6 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
   } finally {
     await stop();
     await writeFile(join(output, "native.log"), log);
-    assert(!relative(tmpdir(), directory).startsWith("..") && basename(directory).startsWith("piik-native-room-check-"));
     await rm(directory, { recursive: true, force: true });
   }
 }

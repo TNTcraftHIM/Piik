@@ -1,5 +1,5 @@
 //! Compose explicitly selected indexed files; GPAC in the shared Web owns MP4 parsing.
-use super::{reader::OriginReader, Format, SAFE_INTEGER};
+use super::{reader::OriginReader, SAFE_INTEGER};
 use anyhow::{anyhow, bail, ensure, Result};
 use base64ct::{Base64, Encoding};
 use piik_channel_native::watch::{ReadResult, Reader};
@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 const MAX_FRAGMENT: u64 = piik_channel_core::watch_delivery::WATCH_MEDIA_FRAGMENT_BYTES as u64;
 const MAX_INIT: usize = 1024 * 1024;
-const MAX_PLAYLIST: usize = 1024 * 1024;
+const MAX_PLAYLIST: usize = piik_channel_core::watch_delivery::WATCH_MEDIA_MANIFEST_BYTES;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,12 +49,8 @@ impl TrackRecipe {
                 length > 0 && length <= MAX_FRAGMENT && duration > 0,
                 "invalid_watch_index"
             );
-            end = end
-                .checked_add(length)
-                .ok_or_else(|| anyhow!("invalid_watch_index"))?;
-            ticks = ticks
-                .checked_add(u64::from(duration))
-                .ok_or_else(|| anyhow!("invalid_watch_index"))?;
+            end += length;
+            ticks += u64::from(duration);
             ensure!(
                 end <= self.total_size && ticks <= SAFE_INTEGER,
                 "invalid_watch_index"
@@ -66,10 +62,7 @@ impl TrackRecipe {
         );
         let init =
             Base64::decode_vec(&self.init_base64).map_err(|_| anyhow!("invalid_watch_index"))?;
-        ensure!(
-            !init.is_empty() && init.len() <= MAX_INIT,
-            "invalid_watch_index"
-        );
+        ensure!(init.len() <= MAX_INIT, "invalid_watch_index");
         Ok(init)
     }
     fn bandwidth(&self) -> u64 {
@@ -126,10 +119,7 @@ impl IndexedReader {
         };
         if let Some((recipe, context)) = audio {
             let (playlist, bandwidth, codec) = reader.add_track(recipe, context).await?;
-            variant.bandwidth = variant
-                .bandwidth
-                .checked_add(bandwidth)
-                .ok_or_else(|| anyhow!("invalid_watch_index"))?;
+            variant.bandwidth += bandwidth;
             variant.codecs = Some(format!("{},{}", variant.codecs.unwrap(), codec));
             variant.audio = Some("audio".into());
             master.alternatives.push(m3u8_rs::AlternativeMedia {
@@ -152,10 +142,6 @@ impl IndexedReader {
                 bytes,
             },
         );
-        ensure!(
-            !*reader.stopped.borrow() && !*reader.retired.borrow(),
-            "watch_source_retired"
-        );
         Ok(Arc::new(reader))
     }
     async fn add_track(
@@ -165,7 +151,7 @@ impl IndexedReader {
     ) -> Result<(Uuid, u64, String)> {
         let init = recipe.validate()?;
         ensure!(
-            origin.context.format == Format::File && origin.context.size == Some(recipe.total_size),
+            origin.context.size == Some(recipe.total_size),
             "watch_media_changed"
         );
         origin.prove_root().await?;
@@ -193,7 +179,6 @@ impl IndexedReader {
         Ok((playlist_id, recipe.bandwidth(), recipe.codec))
     }
     async fn window(&self, id: Uuid, offset: u64, length: u32) -> Result<ReadResult> {
-        ensure!(length > 0 && length <= 65536, "invalid_watch_range");
         match self
             .resources
             .get(&id)

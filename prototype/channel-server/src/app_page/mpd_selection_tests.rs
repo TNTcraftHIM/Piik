@@ -148,7 +148,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     connection
         .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), host.clone())?
         .await?;
-    let root_a = connection.media_source(page).unwrap().resource_id;
+    let root_a = connection.scoped_source(page, None).unwrap().resource_id;
     assert_ne!(root_a, source_a);
     let before = connection
         .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
@@ -175,7 +175,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert!(
         matches!(connection.prepare_mpd_media(page, None, source_b, video_b, Some(audio_b), host.clone()), Err(e) if e.to_string() == "watch_source_busy")
     );
-    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
+    assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
     // Both players live inside the same document.
     let candidate = connection
         .inspect_mpd(page, Some(candidate_page), choice_b, Uuid::new_v4())?
@@ -197,7 +197,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
         .unwrap_err();
     assert_eq!(failed.to_string(), "hosting_unavailable");
     assert!(connection.scoped_source(page, Some(candidate_page)).is_none());
-    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
+    assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
     let after_failure = connection
         .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
         .await?;
@@ -226,9 +226,9 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert_eq!(connection.media_reads.available_permits(), MAX_MEDIA_READS);
     assert!(connection.resource_reads.lock().unwrap().is_empty());
     connection.cancel_candidate(page, candidate_page);
-    assert_eq!(connection.media_source(page).unwrap().resource_id, root_a);
+    assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
     connection.stop_media(page);
-    assert!(connection.media_source(page).is_none());
+    assert!(connection.scoped_source(page, None).is_none());
     assert!(
         matches!(connection.read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 16), Err(e) if e.to_string() == "watch_source_retired")
     );

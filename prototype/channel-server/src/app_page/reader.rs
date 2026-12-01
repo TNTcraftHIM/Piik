@@ -92,7 +92,6 @@ impl OriginReader {
         offset: u64,
         length: u32,
     ) -> Result<ReadResult> {
-        ensure!(self.context.format == Format::File, "watch_resource_unavailable");
         ensure!(self.context.size.is_some_and(|size| offset < size), "invalid_watch_range");
         self.read(self.root, offset, length).await
     }
@@ -119,14 +118,8 @@ impl OriginReader {
                 },
             )
             .await?;
-        if self.context.format == Format::File {
-            let size = self
-                .context
-                .size
-                .ok_or_else(|| anyhow!("watch_media_size_unavailable"))?;
-            if size > 1 {
-                self.read(root, 1, 1).await?;
-            }
+        if self.context.format == Format::File && self.context.size.is_some_and(|size| size > 1) {
+            self.read(root, 1, 1).await?;
         }
         Ok(())
     }
@@ -296,7 +289,7 @@ impl OriginReader {
                 if let Some(size) = size {
                     if offset >= size {
                         return Ok(ReadResult {
-                            mime_type: mime_for(&url),
+                            mime_type: "application/octet-stream".into(),
                             total_size: Some(size),
                             bytes: vec![],
                             eof: true,
@@ -319,7 +312,7 @@ impl OriginReader {
                         "invalid_watch_range_response"
                     );
                     return Ok(ReadResult {
-                        mime_type: mime_for(&url),
+                        mime_type: "application/octet-stream".into(),
                         total_size: Some(total),
                         bytes: vec![],
                         eof: true,
@@ -332,14 +325,13 @@ impl OriginReader {
                     ensure!(
                         start == offset
                             && end - start + 1 <= length as u64
-                            && end < total
                             && size.is_none_or(|size| size == total),
                         "invalid_watch_range_response"
                     );
                     (end - start + 1, total)
                 } else {
                     ensure!(
-                        status == 200 && offset == 0,
+                        offset == 0,
                         "watch_media_range_unsupported"
                     );
                     let total = response
@@ -527,10 +519,6 @@ fn parse_range(value: &str) -> Result<(u64, u64, u64)> {
     let (start, end, total) = (start.parse()?, end.parse()?, total.parse()?);
     ensure!(start <= end && end < total, "invalid_watch_range_response");
     Ok((start, end, total))
-}
-fn mime_for(url: &url::Url) -> String {
-    let _ = url;
-    "application/octet-stream".into()
 }
 
 fn maintain(resources: &mut BTreeMap<Uuid, Resource>, now: Instant) {

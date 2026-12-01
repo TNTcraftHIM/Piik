@@ -42,12 +42,6 @@ struct Record {
     workspace: PathBuf,
 }
 
-#[derive(Serialize)]
-struct Outcome<'a> {
-    state: &'a str,
-    detail: Option<String>,
-}
-
 struct Process(isize);
 
 #[link(name = "kernel32")]
@@ -234,10 +228,6 @@ impl DownloadWorkspace {
     pub(super) fn create(installation: &Installation, operation: uuid::Uuid) -> Result<Self> {
         retire_download(installation)?;
         let path = download_workspace(installation, operation)?;
-        ensure!(
-            package::outside(&path, &installation.data_root),
-            "Update directory contains App data"
-        );
         let record = installation.data_root.join(PENDING_DOWNLOAD);
         // Record the workspace before creating it, so termination cannot orphan the archive.
         write_new(
@@ -598,7 +588,7 @@ pub(super) fn run(path: PathBuf) -> Result<()> {
         ensure!(line == "APPLY\n", "Update handoff was cancelled");
         Ok(parent)
     })();
-    let outcome = handoff.and_then(|parent| {
+    handoff.and_then(|parent| {
         let ready = (|| -> Result<()> {
             parent.wait()?;
             // The single-threaded helper has finished its pipe handshake. Null
@@ -614,15 +604,7 @@ pub(super) fn run(path: PathBuf) -> Result<()> {
         })();
         ready.inspect_err(|error| show_failure(&plan, error))?;
         replace(&plan, &workspace)
-    });
-    let _ = write_new(
-        &workspace.join("result.json"),
-        &Outcome {
-            state: if outcome.is_ok() { "started" } else { "failed" },
-            detail: outcome.as_ref().err().map(|error| format!("{error:#}")),
-        },
-    );
-    outcome
+    })
 }
 
 #[cfg(test)]

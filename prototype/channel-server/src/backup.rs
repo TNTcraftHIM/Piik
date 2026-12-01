@@ -1,6 +1,6 @@
 //! HTTP bytes bridge to the existing Native room owner. No file holder or
 //! second authority is created: the Browser retains imported participant files.
-use anyhow::{bail, Result};
+use anyhow::Result;
 use axum::{
     body::Body,
     http::{header, HeaderMap, StatusCode},
@@ -58,9 +58,7 @@ pub(crate) async fn export(
     .map_err(|code| error(StatusCode::CONFLICT, code))?;
     Ok(archive("room.piik.zip", move |writer| {
         // Receiver cancellation closes the bounded pipe, ending this writer.
-        let result = backup::write_room(&snapshot.room, &[], writer, |_| -> Result<File> {
-            bail!("file_source_unavailable")
-        });
+        let result = backup::write_room(&snapshot.room, writer);
         drop(snapshot);
         result
     }))
@@ -121,7 +119,7 @@ pub(crate) async fn restore(
     body: Body,
 ) -> ApiResult {
     let (staged, directory, scratch) =
-        stage_upload(headers, body, true, scratch).await?;
+        stage_upload(headers, body, scratch).await?;
     let StagedBackup::Room { snapshot: room, .. } = staged else {
         return Err(error(StatusCode::BAD_REQUEST, "expected_room_backup"));
     };
@@ -143,7 +141,7 @@ pub(crate) async fn stage(
     headers: &HeaderMap,
     body: Body,
 ) -> std::result::Result<(StagedBackup, tempfile::TempDir), ApiError> {
-    let (staged, directory, _) = stage_upload(headers, body, false, None).await?;
+    let (staged, directory, _) = stage_upload(headers, body, None).await?;
     Ok((staged, directory))
 }
 
@@ -186,18 +184,13 @@ type Upload = (
 async fn stage_upload(
     headers: &HeaderMap,
     body: Body,
-    room_writer: bool,
     scratch: Option<OwnedSemaphorePermit>,
 ) -> std::result::Result<Upload, ApiError> {
     require_zip(headers)?;
     let (mut reader, _request) = upload_reader(body);
     tokio::task::spawn_blocking(move || -> Result<Upload> {
         let (archive, directory) = receive_zip(&mut reader, scratch.is_some())?;
-        let staged = if room_writer {
-            backup::stage_hosted_room(archive, directory.path())?
-        } else {
-            backup::stage(archive, directory.path())?
-        };
+        let staged = backup::stage(archive, directory.path())?;
         Ok((staged, directory, scratch))
     })
     .await

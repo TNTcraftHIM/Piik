@@ -507,8 +507,7 @@ pub(crate) async fn serve_owned(
         entry.push_str("?start=1");
     }
     let open_browser = config.open_browser;
-    let terminal_enabled = config.open_browser && config.page_player.is_none()
-        && std::env::var_os("PIIK_CHANNEL_APP_NO_BROWSER").is_none();
+    let terminal_enabled = config.open_browser && config.page_player.is_none();
     let terminal_notice = config.terminal_notice.clone();
     let approvals = sites
         .approved()?
@@ -522,7 +521,7 @@ pub(crate) async fn serve_owned(
     let closing = watch::channel(false).0;
     let update = update::Owner::new(&config, closing.clone());
     let app = Arc::new(App {
-        desktop: Desktop::new()?,
+        desktop: Desktop::new(),
         external_inputs: whip::Inputs::default(),
         capture_targets: CaptureTargetReader::default(),
         capture_microphones: CaptureTargetReader::default(),
@@ -1622,7 +1621,7 @@ impl Capture {
         let pending = self
             .pending
             .as_mut()
-            .ok_or_else(|| anyhow!("capture_cancelled"))?;
+            .expect("a live capture request owns its pending slot");
         pending.phase = CapturePhase::Prepared(SourceLease::Capture(lease));
         Ok(())
     }
@@ -2042,12 +2041,12 @@ async fn connection(
                         }
                         continue;
                     }
-                    Some((publication_id, producer_id, changed, state)) = input_states.next(), if !input_states.is_empty() => {
+                    Some(((publication_id, producer_id), changed, state)) = input_states.next(), if !input_states.is_empty() => {
                         let state: Option<SourceView> = state;
                         if let Some(state) = state.filter(|_| captures.get(&publication_id).and_then(Capture::lease).is_some_and(|lease| lease.producer_id() == producer_id)) {
                             let event = json!({"type":"input_state","publicationId":publication_id,"state":state});
                             timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
-                            input_states.push(next_input_state(publication_id, producer_id, changed));
+                            input_states.push(next_state((publication_id, producer_id), changed));
                         }
                         continue;
                     }
@@ -2056,7 +2055,7 @@ async fn connection(
                         if let Some(state) = state.filter(|_| captures.get(&publication_id).and_then(|c| c.audio.as_ref()).and_then(CaptureAudio::audio_state).is_some_and(|current| current.same_channel(&changed))) {
                             let event = json!({"type":"capture_audio_state","publicationId":publication_id,"state":state});
                             timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
-                            audio_states.push(next_audio_state(publication_id, changed));
+                            audio_states.push(next_state(publication_id, changed));
                         }
                         continue;
                     }
@@ -2127,12 +2126,9 @@ async fn connection(
                             match result {
                                 Ok(CaptureResult::Prepared { lease, codec }) => {
                                     let value = json!({"captureId":lease.id,"sessionId":lease.session_id,"codec":codec});
-                                    if let Some(capture) = captures.get_mut(&publication_id) {
-                                        if let Some(state) = lease.audio.as_ref().and_then(CaptureAudio::audio_state) { audio_states.push(next_audio_state(publication_id, state)); }
-                                        capture.install_prepared(lease).map(|_| value)
-                                    } else {
-                                        Err(anyhow!("capture_cancelled"))
-                                    }
+                                    let capture = captures.get_mut(&publication_id).expect("a live capture request owns its slot");
+                                    if let Some(state) = lease.audio.as_ref().and_then(CaptureAudio::audio_state) { audio_states.push(next_state(publication_id, state)); }
+                                    capture.install_prepared(lease).map(|_| value)
                                 }
                                 Ok(CaptureResult::Committed(SourceLease::Capture(mut lease))) => {
                                     let retained = lease.retains_video();
@@ -2148,7 +2144,7 @@ async fn connection(
                                     }
                                     if let Some(state) = &lease.input_state {
                                         initial_input = Some(state.borrow().clone());
-                                        if !retained { input_states.push(next_input_state(publication_id, lease.producer_id(), state.clone())); }
+                                        if !retained { input_states.push(next_state((publication_id, lease.producer_id()), state.clone())); }
                                     }
                                     if let Some(state) = lease.audio_state() {
                                         initial_audio = Some(state.borrow().clone());
@@ -2928,32 +2924,16 @@ fn control_error_reason(error: anyhow::Error) -> &'static str {
     }
 }
 
-async fn next_input_state(
-    publication: Uuid,
-    producer: Uuid,
-    mut changed: watch::Receiver<SourceView>,
-) -> (Uuid, Uuid, watch::Receiver<SourceView>, Option<SourceView>) {
+async fn next_state<K, T: Clone>(
+    key: K,
+    mut changed: watch::Receiver<T>,
+) -> (K, watch::Receiver<T>, Option<T>) {
     let state = changed
         .changed()
         .await
         .ok()
         .map(|_| changed.borrow_and_update().clone());
-    (publication, producer, changed, state)
-}
-async fn next_audio_state(
-    publication: Uuid,
-    mut changed: watch::Receiver<SourceAudioState>,
-) -> (
-    Uuid,
-    watch::Receiver<SourceAudioState>,
-    Option<SourceAudioState>,
-) {
-    let state = changed
-        .changed()
-        .await
-        .ok()
-        .map(|_| changed.borrow_and_update().clone());
-    (publication, changed, state)
+    (key, changed, state)
 }
 async fn open(commands: &mpsc::Sender<HostCommand>, room: NewRoom, creator_id: Uuid) -> Result<Value> {
     let opened = session::request(commands.reserve().await, |result| {
@@ -2988,7 +2968,7 @@ async fn capture_targets() -> Result<Value> {
                     .collect()
             };
             let audio = piik_channel_native::capture::audio_capabilities();
-            let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": piik_channel_native::capture::software_video_codecs()?, "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_channel_native::capture::capture_border_control(), "videoAdaptation": piik_channel_native::capture::supports_video_adaptation()});
+            let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": piik_channel_native::capture::software_video_codecs()?, "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_channel_native::capture::capture_border_control(), "videoAdaptation": true});
             #[cfg(target_os = "windows")]
             {
                 result["renderEndpoints"] = json!(piik_channel_native::capture::render_endpoints().ok());
@@ -3015,9 +2995,6 @@ async fn prepare_capture(
     replaces: Option<Uuid>,
     picker: Option<(&mpsc::Sender<Value>, &str)>,
 ) -> Result<CaptureResult> {
-    if !cfg!(feature = "capture") {
-        bail!("capture_unavailable");
-    }
     options.settings.validate()?;
     let mut lease = session::request(commands.reserve().await, |result| {
         HostCommand::PrepareCapture(PrepareCapture {
@@ -3198,7 +3175,7 @@ mod lifecycle_tests {
             }),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-            desktop: Desktop::new().unwrap(),
+            desktop: Desktop::new(),
             external_inputs: whip::Inputs::default(),
             capture_targets: CaptureTargetReader {
                 test_read: Some(Arc::new(move || {
@@ -3675,7 +3652,7 @@ mod lifecycle_tests {
             }),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-            desktop: Desktop::new().unwrap(),
+            desktop: Desktop::new(),
             external_inputs: whip::Inputs::default(),
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
@@ -4099,7 +4076,7 @@ mod lifecycle_tests {
             }),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-            desktop: Desktop::new().unwrap(),
+            desktop: Desktop::new(),
             external_inputs: whip::Inputs::default(),
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
@@ -4421,7 +4398,7 @@ mod lifecycle_tests {
             }),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-            desktop: Desktop::new().unwrap(),
+            desktop: Desktop::new(),
             external_inputs: whip::Inputs::default(),
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
@@ -4684,7 +4661,7 @@ mod lifecycle_tests {
                 }),
                 closing: watch::channel(false).0,
                 launch: Mutex::new(None),
-                desktop: Desktop::new().unwrap(),
+                desktop: Desktop::new(),
                 external_inputs: whip::Inputs::default(),
                 capture_targets: CaptureTargetReader::default(),
                 capture_microphones: CaptureTargetReader::default(),
@@ -4911,7 +4888,7 @@ mod lifecycle_tests {
             }),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-            desktop: Desktop::new().unwrap(),
+            desktop: Desktop::new(),
             external_inputs: whip::Inputs::default(),
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),

@@ -49,7 +49,6 @@ pub struct MediaContext {
 pub struct IndexedFile(Arc<Mutex<Option<Arc<reader::OriginReader>>>>);
 impl IndexedFile {
     fn open(&self, context: MediaContext) -> Result<Arc<reader::OriginReader>> {
-        ensure!(context.format == Format::File, "watch_resource_unavailable");
         let mut file = self.0.lock().unwrap();
         if let Some(reader) = file.as_ref() {
             return Ok(reader.clone());
@@ -388,9 +387,6 @@ impl Connection {
         self.owner
     }
 
-    pub fn media_source(&self, page: Uuid) -> Option<piik_channel_core::wire::WatchByteSource> {
-        self.scoped_source(page, None)
-    }
     pub fn cancel_candidate(&self, page: Uuid, candidate: Uuid) { self.media.lock().unwrap().remove(&(page, Some(candidate))); }
     pub fn scoped_source(&self, page: Uuid, candidate: Option<Uuid>) -> Option<piik_channel_core::wire::WatchByteSource> {
         self.media
@@ -537,7 +533,6 @@ impl Connection {
                 let _ = lifetime.send(provider.retired);
                 {
                     let mut sources = connection.media.lock().unwrap();
-                    ensure_not_cancelled(&cancel)?;
                     anyhow::ensure!(
                         !*registration.retired.borrow() && !*registration.provider_retired.borrow(),
                         "watch_source_retired"
@@ -608,7 +603,6 @@ impl Connection {
                     !*active.cancel.borrow()
                         && !*active.retired.borrow()
                         && !*active.provider_retired.borrow()
-                        && active.source.resource_id == source_id
                 })
                 .ok_or_else(|| anyhow!("watch_source_retired"))?;
             (active.reader.clone(), active.cancel.subscribe())
@@ -704,11 +698,6 @@ impl Connection {
         let Some(dispatch) = &self.dispatch else {
             bail!("page_player_unavailable")
         };
-        if let Operation::PagePrepare { url, .. } = &operation {
-            if !valid_url(url) {
-                bail!("invalid_watch_url");
-            }
-        }
         if let Operation::PagePatchCandidate { patch, .. } = &operation {
             patch.validate()?;
         }
@@ -837,7 +826,7 @@ mod tests {
         server.abort(); let _ = server.await;
         let Some(HostCommand::RevokeWatchReader { resource_id: root }) = revoked.expect("accepted queued reply leaked its reader") else { panic!("accepted queued reply leaked its reader: no revocation") };
         assert_eq!(root, resource_id);
-        assert!(connection.media_source(page).is_none());
+        assert!(connection.scoped_source(page, None).is_none());
         assert_eq!(reader.read(resource_id, 0, 1).await.unwrap_err().to_string(), "watch_source_retired");
     }
 
@@ -888,11 +877,11 @@ mod tests {
         };
         let (prepared, ()) = tokio::join!(prepare, register);
         let old: piik_channel_core::wire::WatchByteSource = serde_json::from_value(prepared.unwrap()).unwrap();
-        assert_eq!(connection.media_source(page).unwrap().session_id, old_session);
+        assert_eq!(connection.scoped_source(page, None).unwrap().session_id, old_session);
 
         // Resynchronizing the same NativePeers is the short-resume path, not retirement.
         peers.resync().await.unwrap();
-        assert_eq!(connection.media_source(page).unwrap().resource_id, old.resource_id);
+        assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, old.resource_id);
         let result = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
         assert_eq!(result["bytesBase64"], "Kg==");
         assert!(changed.try_recv().is_err());
@@ -901,7 +890,7 @@ mod tests {
         let waiting = tokio::spawn(read);
         tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap();
         peers.close().await.unwrap();
-        assert!(connection.media_source(page).is_none());
+        assert!(connection.scoped_source(page, None).is_none());
         let event = tokio::time::timeout(Duration::from_secs(2), changed.recv()).await.unwrap().unwrap();
         assert_eq!(event["type"], "page_media_changed");
         assert_eq!(event["pageId"], page.to_string());
@@ -936,7 +925,7 @@ mod tests {
         assert_eq!(fresh.session_id, new_session);
         assert_ne!(fresh.resource_id, old.resource_id);
         connection.retire_media(page, old.resource_id);
-        assert_eq!(connection.media_source(page).unwrap().resource_id, fresh.resource_id);
+        assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, fresh.resource_id);
         assert!(changed.try_recv().is_err());
         connection.stop_media(page);
         next.close().await.unwrap();
@@ -985,11 +974,11 @@ mod tests {
         connection.media.lock().unwrap().insert((page, None), staged_reader(Uuid::new_v4()));
         connection.media.lock().unwrap().insert((page, Some(candidate)), staged_reader(root));
         connection.stop_media(page);
-        assert!(connection.media_source(page).is_none());
+        assert!(connection.scoped_source(page, None).is_none());
         assert_eq!(connection.scoped_source(page, Some(candidate)).unwrap().resource_id, root);
         connection.media.lock().unwrap().insert((page, None), staged_reader(Uuid::new_v4()));
         connection.close_page(page);
-        assert!(connection.media_source(page).is_none());
+        assert!(connection.scoped_source(page, None).is_none());
         assert!(connection.scoped_source(page, Some(candidate)).is_none());
     }
 
@@ -1008,7 +997,7 @@ mod tests {
         connection.media.lock().unwrap().insert((page, Some(candidate)), staged_reader(next));
         reply.send(Ok(Value::Null)).unwrap();
         assert_eq!(selecting.await.unwrap().unwrap_err().to_string(), "watch_source_retired");
-        assert!(connection.media_source(page).is_none());
+        assert!(connection.scoped_source(page, None).is_none());
         assert_eq!(connection.scoped_source(page, Some(candidate)).unwrap().resource_id, next);
     }
 
@@ -1663,12 +1652,6 @@ mod tests {
 fn ensure_dispatch(ok: bool) -> Result<()> {
     if !ok {
         bail!("page_player_unavailable");
-    }
-    Ok(())
-}
-fn ensure_not_cancelled(cancel: &watch::Sender<bool>) -> Result<()> {
-    if *cancel.borrow() {
-        bail!("watch_source_retired");
     }
     Ok(())
 }

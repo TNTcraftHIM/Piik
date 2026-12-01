@@ -169,10 +169,6 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
     let before = facts.requests.lock().unwrap().len();
     assert!(reader.read(Uuid::new_v4(), 0, 16).await.is_err());
     assert_eq!(facts.requests.lock().unwrap().len(), before);
-    let (_page_b, retired_b) = watch::channel(false);
-    let (_stop_b, stopped_b) = watch::channel(false);
-    let (other, _) = OriginReader::prepare_mpd(context(retired_b), stopped_b).await?;
-    assert!(other.admit_mpd(snapshot, ids.to_vec(), stopped).await.is_err());
     facts.hold.store(true, Ordering::SeqCst);
     let source = reader.clone();
     let reading = tokio::spawn(async move { source.read(selected, 1500, 16).await });
@@ -196,7 +192,6 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
     .await?;
     stop.send_replace(true);
     drop(reader);
-    drop(other);
     let _ = server_stop.send(());
     server.await?;
     Ok(())

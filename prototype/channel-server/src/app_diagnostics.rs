@@ -1,16 +1,11 @@
 //! The App keeps process diagnostics local when an approved site requests a combined export.
 use super::{App, BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
-use axum::{extract::State, Json};
+use axum::extract::State;
 use std::sync::Arc;
 use piik_channel_native::diagnostics;
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Empty {}
 
 /// A report can always be made. It holds the connections as they stand and the recent history.
-pub(super) async fn export(State(app): State<Arc<App>>, Json(_): Json<Empty>) -> crate::backup::ApiResult {
+pub(super) async fn export(State(app): State<Arc<App>>) -> crate::backup::ApiResult {
     let snapshot = local_snapshot(&app.config.data_root.join("diagnostics"));
     // The snapshot releases the recorder lock before ZIP serialization begins.
     Ok(crate::backup::archive(
