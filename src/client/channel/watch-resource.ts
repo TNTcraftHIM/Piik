@@ -1,3 +1,5 @@
+import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+
 export interface WatchByteResult {
   mimeType: string;
   totalSize: number | null;
@@ -16,24 +18,39 @@ export const watchReaderFailures: ReadonlySet<string> = new Set([
   "watch_media_credentials_unavailable", "watch_media_size_unavailable", "watch_media_range_unsupported", "watch_media_encoding_unsupported",
 ]);
 
-/** All media requests in one player share four source reads. */
-export function limitWatchReads(read: WatchByteReader): WatchByteReader {
+/** Response budget for an individual local-player probe or iframe command, and for a room read. */
+export const WATCH_MEDIA_RESPONSE_MS = 5_000;
+
+/** Who ends a read that never answers: the reader's media response deadline, for the room's route whose reads wait
+ * while it is repaired, or the player's own load policy, for a page source that answers or closes. */
+export type WatchReadDeadline = "reader" | "player";
+
+/** A player's reads: one window of them out at once, a read beyond it waits its turn, and with the reader's
+ * deadline each read ends `WATCH_MEDIA_RESPONSE_MS` after its call, wherever it waits. */
+export function windowWatchReads(read: WatchByteReader, deadline: WatchReadDeadline): WatchByteReader {
   let active = 0;
   const waiting = new Set<() => void>();
   return async (resourceId, offset, length, signal) => {
-    await new Promise<void>((resolve, reject) => {
-      const start = () => { signal.removeEventListener("abort", abort); active++; resolve(); };
-      const abort = () => { waiting.delete(start); reject(signal.reason); };
-      if (signal.aborted) { reject(signal.reason); return; }
-      if (active < 4) start();
-      else { waiting.add(start); signal.addEventListener("abort", abort, { once: true }); }
-    });
-    try { signal.throwIfAborted(); return await read(resourceId, offset, length, signal); }
-    finally {
-      active--;
-      const next = waiting.values().next().value;
-      if (next) { waiting.delete(next); next(); }
-    }
+    signal.throwIfAborted();
+    const expiry = new AbortController(), reading = AbortSignal.any([signal, expiry.signal]);
+    const timer = deadline === "reader" ? setTimeout(() => expiry.abort(), WATCH_MEDIA_RESPONSE_MS) : undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const start = () => { reading.removeEventListener("abort", abort); active++; resolve(); };
+        const abort = () => { waiting.delete(start); reject(reading.reason); };
+        if (active < read_window()) start();
+        else { waiting.add(start); reading.addEventListener("abort", abort, { once: true }); }
+      });
+      try { reading.throwIfAborted(); return await read(resourceId, offset, length, reading); }
+      finally {
+        active--;
+        const next = waiting.values().next().value;
+        if (next) { waiting.delete(next); next(); }
+      }
+    } catch (error) {
+      if (expiry.signal.aborted && !signal.aborted) throw new Error("watch_media_timeout");
+      throw error;
+    } finally { clearTimeout(timer); }
   };
 }
 
@@ -58,7 +75,7 @@ const workerPath = "/watch-media-worker.js";
 const resourceIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 /** A page owns the reader lease; the worker holds only the current fetch's port. */
-export async function openWatchResource(resourceId: string, read: WatchByteReader, signal: AbortSignal): Promise<WatchResourceLease> {
+export async function openWatchResource(resourceId: string, read: WatchByteReader, deadline: WatchReadDeadline, signal: AbortSignal): Promise<WatchResourceLease> {
   signal.throwIfAborted();
   const unavailable = watchResourceUnavailable();
   if (unavailable) throw new Error(unavailable);
@@ -91,16 +108,13 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
   signal.throwIfAborted();
   const leaseId = crypto.randomUUID(), requests = new Set<AbortController>();
   let closed = false;
-  const readBounded = limitWatchReads(read);
+  const readBounded = windowWatchReads(read, deadline);
   const message = (event: MessageEvent) => {
     if (event.source !== navigator.serviceWorker.controller || event.data?.type !== "watch_resource_open" || event.data.leaseId !== leaseId) return;
     const port = event.ports[0], id: unknown = event.data.resourceId;
     if (!port) return;
-    // Four fetches can each hold four 64 KiB windows (1 MiB); source reads share four slots.
-    if (requests.size >= 4) { port.postMessage({ error: "watch_media_failed" }); port.close(); return; }
     const request = new AbortController();
     requests.add(request);
-    let pendingReads = 0;
     let advertisedSize: number | null = null;
     const close = () => request.abort();
     request.signal.addEventListener("abort", () => {
@@ -112,8 +126,7 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
       if (closed || typeof id !== "string" || !resourceIdPattern.test(id)) { close(); return; }
       const offset = data?.type === "stat" ? 0 : data?.offset;
       const length = data?.type === "stat" ? 1 : data?.length;
-      if (pendingReads >= 4 || !Number.isSafeInteger(data?.id) || !["stat", "read"].includes(data?.type) || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > 65536) { close(); return; }
-      pendingReads++;
+      if (!Number.isSafeInteger(data?.id) || !["stat", "read"].includes(data?.type) || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > 65536) { close(); return; }
       try {
         // The reader owns route readiness and source I/O; the port owns cancellation.
         const result = await readBounded(id, offset, length, request.signal);
@@ -121,13 +134,14 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
         if (result.bytes.byteLength > length || (result.totalSize !== null && (!Number.isSafeInteger(result.totalSize) || result.totalSize < 0))) throw new Error("watch_media_failed");
         if (data.type === "stat") {
           advertisedSize = result.totalSize;
-          port.postMessage({ id: data.id, size: advertisedSize, mimeType: result.mimeType });
+          // The worker cannot load the window: it keeps as many reads out per fetch as it is told.
+          port.postMessage({ id: data.id, size: advertisedSize, mimeType: result.mimeType, window: read_window() });
         } else {
           if (result.totalSize !== advertisedSize) throw new Error("watch_media_changed");
           const bytes = new Uint8Array(result.bytes).buffer;
           port.postMessage({ id: data.id, bytes }, [bytes]);
         }
-      } catch { close(); } finally { pendingReads--; }
+      } catch { close(); }
     };
   };
   navigator.serviceWorker.addEventListener("message", message);

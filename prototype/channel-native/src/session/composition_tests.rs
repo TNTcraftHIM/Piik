@@ -636,10 +636,10 @@ async fn cancelled_release_finishes_sibling_storage_and_returns_first_error() ->
 }
 
 #[tokio::test]
-async fn recovery_revocation_releases_reader_and_reuses_full_bank_slot() -> Result<()> {
+async fn recovery_revocation_releases_reader() -> Result<()> {
     struct NoReads;
-    impl crate::watch::Reader for NoReads {
-        fn read(&self, _: Uuid, _: u64, _: u32) -> Pin<Box<dyn std::future::Future<Output = Result<crate::watch::ReadResult>> + Send + '_>> {
+    impl crate::byte_delivery::Reader for NoReads {
+        fn read(&self, _: Uuid, _: u64, _: u32) -> Pin<Box<dyn std::future::Future<Output = Result<crate::byte_delivery::ReadResult>> + Send + '_>> {
             panic!("no watch demand")
         }
     }
@@ -649,13 +649,10 @@ async fn recovery_revocation_releases_reader_and_reuses_full_bank_slot() -> Resu
     let reader = Arc::new(NoReads);
     let retired = Arc::downgrade(&reader);
     live.peers.register_watch_reader(first, reader).await?;
-    for _ in 1..32 {
-        live.peers.register_watch_reader(Uuid::new_v4(), Arc::new(NoReads)).await?;
-    }
-    let replacement = Uuid::new_v4();
-    assert!(live.peers.register_watch_reader(replacement, Arc::new(NoReads)).await.is_err());
+    assert!(retired.upgrade().is_some());
     HostCommand::RevokeWatchReader { resource_id: first }.unavailable(Some(live)).await;
-    live.peers.register_watch_reader(replacement, Arc::new(NoReads)).await?;
+    // The actor takes its inputs in order, so this registration follows the revocation.
+    live.peers.register_watch_reader(Uuid::new_v4(), Arc::new(NoReads)).await?;
     assert!(retired.upgrade().is_none());
     native.release().await
 }

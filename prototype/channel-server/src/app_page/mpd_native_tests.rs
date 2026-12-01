@@ -133,7 +133,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
         .collect();
     assert_eq!(admitted.len(), 2);
     let mpd = reader.read(reader.root, 0, 65536).await?;
-    assert_eq!(mpd.mime_type, "application/dash+xml");
+    assert_eq!(mpd.media_type.as_deref(), Some("application/dash+xml"));
     let xml = String::from_utf8(mpd.bytes)?;
     assert!(xml.contains("SegmentBase"));
     assert!(!xml.contains("127.0.0.1"));

@@ -562,19 +562,25 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
             .map(|pair| (pair.peer_id, pair.rooms.clone()))
             .collect()
     };
-    let mut delivery = piik_channel_core::watch_delivery::WatchDelivery::new(viewer_session);
-    assert!(delivery
-        .update(before.watch_bytes.clone(), peers(&before))
-        .is_empty());
+    use piik_channel_core::byte_delivery::{ByteDelivery, ByteEffect, ByteKey, BytePlan};
+    let plans = |state: &piik_channel_core::wire::Snapshot| -> Vec<BytePlan> {
+        state
+            .watch_bytes
+            .iter()
+            .map(|plan| BytePlan::watch(plan, viewer_session))
+            .collect()
+    };
+    let mut delivery = ByteDelivery::new();
+    assert!(delivery.update(plans(&before), peers(&before)).is_empty());
     let request = Uuid::new_v4();
-    let key = piik_channel_core::watch_delivery::WatchKey {
+    let key = ByteKey::Watch(piik_channel_core::wire::WatchKey {
         room_id: room.clone(),
         activity_id: activity,
         resource_id: source.as_ref().unwrap().resource_id,
-    };
+    });
     assert!(matches!(
         delivery.read(key, request, 0, 1024).as_slice(),
-        [piik_channel_core::watch_delivery::WatchEffect::SendControl { .. }]
+        [ByteEffect::SendControl { .. }]
     ));
     let effects = net.authority.disconnect(provider, 400);
     for (connection, event) in &effects.events {
@@ -595,10 +601,7 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
         before.watch_subscriptions
     );
     assert!(delivery
-        .update(
-            net.state(viewer).watch_bytes.clone(),
-            peers(net.state(viewer))
-        )
+        .update(plans(net.state(viewer)), peers(net.state(viewer)))
         .is_empty());
     error(
         net.command(
@@ -623,10 +626,7 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
         before.watch_subscriptions
     );
     assert!(delivery
-        .update(
-            net.state(viewer).watch_bytes.clone(),
-            peers(net.state(viewer))
-        )
+        .update(plans(net.state(viewer)), peers(net.state(viewer)))
         .is_empty());
     // Retirement after the provider loses its signal and peer paths ends this grant.
     let effects = net.authority.disconnect(resumed, 8000);
@@ -651,7 +651,7 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
         before.watch_subscriptions
     );
     assert!(delivery.update(vec![], peers(net.state(viewer))).iter().any(|effect|
-        matches!(effect, piik_channel_core::watch_delivery::WatchEffect::Failed { request_id, .. } if *request_id == request)));
+        matches!(effect, ByteEffect::Failed { request_id, code } if *request_id == request && code == "unavailable")));
     let request = piik_channel_core::wire::Request::parse(
         &json!({"type":"join_watch","roomId":room,"id":activity,"enabled":true}).to_string()
     ).unwrap();

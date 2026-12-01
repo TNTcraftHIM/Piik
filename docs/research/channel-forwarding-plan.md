@@ -338,7 +338,7 @@ bounded ranges, and stops with the transfer. The receiving endpoint verifies
 the original's digest. A transit-only server supplies neither indefinite
 retention nor a download source after all valid holders leave. An external
 storage link is opened through its provider.
-[File delivery](../../prototype/channel-core/src/file_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
+[Byte delivery](../../prototype/channel-core/src/byte_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
 
 The [site forwarding settings](../../prototype/channel-server/README.md#site-forwarding)
 determine which traffic the operator offers.

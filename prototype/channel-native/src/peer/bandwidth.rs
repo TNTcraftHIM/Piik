@@ -692,8 +692,7 @@ mod tests {
             waited
         };
         completed.await?;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         anyhow::ensure!(
             retained && worker_pending && waited,
@@ -732,7 +731,7 @@ mod tests {
             trial.input_flow_id = Some(input);
             let trial_id = trial.id;
             let publications = vec![f.publication.clone(), optional.clone()];
-            f.driver.update(f.plans.clone(), publications.clone(), vec![]).await;
+            f.driver.update(f.plans.clone(), publications.clone(), vec![], vec![]).await;
             // This is the existing allocator feedback seam. Actual RTCs retain their
             // own estimators; these observations are not measured physical link rates.
             let (feedback, observation) = watch::channel(transport::Estimate::Feedback(180_000.0));
@@ -760,7 +759,7 @@ mod tests {
 
             let arrival = Instant::now();
             f.plans.iter_mut().find(|pair| pair.id == sink).unwrap().outgoing.push(trial);
-            f.driver.update(f.plans.clone(), publications.clone(), vec![]).await;
+            f.driver.update(f.plans.clone(), publications.clone(), vec![], vec![]).await;
             let start = f.frame;
             f.until(|f| f.frame >= start + 30).await?;
             let budgets = f.driver.bandwidth_plans(Instant::now());
@@ -806,7 +805,7 @@ mod tests {
             let admitted_demand = *f.driver.pairs[&sink].demand.borrow();
 
             f.plans.iter_mut().find(|pair| pair.id == sink).unwrap().outgoing.retain(|flow| flow.id != trial_id);
-            f.driver.update(f.plans.clone(), publications, vec![]).await;
+            f.driver.update(f.plans.clone(), publications, vec![], vec![]).await;
             let release_start = f.frame;
             f.until(|f| f.frame >= release_start + 20).await?;
             ensure!([MediaKind::Video, MediaKind::Audio].iter().all(|kind|

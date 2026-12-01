@@ -724,7 +724,7 @@ window.runBrowserRoomCheck = async () => {
     check((await host.broadcastRecipients(peerSession)).join() === session && (await host.broadcastRecipients(session)).length === 0,
       "shared audience includes the reading writer and excludes the addressed requester");
     const packet = peerPacket({ type: "chat", text: "Peer message", nonce: "peer-send", attachments: [] });
-    const fileControl = { type: "cancel", key: { roomId: host.roomId, messageSeq: 1, attachmentId: crypto.randomUUID() }, offset: 0, requestId: crypto.randomUUID() };
+    const fileControl = { type: "cancel", key: { roomId: host.roomId, messageSeq: 1, attachmentId: crypto.randomUUID() }, requestId: crypto.randomUUID() };
     const frame = JSON.parse(decode_control(encode_control(JSON.stringify({ kind: "file", body: fileControl }))));
     check(frame.kind === "file" && JSON.stringify(frame.body) === JSON.stringify(fileControl), "Rust peer control framing preserves file controls");
     const replies = (await host.dispatchPeer(packet, Date.now())).replies;

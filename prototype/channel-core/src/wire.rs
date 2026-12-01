@@ -15,6 +15,9 @@ pub const SIGNAL_SDP_BYTES: usize = 150_000;
 pub const SIGNAL_CANDIDATE_BYTES: usize = 4096;
 pub const WATCH_URL_BYTES: usize = 4096;
 pub const WATCH_RATE_LIMIT: f64 = 16.0;
+// Source-admission bounds for an encoded media fragment and an in-memory manifest.
+pub const WATCH_MEDIA_FRAGMENT_BYTES: usize = 60_000_000;
+pub const WATCH_MEDIA_MANIFEST_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(
@@ -1213,7 +1216,7 @@ pub struct ChannelInfo {
 pub struct Snapshot {
     pub watch_activities: Vec<WatchActivity>,
     pub watch_subscriptions: Vec<WatchSubscription>,
-    pub watch_bytes: Vec<crate::watch_delivery::WatchBytePlan>,
+    pub watch_bytes: Vec<WatchBytePlan>,
     pub files: Vec<crate::file_room::FilePlan>,
     pub channel: ChannelInfo,
     pub users: Vec<UserSummary>,
@@ -1575,6 +1578,25 @@ pub struct WatchByteSource {
     pub session_id: Uuid,
     pub resource_id: Uuid,
     pub format: WatchFormat,
+}
+/// One session's place in the delivery of a watch activity's bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchBytePlan {
+    pub room_id: String,
+    pub activity_id: Uuid,
+    pub source: WatchByteSource,
+    pub upstream: Option<Uuid>,
+    pub downstream: Vec<Uuid>,
+    pub receiving: bool,
+}
+/// One resource of a watch activity's byte source.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchKey {
+    pub room_id: String,
+    pub activity_id: Uuid,
+    pub resource_id: Uuid,
 }
 #[cfg(test)]
 #[test]

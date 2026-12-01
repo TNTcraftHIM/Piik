@@ -2,15 +2,15 @@
 use super::{reader::OriginReader, SAFE_INTEGER};
 use anyhow::{anyhow, bail, ensure, Result};
 use base64ct::{Base64, Encoding};
-use piik_channel_native::watch::{ReadResult, Reader};
+use piik_channel_native::byte_delivery::{ReadResult, Reader};
 use serde::Deserialize;
 use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-const MAX_FRAGMENT: u64 = piik_channel_core::watch_delivery::WATCH_MEDIA_FRAGMENT_BYTES as u64;
+const MAX_FRAGMENT: u64 = piik_channel_core::wire::WATCH_MEDIA_FRAGMENT_BYTES as u64;
 const MAX_INIT: usize = 1024 * 1024;
-const MAX_PLAYLIST: usize = piik_channel_core::watch_delivery::WATCH_MEDIA_MANIFEST_BYTES;
+const MAX_PLAYLIST: usize = piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,7 +191,7 @@ impl IndexedReader {
                     .min(bytes.len());
                 let end = start.saturating_add(length as usize).min(bytes.len());
                 Ok(ReadResult {
-                    mime_type: (*mime).into(),
+                    media_type: Some((*mime).into()),
                     total_size: Some(bytes.len() as u64),
                     bytes: bytes[start..end].to_vec(),
                     eof: end == bytes.len(),

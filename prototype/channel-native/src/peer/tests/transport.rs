@@ -58,6 +58,68 @@ async fn established_input_lane_reopens_after_peer_close_while_video_is_playing(
     result
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn established_bulk_lane_reopens_after_peer_close_while_video_is_playing() -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        let id = f.sink;
+        let flow = f.plans.last().unwrap().outgoing[0].id;
+        let ready = |f: &Fixture| {
+            let pair = &f.driver.pairs[&id];
+            pair.bulk.as_ref().is_some_and(|(token, _, _)| {
+                pair.data
+                    .senders()
+                    .current(crate::data::Lane::Bulk, *token, true)
+            })
+        };
+        f.until(|f| {
+            ready(f)
+                && f.driver.pairs[&id]
+                    .outputs
+                    .contains_key(&(flow, MediaKind::Video))
+        })
+        .await?;
+        let (_, stream) = f.output(flow, MediaKind::Video);
+        f.until(|f| f.observed(&stream, MediaKind::Video).is_some())
+            .await?;
+        let (track, ssrc, before) = f.observed(&stream, MediaKind::Video).unwrap();
+        let control = f.driver.pairs[&id].dc.as_ref().context("original control missing")?.0;
+        let original = f.driver.pairs[&id].bulk.as_ref().unwrap().0;
+        ensure!(!f.driver.pairs[&id].polite);
+        f.remote[&id]
+            .call(|engine| {
+                let channel = engine
+                    .channels
+                    .values()
+                    .find(|c| c.config.label == "piik-file")
+                    .and_then(|c| c.id)
+                    .context("peer bulk channel did not open")?;
+                engine.rtc.direct_api().close_data_channel(channel);
+                Ok(())
+            })
+            .await?;
+        f.until(|f| ready(f) && f.driver.pairs[&id].bulk.as_ref().unwrap().0 != original)
+            .await
+            .context("bulk must recover without another room snapshot")?;
+        f.until(|f| {
+            f.observed(&stream, MediaKind::Video)
+                .is_some_and(|(id, current_ssrc, ts)| {
+                    id == track && current_ssrc == ssrc && ts != before
+                })
+        })
+        .await?;
+        let pair = &f.driver.pairs[&id];
+        ensure!(pair.dc.as_ref().is_some_and(|(token, _, _)| *token == control));
+        ensure!(pair.data.senders().current(crate::data::Lane::Control, control, true));
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    f.close().await;
+    result
+}
+
 #[tokio::test]
 async fn saturated_channel_announcement_closes_only_the_unclaimed_input() -> Result<()> {
     use crate::peer::tests::support::{endpoint, exchange, open};
@@ -122,7 +184,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         tx: commands,
     };
     let state = Arc::new(AtomicU8::new(PeerState::Connected as u8));
-    let data = crate::data::DataLink::new(pair, state.clone(), driver.events.clone());
+    let data = crate::data::DataLink::new(pair, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
         desired_bps: Some(0),
@@ -369,8 +431,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         )
         .await;
     }
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     result
 }
@@ -397,7 +458,7 @@ async fn install_retirement_pair(
         tx: commands,
     };
     let state = Arc::new(AtomicU8::new(PeerState::Connected as u8));
-    let data = crate::data::DataLink::new(id, state.clone(), driver.events.clone());
+    let data = crate::data::DataLink::new(id, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
         desired_bps: Some(0),
@@ -534,8 +595,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
         "Driver shutdown must join the removed Pair reader"
     );
     assert!(driver.retiring_pair.is_none());
-    driver.files.close().await;
-    driver.watches.close().await;
+    driver.bytes.close().await;
     driver.transport.close().await;
     Ok(())
 }
@@ -552,7 +612,7 @@ async fn failed_pair_retirement_reports_child_panic_after_sibling_closes() -> Re
     let mut peers = NativePeers {
         #[cfg(feature = "capture")]
         capture_owner: None,
-        watches: driver.watches.receiver(),
+        bytes: driver.bytes.receiver(),
         cancel,
         input: mpsc::channel(1).0,
         task: tokio::spawn(async move { Ok(driver.close().await?) }),
@@ -1851,18 +1911,14 @@ async fn rebinding_writer_preserves_messages_queued_for_current_channel() -> Res
     }
 
     let (failures, mut failed) = mpsc::channel(8);
-    let link = DataLink::new(
-        left.pair,
-        Arc::new(AtomicU8::new(PeerState::Connected as u8)),
-        failures,
-    );
+    let link = DataLink::new(left.pair, failures);
     let result = async {
         let senders = link.senders();
         let old_ready = link.bind(Lane::Control, Uuid::new_v4(), old);
         ensure!(old_ready.set(true));
-        let (_, scope, _lease) = message("scope owner")?;
+        let (_, scope) = message("scope owner")?;
         let record = |tag: &str| -> Result<Message> {
-            let (bytes, _, _) = message(tag)?;
+            let (bytes, _) = message(tag)?;
             Ok(Message {
                 bytes,
                 scope: scope.clone(),
@@ -2256,7 +2312,7 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
                 presentation: false, selected: true,
             }], outgoing: vec![],
         };
-        driver.update(vec![plan.clone()], vec![screen.clone()], vec![]).await;
+        driver.update(vec![plan.clone()], vec![screen.clone()], vec![], vec![]).await;
         let rtc = driver.pairs[&id].pc.clone();
         let job = driver.preparings[&id].task.abort_handle();
 
@@ -2287,19 +2343,18 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
             completed.task.abort();
             let _ = (&mut completed.task).await;
             let [(winner, port), _other] = loopback_winners(id).await?;
-            driver.update(vec![], vec![], vec![]).await;
-            driver.update(vec![plan], vec![], vec![]).await;
+            driver.update(vec![], vec![], vec![], vec![]).await;
+            driver.update(vec![plan], vec![], vec![], vec![]).await;
             ensure!(driver.pairs[&id].pc.instance != rtc.instance);
             driver.prepared(completed, Ok(Ok(winner))).await;
             let _released = std::net::UdpSocket::bind(port)?;
             driver.pairs[&id].pc.connection_metrics().await?;
         }
-        driver.update(vec![], vec![], vec![]).await;
+        driver.update(vec![], vec![], vec![], vec![]).await;
         ensure!(job.is_finished());
         peer.close().await?;
         remote.close().await;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         servers.shutdown().await;
     }

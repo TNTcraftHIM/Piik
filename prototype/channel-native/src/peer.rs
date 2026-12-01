@@ -2,17 +2,15 @@
 use crate::diagnostics::{PreparationOutcome, RetirementReason};
 use crate::{
     capture::CaptureOptions,
+    byte_delivery::Delivery,
     data::{self, DataLink, Lane},
-    file::Files,
     media::{
         supported, MediaKind, Output, OutputStreams, Relay, RtpCodec, Source, SourceFeed,
         SourceOrigin, TrackKey,
     },
-    watch::Watches,
 };
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
-use piik_channel_core::conversation::ControlFrame;
 use piik_channel_core::file_room::FilePlan;
 use piik_channel_core::supports_audio_send_bitrate;
 use piik_channel_core::wire::Snapshot;
@@ -219,7 +217,7 @@ impl PeerState {
 pub struct NativePeers {
     #[cfg(feature = "capture")]
     capture_owner: Option<Arc<RetainedCaptures>>,
-    watches: crate::watch::Receiver,
+    bytes: crate::byte_delivery::Receiver,
     cancel: watch::Sender<bool>,
     input: mpsc::Sender<Input>,
     task: JoinHandle<Result<()>>,
@@ -634,7 +632,7 @@ enum Input {
         Vec<PairInfo>,
         Vec<PublicationInfo>,
         Vec<FilePlan>,
-        Vec<piik_channel_core::watch_delivery::WatchBytePlan>,
+        Vec<piik_channel_core::wire::WatchBytePlan>,
         oneshot::Sender<()>,
     ),
     Signal(Uuid, Signal, oneshot::Sender<()>),
@@ -676,7 +674,7 @@ pub(crate) enum Event {
     Track(Uuid, Track),
     Channel(Uuid, Arc<Channel>),
     Dc(Uuid, Uuid, bool),
-    Bulk(Uuid, Uuid),
+    Bulk(Uuid, Uuid, bool),
     OutputFailed {
         pair: Uuid,
         key: TrackKey,
@@ -714,7 +712,6 @@ pub(crate) enum Event {
         pair: Uuid,
         lane: Lane,
         token: Uuid,
-        temporary: bool,
     },
 }
 pub(crate) struct SourceReady {
@@ -870,8 +867,7 @@ struct Driver {
     ))]
     derived: HashMap<Uuid, crate::media::derived::Producer>,
     relay: Relay,
-    files: Files,
-    watches: Watches,
+    bytes: Delivery,
     inputs: input::Inputs,
 }
 impl NativePeers {
@@ -917,8 +913,8 @@ impl NativePeers {
         let (events, mut event_rx) = mpsc::channel(1024);
         let (ready_sources, mut ready_rx) = mpsc::channel(256);
         let bandwidth_changed = Arc::new(Notify::new());
-        let watches = Watches::new(session_id);
-        let watch_input = watches.receiver();
+        let bytes = Delivery::new(session_id);
+        let readers = bytes.receiver();
         let (retirement_failed, mut failure) = mpsc::channel(1);
         #[cfg(feature = "capture")]
         let capture_owner = retained.map(Arc::new);
@@ -955,8 +951,7 @@ impl NativePeers {
                 preparation_updates: None,
                 snapshot: snapshot.clone(),
                 relay: Relay::default(),
-                files: Files::new(session_id),
-                watches,
+                bytes,
                 inputs: input::Inputs::new(session_id, snapshot, desktop),
             };
             let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -1014,11 +1009,7 @@ impl NativePeers {
                             }
                         }
                         Turn::Input(Input::Update(plans, info, files, watch_bytes, done)) => {
-                            let room_peers = plans.iter()
-                                .map(|pair| (pair.peer_id, pair.rooms.clone()))
-                                .collect();
-                            d.watches.update(watch_bytes, room_peers).await;
-                            d.update(plans, info, files).await;
+                            d.update(plans, info, files, watch_bytes).await;
                             let _ = done.send(());
                         }
                         Turn::Input(Input::ConnectionMetrics(room, publication, done)) => {
@@ -1133,7 +1124,7 @@ impl NativePeers {
                                 | Event::Track(id, _)
                                 | Event::Channel(id, _)
                                 | Event::Dc(id, _, _)
-                                | Event::Bulk(id, _) => Some(*id),
+                                | Event::Bulk(id, ..) => Some(*id),
                             };
                             if let Err(error) = d.event(event).await {
                                 eprintln!("Native pair event failed: {error}");
@@ -1181,7 +1172,7 @@ impl NativePeers {
         Self {
             #[cfg(feature = "capture")]
             capture_owner,
-            watches: watch_input,
+            bytes: readers,
             cancel,
             input,
             task,
@@ -1196,7 +1187,7 @@ impl NativePeers {
         pairs: Vec<PairInfo>,
         publications: Vec<PublicationInfo>,
         files: Vec<FilePlan>,
-        watch_bytes: Vec<piik_channel_core::watch_delivery::WatchBytePlan>,
+        watch_bytes: Vec<piik_channel_core::wire::WatchBytePlan>,
     ) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.input
@@ -1207,15 +1198,15 @@ impl NativePeers {
     pub async fn register_watch_reader(
         &self,
         resource: Uuid,
-        reader: Arc<dyn crate::watch::Reader>,
+        reader: Arc<dyn crate::byte_delivery::Reader>,
     ) -> Result<watch::Receiver<bool>> {
-        self.watches.register(resource, reader).await?;
+        self.bytes.register(resource, reader).await?;
         let retired = self.cancel.subscribe();
         anyhow::ensure!(!*retired.borrow(), "watch_source_retired");
         Ok(retired)
     }
     pub async fn revoke_watch_reader(&self, resource: Uuid) -> Result<()> {
-        self.watches.revoke(resource).await
+        self.bytes.revoke(resource).await
     }
     pub async fn input_registrations(
         &self,
@@ -1425,8 +1416,7 @@ impl Driver {
         for (_, pair) in self.pairs.drain() {
             close_pair(pair, RetirementReason::DriverShutdown).await;
         }
-        self.files.close().await;
-        self.watches.close().await;
+        self.bytes.close().await;
         self.transport.close().await;
         result
     }
@@ -2099,9 +2089,10 @@ impl Driver {
         plans: Vec<PairInfo>,
         publications: Vec<PublicationInfo>,
         files: Vec<FilePlan>,
+        watch_bytes: Vec<piik_channel_core::wire::WatchBytePlan>,
     ) {
         self.inputs.reconcile();
-        self.files.update(files, &plans).await;
+        self.bytes.update(files, watch_bytes, &plans).await;
         #[cfg(feature = "capture")]
         let withdrawn: HashSet<_> = self
             .publications
@@ -2225,7 +2216,7 @@ impl Driver {
             &self.ice,
         ))
         .await?;
-        let data = DataLink::new(plan.id, state.clone(), self.events.clone());
+        let data = DataLink::new(plan.id, self.events.clone());
         self.pairs.insert(
             plan.id,
             Pair {
@@ -2261,10 +2252,7 @@ impl Driver {
                 overflow,
             },
         );
-        self.files
-            .attach(plan.peer_id, self.pairs[&plan.id].data.senders())
-            .await;
-        self.watches
+        self.bytes
             .attach(plan.peer_id, self.pairs[&plan.id].data.senders())
             .await;
         Ok(())
@@ -2315,12 +2303,17 @@ impl Driver {
             let dc = p.pc.create_channel("piik-room").await?;
             self.install_dc(id, dc).await?;
         }
-        let p = self.pairs.get(&id).unwrap();
+        self.ensure_bulk(id).await?;
+        self.ensure_input(id).await
+    }
+
+    async fn ensure_bulk(&mut self, id: Uuid) -> Result<()> {
+        let p = &self.pairs[&id];
         if !p.plan.rooms.is_empty() && !p.polite && !p.room_data_failed && p.bulk.is_none() {
             let dc = p.pc.create_channel("piik-file").await?;
             self.install_dc(id, dc).await?;
         }
-        self.ensure_input(id).await
+        Ok(())
     }
 
     async fn ensure_input(&mut self, id: Uuid) -> Result<()> {
@@ -2601,7 +2594,7 @@ impl Driver {
             return Ok(());
         };
         // DCEP can precede this endpoint's room projection on an existing media
-        // pair. Physical slots do not grant file access; Files owns those leases.
+        // pair. Physical slots do not grant access to bytes; the Core engine admits.
         if data::terminal(&p.state)
             || (lane == Lane::Control && p.dc.is_some())
             || (lane == Lane::Bulk && p.bulk.is_some())
@@ -2620,17 +2613,20 @@ impl Driver {
         let token = Uuid::new_v4();
         let ready = p.data.bind(lane, token, dc.clone());
         let events = self.events.clone();
-        let files = self.files.receiver();
-        let watches = self.watches.receiver();
+        let bytes = self.bytes.receiver();
         let peer = p.plan.peer_id;
-        let state = p.state.clone();
         let channel = dc.clone();
         let task = tokio::spawn(async move {
             while let Some(event) = channel.poll().await {
                 match event {
                     ChannelEvent::Open => {
-                        if ready.set(true) && lane == Lane::Control {
-                            let _ = events.send(Event::Dc(id, token, true)).await;
+                        if ready.set(true) {
+                            if lane == Lane::Control {
+                                let _ = events.send(Event::Dc(id, token, true)).await;
+                            }
+                            if lane != Lane::Input {
+                                bytes.opened(peer).await;
+                            }
                         }
                     }
                     ChannelEvent::Message(message) => match lane {
@@ -2638,24 +2634,13 @@ impl Driver {
                             if !ready.open() {
                                 continue;
                             }
-                            match piik_channel_core::conversation::decode_control(message.as_slice()).ok() {
-                                Some(ControlFrame::File(control)) => {
-                                    files.control(peer, token, control).await
-                                }
-                                Some(ControlFrame::Watch(control)) => {
-                                    watches.control(peer, token, control).await
-                                }
-                                None => {}
-                            }
-                        }
-                        Lane::Bulk => {
-                            if piik_channel_core::watch_delivery::is_watch_frame(message.as_slice())
+                            if let Ok(control) =
+                                piik_channel_core::conversation::decode_control(message.as_slice())
                             {
-                                watches.chunk(peer, token, message.as_slice()).await;
-                            } else {
-                                files.chunk(peer, token, message.as_slice()).await;
+                                bytes.control(peer, token, control).await;
                             }
                         }
+                        Lane::Bulk => bytes.chunk(peer, token, message.as_slice()).await,
                         Lane::Input => {
                             if !ready.open() || message.len() > piik_channel_core::input::INPUT_FRAME_BYTES {
                                 continue;
@@ -2672,23 +2657,15 @@ impl Driver {
                         }
                     },
                     ChannelEvent::Close => {
-                        let was_open = lane == Lane::Input && ready.open();
+                        let was_open = ready.open();
                         if ready.set(false) {
                             if lane != Lane::Input {
-                                watches.closed(peer, lane, token).await;
-                                files
-                                    .closed(
-                                        peer,
-                                        lane,
-                                        token,
-                                        lane == Lane::Control || data::terminal(&state),
-                                    )
-                                    .await;
+                                bytes.closed(peer, lane, token).await;
                             }
                             let event = if lane == Lane::Control {
                                 Event::Dc(id, token, false)
                             } else if lane == Lane::Bulk {
-                                Event::Bulk(id, token)
+                                Event::Bulk(id, token, was_open)
                             } else {
                                 Event::InputClosed(id, token, was_open)
                             };
@@ -2753,8 +2730,7 @@ impl Driver {
         p.room_data_failed = true;
         p.reported.clear();
         let rooms = p.plan.rooms.clone();
-        self.files.unavailable(p.plan.peer_id).await;
-        self.watches.unavailable(p.plan.peer_id).await;
+        self.bytes.lost(p.plan.peer_id).await;
         p.data.unbind(Lane::Control);
         p.data.unbind(Lane::Bulk);
         for (_, dc, task) in [p.dc.take(), p.bulk.take()].into_iter().flatten() {
@@ -2797,8 +2773,7 @@ impl Driver {
             |_, source| !matches!(source.origin, SourceOrigin::Incoming { pair, .. } if pair == id),
         );
         self.relay.retain(&self.sources.keys().copied().collect());
-        self.files.detach(peer).await;
-        self.watches.detach(peer).await;
+        self.bytes.detach(peer).await;
         if let Err(error) = self.finish_pair_retirement().await {
             // The driver drops this turn before acknowledging the request and closes its siblings.
             let _ = self.retirement_failed.send(error).await;
@@ -2942,12 +2917,7 @@ impl Driver {
                     self.send_input(message).await;
                 }
             }
-            Event::DataWriteFailed {
-                pair,
-                lane,
-                token,
-                temporary,
-            } => {
+            Event::DataWriteFailed { pair, lane, token } => {
                 if lane == Lane::Input {
                     for message in self.close_input(pair, token, true).await {
                         self.send_input(message).await;
@@ -2955,13 +2925,9 @@ impl Driver {
                     return Ok(());
                 }
                 if let Some(p) = self.pairs.get(&pair) {
-                    self.watches
+                    self.bytes
                         .receiver()
                         .closed(p.plan.peer_id, lane, token)
-                        .await;
-                    self.files
-                        .receiver()
-                        .closed(p.plan.peer_id, lane, token, temporary)
                         .await;
                 }
             }
@@ -3131,7 +3097,7 @@ impl Driver {
                     }
                 }
             }
-            Event::Bulk(id, token) => {
+            Event::Bulk(id, token, was_open) => {
                 if let Some(p) = self.pairs.get_mut(&id) {
                     if p.bulk
                         .as_ref()
@@ -3142,6 +3108,11 @@ impl Driver {
                             task.abort();
                             let _ = task.await;
                             let _ = dc.close().await;
+                        }
+                        if was_open && p.connected() && p.data.control_open() {
+                            if let Err(error) = self.ensure_bulk(id).await {
+                                eprintln!("Native bulk channel could not reopen: {error}");
+                            }
                         }
                     }
                 }

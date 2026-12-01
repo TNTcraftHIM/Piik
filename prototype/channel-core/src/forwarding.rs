@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn own_watch_source_and_local_receipt_survive_off() {
         use crate::{
-            watch_delivery::WatchBytePlan,
+            wire::WatchBytePlan,
             wire::{WatchByteSource, WatchFormat},
         };
         let id = Uuid::from_u128;

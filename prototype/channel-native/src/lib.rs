@@ -1,12 +1,12 @@
 //! An admitted native endpoint. Room authority is the shared Rust RoomHost;
 //! WebRTC peers implement only the domain's current transport leases.
 pub mod backup;
+pub mod byte_delivery;
 pub mod capture;
 pub mod child_output;
 mod data;
 mod deadline;
 pub mod diagnostics;
-mod file;
 pub mod hosted_room;
 pub mod input;
 #[cfg(target_os = "windows")]
@@ -19,7 +19,6 @@ pub mod peer;
 mod portal;
 pub mod session;
 mod shutdown;
-pub mod watch;
 
 pub use shutdown::shutdown_signal;
 

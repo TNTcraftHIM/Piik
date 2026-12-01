@@ -3,22 +3,20 @@ import {
   mediaFragmentBytes,
   mediaManifestBytes,
 } from "../../shared/media-resource";
-import { limitWatchReads, type WatchByteReader } from "./watch-resource";
+import { windowWatchReads, type WatchByteReader, type WatchReadDeadline } from "./watch-resource";
 import { readWatchWindows } from "./watch-read-windows";
-
-// Per-player Shaka manifest/segment requests, distinct from the shared read-window pool.
-const MAX_DASH_REQUESTS = 4;
 
 /** One Shaka player binds one opaque Native resource graph; no origin URLs cross this adapter. */
 export function attachWatchDashReader(
   library: typeof shaka,
   player: shaka.Player,
   read: WatchByteReader,
+  deadline: WatchReadDeadline,
   lifetime: AbortSignal,
 ) {
   const scheme = `piikwatch${crypto.randomUUID().replaceAll("-", "")}`,
     base = `${scheme}://source/`;
-  const bounded = limitWatchReads(read),
+  const bounded = windowWatchReads(read, deadline),
     requests = new Set<AbortController>();
   const unavailable = () => new Error("watch_source_unavailable");
   const parse = (
@@ -52,14 +50,23 @@ export function attachWatchDashReader(
   };
   const network = player.getNetworkingEngine()!;
   network.registerRequestFilter(filter);
+  // A route under repair and a full session are passing. Shaka retries a plugin's rejection by
+  // retryParameters only when it is a RECOVERABLE shaka.util.Error; a plain Error ends the request.
+  const { Severity, Category, Code } = library.util.Error;
+  const passing = (error: unknown, uri: string, type: shaka.net.NetworkingEngine.RequestType): unknown => {
+    const code = error instanceof Error ? error.message : undefined;
+    if (code === "watch_media_timeout")
+      return new library.util.Error(Severity.RECOVERABLE, Category.NETWORK, Code.TIMEOUT, uri, type);
+    if (code === "watch_read_busy")
+      return new library.util.Error(Severity.RECOVERABLE, Category.NETWORK, Code.BAD_HTTP_STATUS, uri, 503, code, {}, type, uri);
+    return error;
+  };
   const plugin: shaka.extern.SchemePlugin = (uri, request, type, progress) => {
     const controller = new AbortController(),
       signal = AbortSignal.any([lifetime, controller.signal]);
     const work = (async (): Promise<shaka.extern.Response> => {
       const id = parse(uri, type, request);
       signal.throwIfAborted();
-      if (requests.size >= MAX_DASH_REQUESTS)
-        throw new Error("watch_read_busy");
       requests.add(controller);
       try {
         const first = await bounded(id, 0, 1, signal);
@@ -121,7 +128,7 @@ export function attachWatchDashReader(
       } finally {
         requests.delete(controller);
       }
-    })();
+    })().catch(error => { throw passing(error, uri, type); });
     return new library.util.AbortableOperation(work, () => {
       controller.abort();
       return work.then(

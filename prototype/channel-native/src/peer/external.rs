@@ -470,8 +470,7 @@ mod tests {
         for (_, mut producer) in driver.derived.drain() {
             producer.stop().await;
         }
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         result
     }
@@ -773,7 +772,7 @@ mod tests {
                 }
             }
             // The normal authoritative update retires the same local owner.
-            driver.update(vec![], vec![], vec![]).await;
+            driver.update(vec![], vec![], vec![], vec![]).await;
             while driver.local_producers.contains_key(&prepared.lease.id) {
                 driver.event(events.recv().await.context("source never ended")?).await?;
             }

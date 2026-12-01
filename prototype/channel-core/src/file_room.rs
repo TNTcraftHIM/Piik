@@ -351,11 +351,17 @@ mod tests {
             message_seq: 1,
             attachment_id: attachment.id,
         };
-        use crate::file_delivery::{FileDelivery, FileEffect};
-        let mut receiver = FileDelivery::new(id(3));
+        use crate::byte_delivery::{ByteDelivery, ByteEffect, BytePlan, ByteReply};
+        let plans = |files: Vec<FilePlan>, session| -> Vec<BytePlan> {
+            files
+                .iter()
+                .map(|plan| BytePlan::file(plan, session))
+                .collect()
+        };
+        let mut receiver = ByteDelivery::new();
         let peers = vec![(holder, vec!["waiting".to_string()])];
-        receiver.update(waiting.plans("waiting", id(3)), peers.clone(), 0);
-        assert!(receiver.start(key.clone()).is_empty());
+        receiver.update(plans(waiting.plans("waiting", id(3)), id(3)), peers.clone());
+        assert!(receiver.start_download(key.clone()).is_empty());
         first.remove(id(2), 1, attachment.id, false);
         raw.files = first.plans("first", holder);
         raw.files.extend(waiting.plans("waiting", holder));
@@ -370,26 +376,30 @@ mod tests {
         raw.files = waiting.plans("waiting", holder);
         assert!(budget.apply(Some(1), holder, &mut raw).is_empty());
         assert_eq!(raw.files[0].downstream, vec![id(3)]);
-        let mut sender = FileDelivery::new(holder);
-        sender.update(raw.files, vec![(id(3), vec!["waiting".into()])], 1);
-        let resumed = receiver.update(waiting.plans("waiting", id(3)), peers, 1);
-        let [FileEffect::SendControl { control, .. }] = resumed.as_slice() else {
+        let mut sender = ByteDelivery::new();
+        sender.update(plans(raw.files, holder), vec![(id(3), vec!["waiting".into()])]);
+        let resumed = receiver.update(plans(waiting.plans("waiting", id(3)), id(3)), peers);
+        let [ByteEffect::SendControl { control, .. }] = resumed.as_slice() else {
             panic!("pending receiver should request without another start")
         };
-        let reads = sender.control(id(3), control.clone(), 1);
-        let [FileEffect::Read { request_id, .. }] = reads.as_slice() else {
+        let reads = sender.control(id(3), control.clone());
+        let [ByteEffect::Read { request_id, .. }] = reads.as_slice() else {
             panic!("resumed source read")
         };
-        let sends = sender.read_result(&key, 0, *request_id, b"abc".to_vec());
-        let [FileEffect::SendChunk { frame, .. }] = sends.as_slice() else {
+        let reply = ByteReply {
+            bytes: b"abc".to_vec(),
+            ..ByteReply::default()
+        };
+        let sends = sender.read_result(*request_id, reply);
+        let [ByteEffect::SendChunk { frame, .. }] = sends.as_slice() else {
             panic!("resumed sender chunk")
         };
         assert!(
-            matches!(receiver.chunk(holder,frame).unwrap().as_slice(),[FileEffect::Write{bytes,..}] if bytes==b"abc")
+            matches!(receiver.chunk(holder,frame).unwrap().as_slice(),[ByteEffect::Write{bytes,..}] if bytes==b"abc")
         );
         assert!(matches!(
             receiver.written(&key, 0, 3).as_slice(),
-            [FileEffect::Complete { .. }]
+            [ByteEffect::Complete { .. }]
         ));
     }
     #[test]

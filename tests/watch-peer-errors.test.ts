@@ -1,3 +1,4 @@
+import "./fixtures/wasm-runtime";
 import Hls, { LoaderContextType } from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelSession } from "../src/client/channel/session";
@@ -34,7 +35,7 @@ test.each([
   const attached = nextHlsAttachment();
   const video = element(); vi.stubGlobal("document", { createElement: () => video });
   const media = createResourceWatchMedia({ resourceId: crypto.randomUUID(), format: "hls" },
-    async () => { throw Error("unused_read"); }, { hlsDeadlineOwner: "reader" });
+    async () => { throw Error("unused_read"); }, { deadline: "reader" });
   const player = new WatchPlayer("owned", false, media, () => {});
   try {
     const hls = await attached;
@@ -73,7 +74,7 @@ test.each([false, true])("initial HLS readiness uses the current failure with an
   const video = element();
   vi.stubGlobal("document", { createElement: () => video });
   const media = createResourceWatchMedia({ resourceId: crypto.randomUUID(), format: "hls" },
-    async () => { throw Error("unused_read"); }, { hlsDeadlineOwner: "reader" });
+    async () => { throw Error("unused_read"); }, { deadline: "reader" });
   const player = new WatchPlayer("owned", false, media, () => {});
   const controller = new AbortController();
   const read = media.read.bind(media);
@@ -123,7 +124,7 @@ test("actual Session explicit peer command retains the admitted root and reader 
   });
   const stage = (session as unknown as { stage(roomId: string): Stage }).stage(activity.roomId);
   stage.useWatch(activity.id, old);
-  Object.assign(session, { view: { ...view, state: { watchActivities: [activity], publications: [], channel: { rooms: [] } } }, watchBytes: { read }, request });
+  Object.assign(session, { view: { ...view, state: { watchActivities: [activity], publications: [], channel: { rooms: [] } } }, delivery: { read, cancel: vi.fn() }, request });
   try {
     const joining = expect(session.joinWatch(activity.id, "peer")).rejects.toThrow("watch_source_unavailable");
     const hls = await attached;
@@ -134,7 +135,7 @@ test("actual Session explicit peer command retains the admitted root and reader 
     loader.load({ url: `https://watch-media.invalid/${root.resourceId}`, responseType: "arraybuffer", type: LoaderContextType.MANIFEST }, { loadPolicy: { maxTimeToFirstByteMs: 1000, maxLoadTimeMs: 1000 } } as never,
       { onError: failed, onSuccess: vi.fn(), onTimeout: vi.fn() } as never);
     await expect.poll(() => read.mock.calls.length).toBe(1);
-    expect(read.mock.calls[0]).toEqual([activity.roomId, activity.id, root, root.resourceId, 0, 65536, expect.any(AbortSignal)]);
+    expect(read.mock.calls[0]).toEqual([{ kind: "watch", roomId: activity.roomId, activityId: activity.id, resourceId: root.resourceId }, 0, 65536, expect.any(Function)]);
     await expect.poll(() => failed.mock.calls.length).toBe(1);
     expect(failed.mock.calls[0][0]).toEqual({ code: 0, text: "watch_source_unavailable" });
     hls.trigger(Hls.Events.ERROR, { fatal: true, type: Hls.ErrorTypes.NETWORK_ERROR,

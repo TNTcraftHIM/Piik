@@ -92,7 +92,7 @@ async fn shadow_flows_preserve_source_clock_and_warm_outputs() -> Result<()> {
         .for_each(|p| p.incoming[0].selected = true);
     f.parents.retain(|p| p.pair != original);
     f.driver
-        .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+        .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
         .await;
     f.until(|f| {
         f.observed(&warm_audio.1, MediaKind::Audio)
@@ -193,7 +193,7 @@ async fn complete_h264_au_reaches_two_children_on_retained_pairs() -> Result<()>
         }],
     });
     f.driver
-        .update(f.plans.clone(), vec![f.publication.clone()], vec![])
+        .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
         .await;
     f.until(|f| {
         f.driver.pairs[&second]

@@ -1,4 +1,3 @@
-import { is_watch_frame } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import { isDocumentActive } from "../ui/document-active";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { RoomCreationInterrupted } from "./room-creation";
@@ -9,7 +8,8 @@ import { PageSuppliedMedia, preparePageSuppliedWatchMedia, preparePortableWatchM
 import { youtubeStartSeconds } from "./watch-youtube-source";
 import { indexedMediaSelection } from "./watch-indexed-source";
 import { defaultMpdTracks, supportsWatchTrack, watchOffers, watchRoutes, type WatchOffer } from "./watch-plan";
-import { sameWatchByteSource, WatchBytes } from "./watch-bytes";
+import { ByteDelivery } from "./byte-delivery";
+import { readWatchBytes, sameWatchByteSource } from "./watch-bytes";
 import { directWatchFormat } from "../../shared/watch-format";
 import { z } from "zod";
 import { WatchPlayer } from "./watch-playback";
@@ -343,8 +343,6 @@ export class ChannelSession {
       if (this.view.connection !== "connected" || this.socket?.readyState !== WebSocket.OPEN) throw new Error("disconnected");
       this.write({ type: "conversation", packet, requestId });
     },
-    file: (peer, control) => this.attachments.data(peer, "control", control),
-    watch: (peer, control) => this.watchBytes.data(peer, "control", control),
     reply: reply => this.receiveConversation(reply),
     projection: (roomId, output) => this.write({ type: "host_output", roomId, output }),
   });
@@ -363,22 +361,23 @@ export class ChannelSession {
     }
     this.patch({ streams, screenInputs });
   },
-    (peer, kind, data) => {
-      if (kind === "chunk") {
-        const bytes = data as Uint8Array;
-        if (is_watch_frame(bytes[0], bytes[1])) this.watchBytes.data(peer, kind, bytes);
-        else this.attachments.data(peer, kind, data);
-      }
-      else void this.conversation.receiveControl(peer, data as string).catch(() => {});
-    }, (peer, ready) => { this.attachments.peerState(peer, ready); if (!ready) this.watchBytes.peerClosed(peer); }, peer => { this.attachments.bulkClosed(peer); this.watchBytes.peerClosed(peer); },
+    (peer, kind, data) => kind === "chunk" ? this.delivery.chunk(peer, data as Uint8Array) : this.delivery.control(peer, data as string),
+    (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); }, peer => { this.delivery.lane(peer, false); this.attachments.peerState(peer); },
     (pair, channel) => this.input.setChannel(pair, channel), { target: () => this.view.screenBufferTargetMs,
       isLocalScreen: id => this.view.localScreens.has(id),
       changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } });
-  private watchBytes = new WatchBytes((peer, kind, data, allowed) => this.media.sendData(peer, kind, data, allowed));
-  readonly attachments = new ChannelAttachments(command => this.request(command), async (peer, kind, data, allowed, request) =>
-    this.media.sendData(peer, kind, kind === "control" ? await this.conversation.fileFrame(data as string) : data, allowed, request),
+  private delivery: ByteDelivery = new ByteDelivery({
+    send: (peer, kind, data, labels) => this.media.sendData(peer, kind, data, labels),
+    drop: (peer, label) => this.media.cancelChunks(peer, label),
+  }, {
+    read: (key, offset, length) => this.attachments.read(key, offset, length),
+    write: (key, offset, bytes) => this.attachments.write(key, offset, bytes),
+    complete: key => this.attachments.complete(key),
+    failed: (key, code) => this.attachments.failed(key, code),
+  });
+  readonly attachments = new ChannelAttachments(command => this.request(command), this.delivery,
     key => messageRemoved(this.readers.get(key.roomId)?.history.changes, key.messageSeq),
-    (peer, request) => this.media.cancelChunks(peer, request), () => this.conversation.fileAvailabilityLimit(),
+    () => this.conversation.fileAvailabilityLimit(),
     key => this.readers.get(key.roomId)?.history.messages?.find(message => message.seq === key.messageSeq),
     (peer, roomId) => this.media.fileDataReady(peer, roomId));
 
@@ -986,9 +985,9 @@ export class ChannelSession {
         capacity: (ChannelCommand & { requestId: string })[];
       } : { snapshot: state, commands: [], capacity: [] };
     const { pairs, files, watchBytes } = result.snapshot;
-    this.watchBytes.update(sessionId, watchBytes, pairs);
+    this.delivery.update(sessionId, watchBytes, pairs);
     this.media.update(sessionId, { ...state, pairs });
-    if (userId) this.attachments.update(sessionId, { domainId: state.channel.id, userId }, files, state.channel.rooms, pairs);
+    if (userId) this.attachments.update(sessionId, { domainId: state.channel.id, userId }, files, state.channel.rooms);
     else this.attachments.reset();
     for (const update of result.capacity) this.write(update);
     for (const command of result.commands) this.send(command);
@@ -3369,13 +3368,13 @@ export class ChannelSession {
       if (!source) throw new Error("watch_source_unavailable");
       let receivedBytes = false;
       await this.joinWatchMedia(id, createResourceWatchMedia(source, async (resourceId, offset, length, signal) => {
-        const result = await this.watchBytes.read(activity.roomId, id, source, resourceId, offset, length, signal);
+        const result = await readWatchBytes(this.delivery, { roomId: activity.roomId, activityId: id, resourceId }, offset, length, signal);
         if (!receivedBytes && result.bytes.length) {
           receivedBytes = true;
           debugEvent("watch", "first-peer-bytes", { activityId: id });
         }
         return result;
-      }, { hlsDeadlineOwner: "reader", timeline: activity.playback.timeline }), mode, manual);
+      }, { deadline: "reader", timeline: activity.playback.timeline }), mode, manual);
       return;
     }
     const url = activity.source.kind === "media" ? activity.source.url : activity.source.mediaUrl;
@@ -4122,8 +4121,8 @@ export class ChannelSession {
     this.intents.clear();
     this.app?.stopCaptures(this.nativeShares);
     this.input.reset();
+    this.delivery.reset();
     this.attachments.reset();
-    this.watchBytes.reset();
     for (const capture of this.local.values()) capture.audio?.dispose();
     this.media.reset();
     this.local.clear();

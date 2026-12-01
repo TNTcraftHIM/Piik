@@ -8,10 +8,10 @@
 mod access;
 pub mod attachment;
 pub mod backup;
+pub mod byte_delivery;
 mod channel;
 mod connectivity;
 pub mod conversation;
-pub mod file_delivery;
 pub mod file_room;
 pub mod forwarding;
 pub mod history;
@@ -30,7 +30,6 @@ mod stored_room;
 pub mod topology;
 mod transport;
 pub mod udp;
-pub mod watch_delivery;
 pub mod wire;
 pub mod wire_images;
 

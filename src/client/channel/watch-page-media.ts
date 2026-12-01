@@ -1,7 +1,7 @@
 import type { AppPage } from "./app-link";
 import type { NativePageMediaChoice, NativePageIndexedCandidate, NativePageMpdCandidate, NativePageMpdCatalog } from "../native/wire";
 import { inspectIndexedTrack, type IndexedTrackInspection } from "./watch-indexed-source";
-import { limitWatchReads } from "./watch-resource";
+import { windowWatchReads } from "./watch-resource";
 import { HTMLVideoMedia, type WatchMedia } from "./watch-media";
 import { watchSourceSchema, type WatchByteSource, type WatchFormat, type WatchTimeline } from "./protocol";
 import { debugEvent } from "../lib/debug";
@@ -20,10 +20,10 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
   let running: Promise<WatchMediaSources> | null = null, dirty = false;
   let inspecting: AbortController | null = null;
   let current: WatchMediaSources = { choices: [], indexed: [], mpd: [] };
-  const read = limitWatchReads(async (id, offset, length, signal) => {
+  const read = windowWatchReads(async (id, offset, length, signal) => {
     const result = await page.readMediaMetadata(id, offset, length, signal, candidateId);
     return { ...result, eof: offset + result.bytes.length === result.totalSize };
-  });
+  }, "player");
   const refresh = (): Promise<WatchMediaSources> => {
     if (running) return running;
     running = (async () => {
@@ -140,7 +140,7 @@ export class PageSuppliedMedia extends HTMLVideoMedia {
   private readonly releasePage: () => void;
   constructor(readonly page: AppPage, readonly retainedByteSource: WatchByteSource, timeline?: WatchTimeline) {
     const { resourceId, format } = retainedByteSource;
-    super({ resourceId, hlsDeadlineOwner: "loader",
+    super({ resourceId, deadline: "player",
       read: (id, offset, length, signal) => page.readMediaResource(resourceId, id, offset, length, signal) }, format, timeline);
     try { this.releasePage = page.hold(); }
     catch (error) { super.close(); throw error; }

@@ -1,7 +1,8 @@
 //! Live room conversation routed by the authenticated site session.
 use crate::{
     attachment::AttachmentDescriptor,
-    file_delivery::FileControl,
+    byte_delivery::ByteControl,
+    file_room::FileKey,
     history::{HistoryRequest, HistoryResult, MessageReactionSnapshot, MessageReactions, StoredMessage},
     wire::ChatMessage,
 };
@@ -9,20 +10,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-/// One pair's bounded application queue accommodates either admitted response burst.
-/// File and Watch share the bulk lane; this is not a sum of simultaneous peaks.
+/// One pair's bounded application queue accommodates the replies to every request one
+/// peer may have open at a session, which byte delivery bounds.
 pub const fn data_queue_frames(bulk: bool) -> usize {
-    use crate::file_delivery::{FILE_MAX_PENDING_RANGES, FILE_MAX_RANGE_FRAMES};
-    use crate::watch_delivery::{WATCH_MAX_PENDING, WATCH_MAX_RANGE_FRAMES};
-    if !bulk {
-        return FILE_MAX_PENDING_RANGES * 4;
-    }
-    let file = FILE_MAX_PENDING_RANGES * FILE_MAX_RANGE_FRAMES;
-    let watch = WATCH_MAX_PENDING * WATCH_MAX_RANGE_FRAMES;
-    if file > watch {
-        file
+    use crate::byte_delivery::{MAX_RANGES, RANGE_FRAMES};
+    if bulk {
+        MAX_RANGES * RANGE_FRAMES
     } else {
-        watch
+        MAX_RANGES * 4
     }
 }
 
@@ -100,11 +95,12 @@ fn unknown_operation<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Strin
     Ok(name)
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+/// The envelope's `kind` says which key the body carries.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", content = "body", rename_all = "snake_case")]
 pub enum ControlFrame {
-    File(FileControl),
-    Watch(crate::watch_delivery::WatchControl),
+    File(ByteControl<FileKey>),
+    Watch(ByteControl<crate::wire::WatchKey>),
 }
 pub fn encode_control(frame: &ControlFrame) -> Result<Vec<u8>, &'static str> {
     let mut frame = serde_json::to_value(frame).map_err(|_| "invalid_control_frame")?;

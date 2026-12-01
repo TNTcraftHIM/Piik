@@ -1,5 +1,6 @@
 import type { ISOFile, Movie, Track } from "mp4box";
-import { readWatchWindows, WATCH_READ_AHEAD, WATCH_READ_SIZE } from "./watch-read-windows";
+import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
 import { hasWatchMediaSource, type WatchByteReader, type WatchByteResult } from "./watch-resource";
 import { watchElementFailure } from "./watch-media-failure";
 
@@ -157,7 +158,7 @@ export class WatchMp4Media {
         // A metadata-tail read can return to an earlier media offset without ending playback.
         const end = window.offset + window.bytes.length;
         // Keep the adjacent pipeline for small interleaving gaps already covered by its windows.
-        if (next < end || next >= end + WATCH_READ_AHEAD * WATCH_READ_SIZE) break;
+        if (next < end || next >= end + read_window() * WATCH_READ_SIZE) break;
       }
       signal.throwIfAborted(); offset = next;
     }

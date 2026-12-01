@@ -17,7 +17,7 @@ use uuid::Uuid;
 pub mod indexed;
 #[path = "app_page/reader.rs"]
 mod reader;
-use piik_channel_core::watch_delivery::WATCH_WINDOW_BYTES;
+use piik_channel_core::byte_delivery::RANGE_BYTES;
 pub use piik_channel_core::wire::WatchFormat as Format;
 pub(crate) const MAX_PAGES: usize = 64;
 const MAX_MEDIA_SLOTS: usize = MAX_PAGES * 2;
@@ -286,7 +286,7 @@ impl Events {
     }
 }
 struct Registration {
-    reader: Arc<dyn piik_channel_native::watch::Reader>,
+    reader: Arc<dyn piik_channel_native::byte_delivery::Reader>,
     source: piik_channel_core::wire::WatchByteSource,
     retired: watch::Receiver<bool>,
     cancel: watch::Sender<bool>,
@@ -471,7 +471,7 @@ impl Connection {
                 let (root, format, reader, retired): (
                     _,
                     _,
-                    Arc<dyn piik_channel_native::watch::Reader>,
+                    Arc<dyn piik_channel_native::byte_delivery::Reader>,
                     watch::Receiver<bool>,
                 ) = match selection {
                     MediaSelection::Mpd { catalog, selected } => {
@@ -589,7 +589,7 @@ impl Connection {
     ) -> Result<BoxFuture<'static, Result<Value>>> {
         anyhow::ensure!(
             length > 0
-                && length as usize <= WATCH_WINDOW_BYTES
+                && length as usize <= RANGE_BYTES
                 && offset
                     .checked_add(u64::from(length))
                     .is_some_and(|end| end <= SAFE_INTEGER),
@@ -615,7 +615,7 @@ impl Connection {
                 reader.read(resource_id, offset, length).await
             }, cancelled).await;
             let result = result.map_err(|_| anyhow!("watch_read_cancelled"))??;
-            Ok(serde_json::json!({"mimeType":result.mime_type,"totalSize":result.total_size,"bytesBase64":Base64::encode_string(&result.bytes),"eof":result.eof}))
+            Ok(serde_json::json!({"mimeType":result.media_type,"totalSize":result.total_size,"bytesBase64":Base64::encode_string(&result.bytes),"eof":result.eof}))
         }.boxed())
     }
     fn begin_read(
@@ -659,7 +659,7 @@ impl Connection {
     ) -> Result<BoxFuture<'static, Result<Value>>> {
         anyhow::ensure!(
             length > 0
-                && length as usize <= WATCH_WINDOW_BYTES
+                && length as usize <= RANGE_BYTES
                 && offset
                     .checked_add(length as u64)
                     .is_some_and(|end| end <= MAX_METADATA_BYTES),
@@ -680,7 +680,7 @@ impl Connection {
                 let _permit = lease.permit(context.retired.clone()).await?;
                 file.open(context)?.read_metadata(offset, length).await
             }, cancelled).await.map_err(|_| anyhow!("watch_read_cancelled"))??;
-            Ok(serde_json::json!({"mimeType":result.mime_type,"totalSize":result.total_size,"bytesBase64":Base64::encode_string(&result.bytes)}))
+            Ok(serde_json::json!({"mimeType":result.media_type,"totalSize":result.total_size,"bytesBase64":Base64::encode_string(&result.bytes)}))
         }.boxed())
     }
     pub(super) fn close_page(&self, page_id: Uuid) {
@@ -946,7 +946,7 @@ mod tests {
     }
 
     fn staged_reader(root: Uuid) -> MediaSlot {
-        use piik_channel_native::watch::{Reader, ReadResult};
+        use piik_channel_native::byte_delivery::{Reader, ReadResult};
         struct Fixture;
         impl Reader for Fixture {
             fn read(&self, _: Uuid, _: u64, _: u32) -> BoxFuture<'_, Result<ReadResult>> {
@@ -1003,7 +1003,7 @@ mod tests {
 
     #[tokio::test]
     async fn active_resource_reads_share_the_registered_reader_and_cancel_only_their_read() {
-        use piik_channel_native::watch::{ReadResult, Reader};
+        use piik_channel_native::byte_delivery::{ReadResult, Reader};
         struct OwnedReader {
             stopped: watch::Receiver<bool>,
             root: Uuid,
@@ -1026,7 +1026,7 @@ mod tests {
                         bail!("watch_source_retired");
                     }
                     Ok(ReadResult {
-                        mime_type: "video/mp4".into(),
+                        media_type: Some("video/mp4".into()),
                         total_size: Some(1),
                         bytes: vec![42],
                         eof: true,

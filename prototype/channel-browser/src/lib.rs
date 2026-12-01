@@ -1,5 +1,6 @@
 use piik_channel_core::{
     backup::PersistedMessage,
+    byte_delivery::{self, ByteEffect, BytePlan, ByteReply},
     conversation::{
         self, ConversationAddress, ConversationReply, ConversationPacket,
     },
@@ -435,18 +436,16 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn data_frame_bytes(bulk: bool) -> usize {
     if bulk {
-        piik_channel_core::file_delivery::FILE_FRAME_BYTES
+        byte_delivery::FRAME_BYTES
     } else {
         conversation::CONTROL_FRAME_BYTES
     }
 }
 
+/// The reads one reader keeps out at once, for the page's players and media worker.
 #[wasm_bindgen]
-pub fn is_watch_frame(first: Option<u8>, second: Option<u8>) -> bool {
-    // The bulk header is two bytes. Pass them by value to keep the payload in JS.
-    first.zip(second).is_some_and(|(a, b)| {
-        piik_channel_core::watch_delivery::is_watch_frame(&[a, b])
-    })
+pub fn read_window() -> usize {
+    byte_delivery::READ_WINDOW
 }
 
 #[wasm_bindgen]
@@ -463,9 +462,6 @@ pub fn file_availability_limit() -> usize {
 pub fn attachment_limits() -> Result<String, JsValue> {
     encode(&piik_channel_core::ATTACHMENT_LIMITS)
 }
-
-#[wasm_bindgen]
-pub struct FileDelivery(piik_channel_core::file_delivery::FileDelivery);
 
 #[wasm_bindgen]
 #[derive(Default)]
@@ -520,210 +516,121 @@ extern "C" {
     fn delivery_effect(metadata: &str, payload: Option<Vec<u8>>) -> JsValue;
 }
 
-fn watch_effects(effects: Vec<piik_channel_core::watch_delivery::WatchEffect>) -> Result<Vec<JsValue>, JsValue> {
-    use piik_channel_core::watch_delivery::WatchEffect;
-    effects.into_iter().map(|mut effect| {
-        let payload = match &mut effect {
-            WatchEffect::SendChunk { frame, .. } => Some(std::mem::take(frame)),
-            WatchEffect::Received { result, .. } => Some(std::mem::take(&mut result.bytes)),
-            _ => None,
-        };
-        Ok(delivery_effect(&encode(&effect)?, payload))
-    }).collect()
+/// Byte payloads cross as typed arrays; the rest of an effect as JSON.
+fn effects(effects: Vec<ByteEffect>) -> Result<Vec<JsValue>, JsValue> {
+    effects
+        .into_iter()
+        .map(|mut effect| {
+            let payload = match &mut effect {
+                ByteEffect::SendChunk { frame: bytes, .. }
+                | ByteEffect::Write { bytes, .. }
+                | ByteEffect::Received {
+                    result: ByteReply { bytes, .. },
+                    ..
+                } => Some(std::mem::take(bytes)),
+                _ => None,
+            };
+            Ok(delivery_effect(&encode(&effect)?, payload))
+        })
+        .collect()
 }
 
-fn file_effects(effects: Vec<piik_channel_core::file_delivery::FileEffect>) -> Result<Vec<JsValue>, JsValue> {
-    use piik_channel_core::file_delivery::FileEffect;
-    effects.into_iter().map(|mut effect| {
-        let payload = match &mut effect {
-            FileEffect::SendChunk { frame, .. } | FileEffect::Write { bytes: frame, .. } => Some(std::mem::take(frame)),
-            _ => None,
-        };
-        Ok(delivery_effect(&encode(&effect)?, payload))
-    }).collect()
+fn uuid(value: &str, code: &str) -> Result<Uuid, JsValue> {
+    Uuid::parse_str(value).map_err(|_| error(code))
 }
+
+/// The session's one engine for file and watch bytes. Plans are converted here with the
+/// session id it was made for.
 #[wasm_bindgen]
-pub struct WatchDelivery(piik_channel_core::watch_delivery::WatchDelivery);
+pub struct ByteDelivery {
+    core: byte_delivery::ByteDelivery,
+    session: Uuid,
+}
+
 #[wasm_bindgen]
-impl WatchDelivery {
+impl ByteDelivery {
     #[wasm_bindgen(constructor)]
-    pub fn new(session_id: &str) -> Result<Self, JsValue> {
-        Ok(Self(piik_channel_core::watch_delivery::WatchDelivery::new(
-            Uuid::parse_str(session_id).map_err(|_| error("invalid_session"))?,
-        )))
+    pub fn new(session_id: &str) -> Result<ByteDelivery, JsValue> {
+        Ok(Self {
+            core: byte_delivery::ByteDelivery::new(),
+            session: uuid(session_id, "invalid_session")?,
+        })
     }
-    pub fn update(&mut self, plans: &str, room_peers: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(self.0.update(parse(plans)?, parse(room_peers)?))
+    /// The snapshot's `files` and `watchBytes` plans and `[peer, rooms]` of each pair.
+    pub fn update(&mut self, files: &str, watch_bytes: &str, room_peers: &str) -> Result<Vec<JsValue>, JsValue> {
+        let files: Vec<piik_channel_core::file_room::FilePlan> = parse(files)?;
+        let watch: Vec<piik_channel_core::wire::WatchBytePlan> = parse(watch_bytes)?;
+        let plans = files
+            .iter()
+            .map(|plan| BytePlan::file(plan, self.session))
+            .chain(watch.iter().map(|plan| BytePlan::watch(plan, self.session)))
+            .collect();
+        effects(self.core.update(plans, parse(room_peers)?))
     }
-    pub fn read(
-        &mut self,
-        key: &str,
-        request_id: &str,
-        offset: u64,
-        length: usize,
-    ) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(self.0.read(
-            parse(key)?,
-            Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            offset,
-            length,
-        ))
+    /// A message from the peer's control lane, as it arrived.
+    pub fn control(&mut self, peer: &str, frame: &str) -> Result<Vec<JsValue>, JsValue> {
+        let frame = conversation::decode_control(frame.as_bytes()).map_err(error)?;
+        effects(self.core.control(uuid(peer, "invalid_peer")?, frame))
+    }
+    /// A message from the peer's bulk lane. An error is a malformed frame.
+    pub fn chunk(&mut self, peer: &str, frame: &[u8]) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.chunk(uuid(peer, "invalid_peer")?, frame).map_err(error)?)
+    }
+    pub fn read(&mut self, key: &str, request_id: &str, offset: u64, length: usize) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.read(parse(key)?, uuid(request_id, "invalid_request")?, offset, length))
     }
     pub fn cancel(&mut self, request_id: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(
-            self
-                .0
-                .cancel(Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?),
-        )
+        effects(self.core.cancel(uuid(request_id, "invalid_request")?))
     }
-    pub fn control(&mut self, peer: &str, control: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(self.0.control(
-            Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?,
-            parse(control)?,
-        ))
+    /// The answer to a `read` effect: its bytes, and for a watch source the JSON of
+    /// `mediaType`, `totalSize` and `eof`.
+    pub fn read_result(&mut self, request_id: &str, bytes: Vec<u8>, described: Option<String>) -> Result<Vec<JsValue>, JsValue> {
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Described {
+            media_type: Option<String>,
+            total_size: Option<u64>,
+            #[serde(default)]
+            eof: bool,
+        }
+        let Described { media_type, total_size, eof } =
+            described.as_deref().map(parse).transpose()?.unwrap_or_default();
+        let reply = ByteReply { media_type, total_size, bytes, eof };
+        effects(self.core.read_result(uuid(request_id, "invalid_request")?, reply))
     }
-    pub fn chunk(&mut self, peer: &str, bytes: &[u8]) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(
-            self
-                .0
-                .chunk(
-                    Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?,
-                    bytes,
-                )
-                .map_err(error)?,
-        )
+    pub fn read_failed(&mut self, request_id: &str, code: &str) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.read_failed(uuid(request_id, "invalid_request")?, code))
     }
-    pub fn peer_closed(&mut self, peer: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(
-            self
-                .0
-                .peer_closed(Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?),
-        )
-    }
-    pub fn read_failed(&mut self, request_id: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(self.0.read_result(
-            Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            None,
-        ))
-    }
-    pub fn read_result(&mut self, request_id: &str, result: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(self.0.read_result(
-            Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            Some(parse(result)?),
-        ))
-    }
-    pub fn request_failed(&mut self, request_id: &str) -> Result<Vec<JsValue>, JsValue> {
-        watch_effects(
-            self.0
-                .request_failed(Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?),
-        )
-    }
-}
-#[wasm_bindgen]
-impl FileDelivery {
-    #[wasm_bindgen(constructor)]
-    pub fn new(session_id: &str) -> Result<Self, JsValue> {
-        Ok(Self(piik_channel_core::file_delivery::FileDelivery::new(
-            Uuid::parse_str(session_id).map_err(|_| error("invalid_session"))?,
-        )))
-    }
-    pub fn update(&mut self, plans: &str, room_peers: &str, now: u64) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.update(parse(plans)?, parse(room_peers)?, now))
-    }
-    pub fn start(&mut self, key: &str) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.start(parse(key)?))
-    }
-    pub fn cancel(&mut self, key: &str) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.cancel(&parse(key)?))
-    }
-    pub fn control(&mut self, peer: &str, control: &str, now: u64) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.control(
-            Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?,
-            parse(control)?,
-            now,
-        ))
-    }
-    pub fn next_deadline(&self) -> Option<u64> {
-        self.0.next_deadline()
-    }
-    pub fn expire(&mut self, now: u64) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.expire(now))
-    }
-    pub fn chunk(&mut self, peer: &str, bytes: &[u8]) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(
-            self
-                .0
-                .chunk(
-                    Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?,
-                    bytes,
-                )
-                .map_err(error)?,
-        )
-    }
-    pub fn read_result(
-        &mut self,
-        key: &str,
-        offset: u64,
-        request_id: &str,
-        bytes: Vec<u8>,
-    ) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.read_result(
+    pub fn send_failed(&mut self, peer: &str, key: &str, request_id: &str, code: &str) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.send_failed(
+            uuid(peer, "invalid_peer")?,
             &parse(key)?,
-            offset,
-            Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            bytes,
+            uuid(request_id, "invalid_request")?,
+            code,
         ))
+    }
+    pub fn peer_lost(&mut self, peer: &str) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.peer_lost(uuid(peer, "invalid_peer")?))
+    }
+    pub fn peer_ready(&mut self, peer: &str) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.peer_ready(uuid(peer, "invalid_peer")?))
+    }
+    pub fn start_download(&mut self, key: &str) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.start_download(parse(key)?))
+    }
+    pub fn cancel_download(&mut self, key: &str) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.cancel_download(&parse(key)?))
     }
     pub fn written(&mut self, key: &str, offset: u64, length: usize) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.written(&parse(key)?, offset, length))
-    }
-    pub fn peer_failed(
-        &mut self,
-        key: &str,
-        peer: &str,
-        request_id: &str,
-        code: &str,
-    ) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.peer_failed(
-            &parse(key)?,
-            Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?,
-            Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            code,
-        ))
-    }
-    pub fn request_failed(
-        &mut self,
-        key: &str,
-        request_id: &str,
-        code: &str,
-    ) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.request_failed(
-            &parse(key)?,
-            Uuid::parse_str(request_id).map_err(|_| error("invalid_request"))?,
-            code,
-        ))
-    }
-    pub fn peer_closed(&mut self, key: &str, peer: &str, code: &str) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(self.0.peer_closed(
-            &parse(key)?,
-            Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?,
-            code,
-        ))
-    }
-    pub fn peer_unavailable(&mut self, peer: &str) -> Result<Vec<JsValue>, JsValue> {
-        file_effects(
-            self
-                .0
-                .peer_unavailable(Uuid::parse_str(peer).map_err(|_| error("invalid_peer"))?),
-        )
+        effects(self.core.written(&parse(key)?, offset, length))
     }
 }
 
 #[wasm_bindgen]
 pub fn watch_media_fragment_bytes() -> usize {
-    piik_channel_core::watch_delivery::WATCH_MEDIA_FRAGMENT_BYTES
+    piik_channel_core::wire::WATCH_MEDIA_FRAGMENT_BYTES
 }
 #[wasm_bindgen]
 pub fn watch_media_manifest_bytes() -> usize {
-    piik_channel_core::watch_delivery::WATCH_MEDIA_MANIFEST_BYTES
+    piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES
 }

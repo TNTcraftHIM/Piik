@@ -6,6 +6,8 @@ import { FileStore } from "../src/client/channel/file-store";
 import type { ChannelRoom } from "../src/client/channel/protocol";
 import { ChannelAttachments } from "../src/client/channel/attachments";
 
+const noDelivery = { setFiles() {}, startDownload: async () => {}, cancelDownload() {}, written() {} };
+
 const reportScript = readFileSync(new URL("../prototype/channel-server/src/app_windows/download.rs", import.meta.url), "utf8")
   .match(/const REPORT: &str = r#"([\s\S]*?)"#;/)![1];
 afterEach(() => { vi.runOnlyPendingTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -84,7 +86,7 @@ test("Browser dispatch has no saved claim, and unobserved exports retain no anch
 });
 
 test("confirmed attachment receipts restore only for the current identity and original digest", async () => {
-  const f = fixture(), files = new ChannelAttachments(async () => {}, async () => {});
+  const f = fixture(), files = new ChannelAttachments(async () => {}, noDelivery);
   const reveal = vi.fn().mockResolvedValue("unavailable");
   Object.assign(f.view, { piikRevealDownload: reveal });
   const scope = { domainId: "domain", userId: "alice" };
@@ -98,7 +100,7 @@ test("confirmed attachment receipts restore only for the current identity and or
   const forget = vi.spyOn(FileStore.prototype, "forgetReceipt").mockResolvedValue();
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(files, "content").mockResolvedValue(new File(["saved"], file.name));
-  files.update("session", scope, [], rooms, []);
+  files.update("session", scope, [], rooms);
   await files.download(key, file);
   const first = f.clicked[0];
   expect(first.dataset).toHaveProperty("piikRemember");
@@ -110,13 +112,13 @@ test("confirmed attachment receipts restore only for the current identity and or
   expect(files.hasSavedCopy(key, { ...file, sha256: "b".repeat(64) })).toBe(false);
   await files.download(key, file);
   const retired = f.clicked.at(-1)!;
-  files.update("session2", { ...scope, userId: "bob" }, [], rooms, []);
+  files.update("session2", { ...scope, userId: "bob" }, [], rooms);
   f.report(retired.href, { status: "saved", receipt });
   expect(save).toHaveBeenCalledOnce();
   expect(files.hasSavedCopy(key, file)).toBe(false);
 
   read.mockResolvedValue([entry]);
-  files.update("session3", scope, [], rooms, []);
+  files.update("session3", scope, [], rooms);
   await vi.waitFor(() => expect(files.hasSavedCopy(key, file)).toBe(true));
   reveal.mockResolvedValueOnce("failed").mockResolvedValueOnce("revealed");
   await files.revealSavedCopy(key, file, { ownerDocument: f.document } as Element);
@@ -161,7 +163,7 @@ test("confirmed attachment receipts restore only for the current identity and or
 
 test("one attachment save owns the request through its native result", async () => {
   const f = fixture();
-  const files = new ChannelAttachments(async () => {}, async () => {});
+  const files = new ChannelAttachments(async () => {}, noDelivery);
   const file = { id: "owned", name: "owned.txt", size: 5, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   const key = { roomId: "owned", messageSeq: 1, attachmentId: file.id };
   vi.spyOn(files, "content").mockResolvedValue(new File(["owned"], file.name));
@@ -184,7 +186,7 @@ test("one attachment save owns the request through its native result", async () 
 });
 
 test("same-named saves keep their results across room switches, retries, and history removal", async () => {
-  const f = fixture(), files = new ChannelAttachments(async () => {}, async () => {});
+  const f = fixture(), files = new ChannelAttachments(async () => {}, noDelivery);
   const file = { id: "image", name: "same.gif", size: 6, mediaType: "image/gif" as const, sha256: "a".repeat(64) };
   const first = { roomId: "first", messageSeq: 1, attachmentId: file.id };
   const second = { ...first, roomId: "second" };
@@ -192,7 +194,7 @@ test("same-named saves keep their results across room switches, retries, and his
   const scope = { domainId: "domain", userId: "reader" };
   const select = (roomId: string) => files.update("endpoint", scope, [], [first, second].map(key => ({
     id: key.roomId, can: ["read"], available: true, reading: key.roomId === roomId,
-  })) as ChannelRoom[], []);
+  })) as ChannelRoom[]);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
   try {
@@ -226,7 +228,7 @@ test("same-named saves keep their results across room switches, retries, and his
 
 test("closing a panel or revealing an obsolete receipt cannot release the room's active App save", async () => {
   const home = fixture(), panel = fixture(true, "https://owned.test", false);
-  const files = new ChannelAttachments(async () => {}, async () => {});
+  const files = new ChannelAttachments(async () => {}, noDelivery);
   const file = { id: "owned", name: "owned.txt", size: 5, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   const key = { roomId: "room", messageSeq: 1, attachmentId: file.id };
   const receipt = "a2ba9eea-8aa4-4ce9-97f2-3ff030242412";
@@ -239,7 +241,7 @@ test("closing a panel or revealing an obsolete receipt cannot release the room's
   vi.spyOn(files, "content").mockResolvedValue(new File(["owned"], file.name));
 
   try {
-    files.update("session", { domainId: "domain", userId: "reader" }, [], [{ id: key.roomId, can: ["read"] }] as ChannelRoom[], []);
+    files.update("session", { domainId: "domain", userId: "reader" }, [], [{ id: key.roomId, can: ["read"] }] as ChannelRoom[]);
     await vi.waitFor(() => expect(files.hasSavedCopy(key, file)).toBe(true));
     const surface = { ownerDocument: panel.document } as Element;
     const locating = files.revealSavedCopy(key, file, surface);
@@ -268,7 +270,7 @@ test("closing a panel or revealing an obsolete receipt cannot release the room's
 
 test("an adopted attachment uses its current document and window when bytes arrive", async () => {
   const home = fixture(), pip = fixture(true, "https://owned.test", false);
-  const files = new ChannelAttachments(async () => {}, async () => {});
+  const files = new ChannelAttachments(async () => {}, noDelivery);
   const file = { id: "owned", name: "owned.txt", size: 5, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   const key = { roomId: "owned", messageSeq: 1, attachmentId: file.id };
   let finish!: (file: File) => void;
@@ -287,7 +289,7 @@ test("an adopted attachment uses its current document and window when bytes arri
 
 test("a Browser download survives its unmounted card's panel closing before the bytes arrive", async () => {
   const home = fixture(false), panel = fixture(false, "https://owned.test", false);
-  const files = new ChannelAttachments(async () => {}, async () => {});
+  const files = new ChannelAttachments(async () => {}, noDelivery);
   const file = { id: "owned", name: "owned.txt", size: 5, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   const key = { roomId: "room", messageSeq: 1, attachmentId: file.id };
   let finish!: (file: File) => void;
@@ -304,7 +306,7 @@ test("a Browser download survives its unmounted card's panel closing before the 
 });
 
 test("system save progress follows verified content and retires with its own retry", async () => {
-  const f = fixture(), files = new ChannelAttachments(async () => {}, async () => {});
+  const f = fixture(), files = new ChannelAttachments(async () => {}, noDelivery);
   const file = { id: "progress", name: "owned.txt", size: 8, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   const key = { roomId: "owned", messageSeq: 1, attachmentId: file.id };
   let received!: (file: File) => void;
@@ -340,7 +342,7 @@ test("system save progress follows verified content and retires with its own ret
 });
 
 test("a cancelled repeat save preserves the first confirmed receipt while IndexedDB is opening", async () => {
-  const f = fixture(), files = new ChannelAttachments(async () => {}, async () => {});
+  const f = fixture(), files = new ChannelAttachments(async () => {}, noDelivery);
   const key = { roomId: "room", messageSeq: 1, attachmentId: "item" };
   const file = { id: key.attachmentId, name: "mine.txt", size: 4, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   const receipt = "a2ba9eea-8aa4-4ce9-97f2-3ff030242412";
@@ -356,7 +358,7 @@ test("a cancelled repeat save preserves the first confirmed receipt while Indexe
     return new Promise(resolve => { commit = resolve; });
   });
   try {
-    files.update("session", {domainId: "domain", userId: "reader"}, [], [{id: key.roomId, can: ["read"]}] as ChannelRoom[], []);
+    files.update("session", {domainId: "domain", userId: "reader"}, [], [{id: key.roomId, can: ["read"]}] as ChannelRoom[]);
     await files.download(key, file);
     f.report(f.clicked[0].href, {status: "saved", receipt});
     await files.download(key, file);

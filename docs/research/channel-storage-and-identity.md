@@ -301,6 +301,11 @@ For each active file, select paths from its authorized holder to the interested
 recipients over confirmed connections. The [network model](./channel-network-design.md#room-bootstrap-and-activity-paths)
 owns route admission and repair; file work adds range demand and progress.
 
+One Core byte-delivery engine serves file and forwarded-media ranges under their
+separate plans. It owns request admission, shared ranges and cancellation.
+Browser and Native adapters execute its effects; their connection owners hold
+the physical control and bulk channels.
+
 1. Authorize message attachments against current room access and the retained
    message. A digest identifies bytes, not permission.
 2. Reuse an active distribution or a suitable complete cached source using known

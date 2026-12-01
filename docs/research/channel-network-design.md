@@ -353,6 +353,12 @@ receiving method or leave. The
 media element can load an ordinary cross-origin file even when a script cannot
 read its bytes. Manifest-based formats retain their own fetch and timeline rules.
 
+The reader's deadline includes waiting for a read-window slot. HLS and DASH use
+their player's load policy; the HLS loader performs only the retries delegated
+to it. The MP4 reader repeats a timed-out range while its player remains active.
+Other errors return to the existing route selection. Seek, replacement and
+player retirement cancel the corresponding reads.
+
 When a discovered media URL loads in the sharer's Browser player, that player
 owns playback in the Piik stage. Prepare it before replacing the current share;
 retire the discovery page after the room confirms the new activity. Loading
@@ -840,7 +846,10 @@ a decoded frame. Shared link failure reconciles all affected flows through the
 same transport owner. Retiring room-data work ends its queued and waiting sends
 while preserving the pair's picture and input work. A new room-data lease may
 acquire fresh channels on that same pair. Temporary ICE disconnection retains its Pair; confirmed
-failure retires it and allows the room to establish a replacement. Signaling
+failure retires it and allows the room to establish a replacement. The original
+creator also replaces an opened bulk channel that closes while its connection,
+control channel and room grant remain. The replacement's actual Open event
+resumes waiting byte requests without a new room snapshot. Signaling
 resynchronization replays current connection, room data and media facts alongside
 unfinished negotiation. A local report does not confirm that the room received
 it. These events carry the state; there is no periodic probe protocol.

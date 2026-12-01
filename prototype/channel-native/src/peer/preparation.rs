@@ -1420,8 +1420,7 @@ mod tests {
                 crate::diagnostics::RetirementReason::ProjectionRemoved,
             )
             .await;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         Ok(())
     }
@@ -1450,9 +1449,8 @@ mod tests {
         assert_eq!(driver.pairs[&id].pc.instance, instance);
         assert_eq!(driver.pairs[&id].deadline.unwrap().expires(), deadline);
         driver.pairs[&id].pc.connection_metrics().await?;
-        driver.update(vec![], vec![], vec![]).await;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.update(vec![], vec![], vec![], vec![]).await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         Ok(())
     }
@@ -1491,11 +1489,10 @@ mod tests {
             assert_eq!(driver.pairs[&id].pc.instance, rtc.instance);
             exchange(&left, &right, "ordinary").await?;
         }
-        driver.update(vec![], vec![], vec![]).await;
+        driver.update(vec![], vec![], vec![], vec![]).await;
         peer.close().await?;
         remote.close().await;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         Ok(())
     }
@@ -1632,8 +1629,7 @@ mod tests {
                 crate::diagnostics::RetirementReason::ProjectionRemoved,
             )
             .await;
-        driver.files.close().await;
-        driver.watches.close().await;
+        driver.bytes.close().await;
         driver.transport.close().await;
         Ok(())
     }
