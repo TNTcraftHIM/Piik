@@ -1,7 +1,6 @@
 // Copies of the Core's limits for schemas built before WASM starts. The Core
 // owns each value; channel_wire_limits emits it under the same name and
 // tests/channel-wire-images.test.ts compares this whole module with it.
-export const CHANNEL_ROOM_LIMIT = 64;
 export const PROFILE_PAGE_SIZE = 32;
 export const CONVERSATION_FRAME_BYTES = 1024 * 1024;
 export const CHANNEL_EVENT_BYTES = 4 * 1024 * 1024;

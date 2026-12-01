@@ -864,14 +864,9 @@ device first. The action keeps chat history and files already saved as downloads
 Current access controls offers and downloads; already downloaded bytes cannot be revoked.
 
 Replicated history, federation and authority handoff remain outside this slice.
-Each site supports 128 live endpoints and 32 active room bindings or creation
-reservations. The directory holds up to 64 room identities in total, including
-offline registrations and restore permissions. When it fills, the channel
-owner can remove a registration to make space. Browser,
-App and Server endpoints count as resources; a person's endpoints share one user
-identity. The current multi-room acceptance scale is 20 users per room, without
-a separate hard person-count quota. Each endpoint may publish one screen and
-one voice source per room. Retained identities do not consume live slots.
+Browser, App and Server endpoints use separate sessions. A person's endpoints
+share one user identity. Each endpoint may publish one screen and one voice
+source per room. Multi-room acceptance has exercised 20 users per room.
 Live user summaries are lightweight; full profiles and the offline directory
 use bounded pages of up to 32 records over the existing site connection.
 Portable backups bound each JSON record, including the site metadata manifest,

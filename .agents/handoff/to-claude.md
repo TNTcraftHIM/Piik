@@ -68,10 +68,12 @@ the current one-screen/one-voice rule and must change with R043. Removing
 
 ## Work split
 
-I am taking the remaining R029 room-directory counts, R072's reader/page/source
-bounds and R085's App-link lifetimes. The room-count candidate has independent
-SQLite/Core and Browser/Node controls; its final combination with the new byte
-WASM is being checked. Native page/source counts are the next small batch.
+R029 is closed: the active/reserved-room and full-directory count gates are
+also removed. Tests created and rebound 65 actual SQLite-backed rooms; unbound
+reservations still follow their creating session and stay out of checkpoints.
+The combined room/byte WASM passed Browser/Node decoding and media checks.
+I continue R072's reader/page/source bounds and R085's App-link lifetimes.
+Native page/source counts are the next small batch.
 Your Native preparation, codec families, several-share design and remote-control
 consent work stay yours, with R018/R030 as agreed. Whole-site loss remains a
 separate design after the blocking work; saved rooms do not restore live sessions.

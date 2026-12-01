@@ -4,7 +4,7 @@ import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
-  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, CHANNEL_ROOM_LIMIT,
+  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES,
   IDENTITY_IMAGE_URL_BYTES, MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_AUDIO_SEND_BITRATE, MAX_ID_BYTES, MAX_MESSAGE_CODE_POINTS,
   MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_REPLY_TEXT_UNITS, MAX_SHORT_KEY_BYTES, MAX_SIGNAL_CANDIDATE_BYTES,
   MAX_SIGNAL_SDP_BYTES, MAX_USER_NAME_UNITS, MAX_WATCH_RATE, MAX_WATCH_URL_BYTES, MIN_AUDIO_BITRATE, PROFILE_PAGE_SIZE,
@@ -128,13 +128,13 @@ export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 export const snapshotSchema = z.object({
   channel: z.object({
-    id, name: identityNameSchema, icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema).max(CHANNEL_ROOM_LIMIT), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(),
+    id, name: identityNameSchema, icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(),
     roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
     can: permissionsSchema,
     // The operator's inventory. The Core leaves it out for everyone else, and the page hands it back.
-    managedRoomIds: z.array(id).max(CHANNEL_ROOM_LIMIT).default([]),
+    managedRoomIds: z.array(id).default([]),
     // What the site lets this viewer remove and shows no row for: a name where the site holds one, else only the identifier.
-    removableRooms: z.array(z.object({ id, name: identityNameSchema.optional(), icon: roomIconSchema.optional() })).max(CHANNEL_ROOM_LIMIT).default([]),
+    removableRooms: z.array(z.object({ id, name: identityNameSchema.optional(), icon: roomIconSchema.optional() })).default([]),
   }),
   users: z.array(userSummarySchema),
   sessions: z.array(z.object({ id, userId: id, online: z.boolean(), ...productVersionSchema.shape })),

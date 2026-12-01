@@ -1530,26 +1530,8 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
             "failed or cancelled capture retains the existing Native room runtime lock"
         );
     }
-    for index in 0..31 {
-        domain
-            .command(
-                browser,
-                json!({"type":"create_room","room":{
-                    "name":format!("Reserved {index}"),"icon":"couch","access":"public","hidden":false,
-                }}),
-            )
-            .await;
-    }
-    domain
-        .command(
-            browser,
-            json!({"type":"create_room","room":{
-        "name":"Beyond limit","icon":"couch","access":"public","hidden":false},"requestId":"limit-before-storage"}),
-        )
-        .await;
-    assert!(domain.events.iter().any(|(connection, event)| *connection == browser && matches!(event, Event::Reply { result: ReplyResult::Error { code }, request_id: id, .. } if code == "room_limit" && id == "limit-before-storage")));
     let refused_room = Uuid::new_v4().to_string();
-    page.send(Message::Text(json!({"id":"room-limit","type":"open","room":{
+    page.send(Message::Text(json!({"id":"unregistered-room","type":"open","room":{
         "id":refused_room,"name":"Retained refused room","icon":"couch","access":"public","hidden":false
     }}).to_string().into())).await.unwrap();
     let native_connection = domain.connection;

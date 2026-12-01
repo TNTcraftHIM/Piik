@@ -463,65 +463,37 @@ fn room_picture_only_reaches_an_admitted_reader_while_the_room_is_online() {
 }
 
 #[test]
-fn abandoned_reservations_and_stopped_guest_rooms_release_active_slots() {
-    let mut network = RoomNetwork::new();
+fn rooms_rebind_after_restoring_a_directory_of_65_room_writers() {
+    let mut site = RoomNetwork::new();
     let creator = Uuid::new_v4();
-    let visitor = Uuid::new_v4();
-    for connection in [creator, visitor] {
-        admit(
-            &mut network,
-            connection,
-            json!({"type":"join","name":"Guest"}),
-        );
-    }
-    let live = room(&mut network, creator, "public", false);
-    let summary = piik_channel_core::host::RoomSummary::from_policy(&network.policy(&live));
-    let reserve = json!({"type":"create_room","room":summary.creation_settings(),"requestId":"reserve"});
-    for _ in 1..32 {
-        assert!(command(&mut network, creator, reserve.clone())
-            .events
-            .iter()
-            .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
-    }
-    assert_eq!(network.state(visitor).channel.rooms.len(), 1);
-    assert_eq!(
-        serde_json::to_value(network.authority.export_state()).unwrap()["hostedRooms"]
-            .as_object()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(command(&mut network, visitor, reserve.clone())
-        .events
-        .iter()
-        .any(|(_, e)| matches!(e, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_limit")));
-    let binding = network
-        .state(creator)
-        .channel
-        .rooms
-        .iter()
-        .find(|r| r.id == live)
-        .unwrap()
-        .delivery
-        .as_ref()
-        .unwrap()
-        .binding_id;
-    command(
-        &mut network,
-        creator,
-        json!({"type":"host_stop","roomId":live,"bindingId":binding}),
-    );
-    assert!(command(&mut network, visitor, reserve.clone())
-        .events
-        .iter()
-        .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
-    command(&mut network, creator, json!({"type":"leave"}));
-    for _ in 1..32 {
-        assert!(command(&mut network, visitor, reserve.clone())
-            .events
-            .iter()
-            .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
-    }
+    let (_, credential, _) = admit(&mut site, creator, json!({"type":"join","name":"Creator"}));
+    let rooms: Vec<_> = (0..65).map(|_| site.create(creator, piik_channel_core::wire::RoomAccess::Public, false)).collect();
+    assert_eq!(site.state(creator).channel.rooms.len(), rooms.len());
+    let last = rooms.last().unwrap();
+    let policy = site.policy(last);
+    let settings = piik_channel_core::host::RoomSummary::from_policy(&policy).creation_settings();
+    let pending = command(&mut site, creator, json!({"type":"create_room","room":settings,"requestId":"reserved"}))
+        .events.into_iter().find_map(|(_, e)| match e {
+            Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id),
+            _ => None,
+        }).unwrap();
+    let saved = site.authority.export_state();
+    assert_eq!(serde_json::to_value(&saved).unwrap()["hostedRooms"].as_object().unwrap().len(), rooms.len());
+    let binding = site.state(creator).channel.rooms.iter().find(|r| &r.id == last)
+        .unwrap().delivery.as_ref().unwrap().binding_id;
+    command(&mut site, creator, json!({"type":"host_stop","roomId":last,"bindingId":binding}));
+    assert!(site.state(creator).channel.rooms.iter().any(|r| &r.id == last && !r.available));
+    command(&mut site, creator, json!({"type":"leave"}));
+    let returning = Uuid::new_v4();
+    admit(&mut site, returning, json!({"type":"join","name":"Creator","credential":credential}));
+    assert!(site.state(returning).channel.rooms.iter().all(|room| room.id != pending));
+
+    let mut restored = RoomNetwork::new();
+    restored.authority.import_state(saved).unwrap();
+    let next = Uuid::new_v4();
+    admit(&mut restored, next, json!({"type":"join","name":"Creator","credential":credential}));
+    restored.restore_room(next, policy);
+    assert!(restored.state(next).channel.rooms.iter().any(|r| &r.id == last && r.available));
 }
 
 fn command(core: &mut RoomNetwork, connection: Uuid, value: Value) -> Effects {

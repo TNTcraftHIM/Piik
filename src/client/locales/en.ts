@@ -626,7 +626,6 @@ export const en: Record<CopyKey, string> = {
   "channel.error.roomRuntimeUnavailable": "Could not load room components. Reload the page and try again.",
   "channel.error.pageUpdateRequired": "Reload this page to connect to the site.",
   "channel.error.domainUpdateRequired": "Ask the site administrator to update the Piik App or Server that hosts this site.",
-  "channel.error.roomLimit": "This site has reached its room limit. The site owner can remove unused rooms from the room directory.",
   "channel.error.directoryStorageFailed": "The room operation succeeded, but the room directory could not be saved.",
   "channel.error.expectedRoomCopy": "Choose a room copy file. For a full backup, use Restore room.",
   "channel.error.domainRestoreUnconfirmed": "Piik could not confirm whether the site was restored. Reconnect and check the site before deciding whether to try again.",

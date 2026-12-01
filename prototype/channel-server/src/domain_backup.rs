@@ -139,7 +139,7 @@ pub(super) async fn restore_existing(
 fn creation_error(code: &str) -> ApiError {
     let status = match code {
         "forbidden" | "room_creation_restricted" => StatusCode::FORBIDDEN,
-        "disconnected" | "room_limit" | "room_already_exists" | "room_busy" => StatusCode::CONFLICT,
+        "disconnected" | "room_already_exists" | "room_busy" => StatusCode::CONFLICT,
         "hosting_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::BAD_REQUEST,
     };

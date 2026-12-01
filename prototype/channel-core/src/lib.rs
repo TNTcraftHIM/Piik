@@ -39,7 +39,7 @@ pub use access::{
     MIN_AUDIO_SEND_BITRATE, PASSWORD_UTF16_LIMIT,
 };
 pub use attachment::{AttachmentDescriptor, AttachmentLimits, ATTACHMENT_LIMITS};
-pub use channel::{DomainStateHeader, DurableState, MAX_ROOMS};
+pub use channel::{DomainStateHeader, DurableState};
 pub use product_version::{ProductVersion, PRODUCT_VERSION};
 pub use identity::{
     Endpoint, Member, User, MEMBER_NAME_UTF16_LIMIT, PROFILE_PAGE_SIZE, RECOVERY_MS,

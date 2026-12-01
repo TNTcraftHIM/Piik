@@ -337,10 +337,6 @@ fn retire_byte_branches(projection: &mut RoomProjection, first: Uuid, second: Uu
 }
 
 impl RemoteRoom {
-    pub fn occupies_slot(&self) -> bool {
-        self.reservation.is_some() || self.binding.is_some()
-    }
-
     pub fn failed_pair(&mut self, first: Uuid, second: Uuid) -> bool {
         let (Some(binding), Some(projection)) = (&mut self.binding, &mut self.projection) else {
             return false;

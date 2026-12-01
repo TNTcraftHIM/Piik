@@ -6,7 +6,7 @@ import WebSocket from 'ws';
 import { z } from 'zod';
 import type { MessageReactionSnapshot, ProfileUpdate, ReactionEvent, ReactionTarget } from '../../../src/client/channel/protocol';
 import init, { channel_wire_limits, verify_conversation } from '../pkg/piik_channel_browser.js';
-import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT } from '../../../src/shared/core-limits';
+import { CHANNEL_EVENT_BYTES } from '../../../src/shared/core-limits';
 import { encodeChannelCommand, checkDomainVersion, HISTORY_INLINE_IMAGES, channelWelcomeSchema, eventSchema, requireConversationDelivery, roomSchema, createRoomCommand, snapshotSchema, type ChannelCommand, type ChannelEvent, type ReceivedConversation, type ConversationReply, type ChannelMessage, type ChatOptions, type RoomSettings, type RoomSummary, type StoredMessage } from '../../../src/client/channel/protocol';
 import { productVersionSchema } from '../../../src/client/channel/product-version';
 await init({ module_or_path: readFileSync(new URL('../pkg/piik_channel_browser_bg.wasm', import.meta.url)) });
@@ -30,7 +30,7 @@ const conversationRoomSchema = roomSchema.pick({ id: true, can: true, available:
   .extend({ delivery: roomSchema.shape.delivery.unwrap().pick({ hostSessionId: true, bindingId: true }).optional() });
 const conversationStateSchema = z.object({
   channel: snapshotSchema.shape.channel.pick({ hostingMode: true })
-    .extend({ rooms: z.array(conversationRoomSchema).max(CHANNEL_ROOM_LIMIT) }),
+    .extend({ rooms: z.array(conversationRoomSchema) }),
   sessions: z.array(snapshotSchema.shape.sessions.element.pick({ id: true, major: true, minor: true })),
 });
 const textWelcomeSchema = channelWelcomeSchema.extend({ state: conversationStateSchema,

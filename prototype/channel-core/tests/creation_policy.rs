@@ -250,19 +250,11 @@ fn only_creating_session_can_cancel_an_unbound_room() {
     site.command(stranger, json!({"type":"join","name":"Other"}));
     let bound = site.create(creator, RoomAccess::Public, false);
     let summary = RoomSummary::from_policy(&site.policy(&bound));
-    let create = json!({"type":"create_room","room":summary.creation_settings()});
-    let mut pending = String::new();
-    for _ in 1..32 {
-        pending = site
-            .command(creator, create.clone())
-            .events
-            .into_iter()
-            .find_map(|(_, event)| match event {
-                Event::Reply { result: ReplyResult::RoomCreated { room }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id),
-                _ => None,
-            })
-            .unwrap();
-    }
+    let create = json!({"type":"create_room","room":summary.creation_settings(),"requestId":"create"});
+    let pending = site.command(creator, create).events.into_iter().find_map(|(_, event)| match event {
+        Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id),
+        _ => None,
+    }).unwrap();
     let cancel = |site: &mut RoomNetwork, connection, id: &str| {
         let effects = site.command(
             connection,
@@ -281,13 +273,8 @@ fn only_creating_session_can_cancel_an_unbound_room() {
         .rooms
         .iter()
         .any(|room| room.id == bound));
-    denied(site.command(creator, create.clone()), "room_limit");
+    assert!(site.state(creator).channel.rooms.iter().any(|room| room.id == pending));
     cancel(&mut site, creator, &pending);
+    assert!(!site.state(creator).channel.rooms.iter().any(|room| room.id == pending));
     cancel(&mut site, creator, &pending);
-    assert!(site
-        .command(creator, create.clone())
-        .events
-        .iter()
-        .any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::RoomCreated { .. }, .. } | Event::Deferred { result: ReplyResult::RoomCreated { .. }, .. })));
-    denied(site.command(creator, create), "room_limit");
 }

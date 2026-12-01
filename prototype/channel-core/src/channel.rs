@@ -12,10 +12,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-const MAX_ACTIVE_ROOMS: usize = 32;
-// Directory space for the live set plus one equally sized recovery set.
-pub const MAX_ROOMS: usize = 64;
-
 mod discovery;
 use discovery::Repairs;
 
@@ -870,13 +866,6 @@ impl Channel {
         }
         self.validate_room_summary(&summary)?;
         let room_id = summary.id.clone();
-        if self
-            .remote
-            .get(&room_id)
-            .is_some_and(|room| !room.occupies_slot())
-        {
-            self.check_active_room_limit()?;
-        }
         let remote = self.remote.get_mut(&room_id).ok_or("room_not_in_domain")?;
         if remote.summary().creator_id != summary.creator_id {
             return Err("forbidden");
@@ -978,7 +967,6 @@ impl Channel {
         &mut self,
         creation: &crate::RoomCreation,
     ) -> Result<(), &'static str> {
-        self.check_active_room_limit()?;
         self.validate_room_summary(&creation.summary)?;
         self.insert_validated_room(creation.summary.clone())?;
         self.remote.get_mut(&creation.summary.id).unwrap().reserve_for(creation.session);
@@ -1012,19 +1000,6 @@ impl Channel {
         self.insert_validated_room(room)
     }
 
-    fn check_active_room_limit(&self) -> Result<(), &'static str> {
-        if self
-            .remote
-            .values()
-            .filter(|room| room.occupies_slot())
-            .count()
-            >= MAX_ACTIVE_ROOMS
-        {
-            return Err("room_limit");
-        }
-        Ok(())
-    }
-
     pub(crate) fn validate_room_summary(&self, room: &RoomSummary) -> Result<(), &'static str> {
         room.validate()?;
         self.check_room_policy(room)
@@ -1033,12 +1008,6 @@ impl Channel {
     fn insert_validated_room(&mut self, room: RoomSummary) -> Result<(), &'static str> {
         if self.pending_room_deletions.contains_key(&room.id) {
             return Err("room_not_in_domain");
-        }
-        if self.remote.len() + self.restorable_rooms.len() + self.pending_room_deletions.len()
-            >= MAX_ROOMS
-            && !self.restorable_rooms.contains_key(&room.id)
-        {
-            return Err("room_limit");
         }
         self.restorable_rooms.remove(&room.id);
         self.remote
@@ -2446,10 +2415,6 @@ impl DomainStateHeader {
         if self.id.is_nil()
             || self.owner_id.is_nil()
             || title(&self.name).is_none()
-            || self.hosted_rooms.len()
-                + self.restorable_rooms.len()
-                + self.pending_room_deletions.len()
-                > MAX_ROOMS
             || self.pending_room_deletions.iter().any(|(id, creator)| {
                 self.hosting_mode != HostingMode::Hosted
                     || !valid_id(id)

@@ -398,11 +398,10 @@ pub fn attachment_media_type(bytes: &[u8]) -> String {
 #[wasm_bindgen]
 pub fn channel_wire_limits() -> Result<String, JsValue> {
     use piik_channel_core::{attachment, conversation, history, input, wire};
-    use piik_channel_core::{MAX_ROOMS, PRODUCT_VERSION, PROFILE_PAGE_SIZE};
+    use piik_channel_core::{PRODUCT_VERSION, PROFILE_PAGE_SIZE};
     encode(&serde_json::json!({
         "major": PRODUCT_VERSION.major,
         "minor": PRODUCT_VERSION.minor,
-        "CHANNEL_ROOM_LIMIT": MAX_ROOMS,
         "PROFILE_PAGE_SIZE": PROFILE_PAGE_SIZE,
         "CHANNEL_EVENT_BYTES": wire::CHANNEL_MESSAGE_BYTES,
         "CONVERSATION_FRAME_BYTES": conversation::CONVERSATION_FRAME_BYTES,
