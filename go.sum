@@ -16,8 +16,8 @@ github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERo
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/TNTcraftHIM/livekit v1.13.11-0.20261126062904-3fb53ddcdd0f h1:NXmrgx8sOMvzsMRQJSGg1tFvV7hNQMsSWMF9StQvQV0=
 github.com/TNTcraftHIM/livekit v1.13.11-0.20261126062904-3fb53ddcdd0f/go.mod h1:0OlQIaSVJdqcoksn5fsN4O5yCjB/MfpGq+JAXC2PJMs=
-github.com/TNTcraftHIM/pion-ice/v4 v4.4.10-0.20261124140727-cea533fd3ec3 h1:uJOhqjKwqJpZnyny7Ik42mFhiVckI2LrZjQrui0H/hE=
-github.com/TNTcraftHIM/pion-ice/v4 v4.4.10-0.20261124140727-cea533fd3ec3/go.mod h1:zCRRg4Mkpdbx9B+75fd4z2APvIXeIraeUOB7IMPt8mU=
+github.com/TNTcraftHIM/pion-ice/v4 v4.4.10-0.20261201134719-2e1dd5d246fb h1:kkCKFLwcGdNXU+gRABXgSxiJ1Go0Z9Ci744QHl4jo70=
+github.com/TNTcraftHIM/pion-ice/v4 v4.4.10-0.20261201134719-2e1dd5d246fb/go.mod h1:zCRRg4Mkpdbx9B+75fd4z2APvIXeIraeUOB7IMPt8mU=
 github.com/TNTcraftHIM/pion-webrtc/v4 v4.0.0-20261125002455-94d7bae66f92 h1:hW6J1TfWlqfiz2oFIv4wS/HGvSvBm47cHZ+fI+UCeKE=
 github.com/TNTcraftHIM/pion-webrtc/v4 v4.0.0-20261125002455-94d7bae66f92/go.mod h1:MP1ZQZocg9mRkfbmpQi8hxjehjWgTHgmO1w+mMSQwDM=
 github.com/antlr4-go/antlr/v4 v4.13.1 h1:SqQKkuVZ+zWkMMNkjy5FZe5mr5WURWnlpmOuzYWrPrQ=
@@ -296,6 +296,8 @@ github.com/thesyncim/gopus v0.2.2 h1:Ib8mmsLBon6ylXVk6p7fLxuZNnBzfPA4wT4GBzfWqCI
 github.com/thesyncim/gopus v0.2.2/go.mod h1:uENpqeR6V8WrMhH5vLJARzFgpMgXJBl5M0cg54LgoA0=
 github.com/twitchtv/twirp v8.1.3+incompatible h1:+F4TdErPgSUbMZMwp13Q/KgDVuI7HJXP61mNV3/7iuU=
 github.com/twitchtv/twirp v8.1.3+incompatible/go.mod h1:RRJoFSAmTEh2weEqWtpPE3vFK5YBhA6bqp2l1kfCC5A=
+github.com/vnxme/hybrid v0.1.1 h1:m5HqqXDiLaJWSmTC/NFd1SaeK6NnA4DwO/PflEhlKKU=
+github.com/vnxme/hybrid v0.1.1/go.mod h1:rW6My0eL9Bzb6JMD5HcMGF1D2Hn1Y2Md/pbWAIVEXPw=
 github.com/wlynxg/anet v0.0.5 h1:J3VJGi1gvo0JwZ/P1/Yc/8p63SoW98B5dHkYDmpgvvU=
 github.com/wlynxg/anet v0.0.5/go.mod h1:eay5PRQr7fIVAMbTbchTnO9gG65Hg/uYGdc7mguHxoA=
 github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e h1:JVG44RsyaB9T2KIHavMF/ppJZNG9ZpyihvCd0w101no=

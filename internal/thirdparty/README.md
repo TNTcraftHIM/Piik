@@ -110,15 +110,24 @@ capacity. Once an upstream revision supports this input and passes those
 checks, remove the replacement directive and its replacement checksums. The
 separate local send-side estimator corrections retain their own removal gate.
 
-## Pion ICE send consent
+## Pion ICE Consent And Local UDP Addresses
 
 The root module uses the MIT-licensed
-[backport `cea533fd`](https://github.com/TNTcraftHIM/pion-ice/commit/cea533fd3ec331aa67212a291a1b81cf12c989ff),
+[patch `2e1dd5d2`](https://github.com/TNTcraftHIM/pion-ice/commit/2e1dd5d246fb34705a6f90bdd42ccd1d8879bdb2),
 based on Pion ICE v4.4.9. It applies
 [Pion #894](https://github.com/pion/ice/pull/894) to expire send consent without
-an authenticated response and to handle explicit revocation. Remove the
-replacement and its two checksums once an official compatible release passes
-the expiry, healthy delivery and consumer controls.
+an authenticated response and to handle explicit revocation. The UDP mux also
+keeps candidates on a wildcard socket distinct by their actual local address,
+so a valid response reaches the candidate that sent its request. Piik enables
+packet information through the Apache-2.0
+[hybrid adapter](https://github.com/vnxme/hybrid/tree/v0.1.1), retaining the
+original prepared socket. A hosted SFU advertising one public IPv4 keeps its
+single logical candidate and kernel source selection.
+
+Remove the replacement and its checksums once an official compatible release
+passes consent expiry and revocation, multiple-local-address delivery,
+prepared-socket reuse and public-address SFU checks. The packet-info hook changes
+socket routing; it does not relax consent validation.
 
 ## Pion H.264 Profile Matching
 

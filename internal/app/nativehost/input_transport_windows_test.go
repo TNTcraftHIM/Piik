@@ -99,7 +99,10 @@ func checkInputTransportOwner(t *testing.T, kind string) {
 	check(err)
 	socket := &inputLossSocket{PacketConn: packet}
 	defer socket.Close()
-	mux := forwarding.NewUDPMux(ice.UDPMuxParams{UDPConn: socket})
+	mux, err := forwarding.NewUDPMux(ice.UDPMuxParams{UDPConn: socket}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer mux.Close()
 	settings := webrtc.SettingEngine{}
 	settings.SetICEUDPMux(mux)

@@ -53,14 +53,19 @@ func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc
 		punchedPeer = prepared.remote
 		connection = prepared.PacketConn
 	}
+	mux, err := forwarding.NewUDPMux(ice.UDPMuxParams{
+		Logger: diagnostics.PionLoggerFactory().NewLogger("piik-ice"), UDPConn: connection,
+	}, "")
+	if err != nil {
+		_ = connection.Close()
+		return nil, fmt.Errorf("native media UDP mux: %w", err)
+	}
 	ctx, cancel := context.WithCancel(engine.ctx)
 	socket := &iceSocket{
 		engine: engine, ctx: ctx, cancel: cancel,
 		localPort:   connection.LocalAddr().(*net.UDPAddr).Port,
 		punchedPeer: punchedPeer,
-		mux: forwarding.NewUDPMux(ice.UDPMuxParams{
-			Logger: diagnostics.PionLoggerFactory().NewLogger("piik-ice"), UDPConn: connection,
-		}),
+		mux:         mux,
 	}
 	if engine.portMapping && mapping && len(stunServers(servers)) > 0 {
 		socket.portMapping = portmapping.Start(socket.localPort)

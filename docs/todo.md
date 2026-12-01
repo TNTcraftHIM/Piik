@@ -7,6 +7,10 @@ own behavior; research and Git/PRs own evidence and completed history.
 
 ## Now
 
+- [ ] **Native connection expiry with multiple local addresses (#568).** Confirm
+  the repaired App on the reporting setup. The local regression and Linux
+  socket controls passed; the issue remains open for the repaired package.
+  [#568](https://github.com/TNTcraftHIM/Piik/issues/568)
 - [ ] **Sharing-sound switch is disabled.** Trace the reported grey switch
   through source selection, Browser/App capability and approval state. The
   reporter's platform and capture source are unknown; distinguish unsupported

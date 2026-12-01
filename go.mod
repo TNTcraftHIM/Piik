@@ -33,6 +33,7 @@ require (
 	github.com/pion/turn/v5 v5.1.3
 	github.com/pion/webrtc/v4 v4.2.29
 	github.com/thesyncim/gopus v0.2.2
+	github.com/vnxme/hybrid v0.1.1
 	github.com/wlynxg/anet v0.0.5
 	go.uber.org/zap v1.28.0
 	golang.org/x/crypto v0.58.0
@@ -140,5 +141,5 @@ replace github.com/livekit/livekit-server => github.com/TNTcraftHIM/livekit v1.1
 // Equivalent H.264 profiles pending upstream #3668; see internal/thirdparty/README.md.
 replace github.com/pion/webrtc/v4 => github.com/TNTcraftHIM/pion-webrtc/v4 v4.0.0-20261125002455-94d7bae66f92
 
-// Upstream consent fix backported to ICE v4; provenance: internal/thirdparty/README.md.
-replace github.com/pion/ice/v4 => github.com/TNTcraftHIM/pion-ice/v4 v4.4.10-0.20261124140727-cea533fd3ec3
+// ICE consent and local UDP address ownership; provenance: internal/thirdparty/README.md.
+replace github.com/pion/ice/v4 => github.com/TNTcraftHIM/pion-ice/v4 v4.4.10-0.20261201134719-2e1dd5d246fb
