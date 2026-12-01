@@ -103,9 +103,6 @@ struct DiscoveryPlan {
     spare: Vec<(DiscoveryEdge, DiscoveryEdge, BTreeSet<Pair>)>,
     temporary: BTreeSet<Pair>,
 }
-fn limit_endpoint_attempts(identity: &Identity, (a, b): Pair) -> bool {
-    [a, b].into_iter().any(|id| identity.sessions[&id].capabilities.can_prepare_udp)
-}
 
 impl DiscoveryPlan {
     fn keep(&mut self, edge: DiscoveryEdge, interest: Interest) {
@@ -123,6 +120,7 @@ impl DiscoveryPlan {
         protected: &mut BTreeSet<Pair>,
         now: u64,
         limit: impl Fn(Uuid) -> usize,
+        can_prepare: &impl Fn(Uuid, Uuid) -> bool,
         room: impl Fn(&str) -> Option<(&'a RoomProjection, BTreeSet<Uuid>)>,
     ) {
         for key @ (room_id, direct) in &self.advised {
@@ -147,7 +145,6 @@ impl DiscoveryPlan {
                 transports: book,
                 confirmed,
             };
-            let only_pending = book.only_pending_completions(protected);
             let mut choices = Vec::new();
             let mut tails = Vec::new();
             for f in &projection.delivery_frontiers {
@@ -164,7 +161,7 @@ impl DiscoveryPlan {
                 let tail = discovery.suffix(f, target, &scope, projection);
                 let index = tails.len();
                 for (rank, edge, prefix, to, terminal) in
-                    discovery.crossings(f, &scope, only_pending)
+                    discovery.crossings(f, &scope)
                 {
                     if edge.endpoints != direct.endpoints
                         && edge.endpoints != preferred.endpoints
@@ -179,7 +176,7 @@ impl DiscoveryPlan {
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
                 let prefix = path_segments(&prefix, to, &tails[index]);
-                if book.try_completion(&edge, &prefix, protected, now, &limit, limit_endpoint_attempts(identity, edge.endpoints)) {
+                if book.try_completion(&edge, &prefix, protected, now, &limit, can_prepare(edge.endpoints.0, edge.endpoints.1)) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
                         .into_iter()
@@ -251,24 +248,10 @@ impl Discovery<'_> {
         &'a self,
         frontier: &'a DeliveryFrontier,
         scope: &'a BTreeSet<Uuid>,
-        only_pending: bool,
     ) -> impl Iterator<Item = (CrossingRank, DiscoveryEdge, Rc<BTreeSet<Pair>>, Uuid, bool)> + 'a
     {
-        let edges: Box<dyn Iterator<Item = (Uuid, Uuid, bool)> + 'a> = if only_pending {
-            Box::new(
-                self.transports
-                    .pending_edges()
-                    .flat_map(|e| {
-                        let (a, b) = e.endpoints;
-                        [(a, b), (b, a)]
-                    })
-                    .filter_map(|(a, b)| frontier.live_crossing(a, b)),
-            )
-        } else {
-            Box::new(frontier.crossings())
-        };
         let mut prefixes = BTreeMap::new();
-        edges.filter_map(move |(from, to, terminal)| {
+        frontier.crossings().filter_map(move |(from, to, terminal)| {
             if !scope.contains(&from) || !scope.contains(&to) {
                 return None;
             }
@@ -407,7 +390,7 @@ impl Discovery<'_> {
             }
             // Keep one extra option because a receiver's direct pair has its own request.
             let mut entering = BTreeMap::<(Uuid, bool), Vec<_>>::new();
-            for (rank, edge, prefix, to, terminal) in self.crossings(frontier, scope, false) {
+            for (rank, edge, prefix, to, terminal) in self.crossings(frontier, scope) {
                 let edges = entering.entry((to, terminal)).or_default();
                 let pos = edges.partition_point(|(r, _, _)| *r <= rank);
                 if pos < 2 {
@@ -772,6 +755,7 @@ impl Channel {
                 PAIR_DEGREE_LIMIT
             }
         };
+        let can_prepare = Self::preparation_for(&self.identity, &self.ice_servers);
         self.transports.reconcile_with_fallback(
             bound_projections
                 .clone()
@@ -783,7 +767,7 @@ impl Channel {
             &self.transports.recovering_pairs(&self.identity),
             now,
             limit,
-            |pair| limit_endpoint_attempts(&self.identity, pair),
+            |(a, b)| can_prepare(a, b),
             |book, protected| {
                 plan.finish_admission(
                     book,
@@ -792,6 +776,7 @@ impl Channel {
                     protected,
                     now,
                     limit,
+                    &can_prepare,
                     |id| {
                         let room = self.remote.get(id)?;
                         Some((
@@ -813,7 +798,7 @@ impl Channel {
                         &mut occupied,
                         now,
                         &limit,
-                        limit_endpoint_attempts(&self.identity, missing.endpoints),
+                        can_prepare(missing.endpoints.0, missing.endpoints.1),
                     );
                 }
             }
@@ -854,12 +839,14 @@ mod tests {
         use crate::{access::RoomState, room::RoomRuntime, wire::{HostingMode, Kind, RoomAccess}};
 
         for (source_leg_confirmed, can_prepare_udp) in [(true, false), (false, false), (false, true)] {
-            let mut ch = Channel::new(String::new(), vec![]);
+            let mut ch = Channel::new(String::new(), vec![serde_json::json!({"urls":["stun:a.test","stun:b.test"]})]);
             let mut peers = join(&mut ch.identity, ["writer", "source", "relay", "viewer", "display", "publisher"]);
             peers.sort();
             let [writer, relay, source, viewer, publisher, display] = peers;
             let helper = if source_leg_confirmed { viewer } else { source };
-            ch.identity.sessions.get_mut(&helper).unwrap().capabilities.can_prepare_udp = can_prepare_udp;
+            for id in peers {
+                ch.identity.sessions.get_mut(&id).unwrap().capabilities.can_prepare_udp = can_prepare_udp;
+            }
             let user = ch.identity.sessions[&helper].user_id;
             ch.identity.sessions.get_mut(&display).unwrap().user_id = user;
             let ep = ch.identity.endpoints();
@@ -1478,7 +1465,6 @@ mod tests {
                 .id;
             assert_eq!(*attempt.get_or_insert(id), id);
             assert_eq!(stable_ids(&channel.transports), occupied);
-            assert!(channel.transports.pending_edges().count() <= 4);
             assert!(
                 channel
                     .transports
