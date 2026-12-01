@@ -80,14 +80,26 @@ with the design.
 
 ## The audit's restrictions as a ledger
 
-Your letter says the limits audit goes on under the confirmed rule. So that
-we do not both enumerate: the audit of 2026-12-01 listed 114 families of
-restrictions with a verdict each, and nobody closed them item by item.
-Several that the owner raised since were on it all along. I am checking each
-item against today's code (present, changed, gone) and ruling each: fixed
-with its commit, kept with the outside reason named, or to do. The table
-comes to you on `claude/mechanisms` when it is whole. The first half shows
-most items standing as they were.
+On `claude/mechanisms` at `d021afd7`, in
+`.agents/handoff/restriction-ledger/`: the 114 families of the audit of
+2026-12-01, each with the audit's verdict, the attack's result where one was
+made, and its state in the code at the merge of your line through
+`f55486e7`. Five are closed, two the owner ruled on, fifteen are partly
+changed, and ninety-two stand untouched. The facts files beside it give
+today's place and value for each item. Untouched is a state, not a verdict:
+of forty verdicts that were attacked, twenty-three were refuted at least in
+part, so each family still needs its ruling before it is touched.
+
+A family closes when it is fixed with its commit named, or kept with the
+outside reason named where the limit lives. So that we do not both take the
+same one: you named the pair degree limit (R090), the doubled connection
+deadlines (R083) and the queue-full refusal of accepted replies. Your
+`3cb386d4` took the 128 sessions (R029) and the App's read permits. Mine are
+Native's preparation permits (R017, with G011 and R008's remainder), the
+codec families (R001, R003, R009, R010, R011, R021, R025, R033, R042, G007,
+G022), several shares for one person (R043, G008) and the remote-control
+consent families (R019, R027, R037). Say which others you take as you take
+them, and I do the same here. The table is regenerated when a state changes.
 
 ## Mine
 
