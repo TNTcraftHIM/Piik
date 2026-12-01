@@ -32,14 +32,14 @@ async function localPermission(): Promise<PermissionStatus | null> {
   return null;
 }
 
-/** Race candidate listeners. Once an App is selected, its caller owns the wait. */
+/** The first verified listener wins. The caller can cancel the outstanding probes. */
 export async function discoverLocalApp<T>(
   path: "health" | "connect-discovery", read: (body: unknown, port: number) => T,
   { waitForPermission = true, signal, port }: AppDiscoveryOptions,
   compatibilityIssue: AppDiscovery["compatibilityIssue"],
 ): Promise<T | null> {
   if (signal?.aborted) return null;
-  const permission = await localPermission();
+  const permission = waitForPermission ? null : await localPermission();
   const launchPort = clientRuntimePort();
   // WebView2 can report prompt while allowing requests to its launcher's listener.
   const launchedWindow = launchPort !== null && window.top === window && window.piikNativeWindow === "integrated";
@@ -52,15 +52,7 @@ export async function discoverLocalApp<T>(
   const abort = () => controller.abort(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
   const selectedPort = launchPort ?? port ?? null;
-  let timer: number | undefined;
-  const startDeadline = () => {
-    if (selectedPort === null) timer ??= window.setTimeout(() => controller.abort(), 8_000);
-  };
-  const awaitingPermission = selectedPort === null && waitForPermission && permission?.state === "prompt";
-  const permissionChanged = () => { if (permission?.state !== "prompt") startDeadline(); };
   try {
-    if (awaitingPermission) permission.addEventListener("change", permissionChanged);
-    else startDeadline();
     const ports = selectedPort === null ? Array.from({
       length: NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1,
     }, (_, index) => NATIVE_CLIENT_PORT_START + index) : [selectedPort];
@@ -68,7 +60,6 @@ export async function discoverLocalApp<T>(
       const response = await fetch(`http://127.0.0.1:${port}/${path}`, {
         cache: "no-store", signal: controller.signal,
       });
-      startDeadline();
       if (!response.ok) throw new Error("Piik App discovery was not accepted");
       return read(await response.json(), port);
     }));
@@ -76,12 +67,10 @@ export async function discoverLocalApp<T>(
     if (signal?.aborted) return null;
     const incompatible = error instanceof AggregateError ? error.errors.find(compatibilityIssue) : undefined;
     if (incompatible) throw incompatible;
-    debugEvent("native", "unavailable", { stage: "discovery", timedOut: controller.signal.aborted });
+    debugEvent("native", "unavailable", { stage: "discovery" });
     return null;
   } finally {
-    if (awaitingPermission) permission.removeEventListener("change", permissionChanged);
     signal?.removeEventListener("abort", abort);
-    window.clearTimeout(timer);
     controller.abort();
   }
 }

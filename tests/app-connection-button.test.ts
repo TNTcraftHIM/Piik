@@ -326,12 +326,14 @@ const source = ts.createSourceFile("AppConnectionButton.tsx", readFileSync(
 ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let connect: string | undefined;
 let rememberBuild: string | undefined;
+let retireDiscovery: string | undefined;
 let connectionProps: string | undefined;
 const effects: string[] = [];
 function collect(node: ts.Node): void {
   if (ts.isFunctionDeclaration(node) && node.name?.text === "AppConnectionButton") connectionProps = node.parameters[0]!.getText(source);
   if (ts.isFunctionDeclaration(node) && node.name?.text === "connect") connect = node.getText(source);
   if (ts.isFunctionDeclaration(node) && node.name?.text === "rememberBuild") rememberBuild = node.getText(source);
+  if (ts.isFunctionDeclaration(node) && node.name?.text === "retireDiscovery") retireDiscovery = node.getText(source);
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect") {
     effects.push(node.arguments[0]!.getText(source));
   }
@@ -339,7 +341,7 @@ function collect(node: ts.Node): void {
 }
 collect(source);
 if (!connect || !effects.length) throw new Error("Missing App connection operation or cleanup");
-const executable = ts.transpileModule(`${rememberBuild}\n${connect}\nconst cleanups = [${effects.map(effect => effect.includes("else if (!connected") ? `(automatic ? (${effect})() : undefined)` : `(${effect})()`).join(",")}];
+const executable = ts.transpileModule(`${rememberBuild}\n${retireDiscovery}\n${connect}\nconst cleanups = [${effects.map(effect => effect.includes("else if (!connected") ? `(automatic ? (${effect})() : undefined)` : `(${effect})()`).join(",")}];
   ({ connect, cleanup: () => cleanups.reverse().forEach(fn => fn?.()) });`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
@@ -504,6 +506,7 @@ describe("App connection approval", () => {
     page.native.discoverNativeConnect.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
     page.native.discoverNativeHealth.mockResolvedValue({});
     const passive = page.connect(false, true);
+    expect(page.setState).toHaveBeenLastCalledWith("idle");
     const old = page.pending.current!;
     await page.connect();
     expect(page.native.discoverNativeConnect.mock.calls.map(([options]) => options.waitForPermission)).toEqual([false, true]);
@@ -573,7 +576,7 @@ describe("App connection approval", () => {
     page.native.discoverNativeConnect.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
     const connecting = page.connect();
     await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("busy");
+    expect(page.setState).toHaveBeenLastCalledWith("discovering");
     expect(page.showHelp).toHaveBeenCalledOnce();
     expect(page.window.open).not.toHaveBeenCalled();
     complete(approval);

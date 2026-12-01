@@ -43,7 +43,7 @@ export interface ChannelDiagnosis {
 }
 
 export type AppConnectionIssue = "unavailable" | AppCompatibilityIssue;
-export type AppConnectionState = "idle" | "waking" | "busy" | "approval" | "approving" | "ready" | AppConnectionIssue;
+export type AppConnectionState = "idle" | "waking" | "discovering" | "busy" | "approval" | "approving" | "ready" | AppConnectionIssue;
 
 export function isAppConnectionIssue(state: string | null): state is AppConnectionIssue {
   return state === "unavailable" || state === "domain_update_required" || state === "app-update" || state === "site-update";

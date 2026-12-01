@@ -104,7 +104,11 @@ retained the original candidate after the extra elements were removed. Website
 popup policy and response-history ownership are separate remaining work.
 The selected App's approval and health checks now follow that endpoint and
 the caller's lifetime, without another all-port scan or an eight-second save
-cutoff. Unselected discovery and the initial hello keep separate open findings.
+cutoff. Unselected discovery now races listeners without an eight-second
+verdict: background work leaves the App button usable, explicit lookup can be
+closed or handed to the existing Open in App action, and closing its reserved
+tab retires that attempt. The cached navigation link follows the same handoff.
+The initial Native hello is a separate candidate awaiting runtime acceptance.
 
 A reproduced display-retry gap is fixed by one pair-demand value that records
 unmet direct and routable uses independently. The App-to-Browser display retries
