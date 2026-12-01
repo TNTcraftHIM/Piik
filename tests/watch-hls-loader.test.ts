@@ -84,6 +84,22 @@ test("first-byte and overall deadlines cancel Reader I/O without late callbacks"
   expect(reader.active()).toBe(0); expect(vi.getTimerCount()).toBe(0);
 });
 
+test.each([
+  ["watch_media_timeout", "timeout", undefined],
+  ["watch_read_busy", "error", 503],
+  ["watch_source_failed", "error", 0],
+] as const)("a reader's %s reaches hls.js as a %s its load policy can retry", async (code, report, status) => {
+  const read = vi.fn<WatchByteReader>(async () => { throw new Error(code); });
+  const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal, "reader"), cb = callbacks();
+  new Loader(Hls.DefaultConfig).load(context(), config(), cb);
+  await vi.waitFor(() => expect(cb.onTimeout.mock.calls.length + cb.onError.mock.calls.length).toBe(1));
+  if (report === "timeout") expect(cb.onError).not.toHaveBeenCalled();
+  else {
+    expect(cb.onTimeout).not.toHaveBeenCalled();
+    expect(cb.onError.mock.calls[0][0]).toEqual({ code: status, text: code });
+  }
+});
+
 test("destroy suppresses callbacks and late replies", async () => {
   let release!: (value: WatchByteResult) => void;
   const read = vi.fn<WatchByteReader>(() => new Promise(resolve => { release = resolve; }));

@@ -6,7 +6,12 @@ function dashFailure(error: unknown, fromReader: boolean): Error {
   // Never expose Shaka's data array, which can contain resource URLs or platform diagnostics.
   if (error instanceof Error && (fromReader ? watchReaderFailures.has(error.message)
     : /^watch_(?:media_(?:unsupported|encryption_unsupported|failed)|invalid_manifest|live_timeline_unsupported)$/.test(error.message))) return error;
-  switch ((error as { category?: number })?.category) {
+  // The reader bridge's passing outcomes once retryParameters are spent: Shaka's NETWORK (1) TIMEOUT (1003),
+  // or BAD_HTTP_STATUS (1001) 503 whose response text is the reader code. Shaka's data array stays here.
+  const { category, code, data } = (error ?? {}) as { category?: number; code?: number; data?: unknown[] };
+  if (fromReader && category === 1 && code === 1003) return new Error("watch_media_timeout");
+  if (fromReader && category === 1 && code === 1001 && typeof data?.[2] === "string" && watchReaderFailures.has(data[2])) return new Error(data[2]);
+  switch (category) {
     case 4: return new Error("watch_invalid_manifest");
     case 6: return new Error("watch_media_encryption_unsupported");
     case 3: return new Error("watch_media_decode_failed");

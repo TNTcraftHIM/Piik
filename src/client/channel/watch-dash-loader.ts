@@ -49,6 +49,17 @@ export function attachWatchDashReader(
   };
   const network = player.getNetworkingEngine()!;
   network.registerRequestFilter(filter);
+  // A route under repair and a full session are passing. Shaka retries a plugin's rejection by
+  // retryParameters only when it is a RECOVERABLE shaka.util.Error; a plain Error ends the request.
+  const { Severity, Category, Code } = library.util.Error;
+  const passing = (error: unknown, uri: string, type: shaka.net.NetworkingEngine.RequestType): unknown => {
+    const code = error instanceof Error ? error.message : undefined;
+    if (code === "watch_media_timeout")
+      return new library.util.Error(Severity.RECOVERABLE, Category.NETWORK, Code.TIMEOUT, uri, type);
+    if (code === "watch_read_busy")
+      return new library.util.Error(Severity.RECOVERABLE, Category.NETWORK, Code.BAD_HTTP_STATUS, uri, 503, code, {}, type, uri);
+    return error;
+  };
   const plugin: shaka.extern.SchemePlugin = (uri, request, type, progress) => {
     const controller = new AbortController(),
       signal = AbortSignal.any([lifetime, controller.signal]);
@@ -116,7 +127,7 @@ export function attachWatchDashReader(
       } finally {
         requests.delete(controller);
       }
-    })();
+    })().catch(error => { throw passing(error, uri, type); });
     return new library.util.AbortableOperation(work, () => {
       controller.abort();
       return work.then(

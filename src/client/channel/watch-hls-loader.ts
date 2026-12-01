@@ -55,7 +55,11 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
       }, error => {
         if (!this.finish()) return;
         this.controller.abort();
-        callbacks.onError({ code: 0, text: error instanceof Error ? error.message : "watch_media_failed" }, context, null, this.stats);
+        const text = error instanceof Error ? error.message : "watch_media_failed";
+        // A route under repair and a full session are passing: hls.js retries a timeout by its
+        // timeoutRetry and a 5xx by its errorRetry, and retries no status 0 while online.
+        if (text === "watch_media_timeout") callbacks.onTimeout(this.stats, context, null);
+        else callbacks.onError({ code: text === "watch_read_busy" ? 503 : 0, text }, context, null, this.stats);
       });
     }
 
