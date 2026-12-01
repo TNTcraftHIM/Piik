@@ -10,11 +10,10 @@ export function watchHlsUrl(resourceId: string): string { return `${resourceOrig
 
 export type WatchHlsDeadlineOwner = "loader" | "reader";
 
-/** One player's HLS requests share the same four source-read slots as virtual HTTP. */
+/** One player's HLS requests share one window of source reads; a request beyond it waits its turn. */
 export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: AbortSignal,
   deadlineOwner: WatchHlsDeadlineOwner = "loader"): HlsConfig["loader"] {
   const read = limitWatchReads(sourceRead);
-  const requests = new Set<Loader<LoaderContext>>();
   return class WatchHlsLoader implements Loader<LoaderContext> {
     context: LoaderContext | null = null;
     stats: LoaderStats = { aborted: false, loaded: 0, total: 0, retry: 0, chunkCount: 0, bwEstimate: 0,
@@ -28,11 +27,6 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
     load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>): void {
       this.context = context; this.callbacks = callbacks;
       this.stats.loading.start = performance.now();
-      if (requests.size >= 4) {
-        this.finished = true;
-        callbacks.onError({ code: 0, text: "watch_read_busy" }, context, null, this.stats); return;
-      }
-      requests.add(this);
       lifetime.addEventListener("abort", this.cancel, { once: true });
       if (lifetime.aborted) { this.abort(); return; }
       const timeout = () => {
@@ -100,7 +94,6 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
     private finish(): boolean {
       if (this.finished) return false;
       this.finished = true; clearTimeout(this.timer);
-      requests.delete(this);
       lifetime.removeEventListener("abort", this.cancel);
       return true;
     }

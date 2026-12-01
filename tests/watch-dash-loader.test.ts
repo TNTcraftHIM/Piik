@@ -1,3 +1,4 @@
+import "./fixtures/wasm-runtime";
 import { expect, test, vi } from "vitest";
 vi.mock("../src/shared/media-resource", () => ({
   mediaFragmentBytes: () => 60000000,

@@ -11,8 +11,6 @@ interface ConversationOptions {
   host(roomId: string): HostedRoom | undefined;
   pending?(requestId: string, bindingId: string): boolean;
   send(packet: SignedConversationPacket, requestId?: string): void;
-  file(peer: string, control: string): void;
-  watch?(peer: string, control: string): void;
   reply(reply: ReceivedRecord): void;
   projection?(roomId: string, output: unknown): void;
 }
@@ -46,11 +44,6 @@ export class ChannelConversation {
 
   forwardingBudget() { return this.runtime && new this.runtime.ForwardingBudget(); }
 
-  async fileFrame(control: string): Promise<string> {
-    const { runtime } = await this.ready();
-    return new TextDecoder().decode(runtime.encode_control(JSON.stringify({ kind: "file", body: JSON.parse(control) })));
-  }
-
   async send(command: Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" | "react" | "interaction_ready" }>, requestId: string, bindingId?: string): Promise<void> {
     const { signer } = await this.ready();
     if (bindingId && !this.options.pending?.(requestId, bindingId)) throw new DOMException("Request cancelled", "AbortError");
@@ -63,13 +56,6 @@ export class ChannelConversation {
       roomId, bindingId: delivery.bindingId, sender: sessionId, recipient: delivery.hostSessionId, requestId, command: body,
     })));
     this.options.send(packet, requestId);
-  }
-
-  async receiveControl(peer: string, frame: string): Promise<void> {
-    const { runtime } = await this.ready();
-    const control = JSON.parse(runtime.decode_control(new TextEncoder().encode(frame))) as { kind: "file" | "watch"; body: unknown };
-    if (control.kind === "file") this.options.file(peer, JSON.stringify(control.body));
-    else if (control.kind === "watch") this.options.watch?.(peer, JSON.stringify(control.body));
   }
 
   async receive(packet: SignedConversationPacket): Promise<void> {

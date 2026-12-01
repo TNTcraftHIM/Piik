@@ -100,8 +100,9 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const received = () => setNotice(zh ? "预览已收到操作，不会采集设备或改变真实房间。" : "Preview action received. No device capture or live room was changed.");
   const [messagesByRoom, setMessagesByRoom] = useState<Record<string, ChannelMessage[]>>({});
   const [historyChangesByRoom, setHistoryChangesByRoom] = useState<ChannelController["historyChangesByRoom"]>({});
-  // No session or FileStore is attached: these confirmed sample bytes stay in this page.
-  const [attachments] = useState(() => new GuideAttachments(async () => {}, async () => {}));
+  // No session or FileStore is attached: these confirmed sample bytes stay in this page, and nothing is delivered.
+  const [attachments] = useState(() => new GuideAttachments(async () => {},
+    { setFiles() {}, startDownload: async () => {}, cancelDownload() {}, written() {} }));
   const nextMessage = useRef(showSampleAttachment ? sampleAttachmentSeq + 1 : 3);
   useEffect(() => () => attachments.reset(), [attachments]);
   const onSend: ChannelController["sendMessage"] = async (roomId, text, files = [], signal, options = {}, preparation) => {

@@ -42,7 +42,7 @@ async function serve(event, url) {
   event.request.signal.addEventListener("abort", close, { once: true });
   client.postMessage({ type: "watch_resource_open", leaseId: parts[0], resourceId: parts[1] }, [port2]);
   try {
-    const { size, mimeType } = await rpc({ type: "stat" });
+    const { size, mimeType, window } = await rpc({ type: "stat" });
     if (!Number.isSafeInteger(size) || size < 0 || typeof mimeType !== "string") throw new Error("watch_media_failed");
     let start = 0, end = size - 1;
     const range = event.request.method === "GET" ? event.request.headers.get("range") : null;
@@ -60,7 +60,7 @@ async function serve(event, url) {
     let position = start;
     const windows = [];
     const fill = () => {
-      while (!closed && windows.length < 4 && position <= end) {
+      while (!closed && windows.length < window && position <= end) {
         const length = Math.min(65536, end - position + 1);
         const reading = rpc({ type: "read", offset: position, length }).then(({ bytes }) => {
           if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== length) throw new Error("watch_media_failed");

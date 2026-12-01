@@ -6,9 +6,6 @@ import {
 import { limitWatchReads, type WatchByteReader } from "./watch-resource";
 import { readWatchWindows } from "./watch-read-windows";
 
-// Per-player Shaka manifest/segment requests, distinct from the shared read-window pool.
-const MAX_DASH_REQUESTS = 4;
-
 /** One Shaka player binds one opaque Native resource graph; no origin URLs cross this adapter. */
 export function attachWatchDashReader(
   library: typeof shaka,
@@ -58,8 +55,6 @@ export function attachWatchDashReader(
     const work = (async (): Promise<shaka.extern.Response> => {
       const id = parse(uri, type, request);
       signal.throwIfAborted();
-      if (requests.size >= MAX_DASH_REQUESTS)
-        throw new Error("watch_read_busy");
       requests.add(controller);
       try {
         const first = await bounded(id, 0, 1, signal);
