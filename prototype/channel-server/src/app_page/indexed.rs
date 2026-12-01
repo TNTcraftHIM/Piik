@@ -10,7 +10,6 @@ use uuid::Uuid;
 
 const MAX_FRAGMENT: u64 = piik_channel_core::wire::WATCH_MEDIA_FRAGMENT_BYTES as u64;
 const MAX_INIT: usize = 1024 * 1024;
-const MAX_PLAYLIST: usize = piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -156,7 +155,7 @@ impl IndexedReader {
         );
         origin.prove_root().await?;
         // Prove a media Range, not only the file prefix, before publishing this graph.
-        origin.read(origin.root, recipe.media_offset, 1).await?;
+        origin.read(origin.root, recipe.media_offset, Some(1)).await?;
         let file = origin.root;
         let init_id = Uuid::new_v4();
         let playlist_id = Uuid::new_v4();
@@ -178,25 +177,14 @@ impl IndexedReader {
         );
         Ok((playlist_id, recipe.bandwidth(), recipe.codec))
     }
-    async fn window(&self, id: Uuid, offset: u64, length: u32) -> Result<ReadResult> {
+    async fn window(&self, id: Uuid, offset: u64, length: Option<u32>) -> Result<ReadResult> {
         match self
             .resources
             .get(&id)
             .ok_or_else(|| anyhow!("watch_resource_unavailable"))?
         {
             Resource::File(reader) => reader.read(id, offset, length).await,
-            Resource::Bytes { mime, bytes } => {
-                let start = usize::try_from(offset)
-                    .unwrap_or(usize::MAX)
-                    .min(bytes.len());
-                let end = start.saturating_add(length as usize).min(bytes.len());
-                Ok(ReadResult {
-                    media_type: Some((*mime).into()),
-                    total_size: Some(bytes.len() as u64),
-                    bytes: bytes[start..end].to_vec(),
-                    eof: end == bytes.len(),
-                })
-            }
+            Resource::Bytes { mime, bytes } => super::reader::memory_read(bytes, mime, offset, length),
         }
     }
 }
@@ -205,7 +193,7 @@ impl Reader for IndexedReader {
         &self,
         id: Uuid,
         offset: u64,
-        length: u32,
+        length: Option<u32>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(async move {
             let mut retired = self.retired.clone();
@@ -250,7 +238,6 @@ fn track_playlist(recipe: &TrackRecipe, file: Uuid, init: Uuid) -> Result<Vec<u8
     }
     let mut bytes = vec![];
     playlist.write_to(&mut bytes)?;
-    ensure!(bytes.len() <= MAX_PLAYLIST, "watch_manifest_limit");
     Ok(bytes)
 }
 

@@ -642,19 +642,20 @@ fn public_dispatch_owns_authorization_state_before_ack_and_explicit_leave() {
         .find(|endpoint| endpoint.id == guest_session)
         .unwrap()
         .user_id;
+    let claimed = Uuid::new_v4();
     let created = apply(
         &mut core,
         guest,
-        json!({"type":"create_room", "room":{"id":Uuid::new_v4(), "name":"Friends", "icon":"couch", "creatorId":guest_user,
-            "access":"public", "hidden":false, "hasPassword":false,
-            "voiceBitrate":piik_channel_core::DEFAULT_VOICE_BITRATE,
-            "relayCapacity":piik_channel_core::DEFAULT_RELAY_CAPACITY}, "requestId":"create"}),
+        json!({"type":"create_room", "room":{"id":"claimed", "creatorId":claimed, "name":"Friends",
+            "icon":"couch", "access":"public", "hidden":false}, "requestId":"create"}),
         2,
     );
     assert!(created.close.is_empty());
     assert!(
         matches!(created.events.last(), Some((target, Event::Reply { request_id, result: ReplyResult::RoomCreated { room }, .. }))
-        if *target == guest && room.creator_id == guest_user && request_id == "create")
+        if *target == guest && room.creator_id == guest_user && room.creator_id != claimed && room.id != "claimed"
+            && room.voice_bitrate == piik_channel_core::DEFAULT_VOICE_BITRATE
+            && room.relay_capacity == piik_channel_core::DEFAULT_RELAY_CAPACITY && request_id == "create")
     );
     let left = apply(
         &mut core,
@@ -680,22 +681,7 @@ fn admission_expires_old_endpoint_without_requiring_a_transport_timer() {
     join(&mut core, owner, true, 0);
     let old = Uuid::new_v4();
     let (old_session, credential, _) = join(&mut core, old, false, 0);
-    for _ in 0..piik_channel_core::MAX_SESSIONS - 2 {
-        join(&mut core, Uuid::new_v4(), false, 0);
-    }
     core.disconnect(old, 100);
-    let waiting = Uuid::new_v4();
-    let full = apply(
-        &mut core,
-        waiting,
-        json!({"type":"join", "name":"Waiting"}),
-        20_099,
-    );
-    assert_eq!(full.close, vec![waiting]);
-    assert!(full
-        .events
-        .iter()
-        .any(|(_, event)| matches!(event, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "channel_full")));
     let current = Uuid::new_v4();
     let renewed = apply(
         &mut core,
@@ -706,7 +692,7 @@ fn admission_expires_old_endpoint_without_requiring_a_transport_timer() {
     assert!(renewed.checkpoint.is_none(), "a personal credential rejoin needs no rollback copy");
     let (new_session, _, state) = welcome(renewed, current);
     assert_ne!(old_session, new_session);
-    assert_eq!(state.sessions.len(), piik_channel_core::MAX_SESSIONS);
+    assert_eq!(state.sessions.len(), 2);
     assert!(!state
         .sessions
         .iter()

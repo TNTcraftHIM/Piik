@@ -15,7 +15,7 @@ maintenance line.
 
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
-  path planning, discovery and admission, forwarding, encoding, watch and file
+  path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with

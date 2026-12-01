@@ -320,11 +320,9 @@ struct Outgoing {
     writable: Arc<Notify>,
     waiting: HashSet<String>,
 }
-// One peer owns a bounded receive handoff shared by its reliable channels. It holds what
-// this session may have asked one peer for at once: every range of the delivery bound at
-// its longest reply. A peer that sends more was not asked for it.
-const RECEIVE_MEMORY: usize = piik_channel_core::conversation::data_queue_frames(true)
-    * piik_channel_core::byte_delivery::FRAME_BYTES;
+// Memory available to the reliable receive handoff on one physical peer.
+// Permits are returned as the application drains individual events.
+const RECEIVE_MEMORY: usize = 25 * 1024 * 1024;
 // Conservative per-item admission charge for the event envelope and queue links;
 // this does not claim exact allocator RSS. Empty messages still consume memory.
 const RECEIVE_EVENT_MEMORY: usize =

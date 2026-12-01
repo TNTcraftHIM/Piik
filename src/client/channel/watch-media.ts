@@ -432,12 +432,8 @@ async function requireNativeHlsVod(url: string, signal: AbortSignal, probe?: Wat
   const timeout = probe?.timeout ?? new AbortController();
   const timer = setTimeout(() => timeout.abort(), WATCH_MEDIA_RESPONSE_MS);
   let reader = probe?.reader;
-  const limit = 1024 * 1024, bytes = new Uint8Array(limit);
-  let used = 0;
-  const append = (chunk: Uint8Array) => {
-    if (used + chunk.length > limit) throw new Error("watch_manifest_limit");
-    bytes.set(chunk, used); used += chunk.length;
-  };
+  const decoder = new TextDecoder(), parts: string[] = [];
+  const append = (chunk: Uint8Array) => parts.push(decoder.decode(chunk, { stream: true }));
   try {
     if (!probe) {
       const response = await fetch(url, { signal: AbortSignal.any([signal, timeout.signal]) });
@@ -456,7 +452,8 @@ async function requireNativeHlsVod(url: string, signal: AbortSignal, probe?: Wat
     if (reader && !probe) await closeWatchReader(reader);
   }
   signal.throwIfAborted();
-  const text = new TextDecoder().decode(bytes.subarray(0, used));
+  parts.push(decoder.decode());
+  const text = parts.join("");
   const { M3U8Parser, PlaylistLevelType } = await loadWatchHls();
   signal.throwIfAborted();
   if (!M3U8Parser.isMediaPlaylist(text)) throw new Error("watch_source_inspection_unavailable");

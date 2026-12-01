@@ -739,6 +739,23 @@ describe("App connection approval", () => {
     page.cleanup();
   });
 
+  it("verifies approval received while an earlier focus check is returning unauthorized", async () => {
+    const page = mount();
+    await page.openApproval();
+    let finishFocus!: (health: null) => void;
+    page.native.discoverNativeHealth.mockImplementationOnce(() => new Promise(resolve => { finishFocus = resolve; }));
+    page.window.dispatchEvent(new Event("focus"));
+    page.message();
+    expect(page.onConnected).not.toHaveBeenCalled();
+    const health = { port: 39721, token: "approved" };
+    page.native.discoverNativeHealth.mockResolvedValue(health);
+    finishFocus(null);
+    await settle();
+    expect(page.onConnected).toHaveBeenCalledExactlyOnceWith(health, expect.any(AbortSignal));
+    expect(page.setState).toHaveBeenLastCalledWith("ready");
+    page.cleanup();
+  });
+
   it("releases an unapproved closed window on focus and permits retry", async () => {
     const page = mount();
     await page.openApproval();
@@ -1109,11 +1126,10 @@ it("keeps source enumeration failures distinct from access denial and App recove
   const outdated = render({ kind: "failed", error: "app-update" });
   expect(outdated).toContain(t("en", "client.connect.appUpdateRequired"));
   expect(outdated).toContain("#app-and-page-versions-are-incompatible");
-  const timedOut = render({ kind: "failed", error: "capture_targets_timeout" });
-  expect(timedOut).toContain(t("en", "host.sourcePicker.failed"));
-  expect(timedOut).toContain("#app-windows-or-screens-are-missing");
-  expect(render({ kind: "failed", error: "capture_targets_failed" })).toContain("#app-windows-or-screens-are-missing");
-  expect(timedOut).toMatch(new RegExp(`aria-label="${t("en", "host.sourcePicker.refresh")}"(?![^>]*disabled)`));
+  const failed = render({ kind: "failed", error: "capture_targets_failed" });
+  expect(failed).toContain(t("en", "host.sourcePicker.failed"));
+  expect(failed).toContain("#app-windows-or-screens-are-missing");
+  expect(failed).toMatch(new RegExp(`aria-label="${t("en", "host.sourcePicker.refresh")}"(?![^>]*disabled)`));
   const unavailable = render({ kind: "unavailable" });
 
   expect(unavailable).not.toContain(t("en", "host.sourcePicker.failed"));

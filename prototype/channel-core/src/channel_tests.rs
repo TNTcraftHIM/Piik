@@ -267,7 +267,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
             version: "a".repeat(64),
         })
         .collect();
-    for index in 0..MAX_ROOMS {
+    for index in 0..64 {
         let id = format!("{index:0128}");
         let mut view = room.clone();
         view.room.id = id.clone();

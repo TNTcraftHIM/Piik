@@ -73,7 +73,7 @@ fn pull(file: FileKey, request: u128, offset: u64) -> ControlFrame {
         key: file,
         request_id: id(request),
         offset,
-        length: RANGE_BYTES,
+        length: Some(RANGE_BYTES),
     })
 }
 fn error(request: Uuid, code: &str) -> ControlFrame {
@@ -118,7 +118,7 @@ fn pulls(effects: &[ByteEffect]) -> Vec<Pull> {
                 file: key.clone(),
                 request: *request_id,
                 offset: *offset,
-                length: *length,
+                length: length.unwrap(),
             }),
             _ => None,
         })
@@ -151,7 +151,7 @@ fn reads(effects: &[ByteEffect]) -> Vec<(Uuid, u64, usize)> {
                 offset,
                 length,
                 ..
-            } => Some((*request_id, *offset, *length)),
+            } => Some((*request_id, *offset, length.unwrap())),
             _ => None,
         })
         .collect()
@@ -219,10 +219,10 @@ impl Pair {
         let reply = whole(&self.bytes[offset as usize..end]);
         let mut effects = Vec::new();
         for effect in self.source.read_result(request, reply) {
-            let ByteEffect::SendChunk { frame, .. } = effect else {
+            let ByteEffect::SendReply { frames, .. } = effect else {
                 panic!("the holder answers with frames")
             };
-            effects.extend(self.receiver.chunk(id(1), &frame).unwrap());
+            effects.extend(frames.flat_map(|frame| self.receiver.chunk(id(1), &frame).unwrap()));
         }
         effects
     }
@@ -388,9 +388,11 @@ fn a_file_pull_needs_no_alignment_and_is_checked_against_the_files_size() {
         [(id(20), "invalid_range".to_string())]
     );
     let answered = source.read_result(request, whole(&bytes[bytes.len() - 5..]));
-    let [ByteEffect::SendChunk { frame, .. }] = answered.as_slice() else {
+    let [ByteEffect::SendReply { frames, .. }] = answered.as_slice() else {
         panic!("{answered:?}")
     };
+    let frame = frames.clone().next().unwrap();
+    drop(answered); // The simulated writer has finished this request.
     let header = u16::from_be_bytes([frame[0], frame[1]]) as usize;
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&frame[2..2 + header]).unwrap(),
@@ -428,15 +430,15 @@ fn a_fatal_code_at_a_relay_ends_one_range() {
     let [(request, ..)] = reads(&asked).try_into().ok().expect("one read");
     let mut delivered = Vec::new();
     for effect in source.read_result(request, whole(&bytes[RANGE_BYTES..2 * RANGE_BYTES])) {
-        let ByteEffect::SendChunk { frame, .. } = effect else {
+        let ByteEffect::SendReply { frames, .. } = effect else {
             panic!()
         };
-        delivered.extend(relay.chunk(id(1), &frame).unwrap());
+        delivered.extend(frames.flat_map(|frame| relay.chunk(id(1), &frame).unwrap()));
     }
     assert!(!delivered.is_empty());
     assert!(
         delivered.iter().all(|effect| matches!(effect,
-        ByteEffect::SendChunk { peer, request_id, .. } if *peer == id(4) && *request_id == id(40)))
+        ByteEffect::SendReply { peer, request_id, .. } if *peer == id(4) && *request_id == id(40)))
     );
 }
 
@@ -521,7 +523,7 @@ fn early_pull_waits_for_grant_and_plan_and_retires_with_either_peer_or_grant() {
             effects.as_slice(),
             [ByteEffect::Read {
                 offset: 0,
-                length: 4,
+                length: Some(4),
                 ..
             }]
         )
@@ -608,10 +610,10 @@ fn twenty_one_downloads_at_a_full_window_all_proceed() {
                 length,
                 ..
             } => {
-                let reply = whole(&bytes[offset as usize..offset as usize + length]);
+                let reply = whole(&bytes[offset as usize..offset as usize + length.unwrap()]);
                 (false, source.read_result(request_id, reply))
             }
-            ByteEffect::SendChunk { frame, .. } => (true, receiver.chunk(id(1), &frame).unwrap()),
+            ByteEffect::SendReply { frames, .. } => (true, frames.flat_map(|frame| receiver.chunk(id(1), &frame).unwrap()).collect()),
             ByteEffect::Write { key, offset, bytes } => {
                 (true, receiver.written(&key, offset, bytes.len()))
             }
@@ -810,7 +812,7 @@ impl Network {
     fn run(&mut self) {
         let mut turns = 0;
         while let Some((from, effect)) = self.queue.pop_front() {
-            if matches!(&effect, ByteEffect::SendChunk { peer, .. } if Some(*peer) == self.pause_chunk)
+            if matches!(&effect, ByteEffect::SendReply { peer, .. } if Some(*peer) == self.pause_chunk)
             {
                 self.queue.push_front((from, effect));
                 return;
@@ -824,9 +826,10 @@ impl Network {
                     let effects = self.node(peer).control(from, control);
                     self.push(peer, effects);
                 }
-                ByteEffect::SendChunk {
-                    peer, mut frame, ..
+                ByteEffect::SendReply {
+                    peer, frames, ..
                 } => {
+                    for mut frame in frames {
                     assert!(frame.len() <= FRAME_BYTES);
                     if self.corrupt == Some(peer) {
                         *frame.last_mut().unwrap() ^= 1;
@@ -834,6 +837,7 @@ impl Network {
                     }
                     let effects = self.node(peer).chunk(from, &frame).unwrap();
                     self.push(peer, effects);
+                    }
                 }
                 ByteEffect::Read {
                     key: file,
@@ -842,6 +846,7 @@ impl Network {
                     request_id,
                 } => {
                     assert_eq!(file, ByteKey::File(key()));
+                    let length = length.unwrap();
                     assert!(length <= RANGE_BYTES);
                     if self.hold_read == Some(from) {
                         self.pending_reads.push((from, offset, request_id, length));
@@ -1044,16 +1049,17 @@ fn request_ownership_survives_retry_coalescing_and_late_adapter_results() {
         // a duplicate frame codec in this test.
         let mut frames = 0;
         for effect in &chunks {
-            let ByteEffect::SendChunk {
+            let ByteEffect::SendReply {
                 peer: target,
                 key: file,
                 request_id,
-                frame,
+                frames: reply,
             } = effect
             else {
                 panic!("the source answers with frames")
             };
             if *target == peer {
+                for frame in reply.clone() {
                 frames += 1;
                 assert_eq!(*request_id, request);
                 assert_eq!(*file, ByteKey::File(key()));
@@ -1066,6 +1072,7 @@ fn request_ownership_survives_retry_coalescing_and_late_adapter_results() {
                     header.get("key").is_none(),
                     "a frame is found by its request"
                 );
+                }
             }
         }
         assert!(frames > 1);
@@ -1230,15 +1237,15 @@ fn future_controls_settle_only_their_authorized_coalesced_range() {
     let sibling_bytes = &bytes[offset as usize..offset as usize + length];
     let mut delivered = Vec::new();
     for chunk in source.read_result(request, whole(sibling_bytes)) {
-        let ByteEffect::SendChunk { frame, .. } = chunk else {
+        let ByteEffect::SendReply { frames, .. } = chunk else {
             panic!("source must return bytes")
         };
-        delivered.extend(relay.chunk(id(1), &frame).unwrap());
+        delivered.extend(frames.flat_map(|frame| relay.chunk(id(1), &frame).unwrap()));
     }
     assert!(!delivered.is_empty());
     assert!(
         delivered.iter().all(|effect| matches!(effect,
-        ByteEffect::SendChunk { peer, request_id, .. } if *peer == id(5) && *request_id == id(50)))
+        ByteEffect::SendReply { peer, request_id, .. } if *peer == id(5) && *request_id == id(50)))
     );
 }
 

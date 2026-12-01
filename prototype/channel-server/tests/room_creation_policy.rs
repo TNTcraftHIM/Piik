@@ -182,13 +182,10 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     );
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "lightweight");
     let mut room = json!({
-        "id": Uuid::new_v4(),
         "name": "Guest room",
         "icon": "couch",
-        "creatorId": welcome["selfProfile"]["id"],
         "access": "public",
-        "hidden": false,
-        "hasPassword": false, "voiceBitrate": 64000, "relayCapacity": 2
+        "hidden": false
     });
     let rejected = request(&mut guest, json!({"type": "create_room", "room": room})).await;
     assert_eq!(rejected["code"], "room_creation_restricted", "{rejected}");
@@ -241,16 +238,17 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     let (mut process, origin) = launch(command).await;
     let (_, welcome) = join(&origin, false).await;
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "hosted");
-    let (mut owner, welcome) = join(&origin, true).await;
+    let (mut owner, _) = join(&origin, true).await;
     let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
     let created = request(&mut owner, json!({
         "type": "create_room",
-        "room": {"id": Uuid::new_v4(), "name": "Hosted picture", "icon": "couch", "access": "public", "hidden": false,
-            "creatorId": welcome["selfProfile"]["id"], "hasPassword": false, "voiceBitrate": 64000, "relayCapacity": 2},
-        "picture": picture
+        "room": {"name": "Hosted picture", "icon": "couch", "access": "private", "hidden": false},
+        "hasPassword": false, "password": "hosted-fixture", "picture": picture
     })).await;
     assert_eq!(created["type"], "room_created", "{created}");
     assert_eq!(created["room"]["icon"], "couch");
+    assert_eq!(created["room"]["hasPassword"], true);
+    assert!(created["room"].get("password").is_none());
     assert!(!created.to_string().contains(picture));
     let id = created["room"]["id"].as_str().unwrap();
     owner

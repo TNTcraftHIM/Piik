@@ -268,8 +268,8 @@ test.each(['hosted', 'lightweight'] as const)('Node room creation respects %s wr
     expect(socket.sent).toEqual([expect.objectContaining({ type: 'join', canUsePeerTransport: false })]);
   } else {
     const request = socket.sent.at(-1)!;
-    expect(request).toMatchObject({ type: 'create_room', room: { ...settings, id: 'new', creatorId: userId, hasPassword: false } });
-    const room = { ...request.room as object, id: 'assigned' };
+    expect(request.room).toEqual(settings);
+    const room = { ...settings, id: 'assigned', creatorId: userId, hasPassword: false, voiceBitrate: 64_000, relayCapacity: 2 };
     const observed = vi.fn();
     void creation.then(observed, observed);
     const failure = vi.fn(); client.on('failure', failure);

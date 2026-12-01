@@ -344,11 +344,7 @@ mod tests {
         }))?;
         let settings = serde_json::json!({
             "type": "create_room",
-            "room": { "id": "new-room", "name": "Copy", "icon": "couch",
-                "creatorId": destination.policy.creator_id, "access": "private",
-                "hidden": false, "hasPassword": true,
-                "voiceBitrate": piik_channel_core::DEFAULT_VOICE_BITRATE,
-                "relayCapacity": piik_channel_core::DEFAULT_RELAY_CAPACITY },
+            "room": { "name": "Copy", "icon": "couch", "access": "private", "hidden": false },
             "password": "synthetic", "allowServiceRelay": true
         });
         let archive = |history| pack(vec![

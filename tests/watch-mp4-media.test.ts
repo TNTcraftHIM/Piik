@@ -95,7 +95,7 @@ afterEach(() => { runtime.parsers.length = 0; runtime.malformed = false; runtime
 
 test("closing as MSE opens prevents late parser and listener acquisition", async () => {
   const video = setup(), lifetime = new AbortController();
-  const failed = vi.fn(), read = vi.fn<WatchByteReader>();
+  const failed = vi.fn(), read = vi.fn<WatchByteReader<number>>();
   Object.defineProperty(video, "src", { set: () => queueMicrotask(() => {
     Source.last.dispatchEvent(new Event("sourceopen"));
     lifetime.abort();
@@ -131,7 +131,7 @@ test("closing while the MP4 module loads does not acquire a media source or pars
 
 test("retiring MP4 cancels its four adjacent reads, removes listeners and releases samples", async () => {
   const video = setup(), signals: AbortSignal[] = [], failed = vi.fn();
-  const read: WatchByteReader = async (_id, _offset, _length, signal) => {
+  const read: WatchByteReader<number> = async (_id, _offset, _length, signal) => {
     signals.push(signal); return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   };
   const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, windowWatchReads(read, "player"), first, new AbortController().signal, failed);
@@ -143,7 +143,7 @@ test("retiring MP4 cancels its four adjacent reads, removes listeners and releas
 });
 
 test("backward seek releases old partial samples and resets only the adapter's release cursor", async () => {
-  const video = setup(), read: WatchByteReader = async (_id, offset, length) => ({ ...first, bytes: new Uint8Array(Math.min(length, first.totalSize! - offset)), eof: offset + length >= first.totalSize! });
+  const video = setup(), read: WatchByteReader<number> = async (_id, offset, length) => ({ ...first, bytes: new Uint8Array(Math.min(length, first.totalSize! - offset)), eof: offset + length >= first.totalSize! });
   const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, windowWatchReads(read, "player"), first, new AbortController().signal, vi.fn());
   await media.open(); const parser = runtime.parsers[0] as Parser;
   await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalled());
@@ -159,7 +159,7 @@ test("backward seek releases old partial samples and resets only the adapter's r
 });
 
 test("back-buffer pruning survives input EOF and retires with the same playback operation", async () => {
-  const video = setup(), read = vi.fn<WatchByteReader>(async (_id, offset, length) => ({
+  const video = setup(), read = vi.fn<WatchByteReader<number>>(async (_id, offset, length) => ({
     ...first, bytes: new Uint8Array(Math.min(length, first.totalSize! - offset)), eof: offset + length >= first.totalSize!,
   }));
   const failed = vi.fn();
@@ -228,6 +228,7 @@ test("a window whose read timed out is asked again in its place and playback con
   const video = setup(), register = worker(), asked: number[] = [];
   let timedOut = false;
   const read = vi.fn<WatchByteReader>(async (_id, offset, length) => {
+    if (length === null) throw new Error("expected a file range");
     asked.push(offset);
     if (offset === 65536 && !timedOut) { timedOut = true; throw new Error("watch_media_timeout"); }
     const end = Math.min(offset + length, first.totalSize!);

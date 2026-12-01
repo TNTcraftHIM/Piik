@@ -149,20 +149,20 @@ async fn indexed_file_keeps_the_inspected_version_through_registration_and_playb
             .next()
             .unwrap()
     };
-    let track = playlist(reader.read(root, 0, 65536).await.unwrap().bytes);
-    let resource = playlist(reader.read(track, 0, 65536).await.unwrap().bytes);
+    let track = playlist(reader.read(root, 0, Some(65536)).await.unwrap().bytes);
+    let resource = playlist(reader.read(track, 0, Some(65536)).await.unwrap().bytes);
     assert_eq!(
-        reader.read(resource, 4, 4).await.unwrap().bytes,
+        reader.read(resource, 4, Some(4)).await.unwrap().bytes,
         vec![42; 4]
     );
     revision.store(1, Ordering::SeqCst);
     assert_eq!(
-        reader.read(resource, 4, 4).await.err().unwrap().to_string(),
+        reader.read(resource, 4, Some(4)).await.err().unwrap().to_string(),
         "watch_media_unavailable"
     );
     connection.stop_media(page);
     assert_eq!(
-        reader.read(resource, 4, 4).await.err().unwrap().to_string(),
+        reader.read(resource, 4, Some(4)).await.err().unwrap().to_string(),
         "watch_source_retired"
     );
     server.abort();

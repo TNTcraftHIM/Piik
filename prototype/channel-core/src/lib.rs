@@ -39,10 +39,10 @@ pub use access::{
     MIN_AUDIO_SEND_BITRATE, PASSWORD_UTF16_LIMIT,
 };
 pub use attachment::{AttachmentDescriptor, AttachmentLimits, ATTACHMENT_LIMITS};
-pub use channel::{DomainStateHeader, DurableState, MAX_ROOMS};
+pub use channel::{DomainStateHeader, DurableState};
 pub use product_version::{ProductVersion, PRODUCT_VERSION};
 pub use identity::{
-    Endpoint, Member, User, MAX_SESSIONS, MEMBER_NAME_UTF16_LIMIT, PROFILE_PAGE_SIZE, RECOVERY_MS,
+    Endpoint, Member, User, MEMBER_NAME_UTF16_LIMIT, PROFILE_PAGE_SIZE, RECOVERY_MS,
 };
 pub use room::{RoomRecipient, RoomRuntime, RoomSnapshot};
 #[cfg(feature = "sqlite")]
@@ -309,9 +309,10 @@ impl Authority {
         &self,
         session: Uuid,
         connection: Uuid,
-        summary: host::RoomSummary,
+        room: host::RoomCreationSettings,
+        has_password: bool,
     ) -> Result<RoomCreation, &'static str> {
-        let creation = self.channel.prepare_creation(session, summary)?;
+        let creation = self.channel.prepare_creation(session, room, has_password)?;
         if self.hosting_mode() != wire::HostingMode::Hosted || creation.connection != connection {
             return Err("disconnected");
         }
@@ -408,8 +409,8 @@ impl Authority {
                 effects.done(connection, request.request_id);
                 return effects;
             }
-            Command::CreateRoom { room, .. } => {
-                match self.channel.create_room(session_id, room.clone()) {
+            Command::CreateRoom { room, has_password, .. } => {
+                match self.channel.create_room(session_id, room.clone(), *has_password) {
                     Ok(room) => {
                         self.broadcast(None, &mut effects);
                         effects.events.push((
@@ -664,7 +665,7 @@ impl Authority {
         if expired {
             self.sync_hosts(&mut effects, true, now);
         }
-        if self.channel.expire_discovery(now) || expired {
+        if self.channel.retry_due_connections(now) || expired {
             self.broadcast(None, &mut effects);
         }
         for (session, event) in self.channel.wake_hosts(now) {

@@ -5,7 +5,7 @@ use crate::peer::tests::support::{endpoint, message, send, video_payloads, vp8};
 use piik_channel_core::{
     attachment::{sha256_hex, AttachmentDescriptor},
     byte_delivery::{
-        ByteDelivery, ByteEffect, BytePlan, ByteReply, RANGE_BYTES, RANGE_FRAMES, READ_WINDOW,
+        ByteDelivery, ByteEffect, BytePlan, ByteReply, RANGE_BYTES, READ_WINDOW,
     },
     file_room::{FileKey, FilePlan},
 };
@@ -73,18 +73,18 @@ fn window() -> Result<(Vec<Vec<u8>>, ByteDelivery, Uuid)> {
             };
             let start = offset as usize;
             let reply = ByteReply {
-                bytes: bytes[start..start + length].to_vec(),
+                bytes: bytes[start..start + length.unwrap()].to_vec(),
                 ..Default::default()
             };
             for effect in sender.read_result(request_id, reply) {
-                if let ByteEffect::SendChunk { frame, .. } = effect {
-                    frames.push(frame);
+                if let ByteEffect::SendReply { frames: reply, .. } = effect {
+                    frames.extend(reply);
                 }
             }
         }
     }
     ensure!(
-        pulls == READ_WINDOW && frames.len() == READ_WINDOW * RANGE_FRAMES,
+        pulls == READ_WINDOW && frames.len() > READ_WINDOW,
         "fixture is not one whole read window"
     );
     Ok((frames, receiver, source))

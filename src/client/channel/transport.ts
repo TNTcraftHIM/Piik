@@ -1,4 +1,5 @@
-import { data_frame_bytes, data_queue_frames } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import type { LaneData } from "./byte-delivery";
+import { control_queue_frames, data_frame_bytes } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
@@ -15,7 +16,6 @@ import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 
-const TRANSPORT_PREPARE_MS = 20_000;
 const INPUT_SEND_BUFFER_BYTES = 8192;
 const DATA_SEND_BUFFER_BYTES = 65536;
 
@@ -105,7 +105,6 @@ export class ChannelTransport {
   private candidates: NonNullable<ChannelSignal["candidate"]>[] = [];
   private linearCandidates: LinearCandidateAdmission | null = new LinearCandidateAdmission();
   private operations: Promise<void> = Promise.resolve();
-  private deadline: ReturnType<typeof setTimeout> | null;
   private established = false;
   private closed = false;
   private releaseDebug: () => void;
@@ -148,7 +147,6 @@ export class ChannelTransport {
         return flowId ? [{ flowId, trackIds: stream.getTracks().map(track => track.id) }] : [];
       }); },
     });
-    this.deadline = setTimeout(() => this.fail(), TRANSPORT_PREPARE_MS);
     this.pc.onicecandidate = ({ candidate }) => {
       if (!candidate) return;
       const ice = candidate.toJSON();
@@ -161,10 +159,7 @@ export class ChannelTransport {
     };
     this.pc.onconnectionstatechange = () => {
       if (this.pc.connectionState === "connected") {
-        if (!this.established) {
-          this.established = true;
-          this.clearDeadline();
-        }
+        this.established = true;
         if (this.inputEnabled) {
           if (this.input) options.input?.(this.input);
           else this.reopenInput();
@@ -173,7 +168,6 @@ export class ChannelTransport {
         else this.reportFileDataReady();
         options.connected();
         this.reportRoomDataReady();
-        this.syncDeadline();
       } else if (this.pc.connectionState === "failed") this.fail();
       else if (this.pc.connectionState === "disconnected") {
         options.input?.(null);
@@ -270,7 +264,7 @@ export class ChannelTransport {
       this.roomDataFailed = false;
       if (this.dataLifetime.signal.aborted) this.dataLifetime = new AbortController();
     }
-    if (!rooms.length || this.dataLifetime.signal.aborted) { this.syncDeadline(); return; }
+    if (!rooms.length || this.dataLifetime.signal.aborted) return;
     try {
       if (!this.channel && !this.options.polite) {
         this.installChannel(this.pc.createDataChannel("piik-room", { ordered: true }));
@@ -283,7 +277,6 @@ export class ChannelTransport {
       return;
     }
     this.reportRoomDataReady();
-    this.syncDeadline();
     if (changed) this.retryOffer();
   }
 
@@ -326,7 +319,6 @@ export class ChannelTransport {
       opened = true;
       this.reportRoomDataReady();
       this.reportFileDataReady();
-      this.syncDeadline();
     };
     const failed = () => {
       if (!current()) return;
@@ -358,12 +350,11 @@ export class ChannelTransport {
       else if (!bulk && typeof data === "string" && new TextEncoder().encode(data).length <= writer.maxFrameBytes) this.options.data?.("control", data);
     };
     this.reportRoomDataReady();
-    this.syncDeadline();
   }
 
   cancelChunks(label: string): void { this.writers.get("chunk")?.cancel(label); }
 
-  async sendData(kind: "control" | "chunk", data: string | Uint8Array, labels?: readonly string[]): Promise<void> {
+  async sendData(kind: "control" | "chunk", data: LaneData, labels?: readonly string[]): Promise<void> {
     const lifetime = this.dataLifetime.signal;
     if (!this.rooms.size || lifetime.aborted) throw new Error("peer_data_unavailable");
     if (kind === "chunk") this.ensureBulkChannel();
@@ -383,7 +374,6 @@ export class ChannelTransport {
     this.roomDataFailed = true;
     this.closeData();
     this.options.roomData(false);
-    this.syncDeadline();
   }
 
   private closeData(): void {
@@ -394,13 +384,6 @@ export class ChannelTransport {
     this.channel = this.bulk = null;
     for (const channel of channels) channel?.close();
     this.options.dataState?.(false);
-  }
-
-  private syncDeadline(): void {
-    if (!this.established || this.closed) return;
-    if (!this.rooms.size || this.roomDataFailed || this.channel?.readyState === "open") {
-      this.clearDeadline();
-    } else this.deadline ??= setTimeout(() => this.failRoomData(), TRANSPORT_PREPARE_MS);
   }
 
   setOutgoing(streams: ReadonlyMap<string, OutgoingMedia>, resourcesReleased = false): boolean {
@@ -1031,11 +1014,6 @@ export class ChannelTransport {
       .catch(error => { if (!this.closed) { console.warn("Channel media negotiation failed", error); this.fail(); } });
   }
 
-  private clearDeadline(): void {
-    if (this.deadline !== null) clearTimeout(this.deadline);
-    this.deadline = null;
-  }
-
   private fail(): void {
     if (this.closed) return;
     this.failRoomData();
@@ -1049,7 +1027,6 @@ export class ChannelTransport {
     this.releaseDebug();
     this.closeData();
     this.options.input?.(null);
-    this.clearDeadline();
     this.pc.onicecandidate = null;
     this.pc.ontrack = null;
     this.pc.onnegotiationneeded = null;
@@ -1081,15 +1058,13 @@ class ChannelWriter {
   private closed = false;
   private resume?: ReturnType<typeof setTimeout>;
   private readonly pending = new Set<{
-    data: string | Uint8Array; size: number; labels?: readonly string[];
+    data: LaneData; size: number; labels?: readonly string[];
     resolve: () => void; reject: (error: unknown) => void;
   }>();
   readonly maxFrameBytes: number;
-  private readonly maxQueuedFrames: number;
 
   constructor(private kind: "control" | "chunk") {
     this.maxFrameBytes = data_frame_bytes(kind === "chunk");
-    this.maxQueuedFrames = data_queue_frames(kind === "chunk");
   }
   install(channel: RTCDataChannel): void {
     this.channel = channel;
@@ -1099,11 +1074,12 @@ class ChannelWriter {
     channel.addEventListener("closing", this.close);
     this.drain();
   }
-  send(data: string | Uint8Array, labels?: readonly string[]): Promise<void> {
-    const size = typeof data === "string" ? new TextEncoder().encode(data).length : data.byteLength;
+  send(data: LaneData, labels?: readonly string[]): Promise<void> {
+    const size = typeof data === "string" ? new TextEncoder().encode(data).length
+      : "next_frame" in data ? this.maxFrameBytes : data.byteLength;
     if (size > this.maxFrameBytes) return Promise.reject(new Error(this.kind === "control" ? "control_frame_too_large" : "file_frame_too_large"));
     if (this.closed) return Promise.reject(new Error("data_channel_unavailable"));
-    if (this.pending.size >= this.maxQueuedFrames) return Promise.reject(new Error("data_channel_busy"));
+    if (this.kind === "control" && this.pending.size >= control_queue_frames()) return Promise.reject(new Error("data_channel_busy"));
     return new Promise((resolve, reject) => {
       this.pending.add({ data, size, labels, resolve, reject });
       this.drain();
@@ -1126,7 +1102,14 @@ class ChannelWriter {
       this.pending.delete(frame);
       try {
         if (typeof frame.data === "string") channel.send(frame.data);
-        else channel.send(frame.data as Uint8Array<ArrayBuffer>);
+        else if ("next_frame" in frame.data) {
+          const bytes = frame.data.next_frame();
+          if (bytes) channel.send(bytes as Uint8Array<ArrayBuffer>);
+          if (!frame.data.finished()) {
+            this.pending.add(frame);
+            continue;
+          }
+        } else channel.send(frame.data as Uint8Array<ArrayBuffer>);
         frame.resolve();
       } catch (error) {
         frame.reject(error);

@@ -12,6 +12,7 @@ use crate::wire::{WatchBytePlan, WatchByteSource, WatchKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
 /// The largest message this engine sends on a pair's bulk lane. RFC 8831 section 6.6:
@@ -19,29 +20,15 @@ use uuid::Uuid;
 /// message size to 16 KB", so that one message cannot monopolize the association the
 /// control lane shares. A receiver sets no size of its own.
 pub const FRAME_BYTES: usize = 16 * 1024;
-/// The largest extent one read may ask for, and the extent the file reader asks for. It
-/// is what one range costs each endpoint on a path that stores and forwards.
+/// The range used by ordinary file and media reads.
 pub const RANGE_BYTES: usize = 64 * 1024;
 /// The extents a download keeps on request or received and not yet written. A data
 /// channel gives a reader no way to slow its sender, so what a reader asks for is what it
 /// may have to hold: sixteen extents is 1 MiB for one download at each endpoint on its
 /// path, and the ceiling it leaves is 1 MiB per round trip.
 pub const READ_WINDOW: usize = 16;
-/// Rule 10. What one endpoint asks of one supplier when it serves a full forwarding
-/// count: twenty receivers, the top of one person's forwarding count, each at a full
-/// window. A session keeps at most this many requests out to one supplier, an upstream
-/// peer or the local origin, and a range beyond that waits its turn. One peer may have
-/// at most this many requests open at a session. So the bytes in flight from one
-/// supplier are at most 320 replies, 20 MiB, and a pair's bulk queue holds at most one
-/// peer's 320 replies. A range that waits is a descriptor.
+/// Concurrent requests toward one supplier. Waiting ranges retain only their descriptors.
 pub const MAX_RANGES: usize = crate::MAX_RELAY_CAPACITY as usize * READ_WINDOW;
-/// The largest header this engine sends: a UUID, two u64 values, a length, the member
-/// names, and a media type of up to 350 encoded bytes. A reply that needs a longer one
-/// comes from an over-long media type of a source and is not framed.
-const HEADER_BYTES: usize = 512;
-/// The most frames one reply takes, which sizes a pair's bulk queue.
-pub const RANGE_FRAMES: usize = RANGE_BYTES.div_ceil(FRAME_BYTES - 2 - HEADER_BYTES);
-
 /// The codes a read can end with, on the wire and at a local reader. Any other code a
 /// peer or an adapter gives is reported as `source_failed`, so nothing private to a
 /// source crosses a relay.
@@ -184,7 +171,8 @@ pub enum ByteControl<K> {
         key: K,
         request_id: Uuid,
         offset: u64,
-        length: usize,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        length: Option<usize>,
     },
     Cancel {
         key: K,
@@ -225,12 +213,13 @@ pub enum ByteEffect {
         peer: Uuid,
         control: ControlFrame,
     },
-    /// Queue one frame of a reply on the peer's bulk lane.
-    SendChunk {
+    /// The bulk writer owns the reply until it is sent or retired.
+    SendReply {
         peer: Uuid,
         key: ByteKey,
         request_id: Uuid,
-        frame: Vec<u8>,
+        #[serde(skip)]
+        frames: ReplyFrames,
     },
     /// The peer left the scope's downstream: drop its queued frames of that scope.
     DropScope {
@@ -248,7 +237,7 @@ pub enum ByteEffect {
         key: ByteKey,
         request_id: Uuid,
         offset: u64,
-        length: usize,
+        length: Option<usize>,
     },
     /// Nobody wants this origin read any more. Its late answer is ignored.
     CancelRead {
@@ -295,35 +284,51 @@ struct Header {
     total_size: Option<u64>,
 }
 
-/// A reply is one or more frames: a two-byte header length, a JSON header, then bytes.
-/// An empty reply is one frame without bytes. `None` when a header is too long to send.
-fn encode_frames(request_id: Uuid, offset: u64, reply: &ByteReply) -> Option<Vec<Vec<u8>>> {
-    let mut frames = Vec::new();
-    let mut position = 0;
-    loop {
-        let header = serde_json::to_vec(&Header {
-            request_id,
-            offset: offset + position as u64,
-            length: reply.bytes.len(),
-            eof: reply.eof,
-            media_type: reply.media_type.clone(),
-            total_size: reply.total_size,
-        })
-        .ok()
-        .filter(|header| header.len() <= HEADER_BYTES)?;
-        let end = reply
-            .bytes
-            .len()
-            .min(position + FRAME_BYTES - 2 - header.len());
+/// One consumer's reply. Fanout shares the immutable bytes; each writer has its own cursor.
+#[derive(Debug)]
+struct OutgoingReply {
+    request_id: Uuid,
+    offset: u64,
+    reply: Arc<ByteReply>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReplyFrames {
+    data: Arc<OutgoingReply>,
+    position: Option<usize>,
+}
+impl ReplyFrames {
+    pub fn new(request_id: Uuid, offset: u64, reply: Arc<ByteReply>) -> Option<Self> {
+        let length = reply.bytes.len();
+        let data = Arc::new(OutgoingReply { request_id, offset, reply });
+        let frames = Self { data, position: Some(0) };
+        // The largest offset has the longest header. It must leave room for payload.
+        let last = offset.checked_add(length.saturating_sub(1) as u64)?;
+        let minimum_payload = usize::from(length != 0);
+        (2 + frames.header(last).len() + minimum_payload <= FRAME_BYTES).then_some(frames)
+    }
+    fn header(&self, offset: u64) -> Vec<u8> {
+        let reply = &self.data.reply;
+        serde_json::to_vec(&Header {
+            request_id: self.data.request_id, offset, length: reply.bytes.len(),
+            eof: reply.eof, media_type: reply.media_type.clone(), total_size: reply.total_size,
+        }).expect("a byte header contains only JSON scalars")
+    }
+    pub fn finished(&self) -> bool { self.position.is_none() }
+}
+impl Iterator for ReplyFrames {
+    type Item = Vec<u8>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let position = self.position?;
+        let bytes = &self.data.reply.bytes;
+        let header = self.header(self.data.offset + position as u64);
+        let end = bytes.len().min(position + FRAME_BYTES - 2 - header.len());
         let mut frame = Vec::with_capacity(2 + header.len() + end - position);
         frame.extend_from_slice(&(header.len() as u16).to_be_bytes());
         frame.extend_from_slice(&header);
-        frame.extend_from_slice(&reply.bytes[position..end]);
-        frames.push(frame);
-        position = end;
-        if position == reply.bytes.len() {
-            return Some(frames);
-        }
+        frame.extend_from_slice(&bytes[position..end]);
+        self.position = (end < bytes.len()).then_some(end);
+        Some(frame)
     }
 }
 
@@ -344,8 +349,12 @@ fn known_code(code: &str) -> &'static str {
         .unwrap_or("source_failed")
 }
 
-fn valid_extent(offset: u64, length: usize) -> bool {
-    length > 0 && length <= RANGE_BYTES && offset.checked_add(length as u64).is_some()
+/// A null length reads one complete Watch playlist. Ordinary reads have a positive length.
+fn valid_extent(key: &ByteKey, offset: u64, length: Option<usize>) -> bool {
+    match length {
+        None => offset == 0 && matches!(key, ByteKey::Watch(_)),
+        Some(length) => length > 0 && length <= RANGE_BYTES && offset.checked_add(length as u64).is_some(),
+    }
 }
 
 impl ByteContent {
@@ -357,7 +366,12 @@ impl ByteContent {
         }
     }
     /// Rule 5 for a reply of `length` bytes to a read of `asked` bytes at `offset`.
-    fn accepts(&self, offset: u64, asked: usize, length: usize, reply: &ByteReply) -> bool {
+    fn accepts(&self, offset: u64, asked: Option<usize>, length: usize, reply: &ByteReply) -> bool {
+        let Some(asked) = asked else {
+            return matches!(self, Self::Live { .. })
+                && offset == 0 && reply.eof && reply.total_size == Some(length as u64)
+                && reply.media_type.as_deref() == Some("application/vnd.apple.mpegurl");
+        };
         let (total, described) = match self {
             Self::Fixed { size, .. } => (Some(*size), true),
             Self::Live { .. } => (
@@ -380,7 +394,7 @@ impl ByteContent {
 
 type RoomPeers = BTreeMap<Uuid, BTreeSet<String>>;
 /// A key, an offset and a length: reads that agree on all three share one range.
-type Extent = (ByteKey, u64, usize);
+type Extent = (ByteKey, u64, Option<usize>);
 
 /// Rule 2. A consumer is a party and a request, so one party may ask twice.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -406,17 +420,17 @@ struct Range {
 struct Held {
     key: ByteKey,
     offset: u64,
-    length: usize,
+    length: Option<usize>,
 }
 
 enum Incoming {
-    Pull { offset: u64, length: usize },
+    Pull { offset: u64, length: Option<usize> },
     Cancel,
     Error(String),
     Unknown(ControlRole),
 }
 enum Outgoing {
-    Pull { offset: u64, length: usize },
+    Pull { offset: u64, length: Option<usize> },
     Cancel,
     Error(&'static str),
 }
@@ -484,36 +498,6 @@ fn release(room_peers: &RoomPeers, key: &ByteKey, supplier: Supplier) -> Option<
     }
 }
 
-/// Rule 6 for one consumer: a result for the local reader, frames for a peer.
-fn hand(key: &ByteKey, offset: u64, consumer: Consumer, reply: &ByteReply) -> Vec<ByteEffect> {
-    let (peer, request_id) = match consumer {
-        Consumer::Local(request_id) => {
-            return vec![ByteEffect::Received {
-                request_id,
-                result: reply.clone(),
-            }]
-        }
-        Consumer::Peer(peer, request_id) => (peer, request_id),
-    };
-    match encode_frames(request_id, offset, reply) {
-        Some(frames) => frames
-            .into_iter()
-            .map(|frame| ByteEffect::SendChunk {
-                peer,
-                key: key.clone(),
-                request_id,
-                frame,
-            })
-            .collect(),
-        None => vec![send(
-            peer,
-            key,
-            request_id,
-            Outgoing::Error("source_failed"),
-        )],
-    }
-}
-
 /// The ten rules. It knows no reader: a local read is a request for a result.
 #[derive(Default)]
 struct Engine {
@@ -523,6 +507,8 @@ struct Engine {
     /// Rule 4, by peer and request.
     held: BTreeMap<(Uuid, Uuid), Held>,
     room_peers: RoomPeers,
+    // The pair writer owns these requests until its cursor is retired.
+    sending: BTreeMap<(Uuid, Uuid), Weak<OutgoingReply>>,
     /// Paired peers whose lane closed and has not opened again. A plan cannot clear it:
     /// a pull sent to an upstream whose lane is closed is answered into that closed lane,
     /// and the range would then count as supplied and miss the lane's return.
@@ -549,6 +535,7 @@ impl Engine {
         };
         self.ranges.values().map(consumed).sum::<usize>()
             + self.held.range((peer, first)..=(peer, last)).count()
+            + self.sending.range((peer, first)..=(peer, last)).count()
     }
 
     /// Rule 10 for a supplier: the requests out to each. `None` is the local origin.
@@ -586,6 +573,7 @@ impl Engine {
             .into_iter()
             .map(|(peer, rooms)| (peer, rooms.into_iter().collect()))
             .collect();
+        self.sending.retain(|_, reply| reply.strong_count() != 0);
         let before = std::mem::replace(&mut self.room_peers, room_peers);
         let peers = &self.room_peers;
         // Rule 4: a held pull leaves with its pair, and with a grant it had and lost.
@@ -695,7 +683,7 @@ impl Engine {
         let granted = granted(&self.room_peers, peer, key.room_id());
         let consumer = Consumer::Peer(peer, request_id);
         match body {
-            Incoming::Pull { offset, length } if !valid_extent(offset, length) => self
+            Incoming::Pull { offset, length } if !valid_extent(&key, offset, length) => self
                 .answer(&key, consumer, "invalid_range")
                 .into_iter()
                 .collect(),
@@ -703,7 +691,8 @@ impl Engine {
                 let slot = (peer, request_id);
                 let extent = (key, offset, length);
                 let consumes = |range: &Range| range.consumers.contains(&consumer);
-                if self.held.contains_key(&slot) || self.ranges.get(&extent).is_some_and(consumes) {
+                self.sending.retain(|_, reply| reply.strong_count() != 0);
+                if self.sending.contains_key(&slot) || self.held.contains_key(&slot) || self.ranges.get(&extent).is_some_and(consumes) {
                     return Vec::new();
                 }
                 let (key, ..) = extent;
@@ -825,10 +814,10 @@ impl Engine {
         key: ByteKey,
         request_id: Uuid,
         offset: u64,
-        length: usize,
+        length: Option<usize>,
     ) -> Vec<ByteEffect> {
         let consumer = Consumer::Local(request_id);
-        let refused = if !valid_extent(offset, length) {
+        let refused = if !valid_extent(&key, offset, length) {
             Some("invalid_range")
         } else if self
             .scopes
@@ -920,7 +909,7 @@ impl Engine {
         &mut self,
         key: ByteKey,
         offset: u64,
-        length: usize,
+        length: Option<usize>,
         consumer: Consumer,
     ) -> Vec<ByteEffect> {
         let extent = (key, offset, length);
@@ -957,7 +946,7 @@ impl Engine {
             if *offset > size {
                 return self.end_range(extent, "invalid_range");
             }
-            read = (size - offset).min(read as u64) as usize;
+            read = read.map(|length| (size - offset).min(length as u64) as usize);
         }
         let supplier = if plan.origin {
             None
@@ -1030,11 +1019,23 @@ impl Engine {
             return Vec::new();
         };
         let (key, offset, _) = extent;
-        let mut effects: Vec<_> = range
-            .consumers
-            .iter()
-            .flat_map(|consumer| hand(key, *offset, *consumer, &reply))
-            .collect();
+        let reply = Arc::new(reply);
+        let mut effects = Vec::new();
+        for consumer in range.consumers {
+            match consumer {
+                Consumer::Local(request_id) => effects.push(ByteEffect::Received {
+                    request_id, result: (*reply).clone(),
+                }),
+                Consumer::Peer(peer, request_id) => {
+                    if let Some(frames) = ReplyFrames::new(request_id, *offset, reply.clone()) {
+                        self.sending.insert((peer, request_id), Arc::downgrade(&frames.data));
+                        effects.push(ByteEffect::SendReply { peer, key: key.clone(), request_id, frames });
+                    } else {
+                        effects.push(send(peer, key, request_id, Outgoing::Error("source_failed")));
+                    }
+                }
+            }
+        }
         effects.extend(self.dispatch_waiting());
         effects
     }
@@ -1154,9 +1155,9 @@ impl ByteDelivery {
         key: ByteKey,
         request_id: Uuid,
         offset: u64,
-        length: usize,
+        length: impl Into<Option<usize>>,
     ) -> Vec<ByteEffect> {
-        self.engine.read(key, request_id, offset, length)
+        self.engine.read(key, request_id, offset, length.into())
     }
 
     /// The reader no longer wants a read of `read`.
@@ -1176,7 +1177,7 @@ impl ByteDelivery {
         self.settle(effects)
     }
 
-    /// A `SendControl` pull or a `SendChunk` could not be sent while the lane stands.
+    /// A `SendControl` pull or a `SendReply` could not be sent while the lane stands.
     /// A failed error or cancel is not reported.
     pub fn send_failed(
         &mut self,
@@ -1373,7 +1374,7 @@ impl ByteDelivery {
         }
         for (request_id, offset, length) in reads {
             let key = ByteKey::File(key.clone());
-            effects.extend(self.engine.read(key, request_id, offset, length));
+            effects.extend(self.engine.read(key, request_id, offset, Some(length)));
         }
         effects
     }

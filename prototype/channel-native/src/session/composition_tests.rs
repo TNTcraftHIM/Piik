@@ -639,7 +639,7 @@ async fn cancelled_release_finishes_sibling_storage_and_returns_first_error() ->
 async fn recovery_revocation_releases_reader() -> Result<()> {
     struct NoReads;
     impl crate::byte_delivery::Reader for NoReads {
-        fn read(&self, _: Uuid, _: u64, _: u32) -> Pin<Box<dyn std::future::Future<Output = Result<crate::byte_delivery::ReadResult>> + Send + '_>> {
+        fn read(&self, _: Uuid, _: u64, _: Option<u32>) -> Pin<Box<dyn std::future::Future<Output = Result<crate::byte_delivery::ReadResult>> + Send + '_>> {
             panic!("no watch demand")
         }
     }

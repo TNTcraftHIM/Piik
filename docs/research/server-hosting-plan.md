@@ -45,18 +45,16 @@ directory, search and invitation landing metadata. The operator can list
 their own public rooms in the shared lobby. A locked room that appears in
 a directory has different discovery behavior from an unlisted room.
 
-The channel reserves a live-room slot for the creating session until a writer
-binds; a channel holds at most 32 live rooms. That session releases its
-reservation when creation fails before the writer takes over. After an
-uncertain restore, the creator checks the room list on reconnect before
-retrying. Stopping a guest runtime releases its live slot and keeps a private
-recovery registration; the directory holds at most 64 entries, the live set
-plus an equally sized recovery set. An unbound reservation expires when its
+The channel reserves the room for its creating session until a writer binds.
+The session releases its reservation when creation fails before the writer
+takes over. After an uncertain restore, the creator checks the room list on
+reconnect before retrying. Stopping a guest runtime keeps a private recovery
+registration. An unbound reservation expires when its
 creating session ends and is omitted from the checkpoint. If a guest writer
 saved a new room locally but never registered it, that local draft cannot
 reopen the expired directory entry. Removing a bound entry retires it.
 [Prosody MUC room creation](https://prosody.im/doc/modules/mod_muc) ·
-[Current room admission and capacity](../../prototype/channel-core/src/channel.rs)
+[Room admission](../../prototype/channel-core/src/channel.rs)
 
 ### Reopening a room
 

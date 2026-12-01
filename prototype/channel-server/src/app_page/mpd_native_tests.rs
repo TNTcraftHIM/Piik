@@ -132,7 +132,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
         })
         .collect();
     assert_eq!(admitted.len(), 2);
-    let mpd = reader.read(reader.root, 0, 65536).await?;
+    let mpd = reader.read(reader.root, 0, Some(65536)).await?;
     assert_eq!(mpd.media_type.as_deref(), Some("application/dash+xml"));
     let xml = String::from_utf8(mpd.bytes)?;
     assert!(xml.contains("SegmentBase"));
@@ -144,7 +144,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
         for recipe in track.resources() {
             let range = recipe.range.as_ref().unwrap();
             let data = reader
-                .read(admitted[&recipe.url], range.offset, range.length as u32)
+                .read(admitted[&recipe.url], range.offset, Some(range.length as u32))
                 .await?;
             assert_eq!(
                 data.bytes,
@@ -165,13 +165,13 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
         .skip(1)
         .all(|(p, _)| p.contains("video_360p_400k_h264") || p.contains("audio_en_2c_128k_aac")));
     let selected = *admitted.values().next().unwrap();
-    assert_eq!(reader.read(selected, 1200, 16).await?.bytes.len(), 16);
+    assert_eq!(reader.read(selected, 1200, Some(16)).await?.bytes.len(), 16);
     let before = facts.requests.lock().unwrap().len();
-    assert!(reader.read(Uuid::new_v4(), 0, 16).await.is_err());
+    assert!(reader.read(Uuid::new_v4(), 0, Some(16)).await.is_err());
     assert_eq!(facts.requests.lock().unwrap().len(), before);
     facts.hold.store(true, Ordering::SeqCst);
     let source = reader.clone();
-    let reading = tokio::spawn(async move { source.read(selected, 1500, 16).await });
+    let reading = tokio::spawn(async move { source.read(selected, 1500, Some(16)).await });
     tokio::time::timeout(Duration::from_secs(2), async {
         while facts.active.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await
@@ -183,7 +183,7 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
         reading.await?.err().unwrap().to_string(),
         "watch_source_retired"
     );
-    assert!(reader.read(selected, 0, 16).await.is_err());
+    assert!(reader.read(selected, 0, Some(16)).await.is_err());
     tokio::time::timeout(Duration::from_secs(2), async {
         while facts.active.load(Ordering::SeqCst) != 0 {
             tokio::task::yield_now().await

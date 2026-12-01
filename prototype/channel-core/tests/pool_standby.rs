@@ -390,15 +390,14 @@ fn forwarding_off_can_hold_standby_hops_and_refuses_third_party_delivery() {
 }
 
 #[test]
-fn at_the_physical_limit_a_private_screen_waits_until_a_slot_is_released() {
-    // The production physical degree limit, exercised through real room uses.
-    const DEGREE_LIMIT: usize = 64;
+fn another_private_screen_connects_while_existing_room_flows_keep_their_pairs() {
+    const EXISTING_VIEWERS: usize = 64;
     const VIEWERS_PER_ROOM: usize = 8;
     let mut net = RoomNetwork::new();
     let owner = Uuid::new_v4();
     let source = join(&mut net, owner, "Source");
     let mut active = Vec::new();
-    for first in (0..DEGREE_LIMIT).step_by(VIEWERS_PER_ROOM) {
+    for first in (0..EXISTING_VIEWERS).step_by(VIEWERS_PER_ROOM) {
         let room = net.create(owner, RoomAccess::Private, true);
         let picture = screen(&mut net, owner, &room);
         command(
@@ -406,7 +405,7 @@ fn at_the_physical_limit_a_private_screen_waits_until_a_slot_is_released() {
             owner,
             json!({"type":"set_screen_direct_limit","publicationId":picture,"limit":VIEWERS_PER_ROOM}),
         );
-        for _ in first..(first + VIEWERS_PER_ROOM).min(DEGREE_LIMIT) {
+        for _ in first..(first + VIEWERS_PER_ROOM).min(EXISTING_VIEWERS) {
             let viewer = Uuid::new_v4();
             let recipient = join(&mut net, viewer, "Viewer");
             invite(&mut net, owner, viewer, &room);
@@ -425,49 +424,31 @@ fn at_the_physical_limit_a_private_screen_waits_until_a_slot_is_released() {
     }
 
     let viewer = Uuid::new_v4();
-    join(&mut net, viewer, "Waiting viewer");
+    let recipient = join(&mut net, viewer, "New viewer");
     let room = net.create(owner, RoomAccess::Private, true);
     let picture = screen(&mut net, owner, &room);
     invite(&mut net, owner, viewer, &room);
     subscribe(&mut net, viewer, picture, true);
-    let assert_waiting = |net: &RoomNetwork| {
-        assert!(net.state(viewer).subscriptions.contains(&picture));
-        assert!(!net.failed_screens(viewer).contains(&picture));
-        assert!(pair(net, viewer, source).is_none());
-        assert_eq!(net.state(owner).pairs.len(), DEGREE_LIMIT);
-    };
-    assert_waiting(&net);
-    let now = 60_100;
-    let expired = net.authority.expire(now);
-    accepted(net.deliver(expired));
-    assert_waiting(&net);
-
-    let (released, selected, _) = active.remove(0);
-    accepted(net.command_at(
-        released,
-        json!({"type":"subscribe","publicationId":selected,"enabled":false}),
-        now,
-    ));
     let admitted = pair(&net, viewer, source)
-        .expect("releasing one use admits the waiting pair")
+        .expect("the new room's authorized screen needs its own pair")
         .id;
     assert!(screen_input(&net, viewer, source, picture).is_none());
     for socket in [owner, viewer] {
-        accepted(net.command_at(
+        accepted(net.command(
             socket,
             json!({"type":"link_state","pairId":admitted,"state":"connected"}),
-            now,
         ));
     }
     let (pair_id, flow) =
         screen_input(&net, viewer, source, picture).expect("confirmed pair wakes the room");
     assert_eq!(pair_id, admitted);
-    accepted(net.command_at(
+    accepted(net.command(
         viewer,
         json!({"type":"flow_state","pairId":admitted,"flowId":flow.id,"state":"decoded"}),
-        now,
     ));
-    assert_eq!(net.state(owner).pairs.len(), DEGREE_LIMIT);
+    assert!(net.state(owner).pairs.len() > EXISTING_VIEWERS);
+    accepted(net.command(viewer, json!({"type":"leave"})));
+    assert!(pair(&net, owner, recipient).is_none());
     for (socket, publication, binding) in active {
         assert_eq!(
             screen_input(&net, socket, source, publication),

@@ -2,7 +2,7 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import * as coreLimits from "../src/shared/core-limits";
-import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT } from "../src/shared/core-limits";
+import { CHANNEL_EVENT_BYTES } from "../src/shared/core-limits";
 import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
 
 const picture = "data:image/png;base64,YWJj";
@@ -107,21 +107,19 @@ it("WASM reports unknown host input before its first projection and completes th
   } finally { host.free(); }
 });
 
-it("accepts the Core session budget and rejects one extra session", () => {
-  const state = { ...snapshot(), sessions: Array.from({ length: CHANNEL_SESSION_LIMIT }, (_, index) => ({
-    id: `endpoint-${index}`, userId: "user", online: true, ...PRODUCT_VERSION,
+it("accepts the current site session list beyond 256 endpoints", () => {
+  const state = { ...snapshot(), sessions: Array.from({ length: 257 }, (_, index) => ({
+    id: `endpoint-${index}`, userId: `user-${index}`, online: true, ...PRODUCT_VERSION,
   })) };
   expect(() => decode(new ChannelEventDecoder(), { ...welcome(), state })).not.toThrow();
-  state.sessions.push({ ...state.sessions[0]!, id: "extra" });
-  expect(() => decode(new ChannelEventDecoder(), { ...welcome(), state })).toThrow();
 });
 
-it("accepts the Core room budget and rejects one extra room", () => {
+it("accepts the rooms that the site returns in its directory and its management lists", () => {
   const state = snapshot(), room = state.channel.rooms[0]!;
-  state.channel.rooms = Array.from({ length: CHANNEL_ROOM_LIMIT }, (_, index) => ({ ...room, id: `room-${index}` }));
-  expect(() => decode(new ChannelEventDecoder(), welcome(state))).not.toThrow();
-  state.channel.rooms.push({ ...room, id: "extra" });
-  expect(() => decode(new ChannelEventDecoder(), welcome(state))).toThrow();
+  state.channel.rooms = Array.from({ length: 65 }, (_, index) => ({ ...room, id: `room-${index}` }));
+  const channel = { ...state.channel, managedRoomIds: state.channel.rooms.map(r => r.id),
+    removableRooms: state.channel.rooms.map(({ id, name, icon }) => ({ id, name, icon })) };
+  expect(() => decode(new ChannelEventDecoder(), welcome({ ...state, channel }))).not.toThrow();
 });
 
 it("ignores extra members in watch state while validating known values", () => {

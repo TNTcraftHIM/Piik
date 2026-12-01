@@ -139,7 +139,7 @@ pub(super) async fn restore_existing(
 fn creation_error(code: &str) -> ApiError {
     let status = match code {
         "forbidden" | "room_creation_restricted" => StatusCode::FORBIDDEN,
-        "disconnected" | "room_limit" | "room_already_exists" | "room_busy" => StatusCode::CONFLICT,
+        "disconnected" | "room_already_exists" | "room_busy" => StatusCode::CONFLICT,
         "hosting_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::BAD_REQUEST,
     };
@@ -184,20 +184,20 @@ pub(super) async fn create_copy(
         let (command, submission) =
             native_backup::open_room_copy(archive).map_err(backup::upload_error)?;
         let Command::CreateRoom {
-            mut room,
+            room,
             picture,
             password,
             allow_service_relay,
+            ..
         } = command
         else {
             return Err(creation_error("expected_create_room"));
         };
-        room.has_password = password.is_some();
         let (domain_id, creation) = {
             let hub = authority.lock().unwrap();
             let creation = hub
                 .authority
-                .prepare_hosted_creation(session, connection, room)
+                .prepare_hosted_creation(session, connection, room, password.is_some())
                 .map_err(creation_error)?;
             (hub.authority.identity().0, creation)
         };

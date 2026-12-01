@@ -30,9 +30,7 @@ pub async fn serve(mut listener: Listener, domain: &Domain) -> Result<()> {
     let target = url::Url::parse(domain.origin())?.join("/")?;
     loop {
         let mut stream = listener.accept().await?;
-        let Ok(ticket) = domain.launch_ticket() else {
-            continue;
-        };
+        let ticket = domain.launch_ticket();
         let link = format!("{target}#launch={ticket}\n");
         let _ = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             stream.write_all(link.as_bytes()).await?;

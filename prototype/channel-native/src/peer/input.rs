@@ -550,14 +550,14 @@ pub(super) mod tests {
             // The bounded event queue can lose the notification after Engine stores this fact.
             f.driver.pairs[&pair].state.store(PeerState::Disconnected as u8, Ordering::Release);
             f.driver.pairs[&pair].overflow.store(true, Ordering::Release);
-            f.driver.deadlines().await;
+            f.driver.reconcile_pair_events().await;
             verify_release(true);
             let retained = &f.driver.pairs[&pair];
             assert_eq!(retained.pc.connection_metrics().await?.connection_id, instance);
             assert_eq!(retained.output_ids(), outputs);
             assert!(retained.room_data_failed);
             assert!(f.driver.pairs.iter().filter(|(id, _)| **id != pair).all(|(_, p)| p.connected() && p.data.control_open()));
-            f.driver.deadlines().await;
+            f.driver.reconcile_pair_events().await;
             verify_release(true);
             Ok(())
         }.await;

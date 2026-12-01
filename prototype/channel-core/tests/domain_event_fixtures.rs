@@ -77,7 +77,7 @@ fn native_reader_accepts_every_known_domain_event() {
     )
     .unwrap();
     let created = command(
-        json!({"type": "create_room", "room": RoomSummary::from_policy(&room), "requestId": "create"}),
+        json!({"type": "create_room", "room": RoomSummary::from_policy(&room).creation_settings(), "requestId": "create"}),
     );
     let reply = emitted(&created, |event| matches!(event, Event::Reply { .. }));
     let Event::Reply {

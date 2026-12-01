@@ -1435,7 +1435,6 @@ mod tests {
         };
         driver.create_pair(&plan).await?;
         let instance = driver.pairs[&id].pc.instance;
-        let deadline = driver.pairs[&id].deadline.unwrap().expires();
         let (input, _incoming) = mpsc::channel(1);
         input.try_send(UdpSignal::Ready {})?;
         driver.preparings.insert(id, Pending {
@@ -1447,7 +1446,6 @@ mod tests {
         driver.signal(id, payload).await?;
         assert!(!driver.preparings.contains_key(&id));
         assert_eq!(driver.pairs[&id].pc.instance, instance);
-        assert_eq!(driver.pairs[&id].deadline.unwrap().expires(), deadline);
         driver.pairs[&id].pc.connection_metrics().await?;
         driver.update(vec![], vec![], vec![], vec![]).await;
         driver.bytes.close().await;

@@ -1028,7 +1028,6 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
 
 #[tokio::test]
 async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission() {
-    use piik_channel_core::{wire::RoomAccess, RoomState};
     use piik_channel_native::hosted_room::HostedRoom;
     use piik_channel_prototype::app;
     use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
@@ -1236,17 +1235,10 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         serde_json::from_str(&page.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
     assert!(ready.get("result").is_some());
     initial_preparation(&mut page).await;
-    let policy = RoomState::new(
-        "new".into(),
-        "Saved private".into(),
-        Default::default(),
-        user,
-        RoomAccess::Private,
-        true,
-        Some("room-secret".into()),
-    )
-    .unwrap();
-    domain.command(browser, json!({"type":"create_room","room":piik_channel_core::host::RoomSummary::from_policy(&policy),"requestId":"create-app-room"})).await;
+    domain.command(browser, json!({
+        "type":"create_room", "requestId":"create-app-room", "hasPassword":true,
+        "room":{"name":"Saved private","icon":"couch","access":"private","hidden":true}
+    })).await;
     let room = domain
         .events
         .iter()
@@ -1255,7 +1247,10 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
                 result: ReplyResult::RoomCreated { room },
                 request_id: id,
                 room_id: None,
-            } if *connection == browser && id == "create-app-room" => Some(room.id.clone()),
+            } if *connection == browser && id == "create-app-room" => {
+                assert!(room.has_password, "the reservation records password presence before the App registers");
+                Some(room.id.clone())
+            },
             _ => None,
         })
         .unwrap();
@@ -1535,28 +1530,8 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
             "failed or cancelled capture retains the existing Native room runtime lock"
         );
     }
-    for index in 0..31 {
-        domain
-            .command(
-                browser,
-                json!({"type":"create_room","room":{
-                    "id":format!("reserved-{index}"),"name":format!("Reserved {index}"),"icon":"couch",
-                    "creatorId":user,"access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2,
-                }}),
-            )
-            .await;
-    }
-    domain
-        .command(
-            browser,
-            json!({"type":"create_room","room":{
-        "id":"new","name":"Beyond limit","icon":"couch","creatorId":user,
-        "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2},"requestId":"limit-before-storage"}),
-        )
-        .await;
-    assert!(domain.events.iter().any(|(connection, event)| *connection == browser && matches!(event, Event::Reply { result: ReplyResult::Error { code }, request_id: id, .. } if code == "room_limit" && id == "limit-before-storage")));
     let refused_room = Uuid::new_v4().to_string();
-    page.send(Message::Text(json!({"id":"room-limit","type":"open","room":{
+    page.send(Message::Text(json!({"id":"unregistered-room","type":"open","room":{
         "id":refused_room,"name":"Retained refused room","icon":"couch","access":"public","hidden":false
     }}).to_string().into())).await.unwrap();
     let native_connection = domain.connection;
@@ -2274,17 +2249,10 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
                 serde_json::from_str(&control.next().await.unwrap().unwrap().into_text().unwrap())
                     .unwrap();
             assert!(ready.get("result").is_some());
-            let policy = piik_channel_core::RoomState::new(
-                "new".into(),
-                "Saved local room".into(),
-                Default::default(),
-                Uuid::parse_str(user).unwrap(),
-                piik_channel_core::wire::RoomAccess::Public,
-                false,
-                None,
-            )
-            .unwrap();
-            admin.send(Message::Text(json!({"type":"create_room","room":piik_channel_core::host::RoomSummary::from_policy(&policy),"requestId":"create-app-room"}).to_string().into())).await.unwrap();
+            admin.send(Message::Text(json!({
+                "type":"create_room", "requestId":"create-app-room",
+                "room":{"name":"Saved local room","icon":"couch","access":"public","hidden":false}
+            }).to_string().into())).await.unwrap();
             let room = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     let frame = admin.next().await.unwrap().unwrap();

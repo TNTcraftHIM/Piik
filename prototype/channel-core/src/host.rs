@@ -26,18 +26,41 @@ pub struct RoomSummary {
     pub relay_capacity: u8,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomCreationSettings {
+    pub name: String,
+    icon: crate::wire::RoomIcon,
+    access: RoomAccess,
+    hidden: bool,
+    #[serde(default = "default_voice_bitrate")]
+    voice_bitrate: u32,
+    #[serde(default = "default_relay_capacity")]
+    relay_capacity: u8,
+}
+
+fn default_voice_bitrate() -> u32 { crate::DEFAULT_VOICE_BITRATE }
+fn default_relay_capacity() -> u8 { crate::DEFAULT_RELAY_CAPACITY }
+
+impl RoomCreationSettings {
+    pub(crate) fn assigned(self, id: String, creator_id: Uuid, has_password: bool) -> RoomSummary {
+        RoomSummary {
+            id, creator_id, has_password, name: self.name, icon: self.icon,
+            access: self.access, hidden: self.hidden, voice_bitrate: self.voice_bitrate,
+            relay_capacity: self.relay_capacity,
+        }
+    }
+}
+
+/// Settings sent to a writer after the site has allocated the room identity.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewRoom {
     pub id: String,
-    name: String,
-    icon: crate::wire::RoomIcon,
+    #[serde(flatten)]
+    settings: RoomCreationSettings,
     picture: Option<String>,
-    access: RoomAccess,
-    hidden: bool,
     password: Option<String>,
-    voice_bitrate: Option<u32>,
-    relay_capacity: Option<u8>,
     allow_service_relay: Option<bool>,
 }
 
@@ -48,36 +71,16 @@ impl NewRoom {
         picture: Option<String>,
         allow_service_relay: Option<bool>,
     ) -> Self {
-        Self {
-            id: room.id.clone(),
-            name: room.name.clone(),
-            icon: room.icon.clone(),
-            access: room.access,
-            hidden: room.hidden,
-            voice_bitrate: Some(room.voice_bitrate),
-            relay_capacity: Some(room.relay_capacity),
-            password,
-            picture,
-            allow_service_relay,
-        }
+        Self { id: room.id.clone(), settings: room.creation_settings(), password, picture, allow_service_relay }
     }
 
     pub fn into_policy(self, creator_id: Uuid) -> Result<RoomState, &'static str> {
+        let settings = self.settings;
         let mut policy = RoomState::new(
-            self.id,
-            self.name,
-            self.icon,
-            creator_id,
-            self.access,
-            self.hidden,
-            self.password,
+            self.id, settings.name, settings.icon, creator_id, settings.access, settings.hidden, self.password,
         )?;
-        if let Some(capacity) = self.relay_capacity {
-            policy.relay_capacity = capacity;
-        }
-        if let Some(bitrate) = self.voice_bitrate {
-            policy.voice_bitrate = bitrate;
-        }
+        policy.relay_capacity = settings.relay_capacity;
+        policy.voice_bitrate = settings.voice_bitrate;
         policy.appearance.picture = self.picture;
         if let Some(allowed) = self.allow_service_relay {
             policy.allow_service_relay = allowed;
@@ -88,6 +91,13 @@ impl NewRoom {
 }
 
 impl RoomSummary {
+    pub fn creation_settings(&self) -> RoomCreationSettings {
+        RoomCreationSettings {
+            name: self.name.clone(), icon: self.icon.clone(), access: self.access, hidden: self.hidden,
+            voice_bitrate: self.voice_bitrate, relay_capacity: self.relay_capacity,
+        }
+    }
+
     pub fn new_policy(
         &self,
         password: Option<String>,
@@ -312,10 +322,10 @@ pub struct DeliveryFrontier {
     pub after: Vec<Uuid>,
     pub suffix: Vec<u8>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub terminal: BTreeSet<(u8, u8)>,
+    pub terminal: BTreeSet<(usize, usize)>,
     pub bridges: Vec<u8>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub terminal_bridges: BTreeSet<(u8, u8)>,
+    pub terminal_bridges: BTreeSet<(usize, usize)>,
 }
 
 mod frontier_wire {
@@ -324,16 +334,16 @@ mod frontier_wire {
     // covers a selected service when it has no ordinary authorized recipient view.
     #[derive(Deserialize, Serialize)]
     struct Indexed {
-        source: u8,
-        waiting: Vec<u8>,
-        before: Vec<(u8, u8)>,
-        after: Vec<u8>,
+        source: usize,
+        waiting: Vec<usize>,
+        before: Vec<(usize, usize)>,
+        after: Vec<usize>,
         suffix: Vec<u8>,
         bridges: Vec<u8>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        terminal: BTreeSet<(u8, u8)>,
+        terminal: BTreeSet<(usize, usize)>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        terminal_bridges: BTreeSet<(u8, u8)>,
+        terminal_bridges: BTreeSet<(usize, usize)>,
     }
     pub fn serialize<S: serde::Serializer>(
         frontiers: &[DeliveryFrontier],
@@ -346,12 +356,8 @@ mod frontier_wire {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        if ids.len() > crate::identity::MAX_SESSIONS {
-            return Err(serde::ser::Error::custom("too many frontier endpoints"));
-        }
         let index = |id: &Uuid| {
             ids.binary_search(id)
-                .map(|i| i as u8)
                 .map_err(|_| serde::ser::Error::custom("unknown frontier endpoint"))
         };
         let mut entries = Vec::new();
@@ -381,11 +387,11 @@ mod frontier_wire {
         deserializer: D,
     ) -> Result<Vec<DeliveryFrontier>, D::Error> {
         let (ids, entries) = <(Vec<Uuid>, Vec<Indexed>)>::deserialize(deserializer)?;
-        if ids.len() > crate::identity::MAX_SESSIONS || !ids.windows(2).all(|w| w[0] < w[1]) {
+        if !ids.windows(2).all(|w| w[0] < w[1]) {
             return Err(serde::de::Error::custom("invalid frontier endpoints"));
         }
-        let lookup = |i: u8| {
-            ids.get(i as usize)
+        let lookup = |i: usize| {
+            ids.get(i)
                 .copied()
                 .ok_or_else(|| serde::de::Error::custom("unknown frontier endpoint"))
         };
@@ -441,8 +447,8 @@ impl DeliveryFrontier {
             }
         }
         for &(i, j) in &self.terminal {
-            if self.after[j as usize] == receiver && confirmed(self.after[i as usize], receiver) {
-                incoming[j as usize].push(i as usize);
+            if self.after[j] == receiver && confirmed(self.after[i], receiver) {
+                incoming[j].push(i);
             }
         }
         let Ok(index) = self.after.binary_search(&receiver) else {
@@ -468,7 +474,7 @@ impl DeliveryFrontier {
             Some(false)
         } else {
             self.terminal_bridges
-                .contains(&(row as u8, column as u8))
+                .contains(&(row, column))
                 .then_some(true)
         }
     }

@@ -624,8 +624,6 @@ export const zh = {
   "channel.error.roomRuntimeUnavailable": "未能加载房间组件。请刷新页面后重试。",
   "channel.error.pageUpdateRequired": "请刷新此页面以连接站点。",
   "channel.error.domainUpdateRequired": "请站点管理员更新托管此站点的 Piik App 或 Server。",
-  "channel.error.channelFull": "站点的同时连接数已满。请关闭不再使用的页面或 App 后重试。",
-  "channel.error.roomLimit": "站点的房间数已达上限。站点所有者可以在房间目录中移除不用的房间。",
   "channel.error.directoryStorageFailed": "房间操作已成功，但房间目录保存失败。",
   "channel.error.expectedRoomCopy": "请选择房间副本文件。完整备份请使用“恢复房间”。",
   "channel.error.domainRestoreUnconfirmed": "无法确认站点是否已恢复。请重新连接并检查站点，再决定是否重试。",

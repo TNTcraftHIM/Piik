@@ -260,7 +260,6 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
             state,
             room_data_failed: false,
             reported: HashSet::new(),
-            deadline: None,
             overflow: Arc::new(AtomicBool::new(false)),
         },
     );
@@ -526,7 +525,6 @@ async fn install_retirement_pair(
             state,
             room_data_failed: false,
             reported: HashSet::new(),
-            deadline: None,
             overflow: Arc::new(AtomicBool::new(false)),
         },
     );
@@ -2070,7 +2068,7 @@ async fn initial_candidate_overflow_retires_only_its_pair() -> Result<()> {
     plan.peer_id = Uuid::new_v4();
     f.driver.create_pair(&plan).await?;
     assert!(matches!(received.try_recv()?, Event::Candidate(id, _, None) if id == plan.id));
-    f.driver.deadlines().await;
+    f.driver.reconcile_pair_events().await;
     assert!(!f.driver.pairs.contains_key(&missed));
     assert!(f.driver.pairs.contains_key(&plan.id));
     f.close().await;
@@ -2101,7 +2099,7 @@ async fn saturated_connection_transition_retires_only_its_pair() -> Result<()> {
             Ok(())
         }).await?;
         while f.events.try_recv().is_ok() {}
-        f.driver.deadlines().await;
+        f.driver.reconcile_pair_events().await;
         ensure!(!f.driver.pairs.contains_key(&pair));
         ensure!(f.driver.pairs[&sibling].connected() && f.driver.pairs[&sibling].data.control_open());
         ensure!(std::iter::from_fn(|| f.commands.try_recv().ok()).any(|event|
@@ -2114,7 +2112,7 @@ async fn saturated_connection_transition_retires_only_its_pair() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
-    use crate::peer::{preparation::loopback_winners, tests::{driver, support::exchange}, ChannelEvent, Deadline};
+    use crate::peer::{preparation::loopback_winners, tests::{driver, support::exchange}, ChannelEvent};
     use piik_channel_core::wire::{PairInfo, UdpPreparation};
 
     fn plan(id: Uuid, peer_id: Uuid) -> PairInfo {
@@ -2168,9 +2166,6 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
         r.create_pair(&plan(id, Uuid::new_v4())).await?;
         let a = l.pairs[&id].pc.clone();
         let b = r.pairs[&id].pc.clone();
-        let expiry = |d: &crate::peer::Driver| d.pairs[&id].deadline.map(Deadline::expires);
-        let deadlines = (expiry(&l), expiry(&r));
-        ensure!(deadlines.0.is_some() && deadlines.1.is_some());
         let silent = std::net::UdpSocket::bind("[::1]:0")?;
         let local = a.create_channel("piik-room").await?;
         let Description { kind: k, sdp: s } = a.offer().await?.context("missing local offer")?;
@@ -2240,7 +2235,6 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
             ensure!(handle.call(move |e| Ok(e.rtc.direct_api().remote_dtls_fingerprint()
                 .is_some_and(|fp| fp.to_string()==expected))).await?, "peer certificate differs from original");
         }
-        ensure!(deadlines == (expiry(&l),expiry(&r)));
         exchange(&local,&remote,"left").await?;
         exchange(&remote,&local,"right").await?;
         let [(stale, addr), (peer_unused,_)] = loopback_winners(id).await?;

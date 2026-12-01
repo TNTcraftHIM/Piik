@@ -59,7 +59,7 @@ export class WatchMp4Media {
   private mediaError = () => this.fail(new Error(watchElementFailure(this.video.error) ?? "watch_media_failed"));
   private retire = () => this.close();
 
-  constructor(private video: HTMLVideoElement, private resourceId: string, private read: WatchByteReader,
+  constructor(private video: HTMLVideoElement, private resourceId: string, private read: WatchByteReader<number>,
     private first: WatchByteResult, lifetime: AbortSignal, private failed: (error: Error) => void) {
     this.signal = AbortSignal.any([this.lifetime.signal, lifetime]);
     this.signal.addEventListener("abort", this.retire, { once: true });

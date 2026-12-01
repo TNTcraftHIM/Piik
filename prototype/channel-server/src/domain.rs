@@ -180,7 +180,6 @@ impl Hub {
 #[derive(Clone)]
 pub struct Domain {
     hub: Arc<Mutex<Hub>>,
-    sockets: Arc<Semaphore>,
     room_restore: Arc<Semaphore>,
     closing: watch::Sender<bool>,
     origin: String,
@@ -199,17 +198,11 @@ async fn upgrade(
     if !allowed {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Ok(permit) = state.sockets.clone().try_acquire_owned() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
     let local_entry = origin == Some(state.origin());
     socket
         .max_message_size(piik_channel_core::wire::CHANNEL_MESSAGE_BYTES)
         .max_frame_size(piik_channel_core::wire::CHANNEL_MESSAGE_BYTES)
-        .on_upgrade(move |socket| async move {
-            let _permit = permit;
-            session(socket, state, local_entry).await;
-        })
+        .on_upgrade(move |socket| session(socket, state, local_entry))
 }
 
 async fn identify(State(domain): State<Domain>, headers: HeaderMap) -> crate::backup::ApiResult {
@@ -265,15 +258,16 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
             return;
         }
         let Command::CreateRoom {
-            room,
+            has_password,
             password,
             picture,
             allow_service_relay,
+            ..
         } = &mut request.command
         else {
             unreachable!()
         };
-        room.has_password = password.is_some();
+        *has_password = password.is_some();
         let password = password.take();
         let picture = picture.take();
         let allow_service_relay = *allow_service_relay;
@@ -616,7 +610,6 @@ impl Domain {
                 invitation,
                 room_commands: None,
             })),
-            sockets: Arc::new(Semaphore::new(2 * piik_channel_core::MAX_SESSIONS)),
             room_restore: Arc::new(Semaphore::new(1)),
             closing: watch::channel(false).0,
             origin,
@@ -735,16 +728,15 @@ impl Domain {
     }
 
     /// An explicit local operator action issues a bearer for the first Join.
-    pub fn launch_ticket(&self) -> anyhow::Result<String> {
+    pub fn launch_ticket(&self) -> String {
         // Allow time for an external browser to start and load the site.
         const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
         let mut hub = self.hub.lock().unwrap();
         let now = Instant::now();
         hub.launch_tickets.retain(|_, expiry| *expiry > now);
-        anyhow::ensure!(hub.launch_tickets.len() < piik_channel_core::MAX_SESSIONS, "Too many pending site launches");
         let ticket = Uuid::new_v4().to_string();
         hub.launch_tickets.insert(ticket.clone(), now + LAUNCH_TIMEOUT);
-        Ok(ticket)
+        ticket
     }
 
     /// Private local bootstrap only; this value never enters client state.
@@ -872,18 +864,18 @@ mod tests {
             let Command::Join { owner_key, .. } = join.command else { unreachable!() };
             owner_key.unwrap()
         };
-        let first = domain.launch_ticket().unwrap();
-        let second = domain.launch_ticket().unwrap();
+        let first = domain.launch_ticket();
+        let second = domain.launch_ticket();
         assert_ne!(first, second);
         assert_eq!(redeem(&first), owner_key);
         assert_eq!(redeem(&first), first);
         assert_eq!(redeem(&second), owner_key);
 
-        let expired = domain.launch_ticket().unwrap();
+        let expired = domain.launch_ticket();
         domain.hub.lock().unwrap().launch_tickets.insert(expired.clone(), Instant::now());
         assert_eq!(redeem(&expired), expired);
 
-        let pending = domain.launch_ticket().unwrap();
+        let pending = domain.launch_ticket();
         let (credential, mut backup) = {
             let mut hub = domain.hub.lock().unwrap();
             let join = Request::parse(&json!({"type":"join","name":"Operator","ownerKey":owner_key,
@@ -897,7 +889,7 @@ mod tests {
         backup.owner_key = "restored-owner".into();
         domain.restore(backup, &credential).unwrap();
         assert_eq!(redeem(&pending), pending);
-        assert_eq!(redeem(&domain.launch_ticket().unwrap()), "restored-owner");
+        assert_eq!(redeem(&domain.launch_ticket()), "restored-owner");
         drop(domain);
         let domain = Domain::open(directory.path(), None, "http://127.0.0.1:8787".into(), None, vec![]).unwrap();
         assert_eq!(domain.identity(), identity);
@@ -963,7 +955,7 @@ mod tests {
             None,
         )
         .unwrap();
-        hub.request(connection, request(json!({"type":"create_room","room":RoomSummary::from_policy(&policy),"requestId":"create"})));
+        hub.request(connection, request(json!({"type":"create_room","room":RoomSummary::from_policy(&policy).creation_settings(),"requestId":"create"})));
         policy.id = drain(&mut receiver)
             .into_iter()
             .find_map(|event| match event {

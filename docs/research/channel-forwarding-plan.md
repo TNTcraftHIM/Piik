@@ -76,37 +76,25 @@ confirmed pairs that the room authorizes and the payload can use. A relay
 assignment also requires capacity at the sending endpoint.
 [TransportBook](../../prototype/channel-core/src/transport.rs)
 
-The signaling authority supplies eligible candidates on demand. With n endpoints
-a full mesh has n(n−1)/2 pairs and n−1 neighbors per endpoint. Keeping at
-most d pending or established pairs per endpoint bounds the total by floor(nd/2).
-The channel ranks connection demand; `TransportBook` owns physical admission
-and retirement. Its physical resource budget is independent of the user's
-per-kind forwarding limit. A small channel can become fully connected through actual demand.
+The signaling authority supplies eligible candidates on demand. The channel
+ranks activity needs, room interest and sparse standby proposals.
+`TransportBook` coalesces uses of the same physical pair and retires it after
+its last use. Room policy and personal forwarding settings govern which
+payload an endpoint carries. A small channel can become fully connected through actual demand.
 Room entry and playback can proceed as soon as their own requirements are met. Idle
 connections still use device resources. The pool can build redundancy where
-a single departing relay would separate peers, and retire unused edges under
-pressure. Admission and retention give active demand priority, then
-common-room interest, then channel-wide standby.
+a single departing relay would separate peers.
 
-A pending or established pair occupies one connection slot at each endpoint,
-regardless of how many rooms or activities use it. Requests are coalesced before
-admission. Admission reserves capacity at both endpoints before it releases any
-lower-priority resource, so unused standby is reclaimed only when both endpoints
-can admit the replacement; otherwise the demand waits for a later capacity change.
-Capacity waiting is not a failed ICE attempt. Automatic admission does not evict
-healthy business paths to make room for new demand. During replacement, count
-each distinct pending or established pair once across the current and candidate
-paths. Release the old activity's use after delivery on the new path is confirmed.
-These slots bound assigned peer connections, not the sockets used inside a
-Native preparation attempt; the transport adapter owns those existing limits.
-[Connection resource accounting](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md#the-transient-scope)
+A pending or established pair serves its room and activity uses together.
+During replacement the activity releases its old use after delivery on the
+new path is confirmed. The transport adapter owns the sockets used by Native
+preparation.
 
-Discovery admission uses each endpoint's physical connection budget. A pair
-eligible for coordinated UDP preparation also observes two pending preparation
+A pair eligible for coordinated UDP preparation observes two pending preparation
 trials per endpoint. The same eligibility check grants preparation and accounts
 for these trials. Standby attempts can run concurrently within the same
 endpoint budgets. Each attempt
-keeps its own socket generations, deadline and recovery evidence in TransportBook.
+keeps its current signaling sockets and recovery evidence in TransportBook.
 In-flight completions protect their confirmed prefixes
 together; withdrawing one use cannot remove another activity's path.
 
@@ -114,16 +102,15 @@ Within each priority, try candidates without a current-generation failure first,
 then eligible retries in retry-deadline order. Required recovery of a previously
 confirmed active-demand connection comes first; a previously confirmed
 common-room or standby connection keeps its ordinary rank. An admitted completion keeps its
-attempt allowance. This order favors first connection under continuing arrivals;
-it does not promise fairness under unlimited demand or occupied physical capacity.
+attempt allowance. This order favors first connection under continuing arrivals.
 Per-peer and aggregate dialing limits are separate in
 [libp2p's dial limiter](https://github.com/libp2p/go-libp2p/blob/v0.41.1/p2p/net/swarm/limiter.go).
 ICE check scheduling remains with the transport library.
 [RFC 8445 scheduling](https://www.rfc-editor.org/rfc/rfc8445.html#section-6.1.4.2)
 [Concurrent admission controls](./network-lab.md#concurrent-connection-admission)
 
-The channel owns physical admission, attempt deadlines and connection failure
-generations. A room retains authorized delivery intent while no complete path
+The channel owns physical admission and the signaling generation of a reported
+connection failure. A room retains authorized delivery intent while no complete path
 is confirmed. Once a complete authorized path is confirmed, the room creates a
 payload candidate and starts its delivery-preparation deadline. Existing
 delivery continues during an optional replacement. Room preparation does not
@@ -145,13 +132,9 @@ successful transport proof publishes the edge to eligible room views
 immediately, even while the first activity is still using its old route.
 A later activity can reuse it while it is live. Ending a flow releases its
 own use. Leaving a room releases its standby interest. Losing a room grant
-retires the flows that require it. The pool keeps useful standby edges
-within its resource allowance and closes a pair when its last use ends.
+retires the flows that require it. The pool keeps useful standby edges and
+closes a pair when its last use ends.
 
-Ordinary endpoints admit up to 64 pending or established pairs; the
-[idle cost measurement](./network-lab.md#idle-physical-connection-cost) gives
-the cost of that many. A registered service admits up to MAX_SESSIONS minus one,
-so it can connect to every other session.
 In each channel or room scope, standby tries each endpoint's two ring
 neighbors and, after a failure, the next endpoint in that direction. DFS components
 and low-link information identify useful sparse links. Business repair can try
@@ -161,7 +144,7 @@ sessions in RoomProjection.relaySessionIds. Discovery uses this set directly.
 If forwarding grants or capacity refusals leave an activity without a directed
 path, the room supplies eligible missing connections between its usable source
 and recipient paths. These paths are shared across the activity's waiting
-receivers. The channel applies its current connection budget and cooldown to
+receivers. The channel applies its preparation and retry rules to
 ordered alternatives, stopping when one is admitted. Both endpoint confirmations
 are required; the channel retains the completed path until the room grants its
 payload use. Room output keeps its complete authority reply and adds only the
@@ -289,10 +272,8 @@ priority. Healthy selected flows can continue under their existing grants.
 A new assignment requires confirmation on both current signaling connections.
 During a failure episode, the pool remembers prior reachability for the same
 endpoint generations across repeated unconfirmed attempts. That history guides
-restoration. An admitted attempt has its own physical preparation window. To
-complete a path, admission checks both slots for the new pair while protecting
-its confirmed prefix and healthy uses. It can reclaim unleased partial paths
-from competing demands.
+restoration. An admitted attempt has its own physical preparation window.
+Completing a path retains its confirmed prefix and healthy uses.
 
 A owns one screen publication and B owns another. A's screen can go directly
 from A to B along their existing pair. B's screen can travel back along B to
@@ -389,7 +370,7 @@ can supply passive candidates while the runtime keeps useful connections active.
 [Biconnected components, Hopcroft and Tarjan](https://doi.org/10.1145/362248.362272) · [Connectivity augmentation](https://doi.org/10.1137/0205044) · [HyParView](https://asc.di.fct.unl.pt/~jleitao/pdf/HyParView.pdf)
 
 Missing pairs are reconsidered on membership, network or demand changes, and
-retries stay within the endpoint's connection budget. A trial and a
+retries follow the current connection generation. A trial and a
 standby edge both use local resources. Retire stale generations and pending
 attempts through the existing pair lifecycle. Application route selection
 runs for each source on the confirmed, authorized graph.
@@ -400,8 +381,7 @@ attempt is pending, a missing relay link may use capacity left after necessary
 work. Such an optional attempt yields to later necessary work; another activity's
 use or an existing lease keeps its protection. The direct attempt continues.
 After direct failure, ordinary repair can try missing links in turn.
-Each trial has its own deadline. Once a
-pair is confirmed, other waiting activities can use the trial slot. Ending the
+Once a pair is confirmed, other waiting activities can use the trial slot. Ending the
 subscription or losing room access releases the segments held for that request.
 Any other authorized use of the same connection continues.
 [Four-browser comparison of on-demand and early relay preparation](./network-lab.md#slow-direct-signaling-and-early-relay-preparation)
@@ -451,8 +431,8 @@ given endpoints has at most one candidate per other eligible room member.
 Try the confirmed route immediately. For discovery, prefer a candidate
 that can complete a needed path. Coalesce live attempts for the same
 pair. Among equally useful candidates try another eligible pair before
-repeating a failed one under the same network conditions. Use the pool's
-connection and retry budgets and allow a permitted service relay to
+repeating a failed one under the same network conditions. Apply the pool's
+preparation and retry rules and allow a permitted service relay to
 deliver during discovery. When a search ends without a route, report its
 current result. Changes in membership, evidence or capacity can resume it.
 The wider channel can supply rendezvous contacts while the room grant

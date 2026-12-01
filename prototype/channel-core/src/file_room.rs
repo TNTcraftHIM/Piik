@@ -391,11 +391,11 @@ mod tests {
             ..ByteReply::default()
         };
         let sends = sender.read_result(*request_id, reply);
-        let [ByteEffect::SendChunk { frame, .. }] = sends.as_slice() else {
+        let [ByteEffect::SendReply { frames, .. }] = sends.as_slice() else {
             panic!("resumed sender chunk")
         };
         assert!(
-            matches!(receiver.chunk(holder,frame).unwrap().as_slice(),[ByteEffect::Write{bytes,..}] if bytes==b"abc")
+            matches!(receiver.chunk(holder, &frames.clone().next().unwrap()).unwrap().as_slice(),[ByteEffect::Write{bytes,..}] if bytes==b"abc")
         );
         assert!(matches!(
             receiver.written(&key, 0, 3).as_slice(),

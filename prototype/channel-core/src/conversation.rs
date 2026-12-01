@@ -10,16 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-/// One pair's bounded application queue accommodates the replies to every request one
-/// peer may have open at a session, which byte delivery bounds.
-pub const fn data_queue_frames(bulk: bool) -> usize {
-    use crate::byte_delivery::{MAX_RANGES, RANGE_FRAMES};
-    if bulk {
-        MAX_RANGES * RANGE_FRAMES
-    } else {
-        MAX_RANGES * 4
-    }
-}
+/// Pending messages on the reliable control lane. Bulk writers keep reply cursors.
+pub const CONTROL_QUEUE: usize = crate::byte_delivery::MAX_RANGES * 4;
 
 pub const CONTROL_FRAME_BYTES: usize = 32768;
 pub const CONVERSATION_FRAME_BYTES: usize = 1024 * 1024;

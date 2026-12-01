@@ -136,7 +136,7 @@ impl RoomNetwork {
         let summary = piik_channel_core::host::RoomSummary::from_policy(&policy);
         let created = self.command(
             connection,
-            json!({"type":"create_room", "room":summary, "requestId":"new-room"}),
+            json!({"type":"create_room", "room":summary.creation_settings(), "hasPassword":summary.has_password, "requestId":"new-room"}),
         );
         policy.id = created
             .events

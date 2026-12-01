@@ -1,3 +1,4 @@
+import type { LaneData } from "./byte-delivery";
 import { currentCandidateGeneration } from "../webrtc/linear-ice-candidate";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
 import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
@@ -322,7 +323,7 @@ export class ChannelMedia {
     return [...this.peerRuntimes()].some(peer => peer.plan.peerId === peerId && peer.transport.isFileDataReady(roomId));
   }
 
-  sendData(peerId: string, kind: "control" | "chunk", data: string | Uint8Array, labels?: readonly string[]): Promise<void> {
+  sendData(peerId: string, kind: "control" | "chunk", data: LaneData, labels?: readonly string[]): Promise<void> {
     const peer = [...this.peerRuntimes()].find(peer => peer.plan.peerId === peerId && peer.plan.rooms.length);
     if (!peer) return Promise.reject(new Error("peer_data_unavailable"));
     return peer.transport.sendData(kind, data, labels).catch(error => {

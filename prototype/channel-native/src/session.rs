@@ -1866,7 +1866,7 @@ impl Session {
                                     let request_id = Uuid::new_v4().to_string();
                                     creating.push((
                                         request_id.clone(),
-                                        RoomSummary::from_policy(&policy),
+                                        RoomSummary::from_policy(&policy).creation_settings(),
                                     ));
                                     self.opening.insert(
                                         file.id.clone(),
@@ -2030,6 +2030,7 @@ impl Session {
                         socket,
                         &Command::CreateRoom {
                             room,
+                            has_password: false,
                             picture: None,
                             password: None,
                             allow_service_relay: None,

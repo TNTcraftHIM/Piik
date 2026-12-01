@@ -1,5 +1,5 @@
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, LoaderContext, LoaderResponse, LoaderStats, RetryConfig } from "hls.js";
-import { mediaFragmentBytes, mediaManifestBytes } from "../../shared/media-resource";
+import { mediaFragmentBytes } from "../../shared/media-resource";
 import { windowWatchReads, type WatchByteReader, type WatchReadDeadline } from "./watch-resource";
 import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
 
@@ -91,7 +91,14 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
       if (!Number.isSafeInteger(start) || start < 0 || requestedEnd !== undefined && (!Number.isSafeInteger(requestedEnd) || requestedEnd <= start))
         throw new Error("invalid_watch_range");
       // A live playlist is one atomic response; stat-then-range reads could mix revisions.
-      const text = context.responseType !== "arraybuffer";
+      if (context.responseType !== "arraybuffer") {
+        if (requestedEnd !== undefined) throw new Error("invalid_watch_range");
+        const snapshot = await read(id, 0, null, signal);
+        signal.throwIfAborted(); first();
+        if (!snapshot.eof || snapshot.totalSize !== snapshot.bytes.length) throw new Error("watch_media_truncated");
+        this.stats.total = this.stats.loaded = snapshot.bytes.length;
+        return new TextDecoder().decode(snapshot.bytes);
+      }
       const firstLength = Math.min(WATCH_READ_SIZE, (requestedEnd ?? Infinity) - start);
       const initial = await read(id, start, firstLength, signal);
       signal.throwIfAborted(); first();
@@ -99,17 +106,17 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
       if (size === null || !Number.isSafeInteger(size) || size < 0) throw new Error("watch_media_size_unavailable");
       const end = requestedEnd ?? size;
       if (end > size || start > end) throw new Error("watch_media_truncated");
-      if (end - start > (text ? mediaManifestBytes() : mediaFragmentBytes())) throw new Error("watch_resource_limit");
+      if (end - start > mediaFragmentBytes()) throw new Error("watch_resource_limit");
       const bytes = new Uint8Array(end - start);
       this.stats.total = bytes.length;
-      if (initial.bytes.length !== Math.min(end - start, firstLength) || (text && (start !== 0 || initial.eof !== (initial.bytes.length === size))))
+      if (initial.bytes.length !== Math.min(end - start, firstLength))
         throw new Error("watch_media_truncated");
       bytes.set(initial.bytes);
       const next = start + initial.bytes.length;
       this.stats.loaded = initial.bytes.length;
       for await (const window of readWatchWindows(read, id, { start: next, end, size }, signal, length => { this.stats.loaded += length; }))
         bytes.set(window.bytes, window.offset - start);
-      return context.responseType === "arraybuffer" ? bytes.buffer : new TextDecoder().decode(bytes);
+      return bytes.buffer;
     }
 
     private finish(): boolean {

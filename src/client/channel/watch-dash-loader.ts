@@ -10,7 +10,7 @@ import { readWatchWindows } from "./watch-read-windows";
 export function attachWatchDashReader(
   library: typeof shaka,
   player: shaka.Player,
-  read: WatchByteReader,
+  read: WatchByteReader<number>,
   deadline: WatchReadDeadline,
   lifetime: AbortSignal,
 ) {

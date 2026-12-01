@@ -4,7 +4,7 @@ import type { WatchByteReader } from "./watch-resource";
 export const WATCH_READ_SIZE = 65536;
 
 /** One window of adjacent reads, shared with the caller's player-wide read limiter. */
-export async function* readWatchWindows(read: WatchByteReader, resourceId: string,
+export async function* readWatchWindows(read: WatchByteReader<number>, resourceId: string,
   range: { start: number; end: number; size: number }, signal: AbortSignal,
   received?: (length: number) => void): AsyncGenerator<{ offset: number; bytes: Uint8Array }> {
   const controller = new AbortController();

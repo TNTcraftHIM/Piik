@@ -586,7 +586,7 @@ impl Plan {
                     continue;
                 };
                 if allowed(from, to) {
-                    let arc = (i as u8, j as u8);
+                    let arc = (i, j);
                     if helpers.get(&to) == Some(&from) {
                         terminal.insert(arc);
                     } else {
@@ -607,7 +607,7 @@ impl Plan {
                 {
                     let bit = i * after.len() + j;
                     if helpers.get(&to) == Some(&from) {
-                        terminal_bridges.insert((i as u8, j as u8));
+                        terminal_bridges.insert((i, j));
                     } else {
                         bridges[bit / 8] |= 1 << (bit % 8);
                     }

@@ -627,9 +627,9 @@ fn deliver_repaired_file(network: &RoomNetwork, peers: [(Uuid, Uuid); 3]) {
             ByteEffect::SendControl { peer, control } => {
                 (peer, nodes.get_mut(&peer).unwrap().control(from, control))
             }
-            ByteEffect::SendChunk { peer, frame, .. } => (
+            ByteEffect::SendReply { peer, frames, .. } => (
                 peer,
-                nodes.get_mut(&peer).unwrap().chunk(from, &frame).unwrap(),
+                frames.flat_map(|frame| nodes.get_mut(&peer).unwrap().chunk(from, &frame).unwrap()).collect(),
             ),
             ByteEffect::Read {
                 offset,
@@ -639,7 +639,7 @@ fn deliver_repaired_file(network: &RoomNetwork, peers: [(Uuid, Uuid); 3]) {
             } => {
                 assert_eq!(from, source_id);
                 let reply = ByteReply {
-                    bytes: bytes[offset as usize..offset as usize + length].to_vec(),
+                    bytes: bytes[offset as usize..offset as usize + length.unwrap()].to_vec(),
                     ..ByteReply::default()
                 };
                 (

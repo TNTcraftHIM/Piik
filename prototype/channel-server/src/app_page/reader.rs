@@ -15,8 +15,22 @@ use std::{
 use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
-const MAX_MANIFEST: usize = piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES;
-const MAX_RESOURCES: usize = 32768;
+const MAX_MPD: usize = piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES;
+pub(super) fn memory_read(bytes: &[u8], mime: &str, offset: u64, length: Option<u32>) -> Result<ReadResult> {
+    let start = usize::try_from(offset).unwrap_or(usize::MAX).min(bytes.len());
+    let end = match length {
+        Some(0) => bail!("invalid_watch_range"),
+        Some(length) => start.saturating_add(length as usize).min(bytes.len()),
+        None if offset == 0 && mime == "application/vnd.apple.mpegurl" => bytes.len(),
+        None => bail!("invalid_watch_range"),
+    };
+    Ok(ReadResult {
+        media_type: Some(mime.to_owned()),
+        total_size: Some(bytes.len() as u64),
+        bytes: bytes[start..end].to_vec(),
+        eof: end == bytes.len(),
+    })
+}
 
 fn request_failure(error: reqwest::Error) -> anyhow::Error {
     let code = if error.is_timeout() {
@@ -93,7 +107,7 @@ impl OriginReader {
         length: u32,
     ) -> Result<ReadResult> {
         ensure!(self.context.size.is_some_and(|size| offset < size), "invalid_watch_range");
-        self.read(self.root, offset, length).await
+        self.read(self.root, offset, Some(length)).await
     }
 
     pub async fn prepare(
@@ -107,19 +121,10 @@ impl OriginReader {
     pub(super) async fn prove_root(&self) -> Result<()> {
         let root = self.root;
         // Prove the root before replacing an active source lease.
-        self
-            .read(
-                root,
-                0,
-                if self.context.format == Format::Hls {
-                    RANGE_BYTES as u32
-                } else {
-                    1
-                },
-            )
-            .await?;
+        let length = (self.context.format != Format::Hls).then_some(1);
+        self.read(root, 0, length).await?;
         if self.context.format == Format::File && self.context.size.is_some_and(|size| size > 1) {
-            self.read(root, 1, 1).await?;
+            self.read(root, 1, Some(1)).await?;
         }
         Ok(())
     }
@@ -229,8 +234,8 @@ impl OriginReader {
         );
         Ok(response)
     }
-    async fn window(&self, id: Uuid, offset: u64, length: u32) -> Result<ReadResult> {
-        ensure!(length > 0 && length as usize <= RANGE_BYTES, "invalid_watch_range");
+    async fn window(&self, id: Uuid, offset: u64, length: Option<u32>) -> Result<ReadResult> {
+        ensure!(length.map_or(offset == 0, |n| n > 0 && n as usize <= RANGE_BYTES), "invalid_watch_range");
         let resource = {
             let mut resources = self.resources.lock().await;
             maintain(&mut resources, Instant::now());
@@ -240,16 +245,7 @@ impl OriginReader {
                 .ok_or_else(|| anyhow!("watch_resource_unavailable"))?
         };
         match resource {
-            Resource::Memory { bytes, mime_type } => {
-                let start = (offset as usize).min(bytes.len());
-                let end = start.saturating_add(length as usize).min(bytes.len());
-                Ok(ReadResult {
-                    media_type: Some(mime_type),
-                    total_size: Some(bytes.len() as u64),
-                    bytes: bytes[start..end].to_vec(),
-                    eof: end == bytes.len(),
-                })
-            }
+            Resource::Memory { bytes, mime_type } => memory_read(&bytes, &mime_type, offset, length),
             Resource::Playlist {
                 url,
                 snapshot,
@@ -257,7 +253,7 @@ impl OriginReader {
             } => {
                 ensure!(
                     !snapshot.as_ref().is_some_and(|s| s.live)
-                        || (offset == 0 && length as usize == RANGE_BYTES),
+                        || length.is_none(),
                     "watch_live_hls_atomic_read_required"
                 );
                 let snapshot = match snapshot {
@@ -265,20 +261,10 @@ impl OriginReader {
                     _ => self.playlist(id, &url, reload).await?,
                 };
                 ensure!(
-                    !snapshot.live || (offset == 0 && length as usize == RANGE_BYTES),
+                    !snapshot.live || length.is_none(),
                     "watch_live_hls_atomic_read_required"
                 );
-                let bytes = snapshot.bytes;
-                let start = usize::try_from(offset)
-                    .unwrap_or(usize::MAX)
-                    .min(bytes.len());
-                let end = start.saturating_add(length as usize).min(bytes.len());
-                Ok(ReadResult {
-                    media_type: Some("application/vnd.apple.mpegurl".into()),
-                    total_size: Some(bytes.len() as u64),
-                    bytes: bytes[start..end].to_vec(),
-                    eof: end == bytes.len(),
-                })
+                memory_read(&snapshot.bytes, "application/vnd.apple.mpegurl", offset, length)
             }
             Resource::File {
                 url,
@@ -286,6 +272,7 @@ impl OriginReader {
                 retention,
                 validator,
             } => {
+                let length = length.ok_or_else(|| anyhow!("invalid_watch_range"))?;
                 if let Some(size) = size {
                     if offset >= size {
                         return Ok(ReadResult {
@@ -428,16 +415,14 @@ impl OriginReader {
         let mut response = self.response(url, 0, None).await?;
         ensure!(response.status().is_success(), "watch_media_unavailable");
         ensure!(
-            response
-                .content_length()
-                .is_none_or(|size| size <= MAX_MANIFEST as u64),
+            self.context.format != Format::Dash || response.content_length().is_none_or(|size| size <= MAX_MPD as u64),
             "watch_manifest_limit"
         );
         let resolved_url = response.url().clone();
         let mut bytes = vec![];
         while let Some(chunk) = response.chunk().await.map_err(request_failure)? {
             ensure!(
-                bytes.len() + chunk.len() <= MAX_MANIFEST,
+                self.context.format != Format::Dash || bytes.len() + chunk.len() <= MAX_MPD,
                 "watch_manifest_limit"
             );
             bytes.extend_from_slice(&chunk);
@@ -462,30 +447,15 @@ impl OriginReader {
         let (resolved_url, bytes) = self.read_manifest(url).await?;
         let mut resources = self.resources.lock().await;
         maintain(&mut resources, Instant::now());
-        // Validate/admit into a bounded transaction; failed rewrites leave the old graph intact.
-        let mut next = resources.clone();
-        let snapshot = rewrite(&bytes, &resolved_url, &mut next, was_live)?;
-        let retained: usize = next
-            .iter()
-            .filter(|(key, _)| **key != id)
-            .map(|(_, r)| match r {
-                Resource::Playlist {
-                    snapshot: Some(s), ..
-                } => s.bytes.len(),
-                _ => 0,
-            })
-            .sum();
-        ensure!(
-            retained + snapshot.bytes.len() <= 16 * 1024 * 1024,
-            "watch_manifest_limit"
-        );
+        // rewrite publishes its pending resources only after validation succeeds.
+        let snapshot = rewrite(&bytes, &resolved_url, &mut resources, was_live)?;
         for (child, grace) in &snapshot.children {
-            if let Some(Resource::File { retention, .. }) = next.get_mut(child) {
+            if let Some(Resource::File { retention, .. }) = resources.get_mut(child) {
                 retention.grace = retention.grace.max(*grace);
                 retention.until = None;
             }
         }
-        next.insert(
+        resources.insert(
             id,
             Resource::Playlist {
                 url: url.clone(),
@@ -493,8 +463,7 @@ impl OriginReader {
                 reload: reload.clone(),
             },
         );
-        maintain(&mut next, Instant::now());
-        *resources = next;
+        maintain(&mut resources, Instant::now());
         Ok(snapshot)
     }
 }
@@ -503,7 +472,7 @@ impl Reader for OriginReader {
         &self,
         id: Uuid,
         offset: u64,
-        length: u32,
+        length: Option<u32>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(self.source_operation(self.window(id, offset, length)))
     }
@@ -688,10 +657,6 @@ fn rewrite(
         let id = if let Some(id) = existing {
             id
         } else {
-            ensure!(
-                resources.len() + pending.len() < MAX_RESOURCES,
-                "watch_resource_limit"
-            );
             let id = Uuid::new_v4();
             known.insert(url.as_str().to_owned(), id);
             pending.insert(
@@ -767,11 +732,6 @@ fn rewrite(
     }
     let mut rewritten = vec![];
     playlist.write_to(&mut rewritten)?;
-    ensure!(rewritten.len() <= MAX_MANIFEST, "watch_manifest_limit");
-    ensure!(
-        !(live || was_live) || rewritten.len() <= RANGE_BYTES,
-        "watch_manifest_limit"
-    );
     resources.extend(pending);
     Ok(Snapshot {
         bytes: Arc::new(rewritten),
@@ -813,6 +773,11 @@ mod tests {
                 .header("content-encoding", "gzip")
                 .body(Body::empty())
                 .unwrap();
+        }
+        if path == "/long.m3u8" {
+            let title = "a".repeat(1024 * 1024);
+            return Response::builder().header("content-type", "application/vnd.apple.mpegurl")
+                .body(Body::from(format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:00Z\n#EXTINF:2,{title}\nsegment.ts\n"))).unwrap();
         }
         if path == "/master.m3u8" {
             return Response::builder()
@@ -1022,13 +987,13 @@ mod tests {
         let (ctx, _page, _) = context(format!("{base}/live.m3u8"), Format::Hls, None);
         let (_stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-        let first = reader.read(reader.root, 0, 65536).await.unwrap();
+        let first = reader.read(reader.root, 0, None).await.unwrap();
         assert!(first.eof);
         assert_eq!(first.total_size, Some(first.bytes.len() as u64));
         let old = segment_ids(&first.bytes);
         assert_eq!(
             reader
-                .read(reader.root, 0, 1)
+                .read(reader.root, 0, Some(1))
                 .await
                 .unwrap_err()
                 .to_string(),
@@ -1043,14 +1008,14 @@ mod tests {
                 reload: Arc::new(Mutex::new(())),
             },
         );
-        let other = reader.read(sibling, 0, 65536).await.unwrap();
+        let other = reader.read(sibling, 0, None).await.unwrap();
         assert_eq!(segment_ids(&other.bytes), old);
         state.sequence.store(1, SeqCst);
-        let next = reader.read(reader.root, 0, 65536).await.unwrap();
+        let next = reader.read(reader.root, 0, None).await.unwrap();
         let current = segment_ids(&next.bytes);
         assert_eq!(old[1], current[0]);
         assert_ne!(first.bytes, next.bytes);
-        assert!(!reader.read(old[0], 0, 32).await.unwrap().bytes.is_empty());
+        assert!(!reader.read(old[0], 0, Some(32)).await.unwrap().bytes.is_empty());
         // Another rendition's current window keeps the same exact resource alive.
         maintain(
             &mut *reader.resources.lock().await,
@@ -1068,12 +1033,12 @@ mod tests {
             maintain(&mut graph, Instant::now() + Duration::from_secs(7));
         }
         assert_eq!(
-            reader.read(old[0], 0, 1).await.unwrap_err().to_string(),
+            reader.read(old[0], 0, Some(1)).await.unwrap_err().to_string(),
             "watch_resource_unavailable"
         );
         for sequence in 2..30 {
             state.sequence.store(sequence, SeqCst);
-            let read = reader.read(reader.root, 0, 65536).await.unwrap();
+            let read = reader.read(reader.root, 0, None).await.unwrap();
             assert!(read.eof);
             maintain(
                 &mut *reader.resources.lock().await,
@@ -1082,11 +1047,11 @@ mod tests {
             assert!(reader.resources.lock().await.len() <= 3);
         }
         state.ended.store(true, SeqCst);
-        let final_bytes = reader.read(reader.root, 0, 65536).await.unwrap().bytes;
+        let final_bytes = reader.read(reader.root, 0, None).await.unwrap().bytes;
         let fetched = state.reads.load(SeqCst);
         state.sequence.store(100, SeqCst);
         assert_eq!(
-            reader.read(reader.root, 0, 65536).await.unwrap().bytes,
+            reader.read(reader.root, 0, None).await.unwrap().bytes,
             final_bytes
         );
         assert_eq!(state.reads.load(SeqCst), fetched);
@@ -1099,26 +1064,26 @@ mod tests {
         let (ctx, page, _) = context(format!("{base}/live.m3u8"), Format::Hls, None);
         let (_stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-        let old = segment_ids(&reader.read(reader.root, 0, 65536).await.unwrap().bytes);
+        let old = segment_ids(&reader.read(reader.root, 0, None).await.unwrap().bytes);
         for code in [404, 410] {
             state.status.store(code, SeqCst);
-            assert!(reader.read(reader.root, 0, 65536).await.is_err());
+            assert!(reader.read(reader.root, 0, None).await.is_err());
             assert!(reader.resources.lock().await.contains_key(&old[0]));
         }
         state.status.store(0, SeqCst);
-        reader.read(old[1], 0, 32).await.unwrap();
+        reader.read(old[1], 0, Some(32)).await.unwrap();
         state.file_size.store(129, SeqCst);
         assert!(
-            reader.read(old[1], 0, 32).await.is_err(),
+            reader.read(old[1], 0, Some(32)).await.is_err(),
             "a growing file cannot change total size under one admitted resource"
         );
         state.file_size.store(0, SeqCst);
         state.slow_manifest.store(true, SeqCst);
         let reading = reader.clone();
-        let reload = tokio::spawn(async move { reading.read(reading.root, 0, 65536).await });
+        let reload = tokio::spawn(async move { reading.read(reading.root, 0, None).await });
         state.entered.notified().await;
         // Unrelated segment I/O proceeds while the manifest is held at the origin.
-        tokio::time::timeout(Duration::from_secs(1), reader.read(old[1], 0, 32))
+        tokio::time::timeout(Duration::from_secs(1), reader.read(old[1], 0, Some(32)))
             .await
             .unwrap()
             .unwrap();
@@ -1136,14 +1101,14 @@ mod tests {
         let (ctx, _page, _) = context(format!("{base}/live.m3u8"), Format::Hls, None);
         let (_stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-        let old = segment_ids(&reader.read(reader.root, 0, 65536).await.unwrap().bytes)[0];
+        let old = segment_ids(&reader.read(reader.root, 0, None).await.unwrap().bytes)[0];
         state.slow_manifest.store(true, SeqCst);
         let reading = reader.clone();
-        let segment = tokio::spawn(async move { reading.read(old, 0, 32).await });
+        let segment = tokio::spawn(async move { reading.read(old, 0, Some(32)).await });
         state.entered.notified().await;
         state.slow_manifest.store(false, SeqCst);
         state.sequence.store(2, SeqCst);
-        reader.read(reader.root, 0, 65536).await.unwrap();
+        reader.read(reader.root, 0, None).await.unwrap();
         maintain(
             &mut *reader.resources.lock().await,
             Instant::now() + Duration::from_secs(60),
@@ -1307,10 +1272,10 @@ mod tests {
         let (ctx, _page, _) = context(format!("{base}/./replace#local"), Format::File, Some(128));
         let (_stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-        assert_eq!(reader.read(reader.root, 0, 2).await.unwrap().bytes, [1, 1]);
+        assert_eq!(reader.read(reader.root, 0, Some(2)).await.unwrap().bytes, [1, 1]);
         assert_eq!(
             reader
-                .read(reader.root, 2, 2)
+                .read(reader.root, 2, Some(2))
                 .await
                 .err()
                 .unwrap()
@@ -1321,16 +1286,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn complete_live_playlist_read_preserves_the_rewritten_tail() {
+        let (base, server) = fixture().await;
+        let (ctx, _page, _) = context(format!("{base}/long.m3u8"), Format::Hls, None);
+        let (_stop, stopped) = watch::channel(false);
+        let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
+        let snapshot = reader.read(reader.root, 0, None).await.unwrap();
+        assert!(snapshot.eof && snapshot.bytes.len() > 1024 * 1024);
+        assert_eq!(snapshot.total_size, Some(snapshot.bytes.len() as u64));
+        let children = segment_ids(&snapshot.bytes);
+        assert_eq!(children.len(), 1);
+        assert!(reader.read(children[0], 0, None).await.is_err());
+        assert_eq!(reader.read(children[0], 0, Some(1)).await.unwrap().bytes.len(), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn static_playlist_child_rejects_replacement_between_ranges() {
         let (base, server) = fixture().await;
         let (ctx, _page, _) = context(format!("{base}/replace.m3u8"), Format::Hls, None);
         let (_stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-        let manifest = reader.read(reader.root, 0, 65536).await.unwrap();
+        let manifest = reader.read(reader.root, 0, Some(65536)).await.unwrap();
         let child = segment_ids(&manifest.bytes)[0];
-        assert_eq!(reader.read(child, 0, 2).await.unwrap().bytes, [1, 1]);
+        assert_eq!(reader.read(child, 0, Some(2)).await.unwrap().bytes, [1, 1]);
         assert_eq!(
-            reader.read(child, 2, 2).await.unwrap_err().to_string(),
+            reader.read(child, 2, Some(2)).await.unwrap_err().to_string(),
             "watch_media_unavailable"
         );
         server.abort();
@@ -1342,7 +1323,7 @@ mod tests {
             let (ctx, _page, _) = context(format!("{base}/{path}"), Format::File, Some(128));
             let (_stop, stopped) = watch::channel(false);
             let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-            let read = reader.read(reader.root, 2, 2).await;
+            let read = reader.read(reader.root, 2, Some(2)).await;
             if path == "redirect-version" {
                 assert_eq!(read.err().unwrap().to_string(), "watch_media_unavailable");
             } else {
@@ -1358,7 +1339,7 @@ mod tests {
         let (stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
         let offset = 150 * 1024 * 1024;
-        let data = reader.read(reader.root, offset, 65536).await.unwrap();
+        let data = reader.read(reader.root, offset, Some(65536)).await.unwrap();
         assert_eq!(data.bytes.len(), 65536);
         assert_eq!(data.total_size, Some(200 * 1024 * 1024));
         assert!(!data.eof);
@@ -1368,7 +1349,7 @@ mod tests {
             .enumerate()
             .all(|(i, b)| *b == ((offset + i as u64) % 251) as u8));
         let eof = reader
-            .read(reader.root, 200 * 1024 * 1024, 65536)
+            .read(reader.root, 200 * 1024 * 1024, Some(65536))
             .await
             .unwrap();
         assert!(eof.eof && eof.bytes.is_empty());
@@ -1378,14 +1359,14 @@ mod tests {
                 id,
                 Resource::file(url::Url::parse(&format!("{base}/{path}")).unwrap(), None),
             );
-            assert!(reader.read(id, 10, 64).await.is_err(), "{path}");
+            assert!(reader.read(id, 10, Some(64)).await.is_err(), "{path}");
         }
         let id = Uuid::new_v4();
         reader.resources.lock().await.insert(
             id,
             Resource::file(url::Url::parse(&format!("{base}/slow")).unwrap(), None),
         );
-        let work = reader.read(id, 0, 64);
+        let work = reader.read(id, 0, Some(64));
         let cancel = async {
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
             page.send_replace(true);
@@ -1401,7 +1382,7 @@ mod tests {
         let (ctx, _page, _) = context(format!("{base}/master.m3u8"), Format::Hls, None);
         let (_stop, stopped) = watch::channel(false);
         let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
-        let root = reader.read(reader.root, 0, 65536).await.unwrap();
+        let root = reader.read(reader.root, 0, Some(65536)).await.unwrap();
         let master = String::from_utf8(root.bytes).unwrap();
         assert!(!master.contains("vod.m3u8") && !master.contains(&base));
         let child = Uuid::parse_str(
@@ -1411,7 +1392,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let media = reader.read(child, 0, 65536).await.unwrap();
+        let media = reader.read(child, 0, Some(65536)).await.unwrap();
         let media = String::from_utf8(media.bytes).unwrap();
         assert!(
             !media.contains("key.bin")
@@ -1425,7 +1406,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let bytes = reader.read(segment, 10, 64).await.unwrap();
+        let bytes = reader.read(segment, 10, Some(64)).await.unwrap();
         assert_eq!(bytes.bytes, (10..74).collect::<Vec<_>>());
         let ids = media
             .split("URI=\"")
@@ -1434,9 +1415,9 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(ids.len(), 2);
         for id in ids {
-            assert!(!reader.read(id, 0, 64).await.unwrap().bytes.is_empty());
+            assert!(!reader.read(id, 0, Some(64)).await.unwrap().bytes.is_empty());
         }
-        assert!(reader.read(Uuid::new_v4(), 0, 64).await.is_err());
+        assert!(reader.read(Uuid::new_v4(), 0, Some(64)).await.is_err());
         server.abort();
     }
     #[tokio::test]
@@ -1521,7 +1502,7 @@ mod tests {
             }));
             let (_stop, stopped) = watch::channel(false);
             let reader = OriginReader::new(ctx, stopped).unwrap();
-            let result = reader.read(reader.root, 0, 16).await;
+            let result = reader.read(reader.root, 0, Some(16)).await;
             if succeeds {
                 assert_eq!(result.unwrap().bytes, (0..16).collect::<Vec<_>>());
             } else {
@@ -1534,7 +1515,7 @@ mod tests {
                 Resource::file(url::Url::parse(&format!("{foreign_url}/file")).unwrap(), Some(128)),
             );
             assert_eq!(
-                reader.read(child, 0, 16).await.unwrap().bytes,
+                reader.read(child, 0, Some(16)).await.unwrap().bytes,
                 (0..16).collect::<Vec<_>>()
             );
             seen.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -1602,10 +1583,10 @@ mod tests {
             let (_stop, stopped) = watch::channel(false);
             let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
             if format == Format::File {
-                let data = reader.read(reader.root, 12, 64).await.unwrap();
+                let data = reader.read(reader.root, 12, Some(64)).await.unwrap();
                 assert_eq!(data.bytes, (12..76).collect::<Vec<_>>());
             } else {
-                let root = reader.read(reader.root, 0, 65536).await.unwrap();
+                let root = reader.read(reader.root, 0, Some(65536)).await.unwrap();
                 let manifest = String::from_utf8(root.bytes).unwrap();
                 assert!(!manifest.contains("http") && !manifest.contains("segment.bin"));
                 let child = Uuid::parse_str(
@@ -1622,7 +1603,7 @@ mod tests {
                     _ => panic!("expected media resource"),
                 }
                 assert_eq!(
-                    reader.read(child, 0, 64).await.unwrap().bytes,
+                    reader.read(child, 0, Some(64)).await.unwrap().bytes,
                     (0..64).collect::<Vec<_>>()
                 );
             }
@@ -1690,7 +1671,7 @@ mod tests {
     }
 
     #[test]
-    fn live_mapping_and_atomic_size_are_admission_bounds() {
+    fn live_mapping_requires_timestamps_and_preserves_large_snapshots() {
         let base = url::Url::parse("https://owned.test/live.m3u8").unwrap();
         for content in [
             "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\na.ts\n",
@@ -1707,16 +1688,14 @@ mod tests {
         for i in 0..1800 {
             large.push_str(&format!("#EXTINF:2,\n{i}.ts\n"));
         }
-        assert!(rewrite(large.as_bytes(), &base, &mut BTreeMap::new(), false).is_err());
+        let mut resources = BTreeMap::new();
+        let live = rewrite(large.as_bytes(), &base, &mut resources, false).unwrap();
+        assert!(live.live && live.bytes.len() > RANGE_BYTES);
         large.push_str("#EXT-X-ENDLIST\n");
-        assert!(
-            rewrite(large.as_bytes(), &base, &mut BTreeMap::new(), false).is_ok(),
-            "static VOD keeps its larger immutable path"
-        );
-        assert!(
-            rewrite(large.as_bytes(), &base, &mut BTreeMap::new(), true).is_err(),
-            "the final live snapshot retains its atomic admission bound"
-        );
+        let ended = rewrite(large.as_bytes(), &base, &mut resources, true).unwrap();
+        assert!(!ended.live);
+        assert_eq!(segment_ids(&live.bytes), segment_ids(&ended.bytes));
+        assert!(ended.bytes.ends_with(b"#EXT-X-ENDLIST\n"));
     }
     #[test]
     fn unsupported_hls_is_explicit_and_long_vod_is_not_truncated() {

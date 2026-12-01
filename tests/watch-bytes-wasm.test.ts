@@ -1,3 +1,5 @@
+import { framesOf, emittedFrames } from "./fixtures/delivery-frames";
+import type { OutgoingFrames } from "../prototype/channel-browser/pkg/piik_channel_browser";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, test, vi } from "vitest";
 import { ByteDelivery, type ByteLanes, type FileOwner } from "../src/client/channel/byte-delivery";
@@ -29,7 +31,9 @@ function provider(rust: Rust, id: string, plan: WatchBytePlan, peers: [string, s
         const offset = effect.offset as number, length = effect.length as number, end = Math.min(content.length, offset + length);
         run(core.read_result(effect.requestId as string, content.slice(offset, end),
           JSON.stringify({ mediaType: "video/mp4", totalSize: content.length, eof: end === content.length })));
-      } else if (effect.type === "send_chunk") deliver(effect.peer as string, "chunk", effect.frame as Uint8Array);
+      } else if (effect.type === "send_reply") {
+        for (const frame of emittedFrames(effect)) deliver(effect.peer as string, "chunk", frame);
+      }
       else if (effect.type === "send_control") deliver(effect.peer as string, "control", wire(rust, effect.control));
     }
   };
@@ -37,14 +41,15 @@ function provider(rust: Rust, id: string, plan: WatchBytePlan, peers: [string, s
   return { core, control: (peer: string, frame: string) => run(core.control(peer, frame)), update: (plans: WatchBytePlan[]) => run(core.update("[]", JSON.stringify(plans), JSON.stringify(peers))) };
 }
 
-test("a Browser relay reports a busy bulk send once per request and forwards the next range", async () => {
+test("a Browser relay reports a failed write once per request and forwards the next range", async () => {
   const rust = await actualRuntime();
   const [providerId, relayId, viewerId, activityId, resourceId] = ids(5);
   const source = { sessionId: providerId, resourceId, format: "file" as const };
   const plan = { roomId: "room", activityId, source };
   let chunks = 0, errors = 0, available = 0, futureReply = false;
   const relayDrops = vi.fn();
-  const viewer = new ByteDelivery({ send: async (_peer, kind, data) => { kind === "control" ? relay.control(viewerId, data as string) : relay.chunk(viewerId, data as Uint8Array); }, drop: vi.fn() }, noFiles);
+  const viewer = new ByteDelivery({ send: async (_peer, kind, data) => { if (kind === "control") relay.control(viewerId, data as string);
+    else for (const frame of framesOf(data as OutgoingFrames)) relay.chunk(viewerId, frame); }, drop: vi.fn() }, noFiles);
   const source_ = provider(rust, providerId, { ...plan, upstream: null, downstream: [relayId], receiving: false }, [[relayId, ["room"]]],
     Uint8Array.from({ length: 65536 }, () => 7), (_peer, kind, data) => kind === "chunk" ? relay.chunk(providerId, data as Uint8Array) : relay.control(providerId, data as string));
   const relay = new ByteDelivery({ send: async (peer, kind, data) => {
@@ -57,8 +62,11 @@ test("a Browser relay reports a busy bulk send once per request and forwards the
       return source_.control(relayId, data as string);
     }
     if (kind === "chunk") {
-      if (++chunks > available) throw new Error("data_channel_busy");
-      return viewer.chunk(relayId, data as Uint8Array);
+      for (const frame of framesOf(data as OutgoingFrames)) {
+        if (++chunks > available) throw new Error("send_failed");
+        viewer.chunk(relayId, frame);
+      }
+      return;
     }
     expect(body(rust, data as string).type).toBe("error");
     errors++;
@@ -73,9 +81,8 @@ test("a Browser relay reports a busy bulk send once per request and forwards the
     for (const freeSlots of [4, 3]) {
       available = freeSlots;
       chunks = 0;
-      await expect(read(65536)).rejects.toThrow("watch_read_busy");
-      // Every frame of the reply was queued at once; the first failure reports the request and drops the rest.
-      expect(chunks).toBe(5);
+      await expect(read(65536)).rejects.toThrow("watch_source_failed");
+      expect(chunks).toBe(freeSlots + 1);
     }
     expect(errors).toBe(2);
     expect(relayDrops).toHaveBeenCalledTimes(2);
@@ -270,7 +277,7 @@ test("a download through a lane that closes and opens again resumes from its pos
         const control = body(rust, data as string);
         if (control.type === "pull") pulls.push(control.offset);
         to().control(from, data as string);
-      } else to().chunk(from, data as Uint8Array);
+      } else for (const frame of framesOf(data as OutgoingFrames)) to().chunk(from, frame);
     },
     drop: vi.fn(),
   });

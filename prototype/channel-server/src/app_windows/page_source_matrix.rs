@@ -277,7 +277,7 @@ async fn check_source(
         )
     };
     let bytes = read(source_id, 0, 4096).await?;
-    assert_eq!(reader.read(source_id, 0, 4096).await?.bytes, bytes);
+    assert_eq!(reader.read(source_id, 0, Some(4096)).await?.bytes, bytes);
     if names.len() == 1 {
         assert_eq!(bytes, VIDEO[..4096]);
     } else {

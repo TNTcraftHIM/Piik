@@ -488,7 +488,7 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
         let frame = socket.next().await.ok_or_else(|| anyhow!("missing Join"))??;
         let join = piik_channel_core::wire::Request::parse(frame.to_text()?).map_err(|(_, reason)| anyhow!(reason))?;
         assert!(matches!(join.command, Command::Join { session_id: Some(id), .. } if id == previous.to_string()));
-        socket.send(Message::Text(r#"{"type":"error","code":"channel_full"}"#.into())).await?;
+        socket.send(Message::Text(r#"{"type":"error","code":"invalid_name"}"#.into())).await?;
         socket.close(None).await?;
         Ok::<(), anyhow::Error>(())
     };
@@ -497,7 +497,7 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
         tokio::join!(server, session.drive(&mut stop))
     }).await?;
     reply?;
-    assert!(format!("{:#}", result.unwrap_err()).contains("admission failed: channel_full"));
+    assert!(format!("{:#}", result.unwrap_err()).contains("admission failed: invalid_name"));
     assert!(session.live.is_none());
     Ok(())
 }

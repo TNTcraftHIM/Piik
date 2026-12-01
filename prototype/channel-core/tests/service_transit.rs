@@ -1178,7 +1178,7 @@ fn hosted_writer_projects_the_confirmed_pair_and_voice_flow_between_participants
     .unwrap();
     let creation = net
         .authority
-        .prepare_hosted_creation(source, a, RoomSummary::from_policy(&policy))
+        .prepare_hosted_creation(source, a, RoomSummary::from_policy(&policy).creation_settings(), false)
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();
@@ -1258,7 +1258,7 @@ fn hosted_transit_pair_survives_room_manager_session_expiry_until_revoked() {
     accepted(net.deliver(effects));
     let creation = net
         .authority
-        .prepare_hosted_creation(creator, manager, RoomSummary::from_policy(&policy))
+        .prepare_hosted_creation(creator, manager, RoomSummary::from_policy(&policy).creation_settings(), false)
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();

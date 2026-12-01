@@ -2,7 +2,7 @@
 use super::Channel;
 use crate::host::{DeliveryFrontier,RoomProjection};
 use crate::identity::{Endpoint, Identity};
-use crate::transport::{DiscoveryEdge, Interest, TransportBook, PAIR_DEGREE_LIMIT};
+use crate::transport::{DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -119,7 +119,6 @@ impl DiscoveryPlan {
         repairs: &mut Repairs,
         protected: &mut BTreeSet<Pair>,
         now: u64,
-        limit: impl Fn(Uuid) -> usize,
         can_prepare: &impl Fn(Uuid, Uuid) -> bool,
         room: impl Fn(&str) -> Option<(&'a RoomProjection, BTreeSet<Uuid>)>,
     ) {
@@ -176,7 +175,7 @@ impl DiscoveryPlan {
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
                 let prefix = path_segments(&prefix, to, &tails[index]);
-                if book.try_completion(&edge, &prefix, protected, now, &limit, can_prepare(edge.endpoints.0, edge.endpoints.1)) {
+                if book.try_completion(&edge, &prefix, protected, now, can_prepare(edge.endpoints.0, edge.endpoints.1)) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
                         .into_iter()
@@ -645,9 +644,8 @@ impl Discovery<'_> {
         };
         if let Some(first) = crate::connectivity::candidate(scope, graph, demand, available) {
             let edge = self.proposal(first);
-            // Keep a single alternative per room after a failed primary.
-            // Retaining both proposals keeps failed generations fenced.
-            if self.transports.rejected(&edge) {
+            // Keep one alternative while the primary is unconfirmed.
+            if self.transports.pending(&edge) || self.transports.rejected(&edge) {
                 if let Some(next) = crate::connectivity::candidate(scope, graph, demand, |a, b| {
                     (a, b) != first && available(a, b)
                 }) {
@@ -748,13 +746,6 @@ impl Channel {
             .filter(|room| room.is_bound())
             .filter_map(|room| room.projection());
         let service = self.service_endpoint;
-        let limit = |id| {
-            if service.is_some_and(|e| e.session_id == id) {
-                crate::identity::MAX_SESSIONS - 1
-            } else {
-                PAIR_DEGREE_LIMIT
-            }
-        };
         let can_prepare = Self::preparation_for(&self.identity, &self.ice_servers);
         self.transports.reconcile_with_fallback(
             bound_projections
@@ -766,7 +757,6 @@ impl Channel {
             &plan.required_retries,
             &self.transports.recovering_pairs(&self.identity),
             now,
-            limit,
             |(a, b)| can_prepare(a, b),
             |book, protected| {
                 plan.finish_admission(
@@ -775,7 +765,6 @@ impl Channel {
                     &mut self.repairs,
                     protected,
                     now,
-                    limit,
                     &can_prepare,
                     |id| {
                         let room = self.remote.get(id)?;
@@ -797,7 +786,6 @@ impl Channel {
                         &segments,
                         &mut occupied,
                         now,
-                        &limit,
                         can_prepare(missing.endpoints.0, missing.endpoints.1),
                     );
                 }
@@ -875,7 +863,7 @@ mod tests {
                     let edge = DiscoveryEdge::current(key, &ch.identity).unwrap();
                     interests.insert(edge.clone(), Interest::Activity);
                     ch.transports.reconcile_with_standby([], [], &interests, &[], &Default::default(),
-                        &Default::default(), 0, |_| PAIR_DEGREE_LIMIT);
+                        &Default::default(), 0);
                     let id = row(&ch, key).unwrap();
                     let (a, b) = edge.sockets;
                     ch.transports.connected(key.0, a, Some(b), id);
@@ -913,10 +901,10 @@ mod tests {
             let support_id = row(&ch, support).unwrap();
             let spare_id = row(&ch, spare).expect("pending relay leg");
             let spare_edge = DiscoveryEdge::current(spare, &ch.identity).unwrap();
-            let deadline = ch.transports.pending_deadline(&spare_edge).unwrap();
+            assert!(ch.transports.pending(&spare_edge));
             turn(&mut ch, &mut room, 2);
             assert_eq!(row(&ch, spare), Some(spare_id));
-            assert_eq!(ch.transports.pending_deadline(&spare_edge), Some(deadline));
+            assert!(ch.transports.pending(&spare_edge));
 
             if source_leg_confirmed { continue; }
             let second = publish(&mut room, publisher);
@@ -927,7 +915,7 @@ mod tests {
                 assert!(row(&ch, spare).is_none());
             } else {
                 assert_eq!(row(&ch, spare), Some(spare_id));
-                assert_eq!(ch.transports.pending_deadline(&spare_edge), Some(deadline));
+                assert!(ch.transports.pending(&spare_edge));
             }
             let (a, b) = DiscoveryEdge::current(required, &ch.identity).unwrap().sockets;
             assert!(!ch.transports.connected(required.0, a, Some(b), required_id));
@@ -985,7 +973,7 @@ mod tests {
         for key in [direct, pair(source, relay), pair(writer, viewer)] {
             let edge = DiscoveryEdge::current(key, &identity).unwrap();
             transports.reconcile_with_standby([], [], &[(edge, Interest::Activity)].into(),
-                &[], &BTreeSet::new(), &BTreeSet::new(), 0, |_| PAIR_DEGREE_LIMIT);
+                &[], &BTreeSet::new(), &BTreeSet::new(), 0);
             let attempt = transports.snapshot(key.0, |_| false, |_| false)[0].id;
             transports.retire(attempt, &identity, 0);
         }
@@ -1005,7 +993,7 @@ mod tests {
         // Before the UDP outage the middle leg was proven by both sockets.
         let request = [(middle.clone(), Interest::Activity)].into();
         transports.reconcile_with_standby([], [], &request, &[], &BTreeSet::new(),
-            &BTreeSet::new(), 1, |_| PAIR_DEGREE_LIMIT);
+            &BTreeSet::new(), 1);
         let middle_id = transports.snapshot(writer, |_| false, |_| false)[0].id;
         let (a, b) = middle.endpoints;
         let (left, right) = middle.sockets;
@@ -1016,7 +1004,7 @@ mod tests {
         // The disconnected direct shortcut is already retrying when the middle leg cools down.
         let shortcut = DiscoveryEdge::current(direct, &identity).unwrap();
         transports.reconcile_with_standby([], [], &[(shortcut.clone(), Interest::Activity)].into(),
-            &[], &[shortcut.clone()].into(), &BTreeSet::new(), 50_001, |_| PAIR_DEGREE_LIMIT);
+            &[], &[shortcut.clone()].into(), &BTreeSet::new(), 50_001);
         let discovery = Discovery {
             identity: &identity, transports: &transports,
             confirmed: [pair(source, writer), pair(relay, viewer)].into(),
@@ -1030,11 +1018,11 @@ mod tests {
         }
 
         // The viewer's last hop also worked before the outage. Its first
-        // recovery attempt times out while UDP is still blocked.
+        // recovery attempt reports failure while UDP is still blocked.
         let last = DiscoveryEdge::current(pair(relay, viewer), &identity).unwrap();
         let request = [(last.clone(), Interest::Activity)].into();
         transports.reconcile_with_standby([], [], &request, &[], &BTreeSet::new(),
-            &BTreeSet::new(), 50_002, |_| PAIR_DEGREE_LIMIT);
+            &BTreeSet::new(), 50_002);
         let original = transports.snapshot(relay, |_| false, |_| false)[0].id;
         let (a, b) = last.endpoints;
         let (left, right) = last.sockets;
@@ -1043,9 +1031,10 @@ mod tests {
         transports.retire(original, &identity, 50_003);
         let retries = [last.clone()].into();
         transports.reconcile_with_standby([], [], &request, &[], &retries,
-            &BTreeSet::new(), 55_003, |_| PAIR_DEGREE_LIMIT);
+            &BTreeSet::new(), 55_003);
         assert!(transports.pending(&last));
-        assert!(transports.expire_discovery(75_003));
+        let attempt = transports.snapshot(relay, |_| false, |_| false)[0].id;
+        transports.retire(attempt, &identity, 75_003);
 
         // Once the writer–relay leg returns, the old viewer leg can finish
         // delivery. The never-confirmed shortcuts are still candidates.
@@ -1122,7 +1111,6 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 0,
-                |_| 64,
             );
             let id = book
                 .snapshot(key.0, |_| false, |_| false)
@@ -1209,7 +1197,6 @@ mod tests {
                 &plan.required_retries,
                 &BTreeSet::new(),
                 3 + step,
-                |_| 64,
             );
             let id = book
                 .snapshot(a, |_| false, |_| false)
@@ -1232,7 +1219,7 @@ mod tests {
     }
 
     #[test]
-    fn capacity_wait_tries_a_second_authorized_room_completion() {
+    fn additional_room_completion_shares_an_endpoint_with_existing_room_grants() {
         use crate::{
             access::RoomState,
             room::RoomRuntime,
@@ -1293,7 +1280,6 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 0,
-                |_| 64,
             );
             let id = book
                 .snapshot(key.0, |_| false, |_| false)
@@ -1345,10 +1331,10 @@ mod tests {
             .iter()
             .all(|f| f.candidates(dst).all(|(a, b)| a != left && b != left)));
 
-        let (first, alternate) = if pair(left, dst) < pair(right, dst) {
-            (left, right)
+        let first = if pair(left, dst) < pair(right, dst) {
+            left
         } else {
-            (right, left)
+            right
         };
         let protected: Vec<_> = ring
             .iter()
@@ -1364,7 +1350,6 @@ mod tests {
             &Default::default(),
             &Default::default(),
             2,
-            |_| 64,
         );
         assert_eq!(
             book.admitted_pairs()
@@ -1435,8 +1420,7 @@ mod tests {
                 RemoteRoom::hosted_for_test(binding, next),
             );
         }
-        let failed = edge(pair(first, dst));
-        let alternative = edge(pair(alternate, dst));
+        let chosen = edge(pair(first, dst));
         let stable_ids = |book: &TransportBook| {
             book.snapshot(first, |_| false, |_| false)
                 .into_iter()
@@ -1447,28 +1431,24 @@ mod tests {
         let mut attempt = None;
         for now in [3, 4, 5] {
             channel.reconcile_transports(&endpoints, now);
-            assert!(!channel.transports.has_pair(failed.endpoints));
-            assert!(!channel.transports.rejected(&failed));
-            assert!(
-                channel.transports.pending(&alternative),
-                "blocked A must yield to B in the same channel reconciliation"
-            );
+            assert!(channel.transports.pending(&chosen));
             let repair = &channel.repairs[&("room".into(), edge(direct))];
-            assert!(repair.trial.as_ref() == Some(&alternative));
-            assert!(repair.segments == [edge(pair(src, alternate))].into());
+            assert!(repair.trial.as_ref() == Some(&chosen));
+            assert!(repair.segments == [edge(pair(src, first))].into());
             let id = channel
                 .transports
                 .snapshot(dst, |_| false, |_| false)
                 .into_iter()
-                .find(|p| p.peer_id == alternate)
+                .find(|p| p.peer_id == first)
                 .unwrap()
                 .id;
             assert_eq!(*attempt.get_or_insert(id), id);
-            assert_eq!(stable_ids(&channel.transports), occupied);
+            let current = stable_ids(&channel.transports);
+            assert!(occupied.iter().all(|(peer, id)| current.get(peer) == Some(id)));
         }
         let id = attempt.unwrap();
-        let (a, b) = alternative.endpoints;
-        let (sa, sb) = alternative.sockets;
+        let (a, b) = chosen.endpoints;
+        let (sa, sb) = chosen.sockets;
         assert!(!channel.transports.connected(a, sa, Some(sb), id));
         assert!(channel.transports.connected(b, sb, Some(sa), id));
         channel.reconcile_transports(&endpoints, 5);
@@ -1478,7 +1458,7 @@ mod tests {
             &channel.transports.confirmed_pairs(&identity).collect(),
         );
         let delivered = room.projection(&endpoints, Uuid::nil());
-        assert_eq!(delivered.views[&dst].files[0].upstream, Some(alternate));
+        assert_eq!(delivered.views[&dst].files[0].upstream, Some(first));
         channel.remote.get_mut("room").unwrap().replace_projection(delivered);
         channel.reconcile_transports(&endpoints, 5);
         assert!(!channel.repairs.contains_key(&("room".into(), edge(direct))));
@@ -1547,7 +1527,6 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             0,
-            |_| 64,
         );
         let attempt = book.snapshot(direct.0, |_| false, |_| false)[0].id;
         book.retire(attempt, &identity, 1);
@@ -1641,7 +1620,6 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             0,
-            |_| 64,
         );
         let id = book.snapshot(key.0, |_| false, |_| false)[0].id;
         book.retire(id, &identity, 1);
@@ -1715,6 +1693,23 @@ mod tests {
         let fitted = output.within_domain_frame();
         assert_eq!(fitted.projection.delivery_frontiers.len(), 1);
         assert_eq!(frame(&fitted), expected);
+    }
+
+    #[test]
+    fn pending_direct_demand_also_proposes_the_missing_relay_leg() {
+        let mut identity = Identity::new(String::new());
+        let [source, relay, viewer] = join(&mut identity, ["Source", "Relay", "Viewer"]);
+        let direct = pair(source, viewer);
+        let edge = DiscoveryEdge::current(direct, &identity).unwrap();
+        let mut transports = TransportBook::default();
+        transports.reconcile_with_standby([], [], &[(edge.clone(), Interest::Activity)].into(),
+            &[], &BTreeSet::new(), &BTreeSet::new(), 0);
+        let discovery = Discovery { identity: &identity, transports: &transports,
+            confirmed: [pair(source, relay)].into() };
+        let mut plan = DiscoveryPlan::default();
+        discovery.ordinary(&[source, relay, viewer].into(), &discovery.confirmed, &[direct].into(), &mut plan);
+        assert_eq!(plan.interests.keys().map(|e| e.endpoints).collect::<BTreeSet<_>>(),
+            [direct, pair(relay, viewer)].into());
     }
 
     #[test]

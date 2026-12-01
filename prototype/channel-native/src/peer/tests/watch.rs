@@ -7,7 +7,6 @@ use piik_channel_core::{
     attachment::AttachmentDescriptor,
     byte_delivery::{
         ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteReply, RANGE_BYTES,
-        RANGE_FRAMES,
     },
     conversation::{decode_control, ControlFrame},
     file_room::{FileKey, FilePlan},
@@ -26,7 +25,7 @@ impl Reader for Source {
         &self,
         _: Uuid,
         offset: u64,
-        length: u32,
+        length: Option<u32>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -46,7 +45,7 @@ impl Reader for Source {
                 }
             }
             Ok(ReadResult {
-                bytes: (0..length)
+                bytes: (0..length.unwrap())
                     .map(|n| ((offset + n as u64) % 251) as u8)
                     .collect(),
                 media_type: Some("video/mp4".into()),
@@ -80,7 +79,7 @@ fn control(key: &ByteKey, request_id: Uuid, ask: Ask) -> ControlFrame {
                 key,
                 request_id,
                 offset,
-                length,
+                length: Some(length),
             },
             Ask::Cancel => ByteControl::Cancel { key, request_id },
         }
@@ -258,38 +257,6 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
                 .map(|n| ((37 + n) % 251) as u8)
                 .collect::<Vec<_>>()
     );
-    // One place short of a whole reply: the request is reported busy once, and none
-    // of its frames stays queued. Observe both bounded application queues in place
-    // of their physical writers.
-    let mut senders = link.senders();
-    let (bulk_tx, _chunks) = bulk_queue(RANGE_FRAMES - 1);
-    let (control_tx, mut errors) = mpsc::channel(2);
-    senders.bulk = bulk_tx.clone();
-    senders.control = control_tx;
-    delivery.attach(peer, senders).await;
-    let request = Uuid::new_v4();
-    for effect in consumer.read(watch_key.clone(), request, 0, RANGE_BYTES) {
-        if let ByteEffect::SendControl { control, .. } = effect {
-            receiver.control(peer, token, control).await;
-        }
-    }
-    let terminal = within("range error", errors.recv()).await?;
-    ensure!(bulk_tx.queued() == 0, "frames of a refused reply stayed queued");
-    let terminal_effects = consumer.control(
-        session,
-        decode_control(&terminal.bytes).map_err(anyhow::Error::msg)?,
-    );
-    ensure!(
-        terminal_effects
-            .iter()
-            .filter(|effect| matches!(effect,
-            ByteEffect::Failed { request_id, code } if *request_id == request && code == "busy"))
-            .count()
-            == 1
-    );
-    delivery.update(vec![], vec![plan.clone()], &pairs).await;
-    ensure!(errors.try_recv().is_err());
-    delivery.attach(peer, link.senders()).await;
     // Retiring A tells its peer nothing: the peer learns from its own plan. B's real
     // consumer keeps receiving through the same physical peer.
     let other_key = WatchKey {
@@ -394,7 +361,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     delivery.update(vec![], vec![plan.clone()], &pairs).await;
     // Hold a completed source read at the bulk writer across each way its read can end.
     let mut senders = link.senders();
-    let (bulk, mut frames) = bulk_queue(1);
+    let (bulk, mut frames) = bulk_queue();
     senders.bulk = bulk;
     delivery.attach(peer, senders).await;
     let mut queued = None;
@@ -477,7 +444,7 @@ struct Relayed {
 }
 
 impl Relayed {
-    async fn new(upstream_controls: usize, consumer_frames: usize) -> Result<Self> {
+    async fn new(upstream_controls: usize) -> Result<Self> {
         use support::{endpoint, open};
         let runtime = transport::Runtime::new(None);
         let (left, _left_events) = endpoint(&runtime, Uuid::new_v4()).await?;
@@ -486,7 +453,7 @@ impl Relayed {
         let (channel, _) = open(&left, &right, &mut events).await?;
         let session = Uuid::new_v4();
         let delivery = Delivery::new(session);
-        let lanes = async |controls: usize, frames: usize| {
+        let lanes = async |controls: usize| {
             let peer = Uuid::new_v4();
             let link = DataLink::new(Uuid::new_v4(), mpsc::channel(1).0);
             let (control_token, bulk_token) = (Uuid::new_v4(), Uuid::new_v4());
@@ -496,7 +463,7 @@ impl Relayed {
             bulk_ready.set(true);
             let mut senders = link.senders();
             let (control_tx, control) = mpsc::channel(controls);
-            let (queue, bulk) = bulk_queue(frames);
+            let (queue, bulk) = bulk_queue();
             senders.control = control_tx;
             senders.bulk = queue.clone();
             delivery.attach(peer, senders).await;
@@ -511,8 +478,8 @@ impl Relayed {
                 queue,
             }
         };
-        let upstream = lanes(upstream_controls, 1).await;
-        let consumer = lanes(8, consumer_frames).await;
+        let upstream = lanes(upstream_controls).await;
+        let consumer = lanes(8).await;
         let room = "room".to_string();
         let file = FileKey {
             room_id: room.clone(),
@@ -626,16 +593,16 @@ impl Relayed {
             };
             let reply = ByteReply {
                 media_type: matches!(key, ByteKey::Watch(_)).then(|| "video/mp4".into()),
-                bytes: vec![7; length],
+                bytes: vec![7; length.unwrap()],
                 ..Default::default()
             };
             for effect in self.origin.read_result(request_id, reply) {
-                let ByteEffect::SendChunk { frame, .. } = effect else {
+                let ByteEffect::SendReply { frames, .. } = effect else {
                     anyhow::bail!("the origin did not reply");
                 };
-                self.receiver
-                    .chunk(self.upstream.peer, self.upstream.bulk_token, &frame)
-                    .await;
+                for frame in frames {
+                    self.receiver.chunk(self.upstream.peer, self.upstream.bulk_token, &frame).await;
+                }
             }
         }
         Ok(())
@@ -655,7 +622,7 @@ impl Relayed {
 
 #[tokio::test]
 async fn drops_remove_the_queued_frames_of_a_request_and_of_a_scope_for_both_kinds() -> Result<()> {
-    let mut relayed = Relayed::new(8, 8).await?;
+    let mut relayed = Relayed::new(8).await?;
     let (file, watch) = (relayed.file.clone(), relayed.watch.clone());
     let [file_one, watch_one, file_two, watch_two, file_three]: [Uuid; 5] =
         std::array::from_fn(|_| Uuid::new_v4());
@@ -706,24 +673,8 @@ async fn drops_remove_the_queued_frames_of_a_request_and_of_a_scope_for_both_kin
 
 #[tokio::test]
 async fn a_full_queue_reports_busy_once_for_a_request() -> Result<()> {
-    // A reply's last frame finds the consumer's queue full, behind another request's frame.
-    let mut relayed = Relayed::new(1, RANGE_FRAMES).await?;
+    let mut relayed = Relayed::new(1).await?;
     let watch = relayed.watch.clone();
-    let (small, large) = (Uuid::new_v4(), Uuid::new_v4());
-    relayed.ask(&watch, small, Ask::Pull(0, 10)).await;
-    relayed.serve().await?;
-    relayed
-        .ask(&watch, large, Ask::Pull(RANGE_BYTES as u64, RANGE_BYTES))
-        .await;
-    relayed.serve().await?;
-    let refused = within("busy reply", relayed.consumer.control.recv()).await?;
-    ensure!(error(&refused.bytes)? == (large, "busy".into()));
-    relayed.settle().await;
-    ensure!(relayed.consumer.control.try_recv().is_err());
-    ensure!(relayed.consumer.queue.queued() == 1);
-    let kept = within("the other request's frame", relayed.consumer.bulk.recv()).await?;
-    ensure!(request_of(&kept.bytes)? == small);
-
     // A pull finds the upstream's control queue full: its read ends busy, once.
     let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
     relayed.ask(&watch, first, Ask::Pull(100, 10)).await;
@@ -740,7 +691,7 @@ async fn a_full_queue_reports_busy_once_for_a_request() -> Result<()> {
 
 #[tokio::test]
 async fn a_lane_that_closes_and_opens_again_resumes_a_waiting_read() -> Result<()> {
-    let mut relayed = Relayed::new(8, 8).await?;
+    let mut relayed = Relayed::new(8).await?;
     let file = relayed.file.clone();
     let request = Uuid::new_v4();
     relayed.ask(&file, request, Ask::Pull(0, 10)).await;

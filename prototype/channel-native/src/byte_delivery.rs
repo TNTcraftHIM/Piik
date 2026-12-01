@@ -28,7 +28,7 @@ pub trait Reader: Send + Sync {
         &self,
         resource_id: Uuid,
         offset: u64,
-        length: u32,
+        length: Option<u32>,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<ReadResult>> + Send + '_>>;
 }
 
@@ -243,27 +243,11 @@ impl Delivery {
                                 _ => {}
                             }
                         }
-                        ByteEffect::SendChunk {
-                            peer,
-                            key,
-                            request_id,
-                            frame,
-                        } => match standing(peer) {
-                            None => effects.extend(core.peer_lost(peer)),
-                            Some(link) => {
-                                if link.bulk.try_send(key.scope(), request_id, frame).is_err() {
-                                    // One report for the request, and the rest of its
-                                    // reply goes: what is queued and what is still to queue.
-                                    link.bulk.drop_frames(|_, queued| queued == request_id);
-                                    effects.retain(|effect| {
-                                        !matches!(effect, ByteEffect::SendChunk { peer: to, request_id: id, .. }
-                                            if (*to, *id) == (peer, request_id))
-                                    });
-                                    effects
-                                        .extend(core.send_failed(peer, &key, request_id, "busy"));
-                                }
+                        ByteEffect::SendReply { peer, key, request_id, frames } => {
+                            if standing(peer).is_none_or(|link| link.bulk.send(key.scope(), request_id, frames).is_err()) {
+                                effects.extend(core.peer_lost(peer));
                             }
-                        },
+                        }
                         ByteEffect::DropScope { peer, scope } => {
                             if let Some(link) = links.get(&peer) {
                                 link.bulk.drop_frames(|queued, _| *queued == scope);
@@ -288,7 +272,7 @@ impl Delivery {
                                     let completed = completed.clone();
                                     let task = tokio::spawn(async move {
                                         let result = reader
-                                            .read(key.resource_id, offset, length as u32)
+                                            .read(key.resource_id, offset, length.map(|value| value as u32))
                                             .await
                                             .ok();
                                         let _ =
@@ -389,7 +373,7 @@ mod tests {
             &self,
             _: Uuid,
             _: u64,
-            _: u32,
+            _: Option<u32>,
         ) -> Pin<Box<dyn Future<Output = anyhow::Result<ReadResult>> + Send + '_>> {
             Box::pin(async { anyhow::bail!("unexpected_read") })
         }

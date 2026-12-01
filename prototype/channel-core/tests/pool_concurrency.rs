@@ -179,7 +179,7 @@ fn unrelated_cold_rooms_get_connections_while_the_first_pair_is_silent() {
 }
 
 #[test]
-fn fresh_shared_source_demand_precedes_an_eligible_retry_after_silence() {
+fn fresh_shared_source_demand_precedes_an_eligible_retry_after_failure() {
     let mut net = preparation_network(true);
     let source = join_with_preparation(&mut net, true);
     let rooms: Vec<_> = (0..4)
@@ -213,8 +213,11 @@ fn fresh_shared_source_demand_precedes_an_eligible_retry_after_silence() {
     net.deliver(retry);
     assert!(rooms[0].pair(&net).is_none());
     assert!(rooms[3].pair(&net).is_none());
-    let deadline = net.authority.expire(20_100);
-    net.deliver(deadline);
+    let elapsed = net.authority.expire(20_100);
+    net.deliver(elapsed);
+    assert_eq!(rooms[1].pair(&net), Some(second));
+    command(&mut net, source.socket,
+        json!({"type":"link_state","pairId":second,"state":"failed"}), 20_101);
     assert!(rooms[0].pair(&net).is_none());
     assert_ne!(rooms[1].pair(&net), Some(second));
     assert_eq!(rooms[2].pair(&net), Some(third));
