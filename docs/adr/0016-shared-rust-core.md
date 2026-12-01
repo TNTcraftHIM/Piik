@@ -20,7 +20,7 @@ ADR-0012 each accepted a larger runtime to avoid.
 ## Decision
 
 1. One Rust crate, [`channel-core`](../../prototype/channel-core/src), owns
-   domain admission, room authority, signed conversation and history rules,
+   domain admission, room authority, conversation and history rules,
    activity and publication plans, and transport leases. Callers supply connection
    identity and time and deliver events. The domain rules are separate from the
    optional SQLite persistence implementation packaged in the same crate.

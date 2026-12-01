@@ -38,7 +38,6 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
             credential: None,
             owner_key: None,
             session_id: None,
-            signing_key: [1; 32],
             can_use_peer_transport: true,
             can_prepare_udp: false,
             can_receive_video_layers: false,
@@ -115,7 +114,6 @@ async fn reader_keeps_invalid_utf8_on_carrier_recovery_path() {
         credential: None,
         owner_key: None,
         session_id: None,
-        signing_key: [1; 32],
         can_use_peer_transport: true,
         can_prepare_udp: false,
         can_receive_video_layers: false,
@@ -214,8 +212,6 @@ fn connection_session(url: String) -> Session {
         },
         files: vec![],
         live: None,
-
-        signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -308,7 +304,6 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
         room: RoomTurns {
             local: previous,
             rooms: BTreeMap::new().into(),
-            signer: session.signer.clone(),
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
@@ -393,7 +388,6 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
         room: RoomTurns {
             local: previous,
             rooms: BTreeMap::new().into(),
-            signer: session.signer.clone(),
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
@@ -482,7 +476,6 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
         room: RoomTurns {
             local: previous,
             rooms: BTreeMap::new().into(),
-            signer: session.signer.clone(),
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),

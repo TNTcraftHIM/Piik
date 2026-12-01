@@ -3978,8 +3978,7 @@ fn confirmed_business_pairs_follow_room_scope_sockets_and_flow_leases() {
     let effects = network.authority.handle(resumed, Request::parse(&json!({
         "type":"join", "canUsePeerTransport":true,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,
         "name":"Returning viewer","credential":credential,"sessionId":b,
-        "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()
-    }).to_string()).unwrap(), 101);
+        }).to_string()).unwrap(), 101);
     let mut synced = BTreeSet::new();
     for (_, event) in &effects.events {
         if let Event::HostInput { room_id, input } = event {
@@ -5911,7 +5910,7 @@ fn resuming_without_peer_transport_retires_media_and_file_routes_but_keeps_room_
     assert!(old_output.projection.relay_session_ids.contains(&participant));
     let sync = net.authority.handle(resumed, request(json!({"type":"join","name":"Same reader",
         "credential":credential,"major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,"sessionId":participant,
-        "signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()})), 101);
+        })), 101);
     let pending = net.authority.handle(owner, request(json!({"type":"host_output","roomId":room,"output":old_output})), 101);
     assert!(!pending.events.iter().any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. } | Event::Reply { room_id: Some(_), .. })));
     net.deliver(pending);

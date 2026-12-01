@@ -93,7 +93,6 @@ beforeAll(async () => {
 });
 
 const profileVersion = "0".repeat(64);
-const testSigningKey = Array.from(Buffer.from("8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "hex"));
 beforeEach(() => {
   const browserHistory = { state: null as unknown, replaceState: vi.fn((state: unknown, _title: string, url?: string | URL | null) => {
     browserHistory.state = state;
@@ -102,7 +101,7 @@ beforeEach(() => {
   vi.stubGlobal("history", browserHistory);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]),
     { status: 206, headers: { "Content-Type": "video/mp4" } })));
-  vi.spyOn(ChannelConversation.prototype, "initialize").mockResolvedValue(testSigningKey);
+  vi.spyOn(ChannelConversation.prototype, "initialize").mockResolvedValue(undefined);
   vi.stubGlobal("MediaStream", RoomMediaStream);
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8", clockRate: 90000 }] }) });
   vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }] }) });
@@ -182,7 +181,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
         historyLineage: crypto.randomUUID(), lastMessageSeq: 0, fileActivity: [],
         available: true, reading: id === "first", capabilities: { attachments: true },
         delivery: { hostSessionId: "host", bindingId: "binding" } })) },
-    users: [{ id: "self", name: "Me", version: profileVersion }], sessions: [{ id: "endpoint", userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+    users: [{ id: "self", name: "Me", version: profileVersion }], sessions: [{ id: "endpoint", userId: "self", online: true, ...PRODUCT_VERSION }],
     publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [], invitationOrigin: "https://channel.test",
   } });
   if (read) {
@@ -699,7 +698,7 @@ test("confirmed room events own personal feedback across text, attachments and t
     state.channel.ownerId = "self-user-1234";
     state.channel.rooms.forEach(room => { room.creatorId = "self-user-1234"; });
     state.users.push({ id: "friend-user-1234", name: "Friend", version: profileVersion }, { id: "bystander", name: "Other", version: profileVersion });
-    state.sessions.push({ id: "native-endpoint", userId: "self-user-1234", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: "native-endpoint", userId: "self-user-1234", online: true, ...PRODUCT_VERSION });
     state.publications.push({ id: "own-screen", roomId: "first", sessionId: "native-endpoint", userId: "self-user-1234", kind: "screen",
       paused: false, audience: [], source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]) });
     socket.receive({ type: "state", state });
@@ -1191,6 +1190,29 @@ test("room admission succeeds when History rejects invitation cleanup", async ()
   } finally { session.close(); }
 });
 
+test("Join waits for the conversation runtime to initialize", async () => {
+  vi.mocked(ChannelConversation.prototype.initialize).mockRestore();
+  let release!: () => void;
+  const initialized = new Promise<void>(resolve => { release = resolve; });
+  const initializeRuntime = vi.fn(() => initialized);
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime,
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  vi.stubGlobal("location", new URL("https://channel.test/"));
+  vi.stubGlobal("WebSocket", ChannelSocket);
+  const session = new ChannelSession();
+  try {
+    session.start();
+    const socket = ChannelSocket.current;
+    const opened = socket.onopen?.();
+    await vi.waitFor(() => expect(initializeRuntime).toHaveBeenCalledOnce());
+    expect(socket.sent).toHaveLength(0);
+    release();
+    await opened;
+    expect(socket.sent.map(command => command.type)).toEqual(["join"]);
+  } finally { release(); session.close(); }
+});
+
 test("a browser without WebAssembly reports its capability failure before joining", async () => {
   vi.mocked(ChannelConversation.prototype.initialize).mockRestore();
   vi.stubGlobal("WebAssembly", undefined);
@@ -1254,7 +1276,7 @@ test.each(["rejection", "disconnect"])("new identity %s retains the saved identi
     ChannelSocket.current.receive({ type: "error", code: "invalid_credential" });
     session.joinAsNewIdentity(); await ChannelSocket.current.onopen?.();
     state.users = [{ id: "new-user", name: "New user", version: profileVersion }];
-    state.sessions = [{ id: "new-session", userId: "new-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
+    state.sessions = [{ id: "new-session", userId: "new-user", online: true, ...PRODUCT_VERSION }];
     state.channel.rooms = [];
     ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "new-credential", sessionId: "new-session", state });
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", self: { id: "new-user" } });
@@ -1335,7 +1357,7 @@ test("unread lookup skips seek when the room has no history lineage", async () =
   } finally { session.close(); }
 });
 
-test("an unknown signed outcome retires only the addressed room request", async () => {
+test("an unknown outcome retires only the addressed room request", async () => {
   const fixture = await setup();
   const { session, peer, socket } = fixture;
   try {
@@ -1728,7 +1750,7 @@ test("a reconnect keeps the interaction and retires the previous socket's ready 
   } finally { session.close(); }
 });
 
-test("a subscription waiting for its signer stays off replacement sockets for the same binding", async () => {
+test("a subscription waiting for its runtime stays off replacement sockets for the same binding", async () => {
   const fixture = await setup(1000, false);
   const state = structuredClone(fixture.session.getSnapshot().state!);
   fixture.session.close();
@@ -1740,7 +1762,7 @@ test("a subscription waiting for its signer stays off replacement sockets for th
   const welcome = { type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state };
   const session = new ChannelSession();
   let release!: () => void;
-  const signerWait = new Promise<void>(resolve => { release = resolve; });
+  const runtimeWait = new Promise<void>(resolve => { release = resolve; });
   const admit = (socket: ChannelSocket) => {
     socket.receive(welcome);
     const browse = socket.sent.find(command => command.type === "browse" && command.active)!;
@@ -1753,29 +1775,29 @@ test("a subscription waiting for its signer stays off replacement sockets for th
     admit(socket);
     return socket;
   };
-  const signedCommands = (socket: ChannelSocket) => socket.sent.filter(frame => frame.type === "conversation")
-    .map(frame => JSON.parse((frame.packet as { payload: string }).payload).command.type);
+  const conversationCommands = (socket: ChannelSocket) => socket.sent.filter(frame => frame.type === "conversation")
+    .map(frame => (frame.packet as { command: { type: string } }).command.type);
   try {
     session.start();
     const original = ChannelSocket.current;
     await original.onopen?.();
-    // Hold the first subscription at the signer's await while later joins and sends use the real signer.
-    const signer = ChannelConversation.prototype["ready"];
-    const lookup = vi.spyOn(ChannelConversation.prototype as unknown as { ready: typeof signer }, "ready");
+    // Hold the first subscription at runtime readiness while later joins and sends continue.
+    const ready = ChannelConversation.prototype["ready"];
+    const lookup = vi.spyOn(ChannelConversation.prototype as unknown as { ready: typeof ready }, "ready");
     lookup.mockImplementationOnce(async function (this: ChannelConversation) {
-      const identity = await signer.call(this);
-      await signerWait;
+      const identity = await ready.call(this);
+      await runtimeWait;
       return identity;
     });
     admit(original);
-    await vi.waitFor(() => expect(signedCommands(original)).toEqual(["history"]));
+    await vi.waitFor(() => expect(conversationCommands(original)).toEqual(["history"]));
     const middle = await reconnect();
-    await vi.waitFor(() => expect(signedCommands(middle)).toEqual(["interaction_ready", "history"]));
+    await vi.waitFor(() => expect(conversationCommands(middle)).toEqual(["interaction_ready", "history"]));
     const last = await reconnect();
-    await vi.waitFor(() => expect(signedCommands(last)).toEqual(["interaction_ready", "history"]));
+    await vi.waitFor(() => expect(conversationCommands(last)).toEqual(["interaction_ready", "history"]));
     release();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(signedCommands(last)).toEqual(["interaction_ready", "history"]);
+    expect(conversationCommands(last)).toEqual(["interaction_ready", "history"]);
   } finally { release(); session.close(); }
 });
 
@@ -2155,8 +2177,8 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
   const state = structuredClone(session.getSnapshot().state!);
   const nativeSessionId = crypto.randomUUID();
   state.users.push({ id: "friend", name: "Friend", version: profileVersion });
-  state.sessions.push({ id: "source", userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-    { id: nativeSessionId, userId: "self", online: false, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: "source", userId, online: true, ...PRODUCT_VERSION },
+    { id: nativeSessionId, userId: "self", online: false, ...PRODUCT_VERSION });
   state.publications.push({ audience: [], id: "screen", roomId: "first", sessionId: "source", userId, kind: "screen",
     source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false });
   socket.receive({ type: "state", state });
@@ -2191,7 +2213,7 @@ test.each(["replacement", "resume"])("a retained watch re-associates an App endp
   const description = vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockResolvedValue({ sessionId: previous, roomIds: [] });
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
-  state.sessions.push({ id: previous, userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: previous, userId: "self", online: true, ...PRODUCT_VERSION });
   state.publications.push({ audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen",
     source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false });
   state.subscriptions = ["screen"];
@@ -2221,7 +2243,7 @@ test.each(["replacement", "resume"])("a retained watch re-associates an App endp
     let ready!: (value: { sessionId: string; roomIds: string[] }) => void;
     description.mockImplementationOnce(() => new Promise(resolve => { ready = resolve; }));
     state.sessions = state.sessions.filter(endpoint => endpoint.id !== current);
-    state.sessions.push({ id: current, userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: current, userId: "self", online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     await vi.waitFor(() => expect(description).toHaveBeenCalledTimes(2));
     // Native's independent Welcome may follow this page's endpoint State.
@@ -2255,7 +2277,7 @@ test.each([false, true])("local Native playback provenance follows endpoint life
     kind: "screen" as const, source: { kind: "screen" as const, name: null }, title: null,
     videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }));
   state.publications = publications;
-  state.sessions.push(...[native, remote].map(id => ({ id, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION })));
+  state.sessions.push(...[native, remote].map(id => ({ id, userId, online: true, ...PRODUCT_VERSION })));
   state.pairs[0].incoming = publications.map(({ id }) => ({ id: `${id}-flow`, publicationId: id, selected: true, inputFlowId: null }));
   try {
     socket.receive({ type: "state", state });
@@ -2502,7 +2524,7 @@ test("personal voice playback follows user identity without sending room command
     const initial = session.getSnapshot().state!;
     const friend = { id: "friend", name: "Friend", version: profileVersion };
     const state = { ...initial, users: [...initial.users, friend],
-      sessions: [...initial.sessions, { id: "friend-first", userId: friend.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }] };
+      sessions: [...initial.sessions, { id: "friend-first", userId: friend.id, online: true, ...PRODUCT_VERSION }] };
     socket.receive({ type: "state", state });
     const sent = socket.sent.length;
     session.setVoiceVolume(friend.id, 1.7);
@@ -2510,7 +2532,7 @@ test("personal voice playback follows user identity without sending room command
     expect(session.getSnapshot().voicePlaybackByUser.get(friend.id)).toEqual({ volume: 1.7, muted: true });
     expect(socket.sent).toHaveLength(sent);
     socket.receive({ type: "state", state: { ...state,
-      sessions: [...initial.sessions, { id: "friend-reconnected", userId: friend.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }] } });
+      sessions: [...initial.sessions, { id: "friend-reconnected", userId: friend.id, online: true, ...PRODUCT_VERSION }] } });
     expect(session.getSnapshot().voicePlaybackByUser.get(friend.id)).toEqual({ volume: 1.7, muted: true });
     session.setVoiceMuted(friend.id, false);
     expect(session.getSnapshot().voicePlaybackByUser.get(friend.id)).toEqual({ volume: 1.7, muted: false });
@@ -4294,7 +4316,7 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
     const description = publish.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
     const nativeSessionId = crypto.randomUUID(), captureId = crypto.randomUUID();
     const state = { ...session.getSnapshot().state!,
-      sessions: [...session.getSnapshot().state!.sessions, { id: nativeSessionId, userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+      sessions: [...session.getSnapshot().state!.sessions, { id: nativeSessionId, userId: "self", online: true, ...PRODUCT_VERSION }],
       publications: [{ audience: [], title: null, ...description, paused: false, sessionId: "endpoint", userId: "self" }] };
     socket.receive({ type: "state", state });
     let prepared!: (command: Record<string, unknown>) => void;
@@ -7497,7 +7519,7 @@ test.each(["timeout", "cancel"])("same draft retries its prepared attachment aft
   } finally { session.close(); }
 });
 
-test("a room permission check settles only the chat with the signed request id", async () => {
+test("a room permission check settles only the chat with the request id", async () => {
   const { session, socket, peer } = await setup();
   try {
     const sending = session.sendMessage("first", "same draft");
@@ -7951,7 +7973,7 @@ test("stopping a watch during signaling recovery closes its input before retirin
       channel: { ...base.channel, id: domainId, ownerId: userId, rooms: base.channel.rooms.map(room => ({ ...room, creatorId: userId,
         participantSessionIds: [viewer], delivery: { hostSessionId: source, bindingId } })) },
       users: [{ id: userId, name: "Viewer", version: profileVersion }, { id: sourceUser, name: "Source", version: profileVersion }],
-      sessions: [{ id: viewer, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }, { id: source, userId: sourceUser, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+      sessions: [{ id: viewer, userId, online: true, ...PRODUCT_VERSION }, { id: source, userId: sourceUser, online: true, ...PRODUCT_VERSION }],
     };
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: viewer, state: initial });
     const flow = { id: flowId, publicationId, selected: true, inputFlowId: null };
@@ -8013,7 +8035,7 @@ test("relayed input uses the current snapshot across rerouting, revocation and r
   const downstream = (inputFlowId: string, selected = true) => ({ id: pairId, peerId: viewer, canReceiveVideoLayers: false,
     rooms: ["first"], incoming: [], outgoing: [{ id: routeId, publicationId, selected, inputFlowId }] });
   let state = { ...base, channel, users: [{ id: userId, name: "Viewer", version: profileVersion }],
-    sessions: [local, viewer, source, alternate].map(id => ({ id, userId, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION })),
+    sessions: [local, viewer, source, alternate].map(id => ({ id, userId, online: true, ...PRODUCT_VERSION })),
     publications: [{ id: publicationId, roomId: "first", sessionId: source, userId, kind: "screen" as const,
       source: { kind: "screen" as const, name: null }, title: null, audience: [], paused: false,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]) }],
@@ -11861,8 +11883,8 @@ test.each(["watch", "voice", "voice and watch"])("live room interactions follow 
   try {
     const state = structuredClone(session.getSnapshot().state!);
     state.users.push({ id: "friend-user-1234", name: "Friend", version: profileVersion });
-    state.sessions.push({ id: "other", userId: "friend-user-1234", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-      { id: "another-page", userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: "other", userId: "friend-user-1234", online: true, ...PRODUCT_VERSION },
+      { id: "another-page", userId: "self", online: true, ...PRODUCT_VERSION });
     state.voice = ["other", "another-page"].map(sessionId => ({ roomId: "third", sessionId, muted: true, deafened: false }));
     state.publications = [{ audience: [], id: "screen", roomId: "first", sessionId: "other", userId: "friend-user-1234", kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
@@ -13145,7 +13167,7 @@ test.each(["close during handshake", "close during admission", "rejected handsha
   const state = structuredClone(page.current().getSnapshot().state!);
   state.channel.ownerId = null; state.channel.rooms = [];
   state.users = [{ id: "archived-user", name: "Archived", version: profileVersion }];
-  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
+  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, ...PRODUCT_VERSION }];
   try {
     const completion = page.channel.restoreRoomBackup(new Blob()).catch(error => error);
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
@@ -13247,7 +13269,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
   const offline = { ...state.channel.rooms[0], available: false, delivery: undefined, reading: false, participantSessionIds: [] };
   const imported = { ...state.channel.rooms[0], id: "imported", creatorId: "archived-user", name: "First", available: false, delivery: undefined };
   state.channel.rooms = [imported]; state.channel.ownerId = null; state.users = [{ id: "archived-user", name: "Archived", version: profileVersion }];
-  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }];
+  state.sessions = [{ id: "new-endpoint", userId: "archived-user", online: true, ...PRODUCT_VERSION }];
   try {
     const importing = page.channel.restoreRoomBackup(new Blob());
     const hiddenWriter = outcome.startsWith("hidden-");
@@ -13808,7 +13830,7 @@ test("a tab with a partial room view preserves the shared identity's read cursor
     expect(session.getSnapshot().readByRoom).toEqual({ [publicRoom.id]: 8 });
   } finally { session.close(); }
 });
-test("a foreground read can advance after a signed row precedes the room summary", async () => {
+test("a foreground read can advance after a row precedes the room summary", async () => {
   const { session, socket, peer } = await setup(1000, false, "");
   try {
     const state = structuredClone(session.getSnapshot().state!);
@@ -14637,8 +14659,8 @@ test("local unwatch removes only this endpoint's audience entry through recovery
   const state = structuredClone(session.getSnapshot().state!);
   const viewing = (snapshot: typeof state, roomId: string) => roomActivityPeople(snapshot, roomId).find(person => person.id === "self")?.viewing;
   state.users.push({ id: "source-user", name: "Source", version: profileVersion });
-  state.sessions.push({ id: "source", userId: "source-user", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-    { id: "self-other", userId: "self", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: "source", userId: "source-user", online: true, ...PRODUCT_VERSION },
+    { id: "self-other", userId: "self", online: true, ...PRODUCT_VERSION });
   state.channel.rooms.forEach(room => {
     room.participantSessionIds = ["endpoint", "self-other", "source"];
   });
@@ -14682,8 +14704,8 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
   vi.stubGlobal("document", { createElement: () => video });
   const state = structuredClone(session.getSnapshot().state!);
   state.users.push({ id: "owner", name: "Owner", version: profileVersion }, { id: "other-viewer", name: "Other", version: profileVersion });
-  state.sessions.push({ id: "owner-endpoint", userId: "owner", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION },
-    { id: "other-endpoint", userId: "other-viewer", online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+  state.sessions.push({ id: "owner-endpoint", userId: "owner", online: true, ...PRODUCT_VERSION },
+    { id: "other-endpoint", userId: "other-viewer", online: true, ...PRODUCT_VERSION });
   state.channel.rooms[0].participantSessionIds = ["endpoint", "owner-endpoint", "other-endpoint"];
   const activity = { id: "owned-watch", roomId: "first", sessionId: "owner-endpoint", userId: "owner",
     viewerSessionIds: ["endpoint", "other-endpoint"], source: { kind: "media" as const, url: "https://media.test/owned.mp4" },
@@ -17050,7 +17072,7 @@ test("discovering the App clears a watched publication's remote playback error w
   const localEndpoint = "z";
   vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockResolvedValue({ sessionId: localEndpoint, roomIds: [] });
   try {
-    state.sessions.push({ id: localEndpoint, userId: session.getSnapshot().self!.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: localEndpoint, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     session.screenPresentation("one-flow", streams[0], "failed", 3);
     expect(session.screenPlaybackError("one")).toBe(3);
@@ -17071,7 +17093,7 @@ test.each([false, true])("manual picture retry restores Browser viewing before A
   const helper = crypto.randomUUID();
   vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockResolvedValue({ sessionId: helper, roomIds: [] });
   try {
-    state.sessions.push({ id: helper, userId: session.getSnapshot().self!.id, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION });
+    state.sessions.push({ id: helper, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
@@ -18191,7 +18213,7 @@ test("OBS commit blocks candidate cancellation across both source-transfer confi
       type: "state",
       state: {
         ...before,
-        sessions: [...before.sessions, { id: native, userId: user, online: true, signingKey: testSigningKey, ...PRODUCT_VERSION }],
+        sessions: [...before.sessions, { id: native, userId: user, online: true, ...PRODUCT_VERSION }],
         publications: [
           {
             ...publication,
@@ -18838,7 +18860,7 @@ async function debugChannelSession() {
   vi.spyOn(console, "info").mockImplementation(() => {});
   const { ChannelSession: DebugSession } = await import("../src/client/channel/session");
   const { ChannelConversation: DebugConversation } = await import("../src/client/channel/conversation");
-  vi.spyOn(DebugConversation.prototype, "initialize").mockResolvedValue(testSigningKey);
+  vi.spyOn(DebugConversation.prototype, "initialize").mockResolvedValue(undefined);
   const { exportBrowserDebug } = await import("../src/client/lib/debug");
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   const { readFile } = await import("node:fs/promises");

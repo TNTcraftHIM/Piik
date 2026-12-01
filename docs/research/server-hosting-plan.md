@@ -118,7 +118,7 @@ participant downloads remain under the recipient's control.
 
 Hosted-media cleanup covers active rooms and locally stored dormant rooms on
 Native hosts, and rooms bound to the current Browser page on that target.
-The writer commits the removal and sends current readers a signed room-sequence
+The writer commits the removal and sends current readers a room-sequence
 cutoff. Late history pages cannot restore older inline images, and messages past
 the cutoff retain theirs. The result distinguishes rooms whose history failed to
 clear from post-commit Native compaction or Browser cache removal failures.

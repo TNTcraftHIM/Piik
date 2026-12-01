@@ -2,8 +2,8 @@ import moderatedHistory from "../../channel-core/tests/fixtures/moderated-histor
 import { FileStore } from "../../../src/client/channel/file-store";
 import { checkTransferStorage } from "./transfer-storage";
 import { RoomHost } from "../pkg/piik_channel_browser.js";
-import { BrowserRoomHost, attachment_limits, createRoomPolicy, createSessionSigner, initializeRuntime, decode_control, encode_control, verify_conversation, type SentResult } from "../src/room-host";
-import type { ConversationReply, SignedConversationPacket } from "../../../src/client/channel/protocol";
+import { BrowserRoomHost, attachment_limits, createRoomPolicy, initializeRuntime, decode_control, encode_control, verify_conversation, type SentResult } from "../src/room-host";
+import type { ConversationReply, ConversationPacket } from "../../../src/client/channel/protocol";
 import { identityIconSchema } from "../../../src/client/channel/protocol";
 import { IDENTITY_IMAGE_URL_BYTES } from "../../../src/shared/core-limits";
 import { imageBytes, prepareInlineImage } from "../../../src/client/channel/image-preview";
@@ -41,18 +41,14 @@ interface Output {
 }
 window.runBrowserRoomCheck = async () => {
   const database = `piik-browser-room-check-${crypto.randomUUID()}`;
-  const [signer, peerSigner] = await Promise.all([
-    createSessionSigner(crypto.getRandomValues(new Uint8Array(32))),
-    createSessionSigner(crypto.getRandomValues(new Uint8Array(32))), initializeRuntime(),
-  ]);
-  const signingKey = Array.from(signer.signing_key()), peerSigningKey = Array.from(peerSigner.signing_key());
+  await initializeRuntime();
   const owner = { userId: crypto.randomUUID() };
   const session = crypto.randomUUID(), connection = crypto.randomUUID();
   const peerSession = crypto.randomUUID(), peerMember = { ...owner, userId: crypto.randomUUID() };
   let bindingId = crypto.randomUUID();
   let revision = 0;
-  const endpoints = { [session]: { member: owner, connected: true, canUsePeerTransport: true, signingKey },
-    [peerSession]: { member: peerMember, connected: true, canUsePeerTransport: true, signingKey: peerSigningKey } };
+  const endpoints = { [session]: { member: owner, connected: true, canUsePeerTransport: true },
+    [peerSession]: { member: peerMember, connected: true, canUsePeerTransport: true } };
   const policy = await createRoomPolicy({ id: crypto.randomUUID(), name: "Browser-owned room", icon: "future-room_7", creatorId: owner.userId,
     access: "public", hidden: false });
   let host = await BrowserRoomHost.open(database, policy);
@@ -65,13 +61,13 @@ window.runBrowserRoomCheck = async () => {
     await host.bind(bindingId);
     await host.dispatch({ now: Date.now(), bindingId, hostingMode: "lightweight", channelOwnerId: owner.userId, hostSessionId: session, revision: ++revision, endpoints, action: { type: "sync" } });
   };
-  const peerPacket = (command: object, binding = bindingId): SignedConversationPacket => JSON.parse(peerSigner.sign(peerSession, JSON.stringify({
+  const peerPacket = (command: object, binding = bindingId): ConversationPacket => ({
     roomId: host.roomId, bindingId: binding, sender: peerSession, recipient: session, requestId: crypto.randomUUID(), command,
-  })));
+  });
   const send = async (text: string, nonce: string, attachments: SentResult["message"]["attachments"] = [], signal?: AbortSignal) => {
     const { replies, broadcast } = await host.dispatchPeer(peerPacket({ type: "chat", text, nonce, attachments }), Date.now(), signal);
     const confirmation = replies[0]?.record;
-    check(replies.length === 1 && confirmation?.type === "confirmed", "one signed peer send result");
+    check(replies.length === 1 && confirmation?.type === "confirmed", "one peer send result");
     const { reactions, ...body } = confirmation.message;
     check(confirmation.inserted ? reactions.revision === 0 && broadcast?.notice.type === "live_message"
       && JSON.stringify(broadcast.notice.message) === JSON.stringify(body) : broadcast === null,
@@ -81,9 +77,9 @@ window.runBrowserRoomCheck = async () => {
   const history = async (before?: number) => {
     const replies = (await host.dispatchPeer(peerPacket({ type: "history", before: before ?? null }), Date.now())).replies;
     const end = replies[0].record;
-    check(end?.type === "history_page", "signed peer history completes its page");
+    check(end?.type === "history_page", "peer history completes its page");
     const messages = end.messages;
-    check(replies.length === 1 && messages.every(message => message.reactions), "one signed page contains each body and its reaction snapshot");
+    check(replies.length === 1 && messages.every(message => message.reactions), "one page contains each body and its reaction snapshot");
     return { messages, hasMore: end.hasMore, oldestSeq: end.oldestSeq, before: end.before };
   };
   async function checkReplyStorage() {
@@ -97,10 +93,10 @@ window.runBrowserRoomCheck = async () => {
       await target.bind(binding);
       return await target.dispatch({ now: Date.now(), bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner.userId, hostSessionId: session, revision: ++turn, endpoints, action: { type: "sync" } }) as Output;
     };
-    const chat = (target: BrowserRoomHost, body: object, signal?: AbortSignal) => target.dispatchPeer(JSON.parse(peerSigner.sign(peerSession, JSON.stringify({
+    const chat = (target: BrowserRoomHost, body: object, signal?: AbortSignal) => target.dispatchPeer(({
       roomId: target.roomId, bindingId: binding, sender: peerSession, recipient: session, requestId: crypto.randomUUID(),
       command: { type: "chat", attachments: [], ...body },
-    }))), Date.now(), signal).then(({ replies }) => replies);
+    }), Date.now(), signal).then(({ replies }) => replies);
     try {
       check((await sync()).projection.lastMessageSeq === 0, "reply room starts with an empty sequence"); await sync(other);
       const attachment = { id: crypto.randomUUID(), name: "original.txt", mediaType: "application/octet-stream", size: 1, sha256: "9".repeat(64) };
@@ -155,9 +151,9 @@ window.runBrowserRoomCheck = async () => {
       const published: unknown[] = [];
       const run = (command: object, asOwner = false) => {
         const sender = asOwner ? session : peerSession;
-        const signature = (asOwner ? signer : peerSigner).sign(sender, JSON.stringify({ roomId: current.roomId,
-          bindingId: binding, sender, recipient: session, requestId: crypto.randomUUID(), command }));
-        return current.dispatchPeer(JSON.parse(signature), Date.now(), undefined, output => published.push(output)).then(({ replies }) => replies);
+        const packet = { roomId: current.roomId,
+          bindingId: binding, sender, recipient: session, requestId: crypto.randomUUID(), command };
+        return current.dispatchPeer(packet, Date.now(), undefined, output => published.push(output)).then(({ replies }) => replies);
       };
       const records = await run({ type: "history", before: null });
       check(records.some(reply => "record" in reply && reply.record.type === "history_page" && reply.record.messages.some(message => message.seq === 2
@@ -318,8 +314,8 @@ window.runBrowserRoomCheck = async () => {
     const name = `${database}-image-pages`;
     const policy = await createRoomPolicy({ id: crypto.randomUUID(), name: "Image pages", icon: "couch", creatorId: owner.userId, access: "public", hidden: false });
     const imageHost = await BrowserRoomHost.open(name, policy), binding = crypto.randomUUID();
-    const packet = (command: object) => JSON.parse(peerSigner.sign(peerSession, JSON.stringify({ roomId: imageHost.roomId,
-      bindingId: binding, sender: peerSession, recipient: session, requestId: crypto.randomUUID(), command })));
+    const packet = (command: object) => ({ roomId: imageHost.roomId,
+      bindingId: binding, sender: peerSession, recipient: session, requestId: crypto.randomUUID(), command });
     try {
       await imageHost.bind(binding);
       await imageHost.dispatch({ now: Date.now(), bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner.userId, hostSessionId: session, revision: 1, endpoints, action: { type: "sync" } });
@@ -372,7 +368,7 @@ window.runBrowserRoomCheck = async () => {
       const cleared = await imageHost.clearMedia(binding);
       check(cleared.throughSeq === 7 && cleared.historyLineage && cleared.replies.some(reply =>
         reply.recipient === peerSession && reply.notice.type === "room_media_cleared" && reply.notice.throughSeq === 7),
-        "the writer commits the selected media prefix and addresses its signed update to the reader");
+        "the writer commits the selected media prefix and addresses its update to the reader");
       const snapshot = await imageHost.snapshot();
       try {
         let count = 0;
@@ -542,7 +538,7 @@ window.runBrowserRoomCheck = async () => {
     try {
       const guestSession = crypto.randomUUID();
       const output = await privateHost.dispatch({ now: Date.now(), bindingId, hostingMode: "lightweight", channelOwnerId: owner.userId, hostSessionId: session, revision: ++revision,
-        endpoints: { ...endpoints, [guestSession]: { member: { ...owner, userId: crypto.randomUUID() }, connected: true, canUsePeerTransport: true, signingKey: peerSigningKey } },
+        endpoints: { ...endpoints, [guestSession]: { member: { ...owner, userId: crypto.randomUUID() }, connected: true, canUsePeerTransport: true } },
         action: { type: "command", context: { connection, sessionId: guestSession, requestId: "hidden", now: Date.now() },
           command: { type: "browse", roomId: privateHost.roomId, active: true } },
       }) as Output;
@@ -556,7 +552,7 @@ window.runBrowserRoomCheck = async () => {
           "repeated invitation reads preserve the committed key");
       }
       const guest = { ...owner, userId: crypto.randomUUID() };
-      const guestEndpoints = { ...endpoints, [guestSession]: { member: guest, connected: true, canUsePeerTransport: true, signingKey: peerSigningKey } };
+      const guestEndpoints = { ...endpoints, [guestSession]: { member: guest, connected: true, canUsePeerTransport: true } };
       const granted = await privateHost.dispatch({ now: Date.now(), bindingId, hostingMode: "lightweight", channelOwnerId: owner.userId, hostSessionId: session, revision: ++revision, endpoints: guestEndpoints,
         action: { type: "command", context: { connection, sessionId: guestSession, requestId: null, now: Date.now() },
           command: { type: "enter_room", roomId: privateHost.roomId, inviteKey: invitation.reply!.result.key } },
@@ -570,9 +566,9 @@ window.runBrowserRoomCheck = async () => {
         check(restored.projection.views[guestSession], "private invitation grant survives runtime reopen");
         const read = await dispatch({ type: "get_room_invite", roomId: reopened.roomId }, undefined, reopened);
         check(read.reply?.result.invitation?.key === invitation.reply!.result.key, "IndexedDB reopen preserves the readable invitation");
-        const privatePacket = (command: object): SignedConversationPacket => JSON.parse(signer.sign(session, JSON.stringify({
+        const privatePacket = (command: object): ConversationPacket => ({
           roomId: reopened.roomId, bindingId, sender: session, recipient: session, requestId: crypto.randomUUID(), command,
-        })));
+        });
         const saved = (await reopened.dispatchPeer(privatePacket({ type: "chat", text: "Before invitation reset", nonce: "invite-reset", attachments: [] }), Date.now())).replies;
         check(saved[0]?.record.type === "confirmed", "private room history is committed before invitation reset");
         const reset = await dispatch({ type: "room_invite", roomId: reopened.roomId }, undefined, reopened);
@@ -658,7 +654,7 @@ window.runBrowserRoomCheck = async () => {
     };
     try {
       const replies = (await host.dispatchPeer(peerPacket({ type: "chat", text: "Cancelled", nonce: "cancelled", attachments: [] }), Date.now(), controller.signal)).replies;
-      check(replies[0]?.record.type === "error" && replies[0].record.code === "AbortError", "abort returns a signed peer error, no confirmation");
+      check(replies[0]?.record.type === "error" && replies[0].record.code === "AbortError", "abort returns a peer error, no confirmation");
     } finally { IDBObjectStore.prototype.add = originalAdd; }
     check(insertSucceeded && (await history()).messages.length === 3, "real add success then abort rolled back");
     check((await send("Retry cancelled", "cancelled")).message.seq === 4, "aborted transaction consumes no sequence");
@@ -727,25 +723,25 @@ window.runBrowserRoomCheck = async () => {
     await dispatch({ type: "browse", roomId: host.roomId, active: true });
     check((await host.broadcastRecipients(peerSession)).join() === session && (await host.broadcastRecipients(session)).length === 0,
       "shared audience includes the reading writer and excludes the addressed requester");
-    const packet = peerPacket({ type: "chat", text: "Signed peer", nonce: "peer-send", attachments: [] });
+    const packet = peerPacket({ type: "chat", text: "Peer message", nonce: "peer-send", attachments: [] });
     const fileControl = { type: "cancel", key: { roomId: host.roomId, messageSeq: 1, attachmentId: crypto.randomUUID() }, offset: 0, requestId: crypto.randomUUID() };
     const frame = JSON.parse(decode_control(encode_control(JSON.stringify({ kind: "file", body: fileControl }))));
     check(frame.kind === "file" && JSON.stringify(frame.body) === JSON.stringify(fileControl), "Rust peer control framing preserves file controls");
     const replies = (await host.dispatchPeer(packet, Date.now())).replies;
     const confirmation = replies[0];
     check(replies.length === 1 && confirmation.record.type === "confirmed" && confirmation.record.message.seq === 112 && confirmation.record.inserted,
-      "signed peer send confirms persisted room sequence");
+      "peer send confirms persisted room sequence");
     const receiptView = JSON.stringify({ channel: { rooms: [{ id: host.roomId, can: ["read"], available: true,
-      delivery: { hostSessionId: session, bindingId } }] }, sessions: [{ id: session, signingKey }] });
-    const verifiedReply = (reply: object) => JSON.parse(verify_conversation(signer.sign(session, JSON.stringify(reply)), peerSession, receiptView));
+      delivery: { hostSessionId: session, bindingId } }] }, sessions: [{ id: session }] });
+    const verifiedReply = (reply: object) => JSON.parse(verify_conversation(JSON.stringify(reply), peerSession, receiptView));
     const earlier = (await host.dispatchPeer(peerPacket({ type: "history", before: 3 }), Date.now())).replies;
     const mixedPage = verifiedReply(earlier[0]).record;
     check(mixedPage.type === "history_page" && mixedPage.messages.length === 2
       && mixedPage.messages[0].attachments[0]?.mediaType === file.mediaType && mixedPage.messages[1].text === "Second",
-      "signed history preserves the unfamiliar original type and its neighboring message");
+      "history preserves the unfamiliar original type and its neighboring message");
     check(JSON.stringify(verifiedReply(confirmation)) === JSON.stringify({ role: "record", ...confirmation }), "Rust verifies typed reply");
-    try { await host.dispatchPeer({ ...packet, payload: packet.payload + " " }, Date.now()); throw new Error("tampered signature accepted"); }
-    catch (error) { check(String(error).includes("invalid_conversation_signature"), "tampered request rejected before storage"); }
+    try { await host.dispatchPeer({ ...packet, bindingId: crypto.randomUUID() }, Date.now()); throw new Error("stale binding accepted"); }
+    catch (error) { check(String(error).includes("invalid_conversation_scope"), "stale request rejected before storage"); }
     const repeated = (await host.dispatchPeer(packet, Date.now())).replies;
     check(repeated.length === 1 && repeated[0].record.type === "confirmed" && !repeated[0].record.inserted && confirmation.record.type === "confirmed"
       && JSON.stringify(repeated[0].record.message) === JSON.stringify(confirmation.record.message), "peer retry reuses original confirmation");
@@ -758,8 +754,8 @@ window.runBrowserRoomCheck = async () => {
     const interaction = JSON.parse(JSON.stringify((await host.dispatchPeer(interactionPacket, 2000)).replies));
     check(interaction[0].record.type === "reaction" && interaction[0].record.event.senderUserId === peerMember.userId
       && interaction[0].record.event.target.userId === owner.userId && interaction[0].record.event.occurredAt === 2000
-      && interaction[0].requestId === JSON.parse(interactionPacket.payload).requestId, "immediate signed result retains authenticated actor, target, time and request identity");
-    check(verifiedReply(interaction[0]).record.event.id === interaction[0].record.event.id, "Host signature covers the immediate result");
+      && interaction[0].requestId === interactionPacket.requestId, "immediate result retains authenticated actor, target, time and request identity");
+    check(verifiedReply(interaction[0]).record.event.id === interaction[0].record.event.id, "Host retains the immediate result");
     const replayed = (await host.dispatchPeer(interactionPacket, 2001)).replies;
     check(replayed[0].record.type === "reaction" && replayed[0].record.event === null, "replayed person nonce cannot animate twice");
     const limited = (await host.dispatchPeer(peerPacket({ type: "react", nonce: ++reactionNonce, reaction: "wave", target: { type: "person", userId: owner.userId } }), 2001)).replies;
@@ -1049,7 +1045,7 @@ window.runBrowserRoomCheck = async () => {
       latest: latest.messages.length, older: older.messages.length, beforeZero: true, versionChangeClearsPending: true,
       bindingWriteOwner: true, lateBindingClaim: true, sameBindingActivity: true, privateRoomProjection: true, privateInvitationGrant: true, restoredWithoutCapture: true,
       invitationReadOnly: true, invitationReopen: true, invitationExplicitResetKeepsGrantAndHistory: true,
-      signedPeerHistory: true, signedPeerIdentity: true, immediateAdmission: true, immediateBindingFence: true, immediateNotHistory: true,
+      peerHistory: true, peerIdentity: true, immediateAdmission: true, immediateBindingFence: true, immediateNotHistory: true,
       retainedReactions: true, countedClicksAndNonceIdempotency: true, reactionAbortAfterPutSuccess: reactionWriteSucceeded,
       identityImage: true, identityPngFallback: true, identityAbortAfterPutSuccess: true, independentRoomPicture: true,
       previousSchemaPreserved: true,
@@ -1061,7 +1057,7 @@ window.runBrowserRoomCheck = async () => {
       domainCredentialDatabaseProvided: false };
   } finally {
     await host.close();
-    signer.free(); peerSigner.free();
+
     await new Promise<void>((resolve, reject) => { const request = indexedDB.deleteDatabase(database);
       request.onsuccess = () => resolve(); request.onerror = () => reject(request.error); });
   }

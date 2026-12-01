@@ -2,7 +2,7 @@
 
 This Node example joins a Piik 3.0 site with its **own ordinary identity**,
 reads a configured room's confirmed history, sends text and replies to new live
-`!ping` messages. It demonstrates the existing signed conversation API in a
+`!ping` messages. It demonstrates the existing conversation API in a
 separate process. It uses the same participant authority as the room UI.
 
 This development example uses the generated WASM and site from the same source
@@ -50,7 +50,7 @@ identity. The CLI saves the credential received in Welcome as one plain-text
 line, using mode `0600` when creating the file. Protect that file using your OS's
 permissions and keep a separate identity file for each site. Read, write and
 credential errors fail the command rather than silently replacing the identity.
-No password, invitation key, session ID or signing key is saved in that file.
+No password, invitation key or session ID is saved in that file.
 
 A bot can combine a quoted reply with a message reaction. Attach this handler
 instead of the CLI's plain `!ping` behavior:

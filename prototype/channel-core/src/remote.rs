@@ -17,7 +17,7 @@ pub(crate) struct Binding {
     // A failed link retires routes. A new binding or scope update also retires the previous participant set.
     projection_floor: u64,
     scope_floor: u64,
-    // Signed conversation needs a covering read policy after registration or possible revocation.
+    // Conversation needs a covering read policy after registration or possible revocation.
     read_floor: u64,
     applied_revision: u64,
     replies: BTreeMap<u64, ReplyOwner>,
@@ -106,7 +106,7 @@ impl Binding {
     }
 
     /// What a registration asks for: the previous participant set is retired, as in
-    /// `invalidate_scope`, and signed conversation waits for a covering read policy.
+    /// `invalidate_scope`, and conversation waits for a covering read policy.
     pub(crate) fn invalidate_scope_and_read_policy(&mut self) {
         self.invalidate_scope();
         self.read_floor = self.revision;

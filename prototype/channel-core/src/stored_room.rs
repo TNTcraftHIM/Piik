@@ -138,7 +138,7 @@ impl StoredRoomHost {
 
     pub fn dispatch_peer(
         &mut self,
-        packet: &crate::conversation::SignedPacket,
+        packet: &crate::conversation::ConversationPacket,
         now: u64,
     ) -> Result<crate::conversation::ConversationOutcome, &'static str> {
         let prepared = self.host.prepare_peer(packet, now)?;

@@ -62,7 +62,7 @@ use wire::{Command, Event, ProfileId, ReplyResult, Request, SnapshotForm};
 pub struct Effects {
     pub events: Vec<(Uuid, Event)>,
     pub close: Vec<Uuid>,
-    /// A member submitted a signed conversation request to its current room writer.
+    /// A member submitted a conversation request to its current room writer.
     pub conversation_to_writer: Option<(Uuid, Event)>,
     /// Save this change before delivering the command's effects.
     pub checkpoint: Option<Checkpoint>,
@@ -682,7 +682,6 @@ impl Authority {
             credential,
             owner_key,
             session_id,
-            signing_key,
             can_use_peer_transport,
             can_prepare_udp,
             can_receive_video_layers,
@@ -713,7 +712,6 @@ impl Authority {
                 credential: credential.as_deref(),
                 owner_key: owner_key.as_deref(),
                 resume: session_id.as_deref(),
-                signing_key,
                 capabilities: PeerCapabilities {
                     can_use_peer_transport,
                     can_prepare_udp,

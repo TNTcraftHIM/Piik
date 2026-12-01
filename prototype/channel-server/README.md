@@ -25,7 +25,7 @@ before the creator receives confirmation. The creator remains the room manager.
 The operator configuration below controls first-start hosting and creation policy.
 
 The current room writer owns admission, policy, publication plans and confirmed
-history. The channel binds the authenticated writer and carries signed room
+history. The channel binds the authenticated writer and carries room
 commands through the domain WebSocket. Shared physical pairs serve independent
 room and publication work. File ranges travel over reliable data channels.
 

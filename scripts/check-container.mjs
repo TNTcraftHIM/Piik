@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -55,9 +55,7 @@ async function rooms(version) {
       timer = setTimeout(() => reject(new Error("Server rooms did not become available")), 10_000);
       socket.once("error", reject);
       socket.once("open", () => {
-        const publicKey = generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" });
-        socket.send(JSON.stringify({ type: "join", ...version, canUsePeerTransport: false, name: "Container check", ownerKey,
-          signingKey: [...Buffer.from(publicKey.x, "base64url")] }));
+        socket.send(JSON.stringify({ type: "join", ...version, canUsePeerTransport: false, name: "Container check", ownerKey }));
       });
       socket.on("message", bytes => {
         try {

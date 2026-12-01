@@ -12,8 +12,6 @@ fn apply(core: &mut Authority, connection: Uuid, mut command: Value, now: u64) -
             command["major"] = json!(piik_channel_core::PRODUCT_VERSION.major);
             command["minor"] = json!(piik_channel_core::PRODUCT_VERSION.minor);
         }
-        command["signingKey"] =
-            json!(piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key());
     }
     core.handle(
         connection,
@@ -324,7 +322,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
 }
 
 #[test]
-fn join_version_is_checked_before_admission_and_tracks_the_resumed_signer() {
+fn join_version_is_checked_before_admission_and_tracks_the_resumed_session() {
     use piik_channel_core::PRODUCT_VERSION;
 
     let mut core = Authority::new("owner".into(), vec![]).unwrap();
@@ -352,8 +350,7 @@ fn join_version_is_checked_before_admission_and_tracks_the_resumed_signer() {
     assert_eq!(state.sessions.len(), 1);
     assert_eq!(state.sessions[0].version.minor, minor);
     let resume = json!({"type":"join","major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
-        "snapshotForm":"conversation","name":"Friend","sessionId":session_id,"credential":credential,
-        "signingKey":vec![2; 32]});
+        "snapshotForm":"conversation","name":"Friend","sessionId":session_id,"credential":credential});
     let resumed = core.handle(Uuid::new_v4(), Request::parse_first(&resume.to_string()).ok().unwrap(), 1);
     assert_eq!(resumed.close, [connection]);
     let Event::ConversationWelcome { version, state, .. } = &resumed.events[0].1 else { panic!("expected resumed welcome") };
@@ -361,7 +358,6 @@ fn join_version_is_checked_before_admission_and_tracks_the_resumed_signer() {
     assert_eq!(state.sessions.len(), 1);
     assert_eq!(state.sessions[0].id, *session_id);
     assert_eq!(state.sessions[0].version, PRODUCT_VERSION);
-    assert_eq!(state.sessions[0].signing_key, [2; 32]);
 }
 
 #[test]

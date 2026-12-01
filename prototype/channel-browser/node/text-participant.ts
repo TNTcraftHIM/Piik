@@ -1,13 +1,13 @@
 // Internal Node text client; ordinary participant authority and Core conversation verification.
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { z } from 'zod';
 import type { MessageReactionSnapshot, ProfileUpdate, ReactionEvent, ReactionTarget } from '../../../src/client/channel/protocol';
-import init, { SessionSigner, channel_wire_limits, verify_conversation } from '../pkg/piik_channel_browser.js';
+import init, { channel_wire_limits, verify_conversation } from '../pkg/piik_channel_browser.js';
 import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT } from '../../../src/shared/core-limits';
-import { checkDomainVersion, HISTORY_INLINE_IMAGES, channelWelcomeSchema, eventSchema, requireConversationDelivery, roomSchema, createRoomCommand, snapshotSchema, type ChannelCommand, type ChannelEvent, type ReceivedConversation, type ConversationReply, type ChannelMessage, type ChatOptions, type RoomSettings, type RoomSummary, type StoredMessage } from '../../../src/client/channel/protocol';
+import { encodeChannelCommand, checkDomainVersion, HISTORY_INLINE_IMAGES, channelWelcomeSchema, eventSchema, requireConversationDelivery, roomSchema, createRoomCommand, snapshotSchema, type ChannelCommand, type ChannelEvent, type ReceivedConversation, type ConversationReply, type ChannelMessage, type ChatOptions, type RoomSettings, type RoomSummary, type StoredMessage } from '../../../src/client/channel/protocol';
 import { productVersionSchema } from '../../../src/client/channel/product-version';
 await init({ module_or_path: readFileSync(new URL('../pkg/piik_channel_browser_bg.wasm', import.meta.url)) });
 const productVersion = productVersionSchema.parse(JSON.parse(channel_wire_limits()));
@@ -31,7 +31,7 @@ const conversationRoomSchema = roomSchema.pick({ id: true, can: true, available:
 const conversationStateSchema = z.object({
   channel: snapshotSchema.shape.channel.pick({ hostingMode: true })
     .extend({ rooms: z.array(conversationRoomSchema).max(CHANNEL_ROOM_LIMIT) }),
-  sessions: z.array(snapshotSchema.shape.sessions.element.pick({ id: true, signingKey: true, major: true, minor: true })).max(CHANNEL_SESSION_LIMIT),
+  sessions: z.array(snapshotSchema.shape.sessions.element.pick({ id: true, major: true, minor: true })).max(CHANNEL_SESSION_LIMIT),
 });
 const textWelcomeSchema = channelWelcomeSchema.extend({ state: conversationStateSchema,
   selfProfile: channelWelcomeSchema.shape.selfProfile.pick({ id: true }) });
@@ -70,7 +70,7 @@ type Pending = {
 function expectsWriterResult(expects: Pending['expects']): boolean {
   return expects !== 'done' && expects !== 'room_created';
 }
-/** Only socket/request I/O; the existing Core WASM signs and validates every room record. */
+/** Socket and request I/O for the room records validated by Core WASM. */
 export type TextParticipantEvents = {
   credential: [credential: string];
   ready: [summary: ReturnType<TextParticipant['summary']>];
@@ -82,7 +82,6 @@ export type TextParticipantEvents = {
   edited: [edit: TextMessageEdit];
 };
 export class TextParticipant extends EventEmitter<TextParticipantEvents> {
-  private signer = new SessionSigner(randomBytes(32));
   private socket?: WebSocket;
   private credential?: string;
   private sessionId?: string;
@@ -129,7 +128,7 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
         const join = () => {
           try {
             this.write({ type: 'join', ...productVersion, snapshotForm: 'conversation', canUsePeerTransport: false, name: this.options.name ?? '', credential: this.credential,
-              sessionId: this.sessionId, signingKey: Array.from(this.signer.signing_key()) });
+              sessionId: this.sessionId });
           }
           catch (error) {
             fail(error as Error);
@@ -234,7 +233,7 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
   private write(command: ChannelCommand, requestId?: string) {
     if (this.socket?.readyState !== WebSocket.OPEN)
       throw new Error('disconnected');
-    this.socket.send(JSON.stringify({ ...command, requestId }));
+    this.socket.send(encodeChannelCommand({ ...command, requestId }));
   }
 
   private request(command: ChannelCommand, expects: Pending['expects'] = 'done',
@@ -265,8 +264,8 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
     if (!this.state || !this.sessionId) throw new Error('disconnected');
     const delivery = requireConversationDelivery(this.state.channel.rooms.find(room => room.id === command.roomId));
     const requestId = randomUUID(), { roomId, ...body } = command;
-    const packet = JSON.parse(this.signer.sign(this.sessionId, JSON.stringify({ roomId, bindingId: delivery.bindingId,
-      sender: this.sessionId, recipient: delivery.hostSessionId, requestId, command: body })));
+    const packet = { roomId, bindingId: delivery.bindingId,
+      sender: this.sessionId, recipient: delivery.hostSessionId, requestId, command: body };
     return this.request({ type: 'conversation', packet }, expects, { requestId });
   }
 
@@ -426,7 +425,6 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
     finally {
       if (socket && socket.readyState !== WebSocket.CLOSED)
         await new Promise<void>(resolve => { socket.once('close', () => resolve()); socket.terminate(); });
-      this.signer.free();
     }
   }
 }

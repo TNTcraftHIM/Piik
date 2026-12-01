@@ -81,7 +81,7 @@ the existing complete client view only for an admitted recipient; it does not in
 private-room grants from the common activity. Binding and revision checks still
 fence the whole projection, including host retirement and recovery.
 Each connection may select a conversation view at Join. The domain constructs
-that view from the same admission, binding and signing facts, without media
+that view from the same admission, session and binding facts, without media
 plans or pictures. The default remains the full view. Reconnection selects
 anew; final Leave uses the departing connection's view after removing it.
 Room admission, initial offer/answer and broken-tree repair instructions travel
@@ -102,10 +102,9 @@ The room writer alone confirms and stores conversation. The domain operator can
 read the forwarded text and inline images. Other file bytes and pull control use
 room peer paths.
 
-Endpoints sign the original payload bytes with their Ed25519 session keys.
-Domain admission supplies verification keys. Receivers verify before parsing and
-use current room grants and the host binding to authorize delivery. Queued output
-rechecks current authority.
+The domain binds the packet sender to its authenticated WebSocket session.
+Receivers check the recipient, current room grants, host binding and operation
+role. Queued output rechecks current authority.
 Writer commits, send retries and history reads follow the
 [room-data model](./channel-storage-and-identity.md#confirmed-history).
 
@@ -135,7 +134,7 @@ The App's own domain keeps one local identity and storage namespace independent
 of its listener port and temporary public URL. Only its currently bound local
 entry receives automatic App access; this does not merge external site approvals.
 
-A user may have distinct Browser and Native endpoints, each with its own signing
+A user may have distinct Browser and Native endpoints, each with its own session
 identity, transports and activities. One App uses one Native endpoint per domain
 for its rooms; each room retains its own authority and data. Hosting availability
 does not imply reading, watching or voice participation. Recovery uses identity,

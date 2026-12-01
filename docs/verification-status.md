@@ -8,7 +8,7 @@ Delivery readiness and published 2.x verification have separate records.
 ## Current Evidence
 
 - **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
-  and 3.1 passed both pairing directions through real admission, signed chat
+  and 3.1 passed both pairing directions through real admission, chat
   and orderly leave. The standalone Server rejected a different major without
   consuming the launch ticket. Packaged Linux and Windows Sites connected to
   the App of the adjacent build, in both directions, through real Browser

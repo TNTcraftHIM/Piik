@@ -112,7 +112,7 @@ The [references](#references) give the sources. The rule:
   kind is ignored, and no notification confirms a request.
 - **Unknown fields.** The final recipient ignores unknown object members at
   every depth of requests, replies, notifications and state descriptions.
-  A relay forwards the enclosed signed payload unchanged. Known bounds,
+  A relay forwards the conversation object with its unknown members intact. Known bounds,
   types, required fields and kind values keep their defined contracts.
   A writer stores the
   fields it knows, and its confirmation carries the message as stored. Stores
@@ -139,7 +139,7 @@ unless their owner identifies the invariant that closes them. Define the
 outcome of an unfamiliar value from the first release. A reader skips
 unfamiliar descriptive detail and preserves the surrounding state and
 authority. An unsupported optional operation ends as unavailable while
-established work continues. Values that carry constraints, authority or signed
+established work continues. Values that carry constraints, authority or operation
 effects must be understood. Refuse an affected request as unsupported or treat
 its record as unknown. Omission preserves baseline state semantics and the
 action's constraints. Invalid contents still fail validation for their known form.
@@ -163,7 +163,7 @@ Runtime descriptions remain scoped to the current runtime.
 · [Browser wire tests](../../tests/channel-wire-images.test.ts)
 · [Browser session tests](../../tests/channel-session.test.ts)
 · [Page-media reader](../../src/client/native/wire.ts)
-· [Signed room and peer controls](../../prototype/channel-core/src/conversation.rs)
+· [Room conversation and peer controls](../../prototype/channel-core/src/conversation.rs)
 · [App discovery and control](../../src/client/channel/app-link.ts)
 
 A change is additive only once released readers and new producers have run

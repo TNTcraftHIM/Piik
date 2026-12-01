@@ -103,7 +103,6 @@ pub struct Session {
     pub snapshot_form: SnapshotForm,
     pub version: crate::ProductVersion,
     pub disconnected_at: Option<u64>,
-    pub signing_key: [u8; 32],
     pub capabilities: PeerCapabilities,
 }
 
@@ -125,7 +124,6 @@ pub struct Identity {
 pub struct Admission<'a> {
     pub snapshot_form: SnapshotForm,
     pub version: crate::ProductVersion,
-    pub signing_key: [u8; 32],
     pub capabilities: PeerCapabilities,
     pub credential: Option<&'a str>,
     pub owner_key: Option<&'a str>,
@@ -151,7 +149,6 @@ pub struct Member {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Endpoint {
-    pub signing_key: [u8; 32],
     pub member: Member,
     pub connected: bool,
     pub can_use_peer_transport: bool,
@@ -239,7 +236,6 @@ impl Identity {
                     session.id,
                     Endpoint {
                         member: self.member(session.user_id).expect("admitted session"),
-                        signing_key: session.signing_key,
                         connected: session.connection.is_some(),
                         can_use_peer_transport: session.capabilities.can_use_peer_transport,
                     },
@@ -347,11 +343,10 @@ impl Identity {
             connection: None,
             snapshot_form: input.snapshot_form,
             disconnected_at: None,
-            signing_key: input.signing_key,
             version: input.version,
             capabilities: input.capabilities,
         });
-        session.signing_key = input.signing_key;
+
         session.version = input.version;
         let peer_transport_withdrawn = session.capabilities.can_use_peer_transport
             && !input.capabilities.can_use_peer_transport;
@@ -470,7 +465,6 @@ mod tests {
         Admission {
             version: crate::PRODUCT_VERSION,
             snapshot_form: Default::default(),
-            signing_key: [1; 32],
             capabilities: PeerCapabilities {
                 can_use_peer_transport: true,
                 ..PeerCapabilities::default()

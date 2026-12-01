@@ -1761,7 +1761,6 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
-                        signing_key: [value as u8; 32],
                         member: Member {
                             user_id: id(if value == 4 { 1 } else { value }),
                         },
@@ -1937,7 +1936,6 @@ mod tests {
         endpoints.insert(
             id(5),
             Endpoint {
-                signing_key: [5; 32],
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,
@@ -2063,7 +2061,6 @@ mod tests {
             endpoints.insert(
                 id(5),
                 Endpoint {
-                    signing_key: [5; 32],
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2167,7 +2164,6 @@ mod tests {
             endpoints.insert(
                 id(5),
                 Endpoint {
-                    signing_key: [5; 32],
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2238,7 +2234,6 @@ mod tests {
             endpoints.insert(
                 id(5),
                 Endpoint {
-                    signing_key: [5; 32],
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2316,7 +2311,6 @@ mod tests {
         endpoints.insert(
             id(5),
             Endpoint {
-                signing_key: [5; 32],
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,
@@ -2420,7 +2414,6 @@ mod tests {
         endpoints.insert(
             id(5),
             Endpoint {
-                signing_key: [5; 32],
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,
@@ -2475,7 +2468,6 @@ mod tests {
                     member,
                     can_use_peer_transport: true,
                     connected: true,
-                    signing_key: [1; 32],
                 },
             ),
             (
@@ -2484,7 +2476,6 @@ mod tests {
                     member: Member { user_id: holder },
                     can_use_peer_transport: true,
                     connected: true,
-                    signing_key: [2; 32],
                 },
             ),
         ]);
@@ -2605,7 +2596,6 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
-                        signing_key: [value as u8; 32],
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -2663,7 +2653,6 @@ mod tests {
                 endpoints.insert(
                     session,
                     Endpoint {
-                        signing_key: [value as u8; 32],
                         member,
                         can_use_peer_transport: true,
                         connected: true,
@@ -2974,7 +2963,6 @@ mod tests {
                     member: Member {
                         user_id: id(number),
                     },
-                    signing_key: [number as u8; 32],
                     can_use_peer_transport: true,
                     connected: true,
                 },
@@ -3250,7 +3238,6 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
-                        signing_key: [value as u8; 32],
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -3391,7 +3378,6 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
-                        signing_key: [value as u8; 32],
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -4183,7 +4169,6 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
-                        signing_key: [value as u8; 32],
                         member: Member {
                             user_id: id(if value == 2 { 1 } else { value }),
                         },
@@ -4370,7 +4355,6 @@ mod tests {
         let endpoints: BTreeMap<_, _> = [1, 2, 5, 6, 9]
             .map(|value| {
                 let endpoint = Endpoint {
-                    signing_key: [value as u8; 32],
                     member: Member { user_id: id(value) },
                     can_use_peer_transport: true,
                     connected: true,
@@ -4664,7 +4648,6 @@ mod tests {
                             member: crate::Member { user_id: id(n) },
                             can_use_peer_transport: true,
                             connected: true,
-                            signing_key: [0; 32],
                         },
                     )
                 })
@@ -5700,7 +5683,6 @@ mod tests {
                             member,
                             can_use_peer_transport: true,
                             connected: true,
-                            signing_key: [0; 32],
                         },
                     )
                 })

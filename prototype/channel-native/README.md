@@ -10,7 +10,7 @@ constrained H264 outputs through one demand-driven decoder; Windows also support
 VP8. The original encoded feed remains available. Server forwarding builds without capture.
 
 The [network design](../../docs/research/channel-network-design.md) owns the model.
-This executable is an explicitly started development host. Signed chat/history
+This executable is an explicitly started development host. Chat/history
 and replies travel through the domain WebSocket to this room's SQLite owner.
 Reading does not create a peer path. Voice, file bytes and file-pull control use
 the base paths, and screen startup reuses them through the same participant.
@@ -191,7 +191,7 @@ archive (SHA-256 c53078a0696df5a3a5e4947bc550c5e903b59803b252f1d39062d637ebd3d17
 at [upstream commit 2a732df5](https://github.com/webrtc-rs/rtc/tree/2a732df55ca4bcf26b80914fa0f570cfaf74cfcb/rtc-turn).
 The retained MIT and Apache-2.0 notices accompany the source. The local
 change retries a Refresh challenged by a stale nonce once, preserving the
-requested lifetime and using a new signed transaction. When an official
+requested lifetime and using a new transaction. When an official
 release passes the Refresh nonce-rotation regression and the Piik relay
 check, remove the local crate and override from all three roots and update
 their lockfiles.

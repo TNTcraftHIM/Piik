@@ -845,7 +845,6 @@ mod tests {
                     connection: Some(socket),
                     snapshot_form: Default::default(),
                     disconnected_at: None,
-                    signing_key: [0; 32],
                     capabilities: PeerCapabilities {
                         can_use_peer_transport: true,
                         ..PeerCapabilities::default()
@@ -1307,7 +1306,6 @@ mod tests {
                     connection: Some(socket),
                     snapshot_form: Default::default(),
                     disconnected_at: None,
-                    signing_key: [0; 32],
                     capabilities: PeerCapabilities {
                         can_use_peer_transport: true,
                         ..PeerCapabilities::default()

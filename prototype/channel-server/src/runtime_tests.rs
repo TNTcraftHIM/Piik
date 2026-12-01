@@ -55,9 +55,6 @@ impl Endpoint {
             command["canUsePeerTransport"] = json!(true);
             command["major"] = json!(PRODUCT_VERSION.major);
             command["minor"] = json!(PRODUCT_VERSION.minor);
-            command["signingKey"] = json!(
-                piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key()
-            );
         }
         hub.request(self.id, Request::parse(&command.to_string()).unwrap());
     }
@@ -330,7 +327,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     assert!(saved.get("access").is_none());
     assert!(saved.get("passwordHash").is_none());
     let join=Request::parse(&json!({"type":"join","canUsePeerTransport":true,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,
-        "name":"Visitor","signingKey":piik_channel_core::conversation::SessionSigner::from_seed([1;32]).signing_key()}).to_string()).unwrap();
+        "name":"Visitor",}).to_string()).unwrap();
     assert!(restored
         .handle(Uuid::new_v4(), join, 1)
         .events
@@ -679,7 +676,7 @@ fn stored_turn(
 #[tokio::test]
 async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     use piik_channel_core::{
-        conversation::{ConversationAddress, ConversationRecord, ConversationReply, SessionSigner, WriterBody},
+        conversation::{ConversationAddress, ConversationRecord, ConversationReply, ConversationPacket, WriterBody},
         history::StoredMessage,
         wire::{ChatMessage, RoomAccess},
         StoredRoomHost,
@@ -722,11 +719,11 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
             json!({"type":"browse","roomId":"living","active":true}),
         );
         let binding = stored_turn(&mut hub, &mut host, &mut room);
-        let history = SessionSigner::from_seed([1; 32]).sign(reader.session, &json!({
+        let history = ConversationPacket::from_message(&json!({
             "roomId":"living","bindingId":binding,"sender":reader.session,
             "recipient":host.session,"requestId":"history","command":{"type":"history","before":null}
         })).unwrap();
-        let page = SessionSigner::from_seed([1; 32]).sign(host.session, &json!({
+        let page = ConversationPacket::from_message(&json!({
             "roomId":"living","bindingId":binding,"sender":host.session,
             "recipient":reader.session,"requestId":"history",
             "record":{"type":"history_page","messages":[],"hasMore":false,"oldestSeq":null,"before":null}
@@ -759,10 +756,9 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
                 },
             }),
         };
-        let packet = SessionSigner::from_seed([1; 32])
-            .sign(host.session, &confirmation)
+        let packet = ConversationPacket::from_message(&confirmation)
             .unwrap();
-        // This session's grace period expires on the signed history request.
+        // This session's grace period expires on the history request.
         let disconnected = hub.authority.disconnect(leaving.id, 0);
         hub.apply(disconnected);
         reader.drain();
@@ -814,7 +810,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
 fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
     use piik_channel_core::{
         conversation::{
-            ConversationAddress, ConversationCommand, ConversationRequest, SessionSigner,
+            ConversationAddress, ConversationCommand, ConversationRequest, ConversationPacket,
         },
         history::HistoryResult,
         wire::RoomAccess,
@@ -860,7 +856,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
         json!({"type":"browse", "roomId":"living", "active":true}),
     );
     stored_turn(&mut hub, &mut sender, &mut rooms[0].0);
-    let signer = SessionSigner::from_seed([1; 32]);
+
     let sender_session = sender.session;
     let reader_session = reader.session;
     let peer = |host: &mut StoredRoomHost, binding, command| {
@@ -874,7 +870,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
             },
             command,
         };
-        host.dispatch_peer(&signer.sign(reader_session, &request).unwrap(), now())
+        host.dispatch_peer(&ConversationPacket::from_message(&request).unwrap(), now())
             .unwrap()
             .result
             .map(|result| match result {
@@ -1012,8 +1008,6 @@ async fn send_request(socket: &mut Socket, mut value: Value) {
         value["canUsePeerTransport"] = json!(true);
         value["major"] = json!(PRODUCT_VERSION.major);
         value["minor"] = json!(PRODUCT_VERSION.minor);
-        value["signingKey"] =
-            json!(piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key());
     } else if value.get("requestId").is_none() {
         value["requestId"] = json!(Uuid::new_v4().to_string());
     }
@@ -1397,7 +1391,7 @@ async fn incompatible_major_leaves_launch_ticket_for_one_compatible_join() {
                 "minor": version.minor,
                 "name": "Owner",
                 "ownerKey": ticket,
-                "signingKey": piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key(),
+
             }).to_string().into())).await.unwrap();
             tokio::time::timeout(Duration::from_secs(5), event(&mut socket)).await.unwrap()
         }
@@ -1559,7 +1553,7 @@ async fn invitation_origin_is_only_a_second_exact_http_entry() {
 async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
     use piik_channel_core::conversation::{
         ConversationAddress, ConversationCommand, ConversationRecord, ConversationReply,
-        ConversationRequest, SessionSigner,
+        ConversationRequest, ConversationPacket,
     };
     let folder = tempfile::tempdir().unwrap();
     let (address, stop, task, _) = start_server(folder.path()).await;
@@ -1590,12 +1584,7 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
         .delivery
         .clone()
         .unwrap();
-    let host_key = state
-        .sessions
-        .iter()
-        .find(|peer| peer.id == delivery.host_session_id)
-        .unwrap()
-        .signing_key;
+
     send_request(
         &mut socket,
         json!({"type":"browse", "roomId":"living", "active":true}),
@@ -1625,37 +1614,32 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
         state.channel.rooms.iter().any(|room| room.id == "living" && room.reading)
     })
     .await;
-    let signer = SessionSigner::from_seed([1; 32]);
+
     for index in 0..50 {
         let request_id = format!("message-{index}");
-        let packet = signer
-            .sign(
-                session,
-                &ConversationRequest {
-                    address: ConversationAddress {
-                        room_id: "living".into(),
-                        binding_id: delivery.binding_id,
-                        sender: session,
-                        recipient: delivery.host_session_id,
-                        request_id: request_id.clone(),
-                    },
-                    command: ConversationCommand::Chat {
-                        mentions: vec![],
-                        reply: None,
-                        inline_images: Default::default(),
-                        text: format!("Saved message {index}"),
-                        nonce: request_id.clone(),
-                        attachments: vec![],
-                    },
-                },
-            )
-            .unwrap();
+        let packet = ConversationPacket::from_message(&ConversationRequest {
+            address: ConversationAddress {
+                room_id: "living".into(),
+                binding_id: delivery.binding_id,
+                sender: session,
+                recipient: delivery.host_session_id,
+                request_id: request_id.clone(),
+            },
+            command: ConversationCommand::Chat {
+                mentions: vec![],
+                reply: None,
+                inline_images: Default::default(),
+                text: format!("Saved message {index}"),
+                nonce: request_id.clone(),
+                attachments: vec![],
+            },
+        }).unwrap();
         send_request(&mut socket, json!({"type":"conversation", "packet":packet})).await;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 match event(&mut socket).await {
                     Event::Conversation { packet } => {
-                        let reply = ConversationReply::verify(&packet, host_key).unwrap();
+                        let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                         if reply.address.request_id == request_id
                             && matches!(reply.content(), ConversationRecord::Confirmed { .. })
                         {
@@ -1673,7 +1657,7 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
             let live = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     if let Event::Conversation { packet } = event(&mut observer).await {
-                        break ConversationReply::verify(&packet, host_key).unwrap();
+                        break serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                     }
                 }
             })
@@ -1686,28 +1670,23 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
             observer.close(None).await.unwrap();
         }
     }
-    let packet = signer
-        .sign(
-            session,
-            &ConversationRequest {
-                address: ConversationAddress {
-                    room_id: "living".into(),
-                    binding_id: delivery.binding_id,
-                    sender: session,
-                    recipient: delivery.host_session_id,
-                    request_id: "page".into(),
-                },
-                command: ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] },
-            },
-        )
-        .unwrap();
+    let packet = ConversationPacket::from_message(&ConversationRequest {
+        address: ConversationAddress {
+            room_id: "living".into(),
+            binding_id: delivery.binding_id,
+            sender: session,
+            recipient: delivery.host_session_id,
+            request_id: "page".into(),
+        },
+        command: ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] },
+    }).unwrap();
     send_request(&mut socket, json!({"type":"conversation", "packet":packet})).await;
     let (mut messages, mut frames) = (0, 0);
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match event(&mut socket).await {
                 Event::Conversation { packet } => {
-                    let reply = ConversationReply::verify(&packet, host_key).unwrap();
+                    let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                     if reply.address.request_id != "page" {
                         continue;
                     }
@@ -1996,7 +1975,7 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
 
 use piik_channel_core::conversation::{
     ConversationAddress, ConversationCommand, ConversationRecord, ConversationReply,
-    ConversationRequest, SessionSigner,
+    ConversationRequest, ConversationPacket,
 };
 
 async fn room_conversation(
@@ -2015,35 +1994,25 @@ async fn room_conversation(
         .delivery
         .as_ref()
         .unwrap();
-    let key = state
-        .sessions
-        .iter()
-        .find(|peer| peer.id == delivery.host_session_id)
-        .unwrap()
-        .signing_key;
+
     let request_id = Uuid::new_v4().to_string();
-    let packet = SessionSigner::from_seed([1; 32])
-        .sign(
-            session,
-            &ConversationRequest {
-                address: ConversationAddress {
-                    room_id: room_id.into(),
-                    binding_id: delivery.binding_id,
-                    sender: session,
-                    recipient: delivery.host_session_id,
-                    request_id: request_id.clone(),
-                },
-                command,
-            },
-        )
-        .unwrap();
+    let packet = ConversationPacket::from_message(&ConversationRequest {
+        address: ConversationAddress {
+            room_id: room_id.into(),
+            binding_id: delivery.binding_id,
+            sender: session,
+            recipient: delivery.host_session_id,
+            request_id: request_id.clone(),
+        },
+        command,
+    }).unwrap();
     send_request(socket, json!({"type":"conversation", "packet":packet})).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         let mut records = vec![];
         loop {
             match event(socket).await {
                 Event::Conversation { packet } => {
-                    let reply = ConversationReply::verify(&packet, key).unwrap();
+                    let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                     if reply.address.request_id != request_id {
                         continue;
                     }
@@ -2309,11 +2278,11 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     assert_eq!(report["compactionFailures"], 0);
     assert!(report["clearedRooms"].as_u64().unwrap() >= 2);
     let delivery = state.channel.rooms.iter().find(|r| r.id == room.id).unwrap().delivery.as_ref().unwrap();
-    let key = state.sessions.iter().find(|s| s.id == delivery.host_session_id).unwrap().signing_key;
+
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Event::Conversation { packet } = event(&mut reader).await {
-                let reply = ConversationReply::verify(&packet, key).unwrap();
+                let reply = serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap()).unwrap();
                 if matches!(reply.content(), ConversationRecord::RoomMediaCleared { through_seq: 1 }) {
                     assert_eq!(reply.address.binding_id, delivery.binding_id);
                     assert_eq!(reply.address.recipient, session);

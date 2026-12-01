@@ -324,7 +324,6 @@ impl Sink<Message> for RecordedSink {
     }
 }
 fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
-    let signer = Arc::new(SessionSigner::from_seed([1; 32]));
     let (commands, received) = mpsc::channel(64);
     Session {
         release_error: None,
@@ -352,7 +351,6 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
                     std::mem::take(&mut core.hosts),
                     Arc::new(tokio::sync::Semaphore::new(2)),
                 ),
-                signer: signer.clone(),
                 snapshot: watch::channel(Some(state)).0,
             },
             peers: NativePeers::new(core.session, vec![], commands),
@@ -360,8 +358,6 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
             offline_candidates: Vec::new(),
             pairs: BTreeSet::new(),
         }),
-
-        signer,
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -537,7 +533,6 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         credential: None,
         owner_key: None,
         session_id: None,
-        signing_key: [1; 32],
         can_use_peer_transport: true,
         can_prepare_udp: false,
         can_receive_video_layers: false,

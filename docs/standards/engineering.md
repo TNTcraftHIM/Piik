@@ -37,7 +37,7 @@ sibling `web/` tree without Node.
 
 | Owner | Responsibility and dependency boundary |
 | --- | --- |
-| `prototype/channel-core` | Domain admission, room authority, signed conversation/history, activity/publication plans, transport leases, wire, storage, routing and file rules; no Browser/Native/Server adapter dependency |
+| `prototype/channel-core` | Domain admission, room authority, conversation/history, activity/publication plans, transport leases, wire, storage, routing and file rules; no Browser/Native/Server adapter dependency |
 | `prototype/channel-browser/src` | WASM calls, IndexedDB transactions and participant-owned file storage |
 | `src/client/channel` | Browser session, peer carrier, media, room hosting, conversation, voice, files and attended input over core-owned plans |
 | `prototype/channel-native/src/session.rs`, `hosted_room.rs` | Authenticated Native participant, SQLite-backed rooms and admitted peer resources |

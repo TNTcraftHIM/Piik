@@ -1,13 +1,12 @@
-//! Signed live room conversation; domain admission supplies the trusted session keys.
+//! Live room conversation routed by the authenticated site session.
 use crate::{
     attachment::AttachmentDescriptor,
     file_delivery::FileControl,
     history::{HistoryRequest, HistoryResult, MessageReactionSnapshot, MessageReactions, StoredMessage},
     wire::ChatMessage,
 };
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::value::RawValue;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// One pair's bounded application queue accommodates either admitted response burst.
@@ -48,57 +47,23 @@ pub const INTERACTION_REACTIONS: &[&str] = &[
     "tomato",
     "poop",
 ];
-const SIGNING_PREFIX: &[u8] = b"piik-room-conversation-v1\0";
 
-pub struct SessionSigner(SigningKey);
-impl SessionSigner {
-    pub fn from_seed(seed: [u8; 32]) -> Self {
-        Self(SigningKey::from_bytes(&seed))
-    }
-    pub fn signing_key(&self) -> [u8; 32] {
-        self.0.verifying_key().to_bytes()
-    }
-    pub fn sign(
-        &self,
-        sender: Uuid,
-        payload: &impl Serialize,
-    ) -> Result<SignedPacket, &'static str> {
-        let payload = serde_json::to_string(payload).map_err(|_| "invalid_conversation")?;
-        if payload.len() > CONVERSATION_FRAME_BYTES {
-            return Err("control_frame_too_large");
-        }
-        let signature = self.0.sign(&signing_bytes(&payload)).to_bytes().to_vec();
-        Ok(SignedPacket {
-            sender,
-            payload,
-            signature,
-        })
-    }
-}
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SignedPacket {
-    pub sender: Uuid,
-    pub payload: String,
-    pub signature: Vec<u8>,
+pub struct ConversationPacket {
+    #[serde(flatten)]
+    pub address: ConversationAddress,
+    #[serde(flatten)]
+    body: Map<String, Value>,
 }
-fn signing_bytes(payload: &str) -> Vec<u8> {
-    [SIGNING_PREFIX, payload.as_bytes()].concat()
-}
-pub fn verify<T: DeserializeOwned>(
-    packet: &SignedPacket,
-    key: [u8; 32],
-) -> Result<T, &'static str> {
-    if packet.payload.len() > CONVERSATION_FRAME_BYTES {
-        return Err("control_frame_too_large");
+
+impl ConversationPacket {
+    pub fn from_message(message: &impl Serialize) -> Result<Self, &'static str> {
+        serde_json::to_value(message)
+            .and_then(serde_json::from_value)
+            .map_err(|_| "invalid_conversation")
     }
-    let key = VerifyingKey::from_bytes(&key).map_err(|_| "invalid_conversation_signature")?;
-    let signature =
-        Signature::from_slice(&packet.signature).map_err(|_| "invalid_conversation_signature")?;
-    key.verify_strict(&signing_bytes(&packet.payload), &signature)
-        .map_err(|_| "invalid_conversation_signature")?;
-    serde_json::from_str(&packet.payload).map_err(|_| "invalid_conversation")
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ControlRole {
@@ -183,17 +148,6 @@ pub struct ConversationAddress {
     pub recipient: Uuid,
     pub request_id: String,
 }
-pub fn verify_address(
-    packet: &SignedPacket,
-    key: [u8; 32],
-) -> Result<ConversationAddress, &'static str> {
-    let address: ConversationAddress = verify(packet, key)?;
-    if address.sender != packet.sender {
-        return Err("invalid_conversation_sender");
-    }
-    Ok(address)
-}
-
 /// Only the authenticated domain facts used to verify conversation delivery.
 /// Extra activity descriptions are unrelated; required authority fields have no defaults.
 #[derive(Deserialize)]
@@ -209,7 +163,6 @@ struct ConversationChannel {
 #[serde(rename_all = "camelCase")]
 struct ConversationSession {
     id: Uuid,
-    signing_key: [u8; 32],
 }
 #[derive(Deserialize)]
 struct ConversationRoom {
@@ -232,10 +185,10 @@ struct ConversationHost {
     binding_id: Uuid,
 }
 
-/// The caller has already verified the packet signature and address.
-pub struct SignedBody<'a> {
+/// Validates the packet role against the current writer.
+pub struct ConversationBody<'a> {
     pub role: ConversationRole,
-    pub raw: &'a RawValue,
+    pub raw: &'a Value,
     pub kind: String,
 }
 
@@ -246,29 +199,14 @@ pub enum ConversationRole {
     Notice,
 }
 
-impl<'a> SignedBody<'a> {
+impl<'a> ConversationBody<'a> {
     pub fn read(
-        packet: &'a SignedPacket,
+        packet: &'a ConversationPacket,
         address: &ConversationAddress,
         writer: Uuid,
     ) -> Result<Self, &'static str> {
-        #[derive(Deserialize)]
-        struct Fields<'a> {
-            #[serde(default, borrow, deserialize_with = "present")]
-            command: Option<&'a RawValue>,
-            #[serde(default, borrow, deserialize_with = "present")]
-            record: Option<&'a RawValue>,
-            #[serde(default, borrow, deserialize_with = "present")]
-            notice: Option<&'a RawValue>,
-        }
-        fn present<'de, D: serde::Deserializer<'de>>(
-            d: D,
-        ) -> Result<Option<&'de RawValue>, D::Error> {
-            Deserialize::deserialize(d).map(Some)
-        }
-        let fields: Fields =
-            serde_json::from_str(&packet.payload).map_err(|_| "invalid_conversation")?;
-        let (role, raw) = match (fields.command, fields.record, fields.notice) {
+        let body = &packet.body;
+        let (role, raw) = match (body.get("command"), body.get("record"), body.get("notice")) {
             (Some(raw), None, None) => (ConversationRole::Command, raw),
             (None, Some(raw), None) => (ConversationRole::Record, raw),
             (None, None, Some(raw)) => (ConversationRole::Notice, raw),
@@ -282,15 +220,7 @@ impl<'a> SignedBody<'a> {
         if expected_writer != writer {
             return Err("invalid_conversation_sender");
         }
-        if !raw.get().trim_start().starts_with('{') {
-            return Err("invalid_conversation");
-        }
-        #[derive(Deserialize)]
-        struct Kind {
-            #[serde(rename = "type")]
-            kind: String,
-        }
-        let Kind { kind } = serde_json::from_str(raw.get()).map_err(|_| "invalid_conversation")?;
+        let kind = raw.get("type").and_then(Value::as_str).ok_or("invalid_conversation")?.to_owned();
         Ok(Self { role, raw, kind })
     }
 }
@@ -316,15 +246,13 @@ pub enum ReceivedConversation {
 impl ConversationView {
     pub fn verify(
         &self,
-        packet: &SignedPacket,
+        packet: &ConversationPacket,
         local: Uuid,
     ) -> Result<ReceivedConversation, &'static str> {
-        let signing_key = self
-            .sessions
-            .iter()
-            .find(|session| session.id == packet.sender)
-            .map(|session| session.signing_key);
-        let address = verify_address(packet, signing_key.ok_or("session_expired")?)?;
+        let address = packet.address.clone();
+        if !self.sessions.iter().any(|session| session.id == address.sender) {
+            return Err("session_expired");
+        }
         let scope = self
             .channel
             .rooms
@@ -342,11 +270,11 @@ impl ConversationView {
         {
             return Err("invalid_conversation_scope");
         }
-        let body = SignedBody::read(packet, &address, delivery.host_session_id)?;
+        let body = ConversationBody::read(packet, &address, delivery.host_session_id)?;
         match body.role {
             ConversationRole::Command => Ok(ReceivedConversation::Command(address)),
             ConversationRole::Record | ConversationRole::Notice => {
-                let record = match serde_json::from_str(body.raw.get()) {
+                let record = match serde::Deserialize::deserialize(body.raw) {
                     Ok(record) => record,
                     Err(_) if body.kind == "reaction" && unfamiliar_reaction_choice(body.raw) => {
                         ConversationRecord::Unknown
@@ -370,12 +298,9 @@ impl ConversationView {
     }
 }
 
-// Commands and stored reactions keep their strict readers. Only the signed
+// Commands and stored reactions keep their strict readers. Only the
 // reply reader can retire an unfamiliar effect without applying it.
-fn unfamiliar_reaction_choice(raw: &RawValue) -> bool {
-    let Ok(record) = serde_json::from_str::<serde_json::Value>(raw.get()) else {
-        return false;
-    };
+fn unfamiliar_reaction_choice(record: &Value) -> bool {
     let target = record.pointer("/event/target/type").and_then(|kind| kind.as_str());
     let snapshot = record.pointer("/snapshot/type").and_then(|kind| kind.as_str());
     target.is_some_and(|kind| !matches!(kind, "person" | "message" | "publication"))
@@ -590,13 +515,6 @@ impl ConversationReply {
         }
     }
 
-    pub fn verify(packet: &SignedPacket, key: [u8; 32]) -> Result<Self, &'static str> {
-        let reply: Self = verify(packet, key)?;
-        if reply.address.sender != packet.sender {
-            return Err("invalid_conversation_sender");
-        }
-        Ok(reply)
-    }
 }
 #[derive(Serialize)]
 pub struct PreparedConversation {
@@ -748,20 +666,12 @@ mod tests {
         }
     }
     #[test]
-    fn signatures_cover_original_payload_and_control_frames_remain_bounded() {
-        let signer = SessionSigner::from_seed([7; 32]);
+    fn conversation_round_trips_and_control_frames_remain_bounded() {
+
         let request = request();
-        let packet = signer.sign(request.address.sender, &request).unwrap();
-        let parsed: ConversationRequest = verify(&packet, signer.signing_key()).unwrap();
+        let packet = ConversationPacket::from_message(&request).unwrap();
+        let parsed: ConversationRequest = serde_json::from_value(serde_json::to_value(&packet).unwrap()).unwrap();
         assert_eq!(parsed.address, request.address);
-        let mut changed = packet.clone();
-        changed.payload.push(' ');
-        assert!(verify::<ConversationRequest>(&changed, signer.signing_key()).is_err());
-        assert!(verify::<ConversationRequest>(
-            &packet,
-            SessionSigner::from_seed([8; 32]).signing_key()
-        )
-        .is_err());
         let bytes = serde_json::to_vec(&crate::wire::Command::Conversation { packet }).unwrap();
         assert!(matches!(
             serde_json::from_slice::<crate::wire::Command>(&bytes).unwrap(),
@@ -770,10 +680,10 @@ mod tests {
         assert!(decode_control(&vec![0; CONTROL_FRAME_BYTES + 1]).is_err());
     }
     #[test]
-    fn worst_legal_message_reactions_and_history_fit_actual_signed_control_frames() {
+    fn worst_legal_message_reactions_and_history_fit_actual_conversation_frames() {
         use crate::history::{MESSAGE_MENTION_LIMIT, MESSAGE_TEXT_CHARS, REPLY_TEXT_UTF16_LIMIT};
         use crate::wire::ID_BYTES;
-        let signer = SessionSigner::from_seed([9; 32]);
+
         let mut request = request();
         request.address.room_id = "\0".repeat(ID_BYTES);
         request.address.request_id = "\0".repeat(ID_BYTES);
@@ -835,7 +745,7 @@ mod tests {
             nonce: draft.nonce.clone(),
             attachments: draft.attachments.clone(),
         };
-        let packet = signer.sign(request.address.sender, &request).unwrap();
+        let packet = ConversationPacket::from_message(&request).unwrap();
         let bytes = serde_json::to_vec(&crate::wire::Command::Conversation { packet }).unwrap();
         assert!(bytes.len() <= CONVERSATION_FRAME_BYTES);
         let mut message = draft
@@ -870,10 +780,10 @@ mod tests {
             .unwrap();
         assert_eq!(confirmations.len(), 1);
         let receipt = &confirmations[0];
-        let packet = signer.sign(receipt.address.sender, receipt).unwrap();
+        let packet = ConversationPacket::from_message(receipt).unwrap();
         let bytes = serde_json::to_vec(&crate::wire::Command::Conversation { packet: packet.clone() }).unwrap();
         assert!(bytes.len() <= CONVERSATION_FRAME_BYTES);
-        let verified: ConversationReply = verify(&packet, signer.signing_key()).unwrap();
+        let verified: ConversationReply = serde_json::from_value(serde_json::to_value(&packet).unwrap()).unwrap();
         assert!(
             matches!(verified.content(), ConversationRecord::Confirmed { message: stored, inserted: false }
             if stored.reactions == message.reactions)
@@ -896,7 +806,7 @@ mod tests {
         let duplicate = serde_json::json!({"type":"history_page","messages":[message.clone(), message],"hasMore":false,"oldestSeq":null,"before":null});
         assert!(serde_json::from_value::<ConversationRecord>(duplicate).is_err());
         for reply in replies {
-            let packet = signer.sign(reply.address.sender, &reply).unwrap();
+            let packet = ConversationPacket::from_message(&reply).unwrap();
             let bytes = serde_json::to_vec(&crate::wire::Command::Conversation { packet }).unwrap();
             assert!(bytes.len() <= CONVERSATION_FRAME_BYTES);
         }
@@ -914,8 +824,8 @@ mod room_tests {
     use std::{collections::BTreeMap, path::Path};
     #[test]
     fn peer_history_uses_current_domain_authority_and_the_same_persistent_nonce() {
-        let sender_key = SessionSigner::from_seed([1; 32]);
-        let host_key = SessionSigner::from_seed([2; 32]);
+
+
         let owner = Member {
             user_id: Uuid::new_v4(),
         };
@@ -945,7 +855,6 @@ mod room_tests {
                     member: owner,
                     can_use_peer_transport: true,
                     connected: true,
-                    signing_key: host_key.signing_key(),
                 },
             ),
             (
@@ -954,7 +863,6 @@ mod room_tests {
                     member: actor,
                     can_use_peer_transport: true,
                     connected: true,
-                    signing_key: sender_key.signing_key(),
                 },
             ),
         ]);
@@ -1001,7 +909,7 @@ mod room_tests {
         malformed["command"] = serde_json::json!({
             "type": "delete_message", "messageSeq": 1, "messageId": ""
         });
-        let malformed_packet = sender_key.sign(sender, &malformed).unwrap();
+        let malformed_packet = ConversationPacket::from_message(&malformed).unwrap();
         let outcome = host.dispatch_peer(&malformed_packet, 1).unwrap();
         assert!(outcome.projection_update.is_none());
         let replies = outcome.replies().unwrap();
@@ -1012,15 +920,9 @@ mod room_tests {
             ConversationRecord::Error { code } if code == "invalid_conversation"
         ));
         assert!(replies[0].content().broadcast().is_none());
-        let mut forged = malformed_packet;
-        forged.signature[0] ^= 1;
-        assert!(matches!(
-            host.dispatch_peer(&forged, 1),
-            Err("invalid_conversation_signature")
-        ));
         malformed["bindingId"] = serde_json::json!(Uuid::new_v4());
         assert!(matches!(
-            host.dispatch_peer(&sender_key.sign(sender, &malformed).unwrap(), 1),
+            host.dispatch_peer(&ConversationPacket::from_message(&malformed).unwrap(), 1),
             Err("invalid_conversation_scope")
         ));
         let mut request = ConversationRequest {
@@ -1034,7 +936,7 @@ mod room_tests {
                 attachments: vec![],
             },
         };
-        let packet = sender_key.sign(sender, &request).unwrap();
+        let packet = ConversationPacket::from_message(&request).unwrap();
         let first = host.dispatch_peer(&packet, 10).unwrap();
         let ConversationResult::History(HistoryResult::Sent(confirmation)) =
             first.result.as_ref().unwrap()
@@ -1050,9 +952,9 @@ mod room_tests {
         };
         assert_eq!(message.text, "Original");
         assert_eq!(message.user_id, actor.user_id);
-        let signed = host_key.sign(host_session, &reply).unwrap();
+        let packet = ConversationPacket::from_message(&reply).unwrap();
         assert_eq!(
-            ConversationReply::verify(&signed, host_key.signing_key())
+            serde_json::from_value::<ConversationReply>(serde_json::to_value(&packet).unwrap())
                 .unwrap()
                 .address,
             address.reply()
@@ -1065,7 +967,7 @@ mod room_tests {
             nonce: "same-send".into(),
             attachments: vec![],
         };
-        let packet = sender_key.sign(sender, &request).unwrap();
+        let packet = ConversationPacket::from_message(&request).unwrap();
         let retry = host.dispatch_peer(&packet, 20).unwrap();
         let ConversationResult::History(HistoryResult::Sent(confirmation)) =
             retry.result.as_ref().unwrap()
@@ -1100,7 +1002,7 @@ mod room_tests {
                     reaction: "heart".into(),
                 },
             };
-            let packet = sender_key.sign(sender, &request).unwrap();
+            let packet = ConversationPacket::from_message(&request).unwrap();
             let replies = host.dispatch_peer(&packet, now).unwrap().replies().unwrap();
             assert!(matches!(replies[0].content(),
                 ConversationRecord::Reaction { event, .. } if event.is_some() == changed));
@@ -1129,7 +1031,7 @@ mod room_tests {
                 address: address.clone(),
                 command,
             };
-            let packet = sender_key.sign(sender, &request).unwrap();
+            let packet = ConversationPacket::from_message(&request).unwrap();
             let replies = host
                 .dispatch_peer(&packet, 2600)
                 .unwrap()
@@ -1148,15 +1050,10 @@ mod room_tests {
             }
         }
         let seek = |after| {
-            sender_key
-                .sign(
-                    sender,
-                    &ConversationRequest {
-                        address: address.clone(),
-                        command: ConversationCommand::HistorySeek { after },
-                    },
-                )
-                .unwrap()
+            ConversationPacket::from_message(&ConversationRequest {
+                address: address.clone(),
+                command: ConversationCommand::HistorySeek { after },
+            }).unwrap()
         };
         let seek_packet = seek(0);
         let outcome = host.dispatch_peer(&seek_packet, 29).unwrap();
@@ -1194,7 +1091,7 @@ mod room_tests {
         let denied = host.dispatch_peer(&packet, 31).unwrap();
         assert!(
             denied.result.is_err(),
-            "signature does not preserve revoked room permission"
+            "revoked room permission blocks delivery"
         );
         let denied_reply = denied.replies().unwrap().remove(0);
         assert!(matches!(
@@ -1208,11 +1105,6 @@ mod room_tests {
             host.dispatch_peer(&packet, 40),
             Err("invalid_conversation_scope")
         ));
-        let mut forged = packet;
-        forged.sender = host_session;
-        assert!(matches!(
-            host.dispatch_peer(&forged, 40),
-            Err("invalid_conversation_signature")
-        ));
+
     }
 }

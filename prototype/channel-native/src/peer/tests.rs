@@ -208,9 +208,6 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
         if command["type"] == "join" {
             command["major"] = json!(piik_channel_core::PRODUCT_VERSION.major);
             command["minor"] = json!(piik_channel_core::PRODUCT_VERSION.minor);
-            command["signingKey"] = json!(
-                piik_channel_core::conversation::SessionSigner::from_seed([1; 32]).signing_key()
-            );
         }
         core.handle(
             connection,

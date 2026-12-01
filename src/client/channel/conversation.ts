@@ -1,7 +1,6 @@
 import { loadRoomHosting } from "./hosting";
 import type { HostedRoom } from "../../../prototype/channel-browser/src/hosting-contract";
-import type { SessionSigner } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
-import { requireConversationDelivery, type ChannelCommand, type ChannelSnapshot, type ConversationAddress, type ConversationNotice, type ConversationReply, type ReceivedConversation, type ReceivedRecord, type SignedConversationPacket } from "./protocol";
+import { requireConversationDelivery, type ChannelCommand, type ChannelSnapshot, type ConversationAddress, type ConversationNotice, type ConversationReply, type ReceivedConversation, type ReceivedRecord, type ConversationPacket } from "./protocol";
 
 type Runtime = Awaited<ReturnType<typeof loadRoomHosting>>;
 
@@ -10,7 +9,7 @@ interface ConversationOptions {
   context(): Context;
   host(roomId: string): HostedRoom | undefined;
   pending?(requestId: string, bindingId: string): boolean;
-  send(packet: SignedConversationPacket, requestId?: string): void;
+  send(packet: ConversationPacket, requestId?: string): void;
   file(peer: string, control: string): void;
   watch?(peer: string, control: string): void;
   reply(reply: ReceivedRecord): void;
@@ -19,27 +18,25 @@ interface ConversationOptions {
 
 /** Browser I/O for the shared Rust conversation protocol. Callers own requests. */
 export class ChannelConversation {
-  private identity: Promise<{ runtime: Runtime; signer: SessionSigner }> | undefined;
+  private initialization: Promise<Runtime> | undefined;
   private runtime: Runtime | undefined;
   constructor(private options: ConversationOptions) {}
 
   private async ready() {
-    const identity = this.identity;
-    if (!identity) throw new Error("disconnected");
-    const value = await identity;
-    if (this.identity !== identity) throw new Error("disconnected");
+    const initialization = this.initialization;
+    if (!initialization) throw new Error("disconnected");
+    const value = await initialization;
+    if (this.initialization !== initialization) throw new Error("disconnected");
     return value;
   }
 
-  async initialize(): Promise<number[]> {
-    this.identity ??= (async () => {
+  async initialize(): Promise<void> {
+    this.initialization ??= (async () => {
       const runtime = await loadRoomHosting();
-      const signer = await runtime.createSessionSigner(crypto.getRandomValues(new Uint8Array(32)));
-      return { runtime, signer };
+      await runtime.initializeRuntime();
+      return runtime;
     })();
-    const { runtime, signer } = await this.ready();
-    this.runtime = runtime;
-    return Array.from(signer.signing_key());
+    this.runtime = await this.ready();
   }
 
   fileAvailabilityLimit() { return this.runtime?.file_availability_limit() ?? 0; }
@@ -47,37 +44,37 @@ export class ChannelConversation {
   forwardingBudget() { return this.runtime && new this.runtime.ForwardingBudget(); }
 
   async fileFrame(control: string): Promise<string> {
-    const { runtime } = await this.ready();
+    const runtime = await this.ready();
     return new TextDecoder().decode(runtime.encode_control(JSON.stringify({ kind: "file", body: JSON.parse(control) })));
   }
 
   async send(command: Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" | "react" | "interaction_ready" }>, requestId: string, bindingId?: string): Promise<void> {
-    const { signer } = await this.ready();
+    await this.ready();
     if (bindingId && !this.options.pending?.(requestId, bindingId)) throw new DOMException("Request cancelled", "AbortError");
     const { state, sessionId, connected } = this.options.context();
     if (!connected || !sessionId) throw new Error("disconnected");
     const delivery = requireConversationDelivery(state?.channel.rooms.find(room => room.id === command.roomId));
     if (bindingId && delivery.bindingId !== bindingId) throw new Error("room_unavailable");
     const { roomId, ...body } = command;
-    const packet: SignedConversationPacket = JSON.parse(signer.sign(sessionId, JSON.stringify({
+    const packet: ConversationPacket = {
       roomId, bindingId: delivery.bindingId, sender: sessionId, recipient: delivery.hostSessionId, requestId, command: body,
-    })));
+    };
     this.options.send(packet, requestId);
   }
 
   async receiveControl(peer: string, frame: string): Promise<void> {
-    const { runtime } = await this.ready();
+    const runtime = await this.ready();
     const control = JSON.parse(runtime.decode_control(new TextEncoder().encode(frame))) as { kind: "file" | "watch"; body: unknown };
     if (control.kind === "file") this.options.file(peer, JSON.stringify(control.body));
     else if (control.kind === "watch") this.options.watch?.(peer, JSON.stringify(control.body));
   }
 
-  async receive(packet: SignedConversationPacket): Promise<void> {
-    const { runtime } = await this.ready();
+  async receive(packet: ConversationPacket): Promise<void> {
+    const runtime = await this.ready();
     const { state, sessionId, connected } = this.options.context();
     if (!connected || !state || !sessionId) throw new Error("disconnected");
     const rooms = state.channel.rooms.map(({ id, can, available, delivery }) => ({ id, can, available, delivery }));
-    const sessions = state.sessions.map(({ id, signingKey }) => ({ id, signingKey }));
+    const sessions = state.sessions.map(({ id }) => ({ id }));
     const view = { channel: { rooms }, sessions };
     const address = JSON.parse(runtime.verify_conversation(JSON.stringify(packet), sessionId, JSON.stringify(view))) as ReceivedConversation;
     if (address.role === "ignored") return;
@@ -108,17 +105,15 @@ export class ChannelConversation {
   }
 
   async sendHostReplies(host: HostedRoom, replies: (ConversationReply | ConversationNotice)[]): Promise<void> {
-    const { signer } = await this.ready();
+    await this.ready();
     await Promise.allSettled(replies.map(async reply => {
       if (this.currentWriter(host, reply))
-        this.options.send(JSON.parse(signer.sign(reply.sender, JSON.stringify(reply))));
+        this.options.send(reply);
     }));
   }
 
   close(): void {
-    const identity = this.identity;
-    this.identity = undefined;
+    this.initialization = undefined;
     this.runtime = undefined;
-    void identity?.then(({ signer }) => signer.free()).catch(() => {});
   }
 }

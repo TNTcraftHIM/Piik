@@ -295,7 +295,6 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
         endpoints: [(
             native,
             Endpoint {
-                signing_key: session.signer.signing_key(),
                 member: Member { user_id: user },
                 can_use_peer_transport: true,
                 connected: true,
@@ -886,12 +885,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                 "the shared registration completes once"
             );
             state.channel.rooms[0].delivery.as_mut().unwrap().binding_id = binding;
-            state
-                .sessions
-                .iter_mut()
-                .find(|s| s.id == native)
-                .unwrap()
-                .signing_key = session.signer.signing_key();
+
             session.state(state, &mut socket, BTreeSet::new()).await.unwrap();
             session
                 .event(
@@ -914,7 +908,6 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                                     member: Member { user_id: user },
                                     can_use_peer_transport: true,
                                     connected: true,
-                                    signing_key: session.signer.signing_key(),
                                 },
                             )]
                             .into(),
@@ -928,29 +921,23 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
             let sync =
                 Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
             assert!(matches!(sync.command, Command::HostOutput { .. }));
-            let packet = session
-                .signer
-                .sign(
-                    native,
-                    &ConversationRequest {
-                        address: ConversationAddress {
-                            room_id: "target".into(),
-                            binding_id: binding,
-                            sender: native,
-                            recipient: native,
-                            request_id: "post-restore-chat".into(),
-                        },
-                        command: ConversationCommand::Chat {
-                            mentions: vec![],
-                            reply: None,
-                            inline_images: Default::default(),
-                            text: "Saved after restore".into(),
-                            nonce: "post-restore-chat".into(),
-                            attachments: vec![],
-                        },
-                    },
-                )
-                .unwrap();
+            let packet = ConversationPacket::from_message(&ConversationRequest {
+                address: ConversationAddress {
+                    room_id: "target".into(),
+                    binding_id: binding,
+                    sender: native,
+                    recipient: native,
+                    request_id: "post-restore-chat".into(),
+                },
+                command: ConversationCommand::Chat {
+                    mentions: vec![],
+                    reply: None,
+                    inline_images: Default::default(),
+                    text: "Saved after restore".into(),
+                    nonce: "post-restore-chat".into(),
+                    attachments: vec![],
+                },
+            }).unwrap();
             session
                 .event(Event::Conversation { packet }, &mut socket)
                 .await
@@ -1052,14 +1039,12 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
             id: session_id,
             user_id: user,
             online: true,
-            signing_key: [0; 32],
             version: piik_channel_core::PRODUCT_VERSION,
         },
             SessionInfo {
                 id: host,
                 user_id: owner,
                 online: true,
-                signing_key: [1; 32],
                 version: piik_channel_core::PRODUCT_VERSION,
             }],
         "watchActivities":[],"watchSubscriptions":[],"watchBytes":[],"files":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[]
@@ -1082,8 +1067,6 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
         },
         files: vec![],
         live: None,
-
-        signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -1434,8 +1417,6 @@ async fn capture_command_completes_only_on_the_correlated_room_reply() {
         },
         files: vec![],
         live: None,
-
-        signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -1553,7 +1534,6 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 id: session_id,
                 user_id: user,
                 online: true,
-                signing_key: [0; 32],
                 version: piik_channel_core::PRODUCT_VERSION,
             }],
             "files":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],
@@ -1573,8 +1553,6 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 },
                 files: vec![],
                 live: None,
-
-                signer: Arc::new(SessionSigner::from_seed([1; 32])),
                 hosting: None,
                 opening: BTreeMap::new(),
                 #[cfg(feature = "capture")]

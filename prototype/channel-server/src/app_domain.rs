@@ -1001,7 +1001,7 @@ mod tests {
                 .send(Message::Text(
                     json!({
                         "type":"join", "major":piik_channel_core::PRODUCT_VERSION.major,"minor":piik_channel_core::PRODUCT_VERSION.minor,
-                        "name":"Owner", "ownerKey":owner_key, "signingKey":vec![1u8; 32],
+                        "name":"Owner", "ownerKey":owner_key,
                     })
                     .to_string()
                     .into(),

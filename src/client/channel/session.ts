@@ -27,7 +27,7 @@ import { RoomReadMarkers } from "./read-markers";
 import { historyProfileIds } from "./message-history";
 import { RoomHistory, type CompletedPage, type HistoryRefresh } from "./room-history";
 import { userProfile } from "./presentation";
-import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
+import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
 import { messageRemoved, type ChannelActions, type HostMediaTarget, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
@@ -141,7 +141,7 @@ function fullHistoryCommand(roomId: string, before?: number): Extract<ChannelCom
   return { type: "history", roomId, ...(before === undefined ? {} : { before }), parts: [HISTORY_INLINE_IMAGES] };
 }
 
-function signedConversationRequest(command: ChannelCommand) {
+function conversationRequest(command: ChannelCommand) {
   switch (command.type) {
     case "chat": return { command, result: "confirmed" } as const;
     case "history": return { command, result: "history_page" } as const;
@@ -279,7 +279,7 @@ export class ChannelSession {
   private roomId = selectedRoom();
   private requests = new Map<string, {
     kind: ChannelCommand["type"]; roomId?: string; bindingId?: string;
-    signedResult?: ConversationReply["record"]["type"]; seekAfter?: number;
+    writerResult?: ConversationReply["record"]["type"]; seekAfter?: number;
     resolve(): void; reject(error: Error): void; result?: (event: ChannelReply) => void;
   }>();
   private readonly hosting = new BrowserHosting({
@@ -600,10 +600,10 @@ export class ChannelSession {
     this.patch({ connection: this.view.sessionId ? "reconnecting" : "connecting" });
     socket.onopen = async () => {
       try {
-        const signingKey = await this.conversation.initialize();
+        await this.conversation.initialize();
         if (this.socket !== socket || this.closed) return;
         sentBootstrap = newIdentity ? undefined : this.ownerBootstrap;
-        this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: typeof RTCPeerConnection === "function", signingKey, name: stored(nameKey) ?? "", credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
+        this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: typeof RTCPeerConnection === "function", name: stored(nameKey) ?? "", credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
       } catch (error) {
         if (this.socket === socket && !this.closed) {
           this.closeConnection();
@@ -742,8 +742,8 @@ export class ChannelSession {
         return;
       }
       if (roomId !== undefined && request.roomId !== roomId) return;
-      // Only the writer confirms its signed conversation command.
-      if (request.signedResult && result.type !== "error") return;
+      // Only the writer confirms its conversation command.
+      if (request.writerResult && result.type !== "error") return;
       this.retireRequest(requestId);
       if (result.type === "error") request.reject(new ChannelCommandRejected(result.code));
       else if (result.type === "unknown_outcome") request.reject(new Error("unknown_outcome"));
@@ -1016,7 +1016,7 @@ export class ChannelSession {
 
   private write(command: ChannelCommand & { requestId?: string }): void {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
-    this.socket.send(JSON.stringify(command));
+    this.socket.send(encodeChannelCommand(command));
     if (command.type === "flow_state") {
       const { pairId, flowId, state } = command;
       debugEvent("channel", "flow-state-sent", { pairId, flowId, state });
@@ -1056,7 +1056,7 @@ export class ChannelSession {
   } = {}): Promise<void> {
     const { signal, bindingId } = options;
     const reading = roomId ? this.readings.get(roomId) : undefined, socket = this.socket;
-    const conversation = signedConversationRequest(command);
+    const conversation = conversationRequest(command);
     const expectedBinding = conversation ? bindingId ?? this.conversationBinding(roomId) : undefined;
     if (conversation && reading) await reading.ready;
     signal?.throwIfAborted();
@@ -1077,7 +1077,7 @@ export class ChannelSession {
     return new Promise<void>((resolve, reject) => {
       // Conversation includes image upload and its host-confirmed response.
       timer = setTimeout(() => { this.retireRequest(requestId); reject(new Error("request_timeout")); }, conversation || command.type === "profiles" ? 30000 : 10000);
-      this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, signedResult: conversation?.result,
+      this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, writerResult: conversation?.result,
         result: event => {
           try {
             if (!conversation && !acceptsChannelReply(command, event)) throw new Error("invalid_response");
@@ -1115,7 +1115,7 @@ export class ChannelSession {
 
   private receiveConversation(reply: ReceivedRecord): void {
     const request = reply.role === "notice" ? undefined : this.requests.get(reply.requestId);
-    const addressed = request?.signedResult && request.roomId === reply.roomId && request.bindingId === reply.bindingId;
+    const addressed = request?.writerResult && request.roomId === reply.roomId && request.bindingId === reply.bindingId;
     const reader = this.readings.get(reply.roomId)?.reader;
     if (reply.role === "unknown_record") {
       if (addressed) {
@@ -1127,7 +1127,7 @@ export class ChannelSession {
       return;
     }
     const record = reply.role === "notice" ? reply.notice : reply.record;
-    if (addressed && record.type !== request.signedResult && record.type !== "error") {
+    if (addressed && record.type !== request.writerResult && record.type !== "error") {
       this.rejectRequest(reply.requestId, "invalid_response");
       return;
     }

@@ -32,7 +32,6 @@ pub enum Command {
         credential: Option<String>,
         owner_key: Option<String>,
         session_id: Option<String>,
-        signing_key: [u8; 32],
         #[serde(default)]
         can_use_peer_transport: bool,
         #[serde(default)]
@@ -67,7 +66,7 @@ pub enum Command {
         policy: RoomCreationPolicy,
     },
     Conversation {
-        packet: crate::conversation::SignedPacket,
+        packet: crate::conversation::ConversationPacket,
     },
     Browse {
         room_id: String,
@@ -295,7 +294,7 @@ pub struct Request {
 impl Request {
     pub fn parse(text: &str) -> Result<Self, (Option<String>, &'static str)> {
         let input = serde_json::from_str(text).map_err(|_| (None, "invalid_request"))?;
-        Self::from_value(input)
+        Self::from_value(input, text.len())
     }
 
     /// Check the Join header before decoding fields owned by its major version.
@@ -309,16 +308,21 @@ impl Request {
         {
             return Err(Box::new(Event::IncompatibleVersion { version: PRODUCT_VERSION }));
         }
-        Self::from_value(input).map_err(error)
+        Self::from_value(input, text.len()).map_err(error)
     }
 
-    fn from_value(mut input: Value) -> Result<Self, (Option<String>, &'static str)> {
+    fn from_value(mut input: Value, frame_bytes: usize) -> Result<Self, (Option<String>, &'static str)> {
         let object = input.as_object_mut().ok_or((None, "invalid_request"))?;
         let request_id = match object.remove("requestId") {
             Some(Value::String(id)) if valid_id(&id) => Some(id),
             None => None,
             _ => return Err((None, "invalid_request_id")),
         };
+        if object.get("type").and_then(Value::as_str) == Some("conversation")
+            && frame_bytes > crate::conversation::CONVERSATION_FRAME_BYTES
+        {
+            return Err((request_id, "control_frame_too_large"));
+        }
         let command =
             serde_json::from_value(input).map_err(|_| (request_id.clone(), "invalid_request"))?;
         if matches!(command, Command::Unknown) {
@@ -1126,7 +1130,6 @@ pub struct SessionInfo {
     pub id: Uuid,
     pub user_id: Uuid,
     pub online: bool,
-    pub signing_key: [u8; 32],
     #[serde(flatten)]
     pub version: ProductVersion,
 }
@@ -1256,7 +1259,7 @@ impl SnapshotForm {
 #[derive(Clone, Serialize)]
 pub struct ConversationSnapshot {
     pub channel: ConversationChannelInfo,
-    pub sessions: Vec<SigningSession>,
+    pub sessions: Vec<ConversationSession>,
 }
 
 #[derive(Clone, Serialize)]
@@ -1280,9 +1283,8 @@ pub struct ConversationRoomInfo {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SigningSession {
+pub struct ConversationSession {
     pub id: Uuid,
-    pub signing_key: [u8; 32],
     #[serde(flatten)]
     pub version: ProductVersion,
 }
@@ -1375,7 +1377,7 @@ pub enum Event {
         state: ConversationSnapshot,
     },
     Conversation {
-        packet: crate::conversation::SignedPacket,
+        packet: crate::conversation::ConversationPacket,
     },
     Signal {
         pair_id: Uuid,

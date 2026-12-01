@@ -148,7 +148,7 @@ gh workflow run repository-hygiene.yml --ref feat/channel-prototype -f channel_n
 ```
 
 It sends a unique message, waits for its confirmed sequence and checks that a
-fresh signed history response returns it. Independent UDP egresses and an
+fresh history response returns it. Independent UDP egresses and an
 advancing H264 picture are what the control exists to prove. It loads the App's
 existing Web/WASM without building another server or changing network
 settings, and keeps only redacted results and the test picture.

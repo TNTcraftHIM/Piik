@@ -13,7 +13,7 @@ use anyhow::{anyhow, bail, Result};
 use futures_util::{SinkExt, StreamExt};
 use piik_channel_core::{
     backup::OwnCredential,
-    conversation::{self, ConversationReply, SessionSigner, SignedPacket},
+    conversation::{self, ConversationReply, ConversationPacket},
 };
 use piik_channel_core::{
     host::{NewRoom, RoomResult, RoomSummary},
@@ -117,13 +117,6 @@ mod hosting_ready_tests;
 #[cfg(all(test, feature = "capture"))]
 mod tests;
 
-fn new_signer() -> Result<SessionSigner> {
-    let mut seed = [0; 32];
-    getrandom::fill(&mut seed)
-        .map_err(|error| anyhow!("session key generation failed: {error}"))?;
-    Ok(SessionSigner::from_seed(seed))
-}
-
 // A peer request can drain signaling for other operations while it waits.
 // The caller gets the normal disconnect result; the carrier owns recovery.
 fn reply_to_request<T>(reply: oneshot::Sender<Result<T, String>>, outcome: Result<T>) -> Result<()> {
@@ -145,24 +138,20 @@ use room_owner::{Finish, Rooms, Writes};
 struct RoomTurns {
     local: Uuid,
     rooms: Rooms,
-    signer: Arc<SessionSigner>,
     snapshot: watch::Sender<Option<Snapshot>>,
 }
 impl RoomTurns {
-    fn address(&self, packet: &SignedPacket) -> Result<conversation::ConversationAddress> {
+    fn address(&self, packet: &ConversationPacket) -> Result<conversation::ConversationAddress> {
         let current = self.snapshot.borrow();
         let snapshot = current
             .as_ref()
             .ok_or_else(|| anyhow!("room_unavailable"))?;
         // The writer can serve a private room without receiving a personal directory view.
-        let sender = snapshot
-            .sessions
-            .iter()
-            .find(|session| session.id == packet.sender)
-            .ok_or_else(|| anyhow!("session_expired"))?;
-        let address =
-            conversation::verify_address(packet, sender.signing_key).map_err(anyhow::Error::msg)?;
-        let body = conversation::SignedBody::read(packet, &address, self.local)
+        let address = packet.address.clone();
+        if !snapshot.sessions.iter().any(|session| session.id == address.sender) {
+            bail!("session_expired");
+        }
+        let body = conversation::ConversationBody::read(packet, &address, self.local)
             .map_err(anyhow::Error::msg)?;
         if address.recipient != self.local || body.role != conversation::ConversationRole::Command {
             bail!("invalid_conversation_scope");
@@ -172,8 +161,7 @@ impl RoomTurns {
     fn dispatch_packet(
         hosted: &mut HostedRoom,
         local: Uuid,
-        signer: &SessionSigner,
-        packet: SignedPacket,
+        packet: ConversationPacket,
         address: conversation::ConversationAddress,
     ) -> Result<Vec<Command>> {
         if hosted.binding() != Some(address.binding_id) {
@@ -211,7 +199,7 @@ impl RoomTurns {
             if reply.address.recipient == local && address.recipient != local {
                 continue;
             }
-            let packet = signer.sign(local, &reply).map_err(anyhow::Error::msg)?;
+            let packet = ConversationPacket::from_message(&reply).map_err(anyhow::Error::msg)?;
             commands.push(Command::Conversation { packet });
         }
         Ok(commands)
@@ -350,7 +338,6 @@ struct Session {
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
     files: Vec<RoomFile>,
     live: Option<Live>,
-    signer: Arc<SessionSigner>,
     hosting: Option<Hosting>,
     opening: BTreeMap<String, OpeningRoom>,
     #[cfg(feature = "capture")]
@@ -901,7 +888,6 @@ pub async fn run_host(
         service_admission,
         files,
         live: None,
-        signer: Arc::new(new_signer()?),
         hosting,
         opening: BTreeMap::new(),
         #[cfg(feature = "capture")]
@@ -1132,7 +1118,6 @@ impl Session {
                     credential: self.config.credential.clone(),
                     owner_key: self.config.owner_key.clone(),
                     session_id: self.live.as_ref().map(|live| live.session.to_string()),
-                    signing_key: self.signer.signing_key(),
                 };
                 let result = Box::pin(self.connected(&mut socket, join, stop)).await;
                 self.admit(None);
@@ -1967,7 +1952,6 @@ impl Session {
                         room: RoomTurns {
                             rooms,
                             local: session_id,
-                            signer: self.signer.clone(),
                             snapshot,
                         },
                         peers,
@@ -2147,13 +2131,13 @@ impl Session {
                     if !live.room.rooms.contains_key(&id) {
                         return Ok(());
                     }
-                    let signer = live.room.signer.clone();
+
                     let local = live.session;
                     live.room.rooms.post(&id, false, false, move |host| {
                         let commands = host
                             .as_mut()
                             .map(|host| {
-                                RoomTurns::dispatch_packet(host, local, &signer, packet, addr)
+                                RoomTurns::dispatch_packet(host, local, packet, addr)
                             })
                             .transpose();
                         let commands = match commands {
@@ -2972,9 +2956,7 @@ impl Session {
                         .into_iter()
                         .filter(|r| r.address.recipient != local)
                         .map(|r| {
-                            live.room
-                                .signer
-                                .sign(local, &r)
+                            ConversationPacket::from_message(&r)
                                 .map(|packet| (Command::Conversation { packet }, None))
                                 .map_err(anyhow::Error::msg)
                         })
@@ -3809,7 +3791,11 @@ async fn write(socket: &mut Writer<'_>, command: &Command, request_id: Option<&s
             .unwrap()
             .insert("requestId".into(), id.into());
     }
-    write_frame(socket, Message::Text(value.to_string().into())).await
+    let frame = value.to_string();
+    if matches!(command, Command::Conversation { .. }) && frame.len() > conversation::CONVERSATION_FRAME_BYTES {
+        bail!("control_frame_too_large");
+    }
+    write_frame(socket, Message::Text(frame.into())).await
 }
 
 async fn write_frame(socket: &mut Writer<'_>, frame: Message) -> Result<()> {
