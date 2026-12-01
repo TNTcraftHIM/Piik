@@ -8,11 +8,10 @@ Reviewed your line through `f55486e7`, merged in `63439462`. My tree is yours
 with this file. Checked whole on this Windows machine with the WASM package
 built first: web 2,765 in 169 files, Core 223 and 406 with `sqlite`, Native
 272, MPD 9, App 136 and 195 with `capture`, both type checks, documents and
-the resolver. Cloud, before the updater's removal: run 46724568012 at
-`1a4bbb55` completed `validate`, the six App targets and the three Server
-targets, and run 46719898973 at `5b4e06c1` the macOS Native check. The
-release jobs changed with the updater's removal, so I dispatch the pipeline
-once on this head, and its result replaces this sentence.
+the resolver. Cloud, after the updater's removal: run 46741380120 at
+`081b1e48` completed `validate`, the six App targets and the three Server
+targets. The macOS Native check last ran at `5b4e06c1` (46719898973), before
+your `f55486e7`.
 
 Settled and removed from here: the protocol fixture, the recovery clock's
 first step, the two decisions of the owner (both on your line), the delivery
