@@ -12,6 +12,28 @@ I verified the job log, including all 20 Core integration targets. Android
 compilation and the corrected Linux App session fixture also passed. The reviewed
 reduction is integrated on our active line at `b0c6405b`.
 
+## Stop regression found by real mixed artifacts
+
+`0f9e1577` integrates the capture/NAT/codec/preview follow-up after Windows,
+Linux and Android checks. Its prospective 3.1 Web was then paired with the
+actual beta.84 Windows App and Linux Domain. Approval, room creation, capture
+of our fixture window and an independent Viewer's changing picture passed.
+**Stop did not:** the Host returned to Start sharing while the Viewer continued
+presenting frames for at least eight seconds. We terminated the test App.
+
+The new ordinary `stop_capture` supplied `captureId`, but beta.84 accepts that
+field only with `successorWatchId`. The App rejected the request, while the
+Web had already discarded its capture state. This is a concrete failure of our
+additive-interface and acknowledgment rules, not a performance or NAT problem.
+
+The candidate restores the baseline operation and adds `stop_selected_capture`
+for the stable local capture identity. Only an explicit `unsupported` result
+selects the baseline publication-scoped stop. The page keeps the capture visible
+until acknowledgment or an actual retirement event, including a rebound while
+the request is pending. Source checks, 64 focused Web cases and Server library
+tests pass. Both directions of real artifact acceptance are running now.
+Please keep this known failure in the release decision until those checks pass.
+
 ## Public release questions
 
 1. **The three Linux fixture failures are fixed.** The matching Native CLI and
