@@ -457,11 +457,6 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
 }
 
 #[wasm_bindgen]
-pub fn session_recovery_ms() -> f64 {
-    piik_channel_core::RECOVERY_MS as f64
-}
-
-#[wasm_bindgen]
 pub fn data_frame_bytes(bulk: bool) -> usize {
     if bulk {
         piik_channel_core::file_delivery::FILE_FRAME_BYTES

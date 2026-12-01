@@ -223,7 +223,8 @@ impl Channel {
         connection: Uuid,
         now: u64,
     ) -> Result<Admitted, &'static str> {
-        let admitted = self.identity.admit(input, connection, now)?;
+        let witnessed = self.transports.witnessed_sessions(&self.identity);
+        let admitted = self.identity.admit(&witnessed, input, connection, now)?;
         self.reconcile(now);
         Ok(admitted)
     }
@@ -478,7 +479,8 @@ impl Channel {
     }
 
     pub fn expire_sessions(&mut self, now: u64) -> (bool, Vec<RetiredRoomReply>) {
-        let expired = self.identity.expired(now);
+        let witnessed = self.transports.witnessed_sessions(&self.identity);
+        let expired = self.identity.expired(now, &witnessed);
         if expired.is_empty() {
             return (false, Vec::new());
         }

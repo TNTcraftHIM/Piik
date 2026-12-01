@@ -1544,7 +1544,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
                 browser,
                 json!({"type":"create_room","room":{
                     "id":format!("reserved-{index}"),"name":format!("Reserved {index}"),"icon":"couch",
-                    "creatorId":user,"access":"public","hidden":false,"hasPassword":false,
+                    "creatorId":user,"access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2,
                 }}),
             )
             .await;
@@ -1554,7 +1554,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
             browser,
             json!({"type":"create_room","room":{
         "id":"new","name":"Beyond limit","icon":"couch","creatorId":user,
-        "access":"public","hidden":false,"hasPassword":false},"requestId":"limit-before-storage"}),
+        "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2},"requestId":"limit-before-storage"}),
         )
         .await;
     assert!(domain.events.iter().any(|(connection, event)| *connection == browser && matches!(event, Event::Reply { result: ReplyResult::Error { code }, request_id: id, .. } if code == "room_limit" && id == "limit-before-storage")));

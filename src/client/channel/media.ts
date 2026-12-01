@@ -1,10 +1,11 @@
+import { currentCandidateGeneration } from "../webrtc/linear-ice-candidate";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
 import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
 import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
 import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
 import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus, ReceiveStage } from "./types";
-import { ChannelTransport, type OutgoingMedia } from "./transport";
+import { ChannelTransport, type OutgoingMedia, type ReplayCandidates } from "./transport";
 import { applyCaptureProfile, screenAudioBitrate, screenContentHint, type QualityProfile } from "../media/quality";
 import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
@@ -294,7 +295,12 @@ export class ChannelMedia {
     this.peers.get(pairId)?.transport.signal(payload);
   }
 
-  resync(): void {
+  currentLocalCandidate(pairId: string, candidate: RTCIceCandidateInit): boolean {
+    const peer = this.peers.get(pairId);
+    return !!peer && currentCandidateGeneration(peer.transport.pc, candidate, "localDescription");
+  }
+
+  resync(candidates?: (pairId: string) => ReplayCandidates | undefined): void {
     for (const [pairId, peer] of this.peers) {
       if (!peer || ["failed", "closed"].includes(peer.transport.pc.connectionState)) {
         this.send({ type: "link_state", pairId, state: "failed" });
@@ -307,7 +313,7 @@ export class ChannelMedia {
           }
           for (const [id, input] of peer.inputs) this.reportInput(peer, id, input);
         }
-        peer.transport.resync();
+        peer.transport.resync(candidates?.(pairId));
       }
     }
   }

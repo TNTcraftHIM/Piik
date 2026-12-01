@@ -525,7 +525,7 @@ Native capture preview follows this same presentation-edge rule.
 The association belongs to the Browser's live watch. Unwatch, access removal or
 session expiry removes it. Losing App control clears the helper while retaining
 ordinary viewing when domain signaling is writable; otherwise the existing
-authority-recovery window applies. Necessary transit for other viewers and App
+session recovery applies. Necessary transit for other viewers and App
 room hosting retain their own lifetimes. Failed assistance keeps healthy playback
 and uses the existing candidate-failure memory, rather than a second retry loop.
 
@@ -893,7 +893,7 @@ current process registration.
 | --- | --- |
 | Room owner changes views, minimizes or closes an in-page panel | Keep hosting; visibility is not authority. |
 | A Browser page closes | End its personal activities and Browser-hosted rooms; App hosting continues without handoff. |
-| A hosting runtime loses domain signaling | Keep its bounded recovery window; expiry pauses its live rooms. |
+| A hosting runtime loses domain signaling | Retain its existing activities while reconnecting; channel admission determines whether its session can resume. |
 | A Browser's local App control connection ends | End that connection's Native activities; Browser media and App hosting remain independent. |
 | App hosting stops or its process ends | Pause its rooms and release runtime activities/connections; saved data remains. |
 | An administration page closes while Server hosts | The explicitly running service continues. |
@@ -903,14 +903,23 @@ current process registration.
 | A sharer stops/leaves, or a relay leaves | Retire the stopped publication or repair the departed relay's paths; keep unrelated flows and their transport leases. |
 | A file's original sender leaves | Use another admitted online holder; otherwise wait for a source to return. |
 | Room access is removed | Stop affected activities/new delivery; downloaded bytes cannot be recalled. |
-| Domain authority is lost | Apply bounded recovery, not indefinite use of stale permissions. |
+| Domain authority is lost | No new grants; returning endpoints reconcile with the channel's current authority. |
 
-Signaling recovery uses one 20-second deadline. Failure to replace
-a socket does not extend its deadline; successful authenticated reconciliation
-ends it. Local stop takes effect immediately. One scope's retirement cannot
-release another room's healthy source or transport lease.
-Within that window the retained room binding still owns existing captures;
-temporary unavailability rejects new room operations without retiring that binding.
+The channel owns session expiry and uses the same decision for collection and
+resume. A disconnected session survives the 20-second recovery period while
+an online peer's current socket confirms their existing connection and has not
+reported it disconnected. Historical confirmation or another disconnected
+endpoint cannot supply that evidence. Without a current witness, the channel
+retires the session once that period has elapsed. Room revocation and explicit
+departure still retire their own grants.
+
+Browser and Native keep existing media while reconnecting. They continue to
+handle peer events and local Stop; they do not replay commands from the old
+socket. On resume, current state is reconciled and retained trickle candidates
+follow the SDP exchange to which they belong. A refused or new session releases
+the previous session's resources. Temporary signaling loss rejects new room
+operations without releasing an existing capture binding. One scope's retirement
+cannot release another room's healthy source or transport lease.
 Physical-connection invalidations belong to this binding until the room host
 confirms a covering state. Resume applies them before route reconciliation, so
 a replacement connection cannot inherit the retired connection's readiness or

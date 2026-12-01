@@ -189,7 +189,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
         "creatorId": welcome["selfProfile"]["id"],
         "access": "public",
         "hidden": false,
-        "hasPassword": false
+        "hasPassword": false, "voiceBitrate": 64000, "relayCapacity": 2
     });
     let rejected = request(&mut guest, json!({"type": "create_room", "room": room})).await;
     assert_eq!(rejected["code"], "room_creation_restricted", "{rejected}");
@@ -247,7 +247,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     let created = request(&mut owner, json!({
         "type": "create_room",
         "room": {"id": Uuid::new_v4(), "name": "Hosted picture", "icon": "couch", "access": "public", "hidden": false,
-            "creatorId": welcome["selfProfile"]["id"], "hasPassword": false},
+            "creatorId": welcome["selfProfile"]["id"], "hasPassword": false, "voiceBitrate": 64000, "relayCapacity": 2},
         "picture": picture
     })).await;
     assert_eq!(created["type"], "room_created", "{created}");

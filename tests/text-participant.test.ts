@@ -36,7 +36,7 @@ test('Node text conversation ignores unrelated media descriptions and retains si
         const state = snapshotSchema.parse({
           channel: { id: randomUUID(), name: 'Fixture', icon: 'couch', ownerId: owner, roomCreationPolicy: 'ordinary', askUnnamedMemberName: false, hostingMode: 'lightweight', historyWindow: 100, userCount: 2,
             rooms: [{ id: 'room', name: 'Room', icon: 'couch', creatorId: owner, access: 'public', hidden: false,
-              hasPassword: false, can: ["read"], available: true, reading: true,
+              hasPassword: false, voiceBitrate: 64000, relayCapacity: 2, can: ["read"], available: true, reading: true,
               participantSessionIds: [local], lastMessageSeq: 1, fileActivity: [], capabilities: { attachments: true },
               delivery: { hostSessionId: host, bindingId: binding } }] },
           users: [{ id: user, name: 'Text fixture', version: '0'.repeat(64) }],

@@ -165,6 +165,22 @@ impl TransportBook {
         self.pairs.keys().copied()
     }
 
+    pub(crate) fn witnessed_sessions(&self, identity: &crate::identity::Identity) -> BTreeSet<Uuid> {
+        self.pairs.iter().filter_map(|(&(a, b), pair)| {
+            if !pair.was_confirmed {
+                return None;
+            }
+            let (offline, side, socket) = match (identity.sessions.get(&a)?.connection,
+                                                 identity.sessions.get(&b)?.connection) {
+                (None, Some(socket)) => (a, 1, socket),
+                (Some(socket), None) => (b, 0, socket),
+                _ => return None,
+            };
+            (pair.confirmed_by[side] == Some(socket) && pair.disconnected_by[side] != Some(socket))
+                .then_some(offline)
+        }).collect()
+    }
+
     /// Keep a proven transport available to its sessions while signaling is recovering.
     pub(crate) fn recovering_pairs(
         &self,

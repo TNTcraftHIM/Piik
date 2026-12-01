@@ -24,6 +24,12 @@ Delivery readiness and published 2.x verification have separate records.
   through a site-session outage. After the Domain returned, the Host reused the
   selected window and a fresh Viewer subscription received frames. Local Stop
   worked while the Domain was unavailable and prevented revival after reconnect.
+  A separate Windows control interrupted only the Native endpoint's signaling
+  for forty seconds while the other endpoints stayed admitted. The selected
+  Viewer continued receiving frames on the same publication and pair, without
+  another Watch action. Local Stop during a second interruption ended the source
+  and did not republish it on resume. Browser negotiation controls also covered
+  offer collision and recovery after a lost answer and its trickle candidates.
   Denied rejoin and retired-control cleanup have controlled lifecycle coverage.
   Physical microphone/camera and other desktop-platform acceptance remain open.
 - **Windows App window.** Isolated WebView2 runs verified window and process

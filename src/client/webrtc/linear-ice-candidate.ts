@@ -25,16 +25,20 @@ export function linearCandidateTuple(candidate: RTCIceCandidateInit): string | n
   } catch { return null; }
 }
 
-export function currentCandidateGeneration(connection: RTCPeerConnection, candidate: RTCIceCandidateInit): boolean {
-  if (!connection.remoteDescription?.sdp || !candidate.usernameFragment) return false;
+export function currentCandidateGeneration(connection: RTCPeerConnection, candidate: RTCIceCandidateInit, side: "localDescription" | "remoteDescription" = "remoteDescription"): boolean {
+  const description = connection[side];
+  return !!candidate.usernameFragment && candidateGeneration(description, candidate) === candidate.usernameFragment;
+}
+
+export function candidateGeneration(description: { sdp: string } | null, candidate: RTCIceCandidateInit): string | undefined {
+  if (!description?.sdp) return undefined;
   try {
-    const session = parse(connection.remoteDescription.sdp);
+    const session = parse(description.sdp);
     const media = candidate.sdpMid != null ? session.media.find(media => String(media.mid) === candidate.sdpMid)
       : candidate.sdpMLineIndex != null ? session.media[candidate.sdpMLineIndex] : undefined;
-    if (!media) return false;
+    if (!media) return undefined;
     const bundle = session.groups?.find(group => group.type === "BUNDLE" && String(group.mids).split(" ").includes(String(media.mid)));
     const tag = bundle && session.media.find(section => String(section.mid) === String(bundle.mids).split(" ")[0]);
-    const fragment = media.iceUfrag ?? session.iceUfrag ?? (tag ? tag.iceUfrag : undefined);
-    return candidate.usernameFragment === fragment;
-  } catch { return false; }
+    return media.iceUfrag ?? session.iceUfrag ?? (tag ? tag.iceUfrag : undefined);
+  } catch { return undefined; }
 }

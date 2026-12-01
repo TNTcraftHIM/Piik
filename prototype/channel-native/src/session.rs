@@ -21,7 +21,7 @@ use piik_channel_core::{
         Command, Event, Kind, PublicationInput, ReplyResult, Room, RoomAccess, RoomDelivery, Snapshot,
         VideoSettings,
     },
-    RoomState, PRODUCT_VERSION, RECOVERY_MS,
+    RoomState, PRODUCT_VERSION,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -225,11 +225,11 @@ impl RoomTurns {
 async fn collect_peer_event(
     event: NativeEvent,
     pairs: &BTreeSet<Uuid>,
-    socket: &mut Writer<'_>,
+    socket: Option<&mut Writer<'_>>,
 ) -> Result<Option<Uuid>> {
     match event {
         NativeEvent::Command(command) if current(pairs, &command) => {
-            write(socket, &command, None).await?
+            if let Some(socket) = socket { write(socket, &command, None).await?; }
         }
         NativeEvent::CaptureEnded { publication_id, error } => {
             if let Some(error) = error {
@@ -251,7 +251,7 @@ async fn process_peer(
     pending: &BTreeMap<String, PendingCapture>,
     socket: &mut Writer<'_>,
 ) -> Result<()> {
-    if let Some(id) = collect_peer_event(event, pairs, socket).await? {
+    if let Some(id) = collect_peer_event(event, pairs, Some(socket)).await? {
         room.retire_orphan_publications(Some(id), commands, pairs, peers, pending, socket).await?;
     }
     Ok(())
@@ -287,7 +287,7 @@ impl RoomTurns {
                     result = &mut query => break result?,
                     event = commands.recv() => {
                         let event = event.ok_or_else(|| anyhow!("native_peer_stopped"))?;
-                        if let Some(id) = collect_peer_event(event, pairs, socket).await?
+                        if let Some(id) = collect_peer_event(event, pairs, Some(socket)).await?
                             .filter(|id| screens.contains(id)) {
                             next.insert(id);
                         }
@@ -334,6 +334,7 @@ struct Live {
     room: RoomTurns,
     peers: NativePeers,
     commands: mpsc::Receiver<NativeEvent>,
+    offline_candidates: Vec<(Uuid, piik_channel_core::wire::Signal)>,
     pairs: BTreeSet<Uuid>,
 }
 
@@ -349,7 +350,6 @@ struct Session {
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
     files: Vec<RoomFile>,
     live: Option<Live>,
-    recovery: Option<Instant>,
     signer: Arc<SessionSigner>,
     hosting: Option<Hosting>,
     opening: BTreeMap<String, OpeningRoom>,
@@ -901,7 +901,6 @@ pub async fn run_host(
         service_admission,
         files,
         live: None,
-        recovery: None,
         signer: Arc::new(new_signer()?),
         hosting,
         opening: BTreeMap::new(),
@@ -1074,7 +1073,6 @@ impl Session {
             }
         }
         self.live = None;
-        self.recovery = None;
         if let Some(snapshot) = &mut self.snapshot_job {
             snapshot.join().await;
         }
@@ -1122,21 +1120,7 @@ impl Session {
                 Duration::from_secs(5),
                 connect_async_tls_with_config(request, Some(limits), true, connector),
             );
-            tokio::pin!(connecting);
-            let connection = loop {
-                let stopped_source = self.stopped_capture();
-                tokio::select! {
-                    _ = stopped_source => self.reap_stopped_captures().await,
-                    _ = &mut *stop => return Ok(()),
-                    Some(done) = recv_optional(self.live.as_mut().map(|l|&mut l.room.rooms.finished)) => self.finish_room(done,None).await?,
-                    _ = recovery_deadline(self.recovery) => { self.release_network().await?; },
-                    command = next_host_command(&mut self.hosting) => {
-                        command.ok_or_else(|| anyhow!("hosting_control_closed"))?
-                            .unavailable(self.live.as_ref()).await;
-                    },
-                    result = &mut connecting => break result,
-                }
-            };
+            let Some(connection) = self.wait_unadmitted(connecting, stop).await? else { return Ok(()) };
             if let Ok(Ok((mut socket, _))) = connection {
                 let join = Command::Join {
                     snapshot_form: Default::default(),
@@ -1185,26 +1169,52 @@ impl Session {
                     return result.map(|_| ()).and(released);
                 }
             }
-            if self.live.is_some() && self.recovery.is_none() {
-                self.recovery = Some(Instant::now() + Duration::from_millis(RECOVERY_MS));
+            if self.wait_unadmitted(time::sleep(Duration::from_secs(1)), stop).await?.is_none() {
+                return Ok(());
             }
-            let delay = time::sleep(Duration::from_secs(1));
-            tokio::pin!(delay);
-            loop {
-                let stopped_source = self.stopped_capture();
-                tokio::select! {
-                    _ = stopped_source => self.reap_stopped_captures().await,
-                    _ = &mut *stop => return Ok(()),
-                    Some(done) = recv_optional(self.live.as_mut().map(|l|&mut l.room.rooms.finished)) => self.finish_room(done,None).await?,
-                    _ = recovery_deadline(self.recovery) => self.release_network().await?,
-                    command = next_host_command(&mut self.hosting) => {
-                        command.ok_or_else(|| anyhow!("hosting_control_closed"))?
-                            .unavailable(self.live.as_ref()).await;
-                    },
-                    _ = &mut delay => break,
+        }
+    }
+
+    async fn wait_unadmitted<T>(
+        &mut self,
+        progress: impl Future<Output = T>,
+        stop: &mut (impl Future<Output = ()> + Unpin),
+    ) -> Result<Option<T>> {
+        tokio::pin!(progress);
+        loop {
+            let stopped_source = self.stopped_capture();
+            let (events, rooms) = match &mut self.live {
+                Some(live) => (Some(&mut live.commands), Some(&mut live.room.rooms.finished)),
+                None => (None, None),
+            };
+            tokio::select! {
+                _ = &mut *stop => return Ok(None),
+                result = &mut progress => return Ok(Some(result)),
+                _ = stopped_source => self.reap_stopped_captures().await,
+                Some(done) = recv_optional(rooms) => self.finish_room(done, None).await?,
+                event = next_peer_event(events) => self.offline_peer(event).await?,
+                command = next_host_command(&mut self.hosting) => {
+                    command.ok_or_else(|| anyhow!("hosting_control_closed"))?
+                        .unavailable(self.live.as_ref()).await;
                 }
             }
         }
+    }
+
+    async fn offline_peer(&mut self, event: Option<NativeEvent>) -> Result<()> {
+        let event = event.ok_or_else(|| anyhow!("native_peer_stopped"))?;
+        if let Some(live) = &mut self.live {
+            if let NativeEvent::Command(Command::Signal { pair_id, payload }) = event {
+                if payload.candidate.is_some() && live.pairs.contains(&pair_id) && live.offline_candidates.len() < crate::peer::MAX_ICE_CANDIDATES {
+                    live.offline_candidates.push((pair_id, payload));
+                }
+                return Ok(());
+            }
+            // The producer retires locally. Welcome reconciles any orphan publication
+            // and resyncs current peer state on the admitted socket.
+            collect_peer_event(event, &live.pairs, None).await?;
+        }
+        Ok(())
     }
 
     /// true: caller stopped; false: connection lost, attempt the existing resume.
@@ -1219,17 +1229,10 @@ impl Session {
     {
         // Preserve the original initial-command ordering before a split reader
         // can consume a server rejection followed immediately by Close.
-        tokio::select! {
-            _ = &mut *stop => return Ok(true),
-            _ = recovery_deadline(self.recovery) => {
-                self.release_network().await?;
-                return Ok(false);
-            },
-            result = write(socket, &join, None) => if let Err(error) = result {
-                return if error.downcast_ref::<tokio_tungstenite::tungstenite::Error>().is_some() {
-                    Ok(false)
-                } else { Err(error) };
-            },
+        match self.wait_unadmitted(write(socket, &join, None), stop).await? {
+            None => return Ok(true),
+            Some(Err(error)) if error.is::<SocketError>() => return Ok(false),
+            Some(result) => result?,
         }
         let (mut writer, mut reader) = socket.split();
         let capacity = SIGNALING_QUEUE_BYTES / std::mem::size_of::<Incoming>() + 1;
@@ -1289,10 +1292,6 @@ impl Session {
         let mut admitted = false;
         let mut images = piik_channel_core::wire_images::StateImageDecoder::default();
         loop {
-            let recovery = self.recovery;
-            // Stop and authority expiry still cover pending business work.
-            // The concurrent reader owns carrier liveness. Welcome ends recovery
-            // before its projection starts a peer turn.
             let step = {
                 let work = async {
                     if let Some((event, _budget)) = pending.take() {
@@ -1361,7 +1360,8 @@ impl Session {
                             } }
                             self.admit(None);
                         },
-                        command = async {match peer_events { Some(rx)=>rx.recv().await,None=>std::future::pending().await }}, if admitted => {
+                        command = next_peer_event(peer_events) => {
+                            if !admitted { self.offline_peer(command).await?; return Ok(true); }
                             let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
                             if let Some(live) = &mut self.live {
                                 process_peer(command, &mut live.commands, &live.pairs, &live.room, &live.peers, &self.pending_captures, socket).await?;
@@ -1374,7 +1374,6 @@ impl Session {
                                     match &event {
                                         Event::Welcome { .. } => {
                                             admitted = true;
-                                            self.recovery = None;
                                         }
                                         Event::IncompatibleVersion { version } => {
                                             let (code, update) = if version.major > PRODUCT_VERSION.major {
@@ -1402,22 +1401,13 @@ impl Session {
                 tokio::select! {
                     biased;
                     _ = &mut *stop => Step::Stop,
-                    _ = carrier_recovery_deadline(recovery, carrier_end.clone()) => Step::Expired,
+                    _ = carrier_drain_deadline(carrier_end.clone()) => Step::Expired,
                     result = work => Step::Work(result),
                 }
             };
-            if let Some(ended) = *carrier_end.borrow() {
-                if self.live.is_some() {
-                    let expires = ended + Duration::from_millis(RECOVERY_MS);
-                    self.recovery = Some(self.recovery.map_or(expires, |at| at.min(expires)));
-                }
-            }
             match step {
                 Step::Stop => return Ok(true),
-                Step::Expired => {
-                    self.release_network().await?;
-                    return Ok(false);
-                }
+                Step::Expired => return Ok(false),
                 Step::Work(Ok(false)) => return Ok(false),
                 Step::Work(Err(error)) => {
                     if error.is::<SocketError>() {
@@ -1982,6 +1972,7 @@ impl Session {
                         },
                         peers,
                         commands: receiver,
+                        offline_candidates: Vec::new(),
                         pairs: BTreeSet::new(),
                     });
                 } else {
@@ -1999,7 +1990,6 @@ impl Session {
                     live.forwarding_budget.reconnected();
                 }
                 self.admit(self.turn.clone());
-                self.recovery = None;
                 self.state(state, socket, retired).await?;
                 if let Some(admission) = &self.service_admission {
                     let (ack, registered) = oneshot::channel();
@@ -2019,7 +2009,8 @@ impl Session {
                 }
                 if resumed {
                     let live = self.live.as_mut().unwrap();
-                    live.await_peer(&self.pending_captures, socket, NativePeers::resync).await?;
+                    let candidates = std::mem::take(&mut live.offline_candidates);
+                    live.await_peer(&self.pending_captures, socket, |peers| peers.resync(candidates)).await?;
                 }
                 let rooms = &mut self.live.as_mut().unwrap().room.rooms;
                 for id in rooms.keys().cloned().collect::<Vec<_>>() {
@@ -3794,30 +3785,18 @@ impl Live {
     }
 }
 
-// The reader reports one physical-carrier end. It cannot grant authority or
-// reset its retained-session deadline; queued Welcome processing cannot either.
-async fn carrier_recovery_deadline(
-    mut deadline: Option<Instant>,
-    mut carrier_end: watch::Receiver<Option<Instant>>,
-) {
-    loop {
-        if let Some(ended) = *carrier_end.borrow_and_update() {
-            let expires = ended + Duration::from_millis(RECOVERY_MS);
-            deadline = Some(deadline.map_or(expires, |at| at.min(expires)));
-        }
-        if deadline.is_some_and(|at| Instant::now() >= at) {
-            return;
-        }
-        tokio::select! {
-            _ = recovery_deadline(deadline) => return,
-            _ = carrier_end.changed() => {},
-        }
+// Give already accepted frames bounded time to finish after their carrier closed.
+async fn carrier_drain_deadline(mut carrier_end: watch::Receiver<Option<Instant>>) {
+    let ended = carrier_end.wait_for(|end| end.is_some()).await;
+    let at = ended.ok().and_then(|end| *end);
+    if let Some(at) = at {
+        time::sleep_until(at + SIGNALING_IDLE_TIMEOUT).await;
     }
 }
 
-async fn recovery_deadline(deadline: Option<Instant>) {
-    match deadline {
-        Some(deadline) => time::sleep_until(deadline).await,
+async fn next_peer_event(rx: Option<&mut mpsc::Receiver<NativeEvent>>) -> Option<NativeEvent> {
+    match rx {
+        Some(rx) => rx.recv().await,
         None => std::future::pending().await,
     }
 }

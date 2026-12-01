@@ -707,12 +707,13 @@ same publication plan to repair failed participant paths.
 The 2.x-specific SFU-only and peer-only operator policies are not implemented.
 WebRTC owns ICE and congestion control.
 
-A signaling interruption has one
-[recovery window](../../docs/research/channel-network-design.md#activity-and-lifecycle). A resumed endpoint
-retains its committed media and resumes unfinished negotiation on the same
-connections; expiry releases captures and transports. Offline
-stop, unwatch and leave take effect locally and are reconciled on reconnect.
-Browser source pause and local voice mute/deafen also apply during this window.
+A signaling interruption preserves working media under the channel's
+[session lifetime](../../docs/research/channel-network-design.md#activity-and-lifecycle).
+A resumed endpoint retains its committed media and resumes unfinished negotiation
+on the same connections. Refused admission or a new session releases the old
+resources. Offline stop, unwatch and leave take effect locally and are reconciled
+on reconnect. Browser source pause and local voice mute/deafen also apply while
+reconnecting.
 Pausing an App-produced picture requires domain signaling; stopping its capture
 uses the separate App connection.
 
@@ -818,7 +819,7 @@ board's sample data and edits. Hosting a room is separate: its saved policy and
 history survive reopening, while captures and voice do not restart automatically.
 Changing rooms keeps hosted rooms running. Browser-hosted rooms end with their
 page; App-hosted rooms end with their App. Personal voice and shares end with
-their owning page. Unexpected connection loss uses the recovery window.
+their owning page. Unexpected connection loss uses session recovery.
 Server does not take over.
 
 Native App hosting follows the

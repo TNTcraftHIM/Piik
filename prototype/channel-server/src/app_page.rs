@@ -880,7 +880,7 @@ mod tests {
         assert_eq!(connection.scoped_source(page, None).unwrap().session_id, old_session);
 
         // Resynchronizing the same NativePeers is the short-resume path, not retirement.
-        peers.resync().await.unwrap();
+        peers.resync(Vec::new()).await.unwrap();
         assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, old.resource_id);
         let result = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
         assert_eq!(result["bytesBase64"], "Kg==");

@@ -1189,6 +1189,11 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                             .publications
                             .iter()
                             .any(|p| p.audience.iter().any(|a| a.session_id == viewer_session)));
+                        for pair in grace.pairs.iter().filter(|pair| pair.peer_id == viewer_session) {
+                            core.handle(source, Request { request_id: None, command: Command::LinkState {
+                                pair_id: pair.id, state: piik_channel_core::wire::LinkState::Disconnected,
+                            } }, piik_channel_core::RECOVERY_MS + 2);
+                        }
                         let retired = source_view(core.expire(piik_channel_core::RECOVERY_MS + 3));
                         assert!(
                             retired.publications.iter().all(|p| p.audience.is_empty()),

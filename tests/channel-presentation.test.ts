@@ -35,7 +35,7 @@ it("projects joined watch people independently of transport and deduplicates the
     source: { kind: "website", url: "https://video.test/watch" }, playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 },
     viewerSessionIds: ["owner-app", "viewer-web", "viewer-app", "direct-web", "retired"] });
   const state = snapshotSchema.parse({ channel: { id: "site", name: "Site", icon: "couch", ownerId: "owner", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 4, rooms: [{
-    id: "room", name: "Room", icon: "couch", creatorId: "owner", access: "public", hidden: false, hasPassword: false,
+    id: "room", name: "Room", icon: "couch", creatorId: "owner", access: "public", hidden: false, hasPassword: false, voiceBitrate: 64000, relayCapacity: 2,
     can: ["read", "manage", "moderate", "remove"], available: true, reading: true, participantSessionIds: sessions.map(([id]) => id),
     lastMessageSeq: 0, fileActivity: [], capabilities: { attachments: true },
   }] }, users: ["owner", "viewer", "direct", "relay"].map(id => ({ id, name: id, version: "a".repeat(64) })),
@@ -170,7 +170,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const state = snapshotSchema.parse({
     channel: { id: "site", name: "Site", icon: "couch", ownerId: "self", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 3, rooms: [{
       id: "room", name: "Room", icon: "couch", creatorId: "self", access: "public", hidden: false,
-      hasPassword: false, can: ["read", "manage", "moderate", "remove"], available: true, reading: true,
+      hasPassword: false, voiceBitrate: 64000, relayCapacity: 2, can: ["read", "manage", "moderate", "remove"], available: true, reading: true,
       participantSessionIds: ["self-page", "self-helper", "chat-page"], lastMessageSeq: 0,
       fileActivity: [{ sessionId: "self-helper", sending: true, receiving: false }, { sessionId: "route-peer", sending: false, receiving: true }],
       capabilities: { attachments: true },

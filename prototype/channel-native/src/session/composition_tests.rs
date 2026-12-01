@@ -121,7 +121,7 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
     let (sender, mut messages) = mpsc::channel(2);
     read_messages(&mut source, sender).await?;
     let (_carrier, ended) = watch::channel(Some(
-        Instant::now() - Duration::from_millis(RECOVERY_MS + 1),
+        Instant::now() - SIGNALING_IDLE_TIMEOUT - Duration::from_millis(1),
     ));
     let mut stopping = Box::pin(std::future::pending::<()>());
     let mut writer = RecordedSink::default();
@@ -130,10 +130,10 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
         native.connected_messages(&mut writer, &mut messages, ended, &mut stopping),
     )
     .await?;
-    let retired = native.live.is_none();
+    let retained = native.live.is_some();
     native.release().await?;
     ensure!(
-        !outcome? && retired && writer.messages.is_empty(),
+        !outcome? && retained && writer.messages.is_empty(),
         "queued Welcome revived expired carrier authority"
     );
     Ok(())
@@ -262,16 +262,25 @@ async fn capture_end_and_snapshot_preserve_a_pending_screen() -> Result<()> {
         ).await?;
     }
     ensure!(writer.messages.is_empty(), "an end retired a protected or unrelated publication");
+    // A snapshot also makes the session signal for the pairs it names, in a number that
+    // follows their discovery. The subject here is what it unpublishes.
+    let unpublished = |writer: &RecordedSink| -> Result<Vec<Uuid>> {
+        let mut ids = Vec::new();
+        for frame in &writer.messages {
+            let request = Request::parse(frame.to_text()?).map_err(|(_, code)| anyhow!(code))?;
+            if let Command::Unpublish { publication_id, successor_watch_id } = request.command {
+                ensure!(successor_watch_id.is_none());
+                ids.push(publication_id);
+            }
+        }
+        Ok(ids)
+    };
     native.state(state.clone(), &mut writer, BTreeSet::new()).await?;
-    ensure!(writer.messages.len() == 1);
+    ensure!(unpublished(&writer)? == [orphan]);
     drop(caller);
     state.publications.retain(|p| p.id != orphan);
     native.state(state, &mut writer, BTreeSet::new()).await?;
-    ensure!(writer.messages.len() == 2);
-    for (frame, expected) in writer.messages.iter().zip([orphan, pending]) {
-        let request = Request::parse(frame.to_text()?).map_err(|(_, code)| anyhow!(code))?;
-        ensure!(matches!(request.command, Command::Unpublish { publication_id, successor_watch_id: None } if publication_id == expected));
-    }
+    ensure!(unpublished(&writer)? == [orphan, pending]);
     native.release().await
 }
 
@@ -348,9 +357,10 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
             },
             peers: NativePeers::new(core.session, vec![], commands),
             commands: received,
+            offline_candidates: Vec::new(),
             pairs: BTreeSet::new(),
         }),
-        recovery: None,
+
         signer,
         hosting: None,
         opening: BTreeMap::new(),

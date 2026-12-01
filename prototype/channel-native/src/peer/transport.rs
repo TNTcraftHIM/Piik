@@ -1504,8 +1504,10 @@ impl Transport {
         .await
     }
 
-    pub(super) async fn can_signal_linear(&self, ufrag: String) -> bool {
-        self.call(move |e| Ok(e.linear_current(&ufrag)))
+    pub(super) async fn current_candidate(&self, ufrag: String, linear: bool) -> bool {
+        self.call(move |e| Ok(if linear { e.linear_current(&ufrag) } else {
+            e.rtc.direct_api().local_ice_credentials().ufrag == ufrag
+        }))
             .await
             .unwrap_or(false)
     }

@@ -3162,7 +3162,7 @@ test("closing during microphone permission releases the pending context and late
   expect(raw.stop).toHaveBeenCalledOnce();
 });
 
-test("an expired resume cannot reclaim the screen publisher on a fresh connection", async () => {
+test.each(["stop offline", "replace identity"])("a signaling outage preserves the screen until %s", async ending => {
   const { session, socket } = await setup(1000, false);
   const oldTrack = remoteTrack("video"), newTrack = remoteTrack("video");
   const capture = vi.fn().mockResolvedValueOnce(remoteStream("old", [oldTrack])).mockResolvedValueOnce(remoteStream("new", [newTrack]));
@@ -3186,21 +3186,25 @@ test("an expired resume cannot reclaim the screen publisher on a fresh connectio
     const pending = ChannelSocket.current;
     await pending.onopen?.();
     expect(pending.sent[0]).toMatchObject({ type: "join", sessionId: "endpoint" });
-    await vi.advanceTimersByTimeAsync(19_000);
-    expect(oldTrack.stop).toHaveBeenCalledOnce();
-    const welcome = { type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state };
-    pending.receive(welcome);
-    expect(session.getSnapshot().sessionId).toBeNull();
-    const fresh = ChannelSocket.current;
-    expect(fresh).not.toBe(pending);
-    await fresh.onopen?.();
-    expect(fresh.sent[0]).toMatchObject({ type: "join", credential: "credential" });
-    expect(fresh.sent[0]).not.toHaveProperty("sessionId");
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(oldTrack.stop).not.toHaveBeenCalled();
+    expect(session.getSnapshot().sessionId).toBe("endpoint");
+    const welcome = { type: "welcome", ...PRODUCT_VERSION, credential: "credential", state };
+    const fresh = pending;
+    if (ending === "stop offline") {
+      await session.stopScreen(first.id);
+      expect(oldTrack.stop).toHaveBeenCalledOnce();
+      expect(pending.sent.some(command => command.type === "unpublish")).toBe(false);
+      fresh.receive({ ...welcome, sessionId: "endpoint", state });
+      expect(fresh.sent).toContainEqual({ type: "unpublish", publicationId: first.id });
+      return;
+    }
     state.sessions = state.sessions.map(value => value.id === "endpoint" ? { ...value, id: "new-endpoint" } : value);
     state.channel.rooms[0].participantSessionIds = ["new-endpoint"];
     state.publications = [];
     fresh.receive({ ...welcome, sessionId: "new-endpoint", state });
     expect(session.getSnapshot().sessionId).toBe("new-endpoint");
+    expect(oldTrack.stop).toHaveBeenCalledOnce();
     expect((await publish(fresh)).id).not.toBe(first.id);
     expect(newTrack.stop).not.toHaveBeenCalled();
   } finally { session.close(); }
@@ -3219,15 +3223,15 @@ test("a new admitted session can request a microphone while retired permission i
   try {
     socket.close();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(session.getSnapshot().sessionId).toBeNull();
-    expect(contexts[0].close).toHaveBeenCalledOnce();
-    expect(await oldJoin).toMatchObject({ name: "AbortError" });
-    expect(session.getSnapshot().pending.has("voice:first")).toBe(false);
+    expect(session.getSnapshot().sessionId).toBe("endpoint");
     session.reconnect();
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
     state.sessions = state.sessions.map(value => value.id === "endpoint" ? { ...value, id: "new-endpoint" } : value);
     resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "new-endpoint", state });
+    expect(contexts[0].close).toHaveBeenCalledOnce();
+    expect(await oldJoin).toMatchObject({ name: "AbortError" });
+    expect(session.getSnapshot().pending.has("voice:first")).toBe(false);
     nextJoin = session.joinVoice("first").catch(error => error);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     grants.shift()!(remoteStream("late-source", [late]));
@@ -10758,6 +10762,77 @@ test("shared media negotiates stereo reception in both offer directions without 
     expect(failed).not.toHaveBeenCalled();
     for (const track of [voice, audio, video]) expect(track.stop).not.toHaveBeenCalled();
   } finally { for (const transport of transports) transport.close(); }
+});
+
+test.each(["offer", "answer"] as const)("resumed Welcome recovers offline ICE for a lost %s exchange", async lost => {
+  RoomPeerConnection.instances = [];
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  const { session, socket } = await setup(1000, false);
+  const peerId = lost === "offer" ? "z" : "a";
+  const pairId = "pair";
+  const state = structuredClone(session.getSnapshot().state!);
+  state.pairs = [{ id: pairId, peerId, canReceiveVideoLayers: false, rooms: [], incoming: [], outgoing: [] }];
+  socket.receive({ type: "state", state });
+  const local = RoomPeerConnection.instances[0];
+  const outbound: ChannelSignal[] = [];
+  const remote = new ChannelTransport({ polite: lost === "offer", iceServers: [], send: signal => outbound.push(signal),
+    receive() {}, connected() {}, roomData() {}, failed: vi.fn() });
+  const remotePc = RoomPeerConnection.instances[1];
+  const sdp = "v=0\r\no=- 10 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:data\r\na=ice-ufrag:current\r\n";
+  for (const pc of [local, remotePc]) {
+    vi.spyOn(pc, "createOffer").mockResolvedValue({ type: "offer", sdp });
+    vi.spyOn(pc, "createAnswer").mockResolvedValue({ type: "answer", sdp });
+  }
+  const signals = (wire: ChannelSocket) => wire.sent.filter(c => c.type === "signal").map(c => c.payload as ChannelSignal);
+  const receive = (wire: ChannelSocket, payload: ChannelSignal) => wire.receive({ type: "signal", pairId, fromSessionId: peerId, payload });
+  const candidate = {candidate: "candidate:base 1 udp 1 192.0.2.1 50000 typ host", sdpMid: "data", usernameFragment: "current"};
+  try {
+    local.onnegotiationneeded!();
+    await vi.waitFor(() => expect(signals(socket).some(s => s.description?.type === "offer")).toBe(true));
+    const localOffer = signals(socket).find(s => s.description?.type === "offer")!;
+    let remoteOffer: ChannelSignal | undefined;
+    if (lost === "answer") {
+      remotePc.onnegotiationneeded!();
+      await vi.waitFor(() => expect(outbound.some(s => s.description?.type === "offer")).toBe(true));
+      remoteOffer = outbound.find(s => s.description?.type === "offer")!;
+      remote.signal(localOffer); // The impolite peer ignores our colliding offer and its ICE.
+      remote.signal({candidate});
+      receive(socket, remoteOffer);
+      await vi.waitFor(() => expect(signals(socket).some(s => s.description?.type === "answer")).toBe(true));
+      expect(remotePc.addIceCandidate).not.toHaveBeenCalled();
+    }
+    socket.close();
+    const pc = local as unknown as RTCPeerConnection;
+    pc.onicecandidate!.call(pc, {candidate: {toJSON: () => ({...candidate})}} as RTCPeerConnectionIceEvent);
+    session.reconnect();
+    const fresh = ChannelSocket.current;
+    await fresh.onopen?.();
+    fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    await vi.waitFor(() => expect(signals(fresh).some(s => s.candidate)).toBe(true));
+    let replay = signals(fresh);
+    expect(replay.map(s => s.description?.type ?? (s.resync ? "resync" : "ICE"))).toEqual(["resync", lost, "ICE"]);
+    if (remoteOffer) {
+      // Drop this first replay. The outstanding remote offer still needs its cached answer and ICE.
+      fresh.sent.length = 0;
+      const original = signals(socket).find(s => s.description?.type === "answer")!;
+      local.localDescription!.sdp = sdp.replace("10 1 IN", "10 2 IN");
+      receive(fresh, remoteOffer);
+      await vi.waitFor(() => expect(signals(fresh)).toHaveLength(2));
+      replay = signals(fresh);
+      expect(replay[0]).toEqual(original);
+      expect(replay[1].candidate).toEqual(candidate);
+    }
+    // An old remote SDP already exists: a candidate arriving before its exchange cannot be buffered.
+    if (!remoteOffer) remotePc.remoteDescription = {type: "answer", sdp: sdp.replace("a=mid:data","a=mid:old")};
+    remotePc.addIceCandidate.mockImplementation(async () => {
+      expect(remotePc.remoteDescription?.sdp).toContain("a=mid:data");
+    });
+    for (const payload of replay.filter(s => !s.resync)) remote.signal(payload);
+    await vi.waitFor(() => expect(remotePc.addIceCandidate).toHaveBeenCalledWith(candidate));
+    expect(remotePc.addIceCandidate).toHaveBeenCalledTimes(1);
+    expect(remotePc.remoteDescription?.type).toBe(lost);
+    expect(remotePc.close).not.toHaveBeenCalled();
+  } finally { remote.close(); session.close(); }
 });
 
 test.each(["offer", "answer"])("resync recovers a lost %s on the same transport with its original track manifest", async lost => {
@@ -19928,7 +20003,7 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
   } finally { session.close(); }
 });
 
-test("an idle App connection survives site expiry and starts a capture after rejoining", async () => {
+test("an idle App connection survives a site outage and starts a capture under a fresh admission", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const original = session.getSnapshot().state!;
@@ -19941,7 +20016,7 @@ test("an idle App connection survives site expiry and starts a capture after rej
     vi.useFakeTimers();
     socket.close();
     await vi.advanceTimersByTimeAsync(21_000);
-    expect(session.getSnapshot().sessionId).toBeNull();
+    expect(session.getSnapshot().sessionId).toBe("endpoint");
     expect(session.getSnapshot().appConnected).toBe(true);
     const replacement = ChannelSocket.current;
     const pageId = crypto.randomUUID(), nativeId = crypto.randomUUID();

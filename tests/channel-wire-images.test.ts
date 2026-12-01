@@ -10,7 +10,7 @@ const version = "a".repeat(64);
 const snapshot = () => ({
   channel: { id: "domain", name: "Friends", icon: picture, ownerId: null, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 1, rooms: [{
     id: "room", name: "Room", icon: "couch", picture: picture as string | null, creatorId: "user", access: "public", hidden: false,
-    hasPassword: false, can: ["read"], participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
+    hasPassword: false, voiceBitrate: 64000, relayCapacity: 2, can: ["read"], participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
     available: true, reading: true, capabilities: { attachments: true },
   }] },
   users: [{ id: "user", name: "Friend", version }], sessions: [], publications: [], voice: [],

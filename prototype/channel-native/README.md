@@ -300,7 +300,7 @@ Open the normal Web interface in separate Browser profiles, enter the room and
 join voice. The Native endpoint is the base root; it does not borrow the domain
 administrator page's peer connection. Ctrl+C ends hosting and confirms departure
 through the existing domain protocol. An abrupt process loss uses the normal
-[signaling recovery window](../../docs/research/channel-network-design.md#activity-and-lifecycle).
+[signaling recovery lifecycle](../../docs/research/channel-network-design.md#activity-and-lifecycle).
 
 ## Checks
 

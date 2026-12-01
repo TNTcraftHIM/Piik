@@ -1,4 +1,4 @@
-import { is_watch_frame, session_recovery_ms } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import { is_watch_frame } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import { isDocumentActive } from "../ui/document-active";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { RoomCreationInterrupted } from "./room-creation";
@@ -17,6 +17,8 @@ import { Stage, type SourceSelection, type ScreenShare } from "./stage";
 import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, needsPeerWatchProbe, probeWatchHls, waitForWatchMedia, type WatchMedia } from "./watch-media";
 import { can, watchSourceSchema, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
+import { candidateGeneration } from "../webrtc/linear-ice-candidate";
+import type { ReplayCandidates } from "./transport";
 import { ChannelMedia } from "./media";
 import { ChannelInput } from "./input";
 import { ChannelConversation } from "./conversation";
@@ -266,7 +268,6 @@ export class ChannelSession {
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
   private roomSnapshot: ChannelSnapshot | undefined;
   private retry: ReturnType<typeof setTimeout> | null = null;
-  private recoveryDeadline: ReturnType<typeof setTimeout> | null = null;
   private closed = true;
   private provisionalCreator = false;
   private releaseDebug?: () => void;
@@ -292,7 +293,6 @@ export class ChannelSession {
   });
   private app: ChannelApp | undefined;
   private localNativeEndpoints = new Set<string>();
-  private signals: Extract<ChannelCommand, { type: "signal" }>[] = [];
   private watching = new Map<string, ScreenWatch>();
   private historyOwner: string | undefined;
   private readers = new Map<string, RoomReader>();
@@ -355,6 +355,7 @@ export class ChannelSession {
     send: (peer, frame) => this.media.sendInput(peer, frame),
     changed: inputChannels => this.patch({ inputChannels }),
   });
+  private offlineCandidates: Extract<ChannelCommand, { type: "signal" }>[] = [];
   private media = new ChannelMedia(command => this.send(command), (streams, screenInputs) => {
     for (const id of streams.keys()) {
       const watch = this.watching.get(id);
@@ -661,7 +662,6 @@ export class ChannelSession {
 
   private receive(event: ChannelEvent, skipRestoreRoom?: string, bootstrap?: OwnerBootstrap): void {
     if (event.type === "welcome") {
-      this.endRecovery();
       const resumed = this.view.sessionId === event.sessionId;
       if (this.view.sessionId && !resumed) this.releaseSessionResources();
       const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
@@ -705,7 +705,9 @@ export class ChannelSession {
       const socket = this.socket, current = () => this.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
       void this.hosting.restore(event.sessionId, current, skipRestoreRoom);
       if (resumed) {
-        this.media.resync();
+        this.offlineCandidates = this.offlineCandidates.filter(({pairId, payload}) =>
+          payload.candidate && this.media.currentLocalCandidate(pairId, payload.candidate));
+        this.media.resync(pairId => this.candidateReplay(pairId));
         this.attachments.resume();
         this.reconcileLocalMedia(event.state);
         for (const id of event.state.subscriptions) {
@@ -720,9 +722,6 @@ export class ChannelSession {
       this.browse(this.roomId);
       if (!skipRestoreRoom) void this.acceptInvitation().catch(() => {});
       if (bootstrap?.restoredOwner && !saved) this.patch({ error: "backup_identity_not_saved" });
-      for (const command of this.signals.splice(0)) {
-        if (event.state.pairs.some(pair => pair.id === command.pairId)) this.write(command);
-      }
     } else if (event.type === "conversation") {
       void this.conversation.receive(event.packet).catch(() => {});
     } else if (event.type === "host_bound") this.hosting.bound(event.roomId, event.bindingId);
@@ -754,7 +753,7 @@ export class ChannelSession {
       if (event.payload !== null) this.media.signal(event.pairId, event.payload);
     } else if (event.type === "error") {
       if (event.roomId !== undefined && event.roomId !== this.roomId) return;
-      if (!this.view.sessionId || event.code === "invalid_credential") {
+      if (this.view.connection !== "connected" || event.code === "invalid_credential") {
         this.closeConnection();
       }
       this.patch({ error: event.code });
@@ -1026,9 +1025,26 @@ export class ChannelSession {
     }
   }
 
+  private candidateReplay(pairId: string): ReplayCandidates | undefined {
+    if (!this.offlineCandidates.some(command => command.pairId === pairId)) return;
+    const socket = this.socket;
+    return (sdp, completed) => {
+      if (this.socket !== socket || socket?.readyState !== WebSocket.OPEN || this.view.connection !== "connected") return;
+      this.offlineCandidates = this.offlineCandidates.filter(command => {
+        if (command.pairId !== pairId) return true;
+        const candidate = command.payload.candidate;
+        if (!candidate || !this.media.currentLocalCandidate(pairId, candidate)) return false;
+        if (candidateGeneration({sdp}, candidate) !== candidate.usernameFragment) return true;
+        this.write(command);
+        // Keep a pending offer's ICE through glare until an answer completes the exchange.
+        return !completed;
+      });
+    };
+  }
+
   private send(command: ChannelCommand): void {
     if (this.view.connection === "connected") this.write(command);
-    else if (command.type === "signal" && this.signals.length < 256) this.signals.push(command);
+    else if (command.type === "signal" && command.payload.candidate && this.offlineCandidates.length < 256) this.offlineCandidates.push(command);
   }
 
   private conversationBinding(roomId: string | undefined): string | undefined {
@@ -4093,6 +4109,7 @@ export class ChannelSession {
   }
 
   private releaseSessionResources(): void {
+    this.offlineCandidates = [];
     this.forwardingBudget?.free();
     this.forwardingBudget = undefined;
     this.roomSnapshot = undefined;
@@ -4113,7 +4130,6 @@ export class ChannelSession {
     this.localNativeEndpoints.clear();
     this.voice.close();
     for (const id of this.watching.keys()) this.retireWatch(id);
-    this.signals = [];
   }
 
   private retireCapture(id: string): void {
@@ -4169,20 +4185,6 @@ export class ChannelSession {
 
   private beginRecovery(): void {
     for (const { reader } of this.readings.values()) reader.disconnect();
-    if (!this.view.sessionId || this.recoveryDeadline !== null) return;
-    this.recoveryDeadline = setTimeout(() => {
-      this.recoveryDeadline = null;
-      this.releaseSessionResources();
-      this.hosting.release();
-      this.patch({ sessionId: null, state: null, self: null, error: "session_expired" });
-      // An in-flight Join can still name the session whose media just expired.
-      if (this.socket) this.reconnect();
-    }, session_recovery_ms());
-  }
-
-  private endRecovery(): void {
-    if (this.recoveryDeadline !== null) clearTimeout(this.recoveryDeadline);
-    this.recoveryDeadline = null;
   }
 
   close = (): void => {
@@ -4196,7 +4198,6 @@ export class ChannelSession {
     this.releasePreferenceListener?.();
     this.releasePreferenceListener = undefined;
     this.feedbackAudio.close();
-    this.endRecovery();
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
     this.hosting.release();

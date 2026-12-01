@@ -941,6 +941,7 @@ mod tests {
         names.map(|name| {
             identity
                 .admit(
+                    &Default::default(),
                     Admission {
                         version: crate::PRODUCT_VERSION,
                         snapshot_form: Default::default(),

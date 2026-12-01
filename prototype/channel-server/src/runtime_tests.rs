@@ -2091,7 +2091,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     send_request(
         &mut creator,
         json!({"type":"create_room","room":{"id":"new","name":"Hidden guest room","icon":"couch",
-        "creatorId":Uuid::nil(),"access":"private","hidden":true,"hasPassword":false}}),
+        "creatorId":Uuid::nil(),"access":"private","hidden":true,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2}}),
     )
     .await;
     let room = tokio::time::timeout(Duration::from_secs(10), async {
@@ -2158,7 +2158,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     send_request(
         &mut creator,
         json!({"type":"create_room","room":{"id":"other","name":"Other guest room","icon":"couch",
-        "creatorId":Uuid::nil(),"access":"public","hidden":false,"hasPassword":false}}),
+        "creatorId":Uuid::nil(),"access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2}}),
     )
     .await;
     let mut other_creation_state: Option<Snapshot> = None;
@@ -3263,7 +3263,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
         &mut operator,
         json!({"type":"create_room","room":{
             "id":"source","name":"Backup source","icon":"couch","creatorId":Uuid::nil(),
-            "access":"public","hidden":false,"hasPassword":false
+            "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2
         }}),
     )
     .await;
@@ -3317,7 +3317,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
     let settings = json!({
         "type":"create_room",
         "room":{"id":"living","name":"Imported conversation","icon":"couch",
-                "creatorId":source_author,"access":"private","hidden":true,"hasPassword":false}
+                "creatorId":source_author,"access":"private","hidden":true,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2}
     });
     let reply = json!({
         "nonce":"second", "id":Uuid::new_v4(), "seq":2, "userId":Uuid::new_v4(),
@@ -3570,7 +3570,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
     let request = || Request::parse(&json!({
         "type":"create_room", "requestId":"create", "room":{
             "id":"draft","name":"Living room","icon":"couch","creatorId":Uuid::nil(),
-            "access":"public","hidden":false,"hasPassword":false
+            "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2
         }
     }).to_string()).unwrap();
 
@@ -3683,7 +3683,7 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     socket.send(Message::Text(json!({
         "type":"create_room", "requestId":"create", "room":{
             "id":"delayed","name":"Living room","icon":"couch","creatorId":Uuid::nil(),
-            "access":"public","hidden":false,"hasPassword":false
+            "access":"public","hidden":false,"hasPassword":false, "voiceBitrate": 64000, "relayCapacity": 2
         }
     }).to_string().into())).await.unwrap();
     socket.send(Message::Text(json!({

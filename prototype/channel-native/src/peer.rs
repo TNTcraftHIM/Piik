@@ -124,7 +124,7 @@ impl Drop for ExternalLease {
     }
 }
 
-const MAX_ICE_CANDIDATES: usize = 128;
+pub(crate) const MAX_ICE_CANDIDATES: usize = 128;
 
 /// Local H264 ingest requires the same received-video adaptation as room relays.
 pub fn supports_external_input() -> bool {
@@ -638,7 +638,7 @@ enum Input {
         oneshot::Sender<()>,
     ),
     Signal(Uuid, Signal, oneshot::Sender<()>),
-    Resync(oneshot::Sender<()>),
+    Resync(Vec<(Uuid, Signal)>, oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
     ConnectionMetrics(
         String,
@@ -1028,8 +1028,16 @@ impl NativePeers {
                         Turn::Input(Input::AttachRetained(retained, id, scope, done)) => {
                             let _ = done.send(d.attach_retained(retained, id, scope).await);
                         }
-                        Turn::Input(Input::Resync(done)) => {
+                        Turn::Input(Input::Resync(candidates, done)) => {
                             d.resync().await;
+                            for (id, payload) in candidates {
+                                let Some(pair) = d.pairs.get(&id) else { continue };
+                                let Some(candidate) = &payload.candidate else { continue };
+                                let Some(ufrag) = candidate.username_fragment.clone() else { continue };
+                                if pair.pc.current_candidate(ufrag, candidate.origin.is_some()).await {
+                                    d.send_signal(id, payload).await;
+                                }
+                            }
                             let _ = done.send(());
                         }
                         #[cfg(test)]
@@ -1221,9 +1229,9 @@ impl NativePeers {
         self.input.send(Input::Signal(pair_id, payload, tx)).await?;
         Ok(rx.await?)
     }
-    pub async fn resync(&self) -> Result<()> {
+    pub async fn resync(&self, candidates: Vec<(Uuid, Signal)>) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.input.send(Input::Resync(tx)).await?;
+        self.input.send(Input::Resync(candidates, tx)).await?;
         Ok(rx.await?)
     }
     pub async fn prepare_capture(
@@ -3018,7 +3026,7 @@ impl Driver {
                     if origin.is_some()
                         && !p
                             .pc
-                            .can_signal_linear(candidate.ufrag().unwrap_or_default().to_owned())
+                            .current_candidate(candidate.ufrag().unwrap_or_default().to_owned(), true)
                             .await
                     {
                         return Ok(());
