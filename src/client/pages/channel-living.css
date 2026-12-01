@@ -19,15 +19,12 @@
   flex: 1 1 min-content;
   max-width: 400px;
 }
-.c3-site-home { display: flex; align-items: center; flex: none; width: 36px; height: var(--control-compact-size); border: 0; background: none; color: var(--ink); padding: 0; }
+.c3-site-home { padding: 0; }
 .c3-site-name { min-width: 0; }
 .c3-site-name > .lr-comic-tip-wrap { display: block; min-width: 0; }
 .c3-site-name :is(.lr-btn, .c3-site-name-readonly) { align-items: center; gap: 6px; min-width: 0; }
-.c3-site-name :is(.lr-btn .lr-cap, strong), .c3-site-home-baseline { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
+.c3-site-name :is(.lr-btn .lr-cap, strong) { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
 .c3-site-name :is(.lr-btn .lr-cap, strong) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-site-home-anchor { display: inline-block; position: relative; inline-size: 0; block-size: 0; }
-/* Bring the painted feet to the same baseline as the site name. */
-.c3-site-home-anchor > .lr-brand-mark { position: absolute; left: 0; inset-block-end: 0; translate: -50% var(--brand-foot-inset); }
 .c3-site-name .lr-btn { display: grid; width: 100%; grid-template-columns: 22px minmax(0, 1fr) 12px; justify-content: start; padding-inline: 0; color: var(--ink); }
 .c3-site-name .lr-btn .lr-cap { grid-column: 2; grid-row: 1; margin: 0; min-width: 0; text-align: start; }
 .c3-site-name .lr-btn > svg { grid-column: 3; grid-row: 1; width: 12px; height: 12px; }
@@ -202,6 +199,7 @@
   --room-toggle-size: var(--control-dense-size);
   --room-toggle-column: calc(var(--room-toggle-inset) + var(--room-toggle-size));
   --room-rail: 72px;
+  --rail-action-inset: calc((var(--room-rail) - var(--control-dense-size)) / 2);
   font-size: var(--type-label-size);
   line-height: var(--type-label-line);
   background: var(--surface-room);
@@ -248,7 +246,7 @@
   box-sizing: border-box;
   min-width: 0;
   grid-template-columns: auto minmax(0, 1fr);
-  padding: 0 8px 0 0;
+  padding-inline: var(--rail-action-inset) 8px;
   background: var(--surface-frame);
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { display: flex; justify-content: flex-start; gap: 0; }
@@ -267,7 +265,6 @@
   padding: 0 calc(var(--heading-end-inset) + var(--heading-caption, 0px)) 0 8px;
 }
 [data-layout="living"] .c3-room-name { flex: 1 0 0; min-width: calc(25px + 5 * 20px + var(--control-compact-size) + 2 * 8px); }
-[data-layout="living"] .c3-site-home { width: var(--control-compact-size); justify-content: center; }
 [data-layout="living"] .c3-room-name { gap: 8px; }
 [data-layout="living"] .c3-room-name > .c3-room-invitation-entry { padding-inline-start: 0; border-inline-start: 0; }
 [data-layout="living"] .c3-room-toolbar { gap: 0; }
@@ -280,8 +277,6 @@
   align-items: center;
   padding-inline-start: var(--room-toggle-inset);
 }
-[data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-pane-navigation,
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-pane-navigation { background: var(--surface-frame); }
 [data-layout="living"] .c3-site-identity { grid-area: 1 / 1; border-inline-end: 1px solid var(--line); }
 [data-layout="living"] .c3-site-identity { height: var(--heading-line); }
 
@@ -339,10 +334,12 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 [data-layout="living"] .c3-room-navigation { --room-list-inset: 8px; padding-inline: var(--room-list-inset); }
 [data-layout="living"] .c3-room-navigation > .c3-section-label {
   min-height: var(--room-list-heading);
-  padding-inline: 0 calc(var(--room-end-inset) + (var(--room-line) - var(--control-dense-size)) / 2);
+  position: relative;
+  padding-inline: var(--room-text-start) calc(var(--room-end-inset) + (var(--room-line) - var(--control-dense-size)) / 2);
 }
 [data-layout="living"] .c3-room-navigation > .c3-section-label > .c3-pane-navigation {
-  margin-inline-start: calc((var(--room-rail) - var(--control-dense-size)) / 2 - var(--room-list-inset));
+  position: absolute;
+  inset-inline-start: calc(var(--rail-action-inset) - var(--room-list-inset));
 }
 [data-layout="living"] :is(.c3-rooms > .c3-room-group-heading, .c3-room-list-empty) { padding-inline-start: var(--room-text-start); }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-room-navigation > .c3-section-label {
@@ -350,7 +347,7 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
   gap: 2px;
   min-height: 0;
   padding: calc((var(--room-list-heading) - var(--control-dense-size)) / 2) 0 0;
-  & > .c3-pane-navigation { margin-inline-start: 0; }
+  & > .c3-pane-navigation { position: static; }
 }
 
 .c3-shell[data-layout="living"] .c3-main-body { grid-area: stage; container-type: inline-size; }
@@ -489,7 +486,7 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 }
 [data-layout="living"][data-sidebars="phone"] .c3-site-identity { display: none; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) auto; padding-inline-end: var(--heading-caption, 0px); }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; border: 0; }
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: 0; border: 0; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-heading-column { container-type: normal; }
 [data-layout="living"][data-sidebars="phone"] .c3-heading-actions { display: flex; align-items: center; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; padding-inline-start: 4px; }
@@ -583,7 +580,6 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
   .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-main-chat]) > .c3-chat-panel { translate: 0 100%; }
 }
 
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-site-home { width: var(--control-dense-size); height: var(--control-dense-size); }
 
 /* The row ends with what is always there, in every form: this room's standing tools, then the App and More,
      which are the site's and this device's. A rule parts them from the tools that follow the room's state, and
@@ -609,7 +605,6 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
   inset-block-start: 100%;
   inset-inline-start: 0;
   width: var(--room-list);
-  padding-inline-end: 4px;
   border-block-end: 1px solid var(--line);
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {

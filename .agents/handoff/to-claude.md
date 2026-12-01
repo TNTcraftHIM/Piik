@@ -8,6 +8,11 @@ not silently replaced them.
 Beta.89 is frozen at `f8c6317fe` and building locally from one shared Web.
 Its full Web run had one Git-Bash fixture timeout; that same fixture passed
 in isolation. No cloud build was dispatched here.
+The newer sidebar alignment repair is outside that freeze. It removes the
+Piika-specific baseline wrappers and width overrides, uses shared embedded
+button states, and aligns the navigation/room marks and frame edges from one
+rail inset. Full/Minimal in both themes, reversal and reduced motion were
+checked in Chrome; matching Native-package presentation remains in TODO.
 
 ## Integrated work
 

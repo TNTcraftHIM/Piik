@@ -644,7 +644,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <div className="c3-site-identity lr-embedded-actions"
           hidden={minimal && !phone && !roomListOpen} inert={minimal && !phone && !roomListOpen || undefined}>
           <button ref={siteHome} className={`lr-btn ${phone ? "is-compact" : "is-dense"} is-quiet c3-site-home`} type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
-            <span className="c3-site-home-baseline"><span className="c3-site-home-anchor"><BrandMark size={30} motion="once" /></span></span>
+            <BrandMark size={30} motion="once" />
           </button>
           <div className="c3-site-name"><ChannelSiteSettings channel={channel} /></div>
           {!connected && <LedStrip state={connection === "closed" ? "bad" : "busy"}
@@ -658,7 +658,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         hidden={bar && !roomListOpen} inert={bar && !roomListOpen || undefined}>
         <div className="c3-sidebar-browse">
         <div className={`c3-room-navigation${!rooms.length ? " is-empty" : ""}`}>
-          <SidebarHeading className="c3-section-label">
+          <SidebarHeading className="c3-section-label lr-embedded-actions">
             {!bar && roomListToggle}
             <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
             <div className="c3-room-list-actions">
