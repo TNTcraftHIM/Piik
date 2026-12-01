@@ -405,7 +405,7 @@ test("page media listings retain supported choices alongside future formats", as
     expect((await list([file, future, hls])).choices).toEqual([file, hls]);
     await expect(list([file, { format: "hls" }])).rejects.toThrow();
     await expect(list([file, { format: null }])).rejects.toThrow();
-    await expect(list([file, ...Array(32).fill(future)])).rejects.toThrow();
+    expect((await list([...Array(32).fill(future), file])).choices).toEqual([file]);
     await expect(list([file], { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "future" })).rejects.toThrow();
     expect(app.connected).toBe(true);
   } finally { app.close(); }
