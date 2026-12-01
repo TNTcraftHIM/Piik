@@ -60,10 +60,11 @@ is bounded by the writer's hash rate and by nothing else. What the spacing
 does bound is one identity making a Browser writer hash back to back on its
 main thread.
 
-The rule in the OWASP authentication guidance is that the count of failed
-attempts belongs to what is attacked and not to where the attempt comes
-from, and that it slows attempts down where a hard lock would let one person
-shut the others out. Here what is attacked is the room. Keyed by room, the
+OWASP's Authentication Cheat Sheet, on lockout: "The counter of failed
+logins should be associated with the account itself, rather than the source
+IP address", and "care must be taken to prevent it from being used to cause
+a denial of service". Here the account is the room and the source is the
+member. Keyed by room, the
 same two seconds bound every guesser together at one wrong guess in two
 seconds, whoever they say they are, and still stop back-to-back hashing. Its
 cost is the stated one: while someone is guessing, a person with the right
