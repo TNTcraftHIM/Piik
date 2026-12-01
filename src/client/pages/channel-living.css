@@ -219,7 +219,8 @@
   :is(.c3-monitor:not(.is-theater), .c3-monitor-grid.is-focused) { overscroll-behavior-y: auto; }
 }
 .c3-shell[data-layout="living"][data-main-chat] {
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) auto minmax(min-content, 1fr) minmax(min-content, auto) auto;
+  /* Reserve the available-source row before giving the remaining height to history. */
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms chat side" "rooms chat side" "rooms couch side";
   overflow: hidden auto;
   overscroll-behavior-y: contain;

@@ -43,10 +43,23 @@ reconnect timer or new supervisor was added.
 
 The full new Core run passed 406 cases with one existing ignored case. Matching
 WASM and 21 Web owner suites passed 1115 cases. Final storage, transport,
-Native/Server reader and type checks passed after composition. A separate
-matched-App check is now exercising a saved file and actual decoded forwarded
-MP4 through the complete user flow. The decoded-clip comparison still needs to
-measure the fixed sixteen-read window; BEP 3 does not establish that optimum.
+Native/Server reader and type checks passed after composition. The matched App
+also passed a normal attachment download with identical saved hash and a Native
+forwarded MP4 decoded by an independent Chrome Viewer, including Host seek and
+Stop. Viewer origin requests received 403; the correlated Watch bytes arrived
+on the bulk channel. Test processes and listeners were closed.
+
+That run exposed a small-window layout defect: the main-chat stage track could
+shrink below its available-source card and chat covered Watch. The shared track
+now has a min-content floor. The formerly blocked 800 by 520 click works; larger,
+empty and active-view states retain their existing layout. No z-index or
+viewport-specific branch was added.
+
+The read-window study observed overlapping reads in the actual adapters with
+controlled source delay: sufficiently large MP4, HLS and DASH ranges use the
+larger window, while small resources do not. This is not a playback or RTT
+benchmark. The same-version decoded-clip comparison remains open; BEP 3 does
+not establish a numerical optimum of sixteen.
 
 ## Other review responses
 
