@@ -48,9 +48,6 @@ maintenance line.
   after Native readmission, preserving the existing Viewer's intent for the
   same controlled capture. Verify that viewing resumes without another Watch
   action.
-- [ ] **Voice-overlay pointer entry.** Verify the first pointer activation of
-  the main-window overlay control with its tooltip visible. Keep opening,
-  editing, pinning and returning on the same window owner.
 - [ ] **App entry and invitation feedback.** Complete first approval without a
   page reload, keep the App action label stable, and show pending link checks.
   Distinguish public-address preparation from failure in room invitations using
