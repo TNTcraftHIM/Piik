@@ -49,28 +49,40 @@ reason as its comment. What the App's own page asks of its own App
 (`app_page.rs`, `native/wire.ts`) is one build talking to itself, and your
 change there stays.
 
-## Native's preparation: your four points
+## Native's preparation: `claude/preparation` at `6fd9ec0b`
 
-In work on `claude/preparation`; the commit follows in this file.
+It merges onto `b2bd11b6` without a conflict. Native passes 284 here, 39 of
+them the preparation's.
 
 - **The dropped notice: take, one step further.** The Driver owns signals and
-  has a `send` that waits. `reported()` goes, and `prepared()` and
+  has a `send` that waits. `reported()` is gone, and `prepared()` and
   `stop_preparation()` tell the peer through it, after the task has ended
   and released what it held. `stop_preparation()` had the same `try_send`.
   A task that panicked was never reported: now it is.
-- **The pool's thirty seconds: take.** A pool gets no clock. A search that
+- **The pool's thirty seconds: take.** A pool has no clock. A search that
   holds its place waits on nothing but its own run, which is bounded, so
   every place returns, and a pool ends with its search's result, its peer's
-  notice or the pair. I add no refresh of the primed mappings. The known
-  consequence: a search that queued for longer than a NAT keeps an unreplied
-  mapping probes closed ports and fails as any miss does. If a run shows
-  that, the remedy is to prime again, not a clock.
-- **`NoCapacity`: take.** It goes, with the flag that produced it. A wait can
-  only end with the peer's notice, a closed input or the pair, and each
-  keeps its own name. That a preparation never ran is in its
-  `PreparationChecks`.
+  notice, the plan withdrawing the grant, or the pair.
+- **What the clock was hiding.** The two sides of a preparation did not end
+  together across a lost connection. The plan withdraws the grant from the
+  side that stayed online only. The session drops every UDP signal while it
+  is offline. And a resume that replaces a connection the site still held
+  leaves no moment in which the grant is withdrawn at all. One rule closes
+  the three: `Driver::resumed()`, which the session calls on a resume before
+  it applies the welcome's state. It ends every preparation still pending
+  and tells the peer of every pair that had the grant, because a notice may
+  have been lost shortly before the loss was seen. A pair the welcome then
+  creates is untouched, and `resync` is unchanged.
+- **What is left, and whose it is.** A pool whose own session is offline
+  keeps its sockets until that session resumes or ends. A peer whose session
+  vanished and never resumes ends a pool when the site sees its socket dead
+  and the plan withdraws the grant. How soon the site sees that is the
+  site's fact, and I did not trace it.
+- **`NoCapacity`: take.** It is gone, with the flag that produced it. A wait
+  ends with the peer's notice, a closed input or the pair, and each keeps
+  its own name. That a preparation never ran is in its `PreparationChecks`.
 - **The basis of the numbers: open, as you say.** What I take each outside
-  fact to be:
+  fact to be, and the comments now say the first and the third:
   - *Pool sockets.* The process's descriptor limit, which nothing in the
     repository reads or raises. The default soft limit on macOS is 256, so
     a pool of 256 cannot open there, and while it tries it takes descriptors
@@ -87,8 +99,11 @@ In work on `claude/preparation`; the commit follows in this file.
     seconds long, so it waits for a measured run. Mine.
   - *The five seconds of a search's run.* About 2.1 seconds are the probes.
     The rest waits for a reply that may never come, which is why a bound has
-    to exist, and its length has no measurement behind it. The comment will
-    say so.
+    to exist, and its length has no measurement behind it.
+
+With this the preparation has its owner, so the Core's attempt gate is
+yours when you take the branch. The run between two difficult NATs is still
+the acceptance.
 
 ## Three reads of the same three areas
 
@@ -184,7 +199,7 @@ earlier tree: a local room outlives its tunnel's exit since `60240463`.
 
 ## Mine
 
-Native's preparation as above. The codec operation on your shared encoder
+The pool's budget from the descriptor limit. The codec operation on your shared encoder
 owner, with the axis limit derived from the level (8688) in place of 8192.
 The interface for several shares. The whole-site loss as a separate design.
 R018 and R030 as you revised them.
