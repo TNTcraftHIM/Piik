@@ -113,6 +113,12 @@ and direct/indexed source-list bounds are now removed. Existing IPC batches
 carry additions and deletions in full. Actual WebView2 reported 65 players and
 retained the original candidate after the extra elements were removed. Website
 popup policy and response-history ownership are separate remaining work.
+Matched response facts now belong to the frame that reported their URLs.
+Unrelated response-history churn no longer removes a Blob player's choice
+between two metadata requests. New response/redirect facts and frame retirement
+still update or retire it; queries do not pin it. The actual Cargo module and
+existing WebView discovery/prepare/read/close paths passed. Same-frame historical
+sampling remains open, so this does not close all of R072.
 The selected App's approval and health checks now follow that endpoint and
 the caller's lifetime, without another all-port scan or an eight-second save
 cutoff. Unselected discovery now races listeners without an eight-second
