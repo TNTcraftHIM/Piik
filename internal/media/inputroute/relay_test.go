@@ -108,52 +108,34 @@ func TestBranchLossRetiresEveryUnclosedEpoch(t *testing.T) {
 	}
 }
 
-func TestEpochTrackingLimitRetiresInputWithoutClosingTransport(t *testing.T) {
-	received := make(chan Packet, maxTrackedEpochs+2)
+func TestBranchLossRetiresOverlappingEpochsWithoutInterruptingInput(t *testing.T) {
+	// One more than the old per-branch cutoff.
+	const epochCount = 129
+	received := make(chan Packet, epochCount+1)
 	relay := New(func(_ string, p Packet, _ func() bool) { received <- p })
 	defer relay.Close()
 	viewer, branch := inputChannelPair(t)
-	relay.AttachDown("branch", branch)
-	tracked := map[string]Packet{}
-	for i := range maxTrackedEpochs {
+	loseBranch := relay.AttachDown("branch", branch)
+	tracked := make(map[string]Packet)
+	for i := range epochCount {
 		p := Packet{ID: fmt.Sprintf("%032x", i%20), Epoch: fmt.Sprintf("%032x", i), Data: "input"}
 		send(viewer, p)
 		if got := receiveInputPacket(t, received); got != p {
-			t.Fatalf("packet = %+v, want %+v", got, p)
+			t.Fatalf("epoch %d: got %+v, want %+v", i, got, p)
 		}
 		tracked[p.Epoch] = p
 	}
-	// At capacity, an existing epoch still carries input. A Closed packet frees
-	// its exact record, without retiring another epoch of the same endpoint.
-	p := tracked[fmt.Sprintf("%032x", 0)]
-	send(viewer, p)
-	if got := receiveInputPacket(t, received); got != p {
-		t.Fatalf("existing epoch at capacity = %+v", got)
-	}
-	send(viewer, Packet{ID: p.ID, Epoch: p.Epoch, Closed: true})
-	if got := receiveInputPacket(t, received); got.Epoch != p.Epoch || !got.Closed {
-		t.Fatalf("closure at capacity = %+v", got)
-	}
-	delete(tracked, p.Epoch)
-	p.Epoch = fmt.Sprintf("%032x", maxTrackedEpochs)
-	send(viewer, p)
-	if got := receiveInputPacket(t, received); got != p {
-		t.Fatalf("replacement at capacity = %+v", got)
-	}
-	tracked[p.Epoch] = p
-	p.Epoch = fmt.Sprintf("%032x", maxTrackedEpochs+1)
-	send(viewer, p)
-	for range maxTrackedEpochs {
+	loseBranch()
+	for range epochCount {
 		closed := receiveInputPacket(t, received)
-		known, ok := tracked[closed.Epoch]
-		if !ok || !closed.Closed || closed.ID != known.ID {
-			t.Fatalf("overflow forwarded new input or lost known retirement: %+v", closed)
+		p, ok := tracked[closed.Epoch]
+		if !ok || !closed.Closed || closed.ID != p.ID {
+			t.Fatalf("unexpected branch retirement: %+v", closed)
 		}
 		delete(tracked, closed.Epoch)
 	}
-	waitInputChannel(t, "overflow closes input channel", func() bool { return branch.ReadyState() == webrtc.DataChannelStateClosed })
-	if branch.Transport().State() != webrtc.SCTPTransportStateConnected {
-		t.Fatal("input metadata limit closed the shared transport")
+	if branch.ReadyState() != webrtc.DataChannelStateOpen {
+		t.Fatal("input channel did not survive transient branch loss")
 	}
 }
 
@@ -185,6 +167,51 @@ func TestResetDownInvalidatesReadBindingAcrossSameEpoch(t *testing.T) {
 	}
 	if relay.ResetDown("branch", viewer) || !current() {
 		t.Fatal("another physical channel retired the current binding")
+	}
+}
+
+func TestRelayRetiresChildEpochWhileUpstreamUnavailable(t *testing.T) {
+	received := make(chan Packet, 8)
+	root := New(func(_ string, p Packet, _ func() bool) { received <- p })
+	defer root.Close()
+	relay := New(nil)
+	defer relay.Close()
+	up, rootLeg := inputChannelPair(t)
+	relay.AttachUp(up)
+	root.AttachDown("relay", rootLeg)
+	leaf, child := inputChannelPair(t)
+	states := make(chan Packet, 8)
+	leaf.OnMessage(func(message webrtc.DataChannelMessage) {
+		if p, ok := decode(message); ok && p.Ready != nil {
+			states <- p
+		}
+	})
+	relay.AttachDown("leaf", child)
+	waitReady := func(ready bool) {
+		t.Helper()
+		for *receiveInputPacket(t, states).Ready != ready {
+		}
+	}
+	waitReady(true)
+	old := Packet{ID: strings.Repeat("a", 32), Epoch: strings.Repeat("b", 32), Data: "old"}
+	send(leaf, old)
+	if got := receiveInputPacket(t, received); got != old {
+		t.Fatalf("initial input = %+v", got)
+	}
+	root.Reply(Packet{Ready: boolPointer(false)})
+	waitReady(false)
+	fresh := Packet{ID: old.ID, Epoch: strings.Repeat("c", 32), Data: "fresh"}
+	closed := Packet{ID: old.ID, Epoch: old.Epoch, Closed: true}
+	send(leaf, fresh)
+	send(leaf, closed)
+	if got := receiveInputPacket(t, received); got != closed {
+		t.Fatalf("while unavailable, wanted retirement, got %+v", got)
+	}
+	root.Reply(Packet{Ready: boolPointer(true)})
+	waitReady(true)
+	send(leaf, fresh)
+	if got := receiveInputPacket(t, received); got != fresh {
+		t.Fatalf("recovered relay input = %+v", got)
 	}
 }
 

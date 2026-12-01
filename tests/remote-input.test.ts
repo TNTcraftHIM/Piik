@@ -397,37 +397,50 @@ it.each([false, true])("retires the current input epoch after late old-branch pa
   }
 });
 
-it("bounds unclosed child epochs and retires them before input-channel overflow closes", () => {
+it("keeps the input channel open across overlapping epochs and retires them on branch loss", () => {
   const route = new InputRoute(() => {}), upstream = new Channel(), child = new Channel();
   const connection = Object.assign(new EventTarget(), { connectionState: "connected" });
-  const envelope = (index: number) => ({ id: (index % 20).toString(16).padStart(32, "0"),
+  const packet = (index: number) => ({ id: (index % 20).toString(16).padStart(32, "0"),
     epoch: index.toString(16).padStart(32, "0"), data: "opaque" });
   route.setUpstream(upstream as unknown as RTCDataChannel);
   upstream.receive({ ready: true });
   route.attachChild(child as unknown as RTCDataChannel, connection as unknown as RTCPeerConnection);
-  // Real close is asynchronous; retirement cannot wait for its close event.
-  vi.spyOn(child, "close").mockImplementation(() => { child.readyState = "closing"; });
   try {
-    for (let index = 0; index < 128; index++) child.receive(envelope(index));
-    child.receive(envelope(0)); // Existing tuples still forward at capacity.
-    child.receive({ ...envelope(0), id: "f".repeat(32) }); // Keep the existing 20-identity bound.
-    expect(upstream.sent.filter(packet => packet.data)).toHaveLength(129);
-    expect(child.close).not.toHaveBeenCalled();
-    child.receive(envelope(128));
-    expect(child.close).toHaveBeenCalledOnce();
-    expect(upstream.sent.filter(packet => packet.data)).toHaveLength(129);
-    expect(upstream.sent.filter(packet => packet.closed)).toHaveLength(128);
-    for (let index = 0; index < 128; index++) expect(upstream.sent).toContainEqual({
-      id: envelope(index).id, epoch: envelope(index).epoch, closed: true,
-    });
-    const retiredCount = upstream.sent.length;
-    child.receive(envelope(129));
-    child.dispatchEvent(new Event("close"));
-    expect(upstream.sent).toHaveLength(retiredCount);
-    expect(connection.connectionState).toBe("connected");
-  } finally {
-    route.dispose();
-  }
+    const packets = Array.from({ length: 129 }, (_, index) => packet(index));
+    packets.forEach(value => child.receive(value));
+    expect(upstream.sent.filter(value => value.data)).toEqual(packets);
+    child.receive({ ...packet(0), id: "f".repeat(32) });
+    expect(upstream.sent.filter(value => value.data)).toHaveLength(packets.length);
+    connection.connectionState = "disconnected";
+    connection.dispatchEvent(new Event("connectionstatechange"));
+    const closed = upstream.sent.filter(value => value.closed);
+    expect(closed).toHaveLength(packets.length);
+    for (const { id, epoch } of packets) expect(closed).toContainEqual({ id, epoch, closed: true });
+    expect(child.readyState).toBe("open");
+  } finally { route.dispose(); }
+});
+
+it("frees a departing Viewer's relay slot while the upstream input path is unavailable", () => {
+  const route = new InputRoute(() => {}), upstream = new Channel(), child = new Channel();
+  const connection = Object.assign(new EventTarget(), { connectionState: "connected" });
+  route.setUpstream(upstream as unknown as RTCDataChannel);
+  upstream.receive({ ready: true });
+  route.attachChild(child as unknown as RTCDataChannel, connection as unknown as RTCPeerConnection);
+  const packet = (index: number) => ({ id: index.toString(16).padStart(32, "0"), epoch: "a".repeat(32), data: "opaque" });
+  try {
+    // Successive Viewers use the same relay leg, one at a time.
+    for (let index = 0; index < 20; index++) {
+      const { id, epoch } = packet(index);
+      child.receive(packet(index));
+      upstream.receive({ ready: false });
+      child.receive({ id, epoch, closed: true });
+      upstream.receive({ ready: true });
+    }
+    child.receive(packet(20));
+    expect(upstream.sent.at(-1)).toEqual(packet(20));
+    expect(upstream.sent.filter(value => value.closed)).toHaveLength(20);
+    expect(child.readyState).toBe("open");
+  } finally { route.dispose(); }
 });
 
 it("binds input to the current request and retires cancelled or replaced grants", () => {
