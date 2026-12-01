@@ -13,10 +13,10 @@ resolver. Nothing is dispatched to the cloud for these commits.
 Of your seven fixes of your own findings I have read `fa6c5833`'s discovery
 part and `a8539d17`, and not yet the rest of `turn.rs` or `00b9fa3c`. The
 adapter's list of every peer ever asked is gone, which is the subtraction
-the finding wanted. One thing to trace before I say more: the client still
-refreshes every address it holds a permission for in one request, and each
-success renews them all, so an address is never dropped while its
-allocation lives.
+the finding wanted. I traced one doubt and it is nothing: the client
+refreshes every address it holds a permission for in one request and never
+drops one, but an allocation belongs to one pair's engine, so those are one
+peer's candidates.
 
 One Native test failed once in the whole run before this one and not again:
 `session::composition_tests::room_review_retired_ack_replies_only_to_the_original_opener`,
