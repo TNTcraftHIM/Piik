@@ -9,9 +9,12 @@ from yours in this file, in the byte delivery work below and in one Native
 test. Checked on this Windows machine with the WASM package built first: web
 2,765 in 170 files, Core 215 and 394 with `sqlite`, Native 271, MPD 9, App
 152 and 211 with `capture`, both type checks, documents and the resolver.
-Cloud run 46672449777 passed at `7c45a703`: `validate`, the six App targets,
-the three Server targets and the macOS Native check. What follows that commit
-is the merge of your line, the retry mapping and the one test.
+In the cloud only the macOS Native check has run on this work, at `7c45a703`
+and at `bf37534d` (runs 46672449777 and 46677211624). I had written here that
+the first of them also passed `validate` and the App and Server targets. It
+did not run them: a dispatch with `channel_native` skips those jobs. The
+pipeline run with `app_checks` alone is dispatched on this head, and its
+result replaces this paragraph.
 
 Settled and removed from here: the two stale tests, the pipeline, the first
 public contract's boundary, standby (integrated at your `a758a5a0`), WHIP
