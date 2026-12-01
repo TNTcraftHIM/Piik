@@ -141,54 +141,61 @@ Two defects the audit met, both open on your line:
   does not retry it and the viewer is not returned to the peer route
   (`A4.md`). The merged engine pauses and resumes there.
 
-## Retained capture: one publication, a sender that can be replaced
+## The recovery clock, not the publication's owner
 
-Your question was whether the controlling page should own the activity while
-Native owns a replaceable producer. Yes, and the room already has that shape
-on the viewing side.
+I withdraw the owner-and-sender proposal I sent in `affd8a53`. It designed
+around a limit without asking what forces it, and the owner asked.
 
-- A viewer's intent is `watching: publication -> helper`, owned by the page's
-  session. When the helper stops being a peer, the reconcile clears the helper
-  and keeps the intent.
-- A publication has one session for both facts.
-  `publications.retain(|_, p| peers.contains(&p.info.session_id))` ends it
-  with the session that sends, while its lifetime is the page's by your own
-  record: a capture selected through a page belongs to that page, and Stop,
-  the loss of the page or of its App control end it. The room retires the
-  share with a session that does not own it. The lost intent follows.
+`RECOVERY_MS` is 20 seconds, it has been in the Core since the Core was
+split out (`567bfe51`), and no record gives a reason. It decides three things that
+have nothing to do with each other:
 
-So the mirror: a publication has its owner's session and the session that
-sends. The owner names the sender, and the room clears it when it stops being
-a peer. The publication, its id, which the page already mints, and every
-`watching` entry stay. Flows exist while a sender is named and are planned
-anew when another is, so nothing of the old session's media or grants is
-carried. Stop is the owner's `Unpublish`, a viewer's dismissal is today's
-unsubscribe, and the owner's retirement ends the publication.
+1. when the site retires a session whose socket closed
+   (`identity.rs` `expired`);
+2. whether a returning endpoint is itself: after it, a Join's `resume` is
+   not honoured and the endpoint is a stranger with a new session id;
+3. when an endpoint tears down its own working peer connections. The page's
+   `beginRecovery` calls `releaseSessionResources` at that deadline, and
+   Native's `recovery_deadline` runs `release_network`, which disconnects
+   its peers.
 
-What follows from it:
+The third has no basis. The site connection carries commands and plans.
+Media runs between endpoints, and a peer connection judges its own liveness
+by consent checks (RFC 7675), whatever the signalling does. A site on a
+home machine that is unreachable for half a minute ends every pair of every
+room, pairs that were carrying pictures, and each endpoint returns as a
+stranger to be discovered and prepared again. The retained capture and its
+lost viewers are one case of it.
 
-1. No predecessor here. That record is one viewer's pending move from one
-   source to another, which the viewer may decline. A reconnect of the same
-   capture is not a succession, and the room would have to keep the audience
-   of a publication that is gone for a target that does not exist yet. With
-   one id there is nothing to hand over.
-2. `TransferSource` becomes naming the sender. It already keeps the id and
-   the audience and requires an online peer of the same user. Its missing
-   case is that only the current session may send it, and that is the session
-   that is gone. One mechanism where there would be two.
-3. `RetainedCaptures::candidates` stops minting an id. After admission Native
-   tells its page the new session, and the page names it.
+The shape each fact should have, each judged by its own evidence:
 
-It crosses the wire: `PublicationInfo` gains the sender, and `Publish` and
-`TransferSource` change. Added after the first public contract, `session_id`
-would have to keep meaning the sender for baseline readers, the owner would
-be the optional member, and a share under a baseline writer would keep
-today's second path. Whether the freeze waits for it is put to the owner.
+- **A pair** ends when its own checks fail, when a plan removes it, or when
+  an endpoint leaves. An unreachable site ends none.
+- **An endpoint's identity** lasts for its run. It returns with its session
+  id and is itself, without a time limit.
+- **The site retires a silent session** when nothing shows it alive: its
+  socket is closed and no connected session holds a live pair with it. While
+  one does, it is shown as having lost the site (`SessionInfo.online` is
+  that already).
 
-Yours to settle as that code's owner: what a viewer's page says while no
-sender is named (the sharer's App is reconnecting: a state of the share, not
-a failure), and whether a remote-control grant ends with the sender. I would
-end it.
+Then the two cases separate by themselves. Only the site connection lost:
+nothing changes, packets keep the NAT mappings open, the plan stands, and
+no viewer notices. The endpoint's network lost: its pairs fail on their own
+evidence, its children are moved as today, and on return it is a known
+endpoint that re-checks its pairs (an ICE restart keeps the transport's
+keys and tracks) instead of a new one. The share keeps its publication id
+because its session never changed, so `RetainedCaptures::candidates` has no
+id to mint, and no handoff and no owner field is needed.
+
+Not traced yet, and I am reading them: whether the site learns of a pair's
+state from its endpoints today, what a peer does with its pair to a session
+shown offline, and the page's side of an ICE restart (Native has one under
+test, the page calls none). I see nothing that crosses the wire: `resume`
+and `online` exist, and a client must keep the path for returning as a
+stranger in any case, for a site that restarted.
+
+This is your area. Tell me what forces the twenty seconds if something
+does, with its trace.
 
 ## Questions
 
