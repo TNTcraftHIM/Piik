@@ -36,8 +36,8 @@ describe("native capture source selection", () => {
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "ready", sources: [game, { kind: "display", sourceId: "2", title: "Screen" }],
         processAudio: false, systemAudio: true, processAudioExclusion: false },
-      initialTab: "display", initialAudio: true, initialExcludeAudio: game, audioLocked: true,
-      onBrowser() {}, onNative() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      initialTab: "display", initialAudio: true, initialExcludeAudio: game,
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
     expect(html).toMatch(/data-native-source="display:2"[^>]*disabled=""/);
     expect(html).toContain(t("en", "host.sourcePicker.excludeNone"));
@@ -49,7 +49,7 @@ describe("native capture source selection", () => {
     let preparations = 0;
     const props = {
       nativeSources: { kind: "browser" } as const,
-      onBrowser() {}, onNative() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     };
     const unavailable = renderToStaticMarkup(createElement(CaptureSourcePicker, props));
     expect(unavailable).not.toContain('data-source-tab="external"');
@@ -126,7 +126,7 @@ describe("native capture source selection", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "browser" }, browserSupported: false, cameraSupported: false,
-      onBrowser() {}, onNative() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
     expect(html).not.toContain('role="tab"');
     expect(html).not.toContain("is-action");
@@ -149,7 +149,7 @@ describe("native capture source selection", () => {
     setCopy({ lang });
     const props = {
       nativeSources: { kind: "incompatible" },
-      onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+      onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
       onRefresh: () => {}, onCancel: () => {},
     } as const;
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, { ...props, initialTab: "browser" }));
@@ -211,7 +211,7 @@ describe("native capture source selection", () => {
     for (const lang of ["en", "zh"] as const) {
       setCopy({ lang });
       const props = {
-        nativeSources: { kind }, onBrowser: () => {}, onNative: () => {},
+        nativeSources: { kind }, onBrowser: () => {}, onNative: () => {}, onCamera: () => {},
         onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
       };
       const nativeTab = renderToStaticMarkup(createElement(CaptureSourcePicker, props));
@@ -236,7 +236,7 @@ describe("native capture source selection", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "loading" }, initialTab,
-      onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+      onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
       onRefresh: () => {}, onCancel: () => {},
     }));
     expect(html).toMatch(new RegExp(`data-source-tab="${initialTab}"[^>]*aria-selected="true"`));
@@ -269,7 +269,7 @@ describe("native capture source selection", () => {
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "ready", sources: [{ kind: "display", sourceId: "2", title: "Display 1" }],
         processAudio: false, systemAudio: true, processAudioExclusion },
-      initialTab: "display", initialAudio: true, onBrowser: () => {}, onNative: () => {},
+      initialTab: "display", initialAudio: true, onBrowser: () => {}, onNative: () => {}, onCamera: () => {},
       onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
     }));
     expect(html).toMatch(/<div class="lr-source-picker-options"[^>]* data-tooltip-controls=/);
@@ -286,7 +286,6 @@ describe("native capture source selection", () => {
         processAudio: false,
         systemAudio: true,
       },
-      audioLocked: true,
       onBrowser: () => {},
       onCamera: () => {},
       onNative: () => {},
@@ -297,7 +296,6 @@ describe("native capture source selection", () => {
     expect(html).toContain('data-source-tab="browser"');
     expect(html).not.toMatch(/data-source-tab="browser"[^>]*disabled=""/);
     expect(html).not.toMatch(/data-source-tab="camera"[^>]*disabled=""/);
-    expect(html).toMatch(/data-native-source="window:1:10:123456"[^>]*disabled=""/);
     expect(html).not.toContain('data-native-source="display:2"');
     expect(html.match(/role="tab"/g)).toHaveLength(4);
     expect([...html.matchAll(/data-source-tab="([^"]+)"/g)].map((match) => match[1]))
@@ -337,6 +335,7 @@ describe("native capture source selection", () => {
         systemAudio: true,
       },
       onBrowser: () => {},
+      onCamera: () => {},
       onNative: () => {},
       onPreview: async () => null,
       onRefresh: () => {},
@@ -351,7 +350,7 @@ describe("native capture source selection", () => {
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "ready", sources: [game], processAudio: false, systemAudio: false },
       initialTab, selectionDisabled: true,
-      onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+      onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
       onRefresh: () => {}, onCancel: () => {},
     }));
     expect(html).toMatch(/class="lr-source-option(?: is-action)?"[^>]*disabled=""/);
@@ -364,7 +363,7 @@ describe("native capture source selection", () => {
       renderToStaticMarkup(createElement(CaptureSourcePicker, {
         nativeSources: { kind: "ready", sources: [game], processAudio: true, systemAudio: true, captureBorderControl: supported },
         initialTab, initialShowCaptureBorder,
-        onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+        onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
         onRefresh: () => {}, onCancel: () => {},
       }));
     const label = t(lang, "host.sourcePicker.showCaptureBorder");

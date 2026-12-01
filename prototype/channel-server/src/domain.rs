@@ -537,10 +537,6 @@ impl Domain {
             Some(invitation) => crate::web::origin(&invitation)?,
             None => origin.clone(),
         });
-        anyhow::ensure!(
-            directory != Path::new(":memory:"),
-            "PIIK_CHANNEL_DATA_DIR must be a real directory"
-        );
         std::fs::create_dir_all(directory)?;
         let directory_owner = std::fs::File::options()
             .read(true)
@@ -621,9 +617,8 @@ impl Domain {
         }
         if let Some(kinds) = transit {
             let service = piik_channel_core::host::ServiceTransit { endpoint, kinds };
-            if let Ok(effects) = hub.authority.set_service_endpoint(Some(service), now()) {
-                hub.apply(effects);
-            }
+            let effects = hub.authority.set_service_endpoint(Some(service), now());
+            hub.apply(effects);
         }
         true
     }

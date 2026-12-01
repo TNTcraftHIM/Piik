@@ -248,7 +248,6 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                     receiver: *receiver,
                     selected: true,
                     proof: None,
-                    presented: None,
                     presentation: false,
                 })
         })

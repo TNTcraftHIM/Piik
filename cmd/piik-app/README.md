@@ -141,8 +141,7 @@ other users' room histories. Room histories need their room backups separately. 
 copies are separate from their history descriptions.
 
 Keep backups private. Back up needed data before changing installation channels,
-moving data or uninstalling. Do not clear App/browser storage to repair a
-connection. The [saved-data reference](../../prototype/channel-server/README.md#saved-data-and-files)
+moving data or uninstalling. The [saved-data reference](../../prototype/channel-server/README.md#saved-data-and-files)
 explains backup scope and restore behavior.
 
 ## Upgrading
@@ -151,13 +150,14 @@ Use the next package supplied for this 3.0 test, including its bundled Web UI.
 If prompted to update, follow the [version troubleshooting guide](../../docs/guide/troubleshooting.md#app-and-page-versions-are-incompatible).
 
 1. Save needed backups, finish transfers and stop personal activities.
-2. Stop App normally. Extract the full desktop update into a new directory,
-   or install the matching Android update over the existing test App.
+2. Stop App normally. Extract the full desktop update into a new directory, so
+   the previous build remains available to open data it saved, or install the
+   matching Android update over the existing test App.
 3. Start with the same application-data directory. Send the current invitation
    if its address changed.
 
 If App reports `unsupported_storage_version` or `unsupported_domain_checkpoint`,
-preserve the old data and follow the [storage-format checks](../../docs/guide/troubleshooting.md#the-beta-app-reports-unsupportedstorageversion)
+follow the [storage-format checks](../../docs/guide/troubleshooting.md#the-beta-app-reports-unsupported_storage_version)
 and the instructions supplied with that test package.
 
 The launcher checks published releases and links to their notes. During this

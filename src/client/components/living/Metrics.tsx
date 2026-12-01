@@ -38,7 +38,7 @@ export function codecContractWarnings(
   media: "video" | "audio" = "video",
 ): string[] {
   const warnings: string[] = [];
-  const codecName = (codec: string) => codec.split("/").at(-1) ?? codec;
+  const codecName = (codec: string) => codec.split("/").at(-1)!;
   if (
     media === "video" && metrics.codec &&
     !["video/h264", "video/vp8"].includes(metrics.codec.toLowerCase())
@@ -92,7 +92,7 @@ export function secondaryMetrics(
   if (metrics.codec) {
     values.push({
       label: "stats.codec",
-      value: metrics.codec.split("/").at(-1) ?? metrics.codec,
+      value: metrics.codec.split("/").at(-1)!,
     });
   }
 

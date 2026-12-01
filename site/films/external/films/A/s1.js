@@ -1,6 +1,6 @@
 // Film A · Act 1 — cold open (alone with the CPU), friends elsewhere, the idea, Piik appears.
-import { h, s, T, ST, O, kf, tw, prog, E, clamp, lerp, rng, noise, shake, show, pulse } from '../../engine/core.js';
-import { C, CAST, mascot, person, burst, focusLines, streaks, halftone, stripes, rays } from '../../engine/art.js';
+import { h, s, T, ST, O, prog, E, lerp, shake, show, pulse } from '../../engine/core.js';
+import { C, CAST, mascot, person, focusLines, streaks, halftone, stripes } from '../../engine/art.js';
 import { ransom, ransomPop } from '../../engine/type.js';
 import { dialog, cutin, screen, heads, room, snap, row, inRow, WORDMARK } from './kit.js';
 import { game } from './game.js';

@@ -1037,7 +1037,7 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
     let room = |id, available, delivery| {
         json!({
             "id":id,"name":id,"icon":"couch","creatorId":owner,"access":"private","hidden":true,
-            "hasPassword":false,"voiceBitrate":64_000,"can":["read"],"available":available,
+            "hasPassword":false,"voiceBitrate":64_000,"relayCapacity":2,"can":["read"],"available":available,
             "reading":false,"lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":false},"delivery":delivery
         })
     };
@@ -1558,7 +1558,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
             let room = |id| {
                 json!({
                     "id":id,"name":id,"icon":"couch","creatorId":user,"access":"public","hidden":false,
-                    "hasPassword":false,"voiceBitrate":64_000,"can":["read","manage"],"available":true,
+                    "hasPassword":false,"voiceBitrate":64_000,"relayCapacity":2,"can":["read","manage"],"available":true,
                     "reading":false,"lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":false},
                     "delivery":{"hostSessionId":Uuid::new_v4(),"bindingId":binding}
                 })

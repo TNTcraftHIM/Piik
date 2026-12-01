@@ -1,6 +1,6 @@
 // Film A · Act 3 — full house on the sofa, warm-up (danmaku / chat / reactions / voice), the control handover.
-import { h, s, T, ST, O, kf, tw, prog, E, clamp, lerp, rng, noise, shake, show, pulse } from '../../engine/core.js';
-import { C, CAST, mascot, person, icon, reaction, burst, focusLines, streaks, halftone, stripes, rays } from '../../engine/art.js';
+import { h, s, T, ST, O, kf, prog, E, lerp, shake, show, pulse } from '../../engine/core.js';
+import { C, CAST, person, icon, halftone, rays } from '../../engine/art.js';
 import { ransom, ransomPop } from '../../engine/type.js';
 import { dialog, bubble, cutin, screen, heads, room, danmaku, callout, thrown, snap, cursor, row, inRow } from './kit.js';
 import { game } from './game.js';
@@ -42,7 +42,7 @@ export function build(film, K) {
       let n = 0;
       rm.seats.forEach((st, i) => {
         if (i === 0) {
-          const hop = i === 0 ? Math.max(0, Math.sin(prog(lands[2], lands[2] + 0.35, t) * Math.PI)) * 50 : 0;
+          const hop = Math.max(0, Math.sin(prog(lands[2], lands[2] + 0.35, t) * Math.PI)) * 50;
           const beatB = t > A(14, 1) ? Math.abs(Math.sin((t - A(14, 1)) * Math.PI / K.spb)) * 14 : 0;
           st.p.set({ x: st.x, y: st.y - hop - beatB, s: st.s, eyes: t < lands[2] ? 'open' : t < lands[2] + 0.4 ? 'wide' : 'happy', look: t < A(13, 4) ? [3, 0] : [0, 0], blink: 0 });
           return;

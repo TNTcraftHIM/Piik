@@ -130,7 +130,7 @@ export class ChannelTransport {
       return collectTrackConnectionMetrics(report, "send", binding.metrics ??= new Map(), {
         kind: binding.kind === "screen" ? "video" : "audio", trackIdentifier: track.id,
         audioTrackIdentifier: audio?.id ?? null,
-      }, this.pc).map(metrics => ({ flowId, metrics: video?.pooled?.metrics(metrics) ?? metrics }));
+      }).map(metrics => ({ flowId, metrics: video?.pooled?.metrics(metrics) ?? metrics }));
     });
   }
 
@@ -176,7 +176,7 @@ export class ChannelTransport {
       options.connectionStateChanged?.();
     };
     this.pc.ondatachannel = ({ channel }) => {
-      if (this.closed || ["failed", "closed"].includes(this.pc.connectionState)) { channel.close(); return; }
+      if (this.pc.connectionState === "failed") { channel.close(); return; }
       if (channel.label === "piik-input") {
         if (this.input) channel.close(); else this.installInput(channel);
         return;

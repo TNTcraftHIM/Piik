@@ -26,7 +26,6 @@ pub(super) fn check(result: vpx_codec_err_t) -> Result<()> {
 
 impl Encoder {
     pub fn new(settings: Settings) -> Result<Self> {
-        settings.validate()?;
         unsafe {
             let interface = vpx_codec_vp8_cx();
             let mut config = mem::MaybeUninit::<vpx_codec_enc_cfg_t>::uninit();
@@ -75,7 +74,6 @@ impl Encoder {
     }
 
     pub fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
-        ensure!(bitrate > 0, "VP8 bitrate must be positive");
         let mut config = self.config;
         config.rc_target_bitrate = bitrate.div_ceil(1000);
         unsafe {
@@ -148,8 +146,8 @@ impl Encoder {
                     "VP8 output order changed"
                 );
                 ensure!(
-                    !frame.buf.is_null() && frame.sz > 0 && frame.sz <= super::worker::MAX_AU,
-                    "VP8 encoded access unit exceeds its bound"
+                    !frame.buf.is_null() && frame.sz > 0,
+                    "VP8 encoded access unit is empty"
                 );
                 let keyframe = frame.flags & VPX_FRAME_IS_KEY != 0;
                 ensure!(

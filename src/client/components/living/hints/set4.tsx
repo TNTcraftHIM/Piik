@@ -1,4 +1,4 @@
-// Hint set 4 — people & misc: topology, close, rename, theme, join-go, route p2p/sfu.
+// Hint set 4 — people & misc: topology, close, rename, theme, route p2p/sfu.
 // Scenes follow ../Comic.tsx conventions: 320x96 canvas, 2-panel
 // before→after idiom (Frame x={4} w={152} + Frame x={164} w={152}), vls-
 // prefixed keyframes in an inline <style>, rmBlock for reduced motion.
@@ -184,50 +184,6 @@ ${rmBlock(
   </>
 );
 
-/* hint-join-go: a visitor shows the room code, then hops through the door
-   and rests inside the room. */
-const HintJoinGo: HintScene = ({ theme }) => (
-  <>
-    <style>{`
-.vls-jgo-eyes{transform-box:fill-box;transform-origin:center;animation:vlsJgoBlink var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-jgo-hop{transform-box:fill-box;transform-origin:50% 100%;animation:vlsJgoHop var(--comic-duration,3.2s) cubic-bezier(.3,1.4,.5,1) var(--comic-repeat,1) both}
-.vls-jgo-star{transform-box:fill-box;transform-origin:center;animation:vlsJgoStar var(--comic-duration,3.2s) cubic-bezier(.3,1.5,.5,1) var(--comic-repeat,1) both}
-@keyframes vlsJgoBlink{0%,58%,66%,100%{transform:scaleY(1)}62%{transform:scaleY(.12)}}
-@keyframes vlsJgoHop{0%,8%{transform:translate(-38px,0)}16%{transform:translate(-18px,-10px)}24%,100%{transform:translate(0,0)}}
-@keyframes vlsJgoStar{0%,28%{opacity:0;transform:scale(0)}34%{opacity:1;transform:scale(1.25)}42%,100%{opacity:1;transform:scale(1)}}
-${rmBlock(
-  ["vls-jgo-eyes", "vls-jgo-hop", "vls-jgo-star"],
-  [
-    [".vls-jgo-eyes,.vls-jgo-hop,.vls-jgo-star", "transform:none"],
-    [".vls-jgo-star", "opacity:1"],
-  ],
-)}
-`}</style>
-    <Frame x={4} w={152} theme={theme} />
-    <Frame x={164} w={152} theme={theme} result />
-    <Pawn x={32} yb={76} s={9} eyes gaze={2} eyeClassName="vls-jgo-eyes" />
-    <g fill={WALL2} stroke={INK} strokeWidth={2}>
-      <rect x={58} y={32} width={15} height={24} rx={4} />
-      <rect x={79} y={32} width={15} height={24} rx={4} />
-      <rect x={100} y={32} width={15} height={24} rx={4} />
-      <rect x={121} y={32} width={15} height={24} rx={4} />
-    </g>
-    <g fill={INK}>
-      <circle cx={65.5} cy={44} r={2.5} />
-      <circle cx={86.5} cy={44} r={2.5} />
-      <circle cx={107.5} cy={44} r={2.5} />
-      <circle cx={128.5} cy={44} r={2.5} />
-    </g>
-    <rect x={224} y={16} width={40} height={58} rx={5} fill={TV_SCREEN} stroke={INK} strokeWidth={2.5} />
-    <path d="M224 16 L246 24 L246 68 L224 74 Z" fill={WALL2} stroke={INK} strokeWidth={2.5} strokeLinejoin="round" />
-    <circle cx={241} cy={45} r={1.8} fill={INK} />
-    <g className="vls-jgo-hop">
-      <Pawn x={255} yb={76} s={9} eyes />
-    </g>
-    <Star x={280} y={22} className="vls-jgo-star" baseOpacity={0} />
-  </>
-);
-
 function TheaterHint({
   theme,
   exit,
@@ -293,28 +249,6 @@ const HintTheater: HintScene = ({ theme }) => (
 const HintTheaterExit: HintScene = ({ theme }) => (
   <TheaterHint theme={theme} exit />
 );
-
-const HintRouteAuto: HintScene = ({ theme }) => <>
-  <style>{`
-.vls-auto-direct{animation:vlsAutoDirect var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-.vls-auto-forward{animation:vlsAutoForward var(--comic-duration,3.2s) ease-in-out var(--comic-repeat,1) both}
-@keyframes vlsAutoDirect{0%,12%,62%,100%{opacity:0}26%,48%{opacity:1}}
-@keyframes vlsAutoForward{0%,56%{opacity:0}74%,100%{opacity:1}}
-${rmBlock(["vls-auto-direct", "vls-auto-forward"], [[".vls-auto-direct", "opacity:1"], [".vls-auto-forward", "opacity:0"]])}
-  `}</style>
-  {[0, 160].map((x, index) => <g key={x}>
-    <Frame x={x + 4} w={152} theme={theme} result={Boolean(index)} />
-    <path d={`M${x + 38} 59h84M${x + 38} 55l30-25m24 0 30 25`} fill="none"
-      stroke={FAINT} strokeWidth={2} strokeDasharray="3 4" />
-    <ServerBox x={x + 66} y={17} w={28} h={24} />
-    {index === 1 && <>
-      <path className="vls-auto-direct" d={`M${x + 38} 59h84`} fill="none" stroke={INK} strokeWidth={3} strokeLinecap="round" />
-      <path className="vls-auto-forward" d={`M${x + 38} 55l30-25m24 0 30 25`} fill="none" stroke={INK} strokeWidth={3} strokeLinecap="round" />
-    </>}
-    <Pawn x={x + 32} yb={80} s={10} eyes host gaze={1} />
-    <Pawn x={x + 128} yb={80} s={10} color={SKY} eyes gaze={-1} />
-  </g>)}
-</>;
 
 /* hint-route-p2p: [two pawns apart] → [direct neutral arc pawn→pawn,
    route dot on the apex]. Demo: arc draws 6-28%, both pawns hop 30-42%,
@@ -433,13 +367,6 @@ ${rmBlock(
   </>
 );
 
-// A site requiring server forwarding excludes the direct peer path.
-const HintRouteSfuRequired: HintScene = ({ theme }) => <>
-  <HintRouteSfu theme={theme} />
-  <path d="M58 58h44" fill="none" stroke={FAINT} strokeWidth={2} strokeDasharray="3 3" />
-  <RedX cx={80} cy={58} arm={7} />
-</>;
-
 // The home mark distinguishes local sharing from a public direct route.
 const HintClientLocal: HintScene = ({ theme }) => (
   <>
@@ -484,14 +411,11 @@ export const SET4_SCENES: Record<Set4Kind, HintScene> = {
   "hint-rename": HintRename,
   "hint-theme-light": (props) => <ThemeHint {...props} light />,
   "hint-theme-dark": (props) => <ThemeHint {...props} light={false} />,
-  "hint-join-go": HintJoinGo,
   "hint-theater": HintTheater,
   "hint-theater-exit": HintTheaterExit,
-  "hint-route-auto": HintRouteAuto,
   "hint-route-p2p": HintRouteP2p,
   "hint-route-p2p-required": HintRouteP2pRequired,
   "hint-route-sfu": HintRouteSfu,
-  "hint-route-sfu-required": HintRouteSfuRequired,
   "hint-client-local": HintClientLocal,
   "hint-app-ready": () => <g transform="translate(112 0)" color={INK}><BrandMark size={96} motion="loop" /></g>,
   "hint-client-site": HintClientSite,

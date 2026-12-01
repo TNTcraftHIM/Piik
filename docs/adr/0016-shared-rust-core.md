@@ -37,24 +37,17 @@ ADR-0012 each accepted a larger runtime to avoid.
 4. The channel's hosting mode places the room writer: on the creator's Browser
    or App in a lightweight channel, on the Server in a hosted one. Access is a
    separate room setting.
-5. Media stays automatic and peer-to-peer first. ICE, DTLS, SRTP, SCTP and
+5. Media stays automatic and peer-to-peer first, as the
+   [canon](../canon.md#media-and-network) says. ICE, DTLS, SRTP, SCTP and
    congestion control belong to Browser WebRTC and the Native RTC SDK. Native
    forwards encoded media; a Browser that relays decodes and encodes again.
 6. For 3.0 this replaces the backend architecture selected by ADR-0012.
    Published 2.x keeps its own records on `main` until the cutover that
    [versioning](../standards/versioning.md) defines.
 
-## Authority Of Documents
-
 This record and the [engineering maps](../standards/engineering.md#module-map)
-state the architecture. The [network](../research/channel-network-design.md),
-[room-data](../research/channel-storage-and-identity.md),
-[forwarding](../research/channel-forwarding-plan.md) and
-[hosting](../research/server-hosting-plan.md) documents describe the running
-prototype and its target designs, with their measurements and dates. Source
-schemas own exact wire and storage shapes. The latest explicit user decision and
-the accepted design for the applicable version govern intended behavior. Code and
-measurements establish current behavior. Track unresolved design conflicts in TODO.
+state the architecture. The [documentation owners](../standards/documentation.md#owners)
+name the documents that describe the running prototype and its target designs.
 
 ## Consequences
 
@@ -68,12 +61,12 @@ measurements establish current behavior. Track unresolved design conflicts in TO
 - This runtime does not serve the 2.x wire, storage or deployment contracts.
   [Major-upgrade guidance](../standards/versioning.md#major-upgrade-guidance)
   owns what an existing site and its users are told at the cutover.
-- Route calibration, relay preference and field measurement stay open in
-  [TODO](../todo.md); this record does not decide them.
+- This record does not decide route calibration, relay preference or field
+  measurement.
 
 ## References
 
-- [Project memory](../project-memory.md) and [status](../status.md)
+- [Status](../status.md)
 - [Sans-I/O protocol design](https://sans-io.readthedocs.io/how-to-sans-io.html):
   protocol logic that performs no I/O can be driven by any runtime.
 - [str0m](https://github.com/algesten/str0m), the Native RTC SDK, follows the

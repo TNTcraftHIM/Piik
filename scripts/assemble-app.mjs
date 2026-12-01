@@ -17,7 +17,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { appPackageTarget, appPackageDirectory, CLOUDFLARED_VERSION, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
-import { assertAppBundleLayout, collectAppBundleLayout } from "./app-bundle-layout.mjs";
+import { collectAppBundleLayout } from "./app-bundle-layout.mjs";
 import { writeAppPlatformAssets } from "./app-icons.mjs";
 import { writeAppLicenseNotices } from "./package-licenses.mjs";
 import { copyChannelWeb } from "./channel-web-artifact.mjs";
@@ -159,7 +159,6 @@ try {
     `piik-channel-app${target.goos === "windows" ? ".exe" : ""}`), appPath);
   chmodSync(appPath, 0o755);
   assertTargetExecutable(appPath, target, "App executable");
-  assertAppBundleLayout(packageRoot, bundleLayout);
 
   assertCleanRevision(repositoryRoot, revision);
   mkdirSync(dirname(outputRoot), { recursive: true });
@@ -172,7 +171,6 @@ try {
       force: false,
     });
   }
-  assertAppBundleLayout(outputRoot, bundleLayout);
   process.stdout.write(`${JSON.stringify({
     root: outputRoot,
     version,

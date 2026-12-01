@@ -1,6 +1,6 @@
 // Piik film engine — brand art: palette, mascot, little people, sofa, icons, reactions and graphic shapes.
 // Geometry is taken from the brand SVGs (brand/*.svg, characters/*.svg) so characters stay on-model.
-import { s, h, rng, TAU, clamp, lerp } from './core.js';
+import { s, h, rng, TAU, lerp } from './core.js';
 import { ICONS } from './icons.js';
 
 export const C = {
@@ -90,12 +90,11 @@ function eye(parent, cx, side, color) {
  * A little person (brand characters/*.svg). Local origin = bottom centre of the body (feet on the ground).
  * set({x,y,s,sq,lean,tilt,bob,look:[dx,dy],eyes,blink,lid,blush,o})
  */
-export function person({ color = C.green, crown = false, tag = null, tagColor = null } = {}) {
+export function person({ color = C.green, crown = false } = {}) {
   const root = s('g', {});
   const squash = s('g', {}, root);
   const lean = s('g', {}, squash);
   const off = s('g', { transform: 'translate(0 -59)' }, lean);
-  const shadow = s('ellipse', { cx: 0, cy: 59, rx: 34, ry: 6, fill: '#000', opacity: 0 }, off);
   const body = s('path', { d: BODY, fill: color }, off);
   const head = s('g', {}, off);
   const headC = s('circle', { cx: 0, cy: -31, r: 20, fill: color }, head);
@@ -106,13 +105,6 @@ export function person({ color = C.green, crown = false, tag = null, tagColor = 
   const L = eye(eyes, -7, -1, color), R = eye(eyes, 7, 1, color);
   let crownEl = null;
   if (crown) crownEl = s('path', { d: CROWN, fill: C.yellow, stroke: C.ink, 'stroke-width': 1.6, 'stroke-linejoin': 'round' }, head);
-  let tagEl = null;
-  if (tag) {
-    tagEl = s('g', { transform: 'translate(0 74)' }, off);
-    const w = 16 + tag.length * 15;
-    s('rect', { x: -w / 2, y: -13, width: w, height: 26, rx: 13, fill: tagColor || '#fff', stroke: C.ink, 'stroke-width': 2.2 }, tagEl);
-    s('text', { y: 6, 'text-anchor': 'middle', 'font-family': 'Noto Sans SC', 'font-weight': 800, 'font-size': 15, fill: C.ink, text: tag }, tagEl);
-  }
   let cur = '';
   const set = (p = {}) => {
     const x = p.x || 0, y = p.y || 0, sc = p.s ?? 1;
@@ -137,17 +129,9 @@ export function person({ color = C.green, crown = false, tag = null, tagColor = 
       }
     }
     blush.setAttribute('opacity', p.blush || 0);
-    shadow.setAttribute('opacity', p.shadow || 0);
   };
   set({});
-  return { el: root, set, parts: { body, head, headC, crown: crownEl, tag: tagEl, eyes } };
-}
-
-/** Wrap an SVG group in a standalone <svg> sized in px; viewBox centred on the character's feet. */
-export function svgBox(w, h, vb, parent, style) {
-  const el = s('svg', { width: w, height: h, viewBox: vb, overflow: 'visible' }, parent);
-  if (style) Object.assign(el.style, style);
-  return el;
+  return { el: root, set, parts: { body, head, headC, crown: crownEl, eyes } };
 }
 
 // ---------------------------------------------------------------- sofa
@@ -176,12 +160,10 @@ export function icon(name, { size = 48, color = C.ink, sw = 2 } = {}) {
 }
 export const TOMATO = '<path d="M20 11C5 3 0 31 16 34c20 5 26-30 4-23Z" fill="#e96c55"/><path d="m20 14-9-6 8 2 3-6 2 6 8-1-7 6Z" fill="#448e6b"/><path d="M10 20q-2 5 1 7" fill="none" stroke="#ffb399" stroke-width="3" stroke-linecap="round"/>';
 export const POOP = '<path d="M24 5c2 7 10 7 5 13 8 1 9 7 5 10 8 8-22 9-28 3-5-5 1-9 5-10-4-5 2-8 6-9 4-1 5-4 7-7Z" fill="#997554"/><path d="M13 21q9 3 17-1M9 29q12 3 22-1" fill="none" stroke="#795b43" stroke-width="2" stroke-linecap="round"/><circle cx="18" cy="23" r="1.5" fill="#fff4dd"/><circle cx="25" cy="23" r="1.5" fill="#fff4dd"/>';
-export const HEART = '<path d="M20 34C6 25 3 17 6 11c3-6 11-6 14 0 3-6 11-6 14 0 3 6 0 14-14 23Z" fill="#ff6b8b"/><path d="M10 14q-2 4 1 7" fill="none" stroke="#ffc2cf" stroke-width="3" stroke-linecap="round"/>';
-export const STAR = '<path d="m20 4 4.6 10 10.9 1.2-8.1 7.4 2.3 10.7L20 27.8l-9.7 5.5 2.3-10.7-8.1-7.4L15.4 14Z" fill="#ffd05a" stroke="#d7982b" stroke-width="1.6" stroke-linejoin="round"/>';
-/** Reaction glyph as an <svg> (viewBox 40×40). kind: tomato | poop | heart | star */
+/** Reaction glyph as an <svg> (viewBox 40×40). kind: tomato | poop */
 export function reaction(kind, size = 64) {
   const el = s('svg', { viewBox: '0 0 40 40', width: size, height: size, overflow: 'visible' });
-  el.innerHTML = { tomato: TOMATO, poop: POOP, heart: HEART, star: STAR }[kind];
+  el.innerHTML = { tomato: TOMATO, poop: POOP }[kind];
   return el;
 }
 

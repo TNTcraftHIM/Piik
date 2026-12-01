@@ -741,7 +741,7 @@ mod tests {
             }),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-            desktop: Desktop::new().unwrap(),
+            desktop: Desktop::new(),
             voice_shortcuts: Default::default(),
             external_inputs: Default::default(),
             update: super::super::update::Owner::disabled(),

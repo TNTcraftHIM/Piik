@@ -290,7 +290,7 @@ export function AudioBitrateControl({ value, disabled, onChange, purpose = "scre
       <div className="lr-row-group" role="group" aria-label={t(title)}>
         {(Object.keys(SCREEN_AUDIO_BITRATES) as ScreenAudioPreset[]).map(preset => {
           const bitrate = presets[preset];
-          return <Chip key={preset} selected={value === bitrate} disabled={disabled || bitrate > MAX_AUDIO_SEND_BITRATE}
+          return <Chip key={preset} selected={value === bitrate} disabled={disabled}
             title={t("host.audio.title", { label: t(captions[preset]), kbps: String(bitrate / 1_000) })}
             hint="hint-audio-quality" onClick={() => select(bitrate / 1_000)}>
             <Cap k={captions[preset]} /><small className="lr-audio-rate">{bitrate / 1_000}</small>

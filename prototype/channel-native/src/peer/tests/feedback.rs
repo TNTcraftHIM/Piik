@@ -91,7 +91,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
     let sdp = sdp.unwrap();
     tx.accept(kind, sdp).await?;
     for output in [&layered, &ordinary] {
-        output.confirm(tx.confirm(output.id).await?.flatten())?;
+        output.confirm(tx.confirm(output.id).await?.flatten());
         output.select_layers(&layers, EncodingDemand::Original, now)?;
     }
     let layered_id = layered.id;

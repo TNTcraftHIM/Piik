@@ -32,10 +32,10 @@ it.each(["common.loading", "gate.checking"] as const)("keeps routine %s feedback
   expect(html).not.toContain('data-comic-motion="progress"');
 });
 
-it.each(["host-paused", "preview-paused", "route-failed", "source-failed", "room-closed", "tap-to-play"] as const)(
+it.each(["host-paused", "route-failed", "source-failed"] as const)(
   "keeps %s free of waiting decorations", comic => {
     const html = renderToStaticMarkup(createElement(StageOverlay, {
-      comic, icon: "tv", message: "Literal status", onActivate: comic === "tap-to-play" ? () => {} : undefined,
+      comic, icon: "tv", message: "Literal status",
     }));
     expect(html).toContain('aria-label="Literal status"');
     expect(html).not.toContain('class="lr-waiting-caption"');
@@ -44,7 +44,7 @@ it.each(["host-paused", "preview-paused", "route-failed", "source-failed", "room
 
 it("keeps a required action usable even if waiting was requested", () => {
   const html = renderToStaticMarkup(createElement(StageOverlay, {
-    comic: "tap-to-play", icon: "play", message: "Play", waiting: true, onActivate: () => {},
+    comic: "host-paused", icon: "play", message: "Play", waiting: true, onActivate: () => {},
   }));
   expect(html).toContain('<button type="button"');
   expect(html).toContain('is-action');

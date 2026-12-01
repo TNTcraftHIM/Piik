@@ -42,7 +42,7 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         "channel":{"id":channel,"name":"Owned fixture","icon":"couch","ownerId":null,"userCount":1,"historyWindow":100,
             "hostingMode":"lightweight","roomCreationPolicy":"ordinary","askUnnamedMemberName":false,"managedRoomIds":[],
             "rooms":[{"id":"room","name":"Room","icon":"couch","creatorId":user,"access":"private","hidden":false,
-                "hasPassword":false,"voiceBitrate":64000,"relayOverride":null,"can":["read"],"available":true,"reading":false,
+                "hasPassword":false,"voiceBitrate":64000,"relayCapacity":2,"relayOverride":null,"can":["read"],"available":true,"reading":false,
                 "lastMessageSeq":0,"participantSessionIds":[],"fileActivity":[],"capabilities":{"attachments":true},
                 "delivery":{"hostSessionId":Uuid::new_v4(),"bindingId":binding}}]},
         "files":[],"users":[],"sessions":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],
@@ -99,7 +99,7 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         }),
         closing: watch::channel(false).0,
         launch: Mutex::new(None),
-        desktop: Desktop::new()?,
+        desktop: Desktop::new(),
         external_inputs: Inputs::default(),
         update: update::Owner::disabled(),
     });

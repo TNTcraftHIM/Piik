@@ -20,7 +20,7 @@ pub(super) fn capture(
     {
         return Ok(None);
     }
-    let capture = Capture::start(target, 1, false)?;
+    let capture = Capture::start(target, 1)?;
     let frames = capture.frames();
     let result: Result<Option<Image>> = tokio::runtime::Handle::current().block_on(async {
         tokio::select! {

@@ -38,22 +38,12 @@ impl ReceiptBook {
         let tx = db.transaction().ok()?;
         let version = schema(&tx).ok()?;
         if version == 0 {
-            // Existing rows have no file ID. They expire through the usual lookup.
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='receipts')",
-                [], |row| row.get(0),
-            ).ok()?;
-            if exists {
-                tx.execute_batch("ALTER TABLE receipts ADD COLUMN identity BLOB")
-                    .ok()?;
-            } else {
-                tx.execute_batch(
-                    "CREATE TABLE receipts (
-                       token TEXT PRIMARY KEY, origin TEXT, path TEXT, created INTEGER,
-                       modified INTEGER, size INTEGER, identity BLOB)",
-                )
-                .ok()?;
-            }
+            tx.execute_batch(
+                "CREATE TABLE receipts (
+                   token TEXT PRIMARY KEY, origin TEXT, path TEXT, created INTEGER,
+                   modified INTEGER, size INTEGER, identity BLOB)",
+            )
+            .ok()?;
             tx.pragma_update(None, "user_version", RECEIPT_SCHEMA)
                 .ok()?;
         } else if version != RECEIPT_SCHEMA {
@@ -95,7 +85,7 @@ impl ReceiptBook {
         }
         let entry = db
             .query_row(
-                "SELECT path, created, modified, size, identity FROM receipts WHERE token = ? AND origin = ? AND identity IS NOT NULL",
+                "SELECT path, created, modified, size, identity FROM receipts WHERE token = ? AND origin = ?",
                 params![token.to_string(), origin],
                 |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))),
             )
@@ -154,30 +144,17 @@ mod tests {
     use super::*;
     use std::os::windows::fs::FileTimesExt;
     #[test]
-    fn legacy_receipts_expire_and_future_stores_are_read_only() {
+    fn future_stores_are_read_only() {
         let dir = tempfile::tempdir().unwrap();
         let book = ReceiptBook::new(dir.path().to_owned());
         let path = dir.path().join("file.txt");
         fs::write(&path, b"synthetic").unwrap();
-        let old = Uuid::new_v4();
-        let db = Connection::open(book.db()).unwrap();
-        db.execute_batch("CREATE TABLE receipts(token TEXT, origin TEXT, path TEXT, created INTEGER, modified INTEGER, size INTEGER)").unwrap();
-        db.execute(
-            "INSERT INTO receipts(token,origin,path) VALUES(?,?,?)",
-            params![
-                old.to_string(),
-                "https://test.invalid",
-                path.to_str().unwrap()
-            ],
-        )
-        .unwrap();
-        assert!(book.resolve("https://test.invalid", old).unwrap().is_none());
         let fresh = book.remember("https://test.invalid", &path).unwrap();
         assert_eq!(
             book.resolve("https://test.invalid", fresh).unwrap(),
             Some(path.clone())
         );
-        assert!(book.resolve("https://test.invalid", old).unwrap().is_none());
+        let db = Connection::open(book.db()).unwrap();
         db.pragma_update(None, "user_version", 2).unwrap();
         drop(db);
         let before = fs::read(book.db()).unwrap();

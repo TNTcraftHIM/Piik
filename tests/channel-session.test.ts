@@ -1483,9 +1483,7 @@ test("room interactions reuse their original acknowledgement and user identity w
     expect(interaction.getSnapshot().pending?.requestId).toBe(request.requestId);
     expect(interaction.getSnapshot().reactions).toEqual([]);
     peer.reply(request, { type: "reaction", nonce: 1, snapshot: null, event: { id: "confirmed", occurredAt: Date.now(), senderUserId: "self", reaction: "heart", target: { type: "person", userId: "friend-user-1234" } } });
-    expect(interaction.getSnapshot()).toMatchObject({ pending: null, confirmed: {
-      sender: { peerId: "self", displayName: "Me" }, payload: { kind: "reaction", reaction: "heart", targetPeerId: "friend-user-1234" },
-    } });
+    expect(interaction.getSnapshot()).toMatchObject({ pending: null });
     expect(interaction.send({ kind: "reaction", reaction: "wave" })).toBe(false);
     vi.advanceTimersByTime(800);
     expect(interaction.send({ kind: "reaction", reaction: "wave" })).toBe(true);
@@ -1830,7 +1828,7 @@ test("room invitation rotations stay pending until their own final reply and kee
   const { session, socket } = await setup();
   const rotations = () => socket.sent.filter(command => command.type === "room_invite");
   const pending: boolean[] = [];
-  const unsubscribe = session.subscribe(() => pending.push(session.invitationPending("first")));
+  const unsubscribe = session.subscribe(() => pending.push(session.getSnapshot().pending.has("invite:first")));
   try {
     socket.receive({ type: "error", code: "room_host_failed" });
     const first = session.createRoomInvite("first");
@@ -1844,7 +1842,7 @@ test("room invitation rotations stay pending until their own final reply and kee
     socket.receive({ type: "reply", roomId: "first", requestId: old.requestId, result: { type: "error", code: "forbidden" } });
     await expect(first).rejects.toThrow("forbidden");
     expect(pending.at(-1)).toBe(false);
-    expect(session.invitationPending("second")).toBe(true);
+    expect(session.getSnapshot().pending.has("invite:second")).toBe(true);
     expect(session.getSnapshot().error).toBe("room_host_failed");
 
     const retry = session.createRoomInvite("first");
@@ -1852,7 +1850,7 @@ test("room invitation rotations stay pending until their own final reply and kee
     socket.receive({ type: "reply", roomId: "first", requestId: old.requestId, result: { type: "done" } });
     socket.receive({ type: "reply", roomId: "second", requestId: sibling.requestId, result: { type: "invite", key: "sibling" } });
     await expect(second).resolves.toContain("invite=sibling");
-    expect(session.invitationPending("first")).toBe(true);
+    expect(session.getSnapshot().pending.has("invite:first")).toBe(true);
     socket.receive({ type: "reply", roomId: "first", requestId: replacement.requestId, result: { type: "invite", key: "replacement" } });
     await expect(retry).resolves.toContain("invite=replacement");
     expect(pending.at(-1)).toBe(false);
@@ -6778,7 +6776,7 @@ test("a confirmed service preference survives failed readback without replay or 
     socket.receive({ type: "state", state: restored });
     const retry = session.roomTopology("first");
     const observed = { ...topologyResponse(), bindingId: "restored-service-policy", screen: null,
-      serviceEnabled: true, serviceAvailable: false, transitSession: null };
+      transitSession: null };
     socket.receive({ type: "reply", roomId: "first", requestId: socket.sent.at(-1)!.requestId,
       result: { type: "topology", topology: observed } });
     expect(await retry).toEqual(observed);
@@ -6791,30 +6789,17 @@ test("a confirmed service preference survives failed readback without replay or 
     const unchanged = session.roomTopology("first");
     socket.receive({ type: "reply", roomId: "first", requestId: socket.sent.at(-1)!.requestId,
       result: { type: "topology", topology: observed } });
-    expect((await unchanged).serviceEnabled).toBe(true);
+    await unchanged;
     expect(socket.sent.filter(command => command.type === "update_room").map(command => command.allowServiceRelay)).toEqual([true, false]);
     expect(socket.sent.some(command => command.type === "room_transit")).toBe(false);
   } finally { session.close(); }
 });
 
-test("room service preference uses the normal room policy writer", async () => {
-  const { session, socket } = await setup();
-  try {
-    const operation = session.updateRoom("first", { name: "First", icon: "couch", access: "public", hidden: false, allowServiceRelay: true });
-    const request = socket.sent.at(-1)!;
-    expect(request).toMatchObject({ type: "update_room", roomId: "first", allowServiceRelay: true });
-    expect(session.getSnapshot().pending.has("room:first")).toBe(true);
-    socket.receive({ type: "reply", roomId: "first", requestId: request.requestId, result: { type: "done" } });
-    await operation;
-    expect(session.getSnapshot().pending.has("room:first")).toBe(false);
-  } finally { session.close(); }
-});
-
-const topologyResponse = () => ({ serviceAvailable: false, serviceEnabled: false, bindingId: "binding", transitSession: null,
+const topologyResponse = () => ({ bindingId: "binding", transitSession: null,
   sessionIds: ["endpoint", "helper", "host", "source"], pairs: [{ first: "endpoint", second: "host", confirmed: false }],
   screen: { publicationId: "screen", sourceSessionId: "source", edges: [
-    { sender: "source", receiver: "endpoint", selected: true, proof: null, presented: null, presentation: false },
-    { sender: "helper", receiver: "endpoint", selected: false, proof: "decoded", presented: false, presentation: true },
+    { sender: "source", receiver: "endpoint", selected: true, proof: null, presentation: false },
+    { sender: "helper", receiver: "endpoint", selected: false, proof: "decoded", presentation: true },
   ] },
 });
 
@@ -9383,6 +9368,34 @@ test("a relay updates senders when audio joins and leaves the same remote screen
   } finally { media.reset(); session.close(); }
 });
 
+test("an unavailable carrier canvas falls back to an ordinary sender and releases the retired clone", async () => {
+  const { session, media, state, sent, pc } = await setupRoomMedia();
+  const pool = channelEncodingFixture();
+  const captureStream = vi.fn(() => ({ getVideoTracks: () => [pool.source()] }));
+  vi.spyOn(document, "createElement").mockReturnValue({ getContext: () => null, captureStream } as unknown as HTMLCanvasElement);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const source = pool.source(), profile = QUALITY_PROFILES["1080p30"];
+  state.publications = [{ audience: [], id: "screen", roomId: "first", sessionId: "a", userId: "self",
+    kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(profile), paused: false }];
+  state.pairs[0].outgoing = [{ id: "screen-out", publicationId: "screen", selected: true, inputFlowId: null }];
+  try {
+    media.setLocal("screen", remoteStream("screen", [source]), profile);
+    media.update("a", state);
+    expect(pc.senders.at(-1)?.track).toBe(pool.clones[1]);
+    expect(pool.clones).toHaveLength(2);
+    expect(pool.clones[0].stop).toHaveBeenCalledOnce();
+    expect(pool.clones[1].stop).not.toHaveBeenCalled();
+    expect(captureStream).not.toHaveBeenCalled();
+    expect(pool.claimed).toHaveLength(0);
+    expect(pool.members).toHaveLength(0);
+    expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
+
+    expect(source.stop).not.toHaveBeenCalled();
+    media.reset();
+    expect(pool.clones[1].stop).toHaveBeenCalledOnce();
+  } finally { media.reset(); session.close(); }
+});
+
 test("channel publications share one pool across Browser children, while Native layers and audio keep ordinary senders", async () => {
   const { session, media, state, sent, pc } = await setupRoomMedia();
   const pool = channelEncodingFixture(), first = pool.source(), second = pool.source(), sound = remoteTrack("audio");
@@ -11166,8 +11179,6 @@ test("physical data channels can precede room leases without admitting retired w
     transport.close();
     expect([afterFailure.readyState, afterFailureBulk.readyState]).toEqual(["closed", "closed"]);
     expect(pendingAfterFailure.map(channel => channel.readyState)).toEqual(["closed", "closed"]);
-    const lateInput = new RoomDataChannel("piik-input", { ordered: true }); incoming({ channel: lateInput });
-    expect(lateInput.readyState).toBe("closed");
   } finally { transport.close(); }
 });
 

@@ -27,7 +27,7 @@ export function collectNativeConnectionMetrics(report: NativeConnectionMetrics, 
     const [width, height] = output?.dimensions ?? [null, null];
     const metrics: ConnectionMetrics = {
       ...EMPTY_METRICS, sampleTimestampMs: stream.sampleTimestampMs, sampleWindowMs: windowMs,
-      rtpStatsId: key, rtpMid: stream.mid, rtpRid: stream.rid,
+      rtpStatsId: key,
       frameWidth: width, frameHeight: height, resolution: width && height ? `${width}x${height}` : null,
       framesPerSecond: fps, bitrateKbps: bitrate, rttMs: stream.rttMs ?? connection.rttMs,
       availableOutgoingKbps: connection.bweBps === null ? null : connection.bweBps / 1000,

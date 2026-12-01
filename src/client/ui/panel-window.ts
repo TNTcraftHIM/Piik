@@ -11,7 +11,7 @@ type PictureInPicture = EventTarget & { readonly window: Window | null;
 export const PANEL_SIZE = { width: 420, height: 560 };
 type PanelSize = { width: number; height: number };
 export function panelWindowAPI(view: Window | null) {
-  return view && view === view.top && view.isSecureContext
+  return view && view === view.top
     ? (view as Window & { documentPictureInPicture?: PictureInPicture }).documentPictureInPicture
     : undefined;
 }

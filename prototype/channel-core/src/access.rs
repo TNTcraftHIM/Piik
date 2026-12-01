@@ -95,12 +95,11 @@ pub(crate) fn hash_password(value: &str) -> Result<String, &'static str> {
 }
 
 pub(crate) fn accepts_password(hash: &str, value: &str) -> bool {
-    value.encode_utf16().count() <= PASSWORD_UTF16_LIMIT
-        && PasswordHash::new(hash).ok().is_some_and(|hash| {
-            Argon2::default()
-                .verify_password(value.as_bytes(), &hash)
-                .is_ok()
-        })
+    PasswordHash::new(hash).ok().is_some_and(|hash| {
+        Argon2::default()
+            .verify_password(value.as_bytes(), &hash)
+            .is_ok()
+    })
 }
 
 // PHC verification uses the stored work factors. Accept the profile we generate.
@@ -268,18 +267,18 @@ impl RoomState {
         Ok(self.grants.insert(user))
     }
 
-    pub fn invite(&mut self) -> Result<String, &'static str> {
+    pub fn invite(&mut self) -> String {
         let key = Uuid::new_v4().to_string();
         self.invite_key = Some(key.clone());
-        Ok(key)
+        key
     }
 
-    pub fn invitation(&self) -> Result<crate::wire::RoomInvitation, &'static str> {
+    pub fn invitation(&self) -> crate::wire::RoomInvitation {
         use crate::wire::RoomInvitation;
-        Ok(match &self.invite_key {
+        match &self.invite_key {
             Some(key) => RoomInvitation::Available { key: key.clone() },
             None => RoomInvitation::Missing,
-        })
+        }
     }
 
     pub(crate) fn has_password(&self) -> bool {

@@ -75,13 +75,13 @@ impl Caption {
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |request| {
                 let event = match request.body().as_str() {
-                    "bookmarks" if !standalone => ServiceEvent::OpenBookmarks(id),
-                    "share" if standalone => ServiceEvent::ShareWatchPage(id),
+                    "bookmarks" => ServiceEvent::OpenBookmarks(id),
+                    "share" => ServiceEvent::ShareWatchPage(id),
                     "ready" => ServiceEvent::CaptionReady(id),
                     "minimize" => ServiceEvent::Caption(id, WindowAction::Minimize),
                     "maximize" => ServiceEvent::Caption(id, WindowAction::Maximize),
-                    "systemmenu" if standalone => ServiceEvent::Caption(id, WindowAction::SystemMenu),
-                    "drag" if standalone => ServiceEvent::Caption(id, WindowAction::Drag),
+                    "systemmenu" => ServiceEvent::Caption(id, WindowAction::SystemMenu),
+                    "drag" => ServiceEvent::Caption(id, WindowAction::Drag),
                     "close" => ServiceEvent::Caption(id, WindowAction::Close),
                     _ => return,
                 };

@@ -63,7 +63,7 @@ export class VisibleFileAvailability {
       let changed = false;
       for (const room of rooms) {
         const bindingId = room.delivery?.bindingId;
-        if (!room || !can(room, "read") || !room.available || !room.reading || !room.historyLineage || !bindingId) continue;
+        if (!can(room, "read") || !room.available || !room.reading || !room.historyLineage || !bindingId) continue;
         const entries = keysByRoom.get(room.id)?.slice(0, limit) ?? [];
         const previous = this.observations.get(room.id);
         if (previous?.bindingId === bindingId && previous.indices.size === entries.length

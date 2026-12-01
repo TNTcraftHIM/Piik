@@ -105,7 +105,6 @@ fn eligible(candidate: &Candidate) -> Option<Candidate> {
     {
         return None;
     }
-    NonZeroU16::new(candidate.addr().port())?;
     Some(candidate.clone())
 }
 

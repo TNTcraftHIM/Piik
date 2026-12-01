@@ -324,7 +324,7 @@ impl Inputs {
             peer,
             pair,
             message: data::Message {
-                bytes: serde_json::to_vec(frame).ok()?,
+                bytes: serde_json::to_vec(frame).unwrap(),
                 scope: data::MessageScope::Input {
                     snapshot: self.snapshot.clone(),
                     local: self.local,
@@ -598,7 +598,7 @@ pub(super) mod tests {
         state.pairs.remove(0);
         state.pairs[0].outgoing[0].input_flow_id = None;
         let (snapshot, current) = watch::channel(Some(state));
-        let desktop = Desktop::new().unwrap();
+        let desktop = Desktop::new();
         let mut input = Inputs::new(id(1), current, Some(desktop));
         let mut registration = InputRegistration {
             publication_id: id(4),

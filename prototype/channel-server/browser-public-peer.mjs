@@ -5,10 +5,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
 
-export function readContract(text) {
+function readContract(text) {
   let value;
   try { value = JSON.parse(text); } catch { throw new Error("invalid_lab_json"); }
   const fields = ["inviteURL", "roomId", "hostSessionId", "sourceSessionId", "publicationId", "apkSha256", "appRevision"];
@@ -30,7 +29,7 @@ export function readContract(text) {
   return value;
 }
 
-export function independentEgress(selected) {
+function independentEgress(selected) {
   const publicAddress = value => {
     if (typeof value !== "string") return false;
     if (isIP(value) === 6) return /^[23]/i.test(value) && !/^2001:db8:/i.test(value);
@@ -255,7 +254,6 @@ async function main() {
           .filter(([key]) => ["protocol", "localType", "remoteType", "requests", "responses", "bytesSent", "bytesReceived", "channels"].includes(key))) } };
     try { if (launched) await command(["close"], true); result.cleanup = true; }
     catch { result.passed = false; result.cleanupError = "browser_close_failed"; }
-    assert(!relative(tmpdir(), directory).startsWith("..") && basename(directory).startsWith("piik-public-peer-"));
     if (result.cleanup) await rm(directory, { recursive: true, force: true });
     await writeFile(join(output, "result.json"), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
@@ -263,6 +261,4 @@ async function main() {
   if (!result.passed) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch(error => { console.error(/^[a-z0-9_-]+$/.test(error.message) ? error.message : "public_peer_setup_failed"); process.exitCode = 1; });
-}
+main().catch(error => { console.error(/^[a-z0-9_-]+$/.test(error.message) ? error.message : "public_peer_setup_failed"); process.exitCode = 1; });

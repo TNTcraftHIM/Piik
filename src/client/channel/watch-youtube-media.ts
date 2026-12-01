@@ -80,7 +80,6 @@ export class YouTubeMedia implements WatchMedia {
   private readonly visibility = new EventTarget();
 
   constructor(private readonly id: string, private readonly startSeconds?: number, private readonly suspendWhenHidden = false) {
-    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error("invalid_watch_url");
     this.sdk = loadYouTube();
     this.element.className = "c3-watch-embed";
     void this.sdk.catch(() => {});

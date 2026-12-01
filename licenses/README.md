@@ -33,16 +33,12 @@ at the pinned upstream revision. The protobuf text retains Google's BSD varint
 attribution. The [Android Cloudflared owner](../mobile/cloudflared/README.md)
 describes its independent Go module/toolchain and local overlays.
 
-Published 2.x Native helpers and encoder-probe attribution remain with their
-[immutable sources](https://github.com/TNTcraftHIM/Piik/tree/72ca6f2bc97df88e216a392721250309aa53bc39/native)
-and matching release artifacts. Retained SDK license texts identify upstream
-source provenance; the package owners above generate current distribution notices.
-
-Published 2.x Go dependency repairs and attribution are recorded in the
-[immutable public provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md)
+Published 2.x attribution remains with its immutable sources
+([Native helpers](https://github.com/TNTcraftHIM/Piik/tree/72ca6f2bc97df88e216a392721250309aa53bc39/native),
+[Go dependencies](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md))
 and matching release artifacts.
 
-Dependency changes require explicit rebuilds and review of reachable advisories.
-Copied or modified upstream files retain attribution and mark their changes;
-public API composition is preferred to maintained source forks. Update the
+Copied or modified upstream files retain attribution, as the MIT and Apache-2.0
+notice conditions require, and mark their changes, as Apache-2.0 section 4
+requires of modified files. Update the
 corresponding pinned text/index when a retained runtime or fixture SDK changes.

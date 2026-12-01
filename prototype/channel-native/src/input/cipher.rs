@@ -44,10 +44,7 @@ impl Cipher {
     }
 
     pub fn seal(&mut self, plain: &[u8], flow: Uuid) -> Result<String> {
-        self.sent = self
-            .sent
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("input_counter_exhausted"))?;
+        self.sent += 1;
         let mut bytes = vec![0; 20];
         bytes[..8].copy_from_slice(&self.sent.to_be_bytes());
         getrandom::fill(&mut bytes[8..]).map_err(|_| anyhow!("input_random_unavailable"))?;

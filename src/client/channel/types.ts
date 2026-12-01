@@ -156,7 +156,7 @@ export interface ChannelActions {
   prepareWatchEmbed(roomId: string, url: string): Promise<void>;
   watchPreview(roomId: string): WatchMedia | undefined;
   prepareWatchPage(roomId: string, url: string, activityId?: string): Promise<void>;
-  watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
+  watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; sharesVideoLink?: boolean; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
   selectWatchPage(roomId: string, candidateId: string, activityId?: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
   selectWatchBrowserSource(roomId: string, choiceId: string | null): Promise<void>;
   focusWatch(id: string): Promise<void>;
@@ -234,7 +234,6 @@ export interface ChannelActions {
   importRoomCopy(archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }>;
   restoreRoomBackup(archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }>;
   enterRoom(roomId: string, password: string): Promise<void>;
-  invitationPending(roomId: string): boolean;
   createRoomInvite(roomId: string): Promise<string>;
   getRoomInvite(roomId: string): Promise<RoomInvitationState>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;

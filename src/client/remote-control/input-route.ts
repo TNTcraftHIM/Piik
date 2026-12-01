@@ -1,6 +1,6 @@
 export type InputIdentity = { endpointId: string; secret: string };
 export type InputPacket = { id?: string; epoch?: string; data?: string; closed?: boolean; ready?: boolean };
-export type InputTransport = Pick<RTCDataChannel, "readyState" | "bufferedAmount" | "send" | "close" | "addEventListener" | "removeEventListener">;
+export type InputTransport = Pick<RTCDataChannel, "readyState" | "bufferedAmount" | "close" | "addEventListener" | "removeEventListener"> & { send(data: string): void };
 
 const MAX_QUEUED_BASE64_CHARS = 8192;
 
@@ -21,8 +21,8 @@ export class EncryptedInput extends EventTarget implements InputTransport {
     this.epoch = epoch;
     this.key = crypto.subtle.importKey("raw", Uint8Array.from(identity.secret.match(/../g)!, b => parseInt(b, 16)), "AES-GCM", false, ["encrypt", "decrypt"]);
   }
-  send(data: string | Blob | ArrayBuffer | ArrayBufferView): void {
-    if (this.readyState !== "open" || typeof data !== "string") return;
+  send(data: string): void {
+    if (this.readyState !== "open") return;
     const plain = new TextEncoder().encode(data);
     this.bufferedAmount += plain.length;
     this.outbound = this.outbound.then(async () => {

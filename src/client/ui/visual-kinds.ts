@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 export type ComicKind =
-  | "waiting-for-host"
   | "connecting-p2p"
   | "connecting-sfu"
   | "signal-connecting"
@@ -9,35 +8,19 @@ export type ComicKind =
   | "signal-offline"
   | "signal-connected"
   | "signal-failed"
-  | "media-playing"
   | "media-ready"
-  | "share-live"
   | "share-ended"
-  | "room-closed"
-  | "room-code-invalid"
   | "page-refresh"
-  | "site-access"
-  | "source-switching"
-  | "source-starting"
-  | "preview-paused"
   | "update-available"
   | "debug-export-failed"
   | "copy-failed"
   | "source-failed"
   | "settings-failed"
-  | "name-invalid"
-  | "transport-connected"
-  | "tap-to-play"
   | "host-paused"
   | "recovering"
   | "route-failed"
   | "playback-failed"
-  | "host-offline"
   | "no-audio"
-  | "room-not-found"
-  | "access-denied"
-  | "invalid-invite"
-  | "room-full"
   | "bandwidth-limited"
   | "encoder-limited"
   | "warning";
@@ -60,14 +43,12 @@ export type Set1Kind =
 
 export type Set2Kind =
   | "hint-copy-code"
-  | "hint-shuffle-code"
   | "hint-create-room"
   | "hint-copy-invite"
   | "hint-invite-link"
   | "hint-client-link"
   | "hint-rotate-invite"
-  | "hint-revoke-invite"
-  | "hint-password";
+  | "hint-revoke-invite";
 
 export type Set3Kind =
   | "hint-quality"
@@ -84,9 +65,7 @@ export type Set3Kind =
 
 export type AdmissionHintKind =
   | "hint-policy-private"
-  | "hint-admission-code"
-  | "hint-admission-password"
-  | "hint-admission-invite";
+  | "hint-admission-code";
 
 export type Set4Kind =
   | "hint-help"
@@ -95,13 +74,10 @@ export type Set4Kind =
   | "hint-rename"
   | "hint-theme-light"
   | "hint-theme-dark"
-  | "hint-join-go"
   | "hint-theater"
   | "hint-theater-exit"
-  | "hint-route-auto"
   | "hint-route-p2p"
   | "hint-route-p2p-required"
-  | "hint-route-sfu-required"
   | "hint-route-sfu"
   | "hint-client-local"
   | "hint-app-ready"
@@ -118,7 +94,6 @@ export type PlaybackHintKind =
   | "hint-local-play"
   | "hint-local-pause"
   | "hint-volume"
-  | "hint-volume-basic"
   | "hint-mute"
   | "hint-unmute"
   | "hint-no-audio"
@@ -139,12 +114,9 @@ export type ControlHintKind =
   | "hint-hide-capture-border"
   | "hint-password-show"
   | "hint-password-hide"
-  | "hint-password-remove"
   | "hint-source-audio"
   | "hint-share-audio"
-  | "hint-stop-audio"
-  | "hint-share-audio-fixed"
-  | "hint-silent-share-fixed";
+  | "hint-stop-audio";
 
 export type MetricHintKind = `hint-metric-${
   | "resolution" | "fps" | "bitrate" | "loss" | "rtt" | "outgoing"
@@ -159,9 +131,7 @@ export type InteractionHintKind =
   | "hint-chat-open"
   | "hint-chat-send"
   | "hint-chat-settings"
-  | "hint-chat-export"
   | "hint-file-add"
-  | "hint-file-download"
   | "hint-window-detach"
   | "hint-chat-overlay-show"
   | "hint-chat-overlay-hide";
@@ -174,22 +144,11 @@ export type RemoteHintKind =
   | "hint-remote-mouse-lock"
   | "hint-remote-mouse-release";
 
-export type RelayHintKind = "hint-relay-volunteer";
-
 export type VoiceHintKind =
-  | "hint-voice-open"
-  | "hint-voice-close"
-  | "hint-voice-closed"
   | "hint-voice-join"
   | "hint-voice-leave"
-  | "hint-voice-microphone-on"
-  | "hint-voice-microphone-off"
-  | "hint-voice-host-microphone-unavailable"
-  | "hint-voice-microphone-unavailable"
   | "hint-voice-microphone-volume"
-  | "hint-voice-microphone-processing"
-  | "hint-voice-deafen"
-  | "hint-voice-undeafen";
+  | "hint-voice-microphone-processing";
 
 export type HintKind =
   | Set1Kind
@@ -201,7 +160,6 @@ export type HintKind =
   | MetricHintKind
   | InteractionHintKind
   | RemoteHintKind
-  | RelayHintKind
   | VoiceHintKind
   | ControlHintKind;
 

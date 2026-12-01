@@ -33,14 +33,6 @@ function serverBinaryName(target) {
   return target.goos === "windows" ? "piik-server.exe" : "piik-server";
 }
 
-// deploy/release-server.sh enforces the same executable, notices and web tree.
-function runtimePaths(target) {
-  return ["REVISION", "LICENSE", "THIRD-PARTY-NOTICES.txt", serverBinaryName(target)];
-}
-function runtimePathAllowed(path, paths) {
-  return paths.includes(path) || path.startsWith("web/");
-}
-
 function fail(message) {
   throw new Error(message);
 }
@@ -58,29 +50,6 @@ function run(command, args, cwd, environment = process.env) {
     fail(`${command} failed: ${(result.stderr || result.stdout).trim()}`);
   }
   return result.stdout.trim();
-}
-
-function recordsFor(root, paths) {
-  const records = fileRecords(root);
-  for (const { path } of records) if (!runtimePathAllowed(path, paths)) fail('Unexpected packaged file: ' + path);
-  return records;
-}
-
-function validateArchiveEntries(entries, paths) {
-  for (const rawEntry of entries.split(/\r?\n/)) {
-    let entry = rawEntry;
-    while (entry.startsWith("./")) entry = entry.slice(2);
-    entry = entry.replace(/\/$/, "");
-    if (entry.length === 0) continue;
-    if (
-      entry.startsWith("/") ||
-      entry.includes("\\") ||
-      entry.split("/").some((part) => part === "" || part === "." || part === "..")
-    ) {
-      fail(`Invalid archive entry: ${rawEntry}`);
-    }
-    if (entry !== "web" && !runtimePathAllowed(entry, paths)) fail(`Unexpected archive entry: ${rawEntry}`);
-  }
 }
 
 // The deployment postflight proves the packaged frontend's entry over HTTP.
@@ -130,7 +99,6 @@ const revision = assertCleanRevision(repositoryRoot);
 const version = buildVersion(repositoryRoot, revision);
 const cargoTarget = resolve(process.env.CARGO_TARGET_DIR ?? join(repositoryRoot, "build", "rust-target"));
 
-if (!existsSync(join(repositoryRoot, "LICENSE"))) fail("Missing release input: LICENSE");
 if (values.web !== undefined) assertBuildInputRetained(values.web, join(repositoryRoot, "build", "server-package", "assembly"));
 
 const releaseId = revision.slice(0, 7);
@@ -147,7 +115,6 @@ try {
   const stagedWeb = join(runtimeRoot, "web");
   copyChannelWeb(web, stagedWeb, values.web === undefined ? undefined : identity);
   const mainAsset = mainAssetOf(stagedWeb);
-  assertCleanRevision(repositoryRoot, revision);
 
   const binaryName = serverBinaryName(target);
   const serverPath = join(runtimeRoot, binaryName);
@@ -176,11 +143,9 @@ try {
     join(runtimeRoot, "THIRD-PARTY-NOTICES.txt"),
     target,
   );
-  assertCleanRevision(repositoryRoot, revision);
   writeFileSync(join(runtimeRoot, "REVISION"), `${revision}\n`, "ascii");
 
-  const paths = runtimePaths(target);
-  const records = recordsFor(runtimeRoot, paths);
+  const records = fileRecords(runtimeRoot);
   const { manifest: manifestName, artifact: artifactName, descriptor: descriptorName } = serverReleaseNames(target, revision);
   mkdirSync(outputRoot, { recursive: false, mode: 0o700 });
   outputOwned = true;
@@ -200,14 +165,13 @@ try {
   } else {
     const tar = tarExecutable();
     run(tar, ["-czf", artifactPath, "-C", runtimeRoot, "."], repositoryRoot);
-    validateArchiveEntries(run(tar, ["-tzf", artifactPath], repositoryRoot), paths);
     mkdirSync(verifyRoot);
     run(tar, ["-xpzf", artifactPath, "-C", verifyRoot], repositoryRoot);
     if ((statSync(join(verifyRoot, binaryName)).mode & 0o7777) !== 0o755) {
       fail(`Archived ${binaryName} must have mode 0755`);
     }
   }
-  compareFileRecords(records, recordsFor(verifyRoot, paths));
+  compareFileRecords(records, fileRecords(verifyRoot));
 
   const descriptor = {
     schema: 2,

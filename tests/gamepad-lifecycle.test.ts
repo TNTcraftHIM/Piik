@@ -30,7 +30,7 @@ function remoteControl(owner = Object.assign(new EventTarget(), { navigator: {} 
   const hostState = async (state: "ready" | "active" | "suspended", intent?: string) => {
     await act(async () => {
       channel.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
-        state, platform: "windows", mode: "ask", coPlay: true, capabilities,
+        state, platform: "windows", mode: "ask", capabilities,
         ...(intent && { intent, grant }),
       }) }));
     });

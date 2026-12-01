@@ -158,7 +158,7 @@ fn unrelated_cold_rooms_get_connections_while_the_first_pair_is_silent() {
         check_incumbent(room.subscribe(&mut net, true, 100));
     }
     let silent = rooms[0].pair(&net).unwrap();
-    for room in &rooms[1..4] {
+    for room in &rooms[1..] {
         assert!(
             room.pair(&net).is_some(),
             "independent room must get a trial at the request timestamp"

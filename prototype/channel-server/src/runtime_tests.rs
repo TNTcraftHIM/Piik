@@ -2843,12 +2843,12 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     .await;
     assert_eq!(status, 200);
     let download = tempfile::tempdir().unwrap();
-    let StagedBackup::Room { snapshot, content } =
+    let StagedBackup::Room { snapshot } =
         backup::stage(Cursor::new(bytes), download.path()).unwrap()
     else {
         panic!("room");
     };
-    assert!(content.is_empty() && snapshot.metadata().retained_files.is_empty());
+    assert!(snapshot.metadata().retained_files.is_empty());
     assert_eq!(
         snapshot
             .metadata()
@@ -2893,9 +2893,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
         let mut bytes = vec![];
         backup::write_room(
             &room,
-            &[],
             &mut bytes,
-            |_| -> anyhow::Result<std::fs::File> { unreachable!() },
         )
         .unwrap();
         bytes
@@ -3339,6 +3337,17 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
         assert!(body["error"].is_string(), "{body}");
         assert_eq!(authority(), before);
     }
+    // Settings carrying any command other than creating a room are refused.
+    let (status, body) = room_copy_http(
+        address,
+        &creator_credential,
+        creator_session,
+        &pack(&history, &json!({"type":"leave"})),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "expected_create_room");
+    assert_eq!(authority(), before);
 
     send_request(
         &mut operator,

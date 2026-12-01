@@ -83,7 +83,7 @@ test("a Browser provider can finish a native range outside JS safe integer preci
     for (const offset of [Number.MAX_SAFE_INTEGER + 1, 0]) {
       const [read] = writer.control(viewer, JSON.stringify({ type: "pull", key, requestId, offset, length: 1 }));
       expect(read).toMatchObject({ type: "read", requestId, offset });
-      const [cancel, reply] = writer.read_failed(requestId, "watch_source_unavailable");
+      const [cancel, reply] = writer.read_failed(requestId);
       expect(cancel).toEqual({ type: "cancel_read", requestId });
       expect(reply).toMatchObject({ type: "send_control", peer: viewer, control: { type: "error", requestId, code: "watch_source_failed" } });
     }

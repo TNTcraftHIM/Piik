@@ -74,7 +74,6 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
               if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
             }} onSubmit={event => {
               event.preventDefault();
-              if (!canSaveSite) return;
               setSubmittedForm("site");
               void runSiteSave(() => channel.updateDomain({ name: changedName, icon: changedIcon, askUnnamedMemberName: changedAskName }), resetSiteDraft);
             }}>
@@ -93,7 +92,6 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
           {manages && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
             <form className="c3-room-form" onSubmit={event => {
               event.preventDefault();
-              if (!canSaveRooms) return;
               setSubmittedForm("rooms");
               void runRoomsSave(() => channel.setRoomCreationPolicy(policy), () => setPolicyDraft(null));
             }}>

@@ -4,7 +4,7 @@ use super::{
     Settings, VideoCodec,
 };
 use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, Result};
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex},
@@ -71,11 +71,8 @@ impl Shared {
         if state.stop {
             return Err(EncodingStopped.into());
         }
-        ensure!(state.raw_requested, "unsolicited encoding input");
         if let Some(frame) = frame {
             state.latest = Some(frame);
-        } else {
-            ensure!(keyframe && state.latest.is_some(), "no frame to refresh");
         }
         state.force_keyframe |= keyframe;
         state.raw_requested = false;
@@ -164,7 +161,6 @@ impl EncodingControl {
         self.0.stop(None);
     }
     pub fn set_bitrate(&self, bitrate: u32) -> Result<()> {
-        ensure!(bitrate > 0, "bitrate must be positive");
         let mut state = self.0.state.lock().map_err(|_| EncodingStopped)?;
         if state.stop {
             return Err(EncodingStopped.into());

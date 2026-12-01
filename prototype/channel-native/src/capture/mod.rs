@@ -23,9 +23,6 @@ pub fn capture_border_control() -> bool {
     #[cfg(not(all(feature = "capture", target_os = "windows")))]
     false
 }
-pub const fn supports_video_adaptation() -> bool {
-    cfg!(feature = "capture")
-}
 #[cfg(any(feature = "capture", test))]
 mod adaptation;
 #[cfg(all(feature = "capture", target_os = "windows"))]

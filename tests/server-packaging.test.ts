@@ -46,8 +46,6 @@ vi.mock("node:child_process", async (original) => ({
       source.stagedWeb = readFileSync(join(source.workspace, "runtime/web/assets/index-fixture.js"), "utf8");
       writeFileSync(args[1]!, "fixture archive");
       if (source.scenario === "archive-failure") return { status: 1, stderr: "archive interrupted" };
-    } else if (args[0] === "-tzf") {
-      stdout = "LICENSE\nREVISION\nTHIRD-PARTY-NOTICES.txt\npiik-server\nweb/\nweb/index.html\nweb/assets/\nweb/assets/index-fixture.js\nweb/adapter.wasm\n";
     } else if (args[0] === "-xzf" || args[0] === "-xpzf") {
       cpSync(join(source.workspace, "runtime"), args[args.indexOf("-C") + 1]!, { recursive: true });
     } else {

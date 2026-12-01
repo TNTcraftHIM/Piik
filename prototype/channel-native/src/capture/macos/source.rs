@@ -17,8 +17,8 @@ impl Capture {
         super::AudioCapture::start(target)
     }
 
-    pub fn start(target: Target, fps: u32, _audio: bool) -> Result<Self> {
-        ensure!(fps > 0 && fps <= i32::MAX as u32, "invalid source FPS");
+    pub fn start(target: Target, fps: u32) -> Result<Self> {
+        ensure!(fps <= i32::MAX as u32, "invalid source FPS");
         let runtime = tokio::runtime::Handle::try_current()?;
         let frames = Frames::new(FrameTiming::Capture)?;
         let source = frames.clone();
@@ -41,14 +41,13 @@ impl Capture {
         self.frames.clone()
     }
     pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
-        ensure!(codec.supported(), "capture_codec_unsupported");
-        Encoding::start(self.frames(), settings)
+        self.frames.encode(settings, codec)
     }
     pub fn control(&self) -> Control {
         self.frames.control()
     }
     pub async fn set_fps(&self, fps: u32) -> Result<()> {
-        ensure!(fps > 0 && fps <= i32::MAX as u32, "invalid source FPS");
+        ensure!(fps <= i32::MAX as u32, "invalid source FPS");
         let (result, applied) = oneshot::channel();
         self.requests
             .send(FramerateRequest { fps, result })
@@ -319,7 +318,6 @@ fn geometry(sample: &cm::SampleBuf) -> Result<Option<Geometry>> {
         crop.size.width / content_scale,
         crop.size.height / content_scale,
     );
-    dimensions(size.0, size.1)?;
     Ok(Some(Geometry {
         crop,
         size,

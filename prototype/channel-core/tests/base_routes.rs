@@ -292,7 +292,7 @@ fn assisted_viewing_projects_new_transit_and_keeps_the_local_transport_through_c
         .unwrap()
         .edges
         .iter()
-        .all(|edge| edge.selected && edge.proof.is_none() && edge.presented.is_none()));
+        .all(|edge| edge.selected && edge.proof.is_none()));
     command(
         &mut network,
         viewer,
@@ -356,7 +356,7 @@ fn assisted_viewing_projects_new_transit_and_keeps_the_local_transport_through_c
     assert!(edges
         .iter()
         .filter(|edge| !edge.selected)
-        .all(|edge| edge.proof.is_none() && edge.presented == Some(false)));
+        .all(|edge| edge.proof.is_none()));
     assert!(edges
         .iter()
         .any(|edge| edge.sender == helper && edge.presentation));
@@ -399,7 +399,6 @@ fn assisted_viewing_projects_new_transit_and_keeps_the_local_transport_through_c
         && !edge.selected));
     assert!(edges.iter().any(|edge| edge.receiver == viewing_session
         && edge.proof == Some(piik_channel_core::wire::FlowState::Decoded)
-        && edge.presented == Some(false)
         && !edge.selected));
     command(
         &mut network,
@@ -427,7 +426,7 @@ fn assisted_viewing_projects_new_transit_and_keeps_the_local_transport_through_c
         .unwrap()
         .edges
         .iter()
-        .all(|edge| edge.selected && edge.presented.is_none()));
+        .all(|edge| edge.selected));
     command(
         &mut network,
         viewer,

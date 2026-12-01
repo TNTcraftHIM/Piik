@@ -1,13 +1,10 @@
 # Container Tags Across A Breaking Major
 
 Evidence about one channel at the 3.0 cutover: the container image's `latest`
-tag. The rules are already set by [versioning](../standards/versioning.md): a
-major is an incompatible public contract and nothing is promised across it,
-`latest` moves when a version becomes the latest release, and a deliberate
-break needs clear upgrade instructions and mismatches that
-[fail clearly](../standards/versioning.md#major-upgrade-guidance). This note
-examines those boundaries in other projects. Reviewed 2026-11-25 from project
-documentation, image definitions, source code and firsthand operator reports.
+tag. [Versioning](../standards/versioning.md#major-upgrade-guidance) owns the
+rules for a major; this note examines how other projects handled that boundary,
+from project documentation, image definitions, source code and firsthand
+operator reports.
 
 ## The Situation
 
@@ -74,9 +71,3 @@ The reports establish that an incompatible retag can disrupt deployments.
 They do not establish the frequency of breakage or a universal outcome.
 Keeping a deployment on a versioned tag controls which build it receives.
 A startup check controls what the selected build does with detected state.
-
-## Not Verified
-
-The later dates of the InfluxDB move and the reason for its delays, the wording
-of Traefik's notice in 2019, and several quotations attributed to Immich and
-Pi-hole maintainers were reported second-hand and are left out above.

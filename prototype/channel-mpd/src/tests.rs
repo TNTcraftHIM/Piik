@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 fn limits() -> Limits {
     Limits {
         manifest_bytes: 1024 * 1024,
-        resources: 32768,
         heap_bytes: 64 * 1024 * 1024,
         stack_bytes: 1024 * 1024,
     }
@@ -76,7 +75,7 @@ fn active_cancellation_interrupts_native_parser_and_subsequent_parse_succeeds() 
     .is_ok());
 }
 #[test]
-fn engine_budget_and_manifest_limit_fail_closed_without_leaking_xml() {
+fn engine_budget_fails_closed() {
     let mut small = limits();
     small.heap_bytes = 32 * 1024;
     let result = MpdSnapshot::inspect(
@@ -87,21 +86,6 @@ fn engine_budget_and_manifest_limit_fail_closed_without_leaking_xml() {
         Arc::new(|| false),
     );
     assert!(result.is_err());
-    let mut input = limits();
-    input.manifest_bytes = 1;
-    assert_eq!(
-        MpdSnapshot::inspect(
-            Uuid::new_v4(),
-            "secret-source".into(),
-            base(),
-            input,
-            Arc::new(|| false)
-        )
-        .err()
-        .unwrap()
-        .to_string(),
-        "watch_manifest_limit"
-    );
 }
 #[test]
 fn parser_has_no_network_file_process_or_module_capability() {

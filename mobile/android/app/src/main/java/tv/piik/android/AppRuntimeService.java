@@ -101,7 +101,7 @@ public final class AppRuntimeService extends Service {
     }, work);
     startup = starting;
     starting.whenComplete((started, error) -> main.post(() -> {
-      if (instance != this || startup != starting) return;
+      if (startup != starting) return;
       startup = null;
       runtime = started;
       failure = error;
@@ -122,7 +122,7 @@ public final class AppRuntimeService extends Service {
   }
 
   void runtimeStopped(NativeRuntime started, String reason) {
-    if (instance != this || runtime != started) return;
+    if (runtime != started) return;
     runtime = null;
     failure = new IllegalStateException(reason.isEmpty() ? "App runtime stopped" : reason);
     android.util.Log.e("PiikRuntime", "runtime stopped", failure);

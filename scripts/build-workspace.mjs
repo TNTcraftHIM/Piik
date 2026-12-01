@@ -10,7 +10,6 @@ export function assertCleanRevision(repositoryRoot, expectedRevision) {
     throw new Error("Packaging requires the Git checkout root");
   }
   const revision = git("rev-parse", "HEAD").toLowerCase();
-  if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Git did not return a full revision");
   if (expectedRevision && revision !== expectedRevision) {
     throw new Error("Repository revision does not match the package source");
   }
@@ -36,9 +35,6 @@ export function assertBuildInputRetained(input, output) {
 }
 
 export function resetBuildWorkspace(repositoryRoot, ...parts) {
-  if (parts.length < 2 || parts.some((part) => typeof part !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(part))) {
-    throw new Error("Build workspace requires a named descendant of build");
-  }
   let directory = realpathSync(repositoryRoot);
   for (const part of ["build", ...parts]) {
     directory = join(directory, part);

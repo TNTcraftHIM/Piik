@@ -650,15 +650,6 @@ impl Plan {
         );
     }
 
-    pub(crate) fn candidate_parent(
-        &self,
-        child: Uuid,
-        connected: &BTreeSet<Uuid>,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) -> Option<Uuid> {
-        self.candidate_parent_where(child, connected, helpers, limits, |_| true)
-    }
     /// Whether some pair on `from`'s path up to the source is reported down:
     /// `down` holds directed `(child, parent)` observations, the child reporting.
     pub(crate) fn path_down(&self, from: Uuid, down: &BTreeSet<(Uuid, Uuid)>) -> bool {
@@ -807,7 +798,8 @@ impl Plan {
         candidate.parents.remove(&viewer);
         if helper != self.source && !candidate.subtree(self.source).contains(&helper) {
             candidate.parents.remove(&helper);
-            let parent = candidate.candidate_parent(helper, connected, helpers, limits)?;
+            let parent =
+                candidate.candidate_parent_where(helper, connected, helpers, limits, |_| true)?;
             candidate.parents.insert(helper, parent);
         }
         for (child, parent) in &mut candidate.parents {
@@ -1512,7 +1504,7 @@ mod tests {
         }
         let connected = set(&[1, 2, 3, 4, 9]);
         let choose = |limits: &RelayLimits| {
-            plan.candidate_parent(id(9), &connected, &BTreeMap::new(), limits)
+            plan.candidate_parent_where(id(9), &connected, &BTreeMap::new(), limits, |_| true)
         };
         // Every parent may keep one output, so 9 must leave 3.
         let limits = RelayLimits { default: 1, ..Default::default() };

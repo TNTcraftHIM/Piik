@@ -300,8 +300,7 @@ impl Publication {
                 proposed
                     .parents
                     .extend(legs.iter().map(|(r, l)| (*r, l.flow.sender)));
-                let valid = !self.info.paused
-                    && connected.contains(&self.plan.source)
+                let valid = connected.contains(&self.plan.source)
                     && self.current_switch(legs)
                     && legs.iter().all(|(r, l)| {
                         confirmed(l.flow.sender, *r)
@@ -605,7 +604,7 @@ impl Publication {
                 .collect();
             eligible.extend([self.plan.source, root]);
             self.plan
-                .candidate_parent(root, &eligible, helpers, limits)
+                .candidate_parent_where(root, &eligible, helpers, limits, |_| true)
                 .filter(|parent| {
                     neighbors
                         .get(&root)
@@ -706,7 +705,6 @@ impl Publication {
                         receiver: *receiver,
                         selected: true,
                         proof: None,
-                        presented: None,
                         presentation: false,
                     });
                 next.insert(*receiver, lease);
@@ -816,7 +814,6 @@ impl Publication {
                         Readiness::Forwardable => FlowState::Forwardable,
                         Readiness::Decoded => FlowState::Decoded,
                     });
-                    flow.presented = Some(leg.presented_at.is_some());
                     flow
                 })
             }))
@@ -876,12 +873,12 @@ impl Publication {
     pub(crate) fn commit_ready_switch(&mut self, now: u64, down: &BTreeSet<(Uuid, Uuid)>) -> bool {
         let Some(RouteOperation {
             kind: OperationKind::Switch { legs, .. },
-            deadline,
+            ..
         }) = &self.operation
         else {
             return false;
         };
-        if self.info.paused || *deadline <= now || !self.current_switch(legs) {
+        if !self.current_switch(legs) {
             return false;
         }
         if !legs.iter().all(|(receiver, leg)| {
@@ -920,7 +917,7 @@ impl Publication {
         {
             if let Some(leg) = legs
                 .get_mut(&receiver)
-                .filter(|leg| leg.flow.id == id && leg.flow.sender == sender)
+                .filter(|leg| leg.flow.id == id)
             {
                 if state == FlowState::Failed {
                     if let Some(candidate) = legs.get(root) {

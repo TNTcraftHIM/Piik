@@ -125,8 +125,6 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["forbidden"], "channel.error.forbidden"],
   [["incomplete_history"], "channel.error.incompleteHistory"],
   [["message_unavailable"], "channel.error.messageUnavailable"],
-  [/room_access|room_forbidden/i, "channel.error.roomAccessDenied"],
-  [/invit(?:e|ation)/i, "channel.error.invitationRequired"],
   [/credential|unauthorized|join_required/i, "channel.error.identityUnverified"],
   [/permission|denied|notallowed/i, "channel.error.deviceAccessDenied"],
   [/room_(path_unavailable|delivery_unavailable|control_busy)|peer_data_unavailable|data_channel_(unavailable|busy)|request_timeout/, "channel.error.roomCommunicationFailed", true],

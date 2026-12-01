@@ -107,10 +107,7 @@ impl Storage {
         let version: u32 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(read_error)?;
-        let existing: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('checkpoint','message','attachment'))", [], |row| row.get(0)).map_err(read_error)?;
-        if version != 12
-            && (version != 0 || existing || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE))
-        {
+        if version != 12 && (version != 0 || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE)) {
             return Err(StorageDataError("unsupported_storage_version".into()).into());
         }
         if version == 12 {
@@ -173,13 +170,10 @@ impl Storage {
             tx.execute_batch("DELETE FROM main.message; DELETE FROM main.deleted_message; DELETE FROM main.checkpoint;
                 INSERT INTO main.message SELECT * FROM frozen.message;
                 INSERT INTO main.deleted_message SELECT * FROM frozen.deleted_message;")?;
-            let installed = tx.execute(
+            tx.execute(
                 "INSERT INTO main.checkpoint(id,body,history_lineage) SELECT id,body,?1 FROM frozen.checkpoint",
                 [lineage.to_string()],
             )?;
-            if installed != 1 {
-                return Err("room_not_found".into());
-            }
             tx.commit()?;
             Ok(())
         })();
@@ -218,18 +212,6 @@ impl Storage {
         Ok(())
     }
 
-    /// Freeze this database with SQLite's online backup API. The caller owns the
-    /// disposable destination and keeps it until its streaming reader finishes.
-    pub fn snapshot(&self, path: &Path) -> StoreResult<Self> {
-        let mut snapshot = Self::create_staging(path)?;
-        if let Err(error) = snapshot.replace_from(self) {
-            drop(snapshot);
-            std::fs::remove_file(path)?;
-            return Err(error);
-        }
-        Ok(snapshot)
-    }
-
     /// The caller owns the disposable destination path, including failed copies.
     pub(crate) fn snapshot_readonly(
         source: &Path,
@@ -237,18 +219,11 @@ impl Storage {
         mut cancelled: impl FnMut() -> bool,
     ) -> StoreResult<Self> {
         let result = (|| -> StoreResult<Self> {
-            if cancelled() {
-                return Err("snapshot_cancelled".into());
-            }
             let source = Self::open_with_flags(
                 source,
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
                 true,
             )?;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?;
             let mut snapshot = Self::open_with_flags(path, OpenFlags::default(), true)?;
             {
                 let copy =
@@ -277,28 +252,6 @@ impl Storage {
                 _ => error,
             }
         })
-    }
-
-    pub(crate) fn create_staging(path: &Path) -> StoreResult<Self> {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        let result = Self::open(path);
-        if result.is_err() {
-            std::fs::remove_file(path)?;
-        }
-        result
-    }
-
-    /// The owner pauses its writer for this call. SQLite commits the replacement
-    /// atomically; a failed copy leaves the previous database intact.
-    pub(crate) fn replace_from(&mut self, snapshot: &Self) -> StoreResult<()> {
-        let copy = rusqlite::backup::Backup::new(&snapshot.connection, &mut self.connection)?;
-        match copy.step(-1)? {
-            rusqlite::backup::StepResult::Done => Ok(()),
-            _ => Err("storage_busy".into()),
-        }
     }
 
     pub(crate) fn for_each_history_row(
@@ -397,19 +350,9 @@ impl Storage {
         let result = match request {
             HistoryRequest::ClearMedia {
                 room_id,
-                history_lineage,
                 through_seq,
+                ..
             } => {
-                let current: bool = transaction
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM checkpoint WHERE id=1 AND history_lineage=?1)",
-                        [history_lineage.to_string()],
-                        |row| row.get(0),
-                    )
-                    .map_err(|_| "storage_failed")?;
-                if !current {
-                    return Err("stale_room_host");
-                }
                 transaction.execute(
                     "UPDATE message SET inline_images='{}' WHERE room_id=?1 AND seq<=?2 AND inline_images!='{}'",
                     params![room_id, through_seq],
@@ -534,7 +477,7 @@ impl Storage {
                         .query_map(params![room_id, newest, HISTORY_PAGE], read_message)
                         .map_err(|_| "storage_failed")?;
                     for row in rows {
-                        if !page.push(row.map_err(|_| "storage_failed")?)? {
+                        if !page.push(row.map_err(|_| "storage_failed")?) {
                             break;
                         }
                     }
@@ -662,9 +605,6 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
 fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
     let reference: Option<crate::history::MessageReply> = row.get::<_, Option<String>>(10)?.as_deref()
         .map(|text| stored_json(text, 10)).transpose()?;
-    if reference.as_ref().is_some_and(|reply| !reply.is_reference()) {
-        return Err(rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, "invalid stored reply".into()));
-    }
     Ok(StoredMessage {
         message: ChatMessage {
             edited_at: row.get(11)?,
@@ -761,7 +701,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let previous = policy.invite().unwrap();
+        let previous = policy.invite();
         let guest = Uuid::new_v4();
         policy.enter(guest, None, Some(&previous), 0, &mut Default::default()).unwrap();
         let saved_policy = serde_json::to_value(&policy).unwrap();
@@ -793,7 +733,7 @@ mod tests {
             restored.validate().unwrap();
             assert!(restored.accepts_invite(&previous));
             assert!(restored.reads(guest));
-            key = restored.invite().unwrap();
+            key = restored.invite();
             store
                 .save(&serde_json::to_value(restored).unwrap())
                 .unwrap();
@@ -1152,8 +1092,6 @@ mod tests {
         let clear = |history_lineage| HistoryRequest::ClearMedia {
             room_id: "room".into(), history_lineage, through_seq: first.seq,
         };
-        assert!(matches!(store.history(&clear(Uuid::new_v4())), Err("stale_room_host")));
-        assert_eq!(page(&mut store, "room", None).0[0].inline_images, first.inline_images);
         for _ in 0..2 {
             assert!(matches!(store.history(&clear(lineage)), Ok(HistoryResult::MediaCleared { through_seq: 1 })));
         }

@@ -52,7 +52,6 @@ export class BrowserEncodingProducer {
 
   async start(initialBudget = this.desiredProfile.maxBitrate): Promise<void> {
     this.checkAlive();
-    if (this.send) throw new Error("Browser encoding producer already started");
     this.budget = initialBudget;
     try {
       if (this.source.readyState !== "live") throw new Error("Browser encoding source ended");
@@ -225,8 +224,7 @@ export class BrowserEncodingProducer {
 
   private requireSender(): RTCRtpSender {
     this.checkAlive();
-    if (!this.videoSender) throw new Error("Browser encoding producer has not started");
-    return this.videoSender;
+    return this.videoSender!;
   }
 
   private seedLocalAnswer(answer: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
@@ -270,9 +268,6 @@ export class BrowserEncodingProducer {
       if (captureChanged) debugTrack(track, { producerId: this.id });
     } catch (error) {
       debugError("encoding-pool", "producer-settings-failed", error, { producerId: this.id, requested: profile, parameters, startup });
-      if (captureChanged && previous && !this.disposed) {
-        await applyVideoCaptureProfile(track, previous.capture).catch(this.fail);
-      }
       throw error;
     }
   }

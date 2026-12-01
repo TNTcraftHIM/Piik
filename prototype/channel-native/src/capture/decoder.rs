@@ -79,7 +79,6 @@ pub(crate) struct H264 {
     context: ID3D11DeviceContext,
     coded: (u32, u32),
     area: MFVideoArea,
-    configured: bool,
     _com: Com,
     nominal_fps: u32,
     color_space: DXGI_COLOR_SPACE_TYPE,
@@ -105,7 +104,7 @@ impl H264 {
             transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
             let codec: ICodecAPI = transform.cast()?;
             codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(1u32))?;
-            Ok(Self {
+            let mut decoder = Self {
                 parameters: Default::default(),
                 transform,
                 _manager: manager,
@@ -113,12 +112,13 @@ impl H264 {
                 context,
                 coded: (0, 0),
                 area: MFVideoArea::default(),
-                configured: false,
                 _com: com,
                 nominal_fps: 30,
                 color_space: super::converter::SDR_VIDEO_COLOR,
                 epoch,
-            })
+            };
+            decoder.configure()?;
+            Ok(decoder)
         }
     }
     fn configure(&mut self) -> Result<()> {
@@ -134,7 +134,6 @@ impl H264 {
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             self.transform
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
-            self.configured = true;
             Ok(())
         }
     }
@@ -236,9 +235,6 @@ impl H264 {
             .as_nanos()
             / 100) as i64;
         unsafe {
-            if !self.configured {
-                self.configure()?;
-            }
             let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
             let mut target = std::ptr::null_mut();
             buffer.Lock(&mut target, None, None)?;

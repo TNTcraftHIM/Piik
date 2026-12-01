@@ -117,8 +117,6 @@ function writeLinuxAssets(packageRoot, entries) {
 
 function writeMacAssets(packageRoot, version, revision, entries) {
   const parsed = semver.parse(version);
-  if (version !== "development" && (!version.startsWith("v") || !parsed || parsed.version !== version.slice(1)))
-    throw new Error("macOS bundle requires a valid build version");
   const bundleVersion = parsed ? `${parsed.major}.${parsed.minor}.${parsed.patch}` : "0.0.0";
   const bundleRoot = join(packageRoot, "Piik App.app");
   const contents = join(bundleRoot, "Contents");

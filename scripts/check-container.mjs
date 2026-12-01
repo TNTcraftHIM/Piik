@@ -93,7 +93,6 @@ try {
   const version = productVersion(label);
   assert.equal(metadata.Os, "linux");
   assert.equal(metadata.Architecture, process.arch === "x64" ? "amd64" : process.arch);
-  assert.ok(["amd64", "arm64"].includes(metadata.Architecture));
   compose("config", "--quiet");
   compose("up", "-d", "--pull", "never");
   await until(async () => assert.equal(await (await request("/healthz")).text(), "piik-channel-prototype"), "ready");

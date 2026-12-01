@@ -1101,7 +1101,7 @@ it("keeps source enumeration failures distinct from access denial and App recove
   const render = (nativeSources: Parameters<typeof CaptureSourcePicker>[0]["nativeSources"]) =>
     renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources, initialTab: "window", browserSupported: true,
-      onBrowser: vi.fn(), onNative: vi.fn(), onPreview: async () => null,
+      onBrowser: vi.fn(), onNative: vi.fn(), onCamera: vi.fn(), onPreview: async () => null,
       onRefresh: vi.fn(), onCancel: vi.fn(),
     }));
   expect(render({ kind: "failed", error: "portal_failed" })).toContain(t("en", "host.sourcePicker.failed"));

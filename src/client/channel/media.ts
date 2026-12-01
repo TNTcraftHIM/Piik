@@ -387,7 +387,7 @@ export class ChannelMedia {
       }
     }
     if (publication?.paused || input.ready || input.stopProof || input.failed) return;
-    const owned = () => this.ownsInput(peer, id, input) && (kind !== "screen" || receiver !== undefined);
+    const owned = () => this.ownsInput(peer, id, input);
     const ready = () => {
       if (!owned()) return true;
       if (peer.transport.pc.connectionState !== "connected") return false;
@@ -416,7 +416,7 @@ export class ChannelMedia {
     return this.peers.get(peer.plan.id) === peer && peer.plan.incoming.some(flow => flow.id === flowId)
       && peer.inputs.get(flowId) === input && peer.transport.hasRemoteStream(flowId, input.stream)
       && (!input.audio || (input.audio.readyState === "live" && input.stream.getAudioTracks().includes(input.audio)))
-      && (!input.video || (input.receiver !== undefined && input.receiver.track === input.video
+      && (!input.video || (input.receiver !== undefined
         && input.stream.getVideoTracks().find(track => track.readyState === "live") === input.video
         && peer.transport.pc.getReceivers().includes(input.receiver)));
   }
@@ -562,7 +562,6 @@ export class ChannelMedia {
       if (samples) {
         const [incumbent, candidate] = samples;
         fresh = incumbent.sampleTimestampMs === null || candidate.sampleTimestampMs === null
-          || !Number.isFinite(incumbent.sampleTimestampMs) || !Number.isFinite(candidate.sampleTimestampMs)
           || incumbent.sampleTimestampMs !== lastCurrentTimestamp || candidate.sampleTimestampMs !== lastCandidateTimestamp;
         if (fresh) {
           lastCurrentTimestamp = incumbent.sampleTimestampMs; lastCandidateTimestamp = candidate.sampleTimestampMs;
@@ -722,14 +721,6 @@ export class ChannelMedia {
     return levels;
   }
 
-  async stats(): Promise<Array<{ pairId: string; peerId: string; reports: Record<string, unknown>[] }>> {
-    return Promise.all([...this.peerRuntimes()].map(async peer => {
-      const values: Record<string, unknown>[] = [];
-      (await peer.transport.pc.getStats()).forEach(report => values.push(report));
-      return { pairId: peer.plan.id, peerId: peer.plan.peerId, reports: values };
-    }));
-  }
-
   async connectionMetrics(roomId: string, publicationId?: string): Promise<ChannelMediaMetrics> {
     const inScope = (publication: ChannelSnapshot["publications"][number]) => publication.roomId === roomId
       && (publication.kind === "voice" || publicationId === undefined || publication.id === publicationId);
@@ -757,7 +748,7 @@ export class ChannelMedia {
           if (!input || !track) return [];
           return collectTrackConnectionMetrics(report, "receive", input.metrics ??= new Map(), {
             kind, trackIdentifier: track.id, audioTrackIdentifier: input.stream.getAudioTracks()[0]?.id ?? null,
-          }, peer.transport.pc).map(metrics => sample(flow.id, "receive", metrics));
+          }).map(metrics => sample(flow.id, "receive", metrics));
         }),
         ...peer.transport.outgoingMetrics(report, new Set(outgoing.map(flow => flow.id)))
           .map(({ flowId, metrics }) => sample(flowId, "send", metrics)),

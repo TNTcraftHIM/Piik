@@ -91,7 +91,7 @@ export function AppUpdateStatus({ view, busy, error, act }: AppUpdateControls) {
         : <p role="status"><Glyph name={failed ? "alert" : "check"} size={18} /> <span>{t(status)}</span></p>}
       <strong>{view.version}</strong>
       {downloading && <>
-        <progress aria-label={t(status)} max={view.totalBytes} value={view.totalBytes ? Math.min(received, view.totalBytes) : undefined} />
+        <progress aria-label={t(status)} max={view.totalBytes} value={view.totalBytes ? received : undefined} />
         <span className="lr-app-update-bytes">{(received / 1048576).toFixed(1)}{view.totalBytes ? ` / ${(view.totalBytes / 1048576).toFixed(1)}` : ""} MiB</span>
       </>}
       {ready && <p>{t("client.update.restartHint")}</p>}

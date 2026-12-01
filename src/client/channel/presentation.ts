@@ -296,7 +296,7 @@ export function roomPeople(state: ChannelSnapshot, roomId: string, profiles: Rea
   const users = roomPresentUserIds(state, roomId, activity);
   const online = onlineUserIds(state);
   return state.users.filter(user => users.has(user.id)).map(user => ({
-    userId: user.id, name: user.name, avatar: profileAvatar(user, profiles.get(user.id)) ?? undefined, owner: user.id === (room.creatorId ?? state.channel.ownerId),
+    userId: user.id, name: user.name, avatar: profileAvatar(user, profiles.get(user.id)) ?? undefined, owner: user.id === room.creatorId,
     online: online.has(user.id),
     ...(activity.get(user.id) ?? idleActivity()),
   }));

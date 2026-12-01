@@ -10,9 +10,7 @@ license: MIT
 # Ponytail · Piik
 
 Reduce what Piik must own while delivering the complete requested experience.
-This is an implementation method under [AGENTS.md](../../../AGENTS.md), not
-permission to reduce scope or defer design. The repo adaptation and license are
-documented in [UPSTREAM.md](./UPSTREAM.md).
+[UPSTREAM.md](./UPSTREAM.md) records the repo adaptation and license.
 
 ## Understand The Responsibility
 
@@ -27,11 +25,6 @@ trace its writers and retirement before adding handling. The
 [failure boundary](../../../docs/standards/engineering.md#failure-boundaries)
 guides proposals for additional recovery.
 
-For UI, inspect the existing interaction and visual primitives before adding a
-control, panel, status or animation. A reused component must still have the
-right meaning, placement and lifecycle; reuse alone does not establish design
-quality. Different responsibilities need not look or behave identically.
-
 ## Choose The Smallest Coherent Design
 
 Use this order to find a sufficient solution, not as a mandatory research tour:
@@ -41,6 +34,10 @@ Use this order to find a sufficient solution, not as a mandatory research tour:
 3. Prefer standard-library, native-platform or already-installed capabilities.
 4. Use a mature dependency when it reduces total ownership more than custom code.
 5. Implement the remaining behavior in a cohesive module with a narrow interface.
+
+A reused UI component must still have the right meaning, placement and
+lifecycle; reuse alone does not establish design quality. Different
+responsibilities need not look or behave identically.
 
 Compare user effort, state, dependencies and maintenance, not just lines or file
 count. A larger correction is justified when it removes competing writers or
@@ -55,16 +52,10 @@ and required license notices when removing replaced paths.
 ## Verify And Finish
 
 Verify the requested behavior at the affected boundary using the project's
-existing checks. New mechanisms need evidence for their actual success,
-failure and lifecycle behavior; a test for each branch or helper is not the
-goal. Use [Stop That Shit](../stop-that-shit/SKILL.md) to keep verification
-proportionate; required checks and delivery remain in
-[CONTRIBUTING.md](../../../CONTRIBUTING.md).
-
+existing checks; a test for each branch or helper is not the goal.
+[Stop That Shit](../stop-that-shit/SKILL.md) keeps verification proportionate.
 Check the result against the intended experience and remove unnecessary
-additions. Report the outcome, meaningful evidence and material limits at the
-detail the user needs. Do not ship an easier subset as completion or impose a
-fixed response length.
+additions.
 
 ## Optional Intensity
 

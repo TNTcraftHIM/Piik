@@ -96,11 +96,8 @@ Server and Web package. Published 2.x users should follow the
 
 <p><a href="./prototype/channel-server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="Deploy the 3.0 Rust Server with Docker Compose"></a></p>
 
-For a local 3.0 trial, keep the bundled `web/` directory beside the executable,
-set the private owner seed for a new site, then run `./piik-server`
-(`./piik-server.exe` on Windows). Open the address printed at startup; the
-standalone default is `http://127.0.0.1:8791`. The
-[packaged Server steps](./prototype/channel-server/README.md#packaged-server) show both shells.
+For a local 3.0 trial, follow the
+[packaged Server steps](./prototype/channel-server/README.md#packaged-server).
 
 The [3.0 deployment steps](./prototype/channel-server/README.md#public-origin-and-udp)
 cover HTTPS, fixed media UDP and public address mapping. Rust reads the process

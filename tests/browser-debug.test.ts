@@ -361,7 +361,7 @@ describe("Browser diagnostics", () => {
       channel.receive({ platform: "windows", mode: "room", state: "ready" });
       session.request();
       const intent = channel.sent.at(-1)!.intent;
-      channel.receive({ platform: "windows", mode: "room", state: "active", grant, intent });
+      channel.receive({ platform: "windows", mode: "room", state: "active", grant, intent, capabilities: ["text"] });
       return intent;
     };
     const first = activate();
@@ -645,7 +645,7 @@ describe("Browser diagnostics", () => {
     records.set("chosen", { type: "candidate-pair", state: "succeeded",
       localCandidateId: "local", remoteCandidateId: "remote", requestsSent: 4, responsesReceived: 3 });
     records.set("local", { type: "local-candidate", candidateType: "host", protocol: "udp", address: "192.0.2.1" });
-    records.set("remote", { type: "remote-candidate", candidateType: "srflx", foundation: "sp1", address: "192.0.2.2" });
+    records.set("remote", { type: "remote-candidate", candidateType: "srflx", foundation: "1", address: "192.0.2.2" });
     records.set("transport", { type: "transport", selectedCandidatePairId: "chosen" });
     rtc.debugRtcStats(peer, records as unknown as RTCStatsReport);
     const report = JSON.parse(await debug.exportBrowserDebug());
@@ -655,7 +655,7 @@ describe("Browser diagnostics", () => {
     expect(sample.details.ice.pairs).toMatchObject({ total: 71, failed: 70, succeeded: 1 });
     expect(sample.details.ice.selected).toEqual([{
       state: "succeeded", dtlsState: null,
-      localType: "host", remoteType: "srflx", protocol: "udp", natTraversalPath: "predicted",
+      localType: "host", remoteType: "srflx", protocol: "udp", natTraversalPath: "ordinary",
       requestsSent: 4, responsesReceived: 3, currentRoundTripTime: null,
     }]);
     expect(JSON.stringify(sample.details.ice)).not.toContain("192.0.2.");

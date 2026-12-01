@@ -79,7 +79,7 @@ impl Fixture {
             }),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-            desktop: Desktop::new().unwrap(),
+            desktop: Desktop::new(),
             external_inputs: whip::Inputs::default(),
             capture_targets: Default::default(),
             capture_microphones: Default::default(),

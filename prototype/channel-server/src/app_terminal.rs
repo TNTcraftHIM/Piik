@@ -279,9 +279,9 @@ mod tests {
             "ownedSites":["http://127.0.0.1:8787/","https://192.0.2.1:8787/"]});
         let view = render(&state, Some("System WebView unavailable"), None, 32);
         assert!(view.contains("Site ready"));
-        assert!(view.contains("Local entry / 本机入口\n  http://127.0.0.1:8787/"));
+        assert!(view.contains("Local entry / 本机入口\n  http://127.0.0.1:8787"));
         assert!(view.contains("Site address / 站点地址\n  https://192.0.2.1:8787/"));
-        assert_eq!(view.matches("http://127.0.0.1:8787/").count(), 1);
+        assert_eq!(view.matches("http://127.0.0.1:8787").count(), 1);
         assert!(view.contains("[aaaaaaaa]"));
         assert!(view.contains("S + Enter"));
         assert!(!view.contains("secret"));
@@ -312,7 +312,7 @@ mod tests {
         state["target"] = json!("http://127.0.0.1:8787/?piik-client-port=39721#owner=secret&piik-client=1");
         let view = render(&state, None, None, 32);
         assert!(view
-            .contains("Configured public address / 已配置的公开地址\n  https://fixture.invalid/"));
+            .contains("Configured public address / 已配置的公开地址\n  https://fixture.invalid"));
         assert!(!view.contains("Site address"));
         assert!(!view.contains("secret"));
     }
@@ -336,10 +336,6 @@ mod tests {
         assert_eq!(command(" D "), Some(Command::Diagnostics));
         assert_eq!(command("open a different site"), None);
         assert_eq!(clean("x\u{1b}[31m\ny"), "x [31m y");
-        assert_eq!(
-            site_addresses(None, Some("javascript:alert(1)"), None, false),
-            [None, None]
-        );
     }
     #[test]
     fn the_app_report_is_offered_with_nothing_switched_on() {

@@ -86,7 +86,7 @@ impl AudioCapture {
     }
     pub fn microphone(device_id: String) -> Result<Self> {
         let platform = Platform::microphone(device_id)?;
-        let mut capture = Self::start(platform.clone(), Clock::new()?)?;
+        let mut capture = Self::start(platform.clone(), Clock::new())?;
         let id = uuid::Uuid::new_v4();
         platform.with(|env, object| {
             let key = jni::objects::JString::from_str(env, id.to_string())?;

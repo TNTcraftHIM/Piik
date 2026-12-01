@@ -17,11 +17,10 @@ for capture-enabled builds, local approval, saved sites and the tunnel helper.
 The App and Server consume the same Rust core and shared Web bundle; native
 capture is integrated through the Rust Native adapter.
 
-On Windows, use the stable Cargo output or a fixed `CARGO_TARGET_DIR` for network
-executables. See [verification entrypoints](../../CONTRIBUTING.md#verification-entrypoints)
-for the normal `npm run check`, focused Rust checks and existing Browser/Native
-acceptance owners. Physical capture/input acceptance remains separate from
-compilation and package smoke checks.
+On Windows, run network executables from the stable Cargo output or a fixed
+`CARGO_TARGET_DIR`, so the firewall does not prompt again for each new
+executable path. [Verification entrypoints](../../CONTRIBUTING.md#verification-entrypoints)
+list the normal checks.
 
 ## Packaging
 
@@ -30,15 +29,11 @@ prerequisites, App assembly and candidate checks. Packaging uses the built Rust
 App, sibling `web/` tree, `REVISION`, licenses and the optional pinned
 `runtime/tunnel/cloudflared` helper. On macOS these live inside
 `Piik App.app/Contents/MacOS`; move the whole bundle when installing it.
-Creating a candidate does not publish it. Published App/Site interoperability
-remains governed by the [compatibility contract](../../docs/standards/versioning.md#public-compatibility-promise).
 
-### Optional Gamepad Drivers
-
-App packaging does not download or include optional input SDKs or drivers.
-Platform support, permissions and installation remain in the
-[gamepad setup guide](../../docs/guide/remote-control.md#gamepads) and
-[Native platform owner](../../prototype/channel-native/README.md).
+App packages contain no optional input SDKs or drivers; the
+[gamepad setup guide](../../docs/guide/remote-control.md#gamepads) and the
+[Native platform owner](../../prototype/channel-native/README.md) cover their
+installation.
 
 ### Desktop Icons
 
@@ -51,15 +46,14 @@ the App executable and its helpers. For terminal use, the executable is
 
 The editable badge is [public/favicon.svg](../../public/favicon.svg).
 Export it at 16/24/32/48/64/128/256 px as PNG entries in `cmd/piik-app/piik.ico`;
-the package builder derives Linux and macOS icons from those entries. Keep the
-website exports in sync: `public/favicon.png` at 96 px, and `public/favicon.ico`
-with 16/32/48 px entries. Check actual small sizes on light and dark backgrounds.
-Render the SVG at each target size so its small-icon styling applies.
+the package builder derives Linux and macOS icons from those entries. The
+website exports come from the same SVG and are updated by hand:
+`public/favicon.png` at 96 px, and `public/favicon.ico` with 16/32/48 px
+entries. Render the SVG at each target size so its small-icon styling applies,
+and check the small sizes on light and dark backgrounds.
 
 ## Checks
 
 Use the [shared Rust/Browser checks](../../prototype/channel-server/README.md#checks)
-and [Native checks](../../prototype/channel-native/README.md#checks) for current
-source acceptance. Their finite runners own isolated profiles, test data,
-processes and cleanup. The historical 2.x Go gates are retained in the
-[public 2.x source](https://github.com/TNTcraftHIM/Piik/tree/eef70ffda0ffddce6aec109521ab70871e5b7c2f/scripts).
+and [Native checks](../../prototype/channel-native/README.md#checks). Their
+finite runners own isolated profiles, test data, processes and cleanup.

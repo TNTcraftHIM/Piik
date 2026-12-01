@@ -63,9 +63,7 @@ impl DomainStorage {
 
     pub fn save_user(&mut self, authority: &Authority, connection: Uuid) -> StoreResult<()> {
         let identity = &authority.channel.identity;
-        let session = identity
-            .session_for_connection(connection)
-            .ok_or("missing_admitted_session")?;
+        let session = identity.session_for_connection(connection).unwrap();
         let user = &identity.users[&identity.sessions[&session].user_id];
         let tx = self.connection.transaction()?;
         tx.execute(HEADER, [Self::header(authority)?])?;

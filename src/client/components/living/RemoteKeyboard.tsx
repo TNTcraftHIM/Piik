@@ -195,7 +195,7 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
     </> : <>
       <form className="lr-remote-text-entry" onSubmit={event => {
         event.preventDefault();
-        if (!allowText || !text || textTooLong || composing.current) return;
+        if (composing.current) return;
         input({ type: "text", text }); setText(""); editor.current?.focus();
       }}>
         <div className="lr-input lr-remote-text-field">

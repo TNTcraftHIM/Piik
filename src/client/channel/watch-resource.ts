@@ -62,7 +62,6 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
   signal.throwIfAborted();
   const unavailable = watchResourceUnavailable();
   if (unavailable) throw new Error(unavailable);
-  if (!resourceIdPattern.test(resourceId)) throw new Error("watch_media_failed");
   await new Promise<void>((resolve, reject) => {
     let finished = false, registered = false;
     let timer: ReturnType<typeof setTimeout> | undefined;

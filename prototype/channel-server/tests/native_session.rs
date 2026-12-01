@@ -159,6 +159,12 @@ impl Domain {
     }
 }
 
+async fn initial_preparation(page: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>) {
+    let frame = tokio::time::timeout(Duration::from_secs(5), page.next()).await.unwrap().unwrap().unwrap();
+    let snapshot: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+    assert_eq!(snapshot["type"], "native_preparation");
+}
+
 #[cfg(all(feature = "capture", target_os = "windows"))]
 async fn capture_reply(
     domain: &mut Domain,
@@ -1232,6 +1238,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
     let ready: Value =
         serde_json::from_str(&page.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
     assert!(ready.get("result").is_some());
+    initial_preparation(&mut page).await;
     let policy = RoomState::new(
         "new".into(),
         "Saved private".into(),
@@ -1579,6 +1586,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         .unwrap();
     let _: Value =
         serde_json::from_str(&page.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
+    initial_preparation(&mut page).await;
     page.send(Message::Text(open.to_string().into()))
         .await
         .unwrap();
@@ -1634,6 +1642,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         }
     }).await.unwrap();
     assert!(ready.get("result").is_some());
+    initial_preparation(&mut page).await;
     domain.until(|_, event| matches!(event, Event::State {state} if state.channel.rooms.iter().any(|value| value.id == room && value.available) && state.voice.is_empty() && state.publications.is_empty())).await;
     drop(HostedRoom::open(&refused_path, &refused_room, user).unwrap());
     assert!(
@@ -2615,8 +2624,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
                 )
                 .unwrap();
             let saved: Value = serde_json::from_str(&saved).unwrap();
-            assert_eq!(saved["value"]["publicOrigin"], public);
-            assert!(saved["value"].get("port").is_none());
+            assert_eq!(saved, json!({"kind":"owned"}));
         }
         stop.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(5), service)
@@ -2749,7 +2757,8 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
         unreachable!()
     };
     assert_ne!(native, browser_session);
-    assert!(reply(&mut domain, &mut page).await["result"].is_null());
+    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":null}));
+    initial_preparation(&mut page).await;
     let read = json!({"id":"read","type":"relay_capacity","action":"read"});
     page.send(Message::Text(read.to_string().into()))
         .await
@@ -2770,7 +2779,8 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
     page.send(Message::Text(hello.to_string().into()))
         .await
         .unwrap();
-    assert!(reply(&mut domain, &mut page).await["error"].is_null());
+    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":null}));
+    initial_preparation(&mut page).await;
     page.send(Message::Text(read.to_string().into()))
         .await
         .unwrap();

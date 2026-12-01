@@ -125,14 +125,10 @@ impl Media {
         Some((projection.choice(choice, indexed)?, projection.retired.subscribe()))
     }
     pub fn reset(&mut self) {
-        self.retired.send_replace(true);
         *self = Self::default();
     }
     pub fn clear_selection(&mut self) {
-        self.retired.send_replace(true);
-        self.retired = watch::channel(false).0;
-        self.observation = None;
-        self.choices.clear();
+        self.active = Projection::default();
     }
     pub fn frame(&mut self, id: Uuid, ancestors: Vec<Uuid>, urls: Vec<String>) -> bool {
         if self.frames.len() >= 64 && !self.frames.contains_key(&id) {

@@ -167,7 +167,7 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
       result.sourceBeforeOutage = await f.sample(sourceBrowser);
       result.recovery = { blockedAt: Date.now() };
       result.phase = `${route} UDP blackout`;
-      network.setFault(node, 'udp-block', 1);
+      network.setFault(node, 'udp-block');
       await delay(50_000, undefined, { signal });
       result.blocked = network.counters(node);
       assert(result.blocked.faultDrops > 0, `${route} blackout must drop actual traffic`);
@@ -175,7 +175,7 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
       recoveryCapture = start('recovery-capture', network.wan, 'tcpdump', ['-i', 'internet', '-n', '-s', '96', '-U', '-w', join(output, 'recovery.pcap'), '-c', '10000', 'udp']);
       await recoveryCapture.wait(() => recoveryCapture!.stderr.includes('listening on'), signal);
       if (remapped) result.remap = network.remapUDP(node);
-      result.recovery.restoredAt = Date.now(); network.setFault(node, 'none', 1);
+      result.recovery.restoredAt = Date.now(); network.setFault(node, 'none');
       result.phase = `${route} decoded picture and source audio recovery`;
       for (const [from, to] of result.blockedShortcuts.filter(([from, to]: number[]) => from === node || (remapped && to === node))) network.exec(network.router(from), 'nft', [
         `add rule inet lab_filter faults ip daddr ${network.publicIP(to)} meta l4proto udp counter drop`,
