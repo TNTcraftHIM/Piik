@@ -1535,10 +1535,6 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         let mut watch_ids = BTreeSet::new();
-        let mut watch_owners = BTreeSet::new();
-        if projection.watch_activities.len() > sessions {
-            return Err("invalid_room_projection");
-        }
         for activity in &projection.watch_activities {
             let viewers: BTreeSet<_> = activity.viewer_session_ids.iter().copied().collect();
             let subscribed: BTreeSet<_> = projection
@@ -1554,7 +1550,6 @@ impl Channel {
                 })
                 .collect();
             if !watch_ids.insert(activity.id)
-                || !watch_owners.insert(activity.session_id)
                 || activity.room_id != id
                 || activity.playback.validate().is_err()
                 || activity.source.validate().is_err()
@@ -1617,7 +1612,6 @@ impl Channel {
                     crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),
                     crate::wire::ViewSource::Watch(id) => !watch_ids.contains(&id),
                 })
-                || view.watch_subscriptions.len() > sessions
                 || view
                     .watch_subscriptions
                     .iter()
@@ -1625,7 +1619,6 @@ impl Channel {
                     .collect::<BTreeSet<_>>()
                     .len()
                     != view.watch_subscriptions.len()
-                || view.watch_bytes.len() > sessions
                 || view
                     .watch_subscriptions
                     .iter()

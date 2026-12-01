@@ -1652,6 +1652,135 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
 }
 
 #[test]
+fn host_projection_accepts_multiple_watch_activities_from_one_session() {
+    use piik_channel_core::wire::{
+        Event, WatchActivity, WatchBytePlan, WatchMode, WatchSubscription,
+    };
+    use serde_json::json;
+
+    let mut core = piik_channel_core::Authority::new("owner".into(), vec![]).unwrap();
+    let [writer, reader] = [Uuid::new_v4(), Uuid::new_v4()];
+    let author = review_admit(&mut core, writer, "owner");
+    let viewer = review_admit(&mut core, reader, "invite");
+    let user = core.identity().1;
+    review_confirm_pairs(
+        &mut core,
+        "watch-carrier",
+        &[(writer, author), (reader, viewer)],
+        &[(0, 1)],
+    );
+    let room = "watch-review";
+    let mut host = RoomHost::new(
+        RoomState::new(
+            room.into(),
+            "Watch review".into(),
+            Default::default(),
+            user,
+            RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    host.dispatch(review_register(&mut core, writer, &host))
+        .unwrap();
+    let mut output = host.finish(None).unwrap();
+    output.projection.participant_session_ids = vec![author, viewer];
+    for session in [author, viewer] {
+        output.projection.views.get_mut(&session).unwrap().reading = true;
+    }
+    // Three independent activities, subscriptions and byte plans with two sessions.
+    let activities: Vec<_> = (0..3).map(|_| Uuid::new_v4()).collect();
+    for id in &activities {
+        let activity: WatchActivity = serde_json::from_value(json!({
+            "id": id, "roomId": room, "userId": user, "sessionId": author,
+            "source": {"kind": "media", "url": format!("https://example.com/{id}.mp4")},
+            "playback": {"timeline": "media", "position": 0.0, "paused": false, "rate": 1.0, "anchorTime": 1},
+            "viewerSessionIds": [viewer],
+            "byteSource": {"sessionId": author, "resourceId": Uuid::new_v4(), "format": "file"}
+        }))
+        .unwrap();
+        let source = activity.byte_source.clone().unwrap();
+        output.projection.watch_activities.push(activity);
+        let author_view = output.projection.views.get_mut(&author).unwrap();
+        author_view.watch_bytes.push(WatchBytePlan {
+            room_id: room.into(),
+            activity_id: *id,
+            source: source.clone(),
+            upstream: None,
+            downstream: vec![viewer],
+            receiving: false,
+        });
+        let viewer_view = output.projection.views.get_mut(&viewer).unwrap();
+        viewer_view.watch_subscriptions.push(WatchSubscription {
+            id: *id,
+            mode: WatchMode::Peer,
+        });
+        viewer_view.watch_bytes.push(WatchBytePlan {
+            room_id: room.into(),
+            activity_id: *id,
+            source,
+            upstream: Some(author),
+            downstream: Vec::new(),
+            receiving: true,
+        });
+    }
+
+    let mut wrong_author = output.clone();
+    wrong_author.projection.watch_activities[0].user_id = Uuid::new_v4();
+    let mut wrong_room = output.clone();
+    wrong_room.projection.watch_activities[0].room_id = "other-room".into();
+    let mut duplicate = output.clone();
+    let same = duplicate.projection.watch_activities[0].clone();
+    duplicate.projection.watch_activities.push(same);
+    let mut wrong_viewers = output.clone();
+    wrong_viewers.projection.watch_activities[0].viewer_session_ids.clear();
+    let mut wrong_bytes = output.clone();
+    wrong_bytes.projection.views.get_mut(&viewer).unwrap().watch_bytes[0]
+        .source
+        .resource_id = Uuid::new_v4();
+    for (case, invalid) in [
+        ("author", wrong_author),
+        ("room", wrong_room),
+        ("duplicate activity", duplicate),
+        ("viewer membership", wrong_viewers),
+        ("byte source", wrong_bytes),
+    ] {
+        let effects = review_host_turn(&mut core, writer, room, invalid);
+        assert!(
+            effects.events.iter().any(
+                |(_, event)| matches!(event, Event::Error { code, .. } if code == "invalid_room_projection")
+            ),
+            "expected rejection for {case}"
+        );
+    }
+
+    let effects = review_host_turn(&mut core, writer, room, output);
+    let viewer_state = effects
+        .events
+        .iter()
+        .find_map(|(socket, event)| match event {
+            Event::State { state } if *socket == reader => Some(state),
+            _ => None,
+        })
+        .expect("accepted Watch projection must reach the viewer");
+    for id in &activities {
+        assert!(viewer_state
+            .watch_activities
+            .iter()
+            .any(|activity| activity.id == *id));
+        assert!(viewer_state
+            .watch_subscriptions
+            .iter()
+            .any(|subscription| subscription.id == *id));
+        assert!(viewer_state
+            .watch_bytes
+            .iter()
+            .any(|plan| plan.activity_id == *id && plan.upstream == Some(author)));
+    }
+}
+
+#[test]
 fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() {
     use piik_channel_core::wire::{Event, LinkState, Request};
     use serde_json::json;
