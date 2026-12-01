@@ -39,6 +39,30 @@ struct Client {
     close: watch::Sender<bool>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Invitation {
+    Available(String),
+    Preparing,
+    Unavailable,
+    None,
+}
+
+impl Invitation {
+    fn origin(&self) -> Option<&str> {
+        match self {
+            Self::Available(origin) => Some(origin),
+            _ => None,
+        }
+    }
+    fn status(&self) -> Option<&str> {
+        match self {
+            Self::Preparing => Some("preparing"),
+            Self::Unavailable => Some("unavailable"),
+            _ => None,
+        }
+    }
+}
+
 struct Hub {
     authority: Authority,
     launch_tickets: BTreeMap<String, Instant>,
@@ -46,7 +70,7 @@ struct Hub {
     storage: storage::DomainStorage,
     // A background room operation can retain the Hub after the listener closes.
     _directory_owner: Option<std::fs::File>,
-    invitation_origin: Option<String>,
+    invitation: Invitation,
     room_commands: Option<mpsc::Sender<piik_channel_native::session::HostCommand>>,
 }
 
@@ -126,7 +150,8 @@ impl Hub {
         }
         // Where the site is reached from outside is known to whoever runs it, not to the Core.
         if let Event::Welcome { state, .. } | Event::State { state } = &mut event {
-            state.invitation_origin = self.invitation_origin.clone();
+            state.invitation_origin = self.invitation.origin().map(str::to_owned);
+            state.invitation_status = self.invitation.status().map(str::to_owned);
         }
         if let Some(client) = self.clients.get(&connection) {
             if client.events.try_send(event).is_err() {
@@ -533,7 +558,7 @@ impl Domain {
     ) -> anyhow::Result<Self> {
         let origin = crate::web::origin(&origin)?;
         // A site with no other address to give invites people to the one it is served at.
-        let invitation_origin = Some(match invitation_origin {
+        let invitation = Invitation::Available(match invitation_origin {
             Some(invitation) => crate::web::origin(&invitation)?,
             None => origin.clone(),
         });
@@ -588,7 +613,7 @@ impl Domain {
                 clients: BTreeMap::new(),
                 storage,
                 _directory_owner: Some(directory_owner),
-                invitation_origin,
+                invitation,
                 room_commands: None,
             })),
             sockets: Arc::new(Semaphore::new(2 * piik_channel_core::MAX_SESSIONS)),
@@ -677,20 +702,23 @@ impl Domain {
 
     pub(crate) fn allows_origin(&self, origin: &str) -> bool {
         origin == self.origin
-            || self.hub.lock().unwrap().invitation_origin.as_deref() == Some(origin)
+            || self.hub.lock().unwrap().invitation.origin() == Some(origin)
     }
 
     pub(crate) fn invitation_origin(&self) -> Option<String> {
-        self.hub.lock().unwrap().invitation_origin.clone()
+        self.hub.lock().unwrap().invitation.origin().map(str::to_owned)
     }
 
     /// The address people outside are invited to changed, or there is none for now. The old one
     /// stops being admitted and every connected session learns the new state in the same turn.
-    pub(crate) fn set_invitation_origin(&self, invitation: Option<&str>) -> anyhow::Result<()> {
-        let invitation = invitation.map(crate::web::origin).transpose()?;
+    pub(crate) fn set_invitation(&self, invitation: Invitation) -> anyhow::Result<()> {
+        let invitation = match invitation {
+            Invitation::Available(origin) => Invitation::Available(crate::web::origin(&origin)?),
+            other => other,
+        };
         let mut hub = self.hub.lock().unwrap();
-        if hub.invitation_origin != invitation {
-            hub.invitation_origin = invitation;
+        if hub.invitation != invitation {
+            hub.invitation = invitation;
             let effects = hub.authority.announce();
             hub.apply(effects);
         }
@@ -900,7 +928,7 @@ mod tests {
             )]
             .into(),
             storage,
-            invitation_origin: None,
+            invitation: Invitation::None,
             room_commands: None,
         };
         let request = |mut value: serde_json::Value| {

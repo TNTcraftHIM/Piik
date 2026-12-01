@@ -4,17 +4,16 @@
 .lr-launcher-page > main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .lr-launcher-shell { flex: 1 0 auto; align-self: center; width: min(1060px, calc(100% - 32px)); margin: 12px auto 20px; display: grid; grid-template: "brand main" auto "saved main" minmax(0, 1fr) / 248px minmax(0, 1fr); background: var(--paper); border: 1px solid var(--line); border-radius: var(--c3-shell-radius); box-shadow: var(--panel-shadow); overflow: clip; }
 .lr-launcher-identity, .lr-launcher-sidebar { background: var(--wall); border-right: 1px solid var(--line); }
-.lr-launcher-identity { grid-area: brand; padding: clamp(16px, 4vh, 30px) 18px 0; }
-.lr-launcher-sidebar { grid-area: saved; display: flex; flex-direction: column; min-height: 0; padding: 0 18px 16px; }
-.lr-launcher-shell.is-sidebar-collapsed { grid-template: "brand" auto "main" minmax(0, 1fr) / minmax(0, 1fr); }
-.lr-launcher-shell.is-sidebar-collapsed > .lr-launcher-identity { border-inline-end: 0; }
+.lr-launcher-identity { grid-area: brand; padding: 12px 12px 4px; }
+.lr-launcher-sidebar { grid-area: saved; display: flex; flex-direction: column; min-height: 0; padding: 0 12px 12px; }
+.lr-launcher-shell.is-sidebar-collapsed { grid-template: "brand" auto "saved" auto "main" minmax(0, 1fr) / minmax(0, 1fr); }
+.lr-launcher-shell.is-sidebar-collapsed > :is(.lr-launcher-identity, .lr-launcher-sidebar) { border-inline-end: 0; }
 .lr-launcher-shell.is-sidebar-collapsed .lr-launcher-brand { margin-bottom: 0; }
-.lr-launcher-sidebar[hidden] { display: none; }
-.lr-launcher-brand { flex: none; margin: 0 8px clamp(16px, 5vh, 40px); gap: 12px; }
-.lr-launcher-brand strong { font-size: 30px; letter-spacing: -1px; }
+.lr-launcher-sidebar-content:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.lr-launcher-brand { flex: none; min-height: 38px; margin: 0 4px 8px; gap: 8px; }
+.lr-launcher-brand strong { font-size: var(--type-label-size); }
 .lr-launcher-brand small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); letter-spacing: 0; margin-left: 7px; color: var(--muted); }
-.lr-launcher-saved-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 7px 12px; }
-.lr-launcher-saved-heading h2 { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); color: var(--muted); margin: 0; }
+.lr-launcher-saved-heading { margin-block-end: 4px; }
 .lr-launcher-sites { display: grid; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-local { display: flex; flex: none; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 16px 6px 0; margin-top: auto; }
 .lr-launcher-local strong, .lr-launcher-local small { display: block; }
@@ -70,9 +69,10 @@
 }
 @media (max-width: 600px) {
   .lr-launcher-shell { flex: none; grid-template: "brand" auto "main" auto "saved" 1fr / minmax(0, 1fr); margin-block: 8px 16px; }
+  .lr-launcher-shell.is-sidebar-collapsed { grid-template: "brand" auto "main" auto "saved" auto / minmax(0, 1fr); }
   .lr-launcher-identity, .lr-launcher-sidebar { border-right: 0; padding: 0; }
-  .lr-launcher-identity { background: none; }
-  .lr-launcher-brand { margin: 14px 18px 0; }
+  .lr-launcher-identity { padding-inline: 12px; }
+  .lr-launcher-brand { margin: 8px 4px; }
   .lr-launcher-main { padding: 14px 18px 12px; }
   .lr-launcher-welcome h1 { font-size: 28px; }
   .lr-launcher-eyebrow, .lr-launcher-welcome > .lr-welcome { display: none; }
@@ -95,9 +95,8 @@
 .lr-launcher-join form > label > span:first-child:not(.lr-input):not(.visually-hidden) { display: block; margin-bottom: 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 @media (max-height: 650px) and (min-width: 601px) {
   .lr-launcher-shell { margin-block: 8px; }
-  .lr-launcher-main, .lr-launcher-identity { padding-top: 16px; }
+  .lr-launcher-main { padding-top: 16px; }
   .lr-launcher-welcome > .lr-welcome, .lr-launcher-eyebrow { display: none; }
-  .lr-launcher-brand { margin-bottom: 18px; }
 }
 @media (max-height: 520px) and (min-width: 601px) {
   .lr-launcher-main { padding-top: 12px; padding-bottom: 12px; }

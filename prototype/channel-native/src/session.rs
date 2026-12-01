@@ -5,7 +5,7 @@ use crate::{
     capture::CaptureOptions,
     hosted_room::{storage_error, HostedRoom, RoomStorageInUse},
     peer::{
-        CaptureInput, CaptureLease, CaptureScope, InputAuthority, NativeConnectionMetrics,
+        CaptureInput, CaptureLease, CaptureLifetime, CaptureScope, InputAuthority, NativeConnectionMetrics,
         NativeEvent, NativePeers, PreparedExternal,
     },
 };
@@ -551,6 +551,7 @@ pub struct PrepareCapture {
 }
 
 pub struct CommitCapture {
+    pub lifetime: CaptureLifetime,
     pub scope: CaptureScope,
     pub capture_id: Uuid,
     pub replacing: bool,
@@ -2642,7 +2643,7 @@ impl Session {
             return write(socket, &command, Some(&id)).await;
         }
         let result = live.await_peer(&self.pending_captures, socket, |peers| {
-            peers.commit_capture(request.capture_id)
+            peers.commit_capture(request.capture_id, request.lifetime)
         }).await;
         let source = result.as_ref().ok().and_then(|input| input.source.clone());
         reply_to_request(request.result, result)?;

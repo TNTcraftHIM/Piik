@@ -606,7 +606,7 @@ decode and presentation evidence.
 The full room layout is the default. An empty site without a saved interface choice
 offers the optional minimal layout below **Create your first room**. Choosing
 or skipping saves the preference in this Browser origin; invitations and existing
-rooms remain direct. Change it later under **More options → Interface**.
+rooms remain direct. Change it later in the room overview.
 
 Open `/__tooltip-preview` on the Vite service for the shared controls catalogue,
 including room management, invitations, App connection and error states.

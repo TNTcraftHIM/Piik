@@ -418,6 +418,7 @@ pub(super) mod tests {
             subscriptions: vec![],
             ice_servers: vec![],
             invitation_origin: None,
+            invitation_status: None,
             pairs: vec![
                 PairInfo {
                     can_receive_video_layers: false,

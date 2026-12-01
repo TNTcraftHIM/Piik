@@ -150,6 +150,7 @@ export const snapshotSchema = z.object({
   // Where people outside this site are invited to. Absent while the site has no such address:
   // the page's own address is not a substitute, since nobody else may be able to open it.
   invitationOrigin: z.string().url().optional(),
+  invitationStatus: z.string().optional(),
 });
 export const signalSchema = z.object({
   udp: z.never().optional(),

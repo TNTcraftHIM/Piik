@@ -4,15 +4,9 @@ import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
 import { participantColor } from "./participant-color";
-import { BADGE_HEIGHT, BADGE_WIDTH, CARD_WIDTH, HEADER_HEIGHT, routeGraphDrawing, tracePath } from "./route-graph-drawing";
+import { CARD_WIDTH, HEADER_HEIGHT, routeGraphDrawing, tracePath } from "./route-graph-drawing";
 import type { RouteGraphNode, RouteGraphEdge } from "./route-tree-layout";
 export type { RouteGraphNode, RouteGraphEdge } from "./route-tree-layout";
-
-export function connectionEndpointIcon(kind: RouteGraphNode["endpointKind"]) {
-  if (kind === "app") return "display";
-  if (kind === "webpage") return "window";
-  return "link";
-}
 
 function fullLabel(node: RouteGraphNode): string {
   return node.endpointLabel ? `${node.label} (${node.endpointLabel})` : node.label;
@@ -32,7 +26,36 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
   const [routeRef, containerWidth] = useElementWidth(640);
   const undirected = rootId === null;
   const byId = new Map(nodes.map(node => [node.id, node]));
-  const { width, height, people, cards, ports, drawable, lines } = routeGraphDrawing(nodes, rootId, edges, containerWidth);
+  const groups = new Map<string, RouteGraphNode[]>();
+  const owner = new Map<string, string>();
+  for (const node of nodes) {
+    const key = node.kind === "person" && node.identity ? `person:${node.identity}` : `node:${node.id}`;
+    const members = groups.get(key) ?? [];
+    members.push(node);
+    groups.set(key, members);
+    owner.set(node.id, members[0].id);
+  }
+  const people = [...groups.values()];
+  const representatives = people.map(([first, ...others]) => ({
+    ...first, host: first.host || others.some(node => node.host),
+    you: first.you || others.some(node => node.you),
+  }));
+  const links = new Map<string, RouteGraphEdge>();
+  const drawable = edges.filter(edge => edge.from !== edge.to && owner.has(edge.from) && owner.has(edge.to));
+  for (const edge of drawable) {
+    const from = owner.get(edge.from)!, to = owner.get(edge.to)!;
+    if (from === to) continue;
+    const key = JSON.stringify(undirected && from > to ? [to, from] : [from, to]);
+    const previous = links.get(key);
+    if (!previous || edge.selected && !previous.selected) {
+      links.set(key, { ...edge, from, to });
+    } else if (edge.selected && previous.selected) {
+      previous.ready = undirected ? previous.ready || edge.ready : previous.ready && edge.ready;
+    }
+  }
+  const visible = [...links.values()];
+  const { width, height, cards, lines } = routeGraphDrawing(representatives,
+    rootId && owner.get(rootId) || null, visible, containerWidth);
   const graphLabel = label ?? t("host.topology");
   return <div ref={routeRef} className="lr-route" role="group" aria-labelledby={titleId} tabIndex={0}>
     <span id={titleId} className="visually-hidden">{graphLabel}</span>
@@ -45,33 +68,23 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
       </defs>}
       {cards.map(({ person, box }) => <rect key={person.id} className="c3-route-card"
         x={box.left} y={box.top} width={box.right - box.left} height={box.bottom - box.top} rx="8" />)}
-      {drawable.map((edge, index) => <path key={index} d={tracePath(lines[index])}
+      {visible.map((edge, index) => <path key={index} d={tracePath(lines[index])}
         className={`lr-route-edge is-${edge.route ?? "p2p"}${edge.selected && edge.ready ? "" : " is-pending"}${edge.presentation ? " is-presentation" : ""}`}
         markerEnd={undirected ? undefined : `url(#${arrowId})`} />)}
-      {cards.map(({ person, members, contacts, x, box }) => <g key={person.id}>
+      {cards.map(({ person, x, box }) => <g key={person.id}>
         <foreignObject x={x - CARD_WIDTH / 2 + 2} y={box.top + 1} width={CARD_WIDTH - 4} height={HEADER_HEIGHT - 1}>
-          <div className="c3-route-person" data-you={!contacts.length && person.you || undefined}
+          <div className="c3-route-person" data-you={person.you || undefined}
             data-service={person.kind === "sfu" || undefined}>
             {person.kind === "person" && <PawnSvg centered color={participantColor(person.identity ?? person.id)} identity={person.identity}
-              host={members.some(node => node.host)} avatar={person.avatar} />}
+              host={person.host} avatar={person.avatar} />}
             {person.kind === "sfu" && <Glyph name="server" size={20} />}
             {person.kind === "endpoint" && <Glyph name="link" size={17} />}
             <span title={person.label}>{person.label}</span>
           </div>
         </foreignObject>
-        {contacts.map(node => {
-          const badge = ports.get(node.id)!.badge!;
-          return <foreignObject key={node.id} x={badge.x - BADGE_WIDTH / 2} y={badge.y - BADGE_HEIGHT / 2 + 1}
-            width={BADGE_WIDTH} height={BADGE_HEIGHT - 2}>
-            <div className="c3-route-endpoint" title={node.endpointLabel} data-you={node.you || undefined}>
-              <Glyph name={connectionEndpointIcon(node.endpointKind)} size={13} />
-              {node.endpointNumber}
-            </div>
-          </foreignObject>;
-        })}
       </g>)}
     </svg>}
-    <ul className="visually-hidden">
+    <details><summary>{t("host.details")}</summary><ul>
       {people.map(members => {
         const [person] = members;
         const describe = (node: RouteGraphNode) => <>
@@ -88,6 +101,6 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           ? <>{person.label}<ul>{members.map(node => <li key={node.id}>{describe(node)}</li>)}</ul></>
           : describe(person)}</li>;
       })}
-    </ul>
+    </ul></details>
   </div>;
 });

@@ -13,6 +13,15 @@ maintenance line.
 
 ### Active work
 
+- [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
+  simplest form that serves its product role. Review connection-pool leases,
+  path planning, discovery and admission, forwarding, encoding, watch and file
+  delivery, room storage and session lifetimes. Validate a replacement before
+  reshaping its owner; remove superseded state and work in the same change.
+- [ ] **Route selection during capacity changes.** Verify replacement through
+  an already confirmed relay when the source has no direct pair. Keep the
+  complete upstream path in the participant-first selection, including when
+  an existing branch traverses the site's service.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
@@ -39,6 +48,17 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
+- [ ] **Capture lifetime across App/Web versions.** Require the controlling
+  page to request retention across a Native session change. Older pages keep
+  session-bound capture. Verify that ordinary and retained captures remain
+  stoppable after rejoin, including when only Native signaling reconnects.
+- [ ] **Voice-overlay pointer entry.** Verify the first pointer activation of
+  the main-window overlay control with its tooltip visible. Keep opening,
+  editing, pinning and returning on the same window owner.
+- [ ] **App entry and invitation feedback.** Complete first approval without a
+  page reload, keep the App action label stable, and show pending link checks.
+  Distinguish public-address preparation from failure in room invitations using
+  the existing publisher state. Mobile entry responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Verify the opt-in timing report during a real delayed
@@ -420,12 +440,6 @@ maintenance line.
 
 ## Held By Owner
 
-- [ ] **Mechanism-level necessity audit.** Held until the owner schedules it.
-  Compare each mechanism with the simplest form that serves its product role.
-  The first batch is the connection pool and its leases, path
-  and tree planning, discovery and admission, the forwarding budget, the
-  encoding pool, watch and file delivery, the room writer and history, and
-  session lifecycles: wait for a mechanism's verdict before reshaping it.
 - [ ] **Browser/App pairing codes.** The owner declined a separate
   first-connection pairing step. App discovery is automatic and approval is
   per site.

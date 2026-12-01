@@ -620,6 +620,18 @@ impl PopupWindow {
             self.window.set_inner_size(caption::window_size(LogicalSize::new(304., 216.), controls));
         }
         self.window.set_always_on_top(true);
+        if pinned {
+            use tao::platform::windows::WindowExtWindows;
+            use windows::Win32::{
+                Foundation::{COLORREF, HWND},
+                UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA},
+            };
+            const PINNED_OVERLAY_ALPHA: u8 = 204; // 80% opacity on the desktop.
+            // Tao applies WS_EX_LAYERED for click-through and removes it on unlock.
+            // SAFETY: this popup owns the live HWND on the UI thread.
+            let hwnd = HWND(self.window.hwnd() as _);
+            let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), PINNED_OVERLAY_ALPHA, LWA_ALPHA) };
+        }
         if matches!(mode, popup::Mode::Editing) {
             self.window.set_focus();
             let _ = self.content.focus();
@@ -1256,7 +1268,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                             fragment.append_pair("site", &site.origin().ascii_serialization());
                         }
                         launcher.set_fragment(Some(&fragment.finish()));
-                        let window = Rc::new(popup::builder(window_builder()?, None, None, &controls)
+                        let window = Rc::new(popup::builder(window_builder()?, Some(LogicalSize::new(520.0, 400.0)), None, &controls)
                             .with_decorations(false).with_undecorated_shadow(true).build(target)?);
                         let popup = PopupWindow::new(window, None, true, main.content.environment(), page_events.clone(), pending.clone(), main.origins.clone(), &controls)?;
                         popup.content.load_url(launcher.as_str())?;

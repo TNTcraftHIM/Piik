@@ -265,7 +265,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
         clients: BTreeMap::new(),
-        invitation_origin: None,
+        invitation: super::Invitation::None,
         room_commands: None,
         storage: storage::DomainStorage::open(&path).unwrap(),
     };
@@ -348,7 +348,7 @@ fn retired_or_closing_connections_cannot_execute_queued_requests() {
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
         clients: BTreeMap::new(),
-        invitation_origin: None,
+        invitation: super::Invitation::None,
         room_commands: None,
         storage: storage::DomainStorage::open(Path::new(":memory:")).unwrap(),
     };
@@ -458,7 +458,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         authority: Authority::new("owner".into(), vec![]).unwrap(),
         clients: BTreeMap::new(),
         storage: directory_store,
-        invitation_origin: None,
+        invitation: super::Invitation::None,
         room_commands: None,
     };
     hub.storage.save_header(&hub.authority).unwrap();
@@ -1232,17 +1232,23 @@ fn an_invitation_that_changes_reaches_connected_sessions_and_closes_its_old_orig
     assert!(domain.allows_origin(own) && domain.allows_origin(first));
 
     // None for now: every session is told, with no address in the place of the one that went.
-    domain.set_invitation_origin(None).unwrap();
-    assert_eq!(invited(owner.drain()), [Value::Null]);
+    domain.set_invitation(super::Invitation::Preparing).unwrap();
+    let preparing = owner.drain();
+    assert!(preparing.iter().any(|event| event["state"]["invitationStatus"] == "preparing"));
+    assert_eq!(invited(preparing), [Value::Null]);
     assert!(domain.allows_origin(own) && !domain.allows_origin(first));
     // Saying the same again says nothing.
-    domain.set_invitation_origin(None).unwrap();
+    domain.set_invitation(super::Invitation::Preparing).unwrap();
     assert!(owner.drain().is_empty());
 
-    domain.set_invitation_origin(Some(second)).unwrap();
+    domain.set_invitation(super::Invitation::Unavailable).unwrap();
+    let failed = owner.drain();
+    assert!(failed.iter().any(|event| event["state"]["invitationStatus"] == "unavailable"
+        && event["state"]["invitationOrigin"].is_null()));
+    domain.set_invitation(super::Invitation::Available(second.into())).unwrap();
     assert_eq!(invited(owner.drain()), [json!(second)]);
     assert!(domain.allows_origin(second) && !domain.allows_origin(first));
-    assert!(domain.set_invitation_origin(Some("https://second.example/path")).is_err());
+    assert!(domain.set_invitation(super::Invitation::Available("https://second.example/path".into())).is_err());
 
     // A site given no other address invites people to the one it is served at.
     let plain = open(None);

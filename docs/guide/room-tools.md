@@ -19,7 +19,7 @@ a nickname, you can select **Skip** and edit your profile later.
 
 ## Choose your interface
 
-**Full** is the default. Choose **More options → Interface → Minimal** to keep the picture central.
+**Full** is the default. Choose **Minimal** in the room overview to keep the picture central.
 Use **Start sharing** from the site overview, select a source, then open the
 invitation beside the room name. The room list and chat open on demand.
 Both layouts keep controls for joined voice and the room tool.

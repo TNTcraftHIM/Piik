@@ -3,7 +3,7 @@
 mod stun;
 
 use super::{console::Console, stop_hosts, tunnel, ApiResult, App, Permission};
-use crate::{domain::Domain, web};
+use crate::{domain::{Domain, Invitation}, web};
 use axum::{extract::State, http::StatusCode, Json};
 use piik_channel_core::wire::HostingMode;
 use serde::{Deserialize, Serialize};
@@ -292,10 +292,15 @@ async fn publish(
     address: tunnel::Address,
 ) {
     let previous = domain.invitation_origin();
+    let invitation = match &address {
+        tunnel::Address::Published { origin, .. } => Invitation::Available(origin.clone()),
+        tunnel::Address::Acquiring => Invitation::Preparing,
+        tunnel::Address::Unavailable(_) => Invitation::Unavailable,
+    };
+    if let Err(error) = domain.set_invitation(invitation) {
+        eprintln!("App public address: {error}");
+    }
     if previous.as_deref() != address.origin() {
-        if let Err(error) = domain.set_invitation_origin(address.origin()) {
-            eprintln!("App public address: {error}");
-        }
         if let Some(retired) = &previous {
             let hosts: Vec<_> = {
                 let mut registry = app.registry.lock().await;
@@ -527,7 +532,7 @@ async fn run(
     if invitation.is_none() {
         // A site that opens without an address says so. Its own address is not one for other people.
         domain
-            .set_invitation_origin(None)
+            .set_invitation(if matches!(request.mode, Mode::Link) { Invitation::Preparing } else { Invitation::None })
             .map_err(|error| Failure::new("local-server", error))?;
     }
     let ready = Ready::new(

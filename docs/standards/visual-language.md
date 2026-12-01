@@ -231,8 +231,9 @@ for its current-room group, then lists other online people and offline people.
 Background forwarding and cached copies belong to connection and file details.
 The couch anchors the bottom of the central body. The personal area sits at the
 bottom of the left sidebar and sizes to its own controls. Sidebars collapse
-independently. The room-list control stays at the start of the site bar in both
-Full and Minimal.
+independently. Full places the room-list control in the list heading. Minimal and narrow
+rooms open the list beside the room name. The personal controls and site
+overview offer the Full and Minimal layout choice.
 Narrow layouts use temporary drawers without replacing those desktop preferences.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal
@@ -280,8 +281,9 @@ when supported, with the existing in-page panel as the named alternative. Its
 selected trigger returns the same content to the page on a second activation,
 as does closing the window.
 The compact Windows App voice overlay uses the same external window and
-represents the selected voice activity. In pinned mode it passes pointer input
-through to applications beneath it. Its controls in Piik own adjustment and
+represents the selected voice activity. It opens ready to move and adjust.
+Pinning makes it translucent and passes pointer input through to applications
+beneath it. Its controls in Piik own adjustment and
 dismissal, and closing the window preserves voice participation. Its optional
 chat overlay uses the selected voice room's interaction session. Chat visibility
 and appearance share one entry in the overlay's editing mode; pinned mode
@@ -297,12 +299,10 @@ An empty site with no saved interface choice offers a small inline suggestion
 below its primary room-creation action. Creation remains immediately usable.
 Each option previews the room navigation or picture focus. Confirming saves the
 selected view. Skipping keeps Full. The suggestion stays dismissed after reload.
-Existing rooms and room invitations continue directly. The ordinary
-**More options → Interface** control remains available afterward. The overview
-also offers the same immediate switch. The launcher's More options sets the
-initial view for new sites. An existing site keeps the choice saved on its own
-origin. Changing or dismissing the suggestion returns focus to the next primary
-action.
+Existing rooms and room invitations continue directly. The room overview and
+personal controls use the same immediate switch. Each site owns its layout choice
+and saves it on its own origin. The launcher handles site entry and hosting.
+Changing or dismissing the suggestion returns focus to the next primary action.
 
 Full is the default room layout. It keeps the room list and conversation in reach.
 Minimal puts sharing and playback first, with the room list and chat available on demand.

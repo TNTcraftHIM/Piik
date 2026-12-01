@@ -320,6 +320,12 @@ impl Drop for CaptureAudio {
         self.control.stop();
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CaptureLifetime {
+    NetworkSession,
+    PageControl,
+}
+
 #[derive(Clone)]
 pub struct CaptureScope {
     pub publication_id: Uuid,
@@ -396,6 +402,7 @@ enum LocalProducer {
 }
 #[cfg(feature = "capture")]
 struct CaptureProducer {
+    lifetime: CaptureLifetime,
     binding: watch::Sender<Option<CaptureBinding>>,
     target: crate::capture::Target,
     #[cfg(target_os = "windows")]
@@ -621,7 +628,7 @@ enum Input {
     #[cfg(all(test, feature = "capture"))]
     InstallCaptureFixture(CaptureScope, bool, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture", target_os = "windows"))]
-    InstallSelected(CaptureScope, oneshot::Sender<Result<SelectedFixture>>),
+    InstallSelected(CaptureScope, CaptureLifetime, oneshot::Sender<Result<SelectedFixture>>),
     Registrations(Vec<piik_channel_core::input::InputRegistration>),
     Update(
         Vec<PairInfo>,
@@ -652,7 +659,7 @@ enum Input {
         String,
         oneshot::Sender<Result<PreparedExternal>>,
     ),
-    CommitCapture(Uuid, oneshot::Sender<Result<CaptureInput>>),
+    CommitCapture(Uuid, CaptureLifetime, oneshot::Sender<Result<CaptureInput>>),
     CaptureCurrent(Uuid, bool, oneshot::Sender<bool>),
 }
 pub(crate) enum Event {
@@ -1036,8 +1043,8 @@ impl NativePeers {
                             send.await;
                         }
                         #[cfg(all(test, feature = "capture", target_os = "windows"))]
-                        Turn::Input(Input::InstallSelected(scope, done)) => {
-                            let _ = done.send(d.selected_fixture(scope));
+                        Turn::Input(Input::InstallSelected(scope, lifetime, done)) => {
+                            let _ = done.send(d.selected_fixture(scope, lifetime));
                         }
                         #[cfg(all(test, feature = "capture"))]
                         Turn::Input(Input::InstallCaptureFixture(scope, audio_only, installed)) => {
@@ -1079,8 +1086,8 @@ impl NativePeers {
                         Turn::Input(Input::PrepareCapture(scope, replaces, options, done)) => {
                             let _ = done.send(d.prepare_capture(scope, replaces, options).await);
                         }
-                        Turn::Input(Input::CommitCapture(id, done)) => {
-                            let _ = done.send(d.commit_capture(id).await);
+                        Turn::Input(Input::CommitCapture(id, lifetime, done)) => {
+                            let _ = done.send(d.commit_capture(id, lifetime).await);
                         }
                         #[cfg(feature = "capture")]
                         Turn::Input(Input::PrepareExternal(scope, replaces, offer, done)) => {
@@ -1239,9 +1246,9 @@ impl NativePeers {
             anyhow::bail!("capture_unavailable")
         }
     }
-    pub async fn commit_capture(&self, id: Uuid) -> Result<CaptureInput> {
+    pub async fn commit_capture(&self, id: Uuid, lifetime: CaptureLifetime) -> Result<CaptureInput> {
         let (tx, rx) = oneshot::channel();
-        self.input.send(Input::CommitCapture(id, tx)).await?;
+        self.input.send(Input::CommitCapture(id, lifetime, tx)).await?;
         rx.await?
     }
     pub async fn prepare_external(
@@ -1284,9 +1291,9 @@ impl NativePeers {
         Ok(ready.await?)
     }
     #[cfg(all(test, feature = "capture", target_os = "windows"))]
-    pub(crate) async fn selected_fixture(&self, scope: CaptureScope) -> Result<SelectedFixture> {
+    pub(crate) async fn selected_fixture(&self, scope: CaptureScope, lifetime: CaptureLifetime) -> Result<SelectedFixture> {
         let (done, result) = oneshot::channel();
-        self.input.send(Input::InstallSelected(scope, done)).await?;
+        self.input.send(Input::InstallSelected(scope, lifetime, done)).await?;
         result.await?
     }
 
@@ -1816,6 +1823,7 @@ impl Driver {
             PreparedSource {
                 scope,
                 producer: LocalProducer::Capture(CaptureProducer {
+                    lifetime: CaptureLifetime::NetworkSession,
                     binding,
                     target,
                     #[cfg(target_os = "windows")]
@@ -1851,10 +1859,10 @@ impl Driver {
         }
     }
 
-    async fn commit_capture(&mut self, id: Uuid) -> Result<CaptureInput> {
+    async fn commit_capture(&mut self, id: Uuid, lifetime: CaptureLifetime) -> Result<CaptureInput> {
         #[cfg(not(feature = "capture"))]
         {
-            let _ = id;
+            let _ = (id, lifetime);
             anyhow::bail!("capture_unavailable");
         }
         #[cfg(feature = "capture")]
@@ -1915,6 +1923,7 @@ impl Driver {
                     });
                 (target.screen_source(), input)
             } else {
+                anyhow::ensure!(lifetime == CaptureLifetime::NetworkSession, "capture_unavailable");
                 self.inputs.end_source(publication);
                 (
                     piik_channel_core::wire::ScreenSource {
@@ -1936,6 +1945,9 @@ impl Driver {
             self.relay.retain(&self.sources.keys().copied().collect());
             let capture = self.local_producers.get_mut(&id).unwrap();
             capture.selected = true;
+            if let Some(video) = capture.producer.capture_mut() {
+                video.lifetime = lifetime;
+            }
             let external = capture.producer.capture().is_none();
             let prepared = std::mem::take(&mut capture.prepared);
             // The new source is selected before waiting for the predecessor's cleanup.

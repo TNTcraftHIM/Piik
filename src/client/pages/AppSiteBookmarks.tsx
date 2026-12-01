@@ -118,9 +118,10 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       <label><span>{t("client.bookmarks.openInvitation")}</span>
         <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy || opening}
           aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} onChange={event => setAddress(event.target.value)} /></span></label>
-      <Btn icon="arrowRight" type="submit" size={render ? undefined : "compact"} tone={render ? "primary" : undefined} title="client.connect.openSite" cap="client.bookmarks.open" disabled={busy || opening} />
+      <Btn icon="arrowRight" type="submit" size={render ? undefined : "compact"} tone={render ? "primary" : undefined} title="client.connect.openSite" cap="client.bookmarks.open" busy={opening && !pending} disabled={busy || opening} />
     </form>
     {render && <p className="lr-launcher-invitation-hint">{t("client.launcher.invitationHint")}</p>}
+    {!pending && opening && <p role="status">{t("channel.siteEntry.checkingSite")}</p>}
     {!pending && openError && <p role="alert">{openError}</p>}
   </>;
   return <>
@@ -135,7 +136,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}
     {pending && <ChannelSettingsDialog compact closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
-        {windowNavigation && <p>{t("client.bookmarks.switchHint")}</p>}
+        {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : windowNavigation && <p>{t("client.bookmarks.switchHint")}</p>}
         {openError && <p role="alert">{openError}</p>}
         <div className="lr-site-bookmark-form-actions"><div>
           <Btn icon="x" size="compact" title="common.cancel" cap="common.cancel" disabled={opening} onClick={cancelNavigation} />

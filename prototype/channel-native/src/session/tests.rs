@@ -1631,7 +1631,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 // the real Session's pending room-authority acknowledgement.
                 session.pending_captures.insert(request_id.clone(), PendingCapture::Commit(CommitCapture {
                     scope: CaptureScope { publication_id, room_id: id.into(), binding_id: binding },
-                    capture_id: Uuid::new_v4(), replacing: false, retaining: false,
+                    capture_id: Uuid::new_v4(), lifetime: CaptureLifetime::NetworkSession, replacing: false, retaining: false,
                     video_settings: Some(Settings { degradation_preference: piik_channel_core::wire::DegradationPreference::Balanced,  width: 640, height: 360, fps: 30, bitrate: 5_000_000 }.into()), result,
                 }));
                 requests.push((
@@ -1986,11 +1986,17 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
         };
         let mut fixture = session.live.as_ref().unwrap().peers.selected_fixture(CaptureScope {
             publication_id: old_pub, room_id: "target".into(), binding_id: binding,
-        }).await?;
+        }, CaptureLifetime::PageControl).await?;
+        let baseline_pub = Uuid::new_v4();
+        let baseline = session.live.as_ref().unwrap().peers.selected_fixture(CaptureScope {
+            publication_id: baseline_pub, room_id: "target".into(), binding_id: binding,
+        }, CaptureLifetime::NetworkSession).await?;
+        state.publications.push(piik_channel_core::wire::PublicationInfo { id: baseline_pub, ..publication.clone() });
         state.publications.push(publication.clone());
         session.event(Event::State { state: state.clone() }, &mut socket).await?;
         session.release_network().await?;
         assert!(session.live.is_none() && !fixture.control.is_stopped());
+        assert!(baseline.control.is_stopped());
         if end == "offline_stop" { fixture.control.stop(); }
         let fresh = Uuid::new_v4();
         state.sessions.iter_mut().find(|s| s.id == old).unwrap().id = fresh;

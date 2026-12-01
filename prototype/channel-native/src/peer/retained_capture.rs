@@ -127,7 +127,7 @@ impl RetainedCaptures {
 
 impl Driver {
     #[cfg(all(test, target_os = "windows"))]
-    pub(super) fn selected_fixture(&mut self, scope: CaptureScope) -> Result<SelectedFixture> {
+    pub(super) fn selected_fixture(&mut self, scope: CaptureScope, lifetime: CaptureLifetime) -> Result<SelectedFixture> {
         let publication = scope.publication_id;
         let producer = crate::media::local::tests::selected_video(publication)?;
         let id = producer.video;
@@ -143,6 +143,7 @@ impl Driver {
                 prepared: vec![],
                 ended: completion,
                 producer: LocalProducer::Capture(CaptureProducer {
+                    lifetime,
                     target: crate::capture::Target {
                         kind: crate::capture::TargetKind::Display,
                         source_id: "1".into(),
@@ -175,7 +176,7 @@ impl Driver {
             .local_producers
             .iter()
             .filter_map(|(id, c)| {
-                (c.selected && c.producer.capture().is_some() && !c.producer.is_stopped())
+                (c.selected && c.producer.capture().is_some_and(|video| video.lifetime == CaptureLifetime::PageControl) && !c.producer.is_stopped())
                     .then_some(*id)
             })
             .collect();

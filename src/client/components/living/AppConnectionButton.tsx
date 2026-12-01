@@ -79,7 +79,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     const refresh = async (returned = false) => {
       if (!available) return;
       if (pending.current) {
-        if (returned && isClientActivated()) pending.current.recheck?.();
+        if (returned) pending.current.recheck?.();
         return;
       }
       if (automaticFailed.current && !connected) return;
@@ -285,7 +285,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     waking: "client.connect.returnToBrowser",
     busy: "client.connect.discovering",
     approving: "client.connect.approving",
-    ready: connected === false ? "client.connect.action" : "client.connect.manage",
+    ready: connected === false ? "client.connect.action" : "client.connect.ready",
   } as const)[state]);
   const navigationDiagnosis = isAppConnectionIssue(navigationIssue)
     ? diagnoseChannelFact({ area: "app", state: navigationIssue }) : null;
@@ -316,7 +316,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       }} disabled={!available}>
       <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : failed ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
-      <span className="lr-cap">{siteAction ? controlLabel : "App"}</span>
+      <span className="lr-cap">App</span>
     </button>
   </Tooltip>
     {ready && management && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(management.url)}

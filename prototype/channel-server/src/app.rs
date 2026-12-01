@@ -49,7 +49,7 @@ use piik_channel_native::{
     capture::{CaptureOptions, EncodingExecution, Settings, Target, VideoCodec, VideoCodecMode},
     input::{Desktop, Mode, SourceView},
     peer::{
-        CaptureAudio, CaptureLease, ExternalLease, SourceAudioSettings, SourceAudioState,
+        CaptureAudio, CaptureLease, CaptureLifetime, ExternalLease, SourceAudioSettings, SourceAudioState,
         SourceMicrophoneSettings,
     },
     session::{
@@ -1395,6 +1395,10 @@ enum Operation {
         #[serde(default)]
         show_capture_border: bool,
     },
+    CommitRetainedCapture {
+        publication_id: Uuid,
+        capture_id: Uuid,
+    },
     CommitCapture {
         publication_id: Uuid,
         capture_id: Uuid,
@@ -2617,10 +2621,12 @@ async fn connection(
                             }
                         }
                     }
-                    Operation::CommitCapture {
-                        publication_id,
-                        capture_id,
-                    } => {
+                    Operation::CommitCapture { publication_id, capture_id }
+                    | Operation::CommitRetainedCapture { publication_id, capture_id } => {
+                        let lifetime = match request.operation {
+                            Operation::CommitRetainedCapture { .. } => CaptureLifetime::PageControl,
+                            _ => CaptureLifetime::NetworkSession,
+                        };
                         let candidate = captures.get_mut(&publication_id).and_then(|capture| {
                             let pending = capture.pending.as_mut()?;
                             let lease = pending.phase.prepared()?;
@@ -2641,7 +2647,7 @@ async fn connection(
                                 capture_starts.push(
                                     async move {
                                         let result = Abortable::new(
-                                            commit_capture(&commands, lease, replacing),
+                                            commit_capture(&commands, lease, replacing, lifetime),
                                             registration,
                                         )
                                         .await
@@ -3075,6 +3081,7 @@ async fn commit_capture(
     commands: &mpsc::Sender<HostCommand>,
     mut lease: SourceLease,
     replacing: bool,
+    lifetime: CaptureLifetime,
 ) -> Result<SourceLease> {
     anyhow::ensure!(!lease.is_stopped(), "capture_cancelled");
     let capture = lease.capture();
@@ -3084,6 +3091,7 @@ async fn commit_capture(
         HostCommand::CommitCapture(CommitCapture {
             scope: lease.scope().clone(),
             capture_id: lease.id(),
+            lifetime,
             replacing,
             retaining,
             video_settings,

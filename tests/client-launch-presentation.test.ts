@@ -129,28 +129,18 @@ describe("App presentation handoff authority", () => {
     expect(env.saved()).toEqual([null, null]);
   });
 
-  it.each([undefined, "full"] as const)("seeds a new site and preserves an existing layout (%s)", async saved => {
+  it.each([undefined, "full", "minimal"] as const)("leaves the site's layout choice (%s) with the site", async saved => {
     const env = browser();
     const { readRoomPreferences, saveRoomPreferences } = await import("../src/client/lib/room-preferences");
     if (saved) saveRoomPreferences({ roomLayout: saved });
     const { clientLaunchURL } = await import("../src/client/lib/app-launch");
     env.page.location = new URL(clientLaunchURL("https://site.example/#room=living", {
-      lang: "en", theme: null, roomLayout: "minimal",
+      lang: "en", theme: null,
     }));
-    expect(new URLSearchParams(env.page.location.hash.slice(1)).get("piik-layout")).toBe("minimal");
     expect(env.page.location.searchParams.has("piik-preferences")).toBe(false);
     await import("../src/client/channel/bootstrap");
-    expect(readRoomPreferences("roomLayout")).toBe(saved ?? "minimal");
+    expect(readRoomPreferences("roomLayout")).toBe(saved);
     expect(env.page.location.href).toBe("https://site.example/#room=living");
-  });
-
-  it("clears an incoming layout when the launcher has no saved choice", async () => {
-    const env = browser();
-    const { clientLaunchURL, takeClientLaunchBootstrap } = await import("../src/client/lib/app-launch");
-    env.page.location = new URL(clientLaunchURL("https://site.example/#room=living&piik-layout=minimal", { lang: "en", theme: null }));
-    expect(new URLSearchParams(env.page.location.hash.slice(1)).has("piik-layout")).toBe(false);
-    expect(takeClientLaunchBootstrap()?.roomLayout).toBeUndefined();
-    expect(env.page.location.hash).toBe("#room=living");
   });
 
   it("consumes presentation and runtime port while preserving the destination fragment", async () => {

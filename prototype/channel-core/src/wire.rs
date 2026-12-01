@@ -1225,6 +1225,9 @@ pub struct Snapshot {
     /// with its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitation_origin: Option<String>,
+    /// Additional information when a temporary address has not been published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation_status: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
