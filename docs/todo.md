@@ -75,9 +75,6 @@ maintenance line.
   entries, rewritten output and overlapping snapshots across the App and byte
   receiver. Resolve allocation failure at the reader owner without restoring an
   unsupported document-size cutoff. Check source retirement and cancellation.
-- [ ] **Native sidebar alignment acceptance.** Verify the shared Piika,
-  navigation and room-mark column, separators and hover/focus states in the
-  matching Native package, across Full/Minimal and expanded/collapsed layouts.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
   history ownership, operation feedback, capture, embed

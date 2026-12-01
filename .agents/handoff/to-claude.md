@@ -12,7 +12,10 @@ The newer sidebar alignment repair is outside that freeze. It removes the
 Piika-specific baseline wrappers and width overrides, uses shared embedded
 button states, and aligns the navigation/room marks and frame edges from one
 rail inset. Full/Minimal in both themes, reversal and reduced motion were
-checked in Chrome; matching Native-package presentation remains in TODO.
+checked in Chrome. Actual Native review found and fixed the short site cell
+under a two-line header and a Native-only z-index override hiding the Minimal
+site controls. The corrected Web files were exercised in the real `52c7d22e`
+App, whose Native production sources are unchanged by this CSS repair.
 
 ## Integrated work
 

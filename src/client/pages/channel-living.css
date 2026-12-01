@@ -249,7 +249,7 @@
   padding-inline: var(--rail-action-inset) 8px;
   background: var(--surface-frame);
 }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { display: flex; justify-content: flex-start; gap: 0; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { grid-template-columns: max-content; gap: 0; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-name { display: none; }
 [data-layout="living"][data-sidebars="rail"][data-room-list-open] .c3-site-identity {
   z-index: 3;
@@ -306,6 +306,10 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 /* The stage takes its final column immediately. The header and sidebar share the animated edge. */
 .c3-shell[data-layout="living"][data-sidebars="rail"][data-room-list-open] { --room-list-edge: var(--room-list); }
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-site-identity {
+  /* Keep the site controls on the first heading line when the room toolbar wraps. */
+  height: auto;
+  grid-template-rows: var(--heading-line);
+  align-content: start;
   overflow: clip;
   width: var(--room-list-edge);
 }
