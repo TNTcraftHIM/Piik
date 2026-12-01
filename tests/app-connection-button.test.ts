@@ -59,16 +59,15 @@ describe("shared App connection entry", () => {
     expect(render(null)).not.toContain("intent://app");
   });
 
-  it("uses one native link to open update management without another discovery click", () => {
+  it("opens the release download and offers a mirror", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(AppReleaseNotice, {
       update: { kind: "update-available", version: "v3.1.0", revision: "b".repeat(40),
         url: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0",
         releaseURL: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0" },
-      managementURL: "http://127.0.0.1:39721/client",
     }));
-    expect(html).toContain('href="http://127.0.0.1:39721/client" target="_blank" rel="noopener noreferrer" aria-label="Update in App"');
-    expect(html).not.toContain("?site=");
+    expect(html).toContain('href="https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0"');
+    expect(html).toContain("https://atomgit.com/TNTcraftHIM/Piik/releases");
   });
 
   it("keeps an unconnected owner discoverable even after App permission is verified", () => {
@@ -87,13 +86,13 @@ describe("shared App connection entry", () => {
     }
   });
 
-  it("offers bookmarks directly from verified management without update support or another connection click", () => {
+  it("offers bookmarks directly from verified management without another connection click", () => {
     setCopy({ lang: "en" });
     vi.stubGlobal("window", { location: { origin: "https://site.example" } });
     vi.mocked(useState).mockReturnValueOnce(["ready", vi.fn()])
       .mockReturnValueOnce([false, vi.fn()]).mockReturnValueOnce([false, vi.fn()])
       .mockReturnValueOnce([undefined, vi.fn()])
-      .mockReturnValueOnce([{ url: "http://127.0.0.1:39721/client", updateSupported: false }, vi.fn()]);
+      .mockReturnValueOnce(["http://127.0.0.1:39721/client", vi.fn()]);
     const html = renderToStaticMarkup(createElement(AppConnectionButton, { connected: true }));
     expect(html).toContain('target="_blank" rel="noopener noreferrer" aria-label="Manage sites"');
     expect(html).toContain("bookmarks=1");
@@ -368,11 +367,11 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
     navigationIssue = update(navigationIssue);
   };
   const setBuild = vi.fn();
-  const setManagement = vi.fn();
+  const setManagementURL = vi.fn();
   const activateClient = vi.fn();
   const onConnected = vi.fn();
   const operation = runInNewContext(executable, {
-    automatic, automaticFailed: { current: false }, connectedPort, window, document, pending, healthCheck, help, showHelp, setState, isAppConnectionIssue, setAutomaticHint: vi.fn(), setManagement, setBuild, activateClient, onConnected, AbortController, URL, URLSearchParams,
+    automatic, automaticFailed: { current: false }, connectedPort, window, document, pending, healthCheck, help, showHelp, setState, isAppConnectionIssue, setAutomaticHint: vi.fn(), setManagementURL, setBuild, activateClient, onConnected, AbortController, URL, URLSearchParams,
     wakeURL: android ? "intent://app#Intent;scheme=piik;package=tv.piik.android;end" : null,
     state, connected, available, ready: state === "ready" && connected !== false, setNavigationIssue, isClientActivated: () => activated,
     discovery: discovery ?? { health: native.discoverNativeHealth, connect: native.discoverNativeConnect,
@@ -389,7 +388,7 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
   }
   const activateElsewhere = () => { activated = true; window.dispatchEvent(new Event("activation")); };
   const openApproval = async () => { await operation.connect(); await operation.connect(); };
-  return { ...operation, openApproval, popup, window, document, native, pending, help, showHelp, setState, setBuild, setManagement, activateClient, activateElsewhere, onConnected, message,
+  return { ...operation, openApproval, popup, window, document, native, pending, help, showHelp, setState, setBuild, setManagementURL, activateClient, activateElsewhere, onConnected, message,
     get navigationIssue() { return navigationIssue; } };
 }
 
@@ -412,11 +411,11 @@ describe("App connection approval", () => {
     page.native.discoverNativeHealth.mockResolvedValue({ managementURL: "http://127.0.0.1:39721/client" });
     page.window.dispatchEvent(new Event("focus"));
     await settle();
-    expect(page.setManagement).toHaveBeenLastCalledWith({ url: "http://127.0.0.1:39721/client", updateSupported: false });
+    expect(page.setManagementURL).toHaveBeenLastCalledWith("http://127.0.0.1:39721/client");
     page.native.discoverNativeHealth.mockResolvedValue(null);
     page.window.dispatchEvent(new Event("focus"));
     await settle();
-    expect(page.setManagement).toHaveBeenLastCalledWith(undefined);
+    expect(page.setManagementURL).toHaveBeenLastCalledWith(undefined);
     page.cleanup();
   });
 
@@ -490,8 +489,8 @@ describe("App connection approval", () => {
       expect(page.onConnected.mock.calls[0]![0].port).toBe(first);
       const connectedPage = mount(true, "idle", false, true, channelAppDiscovery, false, true, null, first);
       try {
-        await vi.waitFor(() => expect(connectedPage.setManagement).toHaveBeenCalled());
-        expect(connectedPage.setManagement).toHaveBeenLastCalledWith({ url: `http://127.0.0.1:${first}/client`, updateSupported: false });
+        await vi.waitFor(() => expect(connectedPage.setManagementURL).toHaveBeenCalled());
+        expect(connectedPage.setManagementURL).toHaveBeenLastCalledWith(`http://127.0.0.1:${first}/client`);
       } finally { connectedPage.cleanup(); }
     } finally { page.cleanup(); }
   });

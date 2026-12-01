@@ -57,11 +57,11 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const automaticFailed = useRef(false);
   const [automaticHint, setAutomaticHint] = useState(false);
   const [build, setBuild] = useState<AppReleaseIdentity>();
-  const [management, setManagement] = useState<{ url: string; updateSupported: boolean }>();
+  const [managementURL, setManagementURL] = useState<string>();
   const [navigationIssue, setNavigationIssue] = useState<AppNavigationIssue | null>(null);
   const { update: release, refresh: checkRelease } = useReleaseUpdate(build);
-  function rememberBuild(health: (Partial<AppReleaseIdentity> & { updateSupported?: boolean; managementURL?: string }) | null) {
-    setManagement(health?.managementURL ? { url: health.managementURL, updateSupported: health.updateSupported === true } : undefined);
+  function rememberBuild(health: (Partial<AppReleaseIdentity> & { managementURL?: string }) | null) {
+    setManagementURL(health?.managementURL);
     setBuild(health?.version && health.revision
       ? { version: health.version, revision: health.revision, packageTarget: health.packageTarget } : undefined);
   }
@@ -319,7 +319,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       <span className="lr-cap">App</span>
     </button>
   </Tooltip>
-    {ready && management && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(management.url)}
+    {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
       target="_blank" rel="noopener noreferrer" aria-label={t("client.launcher.manageSites")}>
       <Glyph name="star" size={16} /><span className="lr-cap">{t("client.launcher.manageSites")}</span>
     </a>}
@@ -347,7 +347,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         <span>{t("client.launch.version", { version: build.version })}</span>
 
       </p>}
-      {update && <AppReleaseNotice update={update} managementURL={management?.updateSupported ? management.url : undefined} />}
+      {update && <AppReleaseNotice update={update} />}
       <div className="lr-app-connect-actions">
         {!ready && state !== "busy" && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>
           <Glyph name={state === "approval" ? "arrowRight" : "refresh"} size={16} /><span>{t(diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry"))}</span>

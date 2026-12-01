@@ -15,8 +15,7 @@ mod hosted;
 mod sites;
 #[path = "app_tunnel.rs"]
 mod tunnel;
-#[path = "app_update.rs"]
-pub mod update;
+
 #[path = "app_voice_shortcuts.rs"]
 mod voice_shortcuts;
 #[path = "app_whip.rs"]
@@ -111,7 +110,6 @@ pub struct Config {
     pub window_navigation: Option<WindowNavigation>,
     pub cloudflared: PathBuf,
     pub ice_servers: Vec<Value>,
-    pub update: update::Config,
 }
 struct Permission {
     data_id: Uuid,
@@ -193,7 +191,6 @@ struct App {
     desktop: Desktop,
     voice_shortcuts: voice_shortcuts::Owner,
     external_inputs: whip::Inputs,
-    update: update::Owner,
     capture_targets: CaptureTargetReader,
     capture_microphones: CaptureTargetReader,
 }
@@ -409,7 +406,6 @@ impl App {
         if let Some(launch) = self.launch.lock().await.take() {
             launch.close().await;
         }
-        self.update.shutdown().await;
     }
 }
 async fn stop_hosts(hosts: Vec<Host>) {
@@ -518,8 +514,6 @@ pub(crate) async fn serve_owned(
     let bundles = web::bundle_routes(&config.assets)?;
     let assets =
         web::static_files(ServeDir::new(&config.assets).fallback(web::document(index.clone())));
-    let closing = watch::channel(false).0;
-    let update = update::Owner::new(&config, closing.clone());
     let app = Arc::new(App {
         desktop: Desktop::new(),
         external_inputs: whip::Inputs::default(),
@@ -536,9 +530,8 @@ pub(crate) async fn serve_owned(
             hosts: BTreeMap::new(),
             local: None,
         }),
-        closing,
+        closing: watch::channel(false).0,
         launch: Mutex::new(None),
-        update,
     });
     // A site that has never started has no record, and so nothing to start with the App.
     if matches!(startup_intent, sites::StartupIntent::Owned) {
@@ -571,10 +564,6 @@ pub(crate) async fn serve_owned(
         )
         .route("/api/client-launcher/open", post(open_window))
         .route("/api/client-launcher/website-permissions", post(reset_website_permissions))
-        .route(
-            "/api/client-launcher/update",
-            get(update_state).post(update_request),
-        )
         .route(
             "/api/client-launcher/debug/export",
             post(diagnostics::export),
@@ -868,7 +857,7 @@ async fn discovery(State(app): State<Arc<App>>) -> Json<Value> {
 async fn health(State(app): State<Arc<App>>) -> Json<Value> {
     let mut state = json!({"service":SERVICE,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"port":app.port,"token":app.token,
         "version":BUILD_VERSION,"revision":BUILD_REVISION,"packageTarget":PACKAGE_TARGET,
-        "windowNavigation":app.config.window_navigation.is_some(),"updateSupported":app.update.supported()});
+        "windowNavigation":app.config.window_navigation.is_some()});
     if app.config.page_player.is_some() {
         state["pagePlayer"] = json!(true);
     }
@@ -1118,28 +1107,6 @@ async fn reset_website_permissions(
     launcher_state(&registry, app.port)
         .map(Json)
         .map_err(operation_failure)
-}
-async fn update_state(State(app): State<Arc<App>>) -> Json<update::View> {
-    Json(app.update.view())
-}
-async fn update_request(
-    State(app): State<Arc<App>>,
-    Json(request): Json<update::Request>,
-) -> std::result::Result<Json<update::View>, (StatusCode, Json<Value>)> {
-    app.update
-        .request(request)
-        .await
-        .map(Json)
-        .map_err(|detail| {
-            (
-                if detail == "invalid-release" {
-                    StatusCode::BAD_REQUEST
-                } else {
-                    StatusCode::CONFLICT
-                },
-                Json(json!({"detail":detail})),
-            )
-        })
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3215,7 +3182,6 @@ mod lifecycle_tests {
                 window_navigation: None,
                 cloudflared: PathBuf::new(),
                 ice_servers: vec![],
-                update: Default::default(),
             },
             port: 0,
             token: "owned".into(),
@@ -3256,7 +3222,6 @@ mod lifecycle_tests {
                 ..Default::default()
             },
             voice_shortcuts: voice_shortcuts::Owner::default(),
-            update: update::Owner::disabled(),
         });
         // The Native readiness producer is held before Welcome/bindings. Restoring
         // a retained runtime must not wait for that remote fact in the Domain loop.
@@ -3696,7 +3661,6 @@ mod lifecycle_tests {
                 window_navigation: None,
                 cloudflared: PathBuf::new(),
                 ice_servers: vec![],
-                update: Default::default(),
             },
             port: address.port(),
             token: "owned".into(),
@@ -3714,7 +3678,6 @@ mod lifecycle_tests {
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
             voice_shortcuts: voice_shortcuts::Owner::default(),
-            update: update::Owner::disabled(),
         });
         let server_app = app.clone();
         let server = tokio::spawn(async move {
@@ -3899,7 +3862,6 @@ mod lifecycle_tests {
             open_browser: false, terminal_notice: None, page_player: None,
             website_permission_reset: Some(Arc::new(move |_, reply| requests.send(reply).is_ok())),
             window_navigation: None, cloudflared: PathBuf::new(), ice_servers: vec![],
-            update: Default::default(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -3943,7 +3905,6 @@ mod lifecycle_tests {
             window_navigation: None,
             cloudflared: PathBuf::new(),
             ice_servers: vec![],
-            update: Default::default(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -4035,7 +3996,7 @@ mod lifecycle_tests {
             data_root: directory.path().into(), assets: directory.path().into(),
             open_browser: false, terminal_notice: None, page_player: None,
             website_permission_reset: None, window_navigation: None,
-            cloudflared: PathBuf::new(), ice_servers: vec![], update: Default::default(),
+            cloudflared: PathBuf::new(), ice_servers: vec![],
         };
         let (ready, entry) = oneshot::channel();
         let (stop, stopped) = oneshot::channel();
@@ -4120,7 +4081,6 @@ mod lifecycle_tests {
                 })),
                 cloudflared: PathBuf::new(),
                 ice_servers: vec![],
-                update: Default::default(),
             },
             port: address.port(),
             token: "test".into(),
@@ -4138,7 +4098,6 @@ mod lifecycle_tests {
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
             voice_shortcuts: voice_shortcuts::Owner::default(),
-            update: update::Owner::disabled(),
         });
         let router = Router::new()
             .route(
@@ -4442,7 +4401,6 @@ mod lifecycle_tests {
                 window_navigation: None,
                 cloudflared: PathBuf::new(),
                 ice_servers: vec![],
-                update: Default::default(),
             },
             port: address.port(),
             token: "test".into(),
@@ -4460,7 +4418,6 @@ mod lifecycle_tests {
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
             voice_shortcuts: voice_shortcuts::Owner::default(),
-            update: update::Owner::disabled(),
         });
         let router = Router::new()
             .route("/api/client-launcher", get(launcher))
@@ -4700,7 +4657,6 @@ mod lifecycle_tests {
                     window_navigation: None,
                     cloudflared: PathBuf::new(),
                     ice_servers: vec![],
-                    update: Default::default(),
                 },
                 port: 39731,
                 token: "test".into(),
@@ -4723,7 +4679,6 @@ mod lifecycle_tests {
                 capture_targets: CaptureTargetReader::default(),
                 capture_microphones: CaptureTargetReader::default(),
                 voice_shortcuts: voice_shortcuts::Owner::default(),
-                update: update::Owner::disabled(),
             })
         };
         let first = app(old);
@@ -4932,7 +4887,6 @@ mod lifecycle_tests {
                 window_navigation: None,
                 cloudflared: PathBuf::new(),
                 ice_servers: vec![],
-                update: Default::default(),
             },
             port: address.port(),
             token: "test".into(),
@@ -4950,7 +4904,6 @@ mod lifecycle_tests {
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
             voice_shortcuts: voice_shortcuts::Owner::default(),
-            update: update::Owner::disabled(),
         });
         // Observe the actual HTTP handler future being dropped, without replacing
         // its production approval/retirement work with a test implementation.

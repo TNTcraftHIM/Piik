@@ -248,7 +248,6 @@ fn worker_finishes_after_headless_close() -> Result<()> {
         window_navigation: None,
         cloudflared: Default::default(),
         ice_servers: vec![],
-        update: Default::default(),
     };
     let mut events = EventLoopBuilder::with_user_event().with_any_thread(true).build();
     let mut core = Core::start(config, Some(0), events.create_proxy(), false)?;

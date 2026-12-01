@@ -4,8 +4,7 @@ import { z } from "zod";
 import { BrandMark, BrandLockup } from "../components/living/BrandMark";
 import { HintComic } from "../components/living/hints";
 import { LoadingStatus } from "../components/living/WaitingStatus";
-import { AppReleaseNotice, AppUpdateStatus } from "../components/living/AppReleaseNotice";
-import { useAppUpdate } from "../lib/use-app-update";
+import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
@@ -92,10 +91,7 @@ export function AppLauncherPage() {
     return address.origin;
   })();
   const build = serverState;
-  const appUpdate = useAppUpdate();
-  const operation = appUpdate.view?.operationId && appUpdate.view.version && appUpdate.view.revision
-    ? { version: appUpdate.view.version, revision: appUpdate.view.revision } : undefined;
-  const { update } = useReleaseUpdate(build, operation);
+  const { update } = useReleaseUpdate(build);
   const version = build?.version === "development" && /^[a-f0-9]{40}$/i.test(build.revision)
     ? `${build.version} (${build.revision.slice(0, 7)})` : build?.version;
   const [bookmarksOnly] = useState(() => new URLSearchParams(location.search).has("bookmarks") || new URLSearchParams(location.hash.slice(1)).has("open"));
@@ -470,8 +466,7 @@ export function AppLauncherPage() {
               <span>{t("client.launch.publicAddress")}</span>{" "}
               <a href={serverState.publicOrigin} target="_blank" rel="noopener noreferrer">{serverState.publicOrigin}</a>
             </p>}
-            {update ? <AppReleaseNotice update={update} native={appUpdate.view ? { ...appUpdate, view: appUpdate.view } : undefined} />
-              : appUpdate.view && (appUpdate.view.operationId || appUpdate.error) && <AppUpdateStatus {...appUpdate} view={appUpdate.view} />}
+            {update && <AppReleaseNotice update={update} />}
         </LauncherWorkspace>} />}
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}

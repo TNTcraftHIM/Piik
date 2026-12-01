@@ -7,15 +7,6 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { Tooltip } from "./Tooltip";
 import { Btn } from "./primitives";
-import { LoadingStatus } from "./WaitingStatus";
-import type { AppUpdateAction, AppUpdateView } from "../../lib/use-app-update";
-
-export interface AppUpdateControls {
-  view: AppUpdateView;
-  busy: boolean;
-  error: boolean;
-  act(command: AppUpdateAction): void;
-}
 
 const labels: Record<ReleaseUpdateNotice["kind"], CopyKey> = {
   "update-available": "client.update.available",
@@ -24,9 +15,7 @@ const labels: Record<ReleaseUpdateNotice["kind"], CopyKey> = {
   "official-release": "client.update.official",
 };
 
-export function AppReleaseNotice({ update, native, managementURL }: {
-  update: ReleaseUpdateNotice; native?: AppUpdateControls; managementURL?: string;
-}) {
+export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
   const { lang, t } = useCopy();
   const warningId = useId();
   const [viewedRelease, setViewedRelease] = useState<ReleaseUpdateNotice | null>(null);
@@ -34,9 +23,6 @@ export function AppReleaseNotice({ update, native, managementURL }: {
   const headline = update.headline?.[chineseOrEnglish(lang) === "zh" ? "zh-CN" : "en"];
   const label = `${t(labels[update.kind])} ${update.version}`;
   const caption = major || update.kind === "update-available" ? t("client.update.download", { version: update.version }) : label;
-  const automatic = native && native.view.state !== "unavailable";
-  const active = automatic && native.view.operationId && native.view.state !== "idle";
-  const canDownload = automatic && !active && update.revision && (update.kind === "update-available" || major);
   return <><div className="lr-client-release">
     {major && <button id={warningId} className="lr-client-release-warning" type="button"
       onClick={() => setViewedRelease(update)} aria-haspopup="dialog" aria-label={t("client.update.majorHint")}>
@@ -49,23 +35,14 @@ export function AppReleaseNotice({ update, native, managementURL }: {
     <div className="lr-client-release-actions">
       <Btn icon="book" title="client.update.notes" cap="client.update.notes" size="compact" quiet
         onClick={() => setViewedRelease(update)} />
-      {canDownload ? <Btn icon="arrowDown" title={{ text: caption }} cap={{ text: caption }}
-        busy={native.busy} disabled={native.busy} tone="primary"
-        onClick={() => native.act({ action: "download", version: update.version, revision: update.revision! })} />
-        : managementURL ? <a className="lr-btn" href={managementURL} target="_blank" rel="noopener noreferrer" aria-label={t("client.update.manage")}>
-          <Glyph name="window" size={17} /><span>{t("client.update.manage")}</span>
-        </a>
-        : !active && <Tooltip kind="update-available" text={major ? t("client.update.majorHint") : label}>
+      <Tooltip kind="update-available" text={major ? t("client.update.majorHint") : label}>
         <a className="lr-btn lr-client-update" href={update.url} target="_blank" rel="noopener noreferrer"
           aria-label={label} aria-describedby={major ? warningId : undefined}>
           <Glyph name={major ? "alert" : "arrowUp"} size={17} />
           <span>{caption}</span>
-
         </a>
-      </Tooltip>}
+      </Tooltip>
     </div>
-    {native && <AppUpdateStatus {...native} />}
-    {native?.view.state === "unavailable" && (major || update.kind === "update-available") && <p className="lr-app-update-manual">{t("client.update.manualHint")}</p>}
     <a className="lr-client-release-mirror" href="https://atomgit.com/TNTcraftHIM/Piik/releases"
       target="_blank" rel="noopener noreferrer" aria-label={t("client.update.downloads")}>
       {t("client.update.downloads")}
@@ -74,38 +51,6 @@ export function AppReleaseNotice({ update, native, managementURL }: {
   </div>
     {viewedRelease && <AppReleaseNotes update={viewedRelease} onClose={() => setViewedRelease(null)} />}
   </>;
-}
-
-export function AppUpdateStatus({ view, busy, error, act }: AppUpdateControls) {
-  const { t } = useCopy();
-  const active = view.operationId && view.state !== "idle" && view.state !== "unavailable";
-  const downloading = view.state === "downloading";
-  const ready = view.state === "ready";
-  const failed = view.state === "failed";
-  const status = downloading ? "client.update.downloading" : ready ? "client.update.ready"
-    : view.state === "installing" ? "client.update.installing" : "client.update.failed";
-  const received = view.receivedBytes ?? 0;
-  return <div className="lr-app-update-status">
-    {active && <>
-      {(downloading || view.state === "installing") ? <LoadingStatus label={status} />
-        : <p role="status"><Glyph name={failed ? "alert" : "check"} size={18} /> <span>{t(status)}</span></p>}
-      <strong>{view.version}</strong>
-      {downloading && <>
-        <progress aria-label={t(status)} max={view.totalBytes} value={view.totalBytes ? received : undefined} />
-        <span className="lr-app-update-bytes">{(received / 1048576).toFixed(1)}{view.totalBytes ? ` / ${(view.totalBytes / 1048576).toFixed(1)}` : ""} MiB</span>
-      </>}
-      {ready && <p>{t("client.update.restartHint")}</p>}
-      {downloading && <p>{t("client.update.continueHint")}</p>}
-      <div className="lr-client-release-actions">
-        {ready && <Btn icon="refresh" title="client.update.install" cap="client.update.install" tone="primary" busy={busy} disabled={busy}
-          hint="warning" hintText="client.update.restartHint"
-          onClick={() => act({ action: "install", operationId: view.operationId! })} />}
-        {(downloading || ready || failed) && <Btn icon="x" title={failed ? "common.close" : "common.cancel"} cap={failed ? "common.close" : "common.cancel"}
-          disabled={busy} onClick={() => act({ action: "cancel", operationId: view.operationId! })} />}
-      </div>
-    </>}
-    {error && <p role="alert">{t("client.update.commandFailed")}</p>}
-  </div>;
 }
 
 function AppReleaseNotes({ update, onClose }: { update: ReleaseUpdateNotice; onClose(): void }) {

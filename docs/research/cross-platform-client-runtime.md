@@ -191,8 +191,7 @@ active room's address.
 ## 3.0 App Update Delivery
 
 [App download and installation](../standards/versioning.md#app-download-and-installation)
-defines the distribution and recovery contract, and the Windows App uses the
-[signed update index](../operations/github.md#app-update-signing).
+defines release notices and manual package downloads.
 [Tauri's updater](https://v2.tauri.app/plugin/updater/) supplies signing and
 installer semantics, but its host and installer layout do not fit the existing
 Wry portable bundle. [CC Switch's update interface](https://github.com/farion1231/cc-switch/blob/3c76d3bda670297dd8c27d7d9be9b18a4c9143f5/src/components/settings/AboutSection.tsx)

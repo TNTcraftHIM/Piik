@@ -209,12 +209,7 @@ mirror rules. [Android build instructions](../../mobile/README.md#signed-release
 own signing input and installation details.
 
 Public Release attachments contain the App ZIPs/APK and Server runtime archives
-for the registered package targets. An updater-capable release also carries
-`update.json` and `update.json.sig`: one signed index derived from those verified
-packages, binding their version, revision, target, filename, size and digest.
-The same signed bytes are mirrored; published manual-only releases are not given
-new update metadata on a retry. [Signing operations](../operations/github.md#app-update-signing)
-owns the publisher's key inputs.
+for the registered package targets.
 Package descriptors (`.release.json`), file manifests (`.manifest.tsv`)
 and standalone `.sha256` files stay in the local output and CI artifacts as
 build and deployment inputs; publishers validate them and do not upload them to
@@ -266,27 +261,7 @@ contract. Keep historical packages available through GitHub releases.
 
 ### App Download And Installation
 
-The current App distribution offers update notices and manual downloads.
-An updater-capable Windows App offers an explicit download, then an explicit
-install and restart. A connected site's page opens the App's local management
-page; it cannot authorize replacement or supply an executable URL. Builds without
-a signing trust root, unsupported platforms and installations outside the packaged
-directory layout retain manual download.
-
-The App verifies the publisher's signed index before selecting its platform's
-complete bundle. At most two bounded initial body transfers compare the existing
-download lines for that same artifact; the winner continues and the other stops.
-API response time is not package throughput. The App owns this operation, so
-closing its management page does not cancel a download or interrupt room activity.
-
-Installation uses the existing orderly App shutdown, then a separate helper
-replaces the complete program directory on the same volume. Application data and
-the WebView profile remain outside it. Failed replacement or process creation
-restores the old program where possible. Once the new process has started, its
-exit does not trigger a downgrade or database rollback
-([invariant](../../AGENTS.md#invariants)). Publisher
-verification and distribution of updater-capable packages remain a separate
-decision. [Prototype assessment](../research/cross-platform-client-runtime.md#30-app-update-delivery)
+The App checks for a newer release, shows its localized release notes and offers a manual package download. GitHub is the primary source and AtomGit provides the mirror.
 
 ## Automatic Publication
 

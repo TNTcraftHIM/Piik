@@ -98,9 +98,10 @@ another handwritten field list, DTO hierarchy or schema generator without a
 demonstrated reduction in ownership or drift.
 
 Keep UI presets, requested values, runtime capabilities, observations and hard
-resource limits distinct. Every bound has an owner and names its reason.
-A current menu or retry budget
-is not sufficient reason to freeze its values into a wire reader.
+resource limits distinct. Limits follow the [canon](../canon.md#how-it-is-built):
+identify the external requirement or demonstrated failure and its owner.
+An inherited constant, menu value or reference implementation's tuning does not
+establish that requirement. Do not turn such values into wire-reader refusals.
 Validate representation at the interface, then supported operations at their
 owner before allocating or changing live state. An unsupported setting should
 use the existing operation rejection, without retiring an otherwise valid session.

@@ -86,7 +86,6 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
             window_navigation: None,
             cloudflared: PathBuf::new(),
             ice_servers: vec![],
-            update: Default::default(),
         },
         port: address.port(),
         token: "owned".into(),
@@ -101,7 +100,6 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         launch: Mutex::new(None),
         desktop: Desktop::new(),
         external_inputs: Inputs::default(),
-        update: update::Owner::disabled(),
     });
     let router = Router::new()
         .route("/rooms", get(upgrade))
