@@ -78,6 +78,16 @@ and direct/indexed source-list bounds are now removed. Existing IPC batches
 carry additions and deletions in full. Actual WebView2 reported 65 players and
 retained the original candidate after the extra elements were removed. Website
 popup policy and response-history ownership are separate remaining work.
+The selected App's approval and health checks now follow that endpoint and
+the caller's lifetime, without another all-port scan or an eight-second save
+cutoff. Unselected discovery and the initial hello keep separate open findings.
+
+A reproduced display-retry gap is fixed by one pair-demand value that records
+unmet direct and routable uses independently. The App-to-Browser display retries
+its exact pair; simultaneous file/voice demand can still find a relay. This
+reuses existing repair and retirement, adds no clock or parallel display pool,
+and passed current Core and rebuilt WASM controls. It does not claim a measured
+public-NAT success-rate change.
 Your Native preparation, codec families, several-share design and remote-control
 consent work stay yours, with R018/R030 as agreed. Whole-site loss remains a
 separate design after the blocking work; saved rooms do not restore live sessions.

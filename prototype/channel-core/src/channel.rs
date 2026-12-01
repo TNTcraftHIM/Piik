@@ -1974,7 +1974,7 @@ impl Channel {
                     || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
                     || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
                     || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
-                        || waiting.get(&(f.source.min(id),f.source.max(id))) != Some(&true))
+                        || !waiting.get(&(f.source.min(id),f.source.max(id))).is_some_and(|demand| demand.waiting_route))
                     || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
                     || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
                     || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())

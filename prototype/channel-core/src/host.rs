@@ -496,9 +496,30 @@ impl DeliveryFrontier {
     }
 }
 
+/// Unmet uses of one physical pair. A shared pair can have both kinds of demand.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PairDemand {
+    pub waiting_route: bool,
+    pub waiting_direct: bool,
+}
+
+impl PairDemand {
+    pub(crate) fn routed(waiting: bool) -> Self {
+        Self { waiting_route: waiting, ..Self::default() }
+    }
+
+    fn direct(waiting: bool) -> Self {
+        Self { waiting_direct: waiting, ..Self::default() }
+    }
+
+    pub(crate) fn waiting(self) -> bool {
+        self.waiting_route || self.waiting_direct
+    }
+}
+
 impl RoomProjection {
     /// Each physical pair has one demand entry. A waiting delivery can use a repair trial.
-    pub(crate) fn requested_pairs(&self) -> BTreeMap<(Uuid, Uuid), bool> {
+    pub(crate) fn requested_pairs(&self) -> BTreeMap<(Uuid, Uuid), PairDemand> {
         let publishers: BTreeMap<_, _> = self
             .publications
             .iter()
@@ -511,12 +532,12 @@ impl RoomProjection {
             .filter(|f| f.selected)
             .map(|f| (f.publication_id, f.receiver))
             .collect();
-        let mut pairs = BTreeMap::new();
-        let mut request = |source: Uuid, receiver: Uuid, waiting: bool| {
+        let mut pairs = BTreeMap::<_, PairDemand>::new();
+        let mut request = |source: Uuid, receiver: Uuid, demand: PairDemand| {
             if source != receiver {
-                *pairs
-                    .entry((source.min(receiver), source.max(receiver)))
-                    .or_default() |= waiting;
+                let pair = pairs.entry((source.min(receiver), source.max(receiver))).or_default();
+                pair.waiting_route |= demand.waiting_route;
+                pair.waiting_direct |= demand.waiting_direct;
             }
         };
         for (&receiver, view) in self.views.iter().filter(|(_, view)| view.reads()) {
@@ -528,10 +549,10 @@ impl RoomProjection {
                 request(
                     publication.session_id,
                     upstream_receiver,
-                    !selected.contains(&(*id, upstream_receiver)),
+                    PairDemand::routed(!selected.contains(&(*id, upstream_receiver))),
                 );
                 // A paired display consumes its helper's local connection directly.
-                request(upstream_receiver, receiver, false);
+                request(upstream_receiver, receiver, PairDemand::direct(!selected.contains(&(*id, receiver))));
             }
             let files = view
                 .files
@@ -544,7 +565,7 @@ impl RoomProjection {
                 .filter(|plan| plan.receiving)
                 .map(|plan| (plan.source.session_id, plan.upstream.is_none()));
             for (source, waiting) in files.chain(watch_sources) {
-                request(source, receiver, waiting);
+                request(source, receiver, PairDemand::routed(waiting));
             }
         }
         pairs
@@ -1090,7 +1111,7 @@ mod tests {
             input.revision += 1;
             host.dispatch(input.clone()).unwrap();
             let waiting = host.finish(None).unwrap().projection;
-            assert_eq!(waiting.requested_pairs().get(&(source, receiver)), Some(&true));
+            assert!(waiting.requested_pairs()[&(source, receiver)].waiting_route);
             assert!(waiting.flows.is_empty());
             if !voice {
                 assert_eq!(waiting.views[&receiver].files[0].upstream, None);
