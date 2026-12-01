@@ -153,23 +153,29 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     pending.current = attempt;
     if (!automatic) showHelp();
     const signal = attempt.controller.signal;
-    let approving = false;
+    let approvalCheck: "focus" | "reported" | undefined;
     let waking = false;
-    const verifyApproval = async (reported = false) => {
-      if (!approval || approving || signal.aborted) return;
-      approving = true;
+    const verifyApproval = async (reported = false): Promise<void> => {
+      if (!approval || signal.aborted) return;
+      if (approvalCheck) {
+        if (reported) approvalCheck = "reported";
+        return;
+      }
+      approvalCheck = reported ? "reported" : "focus";
       const health = await discovery.health({ signal, waitForPermission: Boolean(attempt.popup), port: Number(approval.port) }).catch(error => {
         const issue = discovery.compatibilityIssue(error);
         if (!signal.aborted && issue) finish(issue);
         return null;
       });
       if (signal.aborted) return;
-      approving = false;
+      const reportedDuringFocus = !reported && approvalCheck === "reported";
+      approvalCheck = undefined;
       if (health) {
         rememberBuild(health);
         try { await activate(health); }
         catch (error) { if (!signal.aborted) finish(discovery.compatibilityIssue(error) ?? "unavailable"); }
-      } else if (reported) finish("unavailable");
+      } else if (reportedDuringFocus) await verifyApproval(true);
+      else if (reported) finish("unavailable");
       else if (attempt.popup?.closed) finish("idle");
     };
     const onMessage = (event: MessageEvent) => {

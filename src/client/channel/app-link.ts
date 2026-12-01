@@ -30,7 +30,6 @@ const openRoomResultSchema = z.discriminatedUnion("type", [
 ]);
 
 const APP_REQUEST_BYTES = 256 * 1024;
-const SOURCE_LIST_TIMEOUT_MS = 8_000;
 const SHORTCUT_ACTION_MAX_AGE_MS = 1_000;
 const endpointSchema = z.object({ service: z.enum(["piik-channel-app", "piik-client"]), port: z.number().int().min(1).max(65535) });
 const identitySchema = endpointSchema.extend({ service: z.literal("piik-channel-app"), ...productVersionSchema.shape });
@@ -720,7 +719,7 @@ export class ChannelApp {
     // Share the socket read while at least one caller still needs its result.
     if (!this.pendingSources) {
       const reading = new AbortController();
-      const result = this.readSources(reading).finally(() => {
+      const result = this.readSources(reading.signal).finally(() => {
         if (this.pendingSources?.reading === reading) this.pendingSources = undefined;
       });
       this.pendingSources = { reading, result, readers: 0 };
@@ -741,14 +740,12 @@ export class ChannelApp {
     });
   }
 
-  private async readSources(reading: AbortController): Promise<NativeCaptureSources> {
+  private async readSources(signal: AbortSignal): Promise<NativeCaptureSources> {
     await this.ready;
-    // Bound this Web read; the system's capture permission prompt belongs to the App.
-    const timer = setTimeout(() => reading.abort(new Error("capture_targets_timeout")), SOURCE_LIST_TIMEOUT_MS);
     const complete = debugOperation("native", "capture-targets");
     try {
-      const result = await this.request({ type: "targets" }, undefined, reading.signal);
-      reading.signal.throwIfAborted();
+      const result = await this.request({ type: "targets" }, undefined, signal);
+      signal.throwIfAborted();
       const sources = captureSourcesSchema.parse(result);
       this.activationURL = sources.activationURL;
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
@@ -759,11 +756,9 @@ export class ChannelApp {
     } catch (error) {
       // OS errors and schema exceptions can contain local source descriptions.
       const code = error instanceof z.ZodError ? "invalid_response" : error instanceof Error ? error.message : "";
-      const known = ["invalid_response", "capture_targets_timeout", "app_disconnected", "request_cancelled", "capture_targets_failed", "permission_denied"];
+      const known = ["invalid_response", "app_disconnected", "request_cancelled", "capture_targets_failed", "permission_denied"];
       complete(known.includes(code) ? code : "native_error");
       throw error;
-    } finally {
-      clearTimeout(timer);
     }
   }
 

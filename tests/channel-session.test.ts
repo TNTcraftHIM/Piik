@@ -3626,37 +3626,31 @@ test("Native capability catalog retains known choices without echoing future des
   } finally { session.close(); }
 });
 
-test("a reopened source list survives the retired reader's deadline", async () => {
+test("closing the source picker retires its reader without cancelling another reader's list", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   try {
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    vi.useFakeTimers();
     const reader = new AbortController();
     const retired = session.nativeSources(reader.signal).catch(error => error);
-    await vi.advanceTimersByTimeAsync(7_900);
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("targets"));
     const first = app.sent.at(-1)!;
-    expect(first.type).toBe("targets");
     reader.abort();
+    expect(await retired).toMatchObject({ name: "AbortError" });
     const secondReader = new AbortController();
     const next = session.nativeSources(secondReader.signal).catch(error => error);
-    let failure: string | undefined;
-    const continuing = session.nativeSources().catch(error => { failure = error.message; });
-    await vi.advanceTimersByTimeAsync(100);
-    expect(failure).toBeUndefined();
+    const continuing = session.nativeSources();
+    await vi.waitFor(() => expect(app.sent.at(-1)?.id).not.toBe(first.id));
     const second = app.sent.at(-1)!;
-    expect(second.id).not.toBe(first.id);
     secondReader.abort();
-    expect(await Promise.race([next, vi.advanceTimersByTimeAsync(0)])).toMatchObject({ name: 'AbortError' });
+    expect(await next).toMatchObject({ name: "AbortError" });
     app.receive({ id: first.id, error: "request_cancelled" });
     const catalog = { sources: [], codecs: ["h264"], softwareEncodingCodecs: [], videoAdaptation: false,
       processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false };
     app.receive({ id: second.id, result: catalog });
     await expect(continuing).resolves.toEqual(catalog);
-    expect(await next).toMatchObject({ name: "AbortError" });
-    expect(await retired).toMatchObject({ name: "AbortError" });
     expect(app.sent.filter(command => command.type === "targets")).toHaveLength(2);
     expect(session.getSnapshot().appConnected).toBe(true);
   } finally { session.close(); }
@@ -3714,7 +3708,7 @@ test("cancelling one native source picker during App admission leaves the other 
   }
 });
 
-test("a silent source request times out and a late reply cannot replace its refresh", async () => {
+test("a slow source catalog resolves for its readers and reports Native failures or a lost connection", async () => {
   const completed = vi.fn();
   const operation = vi.spyOn(browserDiagnostics, "debugOperation").mockReturnValue(completed);
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
@@ -3724,28 +3718,16 @@ test("a silent source request times out and a late reply cannot replace its refr
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     vi.useFakeTimers();
-    let failure: string | undefined;
-    const stalled = session.nativeSources().catch(error => { failure = error.message; });
+    const picker = session.nativeSources().catch(error => error);
+    const audioApplications = session.nativeSources().catch(error => error);
     await vi.advanceTimersByTimeAsync(0);
-    const first = app.sent.at(-1)!;
-    expect(first.type).toBe("targets");
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(failure).toBe("capture_targets_timeout");
-    await stalled;
-    expect(session.getSnapshot().appConnected).toBe(true);
-    expect(app.sent.at(-1)?.id).toBe(first.id);
-    const refresh = session.nativeSources();
-    const audioApplications = session.nativeSources();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(app.sent.filter(command => command.type === "targets")).toHaveLength(2);
-    const second = app.sent.at(-1)!;
-    expect(second.type).toBe("targets");
-    expect(second.id).not.toBe(first.id);
+    const requests = app.sent.filter(command => command.type === "targets");
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(12_000);
     const catalog = { sources: [{ kind: "display", sourceId: "1", title: "Fixture display" }], codecs: ["h264"],
       softwareEncodingCodecs: [], videoAdaptation: false, processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false };
-    app.receive({ id: second.id, result: catalog });
-    await expect(Promise.all([refresh, audioApplications])).resolves.toEqual([catalog, catalog]);
-    app.receive({ id: first.id, result: null });
+    app.receive({ id: requests[0]!.id, result: catalog });
+    expect(await Promise.all([picker, audioApplications])).toEqual([catalog, catalog]);
     expect(session.getSnapshot().appConnected).toBe(true);
     const denied = session.nativeSources();
     await vi.advanceTimersByTimeAsync(0);
@@ -3755,8 +3737,13 @@ test("a silent source request times out and a late reply cannot replace its refr
     await vi.advanceTimersByTimeAsync(0);
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await expect(malformed).rejects.toThrow();
+    const disconnected = session.nativeSources();
+    await vi.advanceTimersByTimeAsync(0);
+    app.close();
+    await expect(disconnected).rejects.toThrow("app_disconnected");
+    expect(session.getSnapshot().appConnected).toBe(false);
     expect(operation.mock.calls).toEqual(Array(4).fill(["native", "capture-targets"]));
-    expect(completed.mock.calls).toEqual([["capture_targets_timeout"], ["ready"], ["native_error"], ["invalid_response"]]);
+    expect(completed.mock.calls).toEqual([["ready"], ["native_error"], ["invalid_response"], ["app_disconnected"]]);
   } finally { session.close(); }
 });
 
