@@ -111,14 +111,18 @@ Native library accepts a message of 256 KiB, browsers as much or more, and
    (`unavailable`). Peers are not told: each learns from its own plan in the
    same turn. For every peer that leaves a scope's downstream the engine
    tells the adapter to drop that peer's queued frames for the scope.
-10. **One window, one bound.** A reader keeps at most sixteen extents on
-    request, 1 MiB. A data channel gives a reader no way to slow its sender,
-    so what a reader asks for is what it may have to hold. A session holds at
-    most 320 ranges and held pulls together: twenty receivers, the top of one
-    person's forwarding count, each at a full window, 20 MiB of replies at
-    worst. A read that would open a range beyond it is answered `busy`.
-    Joining a range that exists is always allowed. A held pull gives way
-    to an admitted read.
+10. **One window, and a turn beyond the bound.** A reader keeps at most
+    sixteen extents on request, 1 MiB. A data channel gives a reader no way
+    to slow its sender, so what a reader asks for is what it may have to
+    hold. A session keeps at most 320 requests out to one supplier, an
+    upstream peer or its own origin: what one endpoint asks when it serves
+    twenty receivers, the top of one person's forwarding count, each at a
+    full window, 20 MiB of replies. A range beyond that waits its turn, in
+    the order ranges opened, and holds no bytes. One peer may have at most
+    320 requests open at a session, its held pulls among them. A peer that
+    keeps the first half of this rule never has more, so `busy` answers only
+    a peer that ignores its own bound, and no legal reader meets it. The
+    session's own reader is never refused: its bound is its window.
 
 ## The two readers
 
@@ -127,8 +131,8 @@ request from its write position, hashes each in file order, and hands it to
 the sink, one write at a time. At the file's size it compares the hash. A
 code ends the download and is reported as today: `busy` as busy, and an
 interruption where a download that had written bytes would report the source
-unavailable. While nothing supplies its file a download holds no range, so a
-file that waits for a route leaves the bound to files that can be read.
+unavailable. A download whose file has no supplier keeps its reads in the
+engine, where they wait.
 
 Today's reader asks for one extent, waits for it, and asks for the next, so
 a download moves at 64 KiB for each round trip whatever its path carries.
@@ -140,23 +144,37 @@ forwards it.
 
 **Watch.** A read is a request for a result. The adapter gives each read the
 response deadline the page already uses for media, and a read that outlives
-it is cancelled. A read that timed out, or met `busy`, is passing: the room
-is repairing a route, or the bound is full for a moment. The player's own
-load policy owns that wait. So the reader reports the two in the terms a
-player retries by: a timeout and a 503 for hls.js, a recoverable network
-error for Shaka. No queue and no retry loop of ours. When the retries are
-spent the person reads the reader's outcome, and the viewer moves to its
-other route if it has one. A read that is cancelled by a seek sends `cancel`. The adapter keeps at most
-the same window of reads out for one viewer, in place of the page's own
-count of 32 and the engine's 80.
+it is cancelled. The deadline runs from the player's call, so it covers the
+wait for a place in the window and the load of the runtime. A read that
+timed out is passing: a route is being repaired somewhere on its path, and
+a downstream cannot know where. The player's own load policy owns that
+wait:
+
+- hls.js retries a fragment's and a playlist's timeout in its controllers,
+  so the loader reports one as a timeout. A manifest's it leaves to the
+  loader, with the policy it hands over, and our loader honours that policy
+  as the library's own loaders do.
+- Shaka retries a plugin's rejection when it is a recoverable network
+  error, so the plugin rejects that way.
+- The MP4 pump is our own player. Its policy is the progressive one, a
+  media element's on a stalled download: the window is asked again and the
+  element waits, until the player ends or a code that is not the timeout
+  arrives.
+
+No queue and no retry loop of ours beside these. When a library's retries
+are spent the person reads the reader's outcome, and the viewer moves to
+its other route if it has one. A read that is cancelled by a seek sends
+`cancel`. One player keeps one window of reads out, in place of four shared
+reads, a fifth fetch refused, the page's 32 and the engine's 80.
 
 ## What changes for a person
 
 - A route repair pauses a viewer's picture and resumes it: the read waits in
   the engine, and a repair that outlasts one read is ridden out by the
-  player's retries. Today the read fails at once, an HLS player does not
-  retry it, and the viewer is left with an error. One case remains: hls.js
-  does not retry the first load of a manifest through a custom loader.
+  player's own policy. Today the read fails at once, an HLS player does not
+  retry it, and the viewer is left with an error.
+- Nobody within the bounds of the product is told `busy`. A twenty-first
+  download, or a viewer's read beside file transfers, waits its turn.
 - Viewers behind one relay who ask for the same extent share one copy from
   the sharer. Each still has its own queue and its own cancel.
 - A download through a relay whose data lane closes waits and resumes from
@@ -183,6 +201,7 @@ recorded reason, and each was asked what forces it.
 | A frame of 8 KiB, refused above it | The transport accepts 64 KiB by default and 256 KiB in practice. RFC 8831 advises a sender 16 KiB. | 16 KiB for a sender, nothing of our own for a receiver |
 | A held pull answered `route_timeout` after five seconds | Every held pull ends by its plan, its cancel or its lane. The clock ended a download that rule 8 says waits. | No clock in the engine |
 | One remembered range for fixed content | Never measured. With a window, readers in step share ranges in flight by rule 2. | Removed |
+| A read beyond the bound answered `busy` | The bound's reason is bytes in flight, and a range that waits holds none. A refusal makes every reader repair it: a download ended, a player gave up. BEP 3 gives the other form: requests that cannot be served at once are "queued up in memory". | A turn, in the order ranges opened |
 
 ## Open points for the review
 
@@ -190,7 +209,11 @@ recorded reason, and each was asked what forces it.
   to one that follows the measured rate. Ours is fixed because it costs
   1 MiB and leaves a ceiling of 1 MiB for each round trip. A path measured
   against that ceiling is the reason to make it follow the rate.
-- More than twenty readers at a full window through one endpoint meet
-  `busy`, which ends a file download. A reader that asks again for a refused
-  extent when another arrives would wait instead. Not built: nothing has
-  shown the case.
+- The MP4 pump waits for as long as its player lives, where hls.js and
+  Shaka give up after their retries and the viewer moves to another route.
+  A viewer on a file whose room route never returns stays waiting until the
+  activity ends or the viewer leaves.
+- A lane that reopens without a new room snapshot resumes waiting reads
+  through `peer_ready`. The engine and both adapters are tested with the
+  signal. That a real transport reopens the lane and gives it is not shown
+  here.
