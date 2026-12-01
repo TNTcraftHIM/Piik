@@ -15,10 +15,6 @@ impl Connection {
         let (read, cancelled) = self.begin_read(page, read_id)?;
         {
             let mut media = self.media.lock().unwrap();
-            ensure!(
-                media.len() < MAX_MEDIA_SLOTS || media.contains_key(&(page, candidate_id)),
-                "page_player_limit"
-            );
             ensure!(candidate_id.is_none() || !media.keys().any(|(p,c)| *p == page && c.is_some() && *c != candidate_id), "watch_source_busy");
             let slot = media.entry((page, candidate_id)).or_default();
             ensure!(slot.inspection.is_none(), "watch_read_busy");

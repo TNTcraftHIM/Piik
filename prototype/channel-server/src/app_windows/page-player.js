@@ -13,27 +13,35 @@
     const envelope = { ...message, document: frame };
     const post = value => window.chrome.webview.postMessage(JSON.stringify(value));
     if (message.kind !== 'resources' && message.kind !== 'candidates') { post(envelope); return; }
-    const field = message.kind === 'resources' ? 'urls' : 'candidates';
-    // Native caps the complete UTF-8 IPC body at 64 KiB, including frame ancestry.
-    const base = encoder.encode(JSON.stringify({ ...envelope, [field]: [] })).length;
-    let items = [], bytes = base;
-    for (const item of message[field]) {
-      const length = encoder.encode(JSON.stringify(item)).length;
-      if (items.length && (items.length === 128 || bytes + 1 + length > 65536)) {
-        post({ ...envelope, [field]: items }); items = []; bytes = base;
+    const fields = message.kind === 'resources' ? ['urls'] : ['removed', 'candidates'];
+    const batch = { ...envelope };
+    for (const field of fields) batch[field] = [];
+    // Include frame ancestry and both halves of a candidate update in the Native IPC byte budget.
+    const base = encoder.encode(JSON.stringify(batch)).length;
+    let bytes = base;
+    const flush = () => {
+      post(batch);
+      for (const field of fields) batch[field] = [];
+      bytes = base;
+    };
+    for (const field of fields) {
+      for (const item of message[field]) {
+        const length = encoder.encode(JSON.stringify(item)).length;
+        if (base + length > 65536) continue;
+        if (bytes + length + Number(batch[field].length > 0) > 65536) flush();
+        bytes += length + Number(batch[field].length > 0);
+        batch[field].push(item);
       }
-      if (base + length > 65536) continue;
-      bytes += length + (items.length ? 1 : 0); items.push(item);
     }
-    if (items.length || message.removed?.length) post({ ...envelope, [field]: items });
+    if (bytes > base) flush();
   };
   const send = payload => forward({ bridge: 'piik-page-player', frame, ancestors: [], ...payload });
   addEventListener('message', event => {
     if (event.source === window || event.data?.bridge !== 'piik-page-player') return;
     const element = [...document.querySelectorAll('iframe')].find(iframe => iframe.contentWindow === event.source);
-    if (!element || children.size >= 64 && !children.has(event.source)) return;
+    if (!element) return;
     const ancestors = event.data.ancestors;
-    if (!Array.isArray(ancestors) || ancestors.length >= 32) return;
+    if (!Array.isArray(ancestors)) return;
     const childFrame = ancestors[0] || event.data.frame, previous = children.get(event.source);
     if (previous && previous.frame !== childFrame) send({ kind: 'removed', removed: previous.frame });
     children.set(event.source, { element, frame: childFrame });
@@ -103,21 +111,27 @@
   const discoverVideos = () => {
     const videos = document.querySelectorAll('video');
     const removed = [...elements].filter(([, entry]) => !entry.video.isConnected);
-    if (removed.length && videos.length <= 64) {
-      const sources = Array.from(videos, video => ({ video, source: identity(video) }));
+    if (removed.length) {
+      const replacements = new Map(), oldSources = new Set(), ambiguous = new Set();
+      for (const video of videos) {
+        const source = identity(video);
+        replacements.set(source, replacements.has(source) ? null : video);
+      }
+      for (const [, entry] of removed) {
+        if (oldSources.has(entry.identity)) ambiguous.add(entry.identity);
+        oldSources.add(entry.identity);
+      }
       for (const [, entry] of removed) {
         // A page can rebuild several players together. Only one-to-one source matches inherit commands.
-        if (!entry.identity || removed.some(([, other]) => other !== entry && other.identity === entry.identity)) continue;
-        const matches = sources.filter(({ source }) => source === entry.identity);
-        if (matches.length === 1 && !byVideo.has(matches[0].video)) {
+        const replacement = replacements.get(entry.identity);
+        if (entry.identity && !ambiguous.has(entry.identity) && replacement && !byVideo.has(replacement)) {
           byVideo.delete(entry.video);
-          byVideo.set(matches[0].video, entry);
+          byVideo.set(replacement, entry);
         }
       }
     }
     for (const [id, entry] of removed) { entry.lifetime.abort(); elements.delete(id); }
     for (const video of videos) {
-      if (elements.size >= 64) break;
       const entry = byVideo.get(video) || { media: uuid(), revision: 0 };
       const { media } = entry;
       if (elements.has(media)) continue;

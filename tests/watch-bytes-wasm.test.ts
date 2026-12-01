@@ -135,6 +135,18 @@ async function viewerAndProvider(providerPlan = true) {
   return { rust, viewer, viewerId, providerId, plan, pulls, content, read, source: source_, setOpen: (value: boolean) => { open = value; }, setAnswer: (value: boolean) => { answer = value; } };
 }
 
+test("an ordinary read clips at EOF and never narrows an unrepresentable JS length", async () => {
+  const { viewer, viewerId, providerId, plan, pulls, content, read, source } = await viewerAndProvider();
+  try {
+    viewer.update(viewerId, [plan], [{ peerId: providerId, rooms: ["owned"] }]);
+    const result = await read(7, 65537);
+    expect(result.eof).toBe(true);
+    expect(result.bytes).toEqual(content.slice(7));
+    for (const length of [2 ** 32 + 1, 1.5]) await expect(read(7, length)).rejects.toThrow("invalid_watch_range");
+    expect(pulls).toHaveLength(1);
+  } finally { viewer.reset(); source.core.free(); }
+});
+
 test("a read waits in the engine for its plan and its supplier, then pulls once", async () => {
   const { viewer, viewerId, providerId, plan, pulls, content, read, source } = await viewerAndProvider();
   try {

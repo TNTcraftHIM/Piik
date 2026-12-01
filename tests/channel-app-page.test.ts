@@ -405,7 +405,7 @@ test("page media listings retain supported choices alongside future formats", as
     expect((await list([file, future, hls])).choices).toEqual([file, hls]);
     await expect(list([file, { format: "hls" }])).rejects.toThrow();
     await expect(list([file, { format: null }])).rejects.toThrow();
-    await expect(list([file, ...Array(32).fill(future)])).rejects.toThrow();
+    expect((await list([...Array(32).fill(future), file])).choices).toEqual([file]);
     await expect(list([file], { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "future" })).rejects.toThrow();
     expect(app.connected).toBe(true);
   } finally { app.close(); }
@@ -452,11 +452,14 @@ test('local resource playback uses the prepared root and cancels only its opaque
     const playlist = page.readMediaResource(sourceId, resourceId, 0, null, new AbortController().signal);
     socket.reply({ bytesBase64: btoa(text), mimeType: "application/vnd.apple.mpegurl", totalSize: text.length, eof: true });
     expect(new TextDecoder().decode((await playlist).bytes)).toBe(text);
-    const abort=new AbortController(),reading=page.readMediaResource(sourceId,resourceId,0,4,abort.signal);
+    const abort=new AbortController(),reading=page.readMediaResource(sourceId,resourceId,0,65537,abort.signal);
     const request=socket.sent.at(-1)!;const rejected=expect(reading).rejects.toMatchObject({name:'AbortError'});abort.abort();await rejected;
     expect(socket.sent.at(-1)).toMatchObject({type:'page_media_resource',action:'cancel',pageId:page.id,readId:request.readId});socket.reply(null);
     socket.receive({id:request.id,result:{bytesBase64:btoa('late'),mimeType:'video/mp4',totalSize:4,eof:true}});
-    await expect(page.readMediaResource(sourceId,resourceId,0,65537,new AbortController().signal)).rejects.toThrow();
+    const tail = page.readMediaResource(sourceId, resourceId, 7, 65537, new AbortController().signal);
+    expect(socket.sent.at(-1)).toMatchObject({ offset: 7, length: 65537 });
+    socket.reply({ bytesBase64: btoa("tail"), mimeType: "video/mp4", totalSize: 11, eof: true });
+    expect((await tail).bytes).toEqual(new TextEncoder().encode("tail"));
   }finally{app.close();}
 });
 
@@ -679,8 +682,11 @@ test("selected-page metadata reads use opaque IDs and enforce both byte-window b
     expect(socket.sent.at(-1)).toEqual({ id: expect.any(String), type: "page_media_resource", action: "read_metadata", readId: expect.any(String), pageId: page.id, choiceId, offset, length: 3 });
     socket.reply({ mimeType: "video/mp4", totalSize: 2000000, bytesBase64: "AP8q" });
     await expect(reading).resolves.toEqual({ mimeType: "video/mp4", totalSize: 2000000, bytes: Uint8Array.of(0, 255, 42) });
+    const length = NATIVE_PAGE_READ_BYTES + 1;
+    const larger = page.readMediaMetadata(choiceId, 0, length, signal);
+    socket.reply({ mimeType: "video/mp4", totalSize: length, bytesBase64: btoa("x".repeat(length)) });
+    expect((await larger).bytes).toHaveLength(length);
     const sent = socket.sent.length;
-    await expect(page.readMediaMetadata(choiceId, 0, NATIVE_PAGE_READ_BYTES + 1, signal)).rejects.toThrow();
     await expect(page.readMediaMetadata(choiceId, NATIVE_PAGE_METADATA_PREFIX_BYTES - 1, 2, signal)).rejects.toThrow();
     expect(socket.sent).toHaveLength(sent);
   } finally { app.close(); }

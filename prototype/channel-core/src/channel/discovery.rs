@@ -1,6 +1,6 @@
 //! Select room-authorized connections and retain in-progress paths until delivery takes over.
 use super::Channel;
-use crate::host::{DeliveryFrontier,RoomProjection};
+use crate::host::{DeliveryFrontier, PairDemand, RoomProjection};
 use crate::identity::{Endpoint, Identity};
 use crate::transport::{DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;
@@ -365,7 +365,7 @@ impl Discovery<'_> {
         &self,
         projection: &RoomProjection,
         scope: &BTreeSet<Uuid>,
-        requested: &BTreeMap<Pair, bool>,
+        requested: &BTreeMap<Pair, PairDemand>,
     ) -> BTreeMap<Pair, (DiscoveryEdge, BTreeSet<Pair>)> {
         let mut suggestions = BTreeMap::new();
         let mut chosen = BTreeMap::<Pair, CrossingRank>::new();
@@ -381,7 +381,7 @@ impl Discovery<'_> {
                 .filter(|&t| {
                     let direct = pair(source, t);
                     scope.contains(&t)
-                        && requested.get(&direct) == Some(&true)
+                        && requested.get(&direct).is_some_and(|demand| demand.waiting_route)
                 })
                 .collect();
             if targets.is_empty() {
@@ -426,7 +426,7 @@ impl Discovery<'_> {
         &self,
         projection: &RoomProjection,
         scope: &BTreeSet<Uuid>,
-        requested: &BTreeMap<Pair, bool>,
+        requested: &BTreeMap<Pair, PairDemand>,
         demand: &mut BTreeSet<Pair>,
         repairs: &mut Repairs,
         plan: &mut DiscoveryPlan,
@@ -434,7 +434,7 @@ impl Discovery<'_> {
         let before = plan.advised.len();
         let mut suggestions = self.room_suggestions(projection, scope, requested);
         // A terminal direct failure opens one room-local recovery trial.
-        for (&pair @ (source, viewer), &waiting) in requested {
+        for (&pair @ (source, viewer), request) in requested {
             let allowed =
                 |id| id == viewer || id == source || projection.relay_session_ids.contains(&id);
             plan.relevant_failures.extend(
@@ -448,6 +448,15 @@ impl Discovery<'_> {
             if !scope.contains(&viewer) || !scope.contains(&source) {
                 continue;
             }
+            let direct = self.proposal(pair);
+            if request.waiting_direct {
+                plan.required_retries.insert(direct.clone());
+                plan.keep(direct.clone(), Interest::Activity);
+                if !request.waiting_route {
+                    demand.remove(&pair);
+                    continue;
+                }
+            }
             let view = std::cell::LazyCell::new(|| {
                 let eligible: BTreeSet<_> =
                     scope.iter().copied().filter(|id| allowed(*id)).collect();
@@ -459,7 +468,7 @@ impl Discovery<'_> {
                     .collect();
                 (eligible, links)
             });
-            if waiting {
+            if request.waiting_route {
                 let mut proven = self
                     .transports
                     .failures()
@@ -496,8 +505,7 @@ impl Discovery<'_> {
                     }
                 }
             }
-            let direct = self.proposal(pair);
-            let confirmed_gap = waiting
+            let confirmed_gap = request.waiting_route
                 && self.confirmed.contains(&pair)
                 && projection.delivery_frontiers.iter().any(|f| {
                     (f.source == source && f.waiting.contains(&viewer))
@@ -507,7 +515,7 @@ impl Discovery<'_> {
                 // Let admission skip a capacity-blocked request when another
                 // waiting delivery in this room can start on different peers.
                 if !self.confirmed.contains(&pair) {
-                    if waiting {
+                    if request.waiting_route {
                         if let Some((missing, segments)) = suggestions.remove(&pair) {
                             if !segments.is_empty() && !self.transports.rejected(&missing) {
                                 for segment in &segments {
@@ -527,7 +535,7 @@ impl Discovery<'_> {
                 }
                 continue;
             }
-            if !waiting {
+            if !request.waiting_route {
                 continue;
             }
             let (eligible, links) = &*view;
@@ -688,7 +696,7 @@ impl Channel {
                 .filter(|binding| scope.is_empty() && binding.awaiting_pair_failure())
             {
                 for &pair in discovery.confirmed.intersection(&demand) {
-                    plan.retain_direct(&discovery, pair, requested[&pair]);
+                    plan.retain_direct(&discovery, pair, requested[&pair].waiting());
                 }
                 let retained_scope = RemoteRoom::projected_sessions(
                     binding,
@@ -712,7 +720,7 @@ impl Channel {
                 .collect();
             discovery.standby(&scope, &graph, Interest::Room, &mut plan);
             for &pair in graph.intersection(&demand) {
-                plan.retain_direct(&discovery, pair, requested[&pair]);
+                plan.retain_direct(&discovery, pair, requested[&pair].waiting());
             }
             discovery.repair(
                 projection,
@@ -983,7 +991,7 @@ mod tests {
         };
         let mut plan = DiscoveryPlan::default();
         discovery.repair(
-            &projection, &[source, writer, relay, viewer].into(), &[(direct, true)].into(),
+            &projection, &[source, writer, relay, viewer].into(), &[(direct, PairDemand::routed(true))].into(),
             &mut [direct].into(), &mut Repairs::new(), &mut plan,
         );
         let middle = DiscoveryEdge::current(pair(writer, relay), &identity).unwrap();
@@ -1010,11 +1018,14 @@ mod tests {
             confirmed: [pair(source, writer), pair(relay, viewer)].into(),
         };
         assert!(transports.pending(&shortcut));
-        for waiting in [false, true] {
+        // A display needs this exact pair. A simultaneous routed delivery can also use the middle hop.
+        for (waiting_route, waiting_direct) in [(false, false), (true, false), (false, true), (true, true)] {
+            let demand = PairDemand { waiting_route, waiting_direct };
             let mut plan = DiscoveryPlan::default();
             discovery.repair(&projection, &[source, writer, relay, viewer].into(),
-                &[(direct, waiting)].into(), &mut [direct].into(), &mut Repairs::new(), &mut plan);
-            assert_eq!(plan.required_retries.contains(&middle), waiting);
+                &[(direct, demand)].into(), &mut [direct].into(), &mut Repairs::new(), &mut plan);
+            assert_eq!(plan.required_retries.contains(&middle), waiting_route);
+            assert_eq!(plan.required_retries.contains(&shortcut), waiting_direct);
         }
 
         // The viewer's last hop also worked before the outage. Its first
@@ -1044,7 +1055,7 @@ mod tests {
         };
         let mut plan = DiscoveryPlan::default();
         discovery.repair(&projection, &[source, writer, relay, viewer].into(),
-            &[(direct, true)].into(), &mut [direct].into(), &mut Repairs::new(), &mut plan);
+            &[(direct, PairDemand::routed(true))].into(), &mut [direct].into(), &mut Repairs::new(), &mut plan);
         assert!(plan.required_retries.contains(&last));
         assert!(plan.completions.iter().any(|(edge, prefix)|
             *edge == last && *prefix == discovery.confirmed));

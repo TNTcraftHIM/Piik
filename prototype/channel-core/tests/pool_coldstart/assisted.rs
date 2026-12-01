@@ -124,3 +124,43 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
     net.deliver(effects);
     assert_publisher_audience(&net, None);
 }
+
+#[test]
+fn a_failed_standby_display_retries_when_an_assisted_viewer_needs_picture() {
+    let mut net = RoomNetwork::new();
+    let [owner, browser, native] = [(); 3].map(|_| Uuid::new_v4());
+    let source = join(&mut net, owner, "Source");
+    let (viewer, credential) = endpoint(&mut net, browser, None);
+    let (helper, _) = endpoint(&mut net, native, Some(&credential));
+    let upstream = pair(&net, native, source).id;
+    link_connected(&mut net, native, upstream);
+    link_connected(&mut net, owner, upstream);
+    let standby = pair(&net, browser, helper).id;
+    no_payload_grants(&net, browser);
+    command(&mut net, browser, json!({"type":"link_state","pairId":standby,"state":"failed"}));
+    let room = net.create(owner, RoomAccess::Public, false);
+    let screen = publish_screen(&mut net, owner, &room);
+    let display = |net: &RoomNetwork| net.state(browser).pairs.iter()
+        .find(|p| p.peer_id == helper).map(|p| p.id);
+
+    let idle = net.authority.expire(5_100);
+    net.deliver(idle);
+    assert_eq!(display(&net), None);
+    net.command_at(browser, json!({"type":"subscribe","publicationId":screen,"enabled":true,
+        "helperSessionId":helper}), 5_101);
+    let retry = display(&net).expect("the waiting display needs its exact helper pair");
+    assert_ne!(retry, standby);
+    for endpoint in [browser, native] {
+        net.command_at(endpoint, json!({"type":"link_state","pairId":retry,"state":"connected"}), 5_102);
+    }
+    let receive = input(pair(&net, native, source), screen).expect("source to helper");
+    let present = input(pair(&net, browser, helper), screen).expect("helper to display");
+    assert_eq!(present.input_flow_id, Some(receive.id));
+    net.command_at(native, json!({"type":"flow_state","pairId":upstream,"flowId":receive.id,
+        "state":"forwardable"}), 5_103);
+    net.command_at(browser, json!({"type":"flow_state","pairId":retry,"flowId":present.id,
+        "state":"decoded"}), 5_104);
+    let publication = net.state(owner).publications.iter().find(|p| p.id == screen).unwrap();
+    assert!(publication.audience.iter().any(|entry| entry.session_id == viewer
+        && entry.state == piik_channel_core::wire::AudienceState::Active));
+}

@@ -423,7 +423,7 @@ impl RoomRuntime {
         if !self.delivery_frontiers.is_empty() {
             let waiting = projection.requested_pairs();
             for mut frontier in self.delivery_frontiers.iter().cloned() {
-                frontier.waiting.retain(|&id| waiting.get(&(frontier.source.min(id),frontier.source.max(id))) == Some(&true));
+                frontier.waiting.retain(|&id| waiting.get(&(frontier.source.min(id),frontier.source.max(id))).is_some_and(|demand| demand.waiting_route));
                 if !frontier.waiting.is_empty() { projection.delivery_frontiers.push(frontier); }
             }
         }

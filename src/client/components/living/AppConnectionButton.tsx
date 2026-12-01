@@ -122,6 +122,12 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     if (trigger.current) help.current?.showPopover({ source: trigger.current });
   }
 
+  function retireDiscovery(): void {
+    pending.current?.controller.abort();
+    pending.current = null;
+    setState("idle");
+  }
+
   function bookmarksURL(value: string): string {
     const destination = new URL(value);
     destination.searchParams.delete("site");
@@ -134,9 +140,8 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     if (!available) return;
     if (!automatic) {
       setAutomaticHint(false);
-      if (pending.current?.passiveDiscovery) {
-        pending.current.controller.abort();
-        pending.current = null;
+      if (pending.current && (pending.current.passiveDiscovery || (wake && state === "discovering"))) {
+        retireDiscovery();
       }
     }
     if (pending.current) {
@@ -231,16 +236,13 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       document.removeEventListener("visibilitychange", onVisible);
     }, { once: true });
     const discover = async () => {
-      setState("busy");
+      setState(attempt.automatic ? "idle" : "discovering");
       try {
         const url = await discovery.connect({ signal, waitForPermission: !attempt.automatic });
         if (signal.aborted) return;
         if (!url) { finish("unavailable"); return; }
-        // A compatible App was found; health may only see an older, approved App.
-        const health = await discovery.health({ signal, waitForPermission: !attempt.automatic }).catch(error => {
-          if (discovery.compatibilityIssue(error)) return null;
-          throw error;
-        });
+        approval = new URL(url);
+        const health = await discovery.health({ signal, waitForPermission: !attempt.automatic, port: Number(approval.port) });
         if (signal.aborted) return;
         attempt.passiveDiscovery = false;
         rememberBuild(health);
@@ -248,7 +250,6 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
           await activate(health);
           return;
         }
-        approval = new URL(url);
         attempt.recheck = () => void verifyApproval();
         attempt.open = () => {
           if (signal.aborted || attempt.popup) return;
@@ -278,6 +279,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   }
 
   const busy = state === "busy" || state === "waking" || state === "approving";
+  const checking = state === "discovering" || state === "busy";
   const ready = state === "ready" && connected !== false;
   useEffect(() => {
     if (!ready) return;
@@ -289,6 +291,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const label = t(state === "approval" || failed ? diagnosis!.message : ({
     idle: "client.connect.action",
     waking: "client.connect.returnToBrowser",
+    discovering: "client.connect.discovering",
     busy: "client.connect.discovering",
     approving: "client.connect.approving",
     ready: connected === false ? "client.connect.action" : "client.connect.ready",
@@ -334,13 +337,13 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         if (event.target !== event.currentTarget) return;
         setHelpOpen(event.newState === "open");
         if (event.newState === "closed") setNavigationIssue(null);
-        if (event.newState === "closed" && !pending.current?.popup) pending.current?.cancel?.();
+        if (event.newState === "closed" && (!pending.current?.popup || pending.current.popup.closed)) pending.current?.cancel?.();
         if (event.newState !== "open" || !trigger.current) return;
         if (ready) checkRelease();
         event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
       }}>
       <div className="lr-app-connect-head">
-        {state === "busy" ? <LoadingStatus label="client.connect.discovering" /> :
+        {checking ? <LoadingStatus label="client.connect.discovering" /> :
           <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (ready ? <HintComic kind="hint-app-ready" /> : state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
             <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}
         <button type="button" className="lr-btn is-dense is-quiet lr-app-connect-close" aria-label={t("common.close")}
@@ -348,22 +351,23 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
           <Glyph name="x" size={16} />
         </button>
       </div>
-      <p id={`${helpId}-message`}>{state === "busy" ? t("client.connect.permissionHint") : controlLabel}</p>
+      <p id={`${helpId}-message`}>{checking ? t("client.connect.permissionHint") : controlLabel}</p>
       {state === "ready" && build && <p className="lr-app-connect-version">
         <span>{t("client.launch.version", { version: build.version })}</span>
 
       </p>}
       {update && <AppReleaseNotice update={update} />}
       <div className="lr-app-connect-actions">
-        {!ready && state !== "busy" && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>
+        {!ready && !checking && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>
           <Glyph name={state === "approval" ? "arrowRight" : "refresh"} size={16} /><span>{t(diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry"))}</span>
         </button>}
-        {state === "unavailable" && !inApp && wakeURL && <a className="lr-btn" href={wakeURL} onClick={event => { event.preventDefault(); void connect(true); }}>
+        {(state === "discovering" || state === "unavailable") && !inApp && wakeURL && <a className="lr-btn" href={wakeURL} onClick={event => { event.preventDefault(); void connect(true); }}>
           <Glyph name="window" size={16} /><span>{t("client.connect.wakeApp")}</span>
         </a>}
       </div>
       {targetURL && !(typeof window !== "undefined" && window.piikNativeWindow) && <OpenInClient
-        discovery={discovery} targetURL={targetURL} active={helpOpen} disabled={busy} onIssue={setNavigationIssue} />}
+        discovery={discovery} targetURL={targetURL} active={helpOpen} disabled={busy} onIssue={setNavigationIssue}
+        onOpen={state === "discovering" ? retireDiscovery : undefined} />}
       {navigationMessage && navigationMessage !== diagnosis?.message && <p role="status">{t(navigationMessage)}</p>}
       {helpOpen && helpDiagnosis && <ChannelDiagnosisHelp diagnosis={helpDiagnosis} />}
       {state !== "ready" && <p className="lr-app-connect-optional">{t("client.connect.browserHint")}</p>}

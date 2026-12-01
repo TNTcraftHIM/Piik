@@ -143,7 +143,7 @@ const pageMediaChoicesSchema = z.array(z.union([
   z.object({
     format: z.string().refine(format => !Object.hasOwn(nativePageMediaChoiceSchema.shape.format.enum, format)),
   }).transform(() => null),
-])).max(32).transform(choices => choices.filter(choice => choice !== null));
+])).transform(choices => choices.filter(choice => choice !== null));
 
 export class AppPage implements AppPagePort {
   candidates: readonly NativePageCandidate[] = [];
@@ -192,8 +192,8 @@ export class AppPage implements AppPagePort {
   async focus(): Promise<void> { await this.command("page_focus"); }
   async hide(): Promise<void> { await this.command("page_hide"); }
   async mediaSources(candidateId?: string, signal?: AbortSignal): Promise<{ currentChoiceId?: string | null; currentURL?: string | null; choices: NativePageMediaChoice[]; indexedCandidates: NativePageIndexedCandidate[]; mpdCandidates: NativePageMpdCandidate[]; byteSource: WatchByteSource | null }> {
-    return z.object({ currentChoiceId: z.uuid().nullish(), currentURL: nativePageMediaChoiceSchema.shape.displayURL.nullish(), choices: pageMediaChoicesSchema, indexedCandidates: z.array(nativePageIndexedCandidateSchema).max(32),
-      mpdCandidates: z.array(nativePageMpdCandidateSchema).max(32), byteSource: watchByteSourceSchema.nullable() }).parse(await this.command("page_media_sources", { candidateId }, signal));
+    return z.object({ currentChoiceId: z.uuid().nullish(), currentURL: nativePageMediaChoiceSchema.shape.displayURL.nullish(), choices: pageMediaChoicesSchema, indexedCandidates: z.array(nativePageIndexedCandidateSchema),
+      mpdCandidates: z.array(nativePageMpdCandidateSchema), byteSource: watchByteSourceSchema.nullable() }).parse(await this.command("page_media_sources", { candidateId }, signal));
   }
   async readMediaMetadata(choiceId: string, offset: number, length: number, signal: AbortSignal, candidateId?: string): Promise<{ mimeType: string; totalSize: number; bytes: Uint8Array }> {
     const range = nativePageMetadataReadSchema.parse({ choiceId, offset, length });

@@ -37,7 +37,6 @@ type Views = Rc<RefCell<BTreeMap<Uuid, PageView>>>;
 type Reply = oneshot::Sender<Result<Value, String>>;
 const MAX_PAGE_VIEWS: usize = 64;
 const MAX_PENDING_POPUPS: usize = 64;
-const MAX_PAGE_CANDIDATES: usize = 64;
 const MAX_CANDIDATE_RESOURCE_BYTES: usize = 4096;
 #[derive(Deserialize)]
 struct Message {
@@ -269,10 +268,6 @@ impl Page {
             let _ = reply.send(Err("page_candidate_unavailable".into()));
             return;
         };
-        if self.pending.len() >= 64 {
-            let _ = reply.send(Err("page_player_busy".into()));
-            return;
-        }
         let request = Uuid::new_v4();
         let command = json!({"bridge":"piik-page-command","kind":if patch.is_some(){"patch"}else{"read"},
             "originalPage":original_page,"frame":candidate.frame,"media":candidate.source.media,"revision":candidate.source.revision,"request":request,"patch":patch});
@@ -850,9 +845,6 @@ impl Pages {
         {
             bail!("page_player_exists");
         }
-        if self.pages.len() >= page::MAX_PAGES {
-            bail!("page_player_limit");
-        }
         let key = Uuid::new_v4();
         let views: Views = Rc::default();
         let view = page_view(
@@ -884,9 +876,6 @@ impl Pages {
         let Ok(message) = serde_json::from_str::<Message>(body) else {
             return;
         };
-        if message.ancestors.len() > 32 {
-            return;
-        }
         let Some(key) = self
             .pages
             .iter()
@@ -952,9 +941,6 @@ impl Pages {
                 candidates,
                 removed,
             } => {
-                if candidates.len() > MAX_PAGE_CANDIDATES || removed.len() > MAX_PAGE_CANDIDATES {
-                    return;
-                }
                 if let Some(selected) = page.selected.and_then(|id| page.candidates.get_mut(&id))
                     .filter(|c| c.view == view_key && c.frame == message.frame)
                 {
@@ -1112,7 +1098,7 @@ fn retire_changed_candidate(
     let Some(candidate) = candidates.get(&id).filter(|candidate| candidate.frame == frame) else { return };
     let source = &candidate.source;
     let changed = match event {
-        PageEvent::Candidates { candidates, removed } if candidates.len() <= MAX_PAGE_CANDIDATES && removed.len() <= MAX_PAGE_CANDIDATES =>
+        PageEvent::Candidates { candidates, removed } =>
             removed.contains(&source.media) || candidates.iter().any(|next| next.media == source.media &&
                 next.resource.len() <= MAX_CANDIDATE_RESOURCE_BYTES && source.replaces_resource(next.revision, &next.resource)),
         PageEvent::Sample { media, resource, revision, .. } if *media == source.media && resource.len() <= MAX_CANDIDATE_RESOURCE_BYTES =>
@@ -1186,8 +1172,7 @@ fn update_candidates(
         }
         let id = match previous {
             Some((id, _)) => *id,
-            None if current.len() < MAX_PAGE_CANDIDATES => Uuid::new_v4(),
-            None => continue,
+            None => Uuid::new_v4(),
         };
         current.insert(
             id,
@@ -1656,6 +1641,21 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         pages.pages.values().next().unwrap().views.borrow()[&child]
             .view.evaluate_script(code).unwrap();
     };
+    script(&pages, r#"{
+        const group = document.createElement('div');
+        group.id = 'additional-players';
+        for (let i = 0; i < 64; i++) group.append(document.createElement('video'));
+        document.body.append(group);
+    }"#);
+    pump(&mut pages, "all page players", &mut |_, event| {
+        event.is_some_and(|e| e["type"] == "page_candidates"
+            && e["candidates"].as_array().is_some_and(|items| items.len() == 65))
+    });
+    script(&pages, "document.getElementById('additional-players').remove()");
+    pump(&mut pages, "original player retained", &mut |_, event| {
+        event.is_some_and(|e| e["type"] == "page_candidates"
+            && e["candidates"].as_array().is_some_and(|items| items.len() == 1 && items[0]["id"] == json!(candidate)))
+    });
     let is_sample = |event: Option<&Value>, kind: &str| {
         event.is_some_and(|event| {
             event["type"] == "page_sample" && event["event"] == kind
@@ -1944,7 +1944,7 @@ mod candidate_tests {
     fn bounded_batches_preserve_first_selection_and_retire_only_its_actual_removal() {
         let (view, frame, sibling) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let mut candidates = BTreeMap::new();
-        let media: Vec<_> = (0..12).map(|_| Uuid::new_v4()).collect();
+        let media: Vec<_> = (0..65).map(|_| Uuid::new_v4()).collect();
         let url = format!("https://media.test/video?signature={}", "a".repeat(3900));
         let batch = |ids: &[Uuid]| ids.iter().map(|id| report(*id, &url)).collect();
         assert!(update_candidates(
@@ -1971,7 +1971,7 @@ mod candidate_tests {
             batch(&media[6..]),
             &[]
         ));
-        assert_eq!(candidates.len(), 12);
+        assert_eq!(candidates.len(), 65);
         assert!(update_candidates(
             &mut candidates,
             Some(selected),

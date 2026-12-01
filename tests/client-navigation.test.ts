@@ -42,16 +42,17 @@ function buttons(node: unknown): ReactElement<ButtonProps>[] {
   return [...(element.type === Btn ? [element] : []), ...buttons(element.props.children)];
 }
 function mount(navigation: NonNullable<AppDiscovery["navigation"]> = vi.fn(async (_signal?: AbortSignal) => ({ url: local, windowNavigation: true }))) {
-  const popup = { opener: {}, closed: false, close: vi.fn(), location: { replace: vi.fn() } };
+  const popup = Object.assign(new EventTarget(), { opener: {}, closed: false, close: vi.fn(), location: { replace: vi.fn() } });
   const open = vi.fn(() => popup);
   vi.stubGlobal("window", { open });
   const discovery = { navigation, health: vi.fn(), connect: vi.fn(), compatibilityIssue: () => null };
   const onIssue = vi.fn();
-  const render = () => { hooks.index = 0; return OpenInClient({ discovery, targetURL: invitation, active: true, disabled: false, onIssue }); };
+  const onOpen = vi.fn();
+  const render = () => { hooks.index = 0; return OpenInClient({ discovery, targetURL: invitation, active: true, disabled: false, onIssue, onOpen }); };
   const button = buttons(render())[0]!;
   expect(button.props.disabled).toBe(false);
   button.props.onClick!();
-  return { popup, open, discovery, render, onIssue };
+  return { popup, open, discovery, render, onIssue, onOpen };
 }
 
 test("one click hands the original invitation to local confirmation without approving or connecting", async () => {
@@ -69,9 +70,13 @@ test("one click hands the original invitation to local confirmation without appr
   hooks.cleanups.splice(0).forEach(cleanup => cleanup());
   expect(page.popup.close).not.toHaveBeenCalled();
   // Subsequent opens have a real href, with the same visible action.
-  const rendered = JSON.stringify(page.render());
-  expect(rendered).toContain('"type":"a"');
-  expect(rendered).toContain('"target":"_blank"');
+  const link = page.render().props.children;
+  expect(link.type).toBe("a");
+  expect(link.props.target).toBe("_blank");
+  expect(page.onOpen).toHaveBeenCalledOnce();
+  link.props.onClick();
+  expect(page.onOpen).toHaveBeenCalledTimes(2);
+  expect(page.discovery.navigation).toHaveBeenCalledOnce();
 });
 
 test("missing native window closes the reserved tab and reports browser availability to the App panel", async () => {
@@ -100,6 +105,19 @@ test("dismissal cancels discovery, closes its tab and rejects a late result", as
   expect(page.popup.close).toHaveBeenCalledOnce();
   resolve({ url: local, windowNavigation: true }); await settle();
   expect(page.popup.location.replace).not.toHaveBeenCalled();
+});
+
+test("closing the reserved tab cancels its pending discovery and releases the navigation action", async () => {
+  const navigation = vi.fn((signal?: AbortSignal) => new Promise<null>(resolve => {
+    signal!.addEventListener("abort", () => resolve(null), { once: true });
+  }));
+  const page = mount(navigation);
+  page.popup.dispatchEvent(new Event("pagehide"));
+  await settle();
+  expect(navigation.mock.calls[0][0]?.aborted).toBe(true);
+  expect(buttons(page.render())[0]!.props.disabled).toBe(false);
+  expect(page.popup.close).not.toHaveBeenCalled();
+  expect(page.onIssue).not.toHaveBeenCalledWith("unavailable");
 });
 
 test("page memory survives admission cleanup, and another room receives no private invitation", () => {

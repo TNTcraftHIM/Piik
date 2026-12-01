@@ -39,8 +39,17 @@ type ResponseFact = (
 #[derive(Default)]
 struct Frame {
     ancestors: Vec<Uuid>,
-    resources: VecDeque<String>,
+    resources: VecDeque<FrameResource>,
     pending: VecDeque<String>,
+}
+// Once frame timing and a response match, the frame owns the evidence for this URL.
+struct FrameResource {
+    // The frame reported the first URL. Later entries are observed redirect targets.
+    path: Vec<String>,
+    fact: Option<ResponseFact>,
+}
+impl FrameResource {
+    fn url(&self) -> &str { &self.path[0] }
 }
 impl Choice {
     pub fn source_url(&self) -> &str {
@@ -131,13 +140,10 @@ impl Media {
         self.active = Projection::default();
     }
     pub fn frame(&mut self, id: Uuid, ancestors: Vec<Uuid>, urls: Vec<String>) -> bool {
-        if self.frames.len() >= 64 && !self.frames.contains_key(&id) {
-            return false;
-        }
         let frame = self.frames.entry(id).or_default();
         frame.ancestors = ancestors;
         for url in urls.into_iter().filter(|v| page::valid_url(v)).take(128) {
-            if !frame.resources.contains(&url) {
+            if !frame.resources.iter().any(|resource| resource.url() == url) {
                 frame.pending.retain(|old| old != &url);
                 frame.pending.push_back(url);
                 if frame.pending.len() > 128 {
@@ -145,7 +151,7 @@ impl Media {
                 }
             }
         }
-        self.match_frames()
+        self.match_frames(None)
     }
     pub fn remove_frame(&mut self, id: Uuid) {
         if self.pending.as_ref().and_then(|(_, p)| p.observation.as_ref()).is_some_and(|(frame, _, _)| {
@@ -167,63 +173,77 @@ impl Media {
     fn observe_response(&mut self, url: String, fact: ResponseFact) -> bool {
         self.redirects.retain(|(old, _)| old != &url);
         self.observed.retain(|(old, _)| old != &url);
-        if self.observed.len() >= 128 {
-            // Preserve discovered manifests as later segment responses arrive.
-            let Some(index) = self
-                .observed
-                .iter()
-                .position(|(_, fact)| fact.0 == Format::File)
-            else {
-                return self.match_frames();
-            };
+        self.observed.push_back((url.clone(), fact));
+        let changed = self.match_frames(Some(&url));
+        if self.observed.len() > 128 {
+            // Keep manifests for late frame observations when media segments arrive.
+            let index = self.observed.iter().position(|(_, fact)| fact.0 == Format::File)
+                .unwrap_or(self.observed.len() - 1);
             self.observed.remove(index);
         }
-        self.observed.push_back((url, fact));
-        self.match_frames()
+        changed
     }
     fn observe_redirect(&mut self, url: String, target: String) -> bool {
         self.observed.retain(|(old, _)| old != &url);
         self.redirects.retain(|(old, _)| old != &url);
-        if self.redirects.len() >= 128 {
-            let Some(index) = self
-                .redirects
-                .iter()
-                .position(|(url, _)| !self.is_playlist(url))
-            else {
-                return self.match_frames();
-            };
+        self.redirects.push_back((url.clone(), target));
+        let changed = self.match_frames(Some(&url));
+        if self.redirects.len() > 128 {
+            let index = self.redirects.iter().position(|(key, _)| !self.is_playlist(key))
+                .unwrap_or(self.redirects.len() - 1);
             self.redirects.remove(index);
         }
-        self.redirects.push_back((url, target));
-        self.match_frames()
+        changed
     }
     fn is_playlist(&self, url: &str) -> bool {
         self.response(url)
             .is_some_and(|fact| fact.0 != Format::File)
     }
-    fn match_frames(&mut self) -> bool {
+    fn match_frames(&mut self, changed_url: Option<&str>) -> bool {
         let mut frames = std::mem::take(&mut self.frames);
-        for frame in frames.values_mut() {
-            frame.resources.retain(|url| {
-                self.response(url).is_some() || self.redirects.iter().any(|(alias, _)| alias == url)
-            });
+        for (frame_id, frame) in &mut frames {
+            let current = |url: &str| self.active.observation.iter()
+                .chain(self.pending.iter().filter_map(|(_, projection)| projection.observation.as_ref()))
+                .any(|(id, source, _)| id == frame_id && source == url);
+            if let Some(changed) = changed_url {
+                for resource in &mut frame.resources {
+                    if let Some(index) = resource.path.iter().position(|key| key == changed) {
+                        if resource.path.get(index + 1).is_some_and(|next|
+                            self.redirects.iter().any(|(from, to)| from == changed && to == next)) {
+                            continue;
+                        }
+                        resource.path.truncate(index + 1);
+                        let mut redirects = Vec::new();
+                        resource.fact = self.resolve(changed, index, |target| redirects.push(target.to_owned()));
+                        resource.path.extend(redirects);
+                    }
+                }
+            }
             let mut unmatched = VecDeque::new();
             for url in frame.pending.drain(..) {
-                if self.response(&url).is_none() {
+                let mut redirects = Vec::new();
+                let Some(fact) = self.resolve(&url, 0, |target| redirects.push(target.to_owned())) else {
                     unmatched.push_back(url);
                     continue;
-                }
+                };
+                let mut path = vec![url];
+                path.extend(redirects);
                 if frame.resources.len() >= 128 {
                     let Some(index) = frame
                         .resources
                         .iter()
-                        .position(|url| !self.is_playlist(url))
+                        .position(|resource| !current(resource.url()) && resource.fact.as_ref().is_none_or(|fact| fact.0 == Format::File))
+                        .or_else(|| {
+                            if current(&path[0]) {
+                                frame.resources.iter().position(|resource| !current(resource.url()))
+                            } else { None }
+                        })
                     else {
                         continue;
                     };
                     frame.resources.remove(index);
                 }
-                frame.resources.push_back(url);
+                frame.resources.push_back(FrameResource { path, fact: Some(fact) });
             }
             frame.pending = unmatched;
         }
@@ -239,13 +259,18 @@ impl Media {
         };
         self.sources(frame, &current) != previous || changed
     }
-    fn response<'a>(&'a self, mut url: &'a str) -> Option<ResponseFact> {
-        // Join observed response facts; HTTP redirects themselves remain owned by reqwest.
-        for _ in 0..=10 {
+    fn response(&self, url: &str) -> Option<ResponseFact> {
+        self.resolve(url, 0, |_| {})
+    }
+    fn resolve<'a>(&'a self, mut url: &'a str, followed: usize, mut redirect: impl FnMut(&str)) -> Option<ResponseFact> {
+        // Match the HTTP reader's existing redirect limit.
+        for hops in followed..=10 {
             if let Some((_, fact)) = self.observed.iter().find(|(key, _)| key == url) {
                 return Some(fact.clone());
             }
+            if hops == 10 { break; }
             url = &self.redirects.iter().find(|(key, _)| key == url)?.1;
+            redirect(url);
         }
         None
     }
@@ -256,49 +281,44 @@ impl Media {
     }
     fn project_sources(&mut self, frame: Uuid, current: &str) -> Value {
         // Keep frame resources available for explicit preview in observation order.
-        let mut found: Vec<(String, (Format, Option<u64>, String, bool, bool))> = Vec::new();
-        if let Some((format, size, mime, _)) = self.response(current) {
-            if format == Format::Hls || format == Format::Dash || size.is_some() {
-                found.push((current.to_owned(), (format, size, mime, true, false)));
+        let mut found: Vec<(String, ResponseFact, bool, bool)> = Vec::new();
+        let frame = self.frames.get(&frame);
+        let frame_fact = |url: &str| frame.and_then(|frame| frame.resources.iter()
+            .find(|resource| resource.url() == url)).and_then(|resource| resource.fact.clone());
+        if let Some(fact) = frame_fact(current).or_else(|| self.response(current)) {
+            if fact.0 != Format::File || fact.1.is_some() {
+                found.push((current.to_owned(), fact, true, false));
             }
         }
-        if let Some(frame) = self.frames.get(&frame) {
-            for url in &frame.resources {
-                if let Some((format, size, mime, _)) = self.response(url) {
+        if let Some(frame) = frame {
+            for resource in &frame.resources {
+                let url = &resource.path[0];
+                if let Some(fact) = &resource.fact {
+                    let (format, size) = (fact.0, fact.1);
                     let direct = format == Format::Hls || format == Format::Dash;
                     let indexed = format == Format::File
                         && size.is_some_and(|size| size > 0 && size <= 9_007_199_254_740_991);
                     if direct || indexed {
-                        let index = match found.iter().position(|(known, _)| known == url) {
+                        let index = match found.iter().position(|(known, ..)| known == url) {
                             Some(index) => index,
                             None => {
-                                found.push((url.clone(), (format, size, mime, false, false)));
+                                found.push((url.clone(), fact.clone(), false, false));
                                 found.len() - 1
                             }
                         };
-                        found[index].1 .3 |= direct;
-                        found[index].1 .4 |= indexed;
+                        found[index].2 |= direct;
+                        found[index].3 |= indexed;
                     }
                 }
             }
         }
         self.choices
-            .retain(|_, choice| found.iter().any(|(url, _)| *url == choice.url));
+            .retain(|_, choice| found.iter().any(|(url, ..)| *url == choice.url));
         for choice in self.choices.values_mut() {
             choice.direct = false;
             choice.indexed = false;
         }
-        let mut direct_count = 0;
-        let mut indexed_count = 0;
-        for (order, (url, (format, size, mime_type, direct, indexed))) in found.into_iter().enumerate() {
-            let direct = direct && direct_count < 32;
-            let indexed = indexed && indexed_count < 32;
-            if !direct && !indexed {
-                continue;
-            }
-            direct_count += usize::from(direct);
-            indexed_count += usize::from(indexed);
-            let request = self.response(&url).and_then(|fact| fact.3);
+        for (order, (url, (format, size, mime_type, request), direct, indexed)) in found.into_iter().enumerate() {
             let previous = self.choices.values().find(|choice| {
                 choice.url == url && (choice.file.is_none() || (choice.format == format
                     && choice.size == size && choice.request == request))
@@ -406,6 +426,100 @@ fn response_format(mime: &str, uri: &str) -> Option<Format> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_direct_choices_survive_unrelated_response_and_redirect_observations() {
+        let mut media = Media::default();
+        let frame = Uuid::new_v4();
+        let preview_frame = Uuid::new_v4();
+        let preview = Uuid::new_v4();
+        let current = "https://page.test/movie.mp4";
+        let next = "https://page.test/next.mp4";
+        let final_url = "https://cdn.test/next.mp4";
+        let fact = (Format::File, Some(1000), "video/mp4".into(), None);
+        media.observe_response(current.into(), fact.clone());
+        media.observe_redirect(next.into(), final_url.into());
+        media.observe_response(final_url.into(), fact.clone());
+        media.frame(frame, vec![], vec![current.into()]);
+        media.frame(preview_frame, vec![], vec![next.into()]);
+        let selected = media.sources(frame, current)["currentChoiceId"].clone();
+        let pending = media.candidate_sources(preview, preview_frame, next)["currentChoiceId"].clone();
+        assert!(selected.is_string() && pending.is_string());
+        for i in 0..129 {
+            let asset = format!("https://unrelated.test/{i}.mp4");
+            let alias = format!("https://unrelated.test/{i}");
+            media.observe_redirect(alias.clone(), asset.clone());
+            media.observe_response(asset, fact.clone());
+            media.frame(frame, vec![], vec![alias.clone()]);
+            media.frame(preview_frame, vec![], vec![alias]);
+        }
+        for (catalog, id) in [
+            (media.sources(frame, current), selected),
+            (media.candidate_sources(preview, preview_frame, next), pending),
+        ] {
+            assert_eq!(catalog["currentChoiceId"], id);
+            assert!(catalog["indexedCandidates"].as_array().unwrap().iter().any(|c| c["id"] == id));
+        }
+        media.cancel_candidate(preview);
+        media.clear_selection();
+        media.observe_redirect("https://unrelated.test/end".into(), "https://unrelated.test/new".into());
+        for i in 0..129 {
+            media.observe_response(format!("https://unrelated.test/after/{i}"), fact.clone());
+        }
+        assert!(media.response(current).is_none() && media.response(next).is_none());
+    }
+
+    #[test]
+    fn frame_owned_blob_choice_survives_history_churn_between_metadata_requests() {
+        let mut media = Media::default();
+        let frame = Uuid::new_v4();
+        let candidate = Uuid::new_v4();
+        let blob = "blob:https://page.test/selected";
+        let url = "https://page.test/selected.mp4";
+        let fact = (Format::File, Some(1000), "video/mp4".into(), None);
+        media.observe_response(url.into(), fact.clone());
+        media.frame(frame, vec![], vec![url.into()]);
+        let projection = media.candidate_sources(candidate, frame, blob);
+        let id: Uuid = serde_json::from_value(projection["indexedCandidates"][0]["id"].clone()).unwrap();
+        let (first, retired) = media.candidate_choice(candidate, id, true).unwrap();
+        for i in 0..129 {
+            media.observe_response(format!("https://page.test/{i}.mp4"), fact.clone());
+        }
+        assert!(!*retired.borrow() && first.file.is_some());
+        assert!(media.candidate_choice(candidate, id, true).is_some());
+        media.remove_frame(frame);
+        assert!(*retired.borrow());
+        assert!(media.candidate_choice(candidate, id, true).is_none());
+    }
+    #[test]
+    fn all_observed_choices_belong_to_their_frame() {
+        let mut media = Media::default();
+        let mut frames = Vec::new();
+        for _ in 0..65 {
+            let frame = Uuid::new_v4();
+            media.frame(frame, vec![], vec![]);
+            frames.push(frame);
+        }
+        let frame = *frames.last().unwrap();
+        let mut urls = Vec::new();
+        for i in 0..33 {
+            for (format, ext, size, mime) in [
+                (Format::Hls, "m3u8", None, "application/vnd.apple.mpegurl"),
+                (Format::File, "mp4", Some(1024), "video/mp4"),
+            ] {
+                let url = format!("https://media.test/{i}.{ext}");
+                media.observe_response(url.clone(), (format, size, mime.into(), None));
+                urls.push(url);
+            }
+        }
+        media.frame(frame, vec![], urls);
+        let choices = media.sources(frame, "blob:current");
+        assert_eq!(choices["choices"].as_array().unwrap().len(), 33);
+        assert_eq!(choices["indexedCandidates"].as_array().unwrap().len(), 33);
+        media.remove_frame(frame);
+        assert!(media.sources(frame, "blob:current")["choices"].as_array().unwrap().is_empty());
+        assert!(media.frames.contains_key(&frames[0]));
+    }
 
     #[test]
     fn selection_preserves_preloaded_candidates_in_the_same_view() {
@@ -780,7 +894,7 @@ mod tests {
             assert!(media.frames[&frame].pending.len() <= 128);
             assert!(media.frames[&frame]
                 .resources
-                .contains(&"https://cdn.test/139.ts".into()));
+                .iter().any(|resource| resource.url() == "https://cdn.test/139.ts"));
         }
     }
 

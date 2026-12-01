@@ -305,7 +305,7 @@ fn unaligned_window_crosses_transit_and_keeps_frames_bounded() {
     source.update(vec![], peers());
     let request = id(20);
     let offset = 7;
-    let pull = the_pull(&viewer.read(key(), request, offset, RANGE_BYTES), id(2));
+    let pull = the_pull(&viewer.read(key(), request, offset, RANGE_BYTES + 2), id(2));
     let pull = the_pull(&relay.control(id(3), pull), id(1));
     assert!(
         source.control(id(2), pull).is_empty(),
@@ -316,7 +316,7 @@ fn unaligned_window_crosses_transit_and_keeps_frames_bounded() {
         effects.as_slice(),
         [ByteEffect::Read { offset: 7, .. }]
     ));
-    let bytes: Vec<_> = (0..RANGE_BYTES).map(|i| i as u8).collect();
+    let bytes: Vec<_> = (0..RANGE_BYTES + 1).map(|i| i as u8).collect();
     let total = Some(offset + bytes.len() as u64);
     let response = source.read_result(the_read(&effects), reply(bytes.clone(), total, true));
     let response = frames(&response, id(2));
@@ -591,7 +591,7 @@ fn read_bounds_and_empty_eof_have_one_terminal_result() {
     let mut viewer = ByteDelivery::new();
     source.update(plan(1, None, &[2], false), peers());
     viewer.update(plan(2, Some(1), &[], true), peers());
-    for (offset, length) in [(u64::MAX, 1), (0, RANGE_BYTES + 1), (0, 0), (1, 0)] {
+    for (offset, length) in [(u64::MAX, 1), (0, 0), (1, 0)] {
         assert_eq!(
             failed(&viewer.read(key(), id(19), offset, length)),
             [(id(19), "invalid_range".to_string())]

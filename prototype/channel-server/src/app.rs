@@ -1763,10 +1763,8 @@ async fn connection(
         ));
         let processing = async {
             let ((host, mut preparation), creator_id) = loop {
-                let text = match timeout(IO_TIMEOUT, queue.recv()).await {
-                    Ok(Some(text)) => text,
-                    Ok(None) => return Ok("request_queue_closed"),
-                    Err(_) => return Ok("hello_timeout"),
+                let Some(text) = queue.recv().await else {
+                    return Ok("request_queue_closed");
                 };
                 let request = match control_request(&text)? {
                     Ok(request) => request,
@@ -3264,6 +3262,7 @@ mod lifecycle_tests {
             "piik-channel-rooms.owned".parse().unwrap(),
         );
         let (mut socket, _) = connect_async(request.clone()).await.unwrap();
+        let (mut delayed_hello, _) = connect_async(request.clone()).await.unwrap();
         let exchange =
             async |socket: &mut tokio_tungstenite::WebSocketStream<_>, request: Value| {
                 socket.send(WsMessage::Text(request.to_string().into())).await.unwrap();
@@ -3319,6 +3318,11 @@ mod lifecycle_tests {
         .unwrap();
         assert!(!*stop.borrow());
         ready.send_replace(Some(Ok(())));
+        assert_eq!(exchange(&mut delayed_hello, json!({
+            "id":"late-hello","type":"hello","channelId":key.1,
+            "userId":key.2,"credential":"owned","name":"Test"
+        })).await, json!({"id":"late-hello","result":null}));
+        delayed_hello.close(None).await.unwrap();
         let connected = app
             .hello(
                 &site,
@@ -3530,7 +3534,11 @@ mod lifecycle_tests {
                 assert!(app.voice_shortcuts.connect().configure(settings).is_ok());
             }
         }
+        request.headers_mut().insert("Origin", other_site.parse().unwrap());
+        let (mut idle, _) = connect_async(request).await.unwrap();
         timeout(IO_TIMEOUT, app.shutdown()).await.unwrap();
+        assert!(matches!(timeout(IO_TIMEOUT, idle.next()).await.unwrap(),
+            None | Some(Err(_)) | Some(Ok(WsMessage::Close(_)))));
         assert!(*stop.borrow());
         let _ = stop_server.send(());
         timeout(IO_TIMEOUT, server).await.unwrap().unwrap();

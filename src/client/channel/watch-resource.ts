@@ -127,7 +127,7 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
       if (closed || typeof id !== "string" || !resourceIdPattern.test(id)) { close(); return; }
       const offset = data?.type === "stat" ? 0 : data?.offset;
       const length = data?.type === "stat" ? 1 : data?.length;
-      if (!Number.isSafeInteger(data?.id) || !["stat", "read"].includes(data?.type) || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > 65536) { close(); return; }
+      if (!Number.isSafeInteger(data?.id) || !["stat", "read"].includes(data?.type) || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || !Number.isSafeInteger(offset + length)) { close(); return; }
       try {
         // The reader owns route readiness and source I/O; the port owns cancellation.
         const result = await readBounded(id, offset, length, request.signal);

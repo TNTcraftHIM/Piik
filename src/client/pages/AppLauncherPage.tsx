@@ -309,7 +309,8 @@ export function AppLauncherPage() {
     setSiteBusy(true);
     setSiteError(undefined);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8_000);
+    const cancel = () => controller.abort();
+    window.addEventListener("pagehide", cancel, { once: true });
     let savingStartup = setting === "startup-site";
     async function save(setting: "site" | "startup-site" | "website-permissions"): Promise<boolean> {
       savingStartup = setting === "startup-site";
@@ -332,7 +333,11 @@ export function AppLauncherPage() {
       setSiteError({ site: errorSite, message: t(savingStartup ? "client.connect.startupSaveFailed" : "client.connect.saveFailed"),
         ...(savingStartup ? { startupEnabled: enabled } : {}) });
       return false;
-    } finally { clearTimeout(timer); finish(); setSiteBusy(false); }
+    } finally {
+      window.removeEventListener("pagehide", cancel);
+      finish();
+      setSiteBusy(false);
+    }
   }
 
   async function approveSite(site: string): Promise<void> {

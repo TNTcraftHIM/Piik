@@ -1493,11 +1493,9 @@ impl Channel {
         {
             return Err("invalid_room_projection");
         }
-        // One room has at most two publications per authenticated endpoint.
         // Check its transport leases at the domain boundary, never trust a host to name another room's flows.
         let endpoints = self.identity.endpoints();
         let sessions = endpoints.len();
-        let max_publications = sessions.saturating_mul(2);
         let max_tree_edges = sessions.saturating_sub(1);
         // Public Read does not make the Server socket a participant in another writer's room.
         let service_only = self.room_writer
@@ -1508,12 +1506,6 @@ impl Channel {
                 && projection.views.get(session).is_some_and(|view| view.reads())
         };
         if projection.views.len() > sessions
-            // Each publication can retain committed and prepared tree flows.
-            || projection.flows.len() > max_publications.saturating_mul(max_tree_edges).saturating_mul(2)
-        {
-            return Err("invalid_room_projection");
-        }
-        if projection.publications.len() > max_publications
             || projection.voice.len() > sessions
             || projection.participant_session_ids.len() > sessions
             || projection
@@ -1621,7 +1613,6 @@ impl Channel {
                 || view
                     .relay_override
                     .is_some_and(|capacity| capacity > crate::MAX_RELAY_CAPACITY)
-                || view.handoffs.len() > sessions.saturating_add(max_publications)
                 || view.handoffs.iter().any(|p| !ordinary || match p.target {
                     crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),
                     crate::wire::ViewSource::Watch(id) => !watch_ids.contains(&id),
@@ -1639,8 +1630,6 @@ impl Channel {
                     .watch_subscriptions
                     .iter()
                     .any(|subscription| !watch_ids.contains(&subscription.id))
-                || view.subscriptions.len() > max_publications
-                || view.screen_helpers.len() > max_publications
                 || view.screen_helpers.iter().any(|(id, &helper)| {
                     !ordinary || !view.subscriptions.contains(id)
                         || !screen_helper_pair(*recipient, helper, &endpoints)
@@ -1974,7 +1963,7 @@ impl Channel {
                     || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
                     || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
                     || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
-                        || waiting.get(&(f.source.min(id),f.source.max(id))) != Some(&true))
+                        || !waiting.get(&(f.source.min(id),f.source.max(id))).is_some_and(|demand| demand.waiting_route))
                     || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
                     || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
                     || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())
