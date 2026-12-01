@@ -519,8 +519,10 @@ and synchronized viewing activity open.
 Forwarding currently supports finite media files with byte ranges and standard
 HLS VOD playlists, including variants, separate audio and initialization segments.
 Clear static DASH manifests support explicit video/audio selection and byte-range
-indexes. The viewer still needs a compatible decoder. Live/low-latency playlists,
-dynamic DASH and DRM playback are outside that forwarding support.
+indexes. The viewer still needs a compatible decoder. Live HLS uses complete
+segments with program date-time anchors, including those published by low-latency
+sources. Partial-only windows, HLS delta updates, dynamic DASH and DRM playback
+are outside that forwarding support.
 Closing the sharer's source window, changing its selected media, or ending the
 share ends the activity; closing a viewer's window only ends that viewer's watch.
 

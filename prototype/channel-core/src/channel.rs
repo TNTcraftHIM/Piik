@@ -177,10 +177,13 @@ impl crate::host::RoomProjection {
 
 impl Channel {
     fn can_prepare_udp(&self, first: Uuid, second: Uuid) -> bool {
-        crate::udp::stun_servers(&self.ice_servers).is_some()
-            && [first, second].into_iter().all(|id| {
-                self.identity
-                    .sessions
+        Self::preparation_for(&self.identity, &self.ice_servers)(first, second)
+    }
+
+    fn preparation_for<'a>(identity: &'a Identity, servers: &[Value]) -> impl Fn(Uuid, Uuid) -> bool + 'a {
+        let configured = crate::udp::stun_servers(servers).is_some();
+        move |first, second| configured && [first, second].into_iter().all(|id| {
+                identity.sessions
                     .get(&id)
                     .is_some_and(|session| {
                         session.connection.is_some() && session.capabilities.can_prepare_udp

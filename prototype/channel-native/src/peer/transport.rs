@@ -1915,7 +1915,6 @@ impl Engine {
     }
     fn linear_current(&mut self, ufrag: &str) -> bool {
         self.linear_enabled
-            && Instant::now() < self.stats_origin + Duration::from_secs(5)
             && !self.rtc.is_connected()
             && self.rtc.direct_api().local_ice_credentials().ufrag == ufrag
     }

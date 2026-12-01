@@ -4,7 +4,7 @@ On 2026-12-01 the owner ordered a reduction of the whole repository in one
 pass: code, then tests, then the documents, rules and standards, handed over
 whole and audited piece by piece. This directory is that handover. The branch
 is `claude/reduction`, built on the implementation line as merged at
-`f370d158`.
+`f370d158` and merged with it again through `64071851`.
 
 ## What to do with it
 
@@ -60,9 +60,10 @@ the path stops it, and says what a person meets without it.
 
 ## How it was verified
 
-On Windows, with the WASM package built first: web 2,715 tests in 169 files,
-Core 193 and 369 with `sqlite`, Native 265, Server 148 and 206 with `capture`,
-both type checks, the documents check and the resolver check.
+On Windows, with the WASM package built first, at the head merged with the
+implementation line through `64071851`: web 2,715 tests in 169 files, Core 193
+and 371 with `sqlite`, Native 265, Server 150 and 208 with `capture`, both
+type checks, the documents check and the resolver check.
 
 Not compiled on that machine: code under a `cfg` for Linux, macOS or Android,
 and the Java and Go files. Twenty removals touch such code. Their rows in
@@ -73,7 +74,7 @@ text itself proves.
 
 | Commit | What |
 | --- | --- |
-| `c508659b` | The site-wide count of connection attempts is removed |
+| `c508659b` | The site-wide count of connection attempts is removed. The maintainer's own form of it, `5694e91a`, replaced this one at the merge |
 | `4af6c39a` | Documents: one owner for each rule, reasons beside the rules, history out |
 | `479e628e` | Core and small crates |
 | `bc56bd29` | Native |

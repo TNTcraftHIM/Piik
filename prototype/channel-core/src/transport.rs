@@ -95,6 +95,7 @@ impl DiscoveryEdge {
 
 #[derive(Clone, PartialEq)]
 struct Pending {
+    can_prepare_udp: bool,
     edge: DiscoveryEdge,
     deadline: u64,
     restoring: bool,
@@ -388,6 +389,7 @@ impl TransportBook {
                 continue;
             }
             let empty = BTreeSet::new();
+            let can_prepare_udp = limit_endpoint_attempts(edge.endpoints);
             let admitted = ready
                 .into_iter()
                 .chain((!completes).then_some(&empty))
@@ -398,13 +400,13 @@ impl TransportBook {
                         edge.endpoints,
                         interest,
                         Directions::default(),
-                        Some((rank, completes, limit_endpoint_attempts(edge.endpoints))),
+                        Some((rank, completes, can_prepare_udp)),
                         &reserved,
                         &degree_limit,
                     )
                 });
             if admitted {
-                self.start_discovery(edge, now);
+                self.start_discovery(edge, now, can_prepare_udp);
                 if completes || rank == DiscoveryRank::Restoration {
                     protected.insert(edge.endpoints);
                     protected.extend(ready_prefixes(self, edge).into_iter().flatten().copied());
@@ -416,10 +418,11 @@ impl TransportBook {
         }
     }
 
-    fn start_discovery(&mut self, edge: &DiscoveryEdge, now: u64) {
+    fn start_discovery(&mut self, edge: &DiscoveryEdge, now: u64, can_prepare_udp: bool) {
         self.discovery.insert(
             edge.endpoints,
             Pending {
+                can_prepare_udp,
                 edge: edge.clone(),
                 deadline: now.saturating_add(DISCOVERY_TIMEOUT_MS),
                 restoring: self
@@ -467,7 +470,7 @@ impl TransportBook {
             ) {
                 return false;
             }
-            self.start_discovery(edge, now);
+            self.start_discovery(edge, now, limit_endpoint_attempts);
         }
         if let Some(pair) = self.pairs.get_mut(&edge.endpoints) {
             pair.interest = pair.interest.max(Interest::Activity);
@@ -580,12 +583,12 @@ impl TransportBook {
                 let occupied = self
                     .discovery
                     .keys()
-                    .filter(|&&key| incident(key, endpoint) && !victims.contains(&key))
+                    .filter(|&&key| self.discovery[&key].can_prepare_udp && incident(key, endpoint) && !victims.contains(&key))
                     .count();
                 for _ in ENDPOINT_ATTEMPT_LIMIT..=occupied {
                     let Some(&(_, victim)) = reclaimable_trials
                         .iter()
-                        .find(|(_, key)| incident(*key, endpoint) && !victims.contains(key))
+                        .find(|(_, key)| self.discovery[key].can_prepare_udp && incident(*key, endpoint) && !victims.contains(key))
                     else {
                         return false;
                     };
@@ -605,7 +608,11 @@ impl TransportBook {
             let mut available: Vec<_> = incident
                 .filter_map(|(&key, pair)| {
                     let no_trial = !self.discovery.contains_key(&key);
-                    reclaimable(&key, pair).then_some((pair.interest, no_trial, key))
+                    reclaimable(&key, pair).then_some((
+                        pair.interest,
+                        no_trial,
+                        key,
+                    ))
                 })
                 .collect();
             if available.len() < needed {
@@ -1590,7 +1597,7 @@ mod tests {
     }
 
     #[test]
-    fn required_restoration_reclaims_only_what_its_endpoints_degree_needs() {
+    fn required_restoration_reclaims_the_lower_interest_pair_at_the_full_endpoint() {
         let mut book = TransportBook::default();
         let trial = edge(1, 2);
         let idle = edge(1, 3);
@@ -1641,7 +1648,7 @@ mod tests {
             vec![grant.clone()],
             1,
         );
-        assert_eq!(book.discovery.len(), siblings.len() + 1);
+        assert_eq!(book.discovery.len(), 4);
         let trial_id = book.pairs[&trial.endpoints].id;
         let siblings_ids = siblings.each_ref().map(|e| book.pairs[&e.endpoints].id);
         update(
@@ -1668,14 +1675,13 @@ mod tests {
             vec![],
             REQUIRED_RETRY_MS + 1,
         );
-        // Only endpoint 1's degree decides now: the restoration takes the place of that
-        // endpoint's lowest interest, and every attempt elsewhere goes on.
+        assert_eq!(book.discovery.len(), siblings.len() + 2);
         assert!(book.pending(&restoration));
         assert!(book.previously_confirmed(&restoration));
+        assert_eq!(book.pairs[&trial.endpoints].id, trial_id);
+        assert_eq!(book.discovery[&trial.endpoints].deadline, 1 + DISCOVERY_TIMEOUT_MS);
         assert!(!book.has_pair(idle.endpoints));
         assert!(book.peer(idle.endpoints.0, idle_id).is_none());
-        assert_eq!(book.pairs[&trial.endpoints].id, trial_id);
-        assert!(!book.rejected(&trial));
         for (edge, id) in siblings.iter().zip(siblings_ids) {
             assert_eq!(book.pairs[&edge.endpoints].id, id);
             assert_eq!(

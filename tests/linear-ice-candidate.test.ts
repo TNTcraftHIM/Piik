@@ -13,7 +13,6 @@ const nativeSdp = () => sdp().replace("BUNDLE data video", "BUNDLE LXg video").r
 const pc = () => ({connectionState:"new", iceConnectionState:"checking", remoteDescription:{type:"offer",sdp:sdp()}} as RTCPeerConnection);
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 test("linear gates use accepted SDP generation and one lifetime target allowance", () => {
-  vi.spyOn(performance,"now").mockReturnValue(0);
   const gate = new LinearCandidateAdmission(), connection = pc();
   expect(gate.admit(connection,candidate(40000,"old"))).toBe(false);
   expect(currentCandidateGeneration(connection,{...candidate(40000),sdpMid:"video"})).toBe(true);
@@ -25,10 +24,8 @@ test("linear gates use accepted SDP generation and one lifetime target allowance
   Object.defineProperty(connection,"remoteDescription",{value:{type:"offer",sdp:sdp("next")},configurable:true});
   expect(gate.admit(connection,candidate(45000,"next"))).toBe(false);
 });
-test("linear append window does not restart and terminal ICE stops additional candidates", () => {
-  const clock=vi.spyOn(performance,"now").mockReturnValue(0), connection=pc(), gate=new LinearCandidateAdmission();
-  clock.mockReturnValue(5000);expect(gate.admit(connection,candidate(40000))).toBe(false);
-  clock.mockReturnValue(0);
+test("terminal ICE stops additional linear candidates", () => {
+  const connection=pc();
   for(const state of ["connected","completed","failed","closed"] as RTCIceConnectionState[]) {
     Object.defineProperty(connection,"iceConnectionState",{value:state,configurable:true});
     expect(new LinearCandidateAdmission().admit(connection,candidate(40000))).toBe(false);
@@ -53,13 +50,15 @@ class Peer extends EventTarget {
   createAnswer=vi.fn(async()=>({type:"answer" as const,sdp:sdp()}));
   getStats=vi.fn(async()=>new Map());getSenders=()=>[];getReceivers=()=>[];getTransceivers=()=>[];close=vi.fn();
 }
-test("pre-SDP linear origin survives flush, API rejection spends a slot and ordinary ICE stays usable",async()=>{
+test("a late first SDP flush admits one bounded linear batch and leaves ordinary ICE usable",async()=>{
+  const clock=vi.spyOn(performance,"now").mockReturnValue(0);
   vi.stubGlobal("RTCPeerConnection",Peer);
   const transport=new ChannelTransport({polite:true,iceServers:[],send:vi.fn(),receive:vi.fn(),connected:vi.fn(),roomData:vi.fn(),failed:vi.fn()});
   const peer=transport.pc as unknown as Peer;
   try {
     peer.addIceCandidate.mockRejectedValueOnce(new DOMException("rejected","OperationError"));
     for(let i=0;i<17;i++)transport.signal({candidate:nativeCandidate(40000+i)});
+    clock.mockReturnValue(5600);
     transport.signal({exchangeId:crypto.randomUUID(),description:{type:"offer",sdp:nativeSdp()}});
     await vi.waitFor(()=>expect(peer.addIceCandidate).toHaveBeenCalledTimes(16));
     for(const [input] of peer.addIceCandidate.mock.calls) {

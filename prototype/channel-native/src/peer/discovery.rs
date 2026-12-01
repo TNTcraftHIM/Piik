@@ -432,6 +432,12 @@ mod tests {
             requests.push((request.transaction_id, from));
             bindings.push(binding);
         }
+        // The first qualifying batch may arrive late while ICE is still checking.
+        peer.call(|engine| {
+            engine.stats_origin = Instant::now() - Duration::from_millis(5600);
+            Ok(())
+        })
+        .await?;
         // Deliberately reverse completion; only original sends define the order.
         // The fourth server shares the first mapping and replies before that sample.
         for index in (0..4).rev() {
@@ -498,12 +504,6 @@ mod tests {
             .map(|candidate| candidate.addr().port())
             .collect();
         assert_eq!(ports, HashSet::from([40000, 40001, 40002]));
-        peer.call(|engine| {
-            engine.stats_origin = Instant::now() - Duration::from_secs(5);
-            Ok(())
-        })
-        .await?;
-        assert!(!peer.can_signal_linear(generation).await);
         peer.close().await?;
         runtime.close().await;
         drop(base);

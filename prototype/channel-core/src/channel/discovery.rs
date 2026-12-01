@@ -99,12 +99,9 @@ struct DiscoveryPlan {
     interests: BTreeMap<DiscoveryEdge, Interest>,
     completions: Vec<(DiscoveryEdge, BTreeSet<Pair>)>,
     required_retries: BTreeSet<DiscoveryEdge>,
-    advised: BTreeMap<(String, DiscoveryEdge), BTreeSet<Uuid>>,
+    advised: BTreeSet<(String, DiscoveryEdge)>,
     spare: Vec<(DiscoveryEdge, DiscoveryEdge, BTreeSet<Pair>)>,
     temporary: BTreeSet<Pair>,
-}
-fn limit_endpoint_attempts(identity: &Identity, (a, b): Pair) -> bool {
-    [a, b].into_iter().any(|id| identity.sessions[&id].capabilities.can_prepare_udp)
 }
 
 impl DiscoveryPlan {
@@ -123,10 +120,13 @@ impl DiscoveryPlan {
         protected: &mut BTreeSet<Pair>,
         now: u64,
         limit: impl Fn(Uuid) -> usize,
-        room: impl Fn(&str) -> &'a RoomProjection,
+        can_prepare: &impl Fn(Uuid, Uuid) -> bool,
+        room: impl Fn(&str) -> Option<(&'a RoomProjection, BTreeSet<Uuid>)>,
     ) {
-        for (key @ (room_id, direct), scope) in &self.advised {
-            let repair = repairs.get_mut(key).unwrap();
+        for key @ (room_id, direct) in &self.advised {
+            let Some(repair) = repairs.get_mut(key) else {
+                continue;
+            };
             let Some(preferred) = repair.trial.take() else {
                 continue;
             };
@@ -135,7 +135,9 @@ impl DiscoveryPlan {
                 continue;
             }
             repair.segments.clear();
-            let projection = room(room_id);
+            let Some((projection, scope)) = room(room_id) else {
+                continue;
+            };
             let (a, b) = direct.endpoints;
             let confirmed = book.confirmed_pairs(identity).collect();
             let discovery = Discovery {
@@ -156,10 +158,10 @@ impl DiscoveryPlan {
                 if !f.waiting.contains(&target) {
                     continue;
                 }
-                let tail = discovery.suffix(f, target, scope, projection);
+                let tail = discovery.suffix(f, target, &scope, projection);
                 let index = tails.len();
                 for (rank, edge, prefix, to, terminal) in
-                    discovery.crossings(f, scope)
+                    discovery.crossings(f, &scope)
                 {
                     if edge.endpoints != direct.endpoints
                         && edge.endpoints != preferred.endpoints
@@ -174,7 +176,7 @@ impl DiscoveryPlan {
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
                 let prefix = path_segments(&prefix, to, &tails[index]);
-                if book.try_completion(&edge, &prefix, protected, now, &limit, limit_endpoint_attempts(identity, edge.endpoints)) {
+                if book.try_completion(&edge, &prefix, protected, now, &limit, can_prepare(edge.endpoints.0, edge.endpoints.1)) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
                         .into_iter()
@@ -601,7 +603,7 @@ impl Discovery<'_> {
                         plan.keep(edge.clone(), Interest::Activity);
                     }
                 }
-                plan.advised.insert(key, scope.clone());
+                plan.advised.insert(key);
                 plan.completions.push((trial.clone(), prefix.clone()));
                 continue;
             }
@@ -753,6 +755,7 @@ impl Channel {
                 PAIR_DEGREE_LIMIT
             }
         };
+        let can_prepare = Self::preparation_for(&self.identity, &self.ice_servers);
         self.transports.reconcile_with_fallback(
             bound_projections
                 .clone()
@@ -764,7 +767,7 @@ impl Channel {
             &self.transports.recovering_pairs(&self.identity),
             now,
             limit,
-            |pair| limit_endpoint_attempts(&self.identity, pair),
+            |(a, b)| can_prepare(a, b),
             |book, protected| {
                 plan.finish_admission(
                     book,
@@ -773,7 +776,14 @@ impl Channel {
                     protected,
                     now,
                     limit,
-                    |id| self.remote[id].projection().unwrap(),
+                    &can_prepare,
+                    |id| {
+                        let room = self.remote.get(id)?;
+                        Some((
+                            room.projection()?,
+                            room.planning_sessions(service, None).intersection(&online).copied().collect(),
+                        ))
+                    },
                 )
             },
         );
@@ -788,7 +798,7 @@ impl Channel {
                         &mut occupied,
                         now,
                         &limit,
-                        limit_endpoint_attempts(&self.identity, missing.endpoints),
+                        can_prepare(missing.endpoints.0, missing.endpoints.1),
                     );
                 }
             }
@@ -829,12 +839,14 @@ mod tests {
         use crate::{access::RoomState, room::RoomRuntime, wire::{HostingMode, Kind, RoomAccess}};
 
         for (source_leg_confirmed, can_prepare_udp) in [(true, false), (false, false), (false, true)] {
-            let mut ch = Channel::new(String::new(), vec![]);
+            let mut ch = Channel::new(String::new(), vec![serde_json::json!({"urls":["stun:a.test","stun:b.test"]})]);
             let mut peers = join(&mut ch.identity, ["writer", "source", "relay", "viewer", "display", "publisher"]);
             peers.sort();
             let [writer, relay, source, viewer, publisher, display] = peers;
             let helper = if source_leg_confirmed { viewer } else { source };
-            ch.identity.sessions.get_mut(&helper).unwrap().capabilities.can_prepare_udp = can_prepare_udp;
+            for id in peers {
+                ch.identity.sessions.get_mut(&id).unwrap().capabilities.can_prepare_udp = can_prepare_udp;
+            }
             let user = ch.identity.sessions[&helper].user_id;
             ch.identity.sessions.get_mut(&display).unwrap().user_id = user;
             let ep = ch.identity.endpoints();

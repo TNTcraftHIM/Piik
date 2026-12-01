@@ -101,9 +101,10 @@ These slots bound assigned peer connections, not the sockets used inside a
 Native preparation attempt; the transport adapter owns those existing limits.
 [Connection resource accounting](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md#the-transient-scope)
 
-Discovery attempts run concurrently. An attempt involving UDP preparation
-observes a limit of two attempts per endpoint; ordinary ICE-only attempts have
-no attempt count. Standby discovery runs one attempt at a time. Each attempt
+Discovery admission uses each endpoint's physical connection budget. A pair
+eligible for coordinated UDP preparation also observes two pending preparation
+trials per endpoint. The same eligibility check grants preparation and accounts
+for these trials. Standby discovery remains serial. Each attempt
 keeps its own socket generations, deadline and recovery evidence in TransportBook.
 In-flight completions protect their confirmed prefixes
 together; withdrawing one use cannot remove another activity's path.
