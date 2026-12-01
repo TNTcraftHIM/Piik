@@ -41,7 +41,9 @@ test("the App window opens the site's approval page from its toolbar, then recon
   const button = () => dom.container.getElementsByTagName("button")[0]!;
   try {
     await render("first-entry");
-    expect(button().textContent).toBe(t("en", "client.connect.reviewAccess"));
+    // The caption is the fixed word, and the control's state is its accessible name.
+    expect(button().textContent).toBe("App");
+    expect(button().getAttribute("aria-label")).toBe(t("en", "client.connect.reviewAccess"));
     expect(open).not.toHaveBeenCalled();
     await act(async () => dom.dispatch("click", button()));
     expect(open).toHaveBeenCalledExactlyOnceWith(approval, "_blank");
