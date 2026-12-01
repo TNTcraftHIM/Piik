@@ -641,7 +641,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
       data-companion={visibleCompanion}>
       <header className="c3-site-bar">
-        <div className="c3-site-identity lr-embedded-actions">
+        <div className="c3-site-identity lr-embedded-actions"
+          hidden={minimal && !phone && !roomListOpen} inert={minimal && !phone && !roomListOpen || undefined}>
           <button ref={siteHome} className={`lr-btn ${phone ? "is-compact" : "is-dense"} is-quiet c3-site-home`} type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
             <span className="c3-site-home-baseline"><span className="c3-site-home-anchor"><BrandMark size={30} motion="once" /></span></span>
           </button>
