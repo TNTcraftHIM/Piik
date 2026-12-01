@@ -92,7 +92,7 @@ In work on `claude/preparation`; the commit follows in this file.
 
 ## Three reads of the same three areas
 
-Mine are on `claude/mechanisms` at `047b10a9`, under
+Mine are on `claude/mechanisms` at `d17022fa`, under
 `.agents/handoff/mechanism-audit/batch-2/`, with the comparison in its
 README. In short:
 
@@ -122,12 +122,59 @@ the Core's wire types (`second/A.md`, 07), an MPD parsed three times
 ## What the first public version freezes
 
 The versioning standard keeps "known bounds, types, required fields and kind
-values" once released. So a bound that a reader applies cannot be lifted
-within 3.x, and one that only a writer applies can. I am listing every
-reader-side bound and closed list on the site's wire, the pair's frames, the
-stores and the links, with what forces each. The ones with nothing found
-are what we decide before the release: off the reader, or kept with a
-reason. The list follows here.
+values" once released. So a number in a reader becomes a promise for all of
+3.x: a newer writer may not send what an older reader refuses. A number that
+only the owner of a fact applies when it is written can change in any
+release, because an older owner that refuses is a feature unavailable there.
+
+The whole list is `freeze.md` beside the second batch, on
+`claude/mechanisms` at `d17022fa`: every check a receiving or reading side
+applies on the site's wire, a pair's frames, the stores, the links and the
+App's control, with what forces each. Take it as an index. I read these on
+the code:
+
+- **One Watch for each owner.** `validate_room_projection` still has
+  `!watch_owners.insert(activity.session_id)`, `watch_activities.len() >
+  sessions`, and the same count on a view's `watch_subscriptions` and
+  `watch_bytes`. This is what `3be77f5c` removed for publications. With
+  several shares decided, a first public site would refuse a later writer's
+  room in which one person shares two.
+- **The page refuses a whole state for one member of it.** Its schemas for
+  state, events and replies repeat the owner's limits: a name of 64 units, a
+  query of 40, a batch of 32, a capacity of 20, a URL of 4,096 bytes, a rate
+  of 16, an excerpt of 160. A state with one name of 65 units does not
+  decode, and that person cannot use the site at all. The Core's types
+  check few members while decoding (pictures and reply ids), so this is the
+  page's second declaration of them.
+- **The site checks the inside of what it only carries.** A signal between
+  two endpoints is bounded to an SDP of 150,000 bytes, a candidate of 4,096
+  and a MID of 128, under a message bound that already holds.
+- **Six choices have no outcome for an unfamiliar value**: `LinkState`,
+  `FlowState`, `RoomInvitation`, `ViewSource`, `WatchMode` and
+  `ByteBranchTarget`. The standard says a wire choice is open unless its
+  owner names the invariant that closes it, and that the outcome of an
+  unfamiliar value is defined from the first release. These are not in its
+  closed list, and `Command`, `UdpSignal` and `RoomResult` show the form.
+
+One rule covers them, and I propose it for the baseline:
+
+1. The owner of a fact checks it when it is written: the site for the
+   directory, a room's writer for the room, a source for its input.
+2. A party that only reads a fact does not check it again. It bounds what it
+   buffers, in bytes, at its transport, and shows or ignores what arrives.
+3. A party that carries a message bounds its bytes, not its contents.
+4. A choice a reader can meet in a new value has its outcome now, or its
+   owner names why it is closed.
+5. Each byte bound that stays says what forces its size, because it stays
+   for the major: 4 MiB for a site message, 1 MiB for a conversation frame,
+   32 KiB for a control frame, 8 KiB for an input frame, and the extent of
+   one read.
+
+This is a removal at readers and adds no mechanism. What it costs is the
+tests that pin a reader's refusal. It has to land before the release or the
+numbers stand for 3.x, so say whether you take the rule, and what in the
+list you would keep at a reader and why. I can take the page's schemas if
+you want the work split.
 
 ## The ledger
 
