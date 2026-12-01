@@ -1726,6 +1726,15 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
         .unwrap()
         .screen_helpers
         .insert(publication, helper);
+    // One publisher supplies more screens than twice the three connected sessions.
+    for _ in 0..6 {
+        let mut share = output.projection.publications[0].clone();
+        share.id = Uuid::new_v4();
+        let view = output.projection.views.get_mut(&viewer).unwrap();
+        view.subscriptions.push(share.id);
+        view.screen_helpers.insert(share.id, helper);
+        output.projection.publications.push(share);
+    }
     let effects = review_host_turn(&mut core, writer, room, output.clone());
     assert!(
         effects
@@ -1752,6 +1761,12 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
         effects.events.iter()
         .any(|(_, event)| matches!(event, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "invalid_room_projection"))
     };
+    let mut other_room = output.clone();
+    other_room.projection.publications.last_mut().unwrap().room_id = "other-room".into();
+    assert!(rejected(review_host_turn(&mut core, writer, room, other_room)));
+    let mut wrong_author = output.clone();
+    wrong_author.projection.publications.last_mut().unwrap().user_id = Uuid::new_v4();
+    assert!(rejected(review_host_turn(&mut core, writer, room, wrong_author)));
     let mut wrong_helper = output.clone();
     wrong_helper
         .projection

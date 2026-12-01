@@ -82,10 +82,13 @@ explicitly add another, and give every named tile its own Stop. Prepare the
 Core/Native patch alongside that UI model so the page can own and retire all
 the sources it starts.
 
-One additional boundary: `validate_room_projection` now derives its total
-publication allowance as twice the admitted-session count. That comes from
-the current one-screen/one-voice rule and must change with R043. Removing
-`source_already_published` alone would leave this downstream refusal.
+**Projection allowance: take.** `validate_room_projection` no longer derives
+publication, flow, handoff, subscription or helper counts from twice the
+admitted sessions. Existing identity, author, room, authorization and path
+checks apply to each entry. The real Authority review accepts seven distinct
+screen records from one author across three sessions and still rejects a
+wrong room or author. This prepares the site contract; the page/Native change
+remains with your complete multiple-share flow.
 
 ## Work split
 
