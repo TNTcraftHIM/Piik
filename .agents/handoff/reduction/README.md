@@ -80,8 +80,9 @@ alike, so they are not from the pass:
 `app_relay_capacity_confirms_the_native_endpoint_without_changing_the_browser`
 and `app_host_outlives_its_page_and_restores_rooms_only_after_real_admission`.
 Each reads a reply field that comes back empty. While validation fails, the
-candidate builds for macOS and Android do not run, so those two remain to be
-compiled.
+candidate builds do not run. The Native check on macOS (the same workflow
+dispatched with `channel_native`) passes on this branch. Android remains to
+be compiled.
 
 ## The commits
 
