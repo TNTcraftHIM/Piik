@@ -16,11 +16,11 @@ export function WaitingCaption({ still = false }: { still?: boolean }) {
   </span>;
 }
 
-export function LoadingStatus({ label, still = false, waitingCaption = false }: {
-  label: CopyKey; still?: boolean; waitingCaption?: boolean;
+export function LoadingStatus({ label, still = false, waitingCaption = false, compact = false }: {
+  label: CopyKey; still?: boolean; waitingCaption?: boolean; compact?: boolean;
 }) {
   const { t } = useCopy();
-  return <div className="lr-loading" role="status" aria-label={t(label)}>
+  return <div className={compact ? "lr-loading is-compact" : "lr-loading"} role="status" aria-label={t(label)}>
     <BrandLoader still={still} />
     <span>{t(label)}</span>
     {waitingCaption && <WaitingCaption still={still} />}

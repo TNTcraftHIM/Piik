@@ -10,14 +10,14 @@ vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children
 const origin = "https://weekend-couch-sample.trycloudflare.com";
 // The markup with its apostrophes as a person reads them.
 const show = (address: TemporaryAddress) => renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
-  address, onCheck: async () => {}, onReplace: async () => {},
+  address, onCheck: async () => {}, onReplace: async () => {}, onCancel: async () => {},
 })).replaceAll("&#x27;", "'");
 
 test("a temporary address is shown as on its way, there with what asking it found, or gone with the reason", () => {
   setCopy({ lang: "en" });
   const acquiring = show({ state: "acquiring" });
   expect(acquiring).toContain(t("en", "client.launch.address.acquiring"));
-  expect(acquiring).not.toContain("<button");
+  expect(acquiring).toContain(t("en", "client.launch.address.cancel"));
 
   const answering = show({ state: "published", origin, reachable: true });
   expect(answering).toContain(`href="${origin}"`);
@@ -26,6 +26,10 @@ test("a temporary address is shown as on its way, there with what asking it foun
   const silent = show({ state: "published", origin, reachable: false });
   expect(silent).toContain(`href="${origin}"`);
   expect(silent).toContain(t("en", "client.launch.address.unreachable"));
+
+  const stopped = show({ state: "unavailable", reason: "tunnel-stopped" });
+  expect(stopped).toContain(t("en", "client.launch.address.stopped"));
+  expect(stopped).toContain(t("en", "client.launch.address.acquire"));
 
   const gone = show({ state: "unavailable", reason: "tunnel-exited", status: 3 });
   expect(gone).toContain(t("en", "client.launch.address.unavailable"));
@@ -38,12 +42,18 @@ test("a temporary address is shown as on its way, there with what asking it foun
 test("checking asks at once, and replacing a working address asks only after it is confirmed", async () => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
-  const onCheck = vi.fn(async () => {}), onReplace = vi.fn(async () => {});
+  const onCheck = vi.fn(async () => {}), onReplace = vi.fn(async () => {}), onCancel = vi.fn(async () => {});
   const button = (key: Parameters<typeof t>[1]) => Array.from(dom.container.getElementsByTagName("button"))
     .find(candidate => candidate.textContent === t("en", key));
   try {
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "published", origin, reachable: true }, onCheck, onReplace,
+      address: { state: "acquiring" }, onCheck, onReplace, onCancel,
+    })));
+    await act(async () => dom.dispatch("click", button("client.launch.address.cancel")!));
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onReplace).not.toHaveBeenCalled();
+    await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+      address: { state: "published", origin, reachable: true }, onCheck, onReplace, onCancel,
     })));
     await act(async () => dom.dispatch("click", button("client.launch.address.check")!));
     expect(onCheck).toHaveBeenCalledOnce();
@@ -54,7 +64,7 @@ test("checking asks at once, and replacing a working address asks only after it 
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.replaceNote"));
     // A reachability check keeps the same confirmation; a different address requires its own.
     const publish = (address: string, reachable: boolean) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "published", origin: address, reachable }, onCheck, onReplace,
+      address: { state: "published", origin: address, reachable }, onCheck, onReplace, onCancel,
     })));
     await publish(origin, false);
     expect(button("client.launch.address.confirmReplace")).toBeDefined();
@@ -68,7 +78,7 @@ test("checking asks at once, and replacing a working address asks only after it 
 
     // With no address there is nothing to lose, so one press asks.
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "unavailable", reason: "tunnel-exited", status: 3 }, onCheck, onReplace,
+      address: { state: "unavailable", reason: "tunnel-exited", status: 3 }, onCheck, onReplace, onCancel,
     })));
     await act(async () => dom.dispatch("click", button("client.launch.address.acquire")!));
     expect(onReplace).toHaveBeenCalledTimes(2);
@@ -87,7 +97,7 @@ test("a request the App did not take is said beside the address, until the next 
   const refused = t("en", "client.launch.address.refused");
   try {
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "published", origin, reachable: true }, onCheck, onReplace: async () => {},
+      address: { state: "published", origin, reachable: true }, onCheck, onReplace: async () => {}, onCancel: async () => {},
     })));
     expect(dom.container.textContent).not.toContain(refused);
     await act(async () => dom.dispatch("click", check()));

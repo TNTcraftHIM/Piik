@@ -76,9 +76,12 @@ packet keeps authenticated sender, binding, role, recipient and transaction
 checks and the Join's runtime wait. The author validated Core, Browser/WASM,
 Native and Server, including real IndexedDB. Independent review found that the
 sender measures the full frame against 1 MiB while the receiver measures only
-the packet. That operation boundary and remaining signature prose will be
-aligned before integration. Typed RoomState checkpoints and the narrower
-attachment query remain the next independent storage work.
+  the packet. The corrected candidate applies the input byte length at both
+  shared request decoders, preserves the correlated operation error and removes
+  Room's redundant serialization. Exact-boundary and unknown-outcome controls
+  pass; Native/Server follow-through on the combined recovery source is next.
+  Typed RoomState checkpoints and the narrower attachment query remain the next
+  independent storage work.
 
 ## Remaining work
 
@@ -100,10 +103,12 @@ attachment query remain the next independent storage work.
   unattributed. Our real packaged-provider request received allocation HTTP
   429 in about 1.2 seconds, and a held allocation response hit cloudflared's own
   15-second deadline. Piik's 30-second total can also truncate the later
-  QUIC/TCP/TLS fallback. A candidate will hand registration retry to cloudflared
-  and expose cancellation through the existing Link owner; the later health
-  probe stays bounded. It will not silently rotate addresses. beta.87 already
-  has address-management controls and safe diagnostic stages; reporter retesting
-  is unavailable.
+  QUIC/TCP/TLS fallback. Registration now follows cloudflared's lifetime, with
+  cancellation through the existing Link owner. The registered address gets
+  its own bounded health check. Controlled child-process checks cover late
+  registration, cancellation/reacquisition, final diagnostics and room survival;
+  the two actual Web pages expose the same compact waiting control. No automatic
+  address rotation is added. This change follows beta.87; reporter retesting is
+  unavailable.
 
 The maintenance release stays held. No public 3.0 release is being published.

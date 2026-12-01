@@ -17,8 +17,10 @@ use tokio::{
 use url::Url;
 use uuid::Uuid;
 
-/// How long an acquisition may take, from starting the program to its name's first answer.
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Once registered, how long the App asks the new public name for its first answer.
+const HEALTH_CHECK_WINDOW: Duration = Duration::from_secs(30);
+/// A terminated child may leave its last pipe open in a descendant. Only drain buffered diagnostics.
+const EXIT_OUTPUT_GRACE: Duration = Duration::from_secs(1);
 /// How often a name that has not answered yet is asked again.
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_LOG_LINE: usize = 64 * 1024;
@@ -168,8 +170,7 @@ pub struct Link {
     executable: PathBuf,
     local_origin: String,
     probe: Probe,
-    /// How long an acquisition may take. A name that has not answered by then is published as
-    /// not answering.
+    /// How long to check a registered public name before reporting it as unconfirmed.
     patience: Duration,
     carrier: Carrier,
 }
@@ -180,7 +181,7 @@ impl Link {
             executable,
             local_origin,
             probe,
-            patience: STARTUP_TIMEOUT,
+            patience: HEALTH_CHECK_WINDOW,
             carrier: Carrier::Unavailable(Ended::of("tunnel-stopped")),
         };
         link.acquire();
@@ -225,6 +226,14 @@ impl Link {
         self.address()
     }
 
+    /// End only an outstanding request. A late click cannot retire a published address.
+    pub async fn cancel(&mut self) -> Address {
+        if matches!(self.carrier, Carrier::Acquiring { .. }) {
+            self.retire().await;
+        }
+        self.address()
+    }
+
     /// What asking the address found, where it is still the address that was asked.
     pub fn checked(&mut self, asked: &str, found: bool) -> Address {
         if let Carrier::Published { tunnel, reachable } = &mut self.carrier {
@@ -247,13 +256,12 @@ impl Link {
             let stopped = |mut cancelled: watch::Receiver<bool>| async move {
                 let _ = cancelled.wait_for(|cancelled| *cancelled).await;
             };
-            // One time for the whole acquisition: the program's registration and its name's answer.
-            let deadline = Instant::now() + patience;
-            let mut tunnel = start(&executable, &local_origin, deadline, stopped(cancelled.clone()))
+            let mut tunnel = start(&executable, &local_origin, stopped(cancelled.clone()))
                 .await
                 .map_err(|failure| failure.ended)?;
             // A new name can take a moment to answer. It is asked before it is given out, and one
             // that still does not answer is given out as such: the failure may be this computer's.
+            let deadline = Instant::now() + patience;
             let origin = tunnel.origin().to_owned();
             let asking = async {
                 loop {
@@ -302,12 +310,11 @@ impl Link {
     }
 }
 
-/// Cancellation and the deadline cover registration. A returned tunnel is explicitly closed
+/// The provider owns registration and transport fallback until the caller cancels. A returned tunnel is closed
 /// after the caller has drained its local service, preserving ordered App shutdown.
 pub async fn start(
     executable: &Path,
     local_origin: &str,
-    deadline: Instant,
     cancelled: impl Future<Output = ()>,
 ) -> std::result::Result<Tunnel, Failure> {
     let config = TemporaryConfig::new().map_err(|error| Failure::new("tunnel-start", error))?;
@@ -402,11 +409,7 @@ pub async fn start(
     let acquired = tokio::select! {
         biased;
         _ = cancelled => Err(Failure::new("tunnel-stopped", "public tunnel startup cancelled")),
-        result = timeout_at(deadline, registered) => match result {
-            Ok(Ok(origin)) => Ok(origin),
-            Ok(Err(_)) => Err(Failure::new("tunnel-exited", "public tunnel exited before connecting")),
-            Err(_) => Err(Failure::new("tunnel-timeout", "public tunnel did not connect in time")),
-        }
+        result = registered => result.map_err(|_| Failure::new("tunnel-exited", "public tunnel exited before connecting")),
     };
     match acquired {
         Ok(origin) => {
@@ -439,15 +442,21 @@ async fn supervise(
     let mut registered = false;
     let mut progress = Progress::NotObserved;
     let mut exited = None;
+    let drain = tokio::time::sleep(EXIT_OUTPUT_GRACE);
+    tokio::pin!(drain);
     loop {
-        // On a startup exit the last CLI error may still be in a pipe. The existing
-        // startup deadline and stop signal also bound this drain. A live link ends immediately.
+        // A published link ends immediately. Before registration, collect the final CLI error.
         if exited.is_some() && (ready.is_none() || (stdout_closed && stderr_closed)) {
             break;
         }
         let line = tokio::select! {
             _ = &mut stopped => break,
-            status = child.wait(), if exited.is_none() => { exited = Some(status?); None },
+            _ = &mut drain, if exited.is_some() => break,
+            status = child.wait(), if exited.is_none() => {
+                exited = Some(status?);
+                drain.as_mut().reset(Instant::now() + EXIT_OUTPUT_GRACE);
+                None
+            },
             line = log_line(&mut stdout, &mut stdout_line), if !stdout_closed => {
                 let line = line?;
                 stdout_closed = line.is_none();
@@ -481,8 +490,8 @@ async fn supervise(
             // credentials and private path identifiers as structured fields.
         }
         if exited.is_none() && registered && origin.is_some() && ready.is_some() {
-            if let Some(status) = child.try_wait()? {
-                exited = Some(status);
+            if child.try_wait()?.is_some() {
+                // Let the wait arm record the exit and start its bounded output drain.
                 continue;
             }
             let _ = ready.take().unwrap().send(origin.take().unwrap());
@@ -578,6 +587,12 @@ pub(super) mod stand_in {
     const NAME: &str = "tunnel.cmd";
     #[cfg(windows)]
     const SCRIPT: &str = "@echo off\r\n\
+        echo start>>\"%~dp0starts.txt\"\r\n\
+        :registration\r\n\
+        if not exist \"%~dp0hold.txt\" goto publish\r\n\
+        waitfor /t 1 piik-tunnel-stand-in >nul 2>nul\r\n\
+        goto registration\r\n\
+        :publish\r\n\
         set /p origin=<\"%~dp0origin.txt\"\r\n\
         echo {\"message\":\"%origin%\"}\r\n\
         echo {\"message\":\"Registered tunnel connection\"}\r\n\
@@ -593,6 +608,8 @@ pub(super) mod stand_in {
     #[cfg(not(windows))]
     const SCRIPT: &str = "#!/bin/sh\n\
         dir=$(dirname \"$0\")\n\
+        echo start >> \"$dir/starts.txt\"\n\
+        while [ -e \"$dir/hold.txt\" ]; do sleep 0.05; done\n\
         printf '{\"message\":\"%s\"}\\n{\"message\":\"Registered tunnel connection\"}\\n' \"$(cat \"$dir/origin.txt\")\"\n\
         while [ ! -e \"$dir/end.txt\" ]; do sleep 0.05; done\n\
         rm \"$dir/end.txt\"\n\
@@ -618,6 +635,14 @@ pub(super) mod stand_in {
 
     pub fn origin(label: &str) -> String {
         format!("https://{label}.trycloudflare.com")
+    }
+
+    pub async fn wait_for_start(directory: &Path) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !directory.join("starts.txt").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("provider was launched");
     }
 
     /// The address the next start prints.
@@ -674,7 +699,7 @@ mod tests {
     async fn an_early_exit_keeps_only_the_provider_status_and_drain_is_cancellable() {
         use tokio::io::AsyncWriteExt;
 
-        for drain in [true, false] {
+        for (drain, cancel) in [(true, false), (false, true), (false, false)] {
             #[cfg(windows)]
             let mut child = Command::new("cmd.exe").args(["/d", "/c", "exit 1"]).spawn().unwrap();
             #[cfg(unix)]
@@ -695,8 +720,12 @@ mod tests {
                 assert_eq!(ended.progress, Progress::AllocationHttpStatus(429));
             } else {
                 assert!(timeout(Duration::from_millis(20), &mut owner).await.is_err());
-                stop.send(()).unwrap();
-                timeout(Duration::from_secs(1), owner).await.expect("stop interrupts an open pipe").unwrap();
+                if cancel {
+                    stop.send(()).unwrap();
+                }
+                let ended = timeout(EXIT_OUTPUT_GRACE + Duration::from_secs(1), owner)
+                    .await.expect("an inherited pipe cannot hold the owner").unwrap();
+                assert_eq!(ended.status, Some(1));
             }
         }
         assert_eq!(Progress::allocation("failed to request quick Tunnel: Post <private>"), Some(Progress::AddressRequestFailed));
@@ -721,6 +750,7 @@ mod tests {
         let Address::Unavailable(ended) = next(&mut link).await else { panic!("expected the terminal failure") };
         assert_eq!(ended.status, Some(1));
         assert_eq!(asked.load(Ordering::SeqCst), 0);
+        assert!(timeout(Duration::from_millis(100), link.changed()).await.is_err(), "rejection does not start another request");
         let mut output = std::io::Cursor::new(Vec::new());
         piik_channel_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", None).unwrap();
         let mut zip = zip::ZipArchive::new(output).unwrap();
@@ -759,6 +789,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn registration_can_finish_after_the_former_deadline() {
+        let directory = tempfile::tempdir().unwrap();
+        let hold = directory.path().join("hold.txt");
+        std::fs::write(&hold, "").unwrap();
+        let program = stand_in::create(directory.path(), "late-address");
+        let (probe, asked) = probe(0);
+        let mut link = Link::acquiring(program, LOCAL.into(), probe);
+        stand_in::wait_for_start(directory.path()).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(31)).await;
+        tokio::task::yield_now().await;
+        tokio::time::resume();
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        std::fs::remove_file(hold).unwrap();
+        assert_eq!(next(&mut link).await, published("late-address", true));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read_to_string(directory.path().join("starts.txt")).unwrap().lines().count(), 1);
+        link.close().await;
+    }
+
+    #[tokio::test]
     async fn a_name_is_asked_until_it_answers_and_given_out_as_silent_when_it_does_not() {
         let directory = tempfile::tempdir().unwrap();
         let program = stand_in::create(directory.path(), "slow-name");
@@ -769,15 +820,18 @@ mod tests {
         assert_eq!(asked.load(Ordering::SeqCst), 3);
         link.close().await;
 
-        // It never answers from here, and the question itself never returns. The one time of the
-        // acquisition ends it: the carrier is kept and the address says what was found.
-        let silent: Probe = Arc::new(|_| Box::pin(std::future::pending()));
+        // A hung health check ends with its own window. The registered carrier stays alive.
+        let first_check = Arc::new(std::sync::OnceLock::new());
+        let started = first_check.clone();
+        let silent: Probe = Arc::new(move |_| {
+            started.get_or_init(Instant::now);
+            Box::pin(std::future::pending())
+        });
         let patience = Duration::from_secs(6);
         let mut link = link_with(program, silent, patience);
-        let asked = Instant::now();
         assert_eq!(link.replace().await, Address::Acquiring);
         assert_eq!(next(&mut link).await, published("slow-name", false));
-        assert!(asked.elapsed() < patience + PROBE_INTERVAL, "one time for registration and the answer");
+        assert!(first_check.get().expect("health probe ran").elapsed() < patience + PROBE_INTERVAL, "the health check is bounded");
         // A later check that finds it answering is taken, and one about another name is not.
         assert_eq!(link.checked(&stand_in::origin("other-name"), true), published("slow-name", false));
         assert_eq!(link.checked(&stand_in::origin("slow-name"), true), published("slow-name", true));
@@ -789,7 +843,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let program = stand_in::create(directory.path(), "short-lived");
         let (never, asked) = probe(usize::MAX);
-        let mut link = link_with(program, never, STARTUP_TIMEOUT);
+        let mut link = link_with(program, never, HEALTH_CHECK_WINDOW);
         assert_eq!(link.replace().await, Address::Acquiring);
         // Registered, and its name being asked.
         timeout(Duration::from_secs(20), async {

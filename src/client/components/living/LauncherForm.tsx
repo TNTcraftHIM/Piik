@@ -37,7 +37,6 @@ export type TemporaryAddress = { state: "acquiring" }
 
 const ADDRESS_REASONS: Record<string, CopyKey> = {
   "tunnel-exited": "client.launch.address.reason.exited",
-  "tunnel-timeout": "client.launch.address.reason.timeout",
   "tunnel-unavailable": "client.launch.address.reason.unavailable",
 };
 
@@ -46,20 +45,21 @@ const ADDRESS_REASONS: Record<string, CopyKey> = {
  * there with what asking it found, or gone with the reason. Another address is only ever acquired
  * by the person, and replacing one that works is confirmed because it ends every visit made through it.
  */
-export function LauncherTemporaryAddress({ address, onCheck, onReplace }: {
+export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel }: {
   address: TemporaryAddress;
   onCheck(): Promise<void>;
   onReplace(): Promise<void>;
+  onCancel(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const [busy, setBusy] = useState<"check" | "replace">();
+  const [busy, setBusy] = useState<"check" | "replace" | "cancel">();
   const [replaceOrigin, setReplaceOrigin] = useState<string>();
   const confirmId = useId();
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
   if (replaceOrigin && replaceOrigin !== origin) setReplaceOrigin(undefined);
   const [refused, setRefused] = useState(false);
-  const run = (action: "check" | "replace", task: () => Promise<void>) => {
+  const run = (action: "check" | "replace" | "cancel", task: () => Promise<void>) => {
     setBusy(action);
     setRefused(false);
     void task().catch(() => setRefused(true)).finally(() => setBusy(undefined));
@@ -67,12 +67,20 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace }: {
   // The App did not take the last request: nothing about the address changed because of it.
   const refusal = refused && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.refused")}</span></p>;
   if (address.state === "acquiring") {
-    return <div className="lr-launcher-address"><LoadingStatus label="client.launch.address.acquiring" /></div>;
+    return <div className="lr-launcher-address">
+      <div className="lr-launcher-address-actions">
+        <LoadingStatus label="client.launch.address.acquiring" compact />
+        <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
+          busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />
+      </div>
+      {refusal}
+    </div>;
   }
   if (address.state === "unavailable") {
-    return <div className="lr-launcher-address" data-state="unavailable">
-      <p role="status"><Glyph name="alert" size={16} /><span>{t("client.launch.address.unavailable")}</span></p>
-      <p>{t(ADDRESS_REASONS[address.reason] ?? "client.launch.address.reason.other", { status: String(address.status ?? "") })}</p>
+    const stopped = address.reason === "tunnel-stopped";
+    return <div className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
+      <p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>
+      {!stopped && <p>{t(ADDRESS_REASONS[address.reason] ?? "client.launch.address.reason.other", { status: String(address.status ?? "") })}</p>}
       <div className="lr-launcher-address-actions">
         <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />

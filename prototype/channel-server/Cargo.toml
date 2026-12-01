@@ -74,6 +74,7 @@ find-msvc-tools = "=0.1.15"
 semver = "=1.0.28"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 netwatch = { version = "=0.20.0", git = "https://github.com/TNTcraftHIM/net-tools", rev = "d13e83360e917a63dfad6ed6254757542f7a45f9" }
 tokio-tungstenite = "0.29"

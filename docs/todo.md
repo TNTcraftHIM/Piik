@@ -50,9 +50,7 @@ maintenance line.
 - [ ] **App entry and invitation feedback.** Complete first approval without a
   page reload, keep the App action label stable, and show pending link checks.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
-  on the affected network. Review the all-stage invitation timeout against
-  provider-owned request and retry lifetimes. Mobile entry responsiveness
-  follows desktop work.
+  on the affected network. Mobile entry responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Verify the opt-in timing report during a real delayed

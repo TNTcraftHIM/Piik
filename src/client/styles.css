@@ -1277,6 +1277,9 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   font-size: 14.5px;
   font-weight: 600;
 }
+.lr-loading.is-compact { flex-direction: row; align-self: center; gap: 6px; }
+.lr-loading.is-compact .lr-brand-loader,
+.lr-loading.is-compact .lr-brand-mark { width: 24px; height: 24px; }
 .lr-waiting-caption {
   display: block;
   width: min(40ch, 100%);

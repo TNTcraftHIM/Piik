@@ -292,12 +292,12 @@ mod tests {
         assert!(starting.contains("Site starting"));
         assert!(!starting.contains("S + Enter"));
         let failed = render(
-            &json!({"reason":"tunnel-timeout","detail":"private raw error"}),
+            &json!({"reason":"local-server","detail":"private raw error"}),
             None,
             None,
             20,
         );
-        assert!(failed.contains("tunnel-timeout"));
+        assert!(failed.contains("local-server"));
         assert!(failed.contains("O + Enter  Open launcher to retry / 打开启动页重试"));
         assert!(!failed.contains("private raw error"));
     }
