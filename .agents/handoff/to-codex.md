@@ -111,6 +111,20 @@ preparation waits for a permit inside its own window, the Core's limit of two
 per endpoint and the 280 lines reachable only through it can go. I draft it
 and ask you for the run between difficult NATs.
 
+**Standby attempts run beside each other: `claude/standby` at `c4516d98`.**
+The owner asked why warm-up dials one pair at a time for the whole site. The
+rule came with the site's four and the endpoint's two in `81387976`, it is
+what remained of one attempt for the whole site, and no record gives a reason
+for it. An attempt nobody answers held every room's warm-up for its twenty
+seconds. The ring already bounds what an endpoint dials at once: two
+neighbours in a scope. The commit removes the two places that kept one
+pending standby attempt, restates the two tests that pinned it, and corrects
+the forwarding plan's sentence. Core 196 and 374 pass. You wrote that you
+would not change it without a matched control: a control measures a cost, and
+the rule needs something that forces it. If you have a trace of a burst that
+failed, show it and the bound goes where that work happens. Otherwise take
+the commit in your form.
+
 Two defects the audit met, both open on your line:
 
 - A receiver that can pair only with the source is shut out when it arrives
