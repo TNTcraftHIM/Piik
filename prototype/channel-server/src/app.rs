@@ -1287,7 +1287,7 @@ async fn retire_page_capture(
     }
     if let Some(capture) = captures.remove(&publication_id) {
         if let Some(CapturePhase::Committing(generation)) = capture.pending.as_ref().map(|p| &p.phase) {
-            if external_page.resources.get(generation).is_some_and(|resource| resource.ended.peek().is_some()) {
+            if external_page.resources.get(generation).is_some_and(|resource| resource.termination.result.is_some()) {
                 external_page.resources.remove(generation);
             }
         }
@@ -1663,9 +1663,9 @@ fn retire_external(
     page: &mut whip::Page,
     publication: Uuid,
     generation: Uuid,
-    ended: Result<(), String>,
 ) -> Option<Value> {
-    let resource = page.resources.remove(&generation)?;
+    let mut resource = page.resources.remove(&generation)?;
+    let ended = resource.termination.result.take()?;
     let capture = captures.get_mut(&publication)?;
     if !capture.retire_producer(generation)
         || !page.permits.get(&publication).is_some_and(|permit| permit.id == resource.permit)
@@ -1826,8 +1826,6 @@ async fn connection(
             let mut external_ends: FuturesUnordered<
                 BoxFuture<'static, (Uuid, Uuid, Result<(), String>)>,
             > = FuturesUnordered::new();
-            let mut external_deletes: FuturesUnordered<BoxFuture<'static, ()>> =
-                FuturesUnordered::new();
             let mut external_authorizations: FuturesUnordered<
                 BoxFuture<
                     'static,
@@ -1926,17 +1924,14 @@ async fn connection(
                                 }.boxed());
                             }
                             whip::Request::Delete { permit, generation, response } => {
-                                let Some(resource) = external_page.resources.get_mut(&generation).filter(|r| r.permit == permit.id) else { let _ = response.send(Err(StatusCode::NOT_FOUND)); continue; };
-                                if resource.deleting { let _ = response.send(Err(StatusCode::CONFLICT)); continue; }
-                                resource.deleting = true;
-                                resource.control.stop();
-                                let ended = resource.ended.clone();
-                                external_deletes.push(async move { let _ = ended.await; let _ = response.send(Ok(())); }.boxed());
+                                let Some(resource) = external_page.resources.get_mut(&generation).filter(|r| r.permit == permit.id) else {
+                                    response.send_replace(Some(StatusCode::NOT_FOUND)); continue;
+                                };
+                                if resource.termination.request_delete(response) { resource.control.stop(); }
                             }
                         }
                         continue;
                     }
-                    Some(()) = external_deletes.next(), if !external_deletes.is_empty() => { continue; }
                     Some((permit, cancel, response, prepared)) = external_offers.next(), if !external_offers.is_empty() => {
                         let publication_id = permit.publication;
                         if cancel.is_aborted() || permit.stopped() || response.is_closed() {
@@ -1951,9 +1946,10 @@ async fn connection(
                                 pending.request = cancel.clone();
                                 pending.phase = CapturePhase::WaitingForExternal(generation);
                                 let ended = prepared.lease.ended.take().expect("external generation owns completion");
-                                let ended: whip::Ended = async move { ended.await.unwrap_or_else(|_| Err("external_input_stopped".into())) }.boxed().shared();
-                                external_page.resources.insert(generation, whip::Resource { permit: permit.id, control: prepared.lease.control(), ended: ended.clone(), deleting: false });
-                                external_ends.push(async move { (publication_id, generation, ended.await) }.boxed());
+                                external_page.resources.insert(generation, whip::Resource { permit: permit.id, control: prepared.lease.control(), termination: Default::default() });
+                                external_ends.push(async move {
+                                    (publication_id, generation, ended.await.unwrap_or_else(|_| Err("external_input_stopped".into())))
+                                }.boxed());
                                 if response.send(Ok((generation, prepared.answer))).is_err() { prepared.lease.stop(); }
                                 external_ready.push(async move {
                                     let mut revoked = permit.cancelled();
@@ -2012,10 +2008,12 @@ async fn connection(
                         continue;
                     }
                     Some((publication_id, generation, ended)) = external_ends.next(), if !external_ends.is_empty() => {
+                        let Some(resource) = external_page.resources.get_mut(&generation) else { continue; };
+                        resource.termination.finish(ended);
                         if captures.get_mut(&publication_id).and_then(|capture| capture.pending_for(generation)).is_some_and(|pending| matches!(pending.phase, CapturePhase::Committing(_))) {
                             continue;
                         }
-                        if let Some(event) = retire_external(&mut captures, &mut external_page, publication_id, generation, ended) {
+                        if let Some(event) = retire_external(&mut captures, &mut external_page, publication_id, generation) {
                             timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
                         }
                         continue;
@@ -2137,7 +2135,7 @@ async fn connection(
                             let pending = captures.get(&publication_id)?.pending.as_ref()?;
                             if pending.kind != SourceKind::External { return None; }
                             let CapturePhase::Committing(generation) = pending.phase else { return None; };
-                            Some((generation, external_page.resources.get(&generation)?.ended.peek()?.clone()))
+                            external_page.resources.get(&generation)?.termination.result.as_ref().map(|_| generation)
                         }).flatten();
                         let mut initial_input = None;
                         let mut initial_audio = None;
@@ -2214,8 +2212,8 @@ async fn connection(
                         }
                         let response = control_reply(id, result);
                         timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
-                        if let Some((generation, ended)) = ended {
-                            if let Some(event) = retire_external(&mut captures, &mut external_page, publication_id, generation, ended) {
+                        if let Some(generation) = ended {
+                            if let Some(event) = retire_external(&mut captures, &mut external_page, publication_id, generation) {
                                 timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
                             }
                         }

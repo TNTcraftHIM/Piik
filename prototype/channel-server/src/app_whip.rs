@@ -8,7 +8,6 @@ mod http_tests;
 
 use super::*;
 use axum::extract::Path;
-use futures_util::future::Shared;
 use piik_channel_native::peer::ExternalControl;
 use std::sync::{Mutex as SyncMutex, Weak};
 
@@ -34,12 +33,34 @@ pub(super) fn methods(path: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) type Ended = Shared<BoxFuture<'static, Result<(), String>>>;
+type DeleteResponse = watch::Sender<Option<StatusCode>>;
+
+#[derive(Default)]
+pub(super) struct Termination {
+    // Commit reply ordering can defer retirement after the producer has ended.
+    pub result: Option<Result<(), String>>,
+    delete: Option<DeleteResponse>,
+}
+impl Termination {
+    pub fn request_delete(&mut self, response: DeleteResponse) -> bool {
+        if self.delete.is_some() {
+            response.send_replace(Some(StatusCode::CONFLICT));
+            return false;
+        }
+        if self.result.is_some() { response.send_replace(Some(StatusCode::OK)); }
+        self.delete = Some(response);
+        true
+    }
+
+    pub fn finish(&mut self, result: Result<(), String>) {
+        self.result = Some(result);
+        if let Some(response) = &self.delete { response.send_replace(Some(StatusCode::OK)); }
+    }
+}
 pub(super) struct Resource {
     pub permit: Uuid,
     pub control: ExternalControl,
-    pub ended: Ended,
-    pub deleting: bool,
+    pub termination: Termination,
 }
 impl Drop for Resource {
     fn drop(&mut self) {
@@ -149,7 +170,7 @@ pub(super) enum Request {
     Delete {
         permit: Arc<Permit>,
         generation: Uuid,
-        response: oneshot::Sender<Result<(), StatusCode>>,
+        response: DeleteResponse,
     },
 }
 
@@ -279,7 +300,7 @@ pub(super) async fn delete(
     let Some(permit) = app.external_inputs.authorized(id, &headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let (response, result) = oneshot::channel();
+    let (response, mut result) = watch::channel(None);
     if permit
         .requests
         .try_send(Request::Delete {
@@ -291,17 +312,37 @@ pub(super) async fn delete(
     {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    match result.await {
-        Ok(Ok(())) => StatusCode::OK,
-        Ok(Err(status)) => status,
-        Err(_) => StatusCode::GONE,
-    }
-    .into_response()
+    let status = result.wait_for(Option::is_some).await
+        .map(|reply| reply.unwrap()).unwrap_or(StatusCode::GONE);
+    status.into_response()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_acknowledges_a_generation_once_after_termination_in_either_order() {
+        for delete_first in [false, true] {
+            for terminal in [Ok(()), Err("external_input_failed".to_owned())] {
+                let mut termination = Termination::default();
+                let (response, observed) = watch::channel(None);
+                if delete_first {
+                    assert!(termination.request_delete(response));
+                    assert!(observed.borrow().is_none());
+                    termination.finish(terminal.clone());
+                } else {
+                    termination.finish(terminal.clone());
+                    assert!(termination.request_delete(response));
+                }
+                assert_eq!(*observed.borrow(), Some(StatusCode::OK));
+                let (duplicate, rejected) = watch::channel(None);
+                assert!(!termination.request_delete(duplicate));
+                assert_eq!(*rejected.borrow(), Some(StatusCode::CONFLICT));
+                assert_eq!(termination.result, Some(terminal));
+            }
+        }
+    }
 
     #[tokio::test]
     async fn offer_preparation_retires_when_its_page_permit_or_http_caller_cancels() {
