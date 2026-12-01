@@ -386,6 +386,141 @@ pub(crate) mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
+    async fn equal_grants_share_and_diverging_grants_split() -> Result<()> {
+        let epoch = Instant::now();
+        let source = Video::new(
+            SourceTime::local(epoch, SystemInstant::now(epoch)),
+            Default::default(),
+        );
+        let mut owner = Encodings::new(source.time(), source.changed(), VideoCodec::Vp8);
+        let readers = [source.subscribe(), source.subscribe()];
+        let mut demands = readers.each_ref().map(|input| VideoDemand {
+            output: Uuid::new_v4(),
+            rid: String::new(),
+            input: Arc::downgrade(input),
+            encoding: EncodingRequest::Encode(200_000),
+            source: Some(source.clone()),
+        });
+        let frame = |n: u8| EncodedFrame {
+            bytes: vec![n],
+            presentation_time: epoch + Duration::from_millis(u64::from(n)),
+            keyframe: true,
+            vp8: None,
+        };
+        let upstream = source.subscribe();
+        upstream.set_active(true);
+        let mut upstream_requests = source.requests();
+        let profile = DecodedFormat {
+            width: 640,
+            height: 360,
+            preference: DegradationPreference::Balanced,
+        };
+        let external = Some((&upstream, profile));
+        let mut controls = Vec::new();
+        assert!(owner
+            .reconcile(&demands, external, |_| {
+                let encoder = crate::capture::Encoding::with_test_frame(frame(1));
+                controls.push(encoder.control());
+                Ok(encoder)
+            })
+            .await
+            .is_empty());
+        assert_eq!(controls.len(), 1);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                result = upstream_requests.changed() => result.unwrap(),
+                _ = owner.pumps.next() => panic!("worker ended before upstream keyframe request"),
+            }
+        })
+        .await?;
+        let ((shared, a), (other, b)) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                (a,b) = async { tokio::join!(readers[0].recv_with_source(), readers[1].recv_with_source()) } => (a.unwrap(), b.unwrap()),
+                _ = owner.pumps.next() => panic!("shared worker ended early"),
+            }
+        }).await?;
+        assert!(shared.same(&other));
+        assert!(a.keyframe && b.keyframe);
+        assert_eq!(a.presentation_time, frame(1).presentation_time);
+        assert_eq!(a.presentation_time, b.presentation_time);
+        for d in &mut demands {
+            d.encoding = EncodingRequest::Encode(210_000);
+        }
+        assert!(owner
+            .reconcile(&demands, external, |_| panic!(
+                "shared rate change allocated"
+            ))
+            .await
+            .is_empty());
+        demands[0].encoding = EncodingRequest::Encode(150_000);
+        assert!(owner
+            .reconcile(&demands, external, |_| {
+                let encoder = crate::capture::Encoding::with_test_frame(frame(2));
+                controls.push(encoder.control());
+                Ok(encoder)
+            })
+            .await
+            .is_empty());
+        assert_eq!(controls.len(), 2);
+        let (split, a) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                a = readers[0].recv_with_source() => a.unwrap(),
+                _ = owner.pumps.next() => panic!("worker ended during split"),
+            }
+        })
+        .await?;
+        assert!(!split.same(&shared));
+        assert!(a.keyframe);
+        assert_eq!(a.presentation_time, frame(2).presentation_time);
+        shared.write(frame(3));
+        let (sibling, b) =
+            tokio::time::timeout(Duration::from_secs(1), readers[1].recv_with_source())
+                .await?
+                .unwrap();
+        assert!(sibling.same(&shared));
+        assert_eq!(b.presentation_time, frame(3).presentation_time);
+        demands[0].encoding = demands[1].encoding;
+        assert!(owner
+            .reconcile(&demands, external, |_| panic!("convergence allocated"))
+            .await
+            .is_empty());
+        shared.write(frame(4));
+        for reader in &readers {
+            let (adopted, au) =
+                tokio::time::timeout(Duration::from_secs(1), reader.recv_with_source())
+                    .await?
+                    .unwrap();
+            assert!(adopted.same(&shared));
+            assert_eq!(au.presentation_time, frame(4).presentation_time);
+        }
+        owner.retire_unused();
+        assert!(controls[1].is_stopped());
+        readers[0].close();
+        owner.retire_unused();
+        assert!(!controls[0].is_stopped());
+        readers[1].close();
+        owner.retire_unused();
+        assert!(controls.iter().all(|control| control.is_stopped()));
+        let failed_readers = [source.subscribe(), source.subscribe()];
+        for (d, input) in demands.iter_mut().zip(&failed_readers) {
+            d.input = Arc::downgrade(input);
+        }
+        let failed = owner
+            .reconcile(&demands, external, |_| {
+                anyhow::bail!("controlled allocation failure")
+            })
+            .await;
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].1.is_err());
+        for input in failed_readers {
+            assert!(input.failed(&failed[0].0));
+        }
+        owner.stop().await;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
     async fn reconfigure_keeps_each_incumbent_until_its_original_is_adopted() -> Result<()> {
         use crate::capture::Encoding;
 
@@ -403,6 +538,7 @@ pub(crate) mod tests {
             encoding: EncodingRequest::Encode(300_000),
             source: Some(baseline.clone()),
         });
+        next[1].encoding = EncodingRequest::Encode(350_000);
         let format = Format {
             width: 640,
             height: 360,

@@ -743,7 +743,7 @@ impl Input {
             notified.await;
         }
     }
-    fn needs(&self, video: &Video) -> bool {
+    pub(super) fn needs(&self, video: &Video) -> bool {
         let state = self.state.lock().unwrap();
         state.active
             && !state.closed

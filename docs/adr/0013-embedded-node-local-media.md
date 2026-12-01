@@ -1,7 +1,7 @@
 # ADR-0013: Embedded Node-Local Media
 
 - Status: accepted
-- Scope: in force for 3.0 as the rules for a parent's direct children, with one difference: 3.0 shares forwarded encodings among children but keys each derived encoder to one child's output and representation ([encodings](../../prototype/channel-native/src/media/encodings.rs)), so two children that need the same derived encoding at the same rate each run an encoder. Published 2.x keeps its Pion, LiveKit and SFU embedding on `main`; 3.0 uses the Native RTC SDK of [ADR-0016](./0016-shared-rust-core.md).
+- Scope: a parent's direct children in 3.0. Published 2.x keeps its Pion, LiveKit and SFU embedding on `main`; 3.0 uses the Native RTC SDK of [ADR-0016](./0016-shared-rust-core.md).
 - Date: 2026-09-07
 
 ## Context
