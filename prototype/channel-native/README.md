@@ -190,10 +190,11 @@ take rtc-turn 0.21.1 from native/third_party/rtc-turn, based on the published
 archive (SHA-256 c53078a0696df5a3a5e4947bc550c5e903b59803b252f1d39062d637ebd3d17e)
 at [upstream commit 2a732df5](https://github.com/webrtc-rs/rtc/tree/2a732df55ca4bcf26b80914fa0f570cfaf74cfcb/rtc-turn).
 The retained MIT and Apache-2.0 notices accompany the source. The local
-change retries a Refresh challenged by a stale nonce once, preserving the
-requested lifetime and using a new transaction. When an official
-release passes the Refresh nonce-rotation regression and the Piik relay
-check, remove the local crate and override from all three roots and update
+changes retry a Refresh challenged by a stale nonce once, preserving the
+requested lifetime and using a new transaction. TURN permissions track each
+peer IP until its confirmed lease expires, and channel bindings retain their
+peer ports. When an official release passes the Refresh nonce-rotation and
+permission-lifetime regressions and the Piik relay check, remove the local crate and override from all three roots and update
 their lockfiles.
 The existing `url` crate parses UDP STUN and TURN addresses. TURN also supports
 TCP and TLS over TCP, using the same trust sources as signaling and the

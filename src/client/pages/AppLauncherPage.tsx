@@ -150,12 +150,13 @@ export function AppLauncherPage() {
           if (state.starting || state.invitation?.state === "acquiring") timer = setTimeout(() => void readState(), 750);
           else if (state.invitation) timer = setTimeout(() => void readState(address), watchEvery);
         };
+        setServerState(state);
+        // A repeated invitation can still carry new site settings. Keep local launch feedback during that poll.
         if (watched === address) return readAgain();
         if (!restoredSettings) {
           openForm(state);
           restoredSettings = true;
         }
-        setServerState(state);
         setLaunching(false);
         setError(previous => state.detail ? { kind: "launch", reason: state.reason, detail: state.detail }
           : state.target || previous?.kind === "load" ? null : previous);

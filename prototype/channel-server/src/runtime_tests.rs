@@ -1259,7 +1259,7 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     assert!(LanHttps::bind(http_address.ip(), http_address.port())
         .await
         .is_err());
-    let https = LanHttps::bind(http_address.ip(), 0).await.unwrap();
+    let https = LanHttps::bind(std::net::Ipv6Addr::LOCALHOST.into(), 0).await.unwrap();
     let https_address = https.listener.local_addr().unwrap();
     let invitation = https.origin().to_owned();
     let fingerprint = https.fingerprint();

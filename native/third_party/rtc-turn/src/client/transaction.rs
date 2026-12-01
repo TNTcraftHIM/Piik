@@ -18,11 +18,25 @@ const MAX_RTX_COUNT: u16 = 7; // total 7 requests (Rc)
 /// this is how long the client waits for its answer.
 const RELIABLE_TRANSACTION_TIMEOUT: Duration = Duration::from_millis(39_500);
 
+pub(crate) enum PermissionRequest {
+    Create(SocketAddr),
+    Refresh(Vec<SocketAddr>),
+}
+
+impl PermissionRequest {
+    pub(crate) fn addresses(&self) -> &[SocketAddr] {
+        match self {
+            Self::Create(address) => std::slice::from_ref(address),
+            Self::Refresh(addresses) => addresses,
+        }
+    }
+}
+
 pub(crate) enum TransactionType {
     BindingRequest,
     AllocateAttempt,
     AllocateRequest(TextAttribute),
-    CreatePermissionRequest(RelayedAddr, Option<SocketAddr>),
+    CreatePermissionRequest(RelayedAddr, PermissionRequest),
     RefreshRequest(RelayedAddr, Option<Duration>),
     ChannelBindRequest(RelayedAddr, SocketAddr),
 }

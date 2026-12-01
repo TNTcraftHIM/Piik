@@ -13,8 +13,6 @@ mod client_test;
 
 /// Channel bindings, which replace the 36-byte Data indication header with a 4-byte one.
 pub mod binding;
-/// Per-peer send permissions, which a relay requires before it will forward to an address.
-pub mod permission;
 mod proto;
 /// A live allocation on the server, and sending or receiving through it.
 pub mod relay;
@@ -350,7 +348,7 @@ impl Client {
                             relayed_addr,
                             client: self,
                         };
-                        relay.handle_create_permission_response(msg, peer_addr)?;
+                        relay.handle_create_permission_response(now, msg, peer_addr)?;
                     }
                 }
                 METHOD_REFRESH => {

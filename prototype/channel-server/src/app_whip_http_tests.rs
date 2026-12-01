@@ -394,7 +394,7 @@ async fn post_and_delete_keep_existing_authenticated_page_requests_and_expose_on
         };
         assert!(Arc::ptr_eq(&current, &permit));
         assert_eq!(resource, generation);
-        response.send(Ok(())).unwrap();
+        response.send_replace(Some(StatusCode::OK));
     };
     let (response, ()) = tokio::join!(request, delete);
     assert_eq!(response.status(), StatusCode::OK);

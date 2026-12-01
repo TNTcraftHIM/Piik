@@ -253,7 +253,7 @@ describe("App launcher state recovery", () => {
   it("opens the launch form from the App's record of how the site is published, and keeps none of its own", async () => {
     const setItem = vi.fn();
     vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem } });
-    const lan = { addresses: [{ address: "192.0.2.1", name: "LAN" }, { address: "192.0.2.7", name: "Other" }], selected: "192.0.2.1" };
+    const lan = { addresses: [{ address: "192.0.2.1", name: "LAN" }, { address: "fd00::7", name: "Other" }], selected: "192.0.2.1" };
     try {
       // A first run has no record: the form is as it ships.
       const first = mount(vi.fn(async () => response(saved))); await settle();
@@ -261,13 +261,13 @@ describe("App launcher state recovery", () => {
       first.cleanup();
       // With no startup preference at all, the record alone fills mode, address and LAN choice.
       const local = mount(vi.fn(async () => response({ ...saved, lan,
-        publication: { mode: "local", lanAddress: "192.0.2.7", publicOrigin: "https://piik.example" } }))); await settle();
-      expect(local.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.7" });
+        publication: { mode: "local", lanAddress: "fd00::7", publicOrigin: "https://piik.example" } }))); await settle();
+      expect(local.state).toMatchObject({ Mode: "local", LanAddress: "fd00::7" });
       // The address of another mode is offered again without being the choice.
       expect(local.state.PublicEntry).toEqual({ existing: false, origin: "https://piik.example" });
       local.cleanup();
       // A LAN address this device no longer has gives its place to one it has.
-      const moved = mount(vi.fn(async () => response({ ...saved, publication: { mode: "local", lanAddress: "192.0.2.7" } }))); await settle();
+      const moved = mount(vi.fn(async () => response({ ...saved, publication: { mode: "local", lanAddress: "fd00::7" } }))); await settle();
       expect(moved.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.1" });
       moved.cleanup();
       expect(setItem).not.toHaveBeenCalled();
@@ -620,30 +620,42 @@ describe("App launcher state recovery", () => {
     page.cleanup();
   });
 
-  it("keeps reading a published address, and takes such a read only when the address is another", async () => {
+  it("reads site settings and address changes while preserving the open form and local launch feedback", async () => {
     const origin = "https://weekend-couch-sample.trycloudflare.com";
     const running = { ...saved, target: "http://127.0.0.1:8787/" };
     let invitation: object = { state: "published", origin, reachable: true };
-    const fetch = vi.fn(async () => response({ ...running, invitation } as typeof saved));
+    const nextSite = "https://next.example";
+    let sites = saved.sites, startupSite = "";
+    const fetch = vi.fn(async () => response({ ...running, invitation, sites, startupSite } as typeof saved));
     const page = mount(fetch);
     await settle();
-    expect(page.setters.setServerState).toHaveBeenCalledTimes(1);
-    // What the person was told meanwhile stays: the same address is no news.
+    page.setters.setPortDraft(9000);
+    page.setters.setPublicEntry({ existing: true, origin: "https://draft.example" });
     page.state.Error = { kind: "launch" };
+    sites = [nextSite];
+    startupSite = nextSite;
     expect(page.watchAddress()).toBe(true);
     await settle();
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(page.setters.setServerState).toHaveBeenCalledTimes(1);
+    expect(page.state).toMatchObject({ Sites: [nextSite], StartupSite: nextSite, PortDraft: 9000,
+      PublicEntry: { existing: true, origin: "https://draft.example" }, Error: { kind: "launch" } });
+    const postMessage = vi.fn();
+    page.notifyApproval(nextSite, postMessage);
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "piik-app-approved", site: nextSite }, nextSite);
+    sites = [];
+    startupSite = "";
+    expect(page.watchAddress()).toBe(true);
+    await settle();
+    expect(page.state).toMatchObject({ Sites: [], StartupSite: "" });
     expect(page.state.Error).toEqual({ kind: "launch" });
-    // A read the person asked for is taken whole.
+    // A read on focus reconciles local launch feedback with the running App.
     page.focus();
     await settle();
-    expect(page.setters.setServerState).toHaveBeenCalledTimes(2);
+    expect(page.state.Error).toBeNull();
     // Another launcher can lose an address and acquire a new one while this one stays focused.
     invitation = { state: "unavailable", reason: "tunnel-exited", status: 3 };
     expect(page.watchAddress()).toBe(true);
     await settle();
-    expect(page.setters.setServerState).toHaveBeenCalledTimes(3);
     expect((page.state.ServerState as { invitation: object }).invitation).toEqual(invitation);
     invitation = { state: "published", origin: "https://replacement.example", reachable: true };
     expect(page.watchAddress()).toBe(true);
@@ -707,15 +719,19 @@ it("enters the fresh App-owned startup result once with its port", async () => {
     await settle();
     expect(page.navigate).not.toHaveBeenCalled();
     const fresh = "http://127.0.0.1:45678/#piik-client=1";
-    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...saved, target: fresh, controlPort: 39732 }) })
+    const running = { ...saved, target: fresh, controlPort: 39732,
+      invitation: { state: "published", origin: "https://test.example", reachable: true } };
+    fetch.mockResolvedValueOnce(response(running))
       .mockResolvedValueOnce({ ok: true, json: async () => ({ target: `${fresh}&launch=fresh` }) })
-      .mockResolvedValue(response(saved));
+      .mockResolvedValue(response(running));
     page.retry();
     await settle();
     const destination = new URL(page.navigate.mock.calls[0]![0]);
     expect(destination.origin).toBe("http://127.0.0.1:45678");
     expect(destination.searchParams.has("debug")).toBe(false);
     expect(destination.searchParams.get("piik-client-port")).toBe("39732");
+    expect(page.watchAddress()).toBe(true);
+    await settle();
     page.focus();
     await settle();
     expect(page.navigate).toHaveBeenCalledTimes(1);

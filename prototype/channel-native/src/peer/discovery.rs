@@ -1,6 +1,6 @@
 //! Finite pair-scoped STUN work. The runtime remains the sole socket reader.
 use super::*;
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{stream::FuturesUnordered, FutureExt, StreamExt};
 use rtc_shared::{TaggedBytesMut, TransportContext, TransportProtocol};
 use rtc_stun::{
     agent::StunEvent,
@@ -178,6 +178,18 @@ pub(super) fn route(engines: &mut HashMap<Uuid, Box<Engine>>, packet: &Datagram)
     false
 }
 
+/// Preserve resolver preference within each address family.
+pub(super) fn address_families(addresses: impl IntoIterator<Item = SocketAddr>) -> [Vec<SocketAddr>; 2] {
+    let mut seen = HashSet::new();
+    let mut families = [Vec::new(), Vec::new()];
+    for address in addresses {
+        if seen.insert(address) {
+            families[usize::from(address.is_ipv6())].push(address);
+        }
+    }
+    families
+}
+
 pub(super) async fn gather(handle: Transport, config: Config) {
     gather_with(handle, config, |url| tokio::net::lookup_host((url.host, url.port))).await;
 }
@@ -199,45 +211,57 @@ where
             .await
             .ok()
             .and_then(Result::ok)
-            .map(|addresses| {
-                let mut families = HashSet::new();
-                addresses
-                    .into_iter()
-                    .filter(|address| families.insert(address.is_ipv4()))
-                    .take(2)
-                    .collect::<Vec<_>>()
-            })
+            .map(address_families)
         }
     }).collect::<FuturesUnordered<_>>();
     let mut dns = resolve();
+    // Overlapping DNS answers share the result of each binding from this base.
+    let transactions = Mutex::new(HashMap::new());
     let mut probes = FuturesUnordered::new();
-    let mut attempted = HashSet::new();
     let mut servers = Vec::new();
     let mut refreshed = Vec::new();
     let mut watching = true;
     let mut initial = true;
     let mut resolve_on_change = false;
-    let mut probe = |probes: &mut FuturesUnordered<_>, base: &Base, server: SocketAddr, late: bool| {
-        if attempted.len() < super::super::MAX_ICE_CANDIDATES
-            && base.local.is_ipv4() == server.is_ipv4()
-            && attempted.insert((base.local, server))
-        {
-            let linear = config.linear.as_ref().filter(|_| base.local.is_ipv4() && !late);
-            probes.push(binding(
-                handle.clone(),
-                base.clone(),
-                server,
-                linear.cloned(),
-                late.then(|| config.generation.clone()),
-            ));
+    let probe = |probes: &mut FuturesUnordered<_>, base: &Base, addresses: &[SocketAddr], late: bool| {
+        if addresses.first().is_none_or(|a| a.is_ipv4() != base.local.is_ipv4()) {
+            return;
         }
+        let base = base.clone();
+        let handle = handle.clone();
+        let transactions = &transactions;
+        let linear = config.linear.clone().filter(|_| base.local.is_ipv4() && !late);
+        let generation = late.then(|| config.generation.clone());
+        let addresses = addresses.to_vec();
+        probes.push(async move {
+            for address in addresses {
+                let transaction = {
+                    let mut transactions = transactions.lock().unwrap();
+                    let key = (base.local, address);
+                    if !transactions.contains_key(&key) && transactions.len() >= super::super::MAX_ICE_CANDIDATES {
+                        continue;
+                    }
+                    transactions.entry(key).or_insert_with(|| {
+                        binding(handle.clone(), base.clone(), address, linear.clone(), generation.clone())
+                            .map(|result| match result {
+                                Ok(()) => true,
+                                Err(error) => {
+                                    eprintln!("Native STUN discovery: {error}");
+                                    false
+                                }
+                            }).boxed().shared()
+                    }).clone()
+                };
+                if transaction.await { break; }
+            }
+        });
     };
     while watching || !dns.is_empty() || !probes.is_empty() {
         // Coalesce interface additions during a lookup. A fresh base still
         // gets one resolution on the changed network if no IPv4 result arrived.
         if dns.is_empty() && resolve_on_change {
             resolve_on_change = false;
-            if watching && !servers.iter().any(SocketAddr::is_ipv4) {
+            if watching && !servers.iter().any(|group: &Vec<SocketAddr>| group[0].is_ipv4()) {
                 initial = false;
                 dns = resolve();
             }
@@ -245,24 +269,24 @@ where
         tokio::select! {
             Some(addresses)=dns.next(),if !dns.is_empty()=> {
                 for server in addresses.into_iter().flatten() {
-                    if servers.contains(&server) { continue; }
-                    servers.push(server);
+                    if server.is_empty() || servers.contains(&server) { continue; }
                     if initial {
                         for base in &config.bases {
-                            probe(&mut probes, base, server, false);
+                            probe(&mut probes, base, &server, false);
                         }
                     }
                     for base in &refreshed {
-                        probe(&mut probes, base, server, true);
+                        probe(&mut probes, base, &server, true);
                     }
+                    servers.push(server);
                 }
             }
             update=config.updates.recv(),if watching => {
                 if let Some(base) = update {
-                    for &server in &servers {
+                    for server in &servers {
                         probe(&mut probes, &base, server, true);
                     }
-                    if !servers.iter().any(SocketAddr::is_ipv4) {
+                    if !servers.iter().any(|group: &Vec<SocketAddr>| group[0].is_ipv4()) {
                         resolve_on_change = true;
                     }
                     if !dns.is_empty() || resolve_on_change { refreshed.push(base); }
@@ -271,9 +295,7 @@ where
                     if !initial { dns.clear(); }
                 }
             }
-            Some(result)=probes.next(),if !probes.is_empty()=> {
-                if let Err(error)=result { eprintln!("Native STUN discovery: {error}"); }
-            }
+            Some(())=probes.next(),if !probes.is_empty()=> {}
         }
     }
 }
@@ -293,9 +315,7 @@ pub(super) async fn nat64(handle: Transport) {
                 .filter_map(|address| match address.ip() {
                     std::net::IpAddr::V6(ip) => Some(ip),
                     _ => None,
-                })
-                .take(super::nat64::PREFIX_LIMIT * 2),
-            super::nat64::PREFIX_LIMIT,
+                }),
         )
     })
     .unwrap_or_default();
@@ -495,11 +515,15 @@ mod tests {
         }).await?;
         assert!(futures_util::poll!(&mut discovery).is_pending());
         let observer = UdpSocket::bind("127.0.0.1:0").await?;
-        requests.try_recv()?.send(vec![observer.local_addr()?]).unwrap();
+        let silent = UdpSocket::bind(("127.0.0.2", observer.local_addr()?.port())).await?;
+        requests.try_recv()?.send(vec![silent.local_addr()?, observer.local_addr()?]).unwrap();
         let task = tokio::spawn(discovery);
         let mapped: SocketAddr = "203.0.113.5:41000".parse()?;
-        tokio::time::timeout(Duration::from_secs(2), async {
+        // Allow the real STUN client to exhaust retransmissions on the first address.
+        tokio::time::timeout(Duration::from_secs(30), async {
             let mut bytes = [0; 1024];
+            let (_, from) = silent.recv_from(&mut bytes).await?;
+            assert_eq!(from, local);
             let (size, from) = observer.recv_from(&mut bytes).await?;
             assert_eq!(from, local);
             let mut request = Message::new();

@@ -46,7 +46,7 @@ export async function loadCameraPreviews(signal: AbortSignal,
   const release = () => { owned?.getTracks().forEach(track => track.stop()); owned = null; };
   const open = async (id: string) => {
     owned = await acquireUserMedia({ audio: false,
-      video: cameraCaptureConstraints({ width: 320, height: 180 }, 15, id) }, signal);
+      video: cameraCaptureConstraints({ width: 320, height: 180 }, { ideal: 15 }, id) }, signal);
     signal.throwIfAborted();
     return owned;
   };

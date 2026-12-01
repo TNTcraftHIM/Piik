@@ -1,7 +1,7 @@
 // Modified by Piik for TURN Refresh stale-nonce retry.
 use log::{debug, warn};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::ops::Add;
 use std::time::{Duration, Instant};
 use stun::attributes::*;
@@ -11,7 +11,6 @@ use stun::integrity::*;
 use stun::message::*;
 use stun::textattrs::*;
 
-use super::permission::*;
 use super::transaction::*;
 use crate::proto;
 
@@ -50,7 +49,7 @@ pub(crate) struct RelayState {
     pub(crate) nonce: Nonce,
     pub(crate) lifetime: Duration,
     allocation_refresh_interval_cap: Option<Duration>,
-    perm_map: HashMap<SocketAddr, Permission>,
+    perm_map: HashMap<IpAddr, Instant>,
     refresh_alloc_timer: Instant,
     refresh_perms_timer: Instant,
 }
@@ -118,18 +117,14 @@ impl Relay<'_> {
         peer_addr: SocketAddr,
     ) -> Result<Option<TransactionId>> {
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
-            relay
+            if !relay
                 .perm_map
-                .entry(peer_addr)
-                .or_insert_with(Permission::default);
-            if let Some(perm) = relay.perm_map.get(&peer_addr)
-                && perm.state() == PermState::Idle
+                .get(&peer_addr.ip())
+                .is_some_and(|expires| now < *expires)
             {
-                return Ok(Some(self.create_permissions(
-                    now,
-                    &[peer_addr],
-                    Some(peer_addr),
-                )?));
+                return self
+                    .create_permissions(now, PermissionRequest::Create(peer_addr))
+                    .map(Some);
             }
             Ok(None)
         } else {
@@ -195,12 +190,12 @@ impl Relay<'_> {
     pub fn send_to(&mut self, now: Instant, p: &[u8], peer_addr: SocketAddr) -> Result<()> {
         // check if we have a permission for the destination IP addr
         let result = if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
-            if let Some(perm) = relay.perm_map.get_mut(&peer_addr) {
-                if perm.state() != PermState::Permitted {
-                    Err(Error::ErrNoPermission)
-                } else {
-                    Ok((relay.long_term_integrity_key.clone(), relay.nonce.clone()))
-                }
+            if relay
+                .perm_map
+                .get(&peer_addr.ip())
+                .is_some_and(|expires| now < *expires)
+            {
+                Ok((relay.long_term_integrity_key.clone(), relay.nonce.clone()))
             } else {
                 Err(Error::ErrNoPermission)
             }
@@ -313,8 +308,7 @@ impl Relay<'_> {
     fn create_permissions(
         &mut self,
         now: Instant,
-        peer_addrs: &[SocketAddr],
-        peer_addr_opt: Option<SocketAddr>,
+        request: PermissionRequest,
     ) -> Result<TransactionId> {
         let (username, realm) = (self.client.username(), self.client.realm());
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
@@ -324,7 +318,7 @@ impl Relay<'_> {
                     Box::new(MessageType::new(METHOD_CREATE_PERMISSION, CLASS_REQUEST)),
                 ];
 
-                for addr in peer_addrs {
+                for addr in request.addresses() {
                     setters.push(Box::new(proto::peeraddr::PeerAddress {
                         ip: addr.ip(),
                         port: addr.port(),
@@ -349,7 +343,7 @@ impl Relay<'_> {
                 now,
                 &msg,
                 self.client.turn_server_addr()?,
-                TransactionType::CreatePermissionRequest(self.relayed_addr, peer_addr_opt),
+                TransactionType::CreatePermissionRequest(self.relayed_addr, request),
             ))
         } else {
             Err(Error::ErrConnClosed)
@@ -358,8 +352,9 @@ impl Relay<'_> {
 
     pub(super) fn handle_create_permission_response(
         &mut self,
+        now: Instant,
         res: Message,
-        peer_addr_opt: Option<SocketAddr>,
+        request: PermissionRequest,
     ) -> Result<()> {
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
             if res.typ.class == CLASS_ERROR_RESPONSE {
@@ -373,22 +368,23 @@ impl Relay<'_> {
                 } else {
                     Error::Other(format!("{} (error {})", res.typ, code))
                 };
-                if let Some(peer_addr) = peer_addr_opt {
+                if let PermissionRequest::Create(_) = request {
                     self.client
                         .events
                         .push_back(Event::CreatePermissionError(res.transaction_id, err));
-                    relay.perm_map.remove(&peer_addr);
                 }
-            } else if let Some(peer_addr) = peer_addr_opt
-                && let Some(perm) = relay.perm_map.get_mut(&peer_addr)
-            {
-                perm.set_state(PermState::Permitted);
-                self.client
-                    .events
-                    .push_back(Event::CreatePermissionResponse(
-                        res.transaction_id,
-                        peer_addr,
-                    ));
+            } else {
+                for address in request.addresses() {
+                    relay.perm_map.insert(address.ip(), now + PERM_LIFETIME);
+                }
+                if let PermissionRequest::Create(peer_addr) = request {
+                    self.client
+                        .events
+                        .push_back(Event::CreatePermissionResponse(
+                            res.transaction_id,
+                            peer_addr,
+                        ));
+                }
             }
 
             Ok(())
@@ -498,13 +494,17 @@ impl Relay<'_> {
 
     pub(super) fn refresh_permissions(&mut self, now: Instant) -> Result<()> {
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
-            #[allow(clippy::map_clone)]
-            let addrs: Vec<SocketAddr> = relay.perm_map.keys().map(|addr| *addr).collect();
+            relay.perm_map.retain(|_, expires| now < *expires);
+            let addrs: Vec<_> = relay
+                .perm_map
+                .keys()
+                .map(|ip| SocketAddr::new(*ip, 0))
+                .collect();
             if addrs.is_empty() {
                 debug!("no permission to refresh");
                 return Ok(());
             }
-            let _ = self.create_permissions(now, &addrs, None)?;
+            let _ = self.create_permissions(now, PermissionRequest::Refresh(addrs))?;
             Ok(())
         } else {
             Err(Error::ErrConnClosed)
@@ -592,6 +592,7 @@ impl Relay<'_> {
                 // keep going...
                 warn!("bind() failed: {}", err);
             } else if let Some(b) = self.client.binding_mgr.get_by_addr(&bind_addr) {
+                relay.perm_map.insert(bind_addr.ip(), now + PERM_LIFETIME);
                 b.set_refreshed_at(now);
                 b.set_state(BindingState::Ready);
                 debug!("channel binding successful: {}", bind_addr);
