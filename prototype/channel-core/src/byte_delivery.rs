@@ -4,8 +4,8 @@
 //! whom; the engine owns the extents in flight at one endpoint; the file reader beside it
 //! owns a download's position and hash; adapters own lanes, local reads and sinks.
 //!
-//! The engine has no clock. A read waits while its plan has no supplier, and the reader
-//! that asked decides how long.
+//! The engine has no clock. A read waits while its plan has no supplier or its supplier
+//! has its fill of requests, and the reader that asked decides how long.
 use crate::conversation::{ControlFrame, ControlRole, UnknownControl};
 use crate::file_room::{FileKey, FilePlan};
 use crate::wire::{WatchBytePlan, WatchByteSource, WatchKey};
@@ -27,8 +27,13 @@ pub const RANGE_BYTES: usize = 64 * 1024;
 /// may have to hold: sixteen extents is 1 MiB for one download at each endpoint on its
 /// path, and the ceiling it leaves is 1 MiB per round trip.
 pub const READ_WINDOW: usize = 16;
-/// Rule 10. Twenty receivers, the top of one person's forwarding count, each at a full
-/// window: 320 ranges and held pulls together, 20 MiB of replies at worst.
+/// Rule 10. What one endpoint asks of one supplier when it serves a full forwarding
+/// count: twenty receivers, the top of one person's forwarding count, each at a full
+/// window. A session keeps at most this many requests out to one supplier, an upstream
+/// peer or the local origin, and a range beyond that waits its turn. One peer may have
+/// at most this many requests open at a session. So the bytes in flight from one
+/// supplier are at most 320 replies, 20 MiB, and a pair's bulk queue holds at most one
+/// peer's 320 replies. A range that waits is a descriptor.
 pub const MAX_RANGES: usize = crate::MAX_RELAY_CAPACITY as usize * READ_WINDOW;
 /// The largest header this engine sends: a UUID, two u64 values, a length, the member
 /// names, and a media type of up to 350 encoded bytes. A reply that needs a longer one
@@ -395,6 +400,8 @@ struct Range {
     supplier: Supplier,
     /// The reply received so far and the length its frames declare.
     partial: Option<(ByteReply, usize)>,
+    /// Rule 10: ranges that wait for a supplier take their turn in the order they opened.
+    opened: u64,
 }
 struct Held {
     key: ByteKey,
@@ -516,24 +523,46 @@ struct Engine {
     /// Rule 4, by peer and request.
     held: BTreeMap<(Uuid, Uuid), Held>,
     room_peers: RoomPeers,
-    /// Peers whose lane closed and has not opened again. A plan cannot clear it: a pull
-    /// sent to an upstream whose lane is closed is answered into that closed lane, and
-    /// the range would then count as supplied and miss the lane's return.
+    /// Paired peers whose lane closed and has not opened again. A plan cannot clear it:
+    /// a pull sent to an upstream whose lane is closed is answered into that closed lane,
+    /// and the range would then count as supplied and miss the lane's return.
     lost: BTreeSet<Uuid>,
+    /// The ranges opened so far.
+    opened: u64,
 }
 
 impl Engine {
-    /// Rule 3: a plan supplies when this session reads the origin or its upstream's
-    /// lane stands.
-    fn supplies(&self, plan: &BytePlan) -> bool {
-        plan.origin || plan.upstream.is_some_and(|peer| !self.lost.contains(&peer))
-    }
-
     /// Rule 1 for a peer. A plan lists only peers granted its room.
     fn admits(&self, peer: Uuid, key: &ByteKey) -> bool {
         self.scopes
             .get(&key.scope())
             .is_some_and(|plan| plan.downstream.contains(&peer))
+    }
+
+    /// Rule 10 for a peer: the requests it has open here, the ranges it consumes and
+    /// its held pulls together.
+    fn requests_of(&self, peer: Uuid) -> usize {
+        let (first, last) = (Uuid::nil(), Uuid::max());
+        let consumed = |range: &Range| {
+            let requests = Consumer::Peer(peer, first)..=Consumer::Peer(peer, last);
+            range.consumers.range(requests).count()
+        };
+        self.ranges.values().map(consumed).sum::<usize>()
+            + self.held.range((peer, first)..=(peer, last)).count()
+    }
+
+    /// Rule 10 for a supplier: the requests out to each. `None` is the local origin.
+    fn requests_out(&self) -> BTreeMap<Option<Uuid>, usize> {
+        let mut out = BTreeMap::new();
+        for range in self.ranges.values() {
+            let supplier = match range.supplier {
+                Supplier::Waiting => continue,
+                Supplier::Local(_) => None,
+                Supplier::Peer(peer, _) => Some(peer),
+            };
+            *out.entry(supplier).or_default() += 1;
+        }
+        out
     }
 
     /// Tells one consumer how its read ended. A peer without the room's grant is not told.
@@ -565,6 +594,8 @@ impl Engine {
             peers.contains_key(peer)
                 && (granted(peers, *peer, room_id) || !granted(&before, *peer, room_id))
         });
+        // A pair that returns with a closed lane is reported lost again by its failed send.
+        self.lost.retain(|peer| peers.contains_key(peer));
         let plans = plans
             .into_iter()
             .map(|mut plan| {
@@ -633,21 +664,16 @@ impl Engine {
                 range.partial = None;
             }
         }
-        // Retire across the whole snapshot before any read claims a place.
+        // Retire across the whole snapshot before any range takes a turn.
         effects.extend(self.drop_consumers(|_, _| false));
         effects.extend(self.dispatch_waiting());
-        effects
-    }
-
-    /// Rule 4: a plan now lists the peer of a held pull.
-    fn admit_held(&mut self) -> Vec<ByteEffect> {
+        // Rule 4: a plan now lists the peer of a held pull.
         let admitted: Vec<_> = self
             .held
             .iter()
             .filter(|((peer, _), held)| self.admits(*peer, &held.key))
             .map(|(slot, _)| *slot)
             .collect();
-        let mut effects = Vec::new();
         for (peer, request_id) in admitted {
             if let Some(held) = self.held.remove(&(peer, request_id)) {
                 let consumer = Consumer::Peer(peer, request_id);
@@ -673,24 +699,33 @@ impl Engine {
                 .answer(&key, consumer, "invalid_range")
                 .into_iter()
                 .collect(),
-            Incoming::Pull { offset, length } if self.admits(peer, &key) => {
-                self.open(key, offset, length, consumer)
-            }
-            // Rule 4: the plan reaches two endpoints at different moments. The pull
-            // waits until a plan lists its peer, the peer cancels it, the peer's lane
-            // closes, or the pair loses the room.
             Incoming::Pull { offset, length } => {
                 let slot = (peer, request_id);
-                if !self.held.contains_key(&slot)
-                    && self.ranges.len() + self.held.len() >= MAX_RANGES
-                {
+                let extent = (key, offset, length);
+                let consumes = |range: &Range| range.consumers.contains(&consumer);
+                if self.held.contains_key(&slot) || self.ranges.get(&extent).is_some_and(consumes) {
+                    return Vec::new();
+                }
+                let (key, ..) = extent;
+                // Rule 10: a peer that keeps its own bound toward a supplier never has
+                // more open here, so this answers only a peer that ignores it.
+                if self.requests_of(peer) >= MAX_RANGES {
                     return self.answer(&key, consumer, "busy").into_iter().collect();
                 }
-                self.held.entry(slot).or_insert(Held {
-                    key,
-                    offset,
-                    length,
-                });
+                if self.admits(peer, &key) {
+                    return self.open(key, offset, length, consumer);
+                }
+                // Rule 4: the plan reaches two endpoints at different moments. The pull
+                // waits until a plan lists its peer, the peer cancels it, the peer's lane
+                // closes, or the pair loses the room.
+                self.held.insert(
+                    slot,
+                    Held {
+                        key,
+                        offset,
+                        length,
+                    },
+                );
                 Vec::new()
             }
             Incoming::Cancel => {
@@ -880,7 +915,7 @@ impl Engine {
         self.dispatch_waiting()
     }
 
-    /// Rules 2 and 10 for an admitted consumer.
+    /// Rule 2 for an admitted consumer.
     fn open(
         &mut self,
         key: ByteKey,
@@ -893,31 +928,26 @@ impl Engine {
             range.consumers.insert(consumer);
             return Vec::new();
         }
-        let mut effects = Vec::new();
-        if self.ranges.len() + self.held.len() >= MAX_RANGES {
-            // A pull that waits for its plan gives way to an admitted read.
-            let Some(((peer, request_id), held)) = self.held.pop_first() else {
-                return self
-                    .answer(&extent.0, consumer, "busy")
-                    .into_iter()
-                    .collect();
-            };
-            effects.extend(self.answer(&held.key, Consumer::Peer(peer, request_id), "busy"));
-        }
-        self.ranges.insert(
-            extent.clone(),
-            Range {
-                consumers: BTreeSet::from([consumer]),
-                supplier: Supplier::Waiting,
-                partial: None,
-            },
-        );
-        effects.extend(self.dispatch(&extent));
-        effects
+        self.opened += 1;
+        let range = Range {
+            consumers: BTreeSet::from([consumer]),
+            supplier: Supplier::Waiting,
+            partial: None,
+            opened: self.opened,
+        };
+        self.ranges.insert(extent.clone(), range);
+        // A supplier with room has nobody waiting for a turn: every request that ends
+        // gives the turn at once.
+        let mut out = self.requests_out();
+        self.dispatch(&extent, &mut out)
     }
 
-    /// Rule 3 for one waiting range.
-    fn dispatch(&mut self, extent: &Extent) -> Vec<ByteEffect> {
+    /// Rules 3 and 10 for one waiting range. `out` counts the requests out by supplier.
+    fn dispatch(
+        &mut self,
+        extent: &Extent,
+        out: &mut BTreeMap<Option<Uuid>, usize>,
+    ) -> Vec<ByteEffect> {
         let (key, offset, length) = extent;
         let Some(plan) = self.scopes.get(&key.scope()) else {
             return Vec::new();
@@ -925,28 +955,41 @@ impl Engine {
         let mut read = *length;
         if let ByteContent::Fixed { size, .. } = plan.content {
             if *offset > size {
-                return self.fail_range(extent, "invalid_range");
+                return self.end_range(extent, "invalid_range");
             }
             read = (size - offset).min(read as u64) as usize;
         }
-        let request_id = Uuid::new_v4();
-        let (supplier, effect) = if plan.origin {
-            let read = ByteEffect::Read {
-                key: key.clone(),
-                request_id,
-                offset: *offset,
-                length: read,
-            };
-            (Supplier::Local(request_id), read)
+        let supplier = if plan.origin {
+            None
         } else if let Some(peer) = plan.upstream.filter(|peer| !self.lost.contains(peer)) {
-            let pull = Outgoing::Pull {
-                offset: *offset,
-                length: *length,
-            };
-            let pull = send(peer, key, request_id, pull);
-            (Supplier::Peer(peer, request_id), pull)
+            Some(peer)
         } else {
             return Vec::new();
+        };
+        let requests = out.entry(supplier).or_default();
+        if *requests >= MAX_RANGES {
+            return Vec::new();
+        }
+        *requests += 1;
+        let request_id = Uuid::new_v4();
+        let (supplier, effect) = match supplier {
+            None => {
+                let read = ByteEffect::Read {
+                    key: key.clone(),
+                    request_id,
+                    offset: *offset,
+                    length: read,
+                };
+                (Supplier::Local(request_id), read)
+            }
+            Some(peer) => {
+                let pull = Outgoing::Pull {
+                    offset: *offset,
+                    length: *length,
+                };
+                let pull = send(peer, key, request_id, pull);
+                (Supplier::Peer(peer, request_id), pull)
+            }
         };
         let Some(range) = self.ranges.get_mut(extent) else {
             return Vec::new();
@@ -955,16 +998,20 @@ impl Engine {
         vec![effect]
     }
 
+    /// Gives every waiting range its turn, in the order the ranges opened. It runs
+    /// wherever a supplier request may have ended or a supplier may have appeared.
     fn dispatch_waiting(&mut self) -> Vec<ByteEffect> {
-        let waiting: Vec<_> = self
+        let mut waiting: Vec<_> = self
             .ranges
             .iter()
             .filter(|(_, range)| range.supplier == Supplier::Waiting)
-            .map(|(extent, _)| extent.clone())
+            .map(|(extent, range)| (range.opened, extent.clone()))
             .collect();
+        waiting.sort_unstable_by_key(|(opened, _)| *opened);
+        let mut out = self.requests_out();
         waiting
             .iter()
-            .flat_map(|extent| self.dispatch(extent))
+            .flat_map(|(_, extent)| self.dispatch(extent, &mut out))
             .collect()
     }
 
@@ -983,15 +1030,24 @@ impl Engine {
             return Vec::new();
         };
         let (key, offset, _) = extent;
-        range
+        let mut effects: Vec<_> = range
             .consumers
             .iter()
             .flat_map(|consumer| hand(key, *offset, *consumer, &reply))
-            .collect()
+            .collect();
+        effects.extend(self.dispatch_waiting());
+        effects
+    }
+
+    /// Rule 7 for a range whose supplier request was out.
+    fn fail_range(&mut self, extent: &Extent, code: &str) -> Vec<ByteEffect> {
+        let mut effects = self.end_range(extent, code);
+        effects.extend(self.dispatch_waiting());
+        effects
     }
 
     /// Rule 7.
-    fn fail_range(&mut self, extent: &Extent, code: &str) -> Vec<ByteEffect> {
+    fn end_range(&mut self, extent: &Extent, code: &str) -> Vec<ByteEffect> {
         let Some(range) = self.ranges.remove(extent) else {
             return Vec::new();
         };
@@ -1014,6 +1070,7 @@ impl Engine {
         mut gone: impl FnMut(&ByteKey, &Consumer) -> bool,
     ) -> Vec<ByteEffect> {
         let mut effects = Vec::new();
+        let mut ended = false;
         let room_peers = &self.room_peers;
         self.ranges.retain(|(key, ..), range| {
             range.consumers.retain(|consumer| !gone(key, consumer));
@@ -1021,8 +1078,12 @@ impl Engine {
                 return true;
             }
             effects.extend(release(room_peers, key, range.supplier));
+            ended |= range.supplier != Supplier::Waiting;
             false
         });
+        if ended {
+            effects.extend(self.dispatch_waiting());
+        }
         effects
     }
 }
@@ -1068,9 +1129,6 @@ impl ByteDelivery {
     ) -> Vec<ByteEffect> {
         let effects = self.engine.update(plans, room_peers);
         let mut effects = self.settle(effects);
-        effects.extend(self.release_unsupplied());
-        let admitted = self.engine.admit_held();
-        effects.extend(self.settle(admitted));
         effects.extend(self.advance_all());
         effects
     }
@@ -1088,7 +1146,9 @@ impl ByteDelivery {
     }
 
     /// A read of the session's own reader. It ends with `Received` or `Failed`, or with
-    /// nothing after `cancel`. It waits while its plan has no supplier.
+    /// nothing after `cancel`. It waits while its plan has no supplier or its supplier
+    /// has its fill of requests, and is never answered `busy` by this session: the
+    /// reader's bound is its own.
     pub fn read(
         &mut self,
         key: ByteKey,
@@ -1131,17 +1191,12 @@ impl ByteDelivery {
 
     /// The lane to a peer closed. A send to a closed lane is reported here too.
     pub fn peer_lost(&mut self, peer: Uuid) -> Vec<ByteEffect> {
-        let mut effects = self.engine.peer_lost(peer);
-        effects.extend(self.release_unsupplied());
-        effects
+        self.engine.peer_lost(peer)
     }
 
     /// The lane to a peer opened.
     pub fn peer_ready(&mut self, peer: Uuid) -> Vec<ByteEffect> {
-        let effects = self.engine.peer_ready(peer);
-        let mut effects = self.settle(effects);
-        effects.extend(self.advance_all());
-        effects
+        self.engine.peer_ready(peer)
     }
 
     /// The sink exists before starting. Admission may arrive in the next snapshot.
@@ -1182,29 +1237,6 @@ impl ByteDelivery {
             if let Slot::Requested(request_id) = slot {
                 effects.extend(self.engine.cancel(request_id));
             }
-        }
-        effects
-    }
-
-    /// A download has no deadline, so it holds no range while nothing supplies it: a
-    /// file that waits for a route leaves the bound to files that can be read.
-    fn release_unsupplied(&mut self) -> Vec<ByteEffect> {
-        let mut effects = Vec::new();
-        for (key, download) in &mut self.downloads {
-            let supplied = self
-                .engine
-                .scopes
-                .get(&ByteScope::File(key.clone()))
-                .is_some_and(|plan| self.engine.supplies(plan));
-            if supplied {
-                continue;
-            }
-            download.extents.retain(|_, slot| {
-                if let Slot::Requested(request_id) = slot {
-                    effects.extend(self.engine.cancel(*request_id));
-                }
-                matches!(slot, Slot::Received(_))
-            });
         }
         effects
     }
@@ -1324,9 +1356,8 @@ impl ByteDelivery {
                 }];
             }
         }
-        if !self.engine.supplies(plan) {
-            return effects;
-        }
+        // A read asked before its supplier can take it waits in the engine as a
+        // descriptor, and the engine never refuses the session's own reader a place.
         let mut reads = Vec::new();
         let mut position = download.offset + download.writing.unwrap_or(0) as u64;
         let mut held = download.extents.len() + usize::from(download.writing.is_some());
@@ -1341,14 +1372,8 @@ impl ByteDelivery {
             position += RANGE_BYTES as u64;
         }
         for (request_id, offset, length) in reads {
-            // A refused read has ended the download and cancelled its other reads.
-            if !self.downloads.contains_key(key) {
-                break;
-            }
-            let read = self
-                .engine
-                .read(ByteKey::File(key.clone()), request_id, offset, length);
-            effects.extend(self.settle(read));
+            let key = ByteKey::File(key.clone());
+            effects.extend(self.engine.read(key, request_id, offset, length));
         }
         effects
     }

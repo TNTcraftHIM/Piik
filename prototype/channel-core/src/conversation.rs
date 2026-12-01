@@ -11,8 +11,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::value::RawValue;
 use uuid::Uuid;
 
-/// One pair's bounded application queue accommodates the reply burst of every range
-/// the byte-delivery bound admits.
+/// One pair's bounded application queue accommodates the replies to every request one
+/// peer may have open at a session, which byte delivery bounds.
 pub const fn data_queue_frames(bulk: bool) -> usize {
     use crate::byte_delivery::{MAX_RANGES, RANGE_FRAMES};
     if bulk {

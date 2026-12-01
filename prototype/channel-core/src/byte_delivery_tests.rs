@@ -220,19 +220,12 @@ fn twenty_receivers_at_a_full_window_fit_the_bound_with_bounded_frames() {
     }
     assert_eq!(source.engine.ranges.len(), MAX_RANGES);
     assert_eq!(MAX_RANGES, 320);
-    assert_eq!(
-        errors(
-            &source.control(id(100), pull(1000, 0, RANGE_BYTES)),
-            id(100)
-        ),
-        [(id(1000), "busy".into())],
-        "a read that would open a range beyond the bound is answered busy"
-    );
+    assert_eq!(source.engine.requests_out()[&None], MAX_RANGES);
     assert!(
         source
             .control(id(100), pull(1001, top, RANGE_BYTES))
             .is_empty(),
-        "joining a range that exists is always allowed"
+        "a second request of a peer under its bound joins the range it consumes"
     );
     for (index, (request, offset)) in requests.into_iter().enumerate() {
         let result = ByteReply {
@@ -446,7 +439,7 @@ fn source_replacement_and_cancellation_retire_only_their_reads() {
 }
 
 #[test]
-fn held_pulls_share_capacity_and_retire_without_reading() {
+fn held_pulls_count_toward_their_peer_and_retire_without_reading() {
     let mut source = ByteDelivery::new();
     assert!(source.control(id(2), pull(20, 7, 10)).is_empty());
     assert!(
@@ -466,26 +459,34 @@ fn held_pulls_share_capacity_and_retire_without_reading() {
         errors(&source.control(id(2), pull(held.end, 7, 10)), id(2)),
         [(id(held.end), "busy".into())]
     );
+    assert!(
+        source.control(id(3), pull(held.end, 7, 10)).is_empty(),
+        "another peer's pull is held beside them"
+    );
     source.control(id(3), cancel(id(20)));
-    assert_eq!(source.engine.held.len(), MAX_RANGES);
+    assert_eq!(source.engine.held.len(), MAX_RANGES + 1);
     source.control(id(2), cancel(id(20)));
-    assert_eq!(source.engine.held.len(), MAX_RANGES - 1);
+    assert_eq!(source.engine.held.len(), MAX_RANGES);
+    assert!(
+        source.control(id(2), pull(held.end, 7, 10)).is_empty(),
+        "a request that ended leaves the peer room for one more"
+    );
     source.update(plan(1, None, &[], true), peers());
-    assert_eq!(reads(&source.read(key(), id(1000), 7, 10)).len(), 1);
-    // An admitted read takes the place of a pull that waits for its plan.
-    let effects = source.read(key(), id(1001), 17, 10);
-    assert_eq!(reads(&effects).len(), 1);
-    assert!(matches!(errors(&effects, id(2)).as_slice(), [(_, code)] if code == "busy"));
-    assert_eq!(source.engine.held.len(), MAX_RANGES - 2);
+    // The session's own reads take no place from a pull that waits for its plan.
+    for (request, offset) in [(1000, 7), (1001, 17)] {
+        let effects = source.read(key(), id(request), offset, 10);
+        assert!(matches!(effects.as_slice(), [ByteEffect::Read { .. }]));
+    }
+    assert_eq!(source.engine.held.len(), MAX_RANGES + 1);
     assert!(source.peer_lost(id(2)).is_empty());
-    assert!(source.engine.held.is_empty());
+    assert_eq!(source.engine.held.len(), 1, "the other peer's pull remains");
     assert_eq!(
         source.engine.ranges.len(),
         2,
         "another consumer's reads remain"
     );
     source.control(id(2), pull(20, 7, 10));
-    assert_eq!(source.engine.held.len(), 1);
+    assert_eq!(source.engine.held.len(), 2);
     let retired = source.update(plan(1, None, &[], true), vec![]);
     assert!(source.engine.held.is_empty() && retired.is_empty());
 }
@@ -535,7 +536,7 @@ fn tentative_pulls_cannot_displace_authorized_reads() {
     }
     let effects = source.read(key(), id(1000), 0, 10);
     assert!(matches!(effects.as_slice(), [ByteEffect::Read { .. }]));
-    assert_eq!(source.engine.held.len(), MAX_RANGES - 1);
+    assert_eq!(source.engine.held.len(), MAX_RANGES, "and none gives way");
 }
 
 #[test]
@@ -599,9 +600,11 @@ fn read_bounds_and_empty_eof_have_one_terminal_result() {
             1
         );
     }
-    assert_eq!(
-        failed(&viewer.read(key(), id(1000), MAX_RANGES as u64, 1)),
-        [(id(1000), "busy".to_string())]
+    assert!(
+        viewer
+            .read(key(), id(1000), MAX_RANGES as u64, 1)
+            .is_empty(),
+        "the session's own reader is never answered busy: the read waits its turn"
     );
     assert!(
         viewer.read(key(), id(1001), 0, 1).is_empty(),
@@ -609,7 +612,235 @@ fn read_bounds_and_empty_eof_have_one_terminal_result() {
     );
     // Rule 8: the lost supplier ends none of them.
     assert!(viewer.peer_lost(id(1)).is_empty());
-    assert_eq!(viewer.engine.ranges.len(), MAX_RANGES);
+    assert_eq!(viewer.engine.ranges.len(), MAX_RANGES + 1);
+}
+
+/// One read of one byte at each of `offsets`. The request of offset `n` is `5000 + n`.
+fn read_each(viewer: &mut ByteDelivery, offsets: impl IntoIterator<Item = u64>) -> Vec<ByteEffect> {
+    offsets
+        .into_iter()
+        .flat_map(|offset| viewer.read(key(), id(5000 + offset as u128), offset, 1))
+        .collect()
+}
+fn pulled_offset(pull: &ControlFrame) -> u64 {
+    match pull {
+        ControlFrame::Watch(ByteControl::Pull { offset, .. }) => *offset,
+        _ => panic!("a watch pull"),
+    }
+}
+
+#[test]
+fn ranges_beyond_the_bound_wait_their_turn_at_one_upstream_in_opening_order() {
+    let (_, _, mut viewer) = line();
+    let bound = MAX_RANGES as u64;
+    let out = pulls(&read_each(&mut viewer, 0..bound), id(2));
+    assert_eq!(out.len(), MAX_RANGES);
+    // Three more, opened against the order of their offsets.
+    let waiting = read_each(&mut viewer, [bound + 2, bound + 1, bound]);
+    assert!(waiting.is_empty(), "no pull, and no busy");
+    // A request that is delivered gives its turn to the range that opened first.
+    let header = serde_json::to_vec(&serde_json::json!({
+        "requestId": request_of(&out[0]), "offset": 0, "length": 1, "eof": false,
+        "mediaType": "video/mp4"
+    }))
+    .unwrap();
+    let frame = [&(header.len() as u16).to_be_bytes()[..], &header, &[1]].concat();
+    let delivered = viewer.chunk(id(2), &frame).unwrap();
+    assert_eq!(received(&delivered).len(), 1);
+    assert_eq!(pulled_offset(&the_pull(&delivered, id(2))), bound + 2);
+    // A request that fails gives the next.
+    let ended = viewer.control(id(2), error(request_of(&out[1]), "source_failed"));
+    assert_eq!(failed(&ended).len(), 1);
+    assert_eq!(pulled_offset(&the_pull(&ended, id(2))), bound + 1);
+    // A request the reader cancels gives the next.
+    let cancelled = viewer.cancel(id(5002));
+    assert_eq!(cancels(&cancelled, id(2)), 1);
+    assert_eq!(pulled_offset(&the_pull(&cancelled, id(2))), bound);
+    assert!(pulls(&viewer.cancel(id(5003)), id(2)).is_empty());
+    assert_eq!(viewer.engine.requests_out()[&Some(id(2))], MAX_RANGES - 1);
+
+    // Requests the plan releases give their turns at the new upstream, oldest first.
+    assert_eq!(read_each(&mut viewer, 1000..1005).len(), 1);
+    let moved = viewer.update(plan(3, Some(1), &[], true), peers());
+    assert_eq!(cancels(&moved, id(2)), MAX_RANGES);
+    let again = pulls(&moved, id(1));
+    assert_eq!(again.len(), MAX_RANGES);
+    assert!(again.iter().all(|pull| pulled_offset(pull) <= 1000));
+    assert_eq!(viewer.engine.ranges.len(), MAX_RANGES + 4);
+}
+
+#[test]
+fn origin_reads_beyond_the_bound_wait_their_turn_in_opening_order() {
+    let mut source = ByteDelivery::new();
+    source.update(plan(1, None, &[2, 3], false), peers());
+    let out: Vec<_> = (0..MAX_RANGES as u128)
+        .map(|request| the_read(&source.control(id(2), pull(request, request as u64, 1))))
+        .collect();
+    // Another peer is admitted, and its ranges wait for the origin.
+    assert!(source.control(id(3), pull(901, 901, 1)).is_empty());
+    assert!(source.control(id(3), pull(900, 900, 1)).is_empty());
+    let answered = source.read_result(out[0], reply(vec![1], None, false));
+    assert_eq!(frames(&answered, id(2)).len(), 1);
+    assert!(matches!(reads(&answered).as_slice(), [(_, 901, 1)]));
+    let ended = source.read_failed(out[1], "source_failed");
+    assert_eq!(errors(&ended, id(2)).len(), 1);
+    assert!(matches!(reads(&ended).as_slice(), [(_, 900, 1)]));
+    assert!(reads(&source.read_failed(out[2], "source_failed")).is_empty());
+    assert_eq!(source.engine.requests_out()[&None], MAX_RANGES - 1);
+}
+
+#[test]
+fn each_supplier_has_its_own_turns() {
+    // Session 3 reads one activity from peer 2, another from peer 1, and is the origin
+    // of a third.
+    let other = |activity: u128, session: u128, upstream: Option<u128>| {
+        let mut other = watch_plan(upstream.map(id), vec![], true);
+        other.activity_id = id(activity);
+        other.source.session_id = id(session);
+        BytePlan::watch(&other, id(3))
+    };
+    let resource = |activity: u128| {
+        ByteKey::Watch(WatchKey {
+            activity_id: id(activity),
+            ..watch_key()
+        })
+    };
+    let mut plans = plan(3, Some(2), &[], true);
+    plans.extend([other(30, 1, Some(1)), other(31, 3, None)]);
+    let mut viewer = ByteDelivery::new();
+    viewer.update(plans, peers());
+    let bound = MAX_RANGES as u64;
+    assert_eq!(
+        pulls(&read_each(&mut viewer, 0..bound), id(2)).len(),
+        MAX_RANGES
+    );
+    assert!(read_each(&mut viewer, [bound]).is_empty());
+    assert_eq!(
+        pulls(&viewer.read(resource(30), id(1), 0, 1), id(1)).len(),
+        1
+    );
+    assert_eq!(reads(&viewer.read(resource(31), id(2), 0, 1)).len(), 1);
+    let out = viewer.engine.requests_out();
+    assert_eq!(
+        (out[&Some(id(2))], out[&Some(id(1))], out[&None]),
+        (MAX_RANGES, 1, 1)
+    );
+}
+
+#[test]
+fn a_peer_beyond_its_bound_is_answered_busy_and_another_peer_is_admitted() {
+    let mut source = ByteDelivery::new();
+    source.update(plan(1, None, &[2, 3], false), peers());
+    for request in 0..MAX_RANGES as u128 {
+        assert_eq!(
+            reads(&source.control(id(2), pull(request, request as u64, 1))).len(),
+            1
+        );
+    }
+    let busy = |effects: Vec<ByteEffect>, request: u128| {
+        assert_eq!(effects.len(), 1);
+        errors(&effects, id(2)) == [(id(request), "busy".to_string())]
+    };
+    assert!(busy(source.control(id(2), pull(1000, 1000, 1)), 1000));
+    assert!(
+        busy(source.control(id(2), pull(1001, 0, 1)), 1001),
+        "a second request for an extent it consumes counts like any other"
+    );
+    assert!(
+        source.control(id(2), pull(0, 0, 1)).is_empty(),
+        "a request sent again is the same request"
+    );
+    // Another peer joins a range and opens one, which waits for the origin.
+    assert!(source.control(id(3), pull(2000, 0, 1)).is_empty());
+    assert!(source.control(id(3), pull(2001, 2001, 1)).is_empty());
+    assert_eq!(source.engine.ranges.len(), MAX_RANGES + 1);
+    // A request of the peer that ends leaves it room for one more.
+    assert_eq!(reads(&source.control(id(2), cancel(id(5)))).len(), 1);
+    assert!(source.control(id(2), pull(1000, 1000, 1)).is_empty());
+    assert_eq!(source.engine.requests_of(id(2)), MAX_RANGES);
+    assert_eq!(source.engine.requests_of(id(3)), 2);
+}
+
+#[test]
+fn a_held_pull_counts_toward_its_peers_bound() {
+    let mut source = ByteDelivery::new();
+    source.update(plan(1, None, &[2], false), peers());
+    // A pull of an activity no plan lists yet is held.
+    let unplanned = WatchKey {
+        activity_id: id(30),
+        ..watch_key()
+    };
+    let held = |request: u128| {
+        ControlFrame::Watch(ByteControl::Pull {
+            key: unplanned.clone(),
+            request_id: id(request),
+            offset: 0,
+            length: 1,
+        })
+    };
+    assert!(source.control(id(2), held(1)).is_empty());
+    for request in 1..MAX_RANGES as u128 {
+        assert_eq!(
+            reads(&source.control(id(2), pull(100 + request, request as u64, 1))).len(),
+            1
+        );
+    }
+    assert_eq!(source.engine.requests_of(id(2)), MAX_RANGES);
+    for refused in [pull(5000, 5000, 1), held(2)] {
+        let request = request_of(&refused);
+        assert_eq!(
+            errors(&source.control(id(2), refused), id(2)),
+            [(request, "busy".to_string())]
+        );
+    }
+    let cancel = ControlFrame::Watch(ByteControl::Cancel {
+        key: unplanned.clone(),
+        request_id: id(1),
+    });
+    source.control(id(2), cancel);
+    assert!(source.engine.held.is_empty());
+    assert_eq!(reads(&source.control(id(2), pull(5000, 5000, 1))).len(), 1);
+}
+
+#[test]
+fn the_sessions_own_reader_is_never_answered_busy() {
+    let mut viewer = ByteDelivery::new();
+    let twice = 2 * MAX_RANGES as u64;
+    // Before a plan, behind an upstream, and at the origin.
+    assert!(read_each(&mut viewer, 0..twice).is_empty());
+    let supplied = viewer.update(plan(3, Some(2), &[], true), peers());
+    assert_eq!(supplied.len(), MAX_RANGES);
+    assert_eq!(pulls(&supplied, id(2)).len(), MAX_RANGES);
+    let mut origin = ByteDelivery::new();
+    origin.update(plan(1, None, &[], true), peers());
+    let effects = read_each(&mut origin, 0..twice);
+    assert_eq!(effects.len(), MAX_RANGES);
+    assert_eq!(reads(&effects).len(), MAX_RANGES);
+    for node in [viewer, origin] {
+        assert_eq!(node.engine.ranges.len(), 2 * MAX_RANGES);
+    }
+}
+
+#[test]
+fn a_lost_peer_is_forgotten_when_its_pair_is_gone() {
+    let (_, mut relay, _) = line();
+    relay.control(id(3), pull(20, 0, 4));
+    relay.peer_lost(id(1));
+    let listed = || plan(2, Some(1), &[3], false);
+    assert!(relay.update(listed(), peers()).is_empty());
+    assert_eq!(
+        relay.engine.lost.len(),
+        1,
+        "a pair that stands keeps its lost lane"
+    );
+    let without: Vec<_> = peers()
+        .into_iter()
+        .filter(|(peer, _)| *peer != id(1))
+        .collect();
+    assert!(relay.update(listed(), without).is_empty());
+    assert!(relay.engine.lost.is_empty());
+    // A pair that returns is taken to have its lane until a failed send says otherwise.
+    assert_eq!(pulls(&relay.update(listed(), peers()), id(1)).len(), 1);
 }
 
 #[test]

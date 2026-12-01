@@ -492,16 +492,20 @@ fn held_pull_uses_room_grants_and_exact_cancellation() {
 }
 
 #[test]
-fn held_pull_capacity_is_bounded_and_losing_the_pair_clears_it() {
+fn held_pull_capacity_is_bounded_for_each_peer_and_losing_the_pair_clears_it() {
     let bytes = content();
     let mut source = ByteDelivery::new();
     source.update(vec![], room_peers());
     for request in 0..MAX_RANGES as u128 {
         assert!(source.control(id(2), pull(key(), request, 0)).is_empty());
     }
-    let refused = source.control(id(3), pull(key(), 1000, 0));
+    let refused = source.control(id(2), pull(key(), 1000, 0));
     assert_eq!(refused.len(), 1);
-    assert_eq!(errors(&refused, id(3)), [(id(1000), "busy".to_string())]);
+    assert_eq!(errors(&refused, id(2)), [(id(1000), "busy".to_string())]);
+    assert!(
+        source.control(id(3), pull(key(), 1000, 0)).is_empty(),
+        "another peer's pull is held"
+    );
     assert!(source.update(vec![], vec![]).is_empty());
     let listed = plans(1, &[plan(1, None, &[2, 3], false, &bytes)]);
     assert!(source.update(listed, room_peers()).is_empty());
@@ -554,7 +558,76 @@ fn early_pull_waits_for_grant_and_plan_and_retires_with_either_peer_or_grant() {
 }
 
 #[test]
-fn downloads_waiting_for_a_route_leave_capacity_for_readable_files() {
+fn twenty_one_downloads_at_a_full_window_all_proceed() {
+    // Each file is one window long, and all come from one holder.
+    let bytes = sized(RANGE_BYTES * READ_WINDOW);
+    let file = plan(1, Some(1), &[], true, &bytes);
+    let files: Vec<_> = (0..21)
+        .map(|index| FilePlan {
+            message_seq: 100 + index,
+            ..file.clone()
+        })
+        .collect();
+    let held: Vec<_> = files
+        .iter()
+        .map(|file| FilePlan {
+            upstream: None,
+            downstream: vec![id(2)],
+            receiving: false,
+            ..file.clone()
+        })
+        .collect();
+    let (mut source, mut receiver) = (ByteDelivery::new(), ByteDelivery::new());
+    source.update(plans(1, &held), room_peers());
+    receiver.update(plans(2, &files), room_peers());
+    let mut started = Vec::new();
+    for file in &files {
+        let key = FileKey {
+            message_seq: file.message_seq,
+            ..key()
+        };
+        started.extend(receiver.start_download(key));
+    }
+    assert_eq!(
+        pulls(&started).len(),
+        MAX_RANGES,
+        "twenty windows are out, and the twenty-first waits its turn"
+    );
+    assert_eq!(started.len(), MAX_RANGES);
+    // Carry every effect between the two until both are quiet. `true` is the receiver.
+    let mut queue: VecDeque<_> = started.into_iter().map(|effect| (true, effect)).collect();
+    let mut complete = 0;
+    while let Some((from_receiver, effect)) = queue.pop_front() {
+        let (owner, next) = match effect {
+            ByteEffect::SendControl { control, .. } if from_receiver => {
+                (false, source.control(id(2), control))
+            }
+            ByteEffect::Read {
+                request_id,
+                offset,
+                length,
+                ..
+            } => {
+                let reply = whole(&bytes[offset as usize..offset as usize + length]);
+                (false, source.read_result(request_id, reply))
+            }
+            ByteEffect::SendChunk { frame, .. } => (true, receiver.chunk(id(1), &frame).unwrap()),
+            ByteEffect::Write { key, offset, bytes } => {
+                (true, receiver.written(&key, offset, bytes.len()))
+            }
+            ByteEffect::Complete { .. } => {
+                complete += 1;
+                continue;
+            }
+            effect => panic!("no download is refused or ended: {effect:?}"),
+        };
+        queue.extend(next.into_iter().map(|effect| (owner, effect)));
+    }
+    assert_eq!(complete, 21);
+}
+
+#[test]
+fn downloads_waiting_for_a_route_do_not_hold_up_readable_files() {
     let mut receiver = ByteDelivery::new();
     let waiting = plan(1, None, &[], true, b"file");
     let mut files = vec![plan(1, Some(1), &[], true, b"file")];
