@@ -1086,6 +1086,8 @@ async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpSt
         signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
+        #[cfg(feature = "capture")]
+        retained: Default::default(),
         pending_captures: BTreeMap::new(),
 
         snapshot_job: None,
@@ -1459,6 +1461,8 @@ async fn capture_command_completes_only_on_the_correlated_room_reply() {
         signer: Arc::new(SessionSigner::from_seed([1; 32])),
         hosting: None,
         opening: BTreeMap::new(),
+        #[cfg(feature = "capture")]
+        retained: Default::default(),
         pending_captures: BTreeMap::new(),
 
         snapshot_job: None,
@@ -1596,7 +1600,9 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 signer: Arc::new(SessionSigner::from_seed([1; 32])),
                 hosting: None,
                 opening: BTreeMap::new(),
-                pending_captures: BTreeMap::new(),
+                #[cfg(feature = "capture")]
+        retained: Default::default(),
+        pending_captures: BTreeMap::new(),
 
                 snapshot_job: None,
 
@@ -1963,4 +1969,90 @@ async fn capture_ended_preserves_replacement_and_audio_only() -> Result<()> {
     }).await;
     live.peers.close().await?;
     result?
+}
+
+#[cfg(all(feature = "capture", target_os = "windows"))]
+#[tokio::test]
+async fn retained_source_republishes_only_after_current_writer_confirmation() -> Result<()> {
+    for end in ["confirmed", "done_first", "lost_reply", "room_denied", "offline_stop"] {
+        let (mut session, mut socket, _remote, mut state) = capture_projection_session().await;
+        let old = session.live.as_ref().unwrap().session;
+        let old_pub = Uuid::new_v4();
+        let binding = capture_binding(&state, "target").unwrap();
+        let publication = piik_channel_core::wire::PublicationInfo {
+            id: old_pub, session_id: old, room_id: "target".into(), user_id: state.sessions[0].user_id,
+            kind: Kind::Screen, video_settings: None, paused: false, audience: vec![],
+            screen: Some(piik_channel_core::wire::ScreenInfo { predecessor: None, direct_limit: None, source: Default::default(), title: None }),
+        };
+        let mut fixture = session.live.as_ref().unwrap().peers.selected_fixture(CaptureScope {
+            publication_id: old_pub, room_id: "target".into(), binding_id: binding,
+        }).await?;
+        state.publications.push(publication.clone());
+        session.event(Event::State { state: state.clone() }, &mut socket).await?;
+        session.release_network().await?;
+        assert!(session.live.is_none() && !fixture.control.is_stopped());
+        if end == "offline_stop" { fixture.control.stop(); }
+        let fresh = Uuid::new_v4();
+        state.sessions.iter_mut().find(|s| s.id == old).unwrap().id = fresh;
+        state.publications.clear();
+        state.channel.rooms[0].delivery.as_mut().unwrap().binding_id = Uuid::new_v4();
+        session.event(Event::Welcome { connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
+            self_profile: self_profile(&state, fresh), credential: "fixture".into(), session_id: fresh, state: state.clone(),
+        }, &mut socket).await?;
+        if end == "offline_stop" {
+            assert!(session.pending_captures.is_empty());
+            fixture.ended.await?.map_err(anyhow::Error::msg)?;
+        } else {
+            let next = session.pending_captures.keys().next().unwrap().clone();
+            let result = if end == "room_denied" { ReplyResult::Error { code: "room_access_required".into() } } else { ReplyResult::Done };
+            session.event(Event::Reply { request_id: next, room_id: Some("target".into()), result }, &mut socket).await?;
+            if end == "room_denied" {
+                assert!(fixture.control.is_stopped());
+                fixture.ended.await?.map_err(anyhow::Error::msg)?;
+                assert!(session.pending_captures.is_empty());
+            } else {
+                let (request, pending) = session.pending_captures.iter().next().unwrap();
+                let request = request.clone();
+                let new_pub = pending.publication_id();
+                assert_ne!(new_pub, old_pub);
+                state.publications.push(piik_channel_core::wire::PublicationInfo { id: new_pub, session_id: fresh, ..publication });
+                let epoch = std::time::Instant::now();
+                let frame = |byte: u8, keyframe| crate::EncodedFrame {
+                    bytes: vec![byte], vp8: None, keyframe, presentation_time: epoch + Duration::from_millis(byte.into()),
+                };
+                fixture.feed.write(frame(1, true));
+                let requests = fixture.feed.requests();
+                let before = *requests.borrow();
+                let done = Event::Reply { request_id: request, room_id: Some("target".into()), result: ReplyResult::Done };
+                match end {
+                    "done_first" => {
+                        session.event(done, &mut socket).await?;
+                        assert!(fixture.changed.borrow().is_none() && session.pending_captures.is_empty());
+                        session.event(Event::State { state }, &mut socket).await?;
+                    }
+                    "lost_reply" => {
+                        session.fail_pending_requests("disconnected");
+                        session.event(Event::Welcome { connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
+                            self_profile: self_profile(&state, fresh), credential: "fixture".into(), session_id: fresh, state }, &mut socket).await?;
+                        assert!(session.pending_captures.is_empty());
+                    }
+                    _ => {
+                        session.event(Event::State { state }, &mut socket).await?;
+                        assert!(fixture.changed.borrow().is_none());
+                        session.event(done, &mut socket).await?;
+                    }
+                }
+                assert_eq!(fixture.changed.borrow_and_update().as_ref().unwrap().scope.publication_id, new_pub);
+                assert!(!fixture.control.is_stopped());
+                assert!(*requests.borrow() > before);
+                let receiver = fixture.feed.subscribe();
+                fixture.feed.write(frame(2, false));
+                assert!(futures_util::poll!(Box::pin(receiver.recv())).is_pending());
+                fixture.feed.write(frame(3, true));
+                assert_eq!(receiver.recv().await.unwrap().bytes, [3]);
+            }
+        }
+        session.release().await?;
+    }
+    Ok(())
 }

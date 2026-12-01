@@ -1,3 +1,4 @@
+import { QUALITY_PROFILES } from "../src/client/media/quality";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { afterEach, expect, test, vi } from "vitest";
 import { act, createElement } from "react";
@@ -35,6 +36,32 @@ async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = f
   socket.onopen?.(); socket.reply(null); await app.ready;
   return { app, socket };
 }
+test("a rebound Native source keeps the original capture lease for explicit stop", async () => {
+  const { app, socket } = await setup();
+  const old = crypto.randomUUID(), next = crypto.randomUUID(), captureId = crypto.randomUUID();
+  try {
+    const start = app.prepareCapture(old, "room", { target: { kind: "display", sourceId: "1", title: "Test" },
+      audio: false, showCaptureBorder: false, profile: QUALITY_PROFILES["1080p30"], codecMode: "vp8", encodingExecution: "auto" });
+    socket.reply({ captureId, sessionId: crypto.randomUUID(), codec: "vp8" });
+    await start;
+    const commit = app.commitCapture(old, captureId);
+    socket.reply(null);
+    await commit;
+    const event = { type: "capture_rebound", previousPublicationId: old, publicationId: next, captureId,
+      sessionId: crypto.randomUUID(), roomId: "room" };
+    socket.receive({ ...event, captureId: crypto.randomUUID() });
+    expect(app.captureId(old)).toBe(captureId);
+    socket.receive(event);
+    expect(app.captureId(old)).toBeUndefined();
+    expect(app.captureId(next)).toBe(captureId);
+    const stop = app.stopCapture(next);
+    expect(socket.sent.at(-1)).toMatchObject({ type: "stop_capture", publicationId: next, captureId });
+    socket.reply(null);
+    await stop;
+    expect(app.screens.size).toBe(0);
+  } finally { app.close(); }
+});
+
 async function openPage(app: ChannelApp, socket: Socket) {
   const opening = app.preparePage("https://video.test/page", vi.fn(), new AbortController().signal);
   socket.reply({ pageId: socket.sent.at(-1)!.pageId });

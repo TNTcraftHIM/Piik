@@ -159,6 +159,7 @@ async fn retained_capture_transfers_its_single_completion_to_the_new_lease() {
         #[cfg(feature = "capture")]
         let (mixer, system_audio) = crate::media::local::AudioControl::fixture();
         CaptureLease {
+            binding: None,
             id: Uuid::new_v4(),
             session_id: Uuid::new_v4(),
             scope: CaptureScope {

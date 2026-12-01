@@ -1800,6 +1800,7 @@ async fn connection(
             > = FuturesUnordered::new();
             let mut audio_errors = FuturesUnordered::new();
             let mut capture_ends = FuturesUnordered::new();
+            let mut capture_bindings = FuturesUnordered::new();
             let mut input_states = FuturesUnordered::new();
             let mut audio_states = FuturesUnordered::new();
             let mut operations = FuturesUnordered::new();
@@ -2024,8 +2025,30 @@ async fn connection(
                     }
                     _ = host.closed() => return Ok("host_queue_closed"),
                     message = queue.recv() => message,
+                    Some((producer, changed, binding)) = capture_bindings.next(), if !capture_bindings.is_empty() => {
+                        let Some(binding): Option<piik_channel_native::peer::CaptureBinding> = binding else { continue };
+                        let Some(previous) = captures.iter().find_map(|(id, c)| c.lease().filter(|l| l.producer_id() == producer).map(|_| *id)) else { continue };
+                        let mut capture = captures.remove(&previous).unwrap();
+                        capture.pending.take();
+                        let Some(SourceLease::Capture(lease)) = &mut capture.active else { unreachable!() };
+                        lease.scope = binding.scope;
+                        lease.session_id = binding.session_id;
+                        lease.remote = binding.remote;
+                        lease.input_state = binding.input_state;
+                        let publication = lease.scope.publication_id;
+                        let event = json!({"type":"capture_rebound","previousPublicationId":previous,
+                            "publicationId":publication, "captureId":lease.id,"sessionId":lease.session_id,"roomId":lease.scope.room_id});
+                        if let Some(state) = &lease.input_state {
+                            input_states.push(next_input_state(publication, producer, state.clone()));
+                        }
+                        captures.insert(publication, capture);
+                        capture_bindings.push(next_capture_binding(producer, changed));
+                        send_control(&mut writer, event).await?;
+                        continue;
+                    }
                     Some((publication_id, capture_id, error)) = audio_errors.next(), if !audio_errors.is_empty() => {
                         let error: Option<String> = error;
+                        let publication_id = captures.iter().find_map(|(id, c)| c.lease().filter(|l| l.id == capture_id).map(|_| *id)).unwrap_or(publication_id);
                         if error.is_some() && captures.get(&publication_id).and_then(Capture::lease).is_some_and(|lease| lease.id == capture_id) {
                             let event = json!({"type":"capture_audio_failed","publicationId":publication_id});
                             timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
@@ -2033,6 +2056,7 @@ async fn connection(
                         continue;
                     }
                     Some((publication_id, producer_id, result)) = capture_ends.next(), if !capture_ends.is_empty() => {
+                        let publication_id = captures.iter().find_map(|(id,c)| c.active.as_ref().filter(|l| l.producer_id() == producer_id).map(|_| *id)).unwrap_or(publication_id);
                         if let Some(capture) = captures.get_mut(&publication_id) {
                             let current = capture.active.as_ref().map(|lease| (lease.producer_id(), lease.id()));
                             if let Some(event) = capture_end_event(publication_id, producer_id, current, result) {
@@ -2053,6 +2077,8 @@ async fn connection(
                     }
                     Some((publication_id, changed, state)) = audio_states.next(), if !audio_states.is_empty() => {
                         let state: Option<SourceAudioState> = state;
+                        let publication_id = captures.iter().find_map(|(id, c)| c.audio.as_ref().and_then(CaptureAudio::audio_state)
+                            .filter(|current| current.same_channel(&changed)).map(|_| *id)).unwrap_or(publication_id);
                         if let Some(state) = state.filter(|_| captures.get(&publication_id).and_then(|c| c.audio.as_ref()).and_then(CaptureAudio::audio_state).is_some_and(|current| current.same_channel(&changed))) {
                             let event = json!({"type":"capture_audio_state","publicationId":publication_id,"state":state});
                             timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
@@ -2139,6 +2165,9 @@ async fn connection(
                                     let capture = captures.entry(publication_id).or_default();
                                     if let Some(SourceLease::Capture(previous)) = capture.active.as_mut() { lease.adopt_previous(previous); }
                                     let capture_id = lease.id;
+                                    if let Some(changed) = lease.binding.take() {
+                                        capture_bindings.push(next_capture_binding(lease.producer_id(), changed));
+                                    }
                                     if let Some(ended) = lease.ended.take() {
                                         let producer_id = lease.producer_id();
                                         capture_ends.push(async move { (publication_id, producer_id, ended.await.ok()) });
@@ -2670,7 +2699,15 @@ async fn connection(
                         }
                         Err(anyhow!("capture_unavailable"))
                     }
-                    Operation::StopCapture { publication_id, capture_id: None, successor_watch_id: None } => {
+                    Operation::StopCapture { publication_id, capture_id, successor_watch_id: None } => {
+                        let publication_id = match capture_id {
+                            Some(id) => captures.iter().find_map(|(publication, c)| c.active.as_ref().filter(|l| l.id() == id).map(|_| *publication)),
+                            None => Some(publication_id),
+                        };
+                        let Some(publication_id) = publication_id else {
+                            send_control(&mut writer, control_reply(request.id, Ok(Value::Null))).await?;
+                            continue;
+                        };
                         if external_page.remove(publication_id) {
                             let event = external_input_event(
                                 publication_id,
@@ -2928,6 +2965,13 @@ fn control_error_reason(error: anyhow::Error) -> &'static str {
     }
 }
 
+async fn next_capture_binding(
+    producer: Uuid,
+    mut receiver: watch::Receiver<Option<piik_channel_native::peer::CaptureBinding>>,
+) -> (Uuid, watch::Receiver<Option<piik_channel_native::peer::CaptureBinding>>, Option<piik_channel_native::peer::CaptureBinding>) {
+    let binding = if receiver.changed().await.is_ok() { receiver.borrow_and_update().clone() } else { None };
+    (producer, receiver, binding)
+}
 async fn next_input_state(
     publication: Uuid,
     producer: Uuid,
