@@ -1465,14 +1465,6 @@ mod tests {
                 .id;
             assert_eq!(*attempt.get_or_insert(id), id);
             assert_eq!(stable_ids(&channel.transports), occupied);
-            assert!(
-                channel
-                    .transports
-                    .pending_edges()
-                    .filter(|e| [e.endpoints.0, e.endpoints.1].contains(&dst))
-                    .count()
-                    <= 2
-            );
         }
         let id = attempt.unwrap();
         let (a, b) = alternative.endpoints;

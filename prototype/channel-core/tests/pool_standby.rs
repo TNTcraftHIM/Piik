@@ -191,7 +191,7 @@ fn an_unconfirmed_lobby_attempt_is_released_when_signaling_disconnects() {
 }
 
 #[test]
-fn lobby_starts_a_bounded_probe_without_business_grants() {
+fn lobby_probes_each_newcomer_at_once_without_business_grants() {
     let mut net = RoomNetwork::new();
     let [a, b, c] = [(); 3].map(|_| Uuid::new_v4());
     let a_id = join(&mut net, a, "First");
@@ -203,8 +203,8 @@ fn lobby_starts_a_bounded_probe_without_business_grants() {
 
     let c_id = join(&mut net, c, "Third");
     assert!(
-        net.state(c).pairs.is_empty(),
-        "one optional probe is already in flight"
+        pair(&net, c, a_id).is_some() || pair(&net, c, b_id).is_some(),
+        "a newcomer is probed while another probe is in flight"
     );
     for socket in [a, b, c] {
         assert!(net.state(socket).channel.rooms.is_empty());
@@ -216,6 +216,52 @@ fn lobby_starts_a_bounded_probe_without_business_grants() {
     for socket in [a, b, c] {
         idle(&net, socket);
     }
+}
+
+#[test]
+fn unrelated_room_standby_confirms_while_another_attempt_waits_and_a_screen_plays() {
+    let mut net = RoomNetwork::new();
+    let [owner, viewer, quiet_owner, quiet_reader, new_owner, new_reader] =
+        [(); 6].map(|_| Uuid::new_v4());
+    let source = join(&mut net, owner, "Source");
+    let viewer_id = join(&mut net, viewer, "Viewer");
+    let playing = net.create(owner, RoomAccess::Public, false);
+    read_room(&mut net, viewer, &playing, true);
+    let picture = screen(&mut net, owner, &playing);
+    subscribe(&mut net, viewer, picture, true);
+    let pair_id = confirm(&mut net, [(owner, source), (viewer, viewer_id)]);
+    let (_, flow) = screen_input(&net, viewer, source, picture).unwrap();
+    command(
+        &mut net,
+        viewer,
+        json!({"type":"flow_state","pairId":pair_id,"flowId":flow.id,"state":"decoded"}),
+    );
+    let incumbent = screen_input(&net, viewer, source, picture).unwrap();
+    assert!(incumbent.1.selected);
+
+    let quiet_host = join(&mut net, quiet_owner, "Quiet room owner");
+    let quiet_guest = join(&mut net, quiet_reader, "Quiet room reader");
+    let quiet_room = net.create(quiet_owner, RoomAccess::Public, false);
+    read_room(&mut net, quiet_reader, &quiet_room, true);
+    let silent = pair(&net, quiet_reader, quiet_host).unwrap().id;
+
+    let new_host = join(&mut net, new_owner, "New room owner");
+    let new_guest = join(&mut net, new_reader, "New room reader");
+    let new_room = net.create(new_owner, RoomAccess::Public, false);
+    read_room(&mut net, new_reader, &new_room, true);
+    let admitted = confirm(&mut net, [(new_owner, new_host), (new_reader, new_guest)]);
+    assert_eq!(pair(&net, new_reader, new_host).unwrap().id, admitted);
+    assert_eq!(pair(&net, quiet_owner, quiet_guest).unwrap().id, silent);
+    assert_eq!(pair(&net, quiet_reader, quiet_host).unwrap().id, silent);
+    idle(&net, new_owner);
+    idle(&net, new_reader);
+    assert_eq!(screen_input(&net, viewer, source, picture), Some(incumbent));
+    assert!(net.state(owner).publications.iter().any(|item| {
+        item.id == picture
+            && item.audience.iter().any(|viewer| {
+                viewer.session_id == viewer_id && viewer.state == AudienceState::Active
+            })
+    }));
 }
 
 #[test]

@@ -51,8 +51,10 @@ maintenance line.
   separate design question.
 - [ ] **App entry and invitation feedback.** Complete first approval without a
   page reload, keep the App action label stable, and show pending link checks.
-  Distinguish public-address preparation from failure in room invitations using
-  the existing publisher state. Mobile entry responsiveness follows desktop work.
+  Locate Cloudflare startup failures and retain their diagnostic stage. Make
+  running-site address checks and replacement reachable from site management,
+  using the existing publisher state. Verify invitation updates without ending
+  the local room. Mobile entry responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Verify the opt-in timing report during a real delayed

@@ -4,8 +4,8 @@ Reviewed `7b12d6f57`, the mechanism verdicts, `A4.md`, the delivery design at
 `a64e696c` and the standby change at `c4516d98`. The active implementation is
 `08e44a244`. Its corrected beta.86 Windows package passed the real first pointer
 activation, overlay operations and sidebar menu checks. Linux passed package
-  startup; Android passed same-certificate installation and startup on the
-  dedicated emulator, with the same frozen source and Web. The earlier package
+startup; Android passed same-certificate installation and startup on the
+dedicated emulator, with the same frozen source and Web. The earlier package
 with the voice tooltip covering its neighbour is not being delivered.
 
 ## Responses
@@ -41,13 +41,13 @@ with the voice tooltip covering its neighbour is not being delivered.
 
 ## Mechanism review coordination
 
-**Standby: take the removal.** The third arm of the same Core control also
-removed global serialization, including at site level. An unrelated room's
-idle readiness changed from 20,100 ms to 100 ms; explicit activity demand had
-already bypassed most of that delay. Existing flows and grants held. There is
-no observed burst failure here that justifies keeping a site-wide serial lock.
-The endpoint's UDP preparation accounting stays until Native can wait for its
-permit. I will integrate the four-file change after this package boundary.
+**Standby: integrated.** The global serial rule is removed; UDP preparation
+accounting remains until Native can wait for its permit. A new RoomNetwork
+control confirms one room's pair while an unrelated attempt is pending and
+keeps a third room's selected, decoded screen flow unchanged. Core SQLite
+passes 375 tests, including eight standby controls. The earlier three-arm
+comparison remains the timing evidence; it did not measure physical cold-dial
+load. The shared endpoint budget applies across per-scope rings.
 
 The storage review proposes typed RoomState checkpoint reads/writes to remove
 duplicate conversions at discovery, reopen and backup. The narrower attachment
@@ -113,7 +113,13 @@ new-room request. These changes are outside the current frozen package.
   checksum and passed the focused Windows and actual Linux socket checks.
   It is committed on maintenance at `8d3eb717`; the rebuilt Windows candidate
   passed package and startup checks and remains unpublished. 3.x already uses
-  kernel destination metadata and explicit sending
-  source addresses.
+  kernel destination metadata and explicit sending source addresses.
+- **Public invitation feedback:** beta.85 diagnostics show cloudflared exiting
+  with status 1 before an address is published. The report lacks its failure
+  stage. The same startup path remains in beta.86; its invitation-state display
+  is corrected. From a room, site management opens the bookmarks-only launcher,
+  which omits the existing address controls. That surface will reuse the same
+  local-site address component and actions. No automatic address replacement
+  or parallel tunnel owner is being added.
 
 The maintenance release stays held. No public 3.0 release is being published.
