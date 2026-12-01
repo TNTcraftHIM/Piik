@@ -185,7 +185,7 @@ export const en: Record<CopyKey, string> = {
   "invite.room.passwordLinkNote": "Anyone who needs room access must enter the password. People who already have access can open the link directly.",
   "invite.room.askOwner": "Ask the room owner for a password-free invitation.",
   "invite.room.addressPreparing": "Getting a public address. Your invitation link will appear here.",
-  "invite.room.addressUnavailable": "The public address is unavailable. The site owner can open the App launcher and choose “{action}”.",
+  "invite.room.addressUnavailable": "The public address is unavailable. The site owner can open “{management}” in the App and choose “{action}”.",
   "invite.room.noAddress": "This site has no public address at the moment, so there is no link to share. The link appears here when the App has an address for it.",
   "invite.room.unavailable": "To copy a password-free invitation, you need a connection to the site and the room must be online.",
   "invite.room.loading": "Looking for the invitation link…",

@@ -115,11 +115,17 @@ new-room request. These changes are outside the current frozen package.
   passed package and startup checks and remains unpublished. 3.x already uses
   kernel destination metadata and explicit sending source addresses.
 - **Public invitation feedback:** beta.85 diagnostics show cloudflared exiting
-  with status 1 before an address is published. The report lacks its failure
-  stage. The same startup path remains in beta.86; its invitation-state display
-  is corrected. From a room, site management opens the bookmarks-only launcher,
-  which omits the existing address controls. That surface will reuse the same
-  local-site address component and actions. No automatic address replacement
-  or parallel tunnel owner is being added.
+  with status 1 and no published address. The report cannot identify the cause.
+  Local controls using beta.85's cloudflared 2026.11.2 produced that exit for an
+  HTTP rejection, invalid response and request failure. The App recorder now
+  keeps the observed stage and validated HTTP status, without provider text or
+  private addresses. Startup exit drains its final line within the existing
+  cancellation/deadline; published-carrier exit still withdraws immediately.
+  Six tunnel tests include the real diagnostic ZIP result and cancellation.
+  Site management also reuses the existing local-address controls, which were
+  previously reachable only through the full launcher. The candidate UI checks
+  cover retry, explicit replacement and the room's new invitation. No automatic
+  address replacement or parallel tunnel owner was added. Reporter retesting is
+  unavailable for now, and connectivity on that device remains unresolved.
 
 The maintenance release stays held. No public 3.0 release is being published.

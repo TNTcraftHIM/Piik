@@ -354,6 +354,8 @@ export function AppLauncherPage() {
     onStartup: (site: string, enabled: boolean) => manageSite(site, "startup-site", enabled),
     onResetWebsitePermissions: serverState?.websitePermissionReset ? (site: string) => manageSite(site, "website-permissions") : undefined,
   };
+  const temporaryAddress = serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
+    onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} />;
 
   const invitationTimedOut = error?.kind === "launch" && error.reason === "tunnel-timeout";
   const chineseGuide = chineseOrEnglish(lang) === "zh";
@@ -407,7 +409,8 @@ export function AppLauncherPage() {
             />
           </div>
         ) : bookmarksOnly ? (
-          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen {...siteManagement} />
+          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen
+            temporaryAddress={temporaryAddress} {...siteManagement} />
         ) : requestedSite ? (
           <section className="lr-client-approval" aria-labelledby="site-approval-title">
             <header className="lr-client-approval-heading">
@@ -471,8 +474,7 @@ export function AppLauncherPage() {
                 {t("client.launch.localAccessHelp")}
               </a>
             </>}
-            {serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
-              onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} />}
+            {temporaryAddress}
             {serverState?.publicOrigin && <p className="lr-launcher-public-address">
               <span>{t("client.launch.publicAddress")}</span>{" "}
               <a href={serverState.publicOrigin} target="_blank" rel="noopener noreferrer">{serverState.publicOrigin}</a>

@@ -146,7 +146,7 @@ export const ko = {
   "invite.room.passwordLinkNote": "이 링크에는 초대 키가 없어요. 새 사용자는 방 비밀번호가 필요하며, 이미 입장 권한이 있는 사용자는 바로 입장할 수 있어요.",
   "invite.room.askOwner": "방 소유자에게 비밀번호 없는 초대 링크를 요청하세요.",
   "invite.room.addressPreparing": "공개 주소를 가져오고 있어요. 준비되면 여기에 초대 링크가 표시돼요.",
-  "invite.room.addressUnavailable": "공개 주소를 사용할 수 없어요. 사이트 소유자는 App 시작 화면에서 ‘{action}’을 선택해 주세요.",
+  "invite.room.addressUnavailable": "공개 주소를 사용할 수 없어요. 사이트 소유자는 App의 ‘{management}’에서 ‘{action}’을 선택해 주세요.",
   "invite.room.noAddress": "지금은 사이트에 공개 주소가 없어 공유할 링크가 없어요. App이 주소를 받으면 여기에 링크가 표시돼요.",
   "invite.room.unavailable": "방에 연결할 수 없어요. 연결이 복구되면 초대 링크를 확인할 수 있어요.",
   "invite.room.loading": "초대 링크 불러오는 중…",
