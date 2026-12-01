@@ -334,7 +334,7 @@ Ownership follows the running App's exact local and invitation origins, not a
 hostname pattern. This preference grants no site access or capture permission;
 its launcher checkbox clears it, as does revoking its current origin.
 The shared launcher offers **Local network** and **Public address**. Local uses a
-temporary certificate on the selected IPv4 address, including a virtual-LAN
+temporary certificate on the selected IPv4 or IPv6 address, including a virtual-LAN
 adapter; its fingerprint is printed locally. Follow the existing
 [LAN HTTPS instructions](../../docs/guide/troubleshooting.md#local-https-certificate-warning) before
 accepting that certificate on another device. Public address uses Cloudflare Quick

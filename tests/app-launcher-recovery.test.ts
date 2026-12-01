@@ -253,7 +253,7 @@ describe("App launcher state recovery", () => {
   it("opens the launch form from the App's record of how the site is published, and keeps none of its own", async () => {
     const setItem = vi.fn();
     vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem } });
-    const lan = { addresses: [{ address: "192.0.2.1", name: "LAN" }, { address: "192.0.2.7", name: "Other" }], selected: "192.0.2.1" };
+    const lan = { addresses: [{ address: "192.0.2.1", name: "LAN" }, { address: "fd00::7", name: "Other" }], selected: "192.0.2.1" };
     try {
       // A first run has no record: the form is as it ships.
       const first = mount(vi.fn(async () => response(saved))); await settle();
@@ -261,13 +261,13 @@ describe("App launcher state recovery", () => {
       first.cleanup();
       // With no startup preference at all, the record alone fills mode, address and LAN choice.
       const local = mount(vi.fn(async () => response({ ...saved, lan,
-        publication: { mode: "local", lanAddress: "192.0.2.7", publicOrigin: "https://piik.example" } }))); await settle();
-      expect(local.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.7" });
+        publication: { mode: "local", lanAddress: "fd00::7", publicOrigin: "https://piik.example" } }))); await settle();
+      expect(local.state).toMatchObject({ Mode: "local", LanAddress: "fd00::7" });
       // The address of another mode is offered again without being the choice.
       expect(local.state.PublicEntry).toEqual({ existing: false, origin: "https://piik.example" });
       local.cleanup();
       // A LAN address this device no longer has gives its place to one it has.
-      const moved = mount(vi.fn(async () => response({ ...saved, publication: { mode: "local", lanAddress: "192.0.2.7" } }))); await settle();
+      const moved = mount(vi.fn(async () => response({ ...saved, publication: { mode: "local", lanAddress: "fd00::7" } }))); await settle();
       expect(moved.state).toMatchObject({ Mode: "local", LanAddress: "192.0.2.1" });
       moved.cleanup();
       expect(setItem).not.toHaveBeenCalled();

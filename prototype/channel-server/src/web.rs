@@ -50,19 +50,24 @@ pub struct LanAddress {
     pub name: String,
 }
 
+fn usable_lan_address(ip: IpAddr) -> bool {
+    let link_local = match ip {
+        IpAddr::V4(ip) => ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_unicast_link_local(),
+    };
+    !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast() && !link_local
+}
+
 pub fn lan_addresses() -> anyhow::Result<Vec<LanAddress>> {
     let mut addresses: Vec<_> = if_addrs::get_if_addrs()?
         .into_iter()
         .filter(|interface| interface.is_oper_up())
         .filter_map(|interface| {
-            let IpAddr::V4(ip) = interface.ip() else {
-                return None;
-            };
-            (!ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() && !ip.is_multicast())
-                .then(|| LanAddress {
-                    address: ip.to_string(),
-                    name: interface.name,
-                })
+            let ip = interface.ip();
+            usable_lan_address(ip).then(|| LanAddress {
+                address: ip.to_string(),
+                name: interface.name,
+            })
         })
         .collect();
     addresses.sort_by(|a, b| a.address.cmp(&b.address).then(a.name.cmp(&b.name)));
@@ -326,6 +331,16 @@ mod tests {
         time::{Duration, UNIX_EPOCH},
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn lan_address_choices_accept_unicast_without_a_scope_id() {
+        for address in ["192.0.2.7", "2001:db8::7", "fd00::7"] {
+            assert!(usable_lan_address(address.parse().unwrap()), "{address}");
+        }
+        for address in ["127.0.0.1", "169.254.0.1", "::", "::1", "ff02::1", "fe80::7"] {
+            assert!(!usable_lan_address(address.parse().unwrap()), "{address}");
+        }
+    }
 
     async fn request(
         address: SocketAddr,
