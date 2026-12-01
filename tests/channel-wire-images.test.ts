@@ -4,13 +4,14 @@ import { readFile } from "node:fs/promises";
 import * as coreLimits from "../src/shared/core-limits";
 import { CHANNEL_EVENT_BYTES, CHANNEL_ROOM_LIMIT, CHANNEL_SESSION_LIMIT } from "../src/shared/core-limits";
 import { ChannelEventDecoder, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
+import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 
 const picture = "data:image/png;base64,YWJj";
 const version = "a".repeat(64);
 const snapshot = () => ({
   channel: { id: "domain", name: "Friends", icon: picture, ownerId: null, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 1, rooms: [{
     id: "room", name: "Room", icon: "couch", picture: picture as string | null, creatorId: "user", access: "public", hidden: false,
-    hasPassword: false, can: ["read"], participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
+    hasPassword: false, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY, can: ["read"], participantSessionIds: [], lastMessageSeq: 0, fileActivity: [],
     available: true, reading: true, capabilities: { attachments: true },
   }] },
   users: [{ id: "user", name: "Friend", version }], sessions: [], publications: [], voice: [],

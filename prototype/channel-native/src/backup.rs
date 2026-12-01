@@ -346,7 +346,9 @@ mod tests {
             "type": "create_room",
             "room": { "id": "new-room", "name": "Copy", "icon": "couch",
                 "creatorId": destination.policy.creator_id, "access": "private",
-                "hidden": false, "hasPassword": true },
+                "hidden": false, "hasPassword": true,
+                "voiceBitrate": piik_channel_core::DEFAULT_VOICE_BITRATE,
+                "relayCapacity": piik_channel_core::DEFAULT_RELAY_CAPACITY },
             "password": "synthetic", "allowServiceRelay": true
         });
         let archive = |history| pack(vec![
