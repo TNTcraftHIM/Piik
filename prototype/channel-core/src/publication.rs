@@ -595,21 +595,10 @@ impl Publication {
             if self.info.paused {
                 return None;
             }
-            let mut eligible: BTreeSet<_> = neighbors
-                .get(&root)
-                .into_iter()
-                .flatten()
-                .filter(|peer| **peer == self.plan.source || relays.contains(peer))
-                .copied()
-                .collect();
-            eligible.extend([self.plan.source, root]);
-            self.plan
-                .candidate_parent_where(root, &eligible, helpers, limits, |_| true)
-                .filter(|parent| {
-                    neighbors
-                        .get(&root)
-                        .is_some_and(|peers| peers.contains(parent))
-                })
+            let peers = neighbors.get(&root)?;
+            self.plan.candidate_parent_where(root, connected, helpers, limits, |parent| {
+                peers.contains(&parent) && (parent == self.plan.source || relays.contains(&parent))
+            })
         };
         let retained = pending.filter(|(root, _)| excess.contains(root));
         let retained_root = retained.map(|(root, _)| root);
@@ -995,5 +984,83 @@ impl Publication {
             }
             FlowState::SwitchReady => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduction_tries_a_confirmed_relay_when_the_source_pair_is_missing() {
+        let [source, incumbent, relay, viewer] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let all = [source, incumbent, relay, viewer].into();
+        let requested = [incumbent, relay, viewer].into();
+        let down = BTreeSet::new();
+        let helpers = BTreeMap::new();
+        let mut limits = RelayLimits {
+            source_direct_limit: Some(3),
+            ..Default::default()
+        };
+        let mut publication = Publication::new(PublicationInfo {
+            screen: Some(crate::wire::ScreenInfo {
+                predecessor: None,
+                direct_limit: Some(3),
+                source: Default::default(),
+                title: None,
+            }),
+            id: Uuid::from_u128(5),
+            room_id: "capacity".into(),
+            session_id: source,
+            user_id: source,
+            kind: Kind::Screen,
+            paused: false,
+            audience: Vec::new(),
+            video_settings: None,
+        });
+        let mut neighbors = BTreeMap::from([
+            (source, BTreeSet::from([incumbent, relay])),
+            (incumbent, BTreeSet::from([source, viewer])),
+            (relay, BTreeSet::from([source])),
+            (viewer, BTreeSet::from([incumbent])),
+        ]);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 0);
+        for flow in publication.flows().collect::<Vec<_>>() {
+            assert!(publication.flow_state(
+                flow.id,
+                flow.receiver,
+                flow.sender,
+                FlowState::Decoded,
+                1,
+                &down,
+            ));
+        }
+        neighbors.get_mut(&relay).unwrap().insert(viewer);
+        neighbors.get_mut(&viewer).unwrap().insert(relay);
+        limits.overrides.insert(incumbent, 0);
+
+        let mut direct = publication.clone();
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 2);
+        let prepared = publication
+            .flows()
+            .find(|flow| !flow.selected)
+            .expect("confirmed relay should prepare a replacement");
+        assert_eq!((prepared.sender, prepared.receiver), (relay, viewer));
+        assert!(publication.flows().any(|flow| {
+            flow.selected && flow.receiver == viewer && flow.sender == incumbent
+        }));
+        assert!(publication.flow_state(prepared.id, viewer, relay, FlowState::SwitchReady, 3, &down));
+        assert_eq!(publication.deadline(), None);
+        let selected = publication
+            .flows()
+            .find(|flow| flow.receiver == viewer)
+            .unwrap();
+        assert!(selected.selected && selected.id == prepared.id);
+
+        neighbors.get_mut(&source).unwrap().insert(viewer);
+        neighbors.get_mut(&viewer).unwrap().insert(source);
+        direct.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 2);
+        let prepared = direct.flows().find(|flow| !flow.selected).unwrap();
+        assert_eq!((prepared.sender, prepared.receiver), (source, viewer));
     }
 }

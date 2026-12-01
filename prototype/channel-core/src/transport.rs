@@ -554,16 +554,6 @@ impl TransportBook {
                 && (pair.interest < priority
                     || (replace_activity && pair.interest == Interest::Activity))
         };
-        let mut reclaimable_trials: Vec<_> = self
-            .discovery
-            .keys()
-            .filter_map(|&key| {
-                let pair = &self.pairs[&key];
-                reclaimable(&key, pair).then_some((pair.interest, key))
-            })
-            .collect();
-        reclaimable_trials.sort_unstable();
-
         let mut victims = BTreeSet::new();
         if discovery.is_some() && priority <= Interest::Room {
             if let Some(&standby) = self
@@ -586,9 +576,13 @@ impl TransportBook {
                     .filter(|&&key| self.discovery[&key].can_prepare_udp && incident(key, endpoint) && !victims.contains(&key))
                     .count();
                 for _ in ENDPOINT_ATTEMPT_LIMIT..=occupied {
-                    let Some(&(_, victim)) = reclaimable_trials
-                        .iter()
-                        .find(|(_, key)| self.discovery[key].can_prepare_udp && incident(*key, endpoint) && !victims.contains(key))
+                    let Some((_, victim)) = self.discovery.iter()
+                        .filter(|(&key, pending)| pending.can_prepare_udp && incident(key, endpoint) && !victims.contains(&key))
+                        .filter_map(|(&key, _)| {
+                            let pair = &self.pairs[&key];
+                            reclaimable(&key, pair).then_some((pair.interest, key))
+                        })
+                        .min()
                     else {
                         return false;
                     };

@@ -18,10 +18,6 @@ maintenance line.
   path planning, discovery and admission, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-- [ ] **Route selection during capacity changes.** Verify replacement through
-  an already confirmed relay when the source has no direct pair. Keep the
-  complete upstream path in the participant-first selection, including when
-  an existing branch traverses the site's service.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate

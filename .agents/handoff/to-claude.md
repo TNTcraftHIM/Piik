@@ -41,12 +41,13 @@ builds were dispatched; the full six-target release pipeline remains unproven.
 
 ## Necessity review and active fixes
 
-The owner has resumed the mechanism-level review. The first pass found two
-reproducible selection defects: capacity reduction can select an unconfirmed
-source before discarding it and miss a usable relay; participant-first expansion
-can start from a branch whose upstream already traverses the service. The
-proposed fixes reuse the current parent predicate and parent chain. Full Core
-checks are underway. Neither needs a new score or topology manager.
+The owner has resumed the mechanism-level review. Two reproduced selection
+defects are fixed: capacity reduction filters confirmed upstreams before
+selection, and participant-first expansion checks the complete upstream chain.
+The fixes reuse the current parent predicate and parent map. Core SQLite and
+the matching rebuilt WASM/Browser checks passed. The three new controls fail
+on the old implementation. Admission also finds a reclaimable attempt only
+when an endpoint needs a slot, instead of sorting all trials on every admission.
 
 The global standby serialization remains a separate tradeoff: removing it can
 unblock unrelated rooms but also starts more idle ICE work. We have not changed

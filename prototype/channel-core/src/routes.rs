@@ -317,6 +317,14 @@ impl Plan {
         true
     }
 
+    fn path_uses_fallback(&self, child: Uuid, fallback: Option<Uuid>) -> bool {
+        fallback.is_some_and(|fallback| {
+            fallback != self.source
+                && std::iter::successors(Some(child), |node| self.parents.get(node).copied())
+                    .any(|node| node == fallback)
+        })
+    }
+
     /// Append branches on confirmed room pairs. The incumbent and its media
     /// proofs are read-only inputs to all candidates.
     fn extend_confirmed(
@@ -456,9 +464,12 @@ impl Plan {
         }
         let mut queue = VecDeque::from([self.source]);
         let mut visited = BTreeSet::from([self.source]);
+        let excluded_fallback = limits.fallback.filter(|id| !screen.relays.contains(id));
         // Shortest added branches can start at any installed, usable prefix.
         for peer in self.subtree(self.source).into_iter().skip(1) {
-            if self.rooted_ready(peer) || self.confirmed_path(peer, screen) {
+            if !self.path_uses_fallback(peer, excluded_fallback)
+                && (self.rooted_ready(peer) || self.confirmed_path(peer, screen))
+            {
                 queue.push_back(peer);
                 visited.insert(peer);
             }
@@ -693,7 +704,7 @@ impl Plan {
             // Readiness changes must not revoke a valid equal-depth reservation.
             .min_by_key(|parent| {
                 (
-                    limits.fallback == Some(*parent),
+                    self.path_uses_fallback(*parent, limits.fallback),
                     std::iter::successors(Some(*parent), |node| self.parents.get(node).copied())
                         .count(),
                     current != Some(parent),
@@ -1494,6 +1505,38 @@ mod tests {
     }
 
     #[test]
+    fn new_receivers_prefer_a_participant_path_to_incumbent_service_transit() {
+        let (source, service, via_service, peer, receiver) = (id(1), id(2), id(3), id(5), id(6));
+        let selected = [(2, 1), (3, 2), (4, 1), (5, 4)]
+            .map(|(child, parent)| (id(child), id(parent)))
+            .into();
+        let relays = set(&[2, 3, 4, 5]);
+        let requested = set(&[3, 5, 6]);
+        let limits = RelayLimits {
+            fallback: Some(service),
+            ..Default::default()
+        };
+        let mut pairs = vec![(1, 2), (2, 3), (1, 4), (4, 5), (3, 6)];
+        for expected in [via_service, peer] {
+            if expected == peer {
+                pairs.push((5, 6));
+            }
+            let parents = activity_parents(
+                source,
+                &requested,
+                &selected,
+                &confirmed_neighbors(&pairs),
+                &relays,
+                &limits,
+                &BTreeSet::new(),
+            );
+            assert_eq!(parents[&receiver], expected);
+            assert_eq!(parents[&via_service], service);
+            assert_eq!(parents[&peer], id(4));
+        }
+    }
+
+    #[test]
     fn a_moved_child_takes_any_ready_participant_before_the_fallback() {
         let mut plan = Plan::new(id(1));
         plan.parents = [(2, 1), (3, 1), (4, 3), (9, 3)]
@@ -1511,6 +1554,31 @@ mod tests {
         assert_eq!(choose(&limits), Some(id(2)), "the shallower participant wins");
         let limits = RelayLimits { fallback: Some(id(2)), ..limits };
         assert_eq!(choose(&limits), Some(id(4)));
+    }
+
+    #[test]
+    fn a_moved_child_prefers_a_participant_path_to_service_transit() {
+        let mut plan = Plan::new(id(1));
+        plan.parents = [(2, 1), (3, 2), (4, 1), (5, 4), (6, 4)]
+            .map(|(child, parent)| (id(child), id(parent)))
+            .into();
+        for (child, parent) in plan.parents.clone() {
+            plan.mark_ready(child, parent, Readiness::Decoded);
+        }
+        let limits = RelayLimits {
+            fallback: Some(id(2)),
+            source_direct_limit: Some(2),
+            default: 1,
+            ..Default::default()
+        };
+        let parent = plan.candidate_parent_where(
+            id(6),
+            &set(&[1, 2, 3, 4, 5, 6]),
+            &BTreeMap::new(),
+            &limits,
+            |_| true,
+        );
+        assert_eq!(parent, Some(id(5)));
     }
 
     #[test]
