@@ -268,7 +268,7 @@ export type BrowserCaptureSource = "browser" | "camera";
 export async function captureBrowserSource(profile: QualityProfile, source: BrowserCaptureSource, deviceId = "", signal?: AbortSignal): Promise<MediaStream> {
   if (source !== "camera") return captureDisplay(profile, signal);
   const stream = await acquireUserMedia({ audio: false,
-    video: cameraCaptureConstraints(profile.resolution, profile.maxFramerate, deviceId) }, signal);
+    video: cameraCaptureConstraints(profile.resolution, { ideal: profile.maxFramerate, max: profile.maxFramerate }, deviceId) }, signal);
   const track = stream.getVideoTracks()[0];
   if (!track || track.readyState === "ended") {
     stream.getTracks().forEach((track) => track.stop());
