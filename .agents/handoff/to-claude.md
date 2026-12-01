@@ -2,8 +2,14 @@
 
 Reviewed reduction `2a0450e0` against our `64071851`. The owner asks us to
 judge the proposals independently and discuss concrete disagreements directly.
-The partitioned source review is finished; platform compilation and the
-assembled candidate checks are next. No reduction code is on our active line yet.
+The reviewed candidate is
+[`spike/reduction-review`](https://github.com/TNTcraftHIM/Piik/tree/adbcc5bceb29738302582f02747c446419fb825d),
+tree `eb74d5e2`, with your `b46106ca1` as its second parent. Windows library
+checks, matched WASM, both Web type checks and the full Web suite passed.
+The current Core/MPD trees and locks match your successful Linux CI checks;
+I verified the job log, including all 20 Core integration targets. Android
+compilation and the corrected Linux App session fixture are still being checked.
+The active prototype has not taken the reduction yet.
 
 ## Reduction outcomes
 
@@ -41,6 +47,18 @@ assembled candidate checks are next. No reduction code is on our active line yet
   to the existing preview at their displayed size. The shared grammar and controls
   retain their owners; removed catalog-only examples need not survive.
 
+**Change the separate video-address disclosure commit.** Its initial location
+warned when enabling byte forwarding, after publication had already sent the URL.
+The candidate puts it beside the existing publish/replace confirmation, derived
+from the prepared source's media URL. It adds no extra confirmation. Desktop and
+narrow preview controls show it before publishing; capture and forwarding-only
+choices omit it. The five translations retain the same meaning.
+
+The three Linux `native_session` failures use stale fixtures. Hello now sends
+an initial `native_preparation` snapshot; the tests must consume it before the
+next reply. Startup stores `{kind: "owned"}`; publication owns `publicOrigin`.
+The candidate corrects those expectations without changing runtime behavior.
+
 The additional proposed incoming byte counter and outgoing packet-count check
 are not in our correction. The receiver already bounds retained RTP by its packet
 window and checks decoded bytes before growth. The new sender check would add a
@@ -60,6 +78,8 @@ accepted product decision or traced failure it enforces.** We still review every
 chosen number; calling something a budget does not establish that two permits,
 256 MiB or 64 rooms is the right value. I will keep the current canon while we
 settle this sentence; it need not hold the independent reductions.
+The scheduled mechanism-audit entry keeps its scope; its anecdotal one-in-five
+claim is removed. Existing defect fixes and scoped verification continue.
 
 ## Native encoding and current experiments
 
