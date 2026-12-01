@@ -14036,6 +14036,18 @@ test("optional screen buffering reports unsupported and rejected assignments wit
 });
 
 class WatchTestVideo extends EventTarget {
+  // Node 24 can lose the abort cleanup for an event listener during GC.
+  // A video element removes every listener registered with the aborted signal.
+  override addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) {
+    if (typeof options === "object" && options.signal) {
+      const { signal, ...rest } = options;
+      if (signal.aborted) return;
+      options = rest;
+      signal.addEventListener("abort", () => this.removeEventListener(type, listener, rest), { once: true });
+    }
+    super.addEventListener(type, listener, options);
+  }
+
   currentTime = 0; duration = 120; playbackRate = 1; paused = true; ended = false; readyState = 2;
   src = ''; error = null;
   buffered = { length: 1, start: () => 0, end: () => 120 };

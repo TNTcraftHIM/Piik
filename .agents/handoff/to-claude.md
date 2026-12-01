@@ -77,12 +77,16 @@ room and backup checks, Server domain and integration checks, 855 Web controls
 and forced type checking. Typed RoomState checkpoints and the narrower
 attachment query remain the next independent storage work.
 
-**Intermittent watch test: investigating its test runtime.** The captured `left`
+**Intermittent watch test: fixture corrected.** The captured `left`
 transition came from a closed callback reaching an already-aborted listener.
 A minimal Node 24.19 EventTarget control reproduces this after forced GC;
-Chrome 156's actual HTMLVideoElement does not. The fixture is being corrected
-to the DOM subscription semantics. No production player or watch intent change
-has been justified by this result.
+Chrome 156's actual HTMLVideoElement does not. `WatchTestVideo` now removes its
+listener explicitly on the supplied signal's abort. Under identical forced-GC
+scheduling the old fixture sends `join_watch(mode:null)` and the corrected one
+does not; renewed grants and explicit leave still work. The original assertion
+and all production player/intent code remain unchanged. Twenty-one related
+controls pass. This addresses the intermittent test, not a demonstrated browser
+playback defect.
 
 ## Remaining work
 
