@@ -235,9 +235,12 @@ for its current-room group, then lists other online people and offline people.
 Background forwarding and cached copies belong to connection and file details.
 The couch anchors the bottom of the central body. The personal area sits at the
 bottom of the left sidebar and sizes to its own controls. Sidebars collapse
-independently. The room-list control stays beside the room name in Full,
-Minimal and narrow rooms. The personal controls and site overview offer
-the Full and Minimal layout choice.
+independently. Full, Minimal and the launcher share the left navigation frame:
+the identity above, then the sidebar toggle inside the navigation column.
+On desktop, folding preserves a narrow rail and its useful navigation targets;
+it never hides that column or turns it into a row above the content. The room
+sidebar's expanded heading offers the Full and Minimal choice; its folded rail
+does not. The launcher contains saved-site navigation and no room-view choice.
 Narrow layouts use temporary drawers without replacing those desktop preferences.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal
@@ -303,14 +306,15 @@ An empty site with no saved interface choice offers a small inline suggestion
 below its primary room-creation action. Creation remains immediately usable.
 Each option previews the room navigation or picture focus. Confirming saves the
 selected view. Skipping keeps Full. The suggestion stays dismissed after reload.
-Existing rooms and room invitations continue directly. The room-list heading
-offers a compact view menu; the room overview uses the same selection control.
+Existing rooms and room invitations continue directly. The expanded room-list
+heading offers a compact view menu; the room overview uses the same selection control.
 Each site owns its layout choice and saves it on its own origin. The launcher
 handles site entry and hosting.
 Changing or dismissing the suggestion returns focus to the next primary action.
 
 Full is the default room layout. It keeps the room list and conversation in reach.
-Minimal puts sharing and playback first, with the room list and chat available on demand.
+Minimal puts sharing and playback first, retaining the shared navigation rail
+and allowing the room list and chat to expand on demand.
 Both use the same room header, media stage, couch, room tool and joined voice controls.
 The room tool opens in a separate window when available and in the page on other browsers.
 Room access settings remain reachable from the invitation panel.

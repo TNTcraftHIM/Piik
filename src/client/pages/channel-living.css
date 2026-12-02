@@ -1,13 +1,13 @@
 /* The workspace owns placement; shared controls, palette, cast and motion keep their owners. */
 .c3-app { --c3-content-width: calc(100% - 40px); --c3-heading-height: 66px; --c3-stage-picture-min: 160px; height: 100dvh; min-height: 0; padding-top: 20px; }
-.c3-shell { --room-list-padding-end: 12px; --room-list-gap: 8px; flex: 1; min-height: 0; width: var(--c3-content-width); margin: 0 auto 24px; display: grid; grid-template-rows: auto minmax(var(--c3-heading-height), auto) minmax(0, 1fr) auto; background: var(--paper); border: 1px solid var(--line); border-radius: var(--c3-shell-radius); box-shadow: var(--panel-shadow); overflow: clip; container: channel-shell / size; }
+.c3-shell { --room-list-padding-end: 12px; --room-list-gap: 8px; flex: 1; min-height: 0; width: var(--c3-content-width); margin: 0 auto 24px; grid-template-rows: auto minmax(var(--c3-heading-height), auto) minmax(0, 1fr) auto; background: var(--paper); container: channel-shell / size; }
 .c3-shell:not([data-companion="people"]) > .c3-people-panel { display: none; }
 :where(.c3-shell) :is(h1,h2,h3,p) { margin: 0; }
 .c3-shell button { cursor: pointer; }
 .c3-shell button:disabled { cursor: default; }
 .c3-room-sidebar { display: contents; }
-.c3-sidebar { grid-column: 1; grid-row: 2 / 4; min-width: 0; min-height: 0; padding-block-end: var(--room-list-padding-end); background: var(--wall); }
-.c3-sidebar-browse { height: 100%; min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.c3-sidebar { grid-column: 1; grid-row: 2 / 4; display: flex; flex-direction: column; padding-block-end: var(--room-list-padding-end); }
+.c3-sidebar-browse { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .c3-site-bar { grid-column: 1 / -1; grid-row: 1; display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px 16px; min-width: 0; min-height: 58px; padding: 6px 16px; background: var(--wall); container: channel-site-bar / inline-size; }
 .c3-site-identity {
   display: grid;
@@ -42,14 +42,14 @@
 .c3-overview-rooms .c3-room-item { border: 1px solid var(--line); border-radius: var(--c3-surface-radius); padding: 12px; }
 .c3-site-identity .lr-leds-label { display: none; }
 .c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
-.c3-room-navigation > .c3-section-label { min-height: var(--c3-heading-height); padding-inline: 4px; }
+.c3-room-list-heading { flex: none; }
+.c3-sidebar[hidden] { display: none; }
 .c3-room-list-actions { display: flex; align-items: center; gap: 2px; }
 .c3-rooms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-block-start: var(--room-list-gap); }
 .c3-room-group-heading { justify-content: flex-start; align-items: baseline; min-height: 0; margin: 0; }
 .c3-room-group-heading:not(:first-child) { margin-top: 12px; }
 .c3-room-group-heading > span { font-weight: var(--type-weight-regular); }
 .c3-room-list-empty { padding: 16px 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-room-navigation.is-empty > .c3-section-label { flex-wrap: wrap; gap: 12px; }
 .c3-pane-back { display: none; }
 .c3-personal { grid-column: 1; grid-row: 4; min-width: 0; background: var(--paper); padding-top: 8px; }
 .c3-identity { display: flex; align-items: center; gap: 8px; padding: 12px; }
@@ -185,7 +185,6 @@
 /* Placement for the living room. Each region uses the site's or the room's surface. */
 .c3-shell[data-layout="living"] {
   --room-list: 232px;
-  --room-list-heading: 46px;
   --heading-line: max(48px, var(--surface-inset-top, 0px));
   --heading-end-inset: 8px;
   --room-nav: var(--room-list);
@@ -193,8 +192,6 @@
   transition: --room-list-edge var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
   --room-inset: 16px;
   --room-companion: 320px;
-  --room-rail: 72px;
-  --rail-action-inset: calc((var(--room-rail) - var(--control-dense-size)) / 2);
   font-size: var(--type-label-size);
   line-height: var(--type-label-line);
   background: var(--surface-room);
@@ -218,7 +215,7 @@
   overflow: hidden auto;
   overscroll-behavior-y: contain;
 }
-.c3-shell[data-layout="living"][data-sidebars="rail"] { --room-nav: var(--room-rail); }
+.c3-shell[data-layout="living"][data-sidebars="rail"] { --room-nav: var(--workspace-rail); }
 .c3-shell[data-layout="living"][data-room-list-open]:not([data-sidebars="phone"]) { --room-list-edge: var(--room-list); }
 .c3-shell[data-layout="living"]:not([data-companion="none"]) {
   grid-template-columns: var(--room-nav) minmax(0, 1fr) var(--room-companion);
@@ -242,7 +239,7 @@
   box-sizing: border-box;
   min-width: 0;
   grid-template-columns: auto minmax(0, 1fr);
-  padding-inline: var(--rail-action-inset) 8px;
+  padding-inline: var(--workspace-rail-inset) 8px;
   background: var(--surface-frame);
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { grid-template-columns: max-content; gap: 0; }
@@ -281,7 +278,7 @@
   }
 }
 
-[data-layout="living"] .c3-sidebar { grid-area: rooms; border-inline-end: 1px solid var(--line); background: var(--surface-frame); }
+[data-layout="living"] .c3-sidebar { grid-area: rooms; }
 /* The list starts below the site's first line and the personal dock sizes from its own controls. */
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) > .c3-room-sidebar {
   grid-area: rooms;
@@ -308,33 +305,16 @@
   overflow-x: clip;
 }
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-sidebar { flex: 1; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-personal > :is(.c3-living-actions, .c3-identity) { width: calc(var(--room-rail) - 9px); }
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-sidebar-browse { width: var(--room-list); }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal > :is(.c3-living-actions, .c3-identity) { width: calc(var(--workspace-rail) - 9px); }
 /* The open rail casts a shadow along the drawer edge below the site cell. */
-[data-layout="living"][data-sidebars="rail"][data-room-list-open] > .c3-room-sidebar {
+[data-layout="living"][data-sidebars="rail"][data-room-list-open]:not([data-minimal]) > .c3-room-sidebar,
+[data-layout="living"][data-sidebars="rail"][data-room-list-open][data-minimal] .c3-sidebar {
   box-shadow: 10px 0 22px -15px var(--ink);
   clip-path: inset(0 -100% 0 0);
 }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-sidebar { pointer-events: none; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-sidebar-browse {
-  max-width: var(--room-rail);
-  pointer-events: auto;
-}
 /* The inset includes the row's disclosure target and the bar marking selection. */
 [data-layout="living"] .c3-room-navigation { --room-list-inset: 8px; padding-inline: var(--room-list-inset); }
-[data-layout="living"] .c3-room-navigation > .c3-section-label {
-  min-height: var(--room-list-heading);
-  position: relative;
-  padding-inline: var(--room-text-start) calc(var(--room-end-inset) + (var(--room-line) - var(--control-dense-size)) / 2);
-}
 [data-layout="living"] :is(.c3-rooms > .c3-room-group-heading, .c3-room-list-empty) { padding-inline-start: var(--room-text-start); }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-room-navigation > .c3-section-label {
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  padding: calc((var(--room-list-heading) - var(--control-dense-size)) / 2) 0 0;
-}
-
 .c3-shell[data-layout="living"] .c3-main-body { grid-area: stage; container-type: inline-size; }
 .c3-shell[data-layout="living"][data-overview] .c3-main-body { grid-row-end: couch-end; }
 [data-layout="living"] .c3-workspace { display: flex; flex-direction: column; min-height: 0; }
@@ -408,7 +388,7 @@
   > .lr-comic-tip-wrap > .lr-btn { width: 100%; }
 }
 /* Keep the heading and one available room visible above the stacked rail controls. */
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-personal {
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal {
   max-height: calc(100cqh - var(--heading-line) - var(--rail-room-space, 0px) - var(--room-list-padding-end));
   padding-inline: 4px;
   scrollbar-width: none;
@@ -417,25 +397,25 @@
   --rail-room-space: calc(var(--room-list-gap) + var(--rail-room-max-height));
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-sidebar-browse { scrollbar-width: none; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) :is(.c3-living-actions, .c3-identity) { align-items: center; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-identity { justify-content: center; padding-inline: 0; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-share-dock > .c3-share-feedback > .c3-share-actions { justify-content: center; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-living-actions .c3-voice-entry {
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) :is(.c3-living-actions, .c3-identity) { align-items: center; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { justify-content: center; padding-inline: 0; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-share-dock > .c3-share-feedback > .c3-share-actions { justify-content: center; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .c3-voice-entry {
   flex-flow: column nowrap;
   gap: 4px;
   > .c3-settings-error { flex: none; }
   > div:has(> small), .lr-btn > .lr-cap { display: none; }
 }
 /* In the rail the split stands on end: the action over its options, one shape with the same chevron. */
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-living-actions .lr-btn-split { flex-direction: column; align-items: stretch; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-living-actions .lr-btn-split .lr-btn.is-split-main { border-radius: 12px 12px 0 0; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-living-actions .lr-btn-split .lr-btn.is-split-more {
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split { flex-direction: column; align-items: stretch; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-main { border-radius: 12px 12px 0 0; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-more {
   width: 100%; border-radius: 0 0 12px 12px;
   border-inline-start-color: transparent; border-block-start-color: color-mix(in srgb, currentColor 44%, transparent);
 }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-identity { flex-direction: column; }
-[data-layout="living"][data-sidebars="rail"] .c3-voice-room-row[data-direct] { width: calc(var(--room-rail) - 9px); }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-identity > .c3-identity-copy { display: none; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { flex-direction: column; }
+[data-layout="living"][data-sidebars="rail"]:not([data-minimal]) .c3-voice-room-row[data-direct] { width: calc(var(--workspace-rail) - 9px); }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity > .c3-identity-copy { display: none; }
 [data-layout="living"] .c3-message { position: relative; width: auto; margin-top: 8px; padding-block: 4px; }
 [data-layout="living"] .c3-message.is-continuation { margin-top: 0; }
 [data-layout="living"] .c3-message-date + .c3-message { margin-top: 10px; }
@@ -614,12 +594,8 @@
 [data-layout="living"] .c3-living-tv p { max-width: 28em; text-align: center; text-wrap: balance; }
 
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) {
-  --room-nav: 0px;
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
-  grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "self self side";
-}
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) :is(.c3-sidebar, .c3-site-identity) {
-  transition: display var(--motion-surface) allow-discrete;
+  grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "rooms self side";
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
   width: var(--room-list-edge);
@@ -680,6 +656,7 @@
   & .c3-conversation { display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; row-gap: 0; container: none; }
   & :is(.c3-chat-history-layout, .c3-chat-compose-layout) { display: flex; flex-direction: column; min-height: min-content; gap: 12px; }
   & .c3-chat-history-layout { container: conversation / inline-size; }
+  & .c3-chat-compose-layout { justify-content: end; }
 }
 
 .c3-shell[data-main-chat]:not([data-minimal], [data-sidebars="phone"]) > .c3-room-sidebar {

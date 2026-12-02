@@ -13,10 +13,6 @@ maintenance line.
 
 ### Active work
 
-- [ ] **Shared sidebar navigation.** Keep the same expanded list and collapsed
-  rail in Full, Minimal and the launcher. Put the toggle inside that rail and
-  the room-view choice in the expanded room heading. Verify native caption
-  alignment and the launcher's saved-site navigation at narrow widths.
 - [ ] **Personal forwarding withdrawal during signaling loss.** Apply a lowered
   personal limit to already-admitted Browser and Native outputs immediately,
   preserving local publications. Admit increases and report refusals after the
@@ -75,7 +71,7 @@ maintenance line.
 - [ ] **Native caption visual acceptance.** Verify the integrated caption's
   materials against the underlying page in both themes on the matching Windows
   package, including modal surfaces and maximize/restore.
-  Verify shared typography, launcher sidebar collapse and the setup action
+  Verify shared typography and the setup action
   through the actual Native windows.
   Restore touch dragging with host-owned gestures. CSS drag regions are
   disabled.
@@ -304,6 +300,8 @@ maintenance line.
   at the playback owner and remove the alternate frame proof with its
   operation-level admission. Keep entry requirements limited to independently
   reachable failures, with an actionable explanation for each.
+  Consolidate missing-function checks around the affected ownership boundaries,
+  retaining confirmed-message and attachment-retry behavior.
 
 - [ ] **Native proxy routing.** Define how HTTP and signaling use supported
   system and environment proxy settings, including direct access to App-owned
