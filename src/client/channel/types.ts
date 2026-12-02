@@ -146,28 +146,44 @@ export interface ChatAttachmentPreparation {
 
 export type HostMediaTarget = "domain" | "app" | "browser";
 
+export type SourceTarget = { kind: "add" | "screen" | "watch"; id: string };
+
+/** This Add was submitted and its ID may still be present at the room writer. */
+export class WatchAddInterrupted extends Error {
+  constructor(readonly target: SourceTarget, cause: unknown) {
+    super(cause instanceof Error ? cause.message : "unknown_outcome", { cause });
+    if (cause instanceof Error) this.name = cause.name;
+  }
+}
+
+export function sourceActionKey(roomId: string, target: SourceTarget): string {
+  return `screen:${roomId}:${target.kind}:${target.id}`;
+}
+
 export interface ChannelActions {
-  startWatch(roomId: string, url: string): Promise<"started" | "choosing">;
+  shareTargets(roomId: string): SourceTarget[];
+  soundCarrier(roomId: string, target: SourceTarget, source?: NativeCaptureTarget, options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">): string | undefined;
+  startWatch(roomId: string, target: SourceTarget, url: string): Promise<"started" | "choosing">;
   /** Starts from one address; "choosing" means its page or embedded player now asks its sharer which video. */
-  watchTogether(roomId: string, url: string): Promise<"started" | "choosing">;
-  confirmWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;
-  discardWatchPreview(roomId: string, preview: WatchMedia): Promise<void>;
+  watchTogether(roomId: string, target: SourceTarget, url: string): Promise<"started" | "choosing">;
+  confirmWatchPreview(roomId: string, target: SourceTarget, preview: WatchMedia): Promise<void>;
+  discardWatchPreview(roomId: string, target: SourceTarget, preview: WatchMedia): Promise<void>;
   /** Prepares the first playable offer; an unassociated resource requires preview confirmation. */
-  startPageWatch(roomId: string, candidateId: string): Promise<void>;
-  prepareWatchEmbed(roomId: string, url: string): Promise<void>;
-  watchPreview(roomId: string): WatchMedia | undefined;
-  prepareWatchPage(roomId: string, url: string, activityId?: string): Promise<void>;
-  watchPage(roomId: string, activityId?: string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; sharesVideoLink?: boolean; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
-  selectWatchPage(roomId: string, candidateId: string, activityId?: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
-  selectWatchBrowserSource(roomId: string, source: string | { kind: "current"; url: string } | null): Promise<void>;
+  startPageWatch(roomId: string, target: SourceTarget, candidateId: string): Promise<void>;
+  prepareWatchEmbed(roomId: string, target: SourceTarget, url: string): Promise<void>;
+  watchPreview(roomId: string, target: SourceTarget): WatchMedia | undefined;
+  prepareWatchPage(roomId: string, target: SourceTarget | string, url: string): Promise<void>;
+  watchPage(roomId: string, target: SourceTarget | string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; sharesVideoLink?: boolean; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
+  selectWatchPage(roomId: string, target: SourceTarget | string, candidateId: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
+  selectWatchBrowserSource(roomId: string, target: SourceTarget, source: string | { kind: "current"; url: string } | null): Promise<void>;
   focusWatch(id: string): Promise<void>;
-  focusWatchPage(roomId: string, activityId?: string): Promise<void>;
+  focusWatchPage(roomId: string, target: SourceTarget | string): Promise<void>;
   joinWatch(id: string, mode?: WatchMode): Promise<void>;
   watchMediaChoices(id: string, signal: AbortSignal, onChange?: (sources: WatchMediaSources) => void): Promise<WatchMediaSources>;
-  inspectWatchMpdSource(roomId: string, choiceId: string, signal: AbortSignal, activityId?: string): Promise<NativePageMpdCatalog>;
-  selectWatchMpdSource(roomId: string, selection: NativePageMpdSelection): Promise<void>;
-  selectWatchIndexedSource(roomId: string, videoId: string, audioId?: string): Promise<void>;
-  selectWatchForwardSource(roomId: string, choiceId: string): Promise<void>;
+  inspectWatchMpdSource(roomId: string, target: SourceTarget | string, choiceId: string, signal: AbortSignal): Promise<NativePageMpdCatalog>;
+  selectWatchMpdSource(roomId: string, target: SourceTarget, selection: NativePageMpdSelection): Promise<void>;
+  selectWatchIndexedSource(roomId: string, target: SourceTarget, videoId: string, audioId?: string): Promise<void>;
+  selectWatchForwardSource(roomId: string, target: SourceTarget, choiceId: string): Promise<void>;
   setWatchByteSource(id: string, choice: AppPageMediaSelection | null, signal?: AbortSignal): Promise<void>;
   watchEmbedPreparation(id: string): import("./watch-media").WatchMedia | undefined;
   cancelWatchPage(id: string): void;
@@ -238,20 +254,20 @@ export interface ChannelActions {
   createRoomInvite(roomId: string): Promise<string>;
   getRoomInvite(roomId: string): Promise<RoomInvitationState>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;
-  startScreen(roomId: string, source?: BrowserCaptureSource, deviceId?: string): Promise<void>;
+  startScreen(roomId: string, target: SourceTarget, source?: BrowserCaptureSource, deviceId?: string): Promise<void>;
   cameraPreviews: typeof loadCameraPreviews;
   nativeSources(signal?: AbortSignal): Promise<NativeCaptureSources>;
-  externalInput(roomId: string): (NativeExternalInput & { publicationId: string }) | undefined;
-  startExternalScreen(roomId: string): Promise<void>;
-  cancelExternalScreen(roomId: string): Promise<void>;
+  externalInput(roomId: string, target: SourceTarget): (NativeExternalInput & { publicationId: string }) | undefined;
+  startExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
+  cancelExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
   nativePreview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null>;
-  nativeCaptureRequest(roomId: string): NativeCaptureRequest | undefined;
-  nativeCaptureSelection(roomId: string): (NativeCaptureSelection & { current: boolean }) | undefined;
-  startNativeScreen(roomId: string, selection: NativeCaptureSelection): Promise<void>;
-  sourceSelectionCommitting(roomId: string): boolean;
-  browserCapturePreparation(roomId: string): "picker" | "preparing" | undefined;
-  cancelScreenSelection(roomId: string): Promise<void>;
-  stopScreen(publicationId: string, successorWatchId?: string): Promise<void>;
+  nativeCaptureRequest(roomId: string, target: SourceTarget): NativeCaptureRequest | undefined;
+  nativeCaptureSelection(roomId: string, target: SourceTarget): (NativeCaptureSelection & { current: boolean }) | undefined;
+  startNativeScreen(roomId: string, target: SourceTarget, selection: NativeCaptureSelection): Promise<void>;
+  sourceSelectionCommitting(roomId: string, target: SourceTarget): boolean;
+  browserCapturePreparation(roomId: string, target: SourceTarget): "picker" | "preparing" | undefined;
+  cancelScreenSelection(roomId: string, target: SourceTarget): Promise<void>;
+  stopScreen(publicationId: string): Promise<void>;
   watch(publicationId: string): Promise<void>;
   unwatch(publicationId: string): Promise<void>;
   retryPicture(publicationId: string): Promise<void>;

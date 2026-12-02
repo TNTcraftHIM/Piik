@@ -232,7 +232,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `e8d043a0`](https://github.com/TNTcraftHIM/str0m/commit/e8d043a02f0ab4363cb3d10aebce34e227f95b44),
+from [revision `2779c8c5`](https://github.com/TNTcraftHIM/str0m/commit/2779c8c5ba68af86ec8019c8ef72a2af0b265265),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -246,11 +246,14 @@ Periodic bandwidth estimates respect their own update deadline, including
 Nominating an already checked pair clears its cached keepalive deadline,
 so the nomination can be sent on the next RTC processing tick
 ([upstream #1192](https://github.com/algesten/str0m/pull/1192)).
+SDP records the DTLS role without consuming handshake retries before ICE has a
+usable path. The client starts on send consent; the passive provider starts its
+clock at the first admitted DTLS packet. Explicit Direct API startup is unchanged.
 The SDK's `is`, `str0m-proto` and `str0m-rust-crypto` packages remain in its
 official workspace layout and share that Git revision and MIT/Apache-2.0
 licensing.
 Return to a published upstream version when it covers these behaviors and
-passes the retained consent/restart controls and Native/Browser interoperability
+passes the retained consent/restart and late-candidate handshake controls and Native/Browser interoperability
 checks; update the single Native dependency and all three consuming lockfiles.
 The official 0.26.0 baseline also suppresses duplicate NACK repairs within one
 round trip, bounds loss-based bandwidth estimates by acknowledged throughput

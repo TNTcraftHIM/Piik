@@ -83,6 +83,7 @@ export function CaptureSourcePicker({
   initialExcludeAudio,
   initialRenderEndpointId,
   selectionDisabled = false,
+  soundCarrier,
 }: {
   nativeSources: NativeSourceList;
   roomName?: string;
@@ -108,6 +109,7 @@ export function CaptureSourcePicker({
   initialRenderEndpointId?: string;
   initialExcludeAudio?: NativeCaptureTarget;
   selectionDisabled?: boolean;
+  soundCarrier?: (target: NativeCaptureTarget, options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => string | undefined;
 }) {
   const { t } = useCopy();
   const pickerId = useId();
@@ -155,22 +157,24 @@ export function CaptureSourcePicker({
     (target.kind === "window"
       ? nativeSources.processAudio
       : nativeSources.systemAudio);
-  const anyNativeAudio = sources.some(supportsAudio);
+  const audioOptions = { renderEndpointId, excludeAudio };
+  const carriers = new Map(sources.map(target => [target, supportsAudio(target) ? soundCarrier?.(target, audioOptions) : undefined]));
+  const windowSound = activeTab === "window" && sources.some(target => target.kind === "window");
+  const computerCarrier = !windowSound ? sources.map(target => carriers.get(target)).find(Boolean) : undefined;
+  const anyNativeAudio = sources.some(target => supportsAudio(target) && !carriers.get(target));
   // Source enumeration already owns process identity; do not create a second app scanner.
   const applications = nativeSources.kind === "ready" ? audioApplications(nativeSources.sources) : [];
   const exclusionKey = excludeAudio ? audioApplicationKey(excludeAudio) : "";
   const canExcludeAudio = activeTab === "display" && nativeSources.kind === "ready" && nativeSources.processAudioExclusion;
   const missingExclusion = !!excludeAudio && !applications.some(target => audioApplicationKey(target) === exclusionKey);
-  const exclusionUnavailable = activeTab === "display" && shareAudio && !!excludeAudio && (!canExcludeAudio || missingExclusion);
+  const exclusionUnavailable = activeTab === "display" && !computerCarrier && shareAudio && !!excludeAudio && (!canExcludeAudio || missingExclusion);
   const refreshing = activeTab === "camera" ? cameraSources.busy : nativeSources.kind === "loading";
   const refreshLabel = t(refreshing ? "host.sourcePicker.loading" : "host.sourcePicker.refresh");
   const audioAction = t(!anyNativeAudio ? "host.sourcePicker.audioUnavailable"
     : shareAudio ? "host.sourcePicker.audioOff" : "host.sourcePicker.audioOn");
-  const audioLabel = t(
-    activeTab === "window" && sources.some((target) => target.kind === "window")
-      ? "host.sourcePicker.windowAudio"
-      : "host.sourcePicker.systemAudio",
-  );
+  const audioLabel = t(windowSound
+    ? soundCarrier ? "host.sourcePicker.shareApplicationSound" : "host.sourcePicker.windowAudio"
+    : soundCarrier ? "host.sourcePicker.shareComputerSound" : "host.sourcePicker.systemAudio");
   const audioSwitch = (
     <button
       type="button"
@@ -290,7 +294,9 @@ export function CaptureSourcePicker({
                   </Tooltip>
                 </div>
               ) : null}
-              {sources.length > 0 ? (
+              {computerCarrier ? <p className="lr-source-picker-status" role="status">
+                {t("screen.computerSoundInUse", { title: computerCarrier })}
+              </p> : sources.length > 0 ? (
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true">
                     <Glyph name="speaker" size={19} />
@@ -306,7 +312,7 @@ export function CaptureSourcePicker({
                   </Tooltip>
                 </div>
               ) : null}
-              {activeTab === "display" && shareAudio && !excludeAudio && nativeSources.kind === "ready" && nativeSources.renderEndpoints !== undefined &&
+              {activeTab === "display" && !computerCarrier && shareAudio && !excludeAudio && nativeSources.kind === "ready" && nativeSources.renderEndpoints !== undefined &&
                 <RenderEndpointSelect onRefresh={onRefresh} devices={nativeSources.renderEndpoints} value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
               {activeTab === "display" && shareAudio && anyNativeAudio && !renderEndpointId && (canExcludeAudio || excludeAudio) ? (
                 <details className="lr-source-exclusion" onToggle={event => {
@@ -354,21 +360,24 @@ export function CaptureSourcePicker({
             </button>}
 
             {nativeTab && !browserCapture
-              ? sources.map((target) => (
-                  <CaptureSourceOption
+              ? sources.map((target) => {
+                const carrier = carriers.get(target);
+                return <CaptureSourceOption
                     key={nativeCaptureTargetKey(target)}
                     target={target}
+                    description={carrier && target.kind === "window"
+                      ? t("host.sourcePicker.applicationSoundInUse", { title: carrier }) : undefined}
                     disabled={
                       selectionDisabled || exclusionUnavailable
                     }
                     onPreview={onPreview}
                     onSelect={() =>
-                      onNative({ target, audio: shareAudio && supportsAudio(target), showCaptureBorder: supportsCaptureBorder && showCaptureBorder,
+                      onNative({ target, audio: shareAudio && supportsAudio(target) && !carrier, showCaptureBorder: supportsCaptureBorder && showCaptureBorder,
                         excludeAudio: target.kind === "display" ? excludeAudio : undefined,
                         renderEndpointId: target.kind === "display" ? renderEndpointId : undefined })
                     }
-                  />
-                ))
+                  />;
+                })
               : null}
           </div>
           </>}
@@ -406,11 +415,13 @@ export function CaptureSourcePicker({
 
 function CaptureSourceOption({
   target,
+  description,
   disabled,
   onPreview,
   onSelect,
 }: {
   target: NativeCaptureTarget;
+  description?: string;
   disabled: boolean;
   onPreview: (
     target: NativeCaptureTarget,
@@ -464,7 +475,7 @@ function CaptureSourceOption({
           { title },
         );
 
-  return <CaptureSourceCard title={title} action={action}
+  return <CaptureSourceCard title={title} description={description} action={action}
     icon={target.kind === "picker" ? "share" : target.kind}
     hint={target.kind === "picker" ? "hint-source-picker" : target.kind === "display" ? "hint-capture-display" : "hint-capture-window"}
     preview={target.kind === "picker" ? undefined : preview} nativeKey={nativeCaptureTargetKey(target)} buttonRef={buttonRef}

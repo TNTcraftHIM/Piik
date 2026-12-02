@@ -1,4 +1,4 @@
-import { participantViewingLabel, roomSessionViewing, udpPreparationCopy } from "../presentation";
+import { participantViewingLabel, roomSessionViewing, shareTitleKey, shareTitles, udpPreparationCopy } from "../presentation";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
@@ -66,6 +66,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
   const current = useRef(channel);
   current.current = channel;
   const state = channel.state, sessionId = channel.sessionId;
+  const titles = shareTitles(state, t);
   const room = state?.channel.rooms.find(room => room.id === roomId);
   const available = !!(room && can(room, "read") && room.available && room.delivery);
   const screens = available ? state?.publications.filter(publication => publication.roomId === roomId && publication.kind === "screen") ?? [] : [];
@@ -149,10 +150,10 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
       <select className="lr-select" aria-label={t("connection.scope")} value={selected} onChange={event => setSelection(event.target.value)}>
         <option value="">{t("connection.room")}</option>
         {screens.map(screen => <option key={screen.id} value={screen.id}>
-          {names.get(screen.userId) ?? t("voice.participant")} · {t("channel.screen.shared")}
+          {names.get(screen.userId) ?? t("voice.participant")} · {titles.get(shareTitleKey("screen", screen.id))?.text}
         </option>)}
         {watches.map(watch => <option key={watch.id} value={`watch:${watch.id}`}>
-          {names.get(watch.userId) ?? t("voice.participant")} · {t("watch.start")}
+          {names.get(watch.userId) ?? t("voice.participant")} · {titles.get(shareTitleKey("watch", watch.id))?.text}
         </option>)}
         {voices.length > 0 && <option value="voice">{t("connection.voice")}</option>}
         {files.length > 0 && <option value="files">{t("connection.files")}</option>}

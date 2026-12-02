@@ -3,6 +3,7 @@ import { AppPage } from "../src/client/channel/app-link";
 import * as pagePlayback from "../src/client/channel/watch-page-media";
 import { AppPageMedia } from "../src/client/channel/watch-media";
 import { ChannelSession } from "../src/client/channel/session";
+import { sourceActionKey, type SourceTarget } from "../src/client/channel/types";
 import { watchSourceSchema } from "../src/client/channel/protocol";
 import { canWatchInBrowser, originalWatchURL, sharedWatchEmbed } from "../src/client/channel/watch-embed-source";
 
@@ -30,6 +31,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
   vi.stubGlobal("location", { origin: "https://source.test", hash: "" });
   vi.stubGlobal("history", { state: null });
   const session = new ChannelSession();
+  const target: SourceTarget = { kind: "add", id: crypto.randomUUID() };
   const candidateId = crypto.randomUUID();
   const media = (name: string) => ({ id: crypto.randomUUID(), order: 0, displayURL: "https://source.test/" + name + ".mp4", name, format: "file" });
   const [a, b, c] = ["A", "B", "C"].map(media);
@@ -56,15 +58,15 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
   Object.assign(session, { connectApp: async () => ({ preparePage: async () => page }), request });
   const changed = () => page.receive({ type: "page_media_changed", pageId: page.id });
   try {
-    await session.prepareWatchPage("room", page.url);
+    await session.prepareWatchPage("room", target, page.url);
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, url: null, title: "Player", duration: 20 }] });
-    expect(await session.selectWatchPage("room", candidateId)).toBe(false);
-    const sources = session.watchPage("room")!.watchSources!;
+    expect(await session.selectWatchPage("room", target, candidateId)).toBe(false);
+    const sources = session.watchPage("room", target)!.watchSources!;
     expect(sources.choices).toEqual([a]);
     choices = [b];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([b]));
-    await expect(session.selectWatchForwardSource("room", b.id)).rejects.toThrow("watch_media_access_denied");
+    await expect(session.selectWatchForwardSource("room", target, b.id)).rejects.toThrow("watch_media_access_denied");
     choices = [c];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([c]));
@@ -72,9 +74,9 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     expect(request).not.toHaveBeenCalled();
 
     const read = vi.spyOn(page, "read").mockRejectedValueOnce(new Error("page_candidate_unavailable"));
-    await expect(session.selectWatchBrowserSource("room", null)).rejects.toThrow("page_candidate_unavailable");
+    await expect(session.selectWatchBrowserSource("room", target, null)).rejects.toThrow("page_candidate_unavailable");
     read.mockRestore();
-    expect(session.watchPage("room")?.watchSources).toBe(sources);
+    expect(session.watchPage("room", target)?.watchSources).toBe(sources);
     expect(dispose).not.toHaveBeenCalled();
 
     delayDiscovery = true;
@@ -82,18 +84,18 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     changed();
     expect(catalog).toHaveBeenCalledTimes(4);
     if (finish === "commit") {
-      await session.selectWatchBrowserSource("room", null);
-      expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room");
+      await session.selectWatchBrowserSource("room", target, null);
+      expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
       expect(dispose).not.toHaveBeenCalled();
     } else if (finish === "unknown") {
       request.mockRejectedValueOnce(new Error("unknown_outcome"));
-      await expect(session.selectWatchBrowserSource("room", null)).rejects.toThrow("unknown_outcome");
+      await expect(session.selectWatchBrowserSource("room", target, null)).rejects.toThrow("unknown_outcome");
       expect(dispose).toHaveBeenCalledOnce();
     } else {
-      await session.cancelScreenSelection("room");
+      await session.cancelScreenSelection("room", target);
       expect(dispose).toHaveBeenCalledOnce();
     }
-    expect(session.watchPage("room")).toBeUndefined();
+    expect(session.watchPage("room", target)).toBeUndefined();
     finishDiscovery();
     await new Promise(resolve => setTimeout(resolve, 0));
     changed();
@@ -114,6 +116,7 @@ function pageSession(pageURL: string | null, respond?: (command: { type: string;
   // This page's own player cannot play the site's address here, so an offer that needs it does not start.
   vi.stubGlobal("document", { documentElement: {}, createElement: () => { throw new Error("watch_media_unplayable"); } });
   const session = new ChannelSession();
+  const target: SourceTarget = { kind: "add", id: crypto.randomUUID() };
   const candidateId = crypto.randomUUID();
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://source.test/film.mp4", name: "film.mp4", format: "file" };
   const prepare = vi.fn(async (_id: unknown) => { throw new Error("watch_media_range_unsupported"); });
@@ -130,52 +133,52 @@ function pageSession(pageURL: string | null, respond?: (command: { type: string;
   }, dispose, () => {});
   Object.assign(session, { connectApp: async () => ({ preparePage: async () => page }), request });
   const open = async () => {
-    await session.prepareWatchPage("room", page.url);
+    await session.prepareWatchPage("room", target, page.url);
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [{ pageURL, id: candidateId, url: null, title: "Player", duration: 20 }] });
   };
-  return { session, page, candidateId, choice, prepare, request, open };
+  return { session, target, page, candidateId, choice, prepare, request, open };
 }
 
 test("when the App bytes and site address fail, the original page remains an explicit choice", async () => {
-  const { session, page, candidateId, choice, prepare, request, open } = pageSession("https://source.test/watch");
+  const { session, target, page, candidateId, choice, prepare, request, open } = pageSession("https://source.test/watch");
   try {
     await open();
-    await expect(session.startPageWatch("room", candidateId)).rejects.toThrow("watch_media_unplayable");
+    await expect(session.startPageWatch("room", target, candidateId)).rejects.toThrow("watch_media_unplayable");
     expect(prepare.mock.calls).toEqual([[choice.id]]);
     expect(request).not.toHaveBeenCalled();
-    expect(session.watchPreview("room")).toBeUndefined();
-    expect(session.watchPage("room")?.watchSources?.choices).toEqual([choice]);
-    await session.selectWatchPage("room", candidateId, undefined, "original-page");
+    expect(session.watchPreview("room", target)).toBeUndefined();
+    expect(session.watchPage("room", target)?.watchSources?.choices).toEqual([choice]);
+    await session.selectWatchPage("room", target, candidateId, "original-page");
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room");
-    expect(session.watchPage("room")).toBeUndefined();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(session.watchPage("room", target)).toBeUndefined();
   } finally { session.close(); }
 });
 
 test("when no offer starts, the start fails with the last reason and the page's offers stay for a choice by hand", async () => {
-  const { session, candidateId, choice, request, open } = pageSession(null);
+  const { session, target, candidateId, choice, request, open } = pageSession(null);
   try {
     await open();
-    await expect(session.startPageWatch("room", candidateId)).rejects.toThrow("watch_media_unplayable");
+    await expect(session.startPageWatch("room", target, candidateId)).rejects.toThrow("watch_media_unplayable");
     expect(request).not.toHaveBeenCalled();
-    expect(session.watchPage("room")?.watchSources?.choices).toEqual([choice]);
-    expect(session.getSnapshot().pending.has("screen:room")).toBe(false);
+    expect(session.watchPage("room", target)?.watchSources?.choices).toEqual([choice]);
+    expect(session.getSnapshot().pending.has(sourceActionKey("room", target))).toBe(false);
   } finally { session.close(); }
 });
 
 test("a player address is previewed even before its response joins the frame catalog", async () => {
-  const { page, session, open, candidateId, prepare, request } = pageSession("https://source.test/watch", command =>
+  const { page, session, target, open, candidateId, prepare, request } = pageSession("https://source.test/watch", command =>
     command.type === "page_media_sources" ? { currentChoiceId: null, currentURL: "https://source.test/film.mp4", choices: [], indexedCandidates: [], mpdCandidates: [], byteSource: null } : undefined);
   const url = "https://source.test/film.mp4";
   const portable = vi.spyOn(pagePlayback, "preparePortableWatchMedia").mockRejectedValue(new Error("fixture_playback"));
   try {
     await open();
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, title: "Player", url, duration: 20 }] });
-    await expect(session.startPageWatch("room", candidateId)).rejects.toThrow("fixture_playback");
+    await expect(session.startPageWatch("room", target, candidateId)).rejects.toThrow("fixture_playback");
     expect(portable).toHaveBeenCalledWith(page, url, expect.any(AbortSignal), undefined, undefined);
-    await expect(session.selectWatchBrowserSource("room", { kind: "current", url: "https://source.test/ad.mp4" }))
+    await expect(session.selectWatchBrowserSource("room", target, { kind: "current", url: "https://source.test/ad.mp4" }))
       .rejects.toThrow("watch_source_unavailable");
-    await expect(session.selectWatchBrowserSource("room", { kind: "current", url })).rejects.toThrow("fixture_playback");
+    await expect(session.selectWatchBrowserSource("room", target, { kind: "current", url })).rejects.toThrow("fixture_playback");
     expect(portable).toHaveBeenCalledTimes(2);
     expect(prepare).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
@@ -186,36 +189,36 @@ test("a blob player with an early frame advertisement keeps the private source p
   const ad = { id: crypto.randomUUID(), order: 0, displayURL: "https://source.test/ad.m3u8", name: "Ad", format: "hls" };
   const film = { ...ad, id: crypto.randomUUID(), order: 1, displayURL: "https://source.test/film.m3u8", name: "Film" };
   const choices = [ad];
-  const { session, page, open, candidateId, prepare, request } = pageSession("https://source.test/watch", command =>
+  const { session, target, page, open, candidateId, prepare, request } = pageSession("https://source.test/watch", command =>
     command.type === "page_media_sources" ? { currentChoiceId: null, choices, indexedCandidates: [], mpdCandidates: [], byteSource: null } : undefined);
   try {
     await open();
-    await session.startPageWatch("room", candidateId);
+    await session.startPageWatch("room", target, candidateId);
     choices.push(film);
     page.receive({ type: "page_media_changed", pageId: page.id });
-    await vi.waitFor(() => expect(session.watchPage("room")?.watchSources?.choices).toHaveLength(2));
-    expect(session.watchPreview("room")).toBeUndefined();
+    await vi.waitFor(() => expect(session.watchPage("room", target)?.watchSources?.choices).toHaveLength(2));
+    expect(session.watchPreview("room", target)).toBeUndefined();
     expect(prepare).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
-    await expect(session.selectWatchForwardSource("room", film.id)).rejects.toThrow("watch_media_range_unsupported");
+    await expect(session.selectWatchForwardSource("room", target, film.id)).rejects.toThrow("watch_media_range_unsupported");
     expect(prepare.mock.calls).toEqual([[film.id]]);
   } finally { session.close(); }
 });
 
 test("one address finds its own way: a media address starts, a webpage opens in the linked App", async () => {
-  const { session, page } = pageSession("https://source.test/watch");
+  const { session, target, page } = pageSession("https://source.test/watch");
   const started = vi.fn(async (..._call: unknown[]) => "started" as const), opened = vi.fn(async (..._call: unknown[]) => {});
   Object.assign(session, { startWatch: started, prepareWatchPage: opened });
   const view = (session as unknown as { view: { appConnected: boolean; pagePlayer: boolean } }).view;
   try {
-    expect(await session.watchTogether("room", " https://media.test/film.mp4 ")).toBe("started");
-    expect(await session.watchTogether("room", page.url)).toBe("started");
-    expect(started.mock.calls.map(call => call[1])).toEqual(["https://media.test/film.mp4", page.url]);
+    expect(await session.watchTogether("room", target, " https://media.test/film.mp4 ")).toBe("started");
+    expect(await session.watchTogether("room", target, page.url)).toBe("started");
+    expect(started.mock.calls.map(call => call[2])).toEqual(["https://media.test/film.mp4", page.url]);
     view.appConnected = true; view.pagePlayer = true;
-    expect(await session.watchTogether("room", page.url)).toBe("choosing");
-    expect(opened).toHaveBeenCalledWith("room", page.url);
+    expect(await session.watchTogether("room", target, page.url)).toBe("choosing");
+    expect(opened).toHaveBeenCalledWith("room", target, page.url);
     // A known media address needs no page even with the App.
-    expect(await session.watchTogether("room", "https://media.test/list.m3u8")).toBe("started");
+    expect(await session.watchTogether("room", target, "https://media.test/list.m3u8")).toBe("started");
     expect(opened).toHaveBeenCalledTimes(1);
   } finally { session.close(); }
 });
@@ -239,18 +242,18 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
     if (command.type === "page_media_prepare" && command.choiceId === hls) return hlsBytes;
     if (command.type === "page_patch_candidate" || command.type === "page_media_stop") return null;
   });
-  const { session, page, candidateId, open, request } = pageSession("https://source.test/watch", respond);
+  const { session, target, page, candidateId, open, request } = pageSession("https://source.test/watch", respond);
   // Supply ready playback in Node while exercising the actual page commands and room commit.
   const playback = vi.spyOn(pagePlayback, "preparePageSuppliedWatchMedia").mockImplementation(async (_page, byteSource) =>
     Object.assign(new AppPageMedia(page, candidateId, page.hold()), { retainedByteSource: byteSource }) as unknown as pagePlayback.PageSuppliedMedia);
   try {
     await open();
-    await session.startPageWatch("room", candidateId);
-    const preview = session.watchPreview("room")!;
+    await session.startPageWatch("room", target, candidateId);
+    const preview = session.watchPreview("room", target)!;
     expect(preview.retainedByteSource).toEqual(selected);
     expect(request).not.toHaveBeenCalled();
-    await session.confirmWatchPreview("room", preview);
-    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room");
+    await session.confirmWatchPreview("room", target, preview);
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(respond.mock.calls.map(([command]) => command).filter(command => command.type.startsWith("page_media_prepare")))
       .toHaveLength(1);
   } finally { playback.mockRestore(); session.close(); }

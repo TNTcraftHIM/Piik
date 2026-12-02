@@ -72,6 +72,44 @@ export function screenTitle(screen: { source: ScreenSource; title: string | null
     : t("channel.screen.shared"));
 }
 
+type ShareMetadata = Extract<ChannelPublication, { kind: "screen" }> | WatchActivity;
+export type ShareDisplayTitle = { text: string; base: string; suffix?: string };
+
+export function shareTitleKey(kind: "screen" | "watch", id: string): string {
+  return `${kind}:${id}`;
+}
+
+export function shareTitle(source: ShareMetadata, t: Copy["t"]): string {
+  if (!("playback" in source)) return screenTitle(source, t);
+  if (!source.source.url) return t("watch.video");
+  const url = new URL(source.source.url);
+  return url.host + url.pathname;
+}
+
+/** Only equal titles from the same person in the same room get a number. */
+export function shareTitles(state: Pick<ChannelSnapshot, "publications" | "watchActivities"> | null, t: Copy["t"]): ReadonlyMap<string, ShareDisplayTitle> {
+  const groups = new Map<string, { title: string; keys: string[] }>();
+  for (const source of [...state?.publications.filter(publication => publication.kind === "screen") ?? [], ...state?.watchActivities ?? []]) {
+    const title = shareTitle(source, t);
+    const groupKey = JSON.stringify([source.roomId, source.userId, title]);
+    const key = shareTitleKey("playback" in source ? "watch" : "screen", source.id);
+    const group = groups.get(groupKey);
+    if (group) group.keys.push(key);
+    else groups.set(groupKey, { title, keys: [key] });
+  }
+  const titles = new Map<string, ShareDisplayTitle>();
+  for (const { title, keys } of groups.values()) {
+    keys.sort().forEach((key, index) => {
+      const number = String(index + 1);
+      titles.set(key, keys.length === 1 ? { text: title, base: title } : {
+        text: t("screen.numberedTitle", { title, number }),
+        base: title, suffix: t("screen.numberedTitle", { title: "", number }).trimStart(),
+      });
+    });
+  }
+  return titles;
+}
+
 export function receivingUdpPreparation(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "id">,
   attempts: readonly import("./app-link").NativePreparation[] = []) {
   if (!attempts.length) return;

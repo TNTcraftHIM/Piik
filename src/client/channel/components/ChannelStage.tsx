@@ -25,11 +25,11 @@ import { Btn, Cap } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { ChannelUser, ViewingGlyph } from "./ChannelUser";
-import { screenTitle, viewingAppearance, type AudiencePerson } from "../presentation";
+import { screenTitle, viewingAppearance, type AudiencePerson, type ShareDisplayTitle } from "../presentation";
 import type { MessageReactions, ScreenSource } from "../protocol";
 import { ChannelContentReactions } from "./ChannelContentReactions";
 import { BrandLoader } from "../../components/living/BrandMark";
-import type { PublicationActions } from "./ChannelShareControl";
+import { ShareTitleText, type PublicationActions } from "./ChannelShareControl";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
@@ -110,6 +110,7 @@ export interface ScreenStageSource extends StagePictureSource {
   name: string;
   source: ScreenSource;
   title: string | null;
+  displayTitle?: ShareDisplayTitle;
   onRoom?: () => void;
   avatar?: string;
   roomName: string;
@@ -147,6 +148,7 @@ export interface ScreenStageSource extends StagePictureSource {
 
 export interface WatchStageSource extends StagePictureSource {
   actionFailure?: string;
+  displayTitle?: ShareDisplayTitle;
   clearActionFailure?(): void;
   awaitingSource?: boolean;
   kind: "watch";
@@ -163,6 +165,7 @@ export interface WatchStageSource extends StagePictureSource {
 }
 export interface WaitingStageSource {
   roomId?: string;
+  displayTitle?: ShareDisplayTitle;
   kind: "waiting"; id: string; userId: string; name: string; title: string; roomName: string; avatar?: string;
   hidden?: boolean; onClose(): void;
 }
@@ -468,7 +471,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t("screen.shareEnded", { name: source.name })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t("screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -498,7 +501,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                 <div className="c3-monitor-source-info">
                   <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
                   <div className="c3-monitor-source">
-                    <Tooltip overflow={{ text: title, selector: "strong" }}><strong>{title}</strong></Tooltip>
+                    <ShareTitleText title={title} displayTitle={source.displayTitle} />
                   </div>
                   {!waiting && <div className="c3-monitor-social">
                     <ChannelContentReactions reactions={source.reactions} session={source.interaction ?? null}
@@ -540,7 +543,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           role="group" aria-label={`${stageTitle(source, t)} / ${source.name} / ${source.roomName}`}>
           <div className="c3-monitor-offer-identity">
             <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
-            <div><Tooltip overflow={{ text: stageTitle(source, t), selector: "strong" }}><strong>{stageTitle(source, t)}</strong></Tooltip><small>{source.name}<span aria-hidden="true"> / </span>{source.onRoom ? <button type="button" className="c3-source-room" onClick={source.onRoom}>{source.roomName}</button> : source.roomName}{source.paused ? ` / ${t("host.paused")}` : ""}</small></div>
+            <div><ShareTitleText title={stageTitle(source, t)} displayTitle={source.displayTitle} /><small>{source.name}<span aria-hidden="true"> / </span>{source.onRoom ? <button type="button" className="c3-source-room" onClick={source.onRoom}>{source.roomName}</button> : source.roomName}{source.paused ? ` / ${t("host.paused")}` : ""}</small></div>
           </div>
           <div className="c3-monitor-offer-actions" data-tooltip-controls>
             {source.kind === "watch" ? <SourceAudience people={source.audience} joined /> : <SourceAudience people={source.audience} />}
@@ -598,7 +601,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
     <footer><div className="c3-monitor-source-row" data-tooltip-controls>
       <div className="c3-monitor-source-info">
         <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
-        <div className="c3-monitor-source"><Tooltip overflow={{ text: source.title, selector: "strong" }}><strong>{source.title}</strong></Tooltip>
+        <div className="c3-monitor-source"><ShareTitleText title={source.title} displayTitle={source.displayTitle} />
         </div>
         <div className="c3-monitor-social"><SourceAudience people={source.audience} joined /></div>
       </div>
@@ -609,7 +612,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         {source.owned ? <div className="c3-monitor-publishing" role="group" aria-label={t("screen.sharingControls", { title: source.title })}>
           {!source.hidden && source.shareControls}
           <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
-            title="watch.stop" busy={source.pending} disabled={source.pending} onClick={source.onStop} /></span>
+            title={{ text: t("screen.stopSharing", { title: source.title }) }} busy={source.pending} disabled={source.pending} onClick={source.onStop} /></span>
         </div> :
         <span className="c3-monitor-close"><Btn icon="x" quiet size="dense"
           title="watch.leave" busy={source.pending} disabled={source.pending}

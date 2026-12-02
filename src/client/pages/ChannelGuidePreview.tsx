@@ -243,6 +243,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       setAppRelayLimit(capacity);
       return { ...previous, relayOverride: capacity };
     },
+    shareTargets: () => [], soundCarrier: () => undefined,
     nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined,
     sourceSelectionCommitting: () => false,
     browserCapturePreparation: () => undefined,
@@ -288,19 +289,23 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
     multiRoom: voiceRooms, multiVoice: voiceRooms, showSampleAttachment: true,
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [watchOpen, setWatchOpen] = useState(false);
+  const [watchTarget, setWatchTarget] = useState<import("../channel/types").SourceTarget>();
   const shareStart = useSettingsAction();
   const roomRemoval = useSettingsAction();
   const [watchPage, setWatchPage] = useState<ReturnType<ChannelController["watchPage"]>>();
   const watchChannel: ChannelController = {
     ...channel, pagePlayer: true, watchPage: () => watchPage,
-    prepareWatchPage: async (_roomId, url) => setWatchPage({ pageId: crypto.randomUUID(), url, candidates: [
+    prepareWatchPage: async (_roomId, _target, url) => setWatchPage({ pageId: crypto.randomUUID(), url, candidates: [
       { id: "10000000-0000-4000-8000-000000000001", pageURL: url, title: zh ? "山径漫步完整版" : "Mountain trail walk — full film",
         url: "https://media.example/films/mountain-trail.mp4", duration: 1480 },
       { id: "10000000-0000-4000-8000-000000000002", pageURL: url, title: zh ? "幕后花絮" : "Behind the scenes",
         url: null, duration: 206 },
     ] }),
-    selectWatchPage: async (_roomId, candidateId, _activityId, mode) => {
+    watchTogether: async (roomId, target, url) => {
+      await watchChannel.prepareWatchPage(roomId, target, url);
+      return "choosing";
+    },
+    selectWatchPage: async (_roomId, _target, candidateId, mode) => {
       const candidate = watchPage?.candidates.find(item => item.id === candidateId);
       if (!watchPage || !candidate) throw new Error("watch_page_unavailable");
       if (mode === "original-page" || (candidate.url && mode !== "choose-source")) { received(); return true; }
@@ -331,7 +336,9 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
       <header className="c3-guide-heading"><div className="c3-guide-title"><ChannelIdentityMark icon="couch" /><strong>{roomName}</strong>
         <ChannelRoomInvitation channel={channel} room={state.channel.rooms[0]} />
         </div>
-        <ChannelShareControl channel={channel} roomId="friday" variant={shareVariant} disabled={false} onWatch={() => setWatchOpen(true)} startAction={shareStart} onStopScreen={(_room, id) => channel.stopScreen(id)} /></header>
+        <ChannelShareControl channel={channel} roomId="friday" variant={shareVariant} disabled={false} onWatch={setWatchTarget}
+          startAction={{ error: shareStart.error ?? undefined, clearError: shareStart.clearError,
+            run: (_target, operation, onSuccess) => { void shareStart.run(operation, onSuccess); } }} /></header>
       <ChannelConversation domainId={state.channel.id} selfUserId={channel.self?.id} roomId="friday" roomName={roomName} messages={channel.messagesByRoom.friday} users={state.users} profiles={channel.profiles} queryProfiles={channel.queryProfiles}
         authorized canSend sending={false} hidden={false} available attachments={channel.attachments} attachmentsAvailable
         history={{ hasMore: false, atLatest: true }} loadingHistory={false} onHistory={async () => {}} onLatest={async () => {}}
@@ -346,7 +353,7 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
         const result = await channel.deleteRoom("friday", deleteData, signal);
         if (deleteData && !result.dataRemoved) throw new Error("room_data_removal_unconfirmed");
       }, () => setSettingsOpen(false))} />}
-    {watchOpen && <WatchSourceDialog channel={watchChannel} roomId="friday" onClose={() => { setWatchPage(undefined); setWatchOpen(false); }} />}
+    {watchTarget && <WatchSourceDialog channel={watchChannel} roomId="friday" target={watchTarget} onClose={() => { setWatchPage(undefined); setWatchTarget(undefined); }} />}
     <p role="status">{notice}</p>
   </section>;
 }

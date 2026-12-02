@@ -5,7 +5,7 @@ import type { CommentaryInput } from "../media/host-audio";
 import { supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import type { BrowserVideoCodecMode, BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import type { NativeCaptureSelection } from "../native/capture-selection";
-import type { SourceMicrophoneConfiguration } from "./types";
+import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration } from "./types";
 import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { WatchMediaSources, observeWatchSources } from "./watch-page-media";
@@ -15,8 +15,11 @@ import { sameWatchByteSource } from "./watch-bytes";
 import { can } from "./protocol";
 
 export interface SourceSelection {
-  readonly replaceWatchId?: string;
-  replaceScreenId?: string;
+  readonly target: SourceTarget;
+  readonly order: number;
+  screenId?: string;
+  watchId?: string;
+  soundScope?: string;
   controller: AbortController;
   committing: boolean;
   prepared?: { source: WatchSource; media: WatchMedia };
@@ -38,6 +41,10 @@ interface ActiveSourceSelection extends SourceSelection {
 
 export interface ScreenShare {
   id: string;
+  order: number;
+  armedTarget?: SourceTarget;
+  soundScope?: string;
+  qualityEdit?: { current(): boolean; requested: QualityProfile; promise: Promise<void> };
   paused?: boolean;
   profile: QualityProfile;
   codecMode: BrowserVideoCodecMode;
@@ -65,18 +72,48 @@ interface ScreenQualityEffects {
 
 /** The local stage in one room owns selection, screen identity and watch-player resources. */
 export class Stage {
-  private selection?: ActiveSourceSelection;
-  private share?: ScreenShare;
-  private qualityEdit?: { current(): boolean; requested: QualityProfile; promise: Promise<void> };
+  private readonly selections = new Map<string, ActiveSourceSelection>();
+  readonly screens = new Map<string, ScreenShare>();
+  private readonly watchOrder = new WeakMap<WatchPlayer, number>();
+  private nextOrder = 0;
   private readonly players = new Map<string, WatchPlayer>();
   private readonly preparations = new Map<string, WatchPlayer>();
 
   constructor(readonly roomId: string, private readonly screenPresent: (id: string) => boolean,
     private readonly changed: () => void, private readonly quality: ScreenQualityEffects) {}
 
-  get sourceSelection(): SourceSelection | undefined { return this.selection; }
-  get screen(): ScreenShare | undefined { return this.share; }
-  get empty(): boolean { return !this.selection && !this.share && !this.players.size && !this.preparations.size; }
+  sourceSelections(): IterableIterator<SourceSelection> { return this.selections.values(); }
+  sourceSelection(target: SourceTarget): SourceSelection | undefined { return this.selections.get(sourceActionKey(this.roomId, target)); }
+  current(selection: SourceSelection): boolean { return this.sourceSelection(selection.target) === selection; }
+  get empty(): boolean { return !this.selections.size && !this.screens.size && !this.players.size && !this.preparations.size; }
+
+  selectionFor(target: SourceTarget): SourceSelection | undefined {
+    return this.sourceSelection(target) ?? [...this.selections.values()].find(selection =>
+      target.kind === "screen" && selection.screenId === target.id || target.kind === "watch" && selection.watchId === target.id);
+  }
+
+  screenFor(target: SourceTarget): ScreenShare | undefined {
+    const id = this.sourceSelection(target)?.screenId;
+    if (id) return this.screens.get(id);
+    if (target.kind !== "watch") return this.screens.get(target.id);
+    return [...this.screens.values()].find(screen => screen.armedTarget?.kind === "watch" && screen.armedTarget.id === target.id);
+  }
+
+  shareTargets(): SourceTarget[] {
+    const rows = new Map<string, { target: SourceTarget; order: number }>();
+    const put = (target: SourceTarget, order: number) => rows.set(sourceActionKey(this.roomId, target), { target, order });
+    for (const [id, player] of this.players)
+      if (player.owner && player.mode) put({ kind: "watch", id }, this.watchOrder.get(player)!);
+    for (const share of this.screens.values())
+      put(share.armedTarget?.kind === "watch" ? share.armedTarget : { kind: "screen", id: share.id }, share.order);
+    for (const selection of this.selections.values()) {
+      if (selection.screenId) rows.delete(sourceActionKey(this.roomId, { kind: "screen", id: selection.screenId }));
+      if (selection.watchId) rows.delete(sourceActionKey(this.roomId, { kind: "watch", id: selection.watchId }));
+      put(selection.target, selection.order);
+    }
+    return [...rows.values()].sort((a, b) => a.order - b.order).map(row => row.target);
+  }
+
   watches(): IterableIterator<[string, WatchPlayer]> { return this.players.entries(); }
   hasJoiningCandidate(id: string): boolean {
     const candidate = this.preparations.get(id);
@@ -90,34 +127,35 @@ export class Stage {
   watch(id: string): WatchPlayer | undefined { return this.players.get(id); }
   candidate(id: string): WatchPlayer | undefined { return this.preparations.get(id); }
 
-  get qualityPending(): boolean { return this.qualityEdit?.current() ?? false; }
-  get sourceEditPending(): boolean { return !!this.selection || this.qualityPending; }
-  get screenQuality() {
-    const share = this.share;
+  sourceEditPending(id: string): boolean {
+    return !!this.selectionFor({ kind: "screen", id }) || !!this.screens.get(id)?.qualityEdit?.current();
+  }
+  screenQuality(id: string) {
+    const share = this.screens.get(id);
     if (!share) return undefined;
-    return { applied: share.profile, requested: this.qualityEdit?.current() ? this.qualityEdit.requested : share.profile };
+    return { applied: share.profile, requested: share.qualityEdit?.current() ? share.qualityEdit.requested : share.profile };
   }
 
-  setScreenQuality(requested: QualityProfile): Promise<void> {
-    const share = this.share;
-    if (!share || this.selection || share.audioChange) return Promise.reject(new Error("capture_unavailable"));
+  setScreenQuality(id: string, requested: QualityProfile): Promise<void> {
+    const share = this.screens.get(id);
+    if (!share || this.selectionFor({ kind: "screen", id }) || share.audioChange) return Promise.reject(new Error("capture_unavailable"));
     const profile = { ...requested, maxAudioBitrate: share.profile.maxAudioBitrate };
     if (!supportsCaptureProfile(profile)) return Promise.reject(new Error("capture_quality_unsupported"));
-    const id = share.id, local = this.quality.local(id), app = this.quality.app();
+    const local = this.quality.local(id), app = this.quality.app();
     const captureId = app?.captureId(id);
     if (!local && !captureId) return Promise.reject(new Error("capture_unavailable"));
-    const running = this.qualityEdit;
+    const running = share.qualityEdit;
     if (running?.current()) {
       running.requested = profile;
       this.changed();
       return running.promise;
     }
-    const current = (): boolean => this.qualityEdit === edit && this.share === share && (local ? this.quality.local(id) === local
+    const current = (): boolean => share.qualityEdit === edit && this.screens.get(share.id) === share && (local ? this.quality.local(id) === local
       : this.quality.app() === app && app?.captureId(id) === captureId);
     // Subscribers can issue another edit synchronously as soon as pending is projected.
     let settle!: (work: Promise<void>) => void;
     const promise = new Promise<void>(resolve => { settle = resolve; });
-    const edit = this.qualityEdit = { current, requested: profile, promise };
+    const edit = share.qualityEdit = { current, requested: profile, promise };
     this.changed();
     const apply = async () => {
       try {
@@ -139,7 +177,7 @@ export class Stage {
           if (!current()) break;
           share.profile = next;
           if (edit.requested === next) {
-            this.qualityEdit = undefined;
+            share.qualityEdit = undefined;
             this.quality.remember(next);
             return;
           }
@@ -147,7 +185,7 @@ export class Stage {
         }
         throw new DOMException("Capture cancelled", "AbortError");
       } catch (error) {
-        if (this.qualityEdit === edit) this.qualityEdit = undefined;
+        if (share.qualityEdit === edit) share.qualityEdit = undefined;
         this.changed();
         throw error;
       }
@@ -156,18 +194,27 @@ export class Stage {
     return promise;
   }
 
-  selectSource(page?: AppPage): SourceSelection {
-    if (this.selection) this.finishSelection(this.selection);
-    const replaceWatchId = [...this.players].find(([, player]) => player.owner && player.mode)?.[0];
-    const selection: ActiveSourceSelection = { replaceWatchId, replaceScreenId: this.share?.id,
+  allocateOrder(): number { return ++this.nextOrder; }
+
+  selectSource(target: SourceTarget, page?: AppPage): SourceSelection {
+    const previous = this.selectionFor(target);
+    if (previous?.committing || previous && previous !== this.sourceSelection(target)) throw new Error("operation_pending");
+    const screen = target.kind === "screen" ? this.screens.get(target.id) : undefined;
+    const player = target.kind === "watch" ? this.players.get(target.id) : undefined;
+    if (target.kind === "screen" && !screen || target.kind === "watch" && (!player?.owner || !player.mode))
+      throw new Error(target.kind === "screen" ? "capture_unavailable" : "watch_unavailable");
+    if (target.kind === "add" && !previous && (this.screens.has(target.id) || this.players.has(target.id))) throw new Error("operation_pending");
+    if (previous) this.finishSelection(previous);
+    const selection: ActiveSourceSelection = { target, order: previous?.order ?? screen?.order ?? (player && this.watchOrder.get(player)) ?? ++this.nextOrder,
       controller: new AbortController(), committing: false, borrowed: !!page };
     if (page) this.usePage(selection, page, page.hold());
-    return this.selection = selection;
+    this.selections.set(sourceActionKey(this.roomId, target), selection);
+    return selection;
   }
 
   async openPage(selection: SourceSelection, app: ChannelApp, url: string): Promise<void> {
     const page = await app.preparePage(url, this.changed, selection.controller.signal);
-    const current = this.selection;
+    const current = this.selections.get(sourceActionKey(this.roomId, selection.target));
     if (current !== selection) {
       page.close();
       throw new DOMException("Cancelled", "AbortError");
@@ -180,7 +227,7 @@ export class Stage {
     selection.page = page;
     selection.releasePage = release;
     const unlisten = page.listen(event => {
-      if (event === "closed" && this.selection === selection) {
+      if (event === "closed" && this.current(selection)) {
         this.finishSelection(selection);
         this.changed();
       }
@@ -189,25 +236,25 @@ export class Stage {
   }
 
   updateAvailability(available: boolean): void {
-    if (!available && this.selection) this.finishSelection(this.selection);
+    if (!available) for (const selection of this.selections.values()) this.finishSelection(selection);
   }
 
-  selectScreen(share: ScreenShare, defaults?: Pick<ScreenShare, "profile" | "codecMode" | "encodingExecution">):
+  selectScreen(selection: SourceSelection, share: ScreenShare, defaults?: Pick<ScreenShare, "profile" | "codecMode" | "encodingExecution">):
     { share: ScreenShare; selection: SourceSelection; current(): boolean } {
-    if (share.audioChange || share.microphoneChange?.current() || this.qualityPending) throw new Error("operation_pending");
+    if (share.audioChange || share.microphoneChange?.current() || share.qualityEdit?.current()) throw new Error("operation_pending");
     // An armed OBS permission retains the publication ID until a new capture starts.
     if (defaults && !this.quality.local(share.id) && !this.quality.app()?.hasCapture(share.id)) {
       Object.assign(share, defaults, { codec: undefined });
     }
-    const selection = this.selectSource();
-    this.share = share;
-    return { share, selection, current: () => this.share === share && this.selection === selection };
+    selection.screenId = share.id;
+    this.screens.set(share.id, share);
+    return { share, selection, current: () => this.screens.get(share.id) === share && this.current(selection) };
   }
 
   finishSelection(selection: SourceSelection): void {
-    const current = this.selection;
+    const current = this.selections.get(sourceActionKey(this.roomId, selection.target));
     if (current !== selection) return;
-    this.selection = undefined;
+    this.selections.delete(sourceActionKey(this.roomId, selection.target));
     const candidateId = selection.pendingCandidateId;
     delete selection.pendingCandidateId;
     const prepared = selection.prepared;
@@ -220,25 +267,19 @@ export class Stage {
     if (!selection.committing) {
       if (selection.watchCandidate) selection.watchCandidate.close();
     }
-    if (this.share) this.forgetInactiveScreen(this.share.id);
+    if (selection.screenId) this.forgetInactiveScreen(selection.screenId);
   }
 
   forgetInactiveScreen(id: string): void {
-    if (this.share?.id === id && !this.selection && !this.screenPresent(id)) this.share = undefined;
+    if (!this.selectionFor({ kind: "screen", id }) && !this.screenPresent(id)) this.screens.delete(id);
   }
 
-  restoreScreen(share: ScreenShare): void { this.share = share; }
-
-  screenRemoved(id: string): void {
-    if (this.share?.id === id) this.share = undefined;
+  restoreScreen(share: ScreenShare): void {
+    this.screens.set(share.id, share);
+    this.nextOrder = Math.max(this.nextOrder, share.order);
   }
 
-  stopScreen(id: string): void {
-    if (this.share?.id !== id) return;
-    const selection = this.selection;
-    if (selection && (!selection.committing || selection.releaseBrowserCandidate)) this.finishSelection(selection);
-    this.share = undefined;
-  }
+  screenRemoved(id: string): void { this.screens.delete(id); }
 
   prepareWatch(id: string, player: WatchPlayer): void {
     const previous = this.preparations.get(id);
@@ -251,9 +292,10 @@ export class Stage {
     if (this.preparations.get(id) === player) this.preparations.delete(id);
   }
 
-  useWatch(id: string, player: WatchPlayer): void {
+  useWatch(id: string, player: WatchPlayer, order?: number): void {
     const previous = this.players.get(id);
     this.players.set(id, player);
+    if (player.owner) this.watchOrder.set(player, order ?? (previous && this.watchOrder.get(previous)) ?? ++this.nextOrder);
     if (previous !== player) previous?.close();
   }
 
@@ -292,7 +334,7 @@ export class Stage {
     for (const [id, player] of this.players) {
       const activity = state.watchActivities.find(value => value.id === id);
       const previousActivity = previous?.watchActivities.find(value => value.id === id);
-      if (!can(room, "read") || (!activity && (!available || previousActivity || this.selection?.watchCandidate !== player))) {
+      if (!can(room, "read") || (!activity && (!available || previousActivity || ![...this.selections.values()].some(selection => selection.watchCandidate === player)))) {
         this.retireWatch(id, "activity-removed");
       } else if (!player.owner && (!restoring || player.signal.aborted) && !state.watchSubscriptions.some(value => value.id === id)
         && previous?.watchSubscriptions.some(value => value.id === id)) this.retireWatch(id);
@@ -314,8 +356,8 @@ export class Stage {
   }
 
   close(): void {
-    if (this.selection) this.finishSelection(this.selection);
-    this.share = undefined;
+    for (const selection of this.selections.values()) this.finishSelection(selection);
+    this.screens.clear();
     for (const id of this.preparations.keys()) this.retireCandidate(id);
     for (const id of this.players.keys()) this.retireWatch(id, "session-released");
   }

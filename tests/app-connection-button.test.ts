@@ -12,7 +12,7 @@ import { AppReleaseNotice } from "../src/client/components/living/AppReleaseNoti
 import { CaptureSourcePicker } from "../src/client/components/living/CaptureSourcePicker";
 import { ChannelShareControl } from "../src/client/channel/components/ChannelShareControl";
 import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
-import type { ChannelController } from "../src/client/channel/types";
+import { sourceActionKey, type ChannelController } from "../src/client/channel/types";
 import type { AppDiscoveryOptions } from "../src/client/native/discovery";
 import { setCopy, t } from "../src/client/ui/copy";
 import { channelAppDiscovery } from "../src/client/channel/app-link";
@@ -20,7 +20,8 @@ import { isAppConnectionIssue } from "../src/client/ui/diagnosis";
 import { NATIVE_CLIENT_PORT_START } from "../src/client/native/discovery-ports";
 
 /** A share start owner with no result, as the page supplies before any start. */
-const idleStart = { error: null, run: async () => {}, clearError() {} };
+const idleStart = { run() {}, clearError() {} };
+const adding = { kind: "add", id: "pending" } as const;
 
 vi.mock("react", async importOriginal => {
   const actual = await importOriginal<typeof import("react")>();
@@ -143,7 +144,7 @@ describe("shared App connection entry", () => {
       ...(entry.display ? { getDisplayMedia: vi.fn() } : {}),
     } });
     const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: false, pending: new Set(), browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false }));
+    const html = renderToStaticMarkup(createElement(ChannelShareControl, { startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false }));
     const button = html.match(/<button\b[^>]*>/)![0];
     expect(button.includes("disabled")).toBe(false);
     expect(button.toLowerCase().includes("popovertarget=")).toBe(true);
@@ -167,7 +168,7 @@ describe("shared App connection entry", () => {
     vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn() } });
     const ownedScreens = new Set(["mine", "voice"]);
     const screenQuality = vi.fn(() => ({ applied: DEFAULT_QUALITY_SETTINGS, requested: DEFAULT_QUALITY_SETTINGS }));
-    const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: false, pending: new Set(), browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined,
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: false, pending: new Set(), browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined, sourceSelectionCommitting: () => false,
       screenQuality, screenCodec: () => undefined, screenEncodingExecution: () => undefined,
       sourceAudio: () => undefined, sourceMicrophone: () => undefined,
       ownedScreens, streams: new Map(), state: { channel: { rooms: [{ id: "room", name: "Friday" }] }, publications: [
@@ -176,37 +177,50 @@ describe("shared App connection entry", () => {
         { id: "mine", roomId: "room", kind: "screen", userId: "self" },
       ], voice: [], watchActivities: [], watchSubscriptions: [] },
     } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "room", publicationId: "mine", compact: true, disabled: false }));
+    const row = (roomId: string, id: string) => renderToStaticMarkup(createElement(ChannelShareControl, {
+      startAction: idleStart, onWatch() {}, channel, roomId, target: { kind: "screen", id }, compact: true, disabled: false,
+    }));
+    const html = row("room", "mine");
     expect(html).toMatch(/aria-label="(?:Switch source in Friday|切换Friday的分享源)"/);
     expect(html.match(/<button\b/g)).toHaveLength(3);
     expect(html).toContain('aria-label="Close"');
     expect(html).toMatch(/aria-label="(?:Share settings in Friday|Friday的分享设置)"/);
-    const header = renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false }));
-    expect(header).toContain('aria-label="Switch source in Friday"');
-    expect(header).toContain('aria-label="Share settings in Friday"');
-    expect(screenQuality.mock.calls).toEqual([["mine"], ["mine"]]);
-    expect(renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "room", publicationId: "retired", disabled: false }))).toBe("");
-    const elsewhere = renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "other", disabled: false }));
-    expect(elsewhere).not.toMatch(/aria-label="(?:Switch source|切换来源)"/);
-    expect(renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "other", publicationId: "mine", disabled: false }))).toBe("");
+    const start = () => renderToStaticMarkup(createElement(ChannelShareControl, { startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false }));
+    expect(start()).toContain('aria-label="Start sharing"');
+    expect(screenQuality.mock.calls).toEqual([["mine"]]);
+    expect(row("room", "retired")).toBe("");
+    expect(row("other", "mine")).toBe("");
     ownedScreens.clear();
-    expect(renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "room", publicationId: "mine", disabled: false }))).toBe("");
-    expect(renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false }))).toContain(`aria-label="${t("en", "host.start")}"`);
+    expect(row("room", "mine")).toBe("");
+    expect(start()).toContain(`aria-label="${t("en", "host.start")}"`);
   });
 });
 
 describe("Native sharing capabilities", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("names the share carrying computer sound and offers no second switch", () => {
+    setCopy({ lang: "en" });
+    const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
+      nativeSources: { kind: "ready", systemAudio: true, processAudio: true,
+        sources: [{ kind: "display", sourceId: "1", title: "Display" }] },
+      initialTab: "display", onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      soundCarrier: () => "Evening film",
+    }));
+    expect(html).toContain("Evening film is sharing what this computer plays.");
+    expect(html).not.toContain('aria-label="Share what this computer plays"');
+    expect(html).toContain(`aria-label="${t("en", "host.sourcePicker.display", { title: "Display" })}"`);
+  });
+
   it("shows failed OBS input while the settings dialog is closed", () => {
     setCopy({ lang: "en" });
     let input = { state: "error", error: "external_video_format_unsupported" };
     const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set(), appConnected: true,
       browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
-      nativeCaptureSelection: () => undefined, externalInput: () => input,
+      nativeCaptureSelection: () => undefined, externalInput: () => input, sourceSelectionCommitting: () => false,
     } as unknown as ChannelController;
-    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {},
-      startAction: idleStart, channel, roomId: "room", disabled: false, onWatch() {} }));
+    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, { onExternal() {},
+      startAction: idleStart, channel, roomId: "room", target: adding, row: true, disabled: false, onWatch() {} }));
     expect(render()).toContain('aria-label="OBS input failed"');
     expect(render()).not.toContain('aria-label="Waiting for OBS"');
     input = { state: "waiting", error: "" };
@@ -216,11 +230,11 @@ describe("Native sharing capabilities", () => {
 
   it.each(["picker", "preparing"] as const)("Browser preparation exposes %s as a live status with a scoped Cancel", phase => {
     setCopy({ lang: "en" });
-    const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set(["screen:room"]), appConnected: false,
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set([sourceActionKey("room", adding)]), appConnected: false,
       browserCapturePreparation: () => phase, sourceSelectionCommitting: () => false,
       nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined,
     } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, channel, roomId: "room", disabled: false, onWatch() {} }));
+    const html = renderToStaticMarkup(createElement(ChannelShareControl, { target: adding, row: true, startAction: idleStart, channel, roomId: "room", disabled: false, onWatch() {} }));
     expect(html).toContain('role="status" aria-live="polite"');
     expect(html).toContain(t("en", phase === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture"));
     expect(html).toContain(t("en", "host.capture.cancelPreparationHint"));
@@ -235,12 +249,12 @@ describe("Native sharing capabilities", () => {
       nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined,
     };
     const startAction = { ...idleStart, error: "capture_failed" };
-    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction, channel: channel as unknown as ChannelController, roomId: "room", disabled: false, onWatch() {} }));
-    const failed = render();
+    const render = (failed: boolean) => renderToStaticMarkup(createElement(ChannelShareControl, { target: adding, row: true, failed, startAction, channel: channel as unknown as ChannelController, roomId: "room", disabled: false, onWatch() {} }));
+    const failed = render(true);
     expect(failed.split('class="c3-share-wait c3-share-failure"')[1]).toContain(t("en", "channel.error.captureFailed"));
     expect(failed).toContain(`aria-label="${t("en", "notice.dismiss")}"`);
     channel.browserCapturePreparation = () => "picker";
-    const preparing = render();
+    const preparing = render(false);
     expect(preparing).toContain(t("en", "host.capture.chooseInSystem"));
     expect(preparing).not.toContain(t("en", "channel.error.captureFailed"));
   });
@@ -253,7 +267,7 @@ describe("Native sharing capabilities", () => {
     const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: true, pending: new Set(),
       videoCodecMode: "vp8", encodingExecution: "software", screenEncodingExecution: () => "software", browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
       nativeCaptureSelection: (): ReturnType<ChannelController["nativeCaptureSelection"]> => undefined,
-      externalInput: (): ReturnType<ChannelController["externalInput"]> => undefined,
+      externalInput: (): ReturnType<ChannelController["externalInput"]> => undefined, sourceSelectionCommitting: () => false, soundCarrier: () => undefined,
       screenQuality: () => undefined, screenCodec: () => ({ mode: "auto", primary: "h264" }), sourceAudio: () => ({ sourceAudioAvailable: false, hasAudio: true }), sourceMicrophone: () => undefined,
       ownedScreens: new Set<string>(), streams: new Map(), state: { channel: { rooms: [{ id: "room", name: "Friday" }] }, publications: [] as { id: string; roomId: string; kind: "screen"; source: { kind: "screen" } }[], voice: [], watchActivities: [], watchSubscriptions: [] },
     };
@@ -262,10 +276,9 @@ describe("Native sharing capabilities", () => {
       vi.mocked(useState).mockReturnValueOnce([!settings, vi.fn()]) // Source picker open
         .mockReturnValueOnce([false, vi.fn()]) // Other sources requested
         .mockReturnValueOnce([settings, vi.fn()]) // Share settings open
-        .mockReturnValueOnce([false, vi.fn()]) // External input open
         .mockReturnValueOnce([sources, vi.fn()]);
-      return renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel: channel as unknown as ChannelController,
-        roomId: "room", publicationId: channel.ownedScreens.has("mine") ? "mine" : undefined, disabled: false }));
+      return renderToStaticMarkup(createElement(ChannelShareControl, { startAction: idleStart, onWatch() {}, channel: channel as unknown as ChannelController,
+        roomId: "room", target: channel.ownedScreens.has("mine") ? { kind: "screen", id: "mine" } : adding, row: true, disabled: false }));
     };
     expect(render(true)).not.toContain('aria-label="Encoding method"');
     channel.videoCodecMode = "auto";
@@ -312,9 +325,9 @@ describe("Native sharing capabilities", () => {
     const react = await vi.importActual<typeof import("react")>("react");
     vi.mocked(useState).mockImplementation((initial?: unknown) => react.useState(initial === "picture" ? "sound" : initial));
     try {
-      expect(render(true)).toContain(`aria-checked="false" aria-label="${t("en", "host.sourcePicker.systemAudio")}"`);
+      expect(render(true)).toContain(`aria-checked="false" aria-label="${t("en", "host.sourcePicker.shareComputerSound")}"`);
       channel.sourceAudio = () => ({ sourceAudioAvailable: true, hasAudio: true });
-      expect(render(true)).toContain(`aria-checked="true" aria-label="${t("en", "host.sourcePicker.systemAudio")}"`);
+      expect(render(true)).toContain(`aria-checked="true" aria-label="${t("en", "host.sourcePicker.shareComputerSound")}"`);
     } finally { vi.mocked(useState).mockImplementation(react.useState); }
   });
 });
@@ -1035,14 +1048,14 @@ it("keeps forwarding settings reachable for main playback with a retained Page s
   const source = { sessionId: "provider", resourceId: "root", format: "hls" };
   const activity = { id: "watch", roomId: "room", sessionId: "self", byteSource: source as typeof source | null };
   const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: true, sessionId: "self",
-    pending: new Set(), browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined,
+    pending: new Set(), browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined, sourceSelectionCommitting: () => false,
     state: { channel: { rooms: [] }, publications: [], voice: [], watchActivities: [activity] },
     watchPlayers: new Map([["watch", { video: {}, media: { page: {}, retainedByteSource: source } }]]),
   } as unknown as ChannelController;
   const render = () => {
     // Open share settings while leaving the source picker and its request closed.
     vi.mocked(useState).mockReturnValueOnce([false, vi.fn()]).mockReturnValueOnce([false, vi.fn()]).mockReturnValueOnce([true, vi.fn()]);
-    return renderToStaticMarkup(createElement(ChannelShareControl, { onStopScreen: async () => {}, startAction: idleStart, onWatch() {}, channel, roomId: "room", watchActivityId: activity.id, disabled: false }));
+    return renderToStaticMarkup(createElement(ChannelShareControl, { startAction: idleStart, onWatch() {}, channel, roomId: "room", target: { kind: "watch", id: activity.id }, disabled: false }));
   };
   expect(render()).toContain('aria-label="Stop forwarding"');
   activity.byteSource = null;

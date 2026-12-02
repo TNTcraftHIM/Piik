@@ -8,7 +8,7 @@ import { ChannelRoomListItem } from "../src/client/channel/components/ChannelRoo
 import { ChannelPeople } from "../src/client/channel/components/ChannelPeople";
 import { ChannelActivityIndicators } from "../src/client/channel/components/ChannelUser";
 import type { ChannelController } from "../src/client/channel/types";
-import { firstUnreadMessageId, messageDateFormats, roomActivityPeople, roomPeople, roomSessionViewing, receivingUdpPreparation, screenAudience, screenTitle, watchAudience } from "../src/client/channel/presentation";
+import { firstUnreadMessageId, messageDateFormats, roomActivityPeople, roomPeople, roomSessionViewing, receivingUdpPreparation, screenAudience, screenTitle, shareTitles, watchAudience } from "../src/client/channel/presentation";
 import { messageSchema, snapshotSchema, watchActivitySchema } from "../src/client/channel/protocol";
 import { say, setCopy, t, type CopyKey } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
@@ -18,6 +18,20 @@ beforeEach(() => setCopy({ lang: "zh" }));
 
 const english = (key: CopyKey) => t("en", key);
 const chinese = (key: CopyKey) => t("zh", key);
+
+it("numbers equal share titles by room and person across both kinds of share", () => {
+  const screen = { id: "screen", kind: "screen" as const, roomId: "room", sessionId: "screen-endpoint", userId: "owner", audience: [],
+    title: "video.test/watch", source: { kind: "window", name: "Window" }, paused: false };
+  const watch = watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "watch-endpoint", userId: "owner",
+    source: { kind: "website", url: "https://video.test/watch?details=private" },
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 }, viewerSessionIds: [] });
+  const titles = shareTitles({ publications: [screen, { ...screen, id: "other-room", roomId: "different-room" },
+    { ...screen, id: "other-person", userId: "someone-else" }], watchActivities: [watch] }, (key, vars) => t("en", key, vars));
+  expect(titles.get("screen:screen")).toEqual({ text: "video.test/watch (1)", base: "video.test/watch", suffix: "(1)" });
+  expect(titles.get("watch:watch")?.text).toBe("video.test/watch (2)");
+  expect(titles.get("screen:other-room")?.text).toBe("video.test/watch");
+  expect(titles.get("screen:other-person")?.text).toBe("video.test/watch");
+});
 
 it("adds the date to a message timestamp across local midnight", () => {
   const message = new Date(2026, 10, 20, 23, 59);

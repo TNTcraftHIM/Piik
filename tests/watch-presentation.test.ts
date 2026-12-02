@@ -51,6 +51,8 @@ function watchTimeReadout(html: string): string | undefined {
   return html.match(/<span class="c3-watch-time"[^>]*>(.*?)<\/span>/)?.[1].replace(/<[^>]+>/g, "");
 }
 
+const shareTarget = { kind: "add", id: "picker" } as const;
+
 describe("Webpage watch presentation", () => {
   it("keeps private preview mute independent of output suppression and honors device-owned volume", () => {
     setCopy({ lang: "en" });
@@ -239,7 +241,7 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const channel = { appConnected, pagePlayer, pending: new Set(), watchPage: () => undefined,
       watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() }));
     expect(html.includes(t("en", "watch.connectApp"))).toBe(connectAdvice);
     // One action, whatever the address turns out to be: the kind of address is not a question for its person.
     expect(html.match(/<button[^>]*type="submit"[^>]*>/g)).toHaveLength(1);
@@ -258,7 +260,7 @@ describe("Webpage watch presentation", () => {
     const channel = { appConnected, pagePlayer: appConnected, pending: new Set(), watchPage: () => undefined,
       watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
-      channel, roomId: "room", initialURL, onClose: vi.fn(),
+      channel, roomId: "room", target: shareTarget, initialURL, onClose: vi.fn(),
     }));
     const action = direct ? "Start watching together" : "Open webpage and select video";
     expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain(`aria-label="${action}"`);
@@ -272,7 +274,7 @@ describe("Webpage watch presentation", () => {
     const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPage: () => undefined,
       watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
-      channel, roomId: "room", initialURL: "ftp://video.test/stream.m3u8", onClose: vi.fn(),
+      channel, roomId: "room", target: shareTarget, initialURL: "ftp://video.test/stream.m3u8", onClose: vi.fn(),
     }));
     expect(html).toMatch(/type="submit"[^>]*aria-label="Start watching together"[^>]*disabled=""/);
   });
@@ -287,7 +289,7 @@ describe("Webpage watch presentation", () => {
           { id: "named", title: "Evening clip" },
         ] }),
       } as unknown as ChannelController;
-      const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", activityId, onClose: vi.fn() }));
+      const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: activityId ?? shareTarget, onClose: vi.fn() }));
       expect(html).toContain('aria-label="Select video 1"');
       expect(html).toContain('aria-label="Select video Evening clip"');
     },
@@ -299,7 +301,7 @@ describe("Webpage watch presentation", () => {
       sourceSelectionCommitting: () => false, watchPage: () => ({ url: "https://video.test/player", candidates: [{ id: "player", pageURL: "https://video.test/player" }],
         watchSources: { candidateId: "player", choices: direct ? [{ id: "video", name: "Owned video", order: 0, displayURL: "https://video.test/video.mp4", format: "file" }] : [], indexed: [], mpd: [] } }),
     } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() }));
     expect(html).toContain(t("en", "watch.browserSource.originalHelp"));
     const originalPage = html.match(/<button[^>]*aria-label="Sync video on its webpage"[^>]*>/)?.[0];
     expect(originalPage).toBeDefined();
@@ -320,7 +322,7 @@ describe("Webpage watch presentation", () => {
     } };
     const channel = { pending: new Set(), watchPreview: () => undefined, watchPage: () => page,
       sourceSelectionCommitting: () => false } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() }));
     expect(html).toMatch(/<button[^>]*aria-label="Local preview"(?![^>]*disabled)/);
     expect(html).toContain(`aria-label="${t("en", "watch.forward.direct")}"`);
   });
@@ -333,7 +335,7 @@ describe("Webpage watch presentation", () => {
     } }) };
     const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPreview: () => undefined,
       sourceSelectionCommitting: () => false, watchPage: () => page } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() }));
     expect(html).not.toContain('aria-label="Sync video on its webpage"');
     expect(html).not.toContain(t("en", "watch.browserSource.originalHelp"));
     expect(html).toContain(inspected ? 'aria-label="Video"' : 'aria-label="Select video Popup video"');
@@ -385,7 +387,7 @@ describe("Webpage watch presentation", () => {
     const page = { url: "https://video.test/", candidates: [], watchSources: { choices: [], indexed: [], mpd: [], error } };
     const channel = { pending: new Set(), watchPreview: () => undefined, watchPage: () => page,
       sourceSelectionCommitting: () => false } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", onClose: vi.fn() }));
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() }));
     expect(html).toContain(`role="alert">${t("en", key)}</p>`);
     expect(html.includes("#watch-a-webpage-video-together")).toBe(guide);
   });
@@ -563,7 +565,7 @@ describe("Webpage watch presentation", () => {
     const offline = { ...source, browserSource: true, available: false };
     expect(render(offline)).toMatch(/<button[^>]*aria-label="Watch"[^>]*disabled/);
     for (const owned of [true, false]) {
-      const label = owned ? "End watch together" : "Leave watch together";
+      const label = owned ? t("en", "screen.stopSharing", { title: source.title }) : "Leave watch together";
       const action = (pending: boolean) => render({ ...offline, owned, subscribed: !owned, pending })
         .match(new RegExp('<button[^>]*aria-label="' + label + '"[^>]*>'))?.[0];
       expect(action(false)).toBeDefined();
@@ -749,7 +751,7 @@ it("draws an ended share in the place its picture had", () => {
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, async onPause() {}, onStop() {},
     onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
-  expect(html).toContain("share has ended");
+  expect(html).toContain(t("en", "screen.namedShareEnded", { name: "Friend", title: "Owned picture" }));
   expect(comicsIn(html)).toBe(1);
   expect(html).toContain(comicOf("share-ended"));
 });
