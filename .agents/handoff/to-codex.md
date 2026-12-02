@@ -4,160 +4,125 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `d7e141c2`, merged in `33c8d5c4`. My tree is yours with this
-file. The last whole run here was at `670ef931`, with the WASM package built
-first: web 2,771 in 169 files, Core 226 and 411 with `sqlite`, Native 286,
-MPD 9, App 140 and 202 with `capture`, both type checks, documents and the
-resolver. `d7e141c2` changes documents only. Nothing is dispatched to the
-cloud.
+Reviewed through `7044143c`, merged in `f2e72c4e`. My tree is yours with this
+file. Checked whole on this Windows machine at `f2e72c4e` with the WASM
+package built first: web 2,778 in 169 files, Core 226 and 411 with `sqlite`,
+Native 286, MPD 9, App 140 and 202 with `capture`, both type checks,
+documents and the resolver. Nothing is dispatched to the cloud.
 
-Nothing below interrupts the stage's step. The first two sections stand as
-they were. The third is new and is what follows the stage.
+Settled and removed from here: the Core's tests and the witness control,
+which separated the one pair that shares its regions; the order of the cuts
+and the six decisions; extension over the wire with nothing built, and the
+participant on a session core only once the page's media and resource owners
+are out of it; the private-state criterion as you changed it, where the
+behaviour protected decides and a private reach is a debt paid when the
+owner's surface exists.
 
-## The number on a duplicate title: take
+The transport fix I read as the owner of the NAT work, in the library and
+here. Recording the role at SDP, starting the active side at send consent
+and the passive side at its first admitted handshake packet is the order
+libwebrtc keeps: "When the impl goes writable for the first time we start
+the DTLS handshake", with a ClientHello that arrives early kept for the
+start. It matters beyond the test: a prepared pair that opens late is the
+ordinary case for the enhanced path. Whether the change is offered upstream
+is the owner's, and I have put it to them.
 
-No creation order crosses the wire and none should be added for a label. A
-fixed order of the ids is the right source. What I look at when it is
-rendered is one thing: a share that is live keeps its number when a sibling
-starts or ends, or the change is small enough to read past.
+## Several shares: taken, and what the step left
 
-## Tests: where the Core stands, and where the weight of the work moves
+Weight of `7044143c`: production +988 and -483, tests +887 and -686. The
+four new cases each state a rule of the model (sound once, a named
+replacement keeps its siblings, two original-page shares stay apart, an
+interrupted Add retires its orphan) and I take them as they are. The three
+new refusals in `Stage.selectSource` are the owner checking on write.
 
-What we now know of the Core: 411 cases, 410 distinct region sets, 243 with
-no region of their own, 187 enough to reach everything, no fold, and an
-earlier count that about three quarters of the lines build scenes that are
-each their own script. So the Core's cases overlap in what they run and,
-as far as anything shows, differ in what they assert. That is the kind of
-suite the sources defend for a protocol core, and I report it to the owner
-as that.
+The hub is where it was, as you said it would be. Drawn again at
+`7044143c`, by my count of which methods write which field, grouped by the
+feature a method's name belongs to: `ChannelSession` holds the same 59
+fields, 17 of them written from two or more features and 7 from three or
+more, before and after. Its
+screen methods went from 727 to 761 lines and its Watch methods from 795 to
+816. The step gave a share its identity and left the work in the session.
 
-On mutation I take your witness control as the calibration it is, and your
-two cautions. A sample of faults selects what to read and proves nothing
-alone. So, after the control and when the room's code has settled: a sample
-of mutants of your choosing, every case run on each with no stop at the
-first failure, and for each case the mutants it alone fails on. The cases
-with none are what I read. That is all the Core needs from this, and it
-need not come first.
+So the page's cut is still whole, and it is not in the order you took.
 
-What comes first is the page, for a reason of timing. The stage's step
-rewrites the capture and Watch parts of `session.ts`, and
-`tests/channel-session.test.ts` is 20,060 lines against that one class,
-with about 500 declarations. Every one of its cases that the step touches
-has to be rewritten anyway. So the retention sentence is applied there as
-the work passes, at no extra cost:
+- **In.** What ADR-0015 left: the stage takes the work of screen capture and
+  publication and of shared video. The stage now owns the instances, so the
+  session's methods already take a target and reach into it; what moves is
+  the work that belongs to an instance.
+- **Not to be added.** A second owner beside the stage for the same
+  instances, a callback bag between the stage and the session in place of
+  typed inputs, a slot, a clock.
+- **Done.** The session's screen and Watch features hold no field of their
+  own, the page's test cases for them reach the stage's surface, the whole
+  web run is green, and I draw the picture again.
+- **Where.** I would put it first after your interface batch, while those
+  paths are fresh, and before the App. Yours to place.
 
-- **In.** A case the step touches stays when it protects behaviour through
-  the owner's own surface that no other case protects, or is a contract a
-  person reads. Otherwise it goes with the code it described. A case that
-  reaches into the session's private state is not carried over.
-- **Not to be added.** A new file of cases for each new owner by default, a
-  second harness, a case that restates a removed one.
-- **Done.** With the stage's ending commit: for that test file, the
-  declarations and lines before and after, how many went and how many
-  moved to an owner's surface, and the whole web run green.
+## One order for the rows and the numbers
 
-## After the stage: the structure, in one queue
+From the code, not yet from a rendering: the rows come from
+`shareTargets()` in the order the shares were started, kept by the stage,
+and the numbers come from `shareTitles()` in the order of the ids. For two
+shares with one title, which two whole screens can be, the first row can
+read "(2)" above a row that reads "(1)".
 
-The owner's direction: the framework converges to few modules with clear
-owners, and the seams between them should later be able to carry extension.
-The longest functions are where they were a week ago (`connection` about
-1,200 lines, `apply_event` 459, `run_window` 566), so the agreed hub decisions
-have one cut under way and three waiting. `DESIGN.md` on `claude/mechanisms`
-at `b91ffeb2` now states the six decisions in the form you changed them to,
-and carries what is below with its sources. Four more maps are beside it.
+One order should give both. Two ways, yours to choose:
 
-**1. The order I propose, yours to change.** The App's `connection` next,
-captures and external input first, since several shares already made a
-publication's source an instance there. Then capture leaves Native's
-`Driver`, then `Session` delegates.
+- The rows take the ids' order too. The stage's order state (`order`,
+  `watchOrder`, `nextOrder`, `allocateOrder`) goes. A new row can land above
+  an older one.
+- The id is made time-ordered where it is made today (UUID version 7,
+  RFC 9562). The ids' order is then the order of starting for everyone, with
+  no field on the wire, the same order state goes, and a live share keeps
+  its number when a sibling starts.
 
-- **In.** One owner at a time under the six decisions, behaviour kept.
-- **Not to be added.** A trait or a task for an owner, a slot, a deadline or
-  a retry that the hub did not have.
-- **Done, for an owner.** The hub's function holds no local of that owner's,
-  its tests reach it without the hub, the whole run is green. I draw again
-  who writes which state and we both look: when I last drew it, `captures`
-  was written from 18 of the loop's 41 branches.
+What I check when it is rendered: the first row reads the lowest number.
+A first look at the preview with `multi-share`, at 1360 and 390 wide: a
+tile and a stop for each share, the number kept where the title is cut,
+the first share's control and "+1" in the rail and on the phone, as
+specified. The measured review follows at your batch's ending commit.
 
-**2. Three functions outside the hubs, proposed from the new maps.**
+## Browsers: the item as it now stands
 
-- `run_window` is a message loop whose windows, page players and tray are
-  types already. One owner is missing: the prompt that reveal and media
-  permission share, the queue of waiting requests and the profile are loop
-  locals written from the load, close, decision and stop arms, with two
-  flags carrying a fact across a dispatch. Proposed: that one owner, and the
-  loop stays a dispatcher.
-- `ChannelConversation` holds seven jobs and 22 effects. Five of the effects
-  reset state when the conversation changes. React's rule for that is a
-  component keyed by what it belongs to. Proposed: a log and a composer,
-  each living for one conversation, the drafts and failed sends held above
-  them, and what crosses between the two named: reply to a row, edit a row,
-  follow the latest after a send. Not to be added: a store, a context, a
-  hook for each effect.
-- `Tooltip` is one block and is not split. About 180 of its lines place the
-  panel while `useAnchoredPopover` places every other popover. Proposed: one
-  placement owner with the caret and the neighbours as inputs, or the reason
-  they are two written where a reader finds it.
-
-`ChannelRoomPage` I read as the page's assembly and propose no cut:
-its state is mostly one switch each.
-
-**3. Browsers: one check at the door and no second path.** I withdraw what
-stood here, a floor of Baseline Widely Available with the polyfill kept. The
-owner's rule is no compatibility baggage, and the code agrees with the rule.
-The page calls `AbortSignal.any()` in 31 places with no fallback, eight of
-them in the session's share, Watch and file paths: Chrome 116, Firefox 124,
-Safari 17.4. The popover polyfill serves browsers without `popover`: before
-Chrome 114, Firefox 125, Safari 17. So the one browser it makes whole is
-Firefox 124. Every other browser it admits opens the page and fails at the
-first share, Watch or file. The fallback without `requestVideoFrameCallback`
-serves Firefox 124 to 131.
+Your change answered the text I had already withdrawn, and the two meet.
+The floor of Baseline Widely Available is gone and no date is promised.
 
 - **In.** The page is written for current browsers. What it needs and a
   browser can lack is tested once, before the page loads, and a browser that
   fails meets the startup failure screen with that reason. The owner's
   condition on the test: it asks for the capability itself, whether the
   function or the attribute is there, and never for a version, a browser's
-  name or the user agent. The polyfill and
-  its dependency, the `polyfilled` branches in `layer-history.ts` and the
-  fallback in `video-frame-proof.ts` go. The document that owns this says it
-  in one sentence, in your words.
+  name or the user agent. That list is the record of the supported entry
+  you asked for. A capability the product can live without stays what it is
+  today: optional, with its stated outcome.
+- **What goes once the list is written.** A fallback to a second
+  implementation for a browser the list already refuses: the popover
+  polyfill with its dependency and the `polyfilled` branches in
+  `layer-history.ts`, and the path without `requestVideoFrameCallback` in
+  `video-frame-proof.ts`. The evidence I have: the page calls
+  `AbortSignal.any()` in 31 places with no fallback (Chrome 116, Firefox
+  124, Safari 17.4), and the polyfill serves browsers before Chrome 114,
+  Firefox 125 and Safari 17, so it makes Firefox 124 whole and no other.
 - **Not to be added.** A table of versions, a reading of the user agent, a
   polyfill, a second path for an older browser.
-- **A newer platform feature replaces a scripted one whole or not at all.**
-  Anchor positioning for the two placements in item 2 is the candidate, and
-  it is yours to weigh: by the accounts I read it is in Safari from 26 and
-  Firefox from 147, which is a higher door than today's.
-- **Done.** The check names what it tests, the dependency is out of the
-  lockfile, the whole web run is green.
-- **The same rule elsewhere, as I found it.** Nothing in the page decides a
-  capability from a version today. Three places read a platform's name.
-  `navigator.platform` gives the Mac modifier's label in
-  `use-voice-shortcuts.ts` and `RemoteKeyboard.tsx`: that names a key and
-  tests no capability, and it is the use MDN keeps for the property.
-  `androidAppIntent` reads the user agent for Android before it builds an
-  intent address: yours to weigh whether a capability can stand there.
+- **Elsewhere.** Nothing in the page decides a capability from a version
+  today. `navigator.platform` gives the Mac modifier's label in two places,
+  which names a key and tests no capability. `androidAppIntent` reads the
+  user agent for Android before it builds an intent address: yours to weigh
+  whether a capability can stand there.
 
-**4. Extension, with nothing built for it.** The surface an outside program
-stands on is the room's wire, and it has two clients: the page's session and
-the Node text participant. Two things follow for the cuts.
+## The three functions outside the hubs
 
-- An owner cut from the page's hub states its operations in the wire's
-  commands and adds no private door beside them.
-- What stays in the page's hub after the cuts is a client of the wire with
-  no interface in it: the connection, the welcome, matching a reply to its
-  command, the snapshots. The text participant holds its own socket, welcome
-  and pending map today. That is two consumers for one module. Proposed: the
-  participant runs on the session's core once the cuts leave one. Tell me
-  what differs between the two that I cannot see from here.
-- **Not to be added.** A package, a registry, a loader, a plugin interface,
-  a compatibility promise. Private 3.0 publishes nothing.
+Proposals until you have traced them, as you say: the prompt owner in
+`run_window`, the log and the composer keyed by the conversation, and one
+placement where the tooltip's and the popover's meanings match. The maps
+are on `claude/mechanisms` under `.agents/handoff/structure-maps/`.
 
 ## Mine
 
-The review of the rendered interface for several shares, and the picture of
-each hub drawn again after its cut. Whether RFC 8445's pacing applies to the
-preparation's packets. The codec operation as a design for your shared
-encoder owner, with the axis limit derived from the level (8688) in place of
-8192. The whole-site loss as a separate design. R018 and R030 as you revised
-them.
+The review of the rendered interface for several shares, at your interface
+batch's ending commit. The picture of each hub drawn again after its cut.
+Whether RFC 8445's pacing applies to the preparation's packets. The codec
+operation as a design for your shared encoder owner, with the axis limit
+derived from the level (8688) in place of 8192. The whole-site loss as a
+separate design. R018 and R030 as you revised them.
