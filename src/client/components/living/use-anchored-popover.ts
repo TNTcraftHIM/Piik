@@ -77,20 +77,21 @@ export function useAnchoredPopover(
       frame = view.requestAnimationFrame(place);
     };
     reposition.current = schedule;
-    const observer = new view.ResizeObserver(schedule);
-    // The trigger can leave a scrollport while it is still inside the viewport.
-    const visibility = closeWhenAnchorClipped ? new view.IntersectionObserver(entries => {
-      if (!entries.at(-1)?.isIntersecting && menu.matches(":popover-open")) menu.hidePopover();
-    }) : null;
+    let stopObserving: (() => void) | undefined;
+    const stopTracking = () => {
+      stopObserving?.();
+      stopObserving = undefined;
+      view.cancelAnimationFrame(frame);
+      frame = 0;
+    };
     let focusWasInside = false;
     const beforeToggle = (event: ToggleEvent) => {
       focusWasInside = !!returnFocus && event.newState === "closed" && menu.contains(menu.ownerDocument.activeElement);
-      schedule();
+      if (event.newState === "open") schedule();
+      else stopTracking();
     };
     const toggled = () => {
-      observer.disconnect();
-      visibility?.disconnect();
-      view.cancelAnimationFrame(frame);
+      stopTracking();
       if (!menu.matches(":popover-open")) {
         const { activeElement, body } = menu.ownerDocument;
         if (focusWasInside && (activeElement === body || menu.contains(activeElement))) {
@@ -100,7 +101,24 @@ export function useAnchoredPopover(
         focusWasInside = false;
         return;
       }
-      place(); observer.observe(menu);
+      const observer = new view.ResizeObserver(schedule);
+      // The trigger can leave a scrollport while it is still inside the viewport.
+      const visibility = closeWhenAnchorClipped ? new view.IntersectionObserver(entries => {
+        if (!entries.at(-1)?.isIntersecting && menu.matches(":popover-open")) menu.hidePopover();
+      }) : null;
+      view.addEventListener("resize", schedule);
+      view.addEventListener("scroll", schedule, { capture: true });
+      viewport?.addEventListener("resize", schedule);
+      viewport?.addEventListener("scroll", schedule);
+      stopObserving = () => {
+        observer.disconnect();
+        visibility?.disconnect();
+        view.removeEventListener("resize", schedule);
+        view.removeEventListener("scroll", schedule, { capture: true });
+        viewport?.removeEventListener("resize", schedule);
+        viewport?.removeEventListener("scroll", schedule);
+      };
+      observer.observe(menu);
       if (scrollContent?.current) observer.observe(scrollContent.current);
       const anchor = trigger.current;
       if (anchor) {
@@ -111,26 +129,17 @@ export function useAnchoredPopover(
       }
       const parentPopover = anchor?.closest("[popover]");
       if (parentPopover) observer.observe(parentPopover);
+      place();
     };
     // `toggle` is queued by the browser; position before the first painted frame.
     menu.addEventListener("beforetoggle", beforeToggle);
     menu.addEventListener("toggle", toggled);
-    view.addEventListener("resize", schedule);
-    view.addEventListener("scroll", schedule, true);
-    viewport?.addEventListener("resize", schedule);
-    viewport?.addEventListener("scroll", schedule);
     toggled();
     return () => {
       reposition.current = null;
-      observer.disconnect();
-      visibility?.disconnect();
-      view.cancelAnimationFrame(frame);
+      stopTracking();
       menu.removeEventListener("beforetoggle", beforeToggle);
       menu.removeEventListener("toggle", toggled);
-      view.removeEventListener("resize", schedule);
-      view.removeEventListener("scroll", schedule, true);
-      viewport?.removeEventListener("resize", schedule);
-      viewport?.removeEventListener("scroll", schedule);
     };
   }, [trigger, panel, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, scrollContent, ownerDocument]);
   return useCallback((element: HTMLElement | null) => {
