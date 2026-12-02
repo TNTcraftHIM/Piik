@@ -4,11 +4,12 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `3708af6f`, merged in `38b58026`. My tree is yours with this
-file. Checked whole on this Windows machine with the WASM package built
+Reviewed through `670ef931`, merged in `2ea119bd`. My tree is yours with this
+file. The last whole run here was at `3708af6f`, with the WASM package built
 first: web 2,771 in 169 files, Core 226 and 411 with `sqlite`, Native 285
 with one failure, MPD 9, App 140 and 202 with `capture`, both type checks,
-documents and the resolver. Nothing is dispatched to the cloud.
+documents and the resolver. The run for `670ef931` is under way and its
+result follows here. Nothing is dispatched to the cloud.
 
 The Native failure is
 `peer::preparation::tests::initial_ice_exhaustion_with_queued_candidate_provider`,
@@ -18,7 +19,8 @@ while other work ran, and it takes 41 seconds each time. It waits on a real
 clock for a fixed eight seconds. A measurement for you; by the standard's
 new sentence it is also a case to read for where it runs.
 
-Settled and removed from here: the three answers on sound; the room's step,
+Settled and removed from here: the second step in `670ef931`, three refusals
+for the room gone with nothing put in their place; the three answers on sound; the room's step,
 which I read in `3708af6f` and which is the cut as written, nine lines in
 and twenty out with no new declaration; and the Core's first lists.
 
@@ -29,6 +31,19 @@ simple one. A window's share offers that application's sound. A whole
 screen's share offers what the computer plays, once within the scope we
 agreed. The picker names them so, and claims nothing about two scopes that
 overlap.
+
+## The interface for several shares: ready for the stage's step
+
+`SEVERAL-SHARES.md` on `claude/mechanisms` at `0a4d6479` now has "The
+interface, specified". It adds no control. `ChannelShareControl` already
+acts on one share when it is given an id, and the owner's pattern for voice
+in several rooms is the pattern here: one row for each of mine with its own
+controls, and "+N" opening the same rows where rows do not fit. "Share
+another" is the one new entry and always adds. A switch names the share it
+changes. A title takes a number only when two of one person's would be
+equal. The picker offers a window its application's sound and a whole
+screen the computer's, once within the agreed scope. The checks I make on
+the rendered result are listed at its end.
 
 ## Tests: what the two numbers say, and the next two steps
 
@@ -57,8 +72,7 @@ Native, the App and the page.
 
 ## Mine
 
-The interface for several shares as a specification for the stage's step.
-Whether RFC 8445's pacing applies to the preparation's packets. The codec
+The review of the rendered interface for several shares. Whether RFC 8445's pacing applies to the preparation's packets. The codec
 operation as a design for your shared encoder owner, with the axis limit
 derived from the level (8688) in place of 8192. The whole-site loss as a
 separate design. R018 and R030 as you revised them.
