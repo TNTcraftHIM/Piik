@@ -236,6 +236,11 @@ export class ChannelSession {
     return { credential: this.credential, ownerBootstrap: this.ownerBootstrap, roomId: this.roomId };
   }
 
+  private voicePreferences = {
+    voiceInput: readRoomPreferences("voiceInput"),
+    voiceTransmission: readRoomPreferences("voiceTransmission"),
+  };
+
   private view: ChannelView = {
     watchPlayers: new Map(), pagePlayer: false, externalScreenInputAvailable: false,
     screenBufferTargetMs: readRoomPreferences("screenBufferTargetMs"),
@@ -245,8 +250,7 @@ export class ChannelSession {
     encodingExecution: "auto",
     interactionsByRoom: new Map(),
     publicationReactions: new Map(),
-    voiceInput: readRoomPreferences("voiceInput"),
-    voiceTransmission: readRoomPreferences("voiceTransmission"),
+    ...this.voicePreferences,
     voicePlaybackByUser: new Map(),
     listeningVolume: readRoomPreferences("voiceListeningVolume"),
     feedbackSound: readRoomPreferences("feedbackSound"),
@@ -330,8 +334,12 @@ export class ChannelSession {
     retire: id => this.retireCapture(id),
     refresh: () => this.refreshActivity(),
     levels: roomId => this.media.voiceActivity(roomId),
-    saveInput: voiceInput => { this.patch({ voiceInput }); saveRoomPreferences({ voiceInput }); },
-    saveTransmission: voiceTransmission => { this.patch({ voiceTransmission }); saveRoomPreferences({ voiceTransmission }); },
+    preferences: () => this.voicePreferences,
+    savePreferences: preferences => {
+      this.voicePreferences = { ...this.voicePreferences, ...preferences };
+      this.patch({});
+      saveRoomPreferences(preferences);
+    },
     report: error => this.patch({ error }),
   });
   private conversation = new ChannelConversation({
@@ -461,7 +469,7 @@ export class ChannelSession {
     this.patch({ nativePreparation });
   }
 
-  private patch(patch: Partial<ChannelView>): void {
+  private patch(patch: Partial<Omit<ChannelView, keyof typeof this.voicePreferences>>): void {
     for (const [id, capture] of this.nativeShares) {
       if (this.app?.captureId(id) !== capture.captureId) this.nativeShares.delete(id);
     }
@@ -486,7 +494,7 @@ export class ChannelSession {
     const remoteControls = new Map([...(patch.remoteControls ?? this.view.remoteControls)].filter(([id]) => ownedScreens.has(id)));
     const errorRoomId = "error" in patch ? patch.errorRoomId : this.view.errorRoomId;
     const state = "state" in patch ? patch.state : this.view.state;
-    this.view = { ...this.view, ...patch,
+    this.view = { ...this.view, ...patch, ...this.voicePreferences,
       nativePreparation: "nativePreparation" in patch ? patch.nativePreparation : this.scopedNativePreparation(state),
       nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
       hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,

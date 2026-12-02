@@ -11,6 +11,7 @@ import { can } from "./protocol";
 
 type VoiceInput = RoomPreferences["voiceInput"];
 type VoiceTransmission = RoomPreferences["voiceTransmission"];
+type VoicePreferences = Pick<RoomPreferences, "voiceInput" | "voiceTransmission">;
 
 /** This endpoint's voice in one room: what it asked for, and the publication carrying it. */
 interface VoiceIntent {
@@ -49,8 +50,8 @@ export interface VoiceSession {
   /** Republishes the local projection of the current snapshot. */
   refresh(): void;
   levels(roomId: string): Promise<ReadonlyMap<string, number>>;
-  saveInput(voiceInput: VoiceInput): void;
-  saveTransmission(voiceTransmission: VoiceTransmission): void;
+  preferences(): Readonly<VoicePreferences>;
+  savePreferences(patch: Partial<VoicePreferences>): void;
   report(error: string): void;
 }
 
@@ -93,8 +94,8 @@ export class VoiceParticipation {
 
   constructor(private readonly session: VoiceSession) {}
 
-  private get preference(): VoiceInput { return this.session.view().voiceInput; }
-  private get transmission(): VoiceTransmission { return this.session.view().voiceTransmission; }
+  private get preference(): VoiceInput { return this.session.preferences().voiceInput; }
+  private get transmission(): VoiceTransmission { return this.session.preferences().voiceTransmission; }
 
   /** In this room, or in any room when none is given. */
   joined(roomId?: string): boolean { return roomId === undefined ? this.rooms.size > 0 : this.rooms.has(roomId); }
@@ -266,7 +267,7 @@ export class VoiceParticipation {
   setInputVolume = (volume: number): void => {
     this.microphone?.volume(volume);
     this.microphoneRequest?.input?.volume(volume);
-    this.session.saveInput({ ...this.preference, volume });
+    this.session.savePreferences({ voiceInput: { ...this.preference, volume } });
   };
 
   /** A capture in progress applies the mode before it publishes, so this waits for it. */
@@ -276,13 +277,13 @@ export class VoiceParticipation {
     await this.microphoneRequest?.promise?.catch(() => {});
     signal.throwIfAborted();
     await this.microphone?.gate(mode);
-    this.session.saveTransmission({ ...this.transmission, mode });
+    this.session.savePreferences({ voiceTransmission: { ...this.transmission, mode } });
   }, reportError);
 
   setActivationThreshold = (activationThreshold: number): void => {
     this.microphone?.threshold(activationThreshold);
     this.microphoneRequest?.input?.threshold(activationThreshold);
-    this.session.saveTransmission({ ...this.transmission, activationThreshold });
+    this.session.savePreferences({ voiceTransmission: { ...this.transmission, activationThreshold } });
   };
 
   talk = (pressed: boolean): void => {
@@ -310,7 +311,7 @@ export class VoiceParticipation {
         captured = undefined;
       } finally { captured?.getTracks().forEach(track => track.stop()); }
     }
-    this.session.saveInput({ ...voiceInput, volume: this.preference.volume });
+    this.session.savePreferences({ voiceInput: { ...voiceInput, volume: this.preference.volume } });
   }, reportError);
 
   /** Follows an authority snapshot: a room that no longer lists this endpoint ends its participation unless a request for it is pending. */

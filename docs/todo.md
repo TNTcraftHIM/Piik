@@ -84,9 +84,8 @@ maintenance line.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
   history ownership, operation feedback, capture, embed
-  and source-setting operations. Remove voice preference reads through the
-  published view while keeping preference persistence with its existing owner.
-  Review acquisition and release at the actual resource owner.
+  and source-setting operations. Review acquisition and release at the actual
+  resource owner.
 - [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
   under the same byte budget, including completed bytes awaiting local writes.
   Verify direct and relayed downloads, cancellation and a slow destination.
@@ -137,8 +136,9 @@ maintenance line.
   against actual readers, writers and release storage fixtures. Complete
   Browser/App mixed-version artifact acceptance before publication alongside
   the SDK/Server controls.
-  Review the peer byte-read contract and remaining frame budgets before the
-  first public contract is frozen. Complete artifact controls for the unknown
+  Review remaining frame budgets and request admission independently of the
+  forwarding settings before the first public contract is frozen.
+  Complete artifact controls for the unknown
   outcomes and baseline writer projections.
   Confirm the [module and connection-pool owners](./standards/engineering.md#architecture-baseline)
   and [public compatibility boundary](./standards/versioning.md#public-compatibility-promise).
