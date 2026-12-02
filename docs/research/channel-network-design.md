@@ -768,32 +768,35 @@ observations. Conflicting public addresses end preparation.
 An irregular side can pool toward a peer's retained stable or unclassified
 endpoint. Other named endpoints use the target check and the sequential peer's
 bounded alternate. The Offer owns the shared secret. The responder publishes its
-observations in the Answer. After mutual completion within five seconds, the
+observations in the Answer. After authenticated mutual completion, the
 Runtime admits the socket, reader and candidates together before polling the
 original RTC. The pair retains its ICE credentials, DTLS certificate and logical
 leases. The SDK owns nomination.
 
-Ordinary ICE continues through preparation failure, refusal or a full queue.
+Ordinary ICE continues independently through preparation failure or refusal.
 The physical connection and room control channel await their RTC outcomes while
 their grants remain current. Room media operations own their delivery deadlines.
-With STUN only, an ordinary connection ends preparation. With TURN configured and the selected path's origin unknown,
-preparation runs to its bounded end.
+With STUN only, an ordinary connection ends preparation. With TURN configured
+and the selected path's origin unknown, preparation follows its own outcome and
+pair lifetime after ordinary connectivity is available.
 When the local survey is stable and the remote survey is sequential, the retained
 socket alternates between two predicted targets, `last + 4*step` and
 `last + 8*step`. Authenticated traffic fixes one
 target before replies; both peers complete within the preparation's shared limits.
-One retained endpoint and one irregular observation can use random-port preparation:
-the irregular side opens 256 sockets toward the retained tuple;
-the searching side checks 1,024 distinct ports on the authorized peer address, each
-once: one port drawn inside each of 1,024 equal parts of the 1024–65535
-range, the parts visited in bit-reversed order from a random start, so early
-checks spread across the range. Each endpoint permits at most 1,032 requests and 16 replies,
-at a mean of one send per 2 ms, within the same five-second preparation lifetime.
-At most two random preparations run per process across all sites and Drivers.
-The [matched budget control](./nat-traversal.md#random-mapping-collision-control)
-compares coverage and traffic under this unchanged lifetime.
-Capacity refusal does not queue work or extend the deadline; a pair-scoped refusal
-ends the other endpoint's preparation and both retain ordinary ICE. Other
+One retained endpoint and one irregular observation can use random-port preparation.
+The irregular side primes a socket pool toward the retained tuple; the search
+spreads its checks across the authorized peer's port range in stratified order.
+Pool allocation and search execution wait for their process-owned resources.
+The active search clock starts after its permit is acquired. Queue waiting and
+the pool's socket ownership follow the pair and its counterpart's outcome.
+Session resume retires old preparations before applying the new Welcome.
+The Driver delivers terminal notices after releasing the task's resources.
+The [implementation](../../prototype/channel-native/src/peer/preparation.rs) owns
+current budgets and pacing; the
+[matched control](./nat-traversal.md#random-mapping-collision-control) owns the
+coverage measurements. Their resource and timing basis remains
+[active work](../todo.md#active-work).
+A pair-scoped refusal ends the counterpart's preparation. Other
 irregular combinations retain ordinary ICE. Observations are sampling facts, not
 guarantees about all destinations or a claimed NAT classification.
 
