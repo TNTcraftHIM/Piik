@@ -101,6 +101,14 @@ control; its line count alone does not justify replacing it.
 
 ## Concurrent results and remaining work
 
+The room planner now decodes a frontier's confirmed reverse adjacency once for
+its waiting receivers, then searches separately for each receiver. This is local
+to one planning call, with no retained cache or wire change. Existing discovery
+controls and a shared two-receiver fixture preserve helper edges as final hops.
+The two-ranked-choice shortcut remains: its consumer excludes at most the one
+direct pair, so a second alternative is sufficient. No network-speed improvement
+is claimed from the static reduction in repeated graph decoding.
+
 `9a789e7d` removes the room HLS reader's independent five-second cancellation.
 The same cancellable six-second manifest response failed on the old room path
 and succeeds under hls.js's actual load policy. Timeout, retry, cancellation and
