@@ -1173,7 +1173,7 @@ export const zh = {
   "stats.resolutionRange": "分辨率范围",
   "voice.details.codec": "音频编码",
   "voice.listening": "收听语音",
-  "voice.listeningVolume": "总收听音量",
+  "voice.listeningVolume": "语音总音量",
   "voice.personVolume": "个人音量",
   "voice.listenPerson": "收听此人",
   "voice.leave.short": "退出",

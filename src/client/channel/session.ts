@@ -43,7 +43,7 @@ import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
 import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
 import { HostAudio } from "../media/host-audio";
-import { readPreferredQuality, savePreferredQuality, screenAudioBitrate, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { readPreferredQuality, savePreferredQuality, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { type ScreenPlaybackError } from "../media/viewer-playback";
 import { browserCaptureDevices } from "../media/capture-devices";
 import type { RoomInteractionSession, RoomInteraction } from "../lib/room-interactions";
@@ -2583,6 +2583,8 @@ export class ChannelSession {
           if (!current()) throw new DOMException("Capture cancelled", "AbortError");
           await this.request({ type: "publish", publication: { id, roomId, kind: "screen", videoSettings: screenVideoSettings(profile) } });
         }),
+        configureAudio: (id, bitrate) => this.media.configureLocalAudio(id, bitrate),
+        rememberAudioBitrate: maxAudioBitrate => this.setQuality({ ...this.view.quality, maxAudioBitrate }),
         retire: id => this.retireScreenPublication(id),
         rememberQuality: profile => this.setQuality({ ...profile, maxAudioBitrate: this.view.quality.maxAudioBitrate }),
       });
@@ -3850,88 +3852,9 @@ export class ChannelSession {
   setScreenQuality = (publicationId: string, profile: QualityProfile): Promise<void> =>
     this.screenStage(publicationId)?.setScreenQuality(publicationId, profile) ?? Promise.reject(new Error("capture_unavailable"));
 
-  sourceAudio = (publicationId: string) => {
-    const stage = this.screenStage(publicationId), share = stage?.screens.get(publicationId);
-    if (!stage || !share) return undefined;
-    const local = this.local.get(publicationId);
-    const canMute = !!local?.audio?.outputGainAvailable || !!this.app?.hasSourceAudioControl(publicationId);
-    if (!local && !canMute) return undefined;
-    const sourceAudioAvailable = local ? !!local.audio?.sourceAudioAvailable : !!this.app?.hasSourceAudio(publicationId);
-    const hasAudio = local ? !!local.audio?.audioAvailable : sourceAudioAvailable || !!this.app?.sourceMicrophone(publicationId)?.enabled;
-    return { ...share.volume, bitrate: screenAudioBitrate(share.profile.maxAudioBitrate),
-      sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute,
-      busy: stage.sourceEditPending(publicationId) && !this.app?.hasSourceAudioControl(publicationId) };
-  };
-
-  setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> => {
-    const stage = this.screenStage(publicationId), share = stage?.screens.get(publicationId);
-    const local = this.local.get(publicationId);
-    const stopping = settings.bitrate === undefined && (settings.muted === true || settings.level === 0) && !!local?.audio?.outputGainAvailable;
-    const native = this.app?.hasSourceAudioControl(publicationId);
-    if (!stage || !share || stage.sourceEditPending(publicationId) && !(settings.bitrate === undefined && (stopping || native)))
-      return Promise.reject(new Error("capture_unavailable"));
-    const volume = { level: settings.level ?? share.volume.level, muted: settings.muted ?? share.volume.muted };
-    const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? screenAudioBitrate(share.profile.maxAudioBitrate) };
-    if (!supportsCaptureProfile(profile) || !Number.isFinite(volume.level) || volume.level < 0 || volume.level > 2) return Promise.reject(new Error("invalid_audio_settings"));
-    let appliedVolume = share.volume, appliedProfile = share.profile;
-    if (settings.bitrate !== undefined) share.requestedAudioBitrate = settings.bitrate;
-    share.profile = profile; share.volume = volume;
-    if (stopping) local!.audio!.setVolume(0);
-    if (share.audioChange) {
-      this.patch({});
-      return share.audioChange;
-    }
-    const current = () => stage.screens.get(publicationId) === share;
-    const apply = async () => {
-      try {
-        do {
-          const volume = share.volume, profile = share.profile;
-          const requestedBitrate = share.requestedAudioBitrate;
-          const local = this.local.get(publicationId);
-          try {
-            if (local) {
-              const gain = volume.muted ? 0 : volume.level;
-              if (local.audio?.outputGainAvailable) local.audio.setVolume(gain);
-              else if (gain !== (appliedVolume.muted ? 0 : appliedVolume.level)) throw new Error("source_audio_unavailable");
-              appliedVolume = volume;
-              await this.media.configureLocalAudio(publicationId, profile.maxAudioBitrate!);
-              if (!current() || this.local.get(publicationId) !== local) throw new DOMException("Capture cancelled", "AbortError");
-              appliedProfile = profile;
-            }
-            const app = this.app;
-            if (app?.hasSourceAudioControl(publicationId)) {
-              await app.setSourceAudio(publicationId, profile.maxAudioBitrate!, volume.muted ? 0 : volume.level);
-              if (this.app !== app) throw new DOMException("Capture cancelled", "AbortError");
-            } else if (!local) throw new Error("capture_unavailable");
-          } catch (error) {
-            if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-            if (volume !== share.volume) continue;
-            // The Browser adopted this gain when it took over the publication.
-            if (!local && this.local.has(publicationId)) return;
-            throw error;
-          }
-          if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-          appliedVolume = volume; appliedProfile = profile;
-          if (requestedBitrate !== undefined) {
-            if (share.requestedAudioBitrate === requestedBitrate) share.requestedAudioBitrate = undefined;
-            this.setQuality({ ...this.view.quality, maxAudioBitrate: requestedBitrate });
-          }
-          if (volume === share.volume) return;
-        } while (current());
-        throw new DOMException("Capture cancelled", "AbortError");
-      } catch (error) {
-        if (current()) {
-          share.volume = appliedVolume;
-          share.profile = { ...share.profile, maxAudioBitrate: appliedProfile.maxAudioBitrate };
-          this.patch({});
-        }
-        throw error;
-      }
-    };
-    share.audioChange = apply().finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.patch({}); });
-    this.patch({});
-    return share.audioChange;
-  };
+  sourceAudio = (publicationId: string) => this.screenStage(publicationId)?.sourceAudio(publicationId);
+  setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> =>
+    this.screenStage(publicationId)?.setSourceAudio(publicationId, settings) ?? Promise.reject(new Error("capture_unavailable"));
   startNativeScreen = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(sourceActionKey(roomId, sourceTarget), async () => {
     const { share, selection, current } = this.selectScreen(roomId, sourceTarget);
     const signal = selection.controller.signal;
