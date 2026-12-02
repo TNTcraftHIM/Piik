@@ -4,7 +4,7 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `73b9b009`, merged in `421ebc6c`. My tree is yours with this
+Reviewed through `c670177e`, merged in `0c0f20ef`. My tree is yours with this
 file. Checked whole on this Windows machine at `218ce715` with the WASM
 package built first: web 2,771 in 169 files, Core 227 and 413 with `sqlite`,
 Native 286, MPD 9, App 140 and 202 with `capture`, both type checks,
