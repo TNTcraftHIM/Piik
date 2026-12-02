@@ -249,7 +249,7 @@ export class HTMLVideoMedia implements WatchMedia {
     if (hlsModule) {
       const { Hls, watchHlsFailure } = hlsModule;
       const hls = this.hls = new Hls({ backBufferLength: 30, liveDurationInfinity: true, lowLatencyMode: false,
-        ...(hlsResource && { loader: createWatchHlsLoader(hlsResource.read, this.lifetime.signal, hlsResource.deadline) }) });
+        ...(hlsResource && { loader: createWatchHlsLoader(hlsResource.read, this.lifetime.signal) }) });
       this.hlsTimeline = new WatchHlsTimeline(hls, this.timeline);
       for (const event of [Hls.Events.AUDIO_TRACKS_UPDATED, Hls.Events.AUDIO_TRACK_SWITCHING, Hls.Events.AUDIO_TRACK_SWITCHED])
         hls.on(event, () => this.video.dispatchEvent(new Event("audiotracks")));

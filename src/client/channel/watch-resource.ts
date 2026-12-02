@@ -22,8 +22,7 @@ export const watchReaderFailures: ReadonlySet<string> = new Set([
 /** Response budget for an individual local-player probe or iframe command, and for a room read. */
 export const WATCH_MEDIA_RESPONSE_MS = 5_000;
 
-/** Who ends a read that never answers: the reader's media response deadline, for the room's route whose reads wait
- * while it is repaired, or the player's own load policy, for a page source that answers or closes. */
+/** The reader can enforce a per-read deadline or let the player cancel the request. */
 export type WatchReadDeadline = "reader" | "player";
 
 /** A player's reads: one window of them out at once, a read beyond it waits its turn, and with the reader's
