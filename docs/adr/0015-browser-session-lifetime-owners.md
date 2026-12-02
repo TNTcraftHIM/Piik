@@ -59,7 +59,7 @@ owner per lifetime. This decision applies that rule to the Browser session.
 | [`RoomReader`](../../src/client/channel/room-reader.ts) per room binding | History pages, follow-latest and the interaction session |
 | The initiating dialog or page control | One result per started operation |
 | [`VoiceParticipation`](../../src/client/channel/voice-participation.ts) | Participation, mute, deafen and the voice publication per room, and the microphone the rooms share |
-| [`Stage`](../../src/client/channel/stage.ts) per room | Source selection, screen share and watch-together, which share one stage slot |
+| [`Stage`](../../src/client/channel/stage.ts) per room | Share selection and coordination; each capture or Watch instance owns its resources, preparation and retirement |
 | One screen-viewing owner | Viewing subscriptions and the App helper |
 | [`BrowserHosting`](../../src/client/channel/browser-hosting.ts) | Hosted rooms and their cleanup |
 | `useChannel` | The session itself, through identity replacement |

@@ -13,6 +13,12 @@ maintenance line.
 
 ### Active work
 
+- [ ] **Several shares from one participant.** Implement independent share
+  instances through the Core, Native/App, page stage and controls under the
+  [activity model](./research/channel-network-design.md#activity-and-lifecycle).
+  Confirm the system-sound picker scope and treatment of distinct mixes before
+  changing audio ownership. An add or failed switch preserves unrelated shares.
+
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
@@ -145,9 +151,8 @@ maintenance line.
   [Design review](./research/clean-room-design-review.md)
 - [ ] **Remaining ownership reductions.** Preserve platform queue retirement
   semantics and the destination writer's validation when sharing their owners.
-  Review SQLite single-row storage and a
-  full byte-tree wire change only with their concrete ownership benefit and
-  regression cost; neither is a demonstrated runtime defect.
+  Review a full byte-tree wire change only with its concrete ownership benefit
+  and regression cost; it is not a demonstrated runtime defect.
 - [ ] **Calibrate 3.0 forwarding on independent networks.** Compare the
   [bounded probe and standby policy](./research/channel-forwarding-plan.md#route-planning-procedure)
   with on-demand routing on Browser/App combinations under matched workloads. Measure time to usable media,

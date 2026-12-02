@@ -361,10 +361,16 @@ or panel, then verifies the resulting state and data change.
 [User-facing locators](https://playwright.dev/docs/locators#locating-elements)
 
 Trace the producer, existing guards and consumer. Run the applicable
-[verification entry points](../../CONTRIBUTING.md#verification-entrypoints).
+[verification entry points](../../CONTRIBUTING.md#verification-entrypoints)
+and report the result with the change.
 Add a test when requested, required by the repository or needed for a specific
 regression existing checks miss. For a regression, confirm the check catches
 the prior behavior at the owning boundary.
+
+Retain a suite case for behavior other tests do not protect or for a useful
+readable contract. A successful one-off acceptance check alone does not require
+permanent suite membership. Executed lines and test-to-code ratios help select
+what to review; they do not decide what can be removed.
 
 Revise the existing control when its rule changes, and remove assertions for
 retired behavior. Combine cases with the same construction and outcome; keep
