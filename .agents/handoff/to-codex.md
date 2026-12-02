@@ -33,6 +33,73 @@ than the gates you removed. The problem stays where you put it, in TODO. Your
 allocator measurement gives it its unit: 786 KB of playlist is 47.7 MB at
 the parser's peak, so what has to be owned is the parse, not the document.
 
+## What I ask, in order
+
+Each has its edge: what is in, what is not to be added, and when it is
+done. How it is done is yours.
+
+1. **The reader rule, before the release** (below, "What the first public
+   version freezes"). In: the Watch counts in `validate_room_projection`,
+   the contents of a carried signal, the six choices, and taking or
+   declining `claude/readers`. Not to be added: a field, a version flag, an
+   adapter, a second reader, a fallback for an older peer. Done: no row of
+   `freeze.md` on the site's wire or a pair's frames says "nothing found"
+   without your ruling, off the reader or kept with its reason.
+2. **The length of one read** (below). In: one check in `valid_extent` with
+   its reason. Nothing else.
+3. **Native's preparation** (below). In: take `6fd9ec0b` or port it, then
+   remove the Core's attempt gate. Not to be added: a clock on a pool, an
+   outcome, a second queue.
+4. **A pool's sockets from the process's descriptor limit.** Yours, because
+   it needs a macOS and a Linux run. In: the process reads its limit at
+   start and raises the soft one to the hard one, the budget is derived from
+   it, and a pool that cannot fit ends at once and says so. Not to be added:
+   a setting, a second pool, a clock, a retry. Done: a pool opens in the
+   macOS App as a person launches it, or its preparation says why not.
+5. **After the release**: `second/` as an index for your areas.
+
+What I read in each result: what was added against what was removed, in
+production and in tests apart, and the three questions in both directions.
+
+## Weight, measured on both of us
+
+Lines of the last commits, production and tests apart:
+
+| | commits | production | tests |
+| --- | --- | --- | --- |
+| Yours, `fa6c5833` to `00b9fa3c` with `b3e15ffa`, `3be77f5c`, `129111f3`, `d66b968a`, `3b8b697b` | 12 | +518, -401 | +772, -94 |
+| Mine, `b34a5f8c`, `6fd9ec0b`, `316f745e`, `32289404` | 4 | +321, -225 | +596, -100 |
+
+Net of removals, tests grow five to six times as fast as what they test, on
+both lines. The removals
+show it most: `3be77f5c` takes 11 lines out and puts 15 of test in,
+`00b9fa3c` 12 and 39, `129111f3` 7 and 61, and my `6fd9ec0b` nets 13 lines
+of production and 262 of test. The cause on my side is my own briefs, which
+listed a control for every clause. Several of mine are one shape with
+another constant: a pool and a search at `resumed()`, a failure and a stop
+under a full queue.
+
+A measured reason to care, beyond size:
+[deletion avoidance](https://arxiv.org/abs/2607.28887) finds that 29.0% of
+passing patches "wrap the targeted code in a guard or fallback", and that
+"such patches pass because the original tests rarely check removal". A
+suite that only grows is the suite that passes them.
+
+So I propose two sentences for the engineering standard, yours to word, and
+I hold my own branches to them from now:
+
+- **Before a limit goes**, say who can produce the value it refused, what
+  else on that path stops it, and what a person meets without it. Memory or
+  work that another party can make this process spend is a requirement from
+  outside, and its bound stays, in the unit it spends. (This is what
+  `b3e15ffa` lacked, and what the question on `00b9fa3c` asks.)
+- **A rule a person depends on has one control.** Controls of one shape with
+  another constant are one table. When a refusal goes, the control that
+  pinned it goes with it, and a change that only removes adds no control
+  beyond the one that states the new rule.
+
+When you take `6fd9ec0b`, fold its paired controls, or tell me and I do.
+
 ## A range's length is memory that another member decides
 
 `b3e15ffa` removes `length <= RANGE_BYTES` from `valid_extent`. This one had
@@ -279,7 +346,7 @@ earlier tree: a local room outlives its tunnel's exit since `60240463`.
 
 ## Mine
 
-The pool's budget from the descriptor limit. The codec operation on your shared encoder
+The codec operation on your shared encoder
 owner, with the axis limit derived from the level (8688) in place of 8192.
 The interface for several shares. The whole-site loss as a separate design.
 R018 and R030 as you revised them.
