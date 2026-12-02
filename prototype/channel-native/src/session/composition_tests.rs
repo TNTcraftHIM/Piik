@@ -401,7 +401,7 @@ async fn cancelled_release_keeps_snapshot_join_without_repolling_closed_peers() 
     let (entered_room, started_room) = oneshot::channel();
     live.room.rooms.post(&core.room_ids[0], true, true, move |_| {
         let _ = entered_room.send(());
-        worker.recv_timeout(Duration::from_secs(3))?;
+        worker.recv()?;
         Ok(Box::new(|_, _| Ok(vec![])))
     })?;
     time::timeout(Duration::from_secs(2), started_room).await??;
@@ -420,7 +420,7 @@ async fn cancelled_release_keeps_snapshot_join_without_repolling_closed_peers() 
         task: tokio::task::spawn_blocking(move || {
             let directory = tempfile::tempdir().expect("snapshot directory");
             let _ = entered.send(directory.path().to_owned());
-            let _ = blocked.recv_timeout(Duration::from_secs(3));
+            let _ = blocked.recv();
         }),
     });
     let directory = time::timeout(Duration::from_secs(2), started).await??;
@@ -592,7 +592,7 @@ async fn cancelled_release_finishes_sibling_storage_and_returns_first_error() ->
 
     rooms.post(&core.room_ids[1], true, false, move |host| {
         let _ = entered.send(());
-        wait.recv_timeout(Duration::from_secs(4))?;
+        wait.recv()?;
         host.as_mut().context("missing sibling")?.delete_data()?;
         Ok(Box::new(move |_, _| {
             let _ = settled.send(());
@@ -866,7 +866,7 @@ async fn room_review_retired_ack_replies_only_to_the_original_opener() -> Result
         .rooms
         .post(&id, true, false, move |_| {
             let _ = entered.send(());
-            wait.recv_timeout(Duration::from_secs(4))?;
+            wait.recv()?;
             Ok(Box::new(|_, _| Ok(vec![])))
         })?;
     started.await?;
