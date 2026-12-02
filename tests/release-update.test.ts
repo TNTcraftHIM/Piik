@@ -283,6 +283,17 @@ describe("App release update notice", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it("skips an automatic release check when the browser cannot compose cancellation", async () => {
+    vi.stubGlobal("AbortSignal", class extends AbortSignal { static override any = undefined!; });
+    const fetchImpl = vi.fn<typeof fetch>();
+    try {
+      await expect(checkReleaseUpdate({ version: "v1.0.0", revision: currentRevision }, {
+        fetchImpl, signal: new AbortController().signal,
+      })).resolves.toBeNull();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("finishes mirror pagination and rejects an incomplete list", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       if (String(input) === DEFAULT_RELEASE_API_URL) throw new Error("offline");

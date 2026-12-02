@@ -13,6 +13,8 @@ describe("diagnosis using the current operation", () => {
     [["capture_unavailable", "camera_unavailable", "microphone_unavailable", "source_audio_unavailable",
       "NotFoundError", "NotReadableError", "CAMERA_UNAVAILABLE_OFFLINE"], "channel.error.deviceUnavailable"],
     [["disconnect", "disconnected", "closed", "offline", "TransportClosed"], "channel.error.disconnected", true],
+    [["browser_update_required"], "channel.error.browserUpdateRequired"],
+    [["page_update_required"], "channel.error.pageUpdateRequired"],
     [["unknown_code", "watch_source_changed_extra", "bad_room_not_found", "REQUEST_TIMEOUT", "constructor"], "channel.error.actionFailed"],
     [[null, ""], null, true],
   ] as const)("presents %j with %s and its matching help", (...[codes, message, help]) => {

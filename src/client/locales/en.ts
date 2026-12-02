@@ -633,6 +633,7 @@ export const en: Record<CopyKey, string> = {
   "channel.error.peerTransportUnavailable": "This action requires WebRTC. Update your browser, switch to a browser that supports WebRTC, or use the Piik App.",
   "channel.error.webassemblyUnavailable": "This browser cannot run Piik rooms. Update it or use another browser.",
   "channel.error.roomRuntimeUnavailable": "Could not load room components. Reload the page and try again.",
+  "channel.error.browserUpdateRequired": "Update your browser to use this feature.",
   "channel.error.pageUpdateRequired": "Reload this page to connect to the site.",
   "channel.error.domainUpdateRequired": "Ask the site administrator to update the Piik App or Server that hosts this site.",
   "channel.error.directoryStorageFailed": "The room operation succeeded, but the room directory could not be saved.",

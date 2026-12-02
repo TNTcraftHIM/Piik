@@ -3,8 +3,9 @@ import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mountReactDOM } from "./fixtures/react-dom";
-import { ChannelAttachments } from "../src/client/channel/attachments";
+import { ChannelAttachments, type DraftFile } from "../src/client/channel/attachments";
 import { ChannelConversation as ConversationView } from "../src/client/channel/components/ChannelConversation";
+import { BrowserUpdateRequired } from "../src/client/lib/abort-signal";
 import * as hosting from "../src/client/channel/hosting";
 import type { ChannelMessage, ProfilePage } from "../src/client/channel/protocol";
 import { useProfileDirectory } from "../src/client/channel/use-channel";
@@ -100,6 +101,34 @@ test("returning a detached conversation to collapsed chat preserves its message 
 
 const fileLimits = { maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,
   maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 };
+
+test("a failed attachment draft keeps its file and shows how to update the browser", async () => {
+  const file = new File(["synthetic note"], "note.txt");
+  const attachments = new ChannelAttachments(vi.fn(), { setFiles: vi.fn(), startDownload: vi.fn(), cancelDownload: vi.fn(), written: vi.fn() });
+  vi.spyOn(attachments, "limits").mockResolvedValue(fileLimits);
+  const onSend = vi.fn(async (_roomId: string, _text: string, _files?: DraftFile[]) => {})
+    .mockRejectedValueOnce(new BrowserUpdateRequired());
+  const props = { ...conversationProps([]), attachments, attachmentsAvailable: true, onSend };
+  const { container, root, dispatch } = mountReactDOM();
+  try {
+    await act(() => root.render(createElement(ConversationView, props)));
+    const picker = container.getElementsByTagName("input")[0];
+    Object.assign(picker, { type: "file", files: [file] });
+    Object.assign(container.getElementsByTagName("textarea")[0], { focus: vi.fn() });
+    await act(() => dispatch("change", picker));
+    await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    expect(container.textContent).toContain("Update your browser to use this feature.");
+    expect(container.textContent).toContain(file.name);
+    const retry = Array.from(container.getElementsByTagName("button")).find(button =>
+      button.getAttribute("aria-label") === "Retry previous message");
+    expect(retry).toBeDefined();
+    await act(() => dispatch("click", retry));
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1][2]).toEqual(onSend.mock.calls[0][2]);
+    expect(onSend.mock.calls[1][2]?.[0].file).toBe(file);
+    expect(container.textContent).not.toContain(file.name);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
 
 test.each([
   { attachmentsAvailable: true, failedRead: "files" },

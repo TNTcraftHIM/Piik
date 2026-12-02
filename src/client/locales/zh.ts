@@ -631,6 +631,7 @@ export const zh = {
   "channel.error.peerTransportUnavailable": "此操作需要 WebRTC 支持。请更新浏览器，或改用支持 WebRTC 的浏览器或 Piik App。",
   "channel.error.webassemblyUnavailable": "当前浏览器无法运行 Piik 房间，请更新或更换浏览器。",
   "channel.error.roomRuntimeUnavailable": "未能加载房间组件。请刷新页面后重试。",
+  "channel.error.browserUpdateRequired": "请更新浏览器以使用此功能。",
   "channel.error.pageUpdateRequired": "请刷新此页面以连接站点。",
   "channel.error.domainUpdateRequired": "请站点管理员更新托管此站点的 Piik App 或 Server。",
   "channel.error.directoryStorageFailed": "房间操作已成功，但房间目录保存失败。",

@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import type { AppPage } from "./app-link";
 import type { NativePageMediaChoice, NativePageIndexedCandidate, NativePageMpdCandidate, NativePageMpdCatalog } from "../native/wire";
 import { inspectIndexedTrack, type IndexedTrackInspection } from "./watch-indexed-source";
@@ -16,7 +17,7 @@ export function directForwardMediaURL(choice: NativePageMediaChoice): string | u
 
 /** One page observation owns its resource cache, reads and listener retirement. */
 export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publish: (sources: WatchMediaSources) => void, candidateId?: string): { ready: Promise<WatchMediaSources>; refresh(): Promise<WatchMediaSources>; unsubscribe(): void } {
-  const controller = new AbortController(), signal = AbortSignal.any([lifetime, controller.signal]);
+  const controller = new AbortController(), signal = anySignal([lifetime, controller.signal]);
   let running: Promise<WatchMediaSources> | null = null, dirty = false;
   let inspecting: AbortController | null = null;
   let current: WatchMediaSources = { choices: [], indexed: [], mpd: [] };
@@ -35,7 +36,7 @@ export function observeWatchSources(page: AppPage, lifetime: AbortSignal, publis
           signal.throwIfAborted();
           if (dirty) continue;
           inspecting = new AbortController();
-          const checking = AbortSignal.any([signal, inspecting.signal]);
+          const checking = anySignal([signal, inspecting.signal]);
           const indexed = await Promise.all(indexedCandidates.map(async candidate => {
             const previous = current.indexed.find(choice => choice.candidate.id === candidate.id);
             if (previous && previous.candidate.totalSize === candidate.totalSize && previous.candidate.mimeType === candidate.mimeType)

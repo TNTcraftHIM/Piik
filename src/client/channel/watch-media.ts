@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { playbackOutput } from "../media/playback-output";
 import type Hls from "hls.js";
 import type { WatchByteSource, WatchTimeline, WatchFormat } from "./protocol";
@@ -303,7 +304,7 @@ export class HTMLVideoMedia implements WatchMedia {
     });
   }
   async ready(signal: AbortSignal): Promise<void> {
-    const lifetime = AbortSignal.any([signal, this.lifetime.signal]);
+    const lifetime = anySignal([signal, this.lifetime.signal]);
     try {
       lifetime.throwIfAborted();
       if (!this.initialDataReady) {
@@ -392,7 +393,7 @@ async function detectWatchFormat(url: string, signal: AbortSignal): Promise<Watc
   const prefetched: Uint8Array[] = [];
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    const response = await fetch(url, { signal: AbortSignal.any([signal, timeout.signal]) });
+    const response = await fetch(url, { signal: anySignal([signal, timeout.signal]) });
     reader = response.body?.getReader();
     if (!response.ok) return { format: "unknown" };
     const contentType = response.headers.get("content-type") ?? "";
@@ -436,7 +437,7 @@ async function requireNativeHlsVod(url: string, signal: AbortSignal, probe?: Wat
   const append = (chunk: Uint8Array) => parts.push(decoder.decode(chunk, { stream: true }));
   try {
     if (!probe) {
-      const response = await fetch(url, { signal: AbortSignal.any([signal, timeout.signal]) });
+      const response = await fetch(url, { signal: anySignal([signal, timeout.signal]) });
       reader = response.body?.getReader();
       if (!response.ok) throw new Error("watch_source_inspection_unavailable");
     }

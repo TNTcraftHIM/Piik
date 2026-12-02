@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import type { ISOFile, Movie, Track } from "mp4box";
 import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
@@ -61,7 +62,7 @@ export class WatchMp4Media {
 
   constructor(private video: HTMLVideoElement, private resourceId: string, private read: WatchByteReader<number>,
     private first: WatchByteResult, lifetime: AbortSignal, private failed: (error: Error) => void) {
-    this.signal = AbortSignal.any([this.lifetime.signal, lifetime]);
+    this.signal = anySignal([this.lifetime.signal, lifetime]);
     this.signal.addEventListener("abort", this.retire, { once: true });
   }
 
@@ -116,7 +117,7 @@ export class WatchMp4Media {
     const previous = this.work;
     this.operation.abort();
     const operation = this.operation = new AbortController();
-    const signal = AbortSignal.any([this.signal, operation.signal]);
+    const signal = anySignal([this.signal, operation.signal]);
     this.work = (async () => {
       await previous;
       signal.throwIfAborted();

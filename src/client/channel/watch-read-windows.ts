@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import type { WatchByteReader } from "./watch-resource";
 
@@ -8,7 +9,7 @@ export async function* readWatchWindows(read: WatchByteReader<number>, resourceI
   range: { start: number; end: number; size: number }, signal: AbortSignal,
   received?: (length: number) => void): AsyncGenerator<{ offset: number; bytes: Uint8Array }> {
   const controller = new AbortController();
-  const reading = AbortSignal.any([signal, controller.signal]);
+  const reading = anySignal([signal, controller.signal]);
   const windows: Promise<{ offset: number; bytes: Uint8Array }>[] = [];
   let position = range.start;
   const fill = () => {

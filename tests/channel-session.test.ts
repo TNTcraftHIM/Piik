@@ -17,6 +17,7 @@ import { ChannelSession } from "../src/client/channel/session";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { FeedbackAudio } from "../src/client/channel/feedback-audio";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
+import { BrowserUpdateRequired } from "../src/client/lib/abort-signal";
 import * as hosting from "../src/client/channel/hosting";
 import type { BackupHistoryRow } from "../prototype/channel-browser/src/hosting-contract";
 import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed, stagePeer } from "../src/client/channel/presentation";
@@ -118,6 +119,10 @@ beforeEach(() => {
 });
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+function omitNativeSignalComposition() {
+  vi.stubGlobal("AbortSignal", class extends AbortSignal { static override any = undefined!; });
+}
 
 async function startFixtureApp(session: ChannelSession) {
   const previous = ChannelSocket.current;
@@ -2626,6 +2631,33 @@ test("voice microphone permission denial keeps listen-only available and reports
   } finally { session.close(); }
 });
 
+test("missing signal composition leaves voice listen-only without starting a microphone context", async () => {
+  const { session, socket } = await setup(3, false);
+  const contexts = microphoneMixer([]), permission = vi.fn();
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: permission } });
+  omitNativeSignalComposition();
+  try {
+    const sent = socket.sent.length;
+    await expect(session.joinVoice("first")).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    expect(socket.sent.slice(sent).filter(command => command.type === "voice")).toEqual([]);
+
+    const listening = session.joinVoice("first", true);
+    const join = socket.sent.at(-1)!;
+    expect(join).toMatchObject({ type: "voice", roomId: "first", joined: true, muted: true });
+    const state = structuredClone(session.getSnapshot().state!);
+    state.voice.push({ sessionId: "endpoint", roomId: "first", muted: true, deafened: false });
+    socket.receive({ type: "state", state });
+    socket.receive({ type: "reply", requestId: join.requestId, result: { type: "done" } });
+    await listening;
+    await expect(session.setMuted("first", false)).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    expect(session.getSnapshot().error).toBe("browser_update_required");
+    expect(session.getSnapshot().state?.voice[0]).toMatchObject({ muted: true, deafened: false });
+    expect(socket.sent.slice(sent).filter(command => command.type === "voice")).toEqual([join]);
+    expect(contexts).toEqual([]);
+    expect(permission).not.toHaveBeenCalled();
+  } finally { session.close(); }
+});
+
 test("a voice join owned by its control returns the failure without the page banner", async () => {
   const { session, socket } = await setup(3, false);
   microphoneMixer([]);
@@ -3828,23 +3860,27 @@ test("Browser screen pause stops the retained picture and source sound before re
   } finally { session.close(); }
 });
 
-function screenAudioStage(stream: MediaStream) {
-  const audio = new HostAudio(stream);
-  audio.start();
-  const local = { kind: "screen" as const, audio }, id = fixtureAdd.id;
-  const configureQuality = vi.fn<() => Promise<void>>();
-  const stage = new Stage("first", vi.fn(), {
-    local: publication => publication === id ? local : undefined, app: () => undefined,
-    configureQuality, rememberQuality: vi.fn(), configureAudio: vi.fn(), rememberAudioBitrate: vi.fn(), retire: vi.fn(),
-  });
-  stage.restoreScreen({ id, order: 1, profile: QUALITY_PROFILES["720p30"], codecMode: "auto", encodingExecution: "auto",
-    volume: { level: 1, muted: false }, microphone: { deviceId: "", volume: 1, voiceProcessing: true } });
+const stageDefaults = { profile: QUALITY_PROFILES["720p30"], codecMode: "auto", encodingExecution: "auto" } as const;
+
+function publicationStage() {
+  const media = new ChannelMedia(vi.fn(), vi.fn());
+  const request = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  const stage: Stage = new Stage("first", vi.fn(), { app: () => undefined, media, request, remember: vi.fn(),
+    retire: async (id, expected) => { if (stage.detachBrowser(id, expected)) stage.forgetInactiveScreen(id); } });
+  return { stage, media, request };
+}
+
+async function screenAudioStage(stream: MediaStream) {
+  const audio = new HostAudio(stream), id = fixtureAdd.id;
+  const { stage, media } = publicationStage();
+  const configureQuality = vi.spyOn(media, "configureLocal");
+  await stage.admitBrowser(id, stageDefaults, audio.start(), { audio });
   return { stage, id, audio, configureQuality };
 }
 
 test("Browser source mute reaches the incumbent gain while picture quality is pending or rejected", async () => {
   const contexts = microphoneMixer([]);
-  const { stage, id, audio, configureQuality } = screenAudioStage(remoteStream("owned-screen", [remoteTrack("video"), remoteTrack("audio")]));
+  const { stage, id, audio, configureQuality } = await screenAudioStage(remoteStream("owned-screen", [remoteTrack("video"), remoteTrack("audio")]));
   let rejectQuality!: (error: Error) => void;
   configureQuality.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectQuality = reject; }));
   try {
@@ -3866,7 +3902,7 @@ test("commentary off stops an incumbent microphone before pending replacement pe
   const getUserMedia = vi.fn().mockResolvedValueOnce(remoteStream("old-commentary", [old]))
     .mockImplementationOnce(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
-  const { stage, id, audio } = screenAudioStage(remoteStream("owned-screen", [remoteTrack("video")]));
+  const { stage, id, audio } = await screenAudioStage(remoteStream("owned-screen", [remoteTrack("video")]));
   let replacing: Promise<unknown> | undefined;
   try {
     await stage.setSourceMicrophone(id, { enabled: true, deviceId: "old" });
@@ -4708,6 +4744,17 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       expect(session.getSnapshot().streams.get(publication.id)).toBe(nextStream);
       expect(next.stop).not.toHaveBeenCalled();
       expect(session.getSnapshot().ownedScreens.has(publication.id)).toBe(true);
+      if (outcome === "native-stop-rejected") {
+        const reboundId = crypto.randomUUID();
+        socket.receive({ type: "state", state: { ...state, publications: [...state.publications,
+          { ...state.publications[0], id: reboundId, sessionId: nativeSessionId }] } });
+        app.receive({ type: "capture_rebound", previousPublicationId: publication.id, publicationId: reboundId,
+          captureId: secondCaptureId, sessionId: nativeSessionId, roomId: "first" });
+        expect(session.sourceMicrophone(publication.id)?.browser).toBe(true);
+        expect(session.nativeCaptureSelection("first", { kind: "screen", id: reboundId })?.current).toBe(true);
+        expect(session.getSnapshot().streams.get(publication.id)).toBe(nextStream);
+        expect(next.stop).not.toHaveBeenCalled();
+      }
       return;
     }
     appReply();
@@ -7559,23 +7606,34 @@ test("an unread jump started after a send keeps the history window while the see
   } finally { session.close(); }
 });
 
-test("a confirmed send returns a historical reader to latest without failing the send when history fails", async () => {
+test.each(["storage_failed", "browser_update_required"])("a historical read failure leaves the send confirmed (%s)", async failure => {
+  const requiresUpdate = failure === "browser_update_required";
+  if (requiresUpdate) omitNativeSignalComposition();
   const { session, peer } = await setup(1);
   try {
     await peer.history([message(2)], true);
     await peer.history([message(1)], false, true);
-    const sending = session.sendMessage("first", "Hello 3");
+    const sending = session.sendMessage("first", "Hello 3", [], new AbortController().signal);
     void sending.catch(() => {});
     const request = await peer.next();
     peer.reply(request, { type: "confirmed", message: message(3), inserted: true });
     await sending;
-    const latest = await peer.next();
-    expect(latest.type).toBe("history");
-    expect(latest).not.toHaveProperty("before");
-    peer.reply(latest, { type: "error", code: "storage_failed" });
-    await vi.waitFor(() => expect(session.getSnapshot().error).toBe("storage_failed"));
+    if (!requiresUpdate) {
+      const latest = await peer.next();
+      expect(latest.type).toBe("history");
+      expect(latest).not.toHaveProperty("before");
+      peer.reply(latest, { type: "error", code: failure });
+    }
+    await vi.waitFor(() => expect(session.getSnapshot().error).toBe(failure));
     expect(session.getSnapshot().pending.has("chat:first")).toBe(false);
     expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(false);
+    if (requiresUpdate) {
+      expect(peer.sent.at(-1)).toBe(request);
+      const loading = session.loadLatestHistory("first"), latest = await peer.next();
+      peer.page(latest, [message(3)], true);
+      await loading;
+      expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(true);
+    }
   } finally { session.close(); }
 });
 
@@ -7696,6 +7754,27 @@ test.each(["revoked access", "changed binding", "closed session"] as const)("%s 
     await rejected;
     expect(peer.sent).toHaveLength(0);
     expect(attempts.has("first")).toBe(false);
+  } finally { session.close(); }
+});
+
+test("file preparation releases its room subscription when signal composition is unavailable", async () => {
+  const { session, peer } = await setup();
+  const subscribe = session.subscribe, dispose = vi.fn();
+  const registration = vi.spyOn(session, "subscribe").mockImplementation(listener => {
+    const unsubscribe = subscribe(listener);
+    return () => { dispose(); unsubscribe(); };
+  });
+  const describe = vi.spyOn(session.attachments, "describe");
+  const file = new File(["synthetic note"], "note.txt");
+  omitNativeSignalComposition();
+  try {
+    await expect(session.sendMessage("first", "", [{ id: crypto.randomUUID(), file }], new AbortController().signal, {},
+      { signal: new AbortController().signal, progress: vi.fn() })).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    expect(session.getSnapshot().error).toBe("browser_update_required");
+    expect(registration).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(describe).not.toHaveBeenCalled();
+    expect(peer.sent).toEqual([]);
   } finally { session.close(); }
 });
 
@@ -13234,6 +13313,29 @@ test("a late Native ownership description cannot export a replaced room binding"
   } finally { session.close(); }
 });
 
+test("room archive export releases its room subscription when signal composition is unavailable", async () => {
+  const { session, socket } = await setup();
+  const hostId = crypto.randomUUID(), describe = "/prototype/channel/hosting";
+  const fetch = vi.fn(async (_input: RequestInfo | URL) => Response.json({ sessionId: hostId, roomIds: ["first"] }));
+  vi.stubGlobal("fetch", fetch);
+  const state = structuredClone(session.getSnapshot().state!);
+  state.channel.rooms[0].delivery!.hostSessionId = hostId;
+  socket.receive({ type: "state", state });
+  const subscribe = session.subscribe, dispose = vi.fn();
+  const registration = vi.spyOn(session, "subscribe").mockImplementation(listener => {
+    const unsubscribe = subscribe(listener);
+    return () => { dispose(); unsubscribe(); };
+  });
+  omitNativeSignalComposition();
+  try {
+    await expect(session.exportRoomBackup("first", false, new AbortController().signal)).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    expect(registration).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls.map(call => call[0])).toEqual([describe]);
+    expect(session.getSnapshot().pending.has("room-backup")).toBe(false);
+  } finally { session.close(); }
+});
+
 test("a refused backup room ID keeps existing storage and never allocates a replacement", async () => {
   const { session, socket, stage, metadata } = await setupRoomBackup();
   const page = await mountRestorePage(session);
@@ -16404,6 +16506,59 @@ test.each([true, false])("App to browser embed handoff with moveBefore support %
   } finally { session.close(); }
 });
 
+test("missing signal composition preserves original-page Watch before local picture, Native prepare or subscription", async () => {
+  const { session, socket } = await setup(1000, false);
+  const url = "https://video.test/film", id = "original-watch", candidate = crypto.randomUUID();
+  const createElement = vi.fn();
+  vi.stubGlobal("document", { documentElement: { moveBefore() {} }, createElement });
+  const sample = { position: 0, paused: false, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [] };
+  const command = vi.fn(async () => sample), dispose = vi.fn();
+  const page = new appLink.AppPage(crypto.randomUUID(), url, command, dispose, () => {});
+  const connect = vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, "connectApp")
+    .mockResolvedValue({ preparePage: async () => page } as unknown as appLink.ChannelApp);
+  const watch = { id, roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+    source: { kind: "website" as const, url, mediaUrl: url + ".mp4" },
+    byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const },
+    playback: { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 1000 } };
+  const embed = { ...watch, id: "embedded-watch", source: { kind: "website" as const, url: "https://www.youtube.com/embed/M7lc1UVf-VE" } };
+  const state = structuredClone(session.getSnapshot().state!);
+  state.watchActivities = [watch, embed];
+  state.publications = [{ id: "remote-screen", roomId: "first", sessionId: "other", userId: "other", kind: "screen",
+    source: { kind: "screen", name: "Synthetic screen" }, title: null, paused: false, audience: [] }];
+  omitNativeSignalComposition();
+  try {
+    socket.receive({ type: "state", state });
+    await session.prepareWatchPage("first", id, url);
+    page.receive({ type: "page_candidates", pageId: page.id, url, candidates: [{ pageURL: url, id: candidate, title: "Video", url: null, duration: 60 }] });
+    const opening = session.selectWatchPage("first", id, candidate);
+    const join = await nextSocketCommand(socket, "join_watch");
+    socket.receive({ type: "reply", roomId: "first", requestId: join.requestId, result: { type: "watch_ready", serverTime: 1000 } });
+    await opening;
+    const incumbent = session.getSnapshot().watchPlayers.get(id)!;
+    expect(incumbent.media).toBeInstanceOf(AppPageMedia);
+    expect(incumbent.media.page).toBe(page);
+    const target = { kind: "watch" as const, id };
+    const start = socket.sent.length, pageCommands = command.mock.calls.length;
+    await expect(session.joinWatch(id)).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    await expect(session.joinWatch(id, "peer")).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    await expect(session.joinWatch(embed.id, "direct")).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    await expect(session.watch("remote-screen", "first")).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    await expect(session.startNativeScreen("first", target, {
+      target: { kind: "display", sourceId: "1", title: "Display" }, audio: false, showCaptureBorder: false,
+    })).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    await expect(session.startExternalScreen("first", target)).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    expect(createElement).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledOnce();
+    expect(command).toHaveBeenCalledTimes(pageCommands);
+    expect(socket.sent.slice(start)).toEqual([]);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(incumbent.signal.aborted).toBe(false);
+    expect(incumbent.error).toBeNull();
+    expect(session.getSnapshot().watchPlayers).toEqual(new Map([[id, incumbent]]));
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); }
+});
+
 test.each(["cancel", "select", "stopped"])("opening an original webpage preserves the current receiver before %s", async outcome => {
   const { session, socket } = await setup(1000, false);
   const video = Object.assign(new WatchTestVideo(), { volume: 1, muted: false });
@@ -17604,7 +17759,7 @@ test("a blocked bulk writer pulls frames on demand and keeps control available",
 
 test("cancelling the Stage picker releases its gesture-activated context and a late display grant", async () => {
   const contexts = microphoneMixer([]);
-  const { stage, audio } = screenAudioStage(remoteStream("incumbent", [remoteTrack("video")]));
+  const { stage, audio } = await screenAudioStage(remoteStream("incumbent", [remoteTrack("video")]));
   const video = remoteTrack("video");
   let grant!: (stream: MediaStream) => void;
   const getDisplayMedia = vi.fn(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
@@ -17628,7 +17783,7 @@ test("cancelling the Stage picker releases its gesture-activated context and a l
 test.each(["new", "borrowed", "transferred"] as const)("room loss releases the Stage candidate's own resources (%s mixer)", async ownership => {
   const contexts = microphoneMixer([]);
   const incumbentSound = remoteTrack("audio");
-  const { stage, audio } = screenAudioStage(remoteStream("incumbent", [remoteTrack("video"), incumbentSound]));
+  const { stage, audio } = await screenAudioStage(remoteStream("incumbent", [remoteTrack("video"), incumbentSound]));
   const video = remoteTrack("video"), sound = remoteTrack("audio");
   const source = remoteStream("candidate", [video, sound]);
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn(async () => source) } });
@@ -19079,32 +19234,36 @@ test("records flow assignments, selections and link states with nothing switched
 });
 
 test.each(["ack", "error"] as const)("a retired publish %s cannot admit or remove the pending replacement", async reply => {
-  const { session, socket } = await setup();
-  const id = crypto.randomUUID();
-  const first = remoteTrack("video"), second = remoteTrack("video");
+  const { stage, request } = publicationStage();
+  const id = fixtureAdd.id, first = remoteTrack("video"), second = remoteTrack("video");
+  let confirmFirst!: () => void, rejectFirst!: (error: Error) => void, confirmSecond!: () => void;
+  request.mockImplementationOnce(() => new Promise((resolve, reject) => { confirmFirst = resolve; rejectFirst = reject; }))
+    .mockImplementationOnce(() => new Promise(resolve => { confirmSecond = resolve; }));
   try {
-    const a = session.publish("screen", "first", remoteStream("A", [first]), { publicationId: id });
-    const retired = socket.sent.at(-1)!.requestId;
-    const stopping = session.stopScreen(id);
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
-    await stopping;
+    const a = stage.admitBrowser(id, stageDefaults, remoteStream("A", [first]));
+    stage.detachBrowser(id, stage.screens.get(id)!.browser!);
     expect(first.stop).toHaveBeenCalledOnce();
-
-    const b = session.publish("screen", "first", remoteStream("B", [second]), { publicationId: id });
-    const replacement = socket.sent.at(-1)!.requestId;
+    const b = stage.admitBrowser(id, stageDefaults, remoteStream("B", [second]));
     const stale = expect(a).rejects.toThrow(reply === "ack" ? "Capture cancelled" : "permission_denied");
-    const commands = socket.sent.length;
-    socket.receive(reply === "ack" ? { type: "reply", requestId: retired, result: { type: "done" } }
-      : { type: "reply", requestId: retired, result: { type: "error", code: "permission_denied" } });
+    if (reply === "ack") confirmFirst();
+    else rejectFirst(new Error("permission_denied"));
     await stale;
-    socket.receive({ type: "state", state: structuredClone(session.getSnapshot().state!) });
-    expect(socket.sent.slice(commands).some(cmd => cmd.type === "unpublish")).toBe(false);
+    stage.reconcileBrowsers([]);
     expect(second.stop).not.toHaveBeenCalled();
-    socket.receive({ type: "reply", requestId: replacement, result: { type: "done" } });
+    confirmSecond();
     await expect(b).resolves.toBe(id);
-    socket.receive({ type: "state", state: structuredClone(session.getSnapshot().state!) });
+    stage.reconcileBrowsers([]);
     expect(second.stop).toHaveBeenCalledOnce();
-  } finally { session.close(); }
+    expect(stage.screens.has(id)).toBe(false);
+    const third = remoteTrack("video");
+    await stage.admitBrowser(id, stageDefaults, remoteStream("C", [third]));
+    second.dispatchEvent(new Event("ended"));
+    expect(third.stop).not.toHaveBeenCalled();
+    const selecting = stage.selectScreen({ kind: "screen", id }, stageDefaults);
+    third.dispatchEvent(new Event("ended"));
+    expect(third.stop).toHaveBeenCalledOnce();
+    expect(selecting.current()).toBe(true);
+  } finally { stage.close(); }
 });
 
 test.each(['direct', 'fallback'] as const)('late original-page confirmation after cancellation preserves another room in %s mode', async mode => {

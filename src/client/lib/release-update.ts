@@ -1,3 +1,4 @@
+import { anySignal, BrowserUpdateRequired } from "./abort-signal";
 import compare from "semver/functions/compare";
 import major from "semver/functions/major";
 import valid from "semver/functions/valid";
@@ -149,7 +150,13 @@ export async function checkReleaseUpdate(
     if (options.signal?.aborted) return null;
     if (!source.url) continue;
     const controller = new AbortController();
-    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+    let signal: AbortSignal;
+    try {
+      signal = options.signal ? anySignal([options.signal, controller.signal]) : controller.signal;
+    } catch (error) {
+      if (error instanceof BrowserUpdateRequired) return null;
+      throw error;
+    }
     const timer = globalThis.setTimeout(() => controller.abort(), options.timeoutMs ?? 3_000);
     try {
       const endpoint = new URL(source.url);

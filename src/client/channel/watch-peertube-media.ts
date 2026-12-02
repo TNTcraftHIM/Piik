@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { WATCH_MEDIA_RESPONSE_MS, waitForWatchMedia, type WatchMedia, type WatchMediaEvent, type WatchMediaState, type WatchMediaPatch } from "./watch-media";
 import { peerTubeOrigin, publicPeerTubeURL } from "./watch-peertube-source";
 
@@ -49,7 +50,7 @@ export class PeerTubeMedia implements WatchMedia {
     },
   };
   waitForPresentation(signal: AbortSignal): Promise<void> {
-    const until = AbortSignal.any([signal, this.life.signal]);
+    const until = anySignal([signal, this.life.signal]);
     until.throwIfAborted();
     if (this.presented) return Promise.resolve();
     return new Promise((resolve, reject) => {

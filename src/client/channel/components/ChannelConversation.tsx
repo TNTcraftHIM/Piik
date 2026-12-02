@@ -6,6 +6,8 @@ import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { motionDuration } from "../../ui/animation";
 import { useCopy } from "../../ui/copy";
+import { BrowserUpdateRequired } from "../../lib/abort-signal";
+import type { CopyKey } from "../../locales";
 import type { ChannelMessage, ChannelUser, ChannelUserSummary } from "../protocol";
 import { MAX_MESSAGE_CODE_POINTS, MESSAGE_MENTION_LIMIT } from "../../../shared/core-limits";
 import { ChannelAction } from "./ChannelAction";
@@ -27,7 +29,7 @@ import "./channel-conversation.css";
 
 type Draft = { text: string; files: DraftFile[]; mentions: NonNullable<ChatOptions["mentions"]>; reply?: { seq: number; messageId: string; notify: boolean; name: string; text: string } };
 const emptyDraft: Draft = { text: "", mentions: [], files: [] };
-type FailedSend = { bindingId?: string; draft: Draft; reason: "failed" | "cancelled" | "replyUnavailable" };
+type FailedSend = { bindingId?: string; draft: Draft; message: CopyKey };
 
 /** Browsing owns the conversation; drafts and reading position belong to this pane. */
 export function ChannelConversation({ domainId, roomId, bindingId, roomName, roomIcon, roomPicture, entry, messages, users, profiles, queryProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
@@ -488,13 +490,14 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         if (!(editingScope.current === conversationScope && composing.current) && !editing.text && !editing.reply && !editing.files.length) {
           updateDraft(() => submitted);
         } else {
-          setFailedSend({ bindingId, draft: submitted, reason: "cancelled" });
+          setFailedSend({ bindingId, draft: submitted, message: "conversation.preparationCancelled" });
         }
       } else if (submitted.reply && error instanceof Error && error.message === "message_unavailable") {
         onDiscardSend?.(roomId, bindingId);
-        setFailedSend({ bindingId, draft: { ...submitted, reply: undefined }, reason: "replyUnavailable" });
+        setFailedSend({ bindingId, draft: { ...submitted, reply: undefined }, message: "conversation.replyTargetGone" });
       } else {
-        setFailedSend({ bindingId, draft: submitted, reason: "failed" });
+        setFailedSend({ bindingId, draft: submitted, message: error instanceof BrowserUpdateRequired
+          ? "channel.error.browserUpdateRequired" : "conversation.sendFailed" });
       }
     } finally {
       if (controller) progress(null);
@@ -604,8 +607,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       <ChannelAction icon="x" quiet label={t("conversation.cancelAttachmentPreparation")} onClick={preparation.cancel} />
     </div>}
     {failedSend && <div>
-      <p className="c3-file-error" role="status">{t(failedSend.reason === "replyUnavailable" ? "conversation.replyTargetGone"
-        : failedSend.reason === "cancelled" ? "conversation.preparationCancelled" : "conversation.sendFailed")}</p>
+      <p className="c3-file-error" role="status">{t(failedSend.message)}</p>
       <div className="c3-file-retry">
         <span className="c3-failed-summary">{failedSend.draft.text.trim() || failedSend.draft.files[0]?.file.name}</span>
         <ChannelAction icon="refresh" quiet label={t("conversation.retryPrevious")} disabled={!canSend || working}

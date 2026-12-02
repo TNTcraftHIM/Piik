@@ -59,6 +59,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["peer_transport_unavailable"], "channel.error.peerTransportUnavailable"],
   [["webassembly_unavailable"], "channel.error.webassemblyUnavailable"],
   [["room_runtime_unavailable"], "channel.error.roomRuntimeUnavailable"],
+  [["browser_update_required"], "channel.error.browserUpdateRequired"],
   [["page_update_required"], "channel.error.pageUpdateRequired"],
   [["directory_storage_failed"], "channel.error.directoryStorageFailed"],
   [["room_data_removal_unconfirmed"], "room.settings.roomDataRemovalUnconfirmed"],

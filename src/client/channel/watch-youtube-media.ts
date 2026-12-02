@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { waitForWatchMedia, type WatchMedia, type WatchMediaEvent, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
 import { youtubeEmbedURL, youtubeVideoId } from "./watch-youtube-source";
 
@@ -86,11 +87,11 @@ export class YouTubeMedia implements WatchMedia {
   }
   get sourceURL(): string { return youtubeEmbedURL(this.id); }
   waitForPresentation(signal: AbortSignal): Promise<void> {
-    return abortable(this.presentationReady, AbortSignal.any([signal, this.lifetime.signal]));
+    return abortable(this.presentationReady, anySignal([signal, this.lifetime.signal]));
   }
 
   ready(signal: AbortSignal): Promise<void> {
-    return waitForWatchMedia(this, AbortSignal.any([signal, this.lifetime.signal]), this.sdk);
+    return waitForWatchMedia(this, anySignal([signal, this.lifetime.signal]), this.sdk);
   }
   playbackAvailable(): boolean { return this.visible && this.automaticPlayback; }
   playbackRates(): readonly number[] { return this.apiReady ? this.player!.getAvailablePlaybackRates() : [1]; }

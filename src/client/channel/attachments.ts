@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { z } from "zod";
 import { downloadBlob, type DownloadOutcome, type DownloadProgress } from "../lib/download";
 import { FileStore, sameContent, type FileScope, type FileRetentionLimits, type RetainedFile, type SavedReceipt } from "./file-store";
@@ -451,7 +452,7 @@ export class ChannelAttachments implements FileOwner {
 
   async describe(files: DraftFile[], signal?: AbortSignal, onProgress?: (percent: number) => void): Promise<PreparedFile[]> {
     const lifetime = this.lifetime;
-    const preparation = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+    const preparation = signal ? anySignal([signal, lifetime.signal]) : lifetime.signal;
     const module = await this.module(), limits = attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
     preparation.throwIfAborted();
     // Validate upload metadata before reading and hashing the files.
