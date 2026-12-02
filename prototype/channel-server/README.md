@@ -338,11 +338,8 @@ The star remains available when a site fails to load. Platforms using the Browse
 entry can use the launcher's saved-site list without a native-window handoff.
 
 The launcher and Site's App control show release notes and update notices.
-Updater-capable Windows packages can download a newer stable release and install
-it through the local launcher. Installation restarts the App and ends its active
-sessions; other installations retain manual downloads. The
-[update contract](../../docs/standards/versioning.md#app-download-and-installation)
-defines package trust, data preservation and recovery.
+Follow the download link to get a newer release. See
+[App downloads](../../docs/standards/versioning.md#app-download-and-installation) for package sources.
 An external site's startup choice opens its fixed address. Selecting startup on the current
 App-owned site saves its launch selection: the next App run starts that mode and
 enters the new ready owner address, rather than reopening an expired invitation.

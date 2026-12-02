@@ -280,9 +280,8 @@ tab claims and writer loss.
    glitch at the cut.
 4. The cost of one re-encoding hop: delay, resolution, frame rate.
 5. Whether a node's proved capacity repeats from day to day.
-6. Idle audio connections on a phone, at 3, 7 and 19. On a desktop Browser,
-   64 idle pairs exchanged 7.825 KiB/s of UDP payload per endpoint
-   ([network lab](./network-lab.md#idle-physical-connection-cost)).
+6. Idle audio connections on a phone, at 3, 7 and 19, compared with the
+   [desktop measurement](./network-lab.md#idle-physical-connection-cost).
 7. How long a viewer waits after a parent dies silently.
 8. Source-stars that start from a stable single viewer, one that the added
    viewer overloads and one that it does not, the newcomer on the source
