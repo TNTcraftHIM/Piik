@@ -26,7 +26,8 @@ import * as appLink from "../src/client/channel/app-link";
 import * as indexedSource from "../src/client/channel/watch-indexed-source";
 import { HTMLVideoMedia, AppPageMedia } from "../src/client/channel/watch-media";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
-import type { Stage } from "../src/client/channel/stage";
+import { Stage } from "../src/client/channel/stage";
+import { HostAudio } from "../src/client/media/host-audio";
 import * as watchMedia from "../src/client/channel/watch-media";
 import * as watchResource from "../src/client/channel/watch-resource";
 import { WatchDashMedia } from "../src/client/channel/watch-dash-media";
@@ -3855,29 +3856,33 @@ test("Browser source mute reaches the incumbent gain while picture quality is pe
 });
 
 test("commentary off stops an incumbent microphone before pending replacement permission returns", async () => {
-  const { session, socket } = await setup(3, false);
   const old = remoteTrack("audio"), late = remoteTrack("audio");
   microphoneMixer([]);
   let grant!: (stream: MediaStream) => void;
   const getUserMedia = vi.fn().mockResolvedValueOnce(remoteStream("old-commentary", [old]))
     .mockImplementationOnce(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
-  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("owned-screen", [remoteTrack("video")]), getUserMedia } });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  const audio = new HostAudio(remoteStream("owned-screen", [remoteTrack("video")]));
+  audio.start();
+  const local = { kind: "screen" as const, audio }, id = fixtureAdd.id;
+  const stage = new Stage("first", vi.fn(), {
+    local: publication => publication === id ? local : undefined, app: () => undefined,
+    configureQuality: vi.fn(), rememberQuality: vi.fn(), retire: vi.fn(),
+  });
+  stage.restoreScreen({ id, order: 1, profile: QUALITY_PROFILES["720p30"], codecMode: "auto", encodingExecution: "auto",
+    volume: { level: 1, muted: false }, microphone: { deviceId: "", volume: 1, voiceProcessing: true } });
   let replacing: Promise<unknown> | undefined;
   try {
-    const starting = session.startScreen("first", fixtureAdd);
-    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
-    const request = socket.sent.at(-1)!, id = (request.publication as { id: string }).id;
-    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } }); await starting;
-    await session.setSourceMicrophone(id, { enabled: true, deviceId: "old" });
-    replacing = session.setSourceMicrophone(id, { deviceId: "next" }).catch(error => error);
+    await stage.setSourceMicrophone(id, { enabled: true, deviceId: "old" });
+    replacing = stage.setSourceMicrophone(id, { deviceId: "next" }).catch(error => error);
     await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
-    const stopping = session.setSourceMicrophone(id, { enabled: false }).catch(error => error);
+    const stopping = stage.setSourceMicrophone(id, { enabled: false }).catch(error => error);
     expect(old.stop).toHaveBeenCalledOnce();
     grant(remoteStream("late-commentary", [late]));
     await Promise.all([replacing, stopping]);
-    expect(session.sourceMicrophone(id)?.enabled).toBe(false);
+    expect(stage.sourceMicrophone(id)?.enabled).toBe(false);
     expect(late.stop).toHaveBeenCalledOnce();
-  } finally { session.close(); if (grant) grant(remoteStream("late-commentary", [late])); await replacing; }
+  } finally { stage.close(); audio.dispose(); if (grant) grant(remoteStream("late-commentary", [late])); await replacing; }
 });
 
 test("screen commentary owns a separate microphone and keeps its mixed track across source replacement", async () => {

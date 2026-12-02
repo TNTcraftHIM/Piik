@@ -1,11 +1,11 @@
 import { CaptureQualityRollbackError } from "./media";
 import type { AppPage, ChannelApp } from "./app-link";
 import type { EncodingExecution } from "../native/wire";
-import type { CommentaryInput } from "../media/host-audio";
+import type { CommentaryInput, HostAudio } from "../media/host-audio";
 import { supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import type { BrowserVideoCodecMode, BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import type { NativeCaptureSelection } from "../native/capture-selection";
-import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration } from "./types";
+import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { WatchMediaSources, observeWatchSources } from "./watch-page-media";
@@ -62,12 +62,12 @@ export interface ScreenShare {
   native?: NativeCaptureSelection;
 }
 
-interface ScreenQualityEffects {
-  local(id: string): object | undefined;
+interface ScreenCaptureEffects {
+  local(id: string): { readonly kind: "screen" | "voice"; readonly audio?: HostAudio } | undefined;
   app(): ChannelApp | undefined;
-  configure(id: string, profile: QualityProfile, current: () => boolean): Promise<void>;
+  configureQuality(id: string, profile: QualityProfile, current: () => boolean): Promise<void>;
   retire(id: string): Promise<void>;
-  remember(profile: QualityProfile): void;
+  rememberQuality(profile: QualityProfile): void;
 }
 
 /** The local stage in one room owns selection, screen identity and watch-player resources. */
@@ -79,8 +79,7 @@ export class Stage {
   private readonly players = new Map<string, WatchPlayer>();
   private readonly preparations = new Map<string, WatchPlayer>();
 
-  constructor(readonly roomId: string, private readonly screenPresent: (id: string) => boolean,
-    private readonly changed: () => void, private readonly quality: ScreenQualityEffects) {}
+  constructor(readonly roomId: string, private readonly changed: () => void, private readonly capture: ScreenCaptureEffects) {}
 
   sourceSelections(): IterableIterator<SourceSelection> { return this.selections.values(); }
   sourceSelection(target: SourceTarget): SourceSelection | undefined { return this.selections.get(sourceActionKey(this.roomId, target)); }
@@ -141,7 +140,7 @@ export class Stage {
     if (!share || this.selectionFor({ kind: "screen", id }) || share.audioChange) return Promise.reject(new Error("capture_unavailable"));
     const profile = { ...requested, maxAudioBitrate: share.profile.maxAudioBitrate };
     if (!supportsCaptureProfile(profile)) return Promise.reject(new Error("capture_quality_unsupported"));
-    const local = this.quality.local(id), app = this.quality.app();
+    const local = this.capture.local(id), app = this.capture.app();
     const captureId = app?.captureId(id);
     if (!local && !captureId) return Promise.reject(new Error("capture_unavailable"));
     const running = share.qualityEdit;
@@ -150,8 +149,8 @@ export class Stage {
       this.changed();
       return running.promise;
     }
-    const current = (): boolean => share.qualityEdit === edit && this.screens.get(share.id) === share && (local ? this.quality.local(id) === local
-      : this.quality.app() === app && app?.captureId(id) === captureId);
+    const current = (): boolean => share.qualityEdit === edit && this.screens.get(share.id) === share && (local ? this.capture.local(id) === local
+      : this.capture.app() === app && app?.captureId(id) === captureId);
     // Subscribers can issue another edit synchronously as soon as pending is projected.
     let settle!: (work: Promise<void>) => void;
     const promise = new Promise<void>(resolve => { settle = resolve; });
@@ -162,12 +161,12 @@ export class Stage {
         while (current()) {
           const next = edit.requested;
           try {
-            if (local) await this.quality.configure(id, next, current);
+            if (local) await this.capture.configureQuality(id, next, current);
             else await app!.setCaptureQuality(id, next);
           } catch (error) {
             if (!current()) break;
             if (error instanceof CaptureQualityRollbackError) {
-              try { await this.quality.retire(id); }
+              try { await this.capture.retire(id); }
               catch (retirement) { error.errors.push(retirement); }
               throw error;
             }
@@ -178,7 +177,7 @@ export class Stage {
           share.profile = next;
           if (edit.requested === next) {
             share.qualityEdit = undefined;
-            this.quality.remember(next);
+            this.capture.rememberQuality(next);
             return;
           }
           this.changed();
@@ -192,6 +191,103 @@ export class Stage {
     };
     settle(apply());
     return promise;
+  }
+
+  sourceMicrophone(publicationId: string) {
+    const share = this.screens.get(publicationId);
+    if (!share) return undefined;
+    const local = this.capture.local(publicationId);
+    const browser = local?.kind === "screen", app = this.capture.app();
+    const actual = browser ? { ...share.microphone, enabled: !!local.audio?.microphoneEnabled }
+      : app?.sourceMicrophone(publicationId) ?? { enabled: false, deviceId: "", volume: 1 };
+    return { ...actual, browser, canDisable: browser ? !!local.audio : !!app?.hasSourceAudioControl(publicationId),
+      available: browser ? !!local.audio?.outputGainAvailable : !!app?.hasSourceAudioControl(publicationId),
+      requested: share.microphoneChange?.current() ? share.microphoneChange.requested?.settings ?? actual : actual };
+  }
+
+  setSourceMicrophone(publicationId: string, settings: SourceMicrophoneSettings): Promise<void> {
+    const share = this.screens.get(publicationId);
+    const actual = this.sourceMicrophone(publicationId);
+    const local = this.capture.local(publicationId), app = this.capture.app();
+    const stopping = settings.enabled === false && actual?.canDisable;
+    if (!share || this.selectionFor({ kind: "screen", id: publicationId }) && !stopping || !actual?.available) return Promise.reject(new Error("microphone_unavailable"));
+    const running = share.microphoneChange?.current() ? share.microphoneChange : undefined;
+    if (running && !running.requested && !stopping) return running.promise;
+    const next = { ...actual.requested, ...settings };
+    if (!Number.isFinite(next.volume) || next.volume < 0 || next.volume > 2) return Promise.reject(new Error("invalid_audio_settings"));
+    type Edit = NonNullable<ScreenShare["microphoneChange"]>;
+    const request: NonNullable<Edit["requested"]> = { settings: next };
+    const applyNative = ({ enabled, deviceId, volume }: SourceMicrophoneConfiguration) =>
+      app!.setSourceMicrophone(publicationId, this.roomId, { enabled, deviceId, volume });
+    if (running) {
+      running.requested = request;
+      if (stopping && local?.audio) void local.audio.setMicrophone(false, share.microphone);
+      else if (stopping && app) {
+        // Start immediately to cancel Native preparation. The loop awaits this same request.
+        request.started = applyNative(next);
+        void request.started.catch(() => {});
+      }
+      this.changed();
+      return running.promise;
+    }
+    const captureId = app?.captureId(publicationId);
+    if (!local && !captureId) return Promise.reject(new Error("microphone_unavailable"));
+    const current = (): boolean => share.microphoneChange === edit && this.screens.get(publicationId) === share
+      && (local ? this.capture.local(publicationId) === local : this.capture.app() === app && app?.captureId(publicationId) === captureId);
+    let settle!: (work: Promise<void>) => void;
+    const promise = new Promise<void>(resolve => { settle = resolve; });
+    const edit: Edit = share.microphoneChange = { current, requested: request, promise };
+    const apply = async () => {
+      try {
+        while (current()) {
+          const requested = edit.requested;
+          if (!requested) throw new DOMException("Capture cancelled", "AbortError");
+          const wanted = requested.settings;
+          try {
+            if (local?.kind === "screen" && local.audio) {
+              const input = { deviceId: wanted.deviceId, volume: wanted.volume,
+                voiceProcessing: wanted.voiceProcessing ?? share.microphone.voiceProcessing };
+              if (wanted.enabled !== local.audio.microphoneEnabled || wanted.enabled && (input.deviceId !== share.microphone.deviceId
+                || input.voiceProcessing !== share.microphone.voiceProcessing)) await local.audio.setMicrophone(wanted.enabled, input);
+              else {
+                local.audio.microphoneVolume(input.volume);
+                await Promise.resolve(); // Gain edits share the same latest-wanted operation.
+              }
+              if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+              share.microphone = input;
+            } else {
+              await (requested.started ?? applyNative(wanted));
+              if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+            }
+          } catch (error) {
+            if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+            if (edit.requested && requested !== edit.requested) continue;
+            throw error;
+          }
+          if (requested === edit.requested) return;
+          this.changed();
+        }
+        throw new DOMException("Capture cancelled", "AbortError");
+      } finally {
+        if (share.microphoneChange === edit) share.microphoneChange = undefined;
+        this.changed();
+      }
+    };
+    settle(apply());
+    return promise;
+  }
+
+  async cancelScreenSelection(target: SourceTarget): Promise<void> {
+    const share = this.screenFor(target);
+    const selection = this.sourceSelection(target);
+    if (selection?.committing) return;
+    if (selection) { this.finishSelection(selection); this.changed(); }
+    if (!share || !selection && (!share.microphoneChange?.current() || this.capture.local(share.id))) return;
+    if (!selection) share.microphoneChange!.requested = undefined;
+    // A ready OBS input may be waiting for this independent picker to close.
+    const app = this.capture.app();
+    if (!selection || app?.externalInput(share.id)?.state !== "prepared") await app?.cancelCapture(share.id);
+    this.changed();
   }
 
   allocateOrder(): number { return ++this.nextOrder; }
@@ -243,7 +339,7 @@ export class Stage {
     { share: ScreenShare; selection: SourceSelection; current(): boolean } {
     if (share.audioChange || share.microphoneChange?.current() || share.qualityEdit?.current()) throw new Error("operation_pending");
     // An armed OBS permission retains the publication ID until a new capture starts.
-    if (defaults && !this.quality.local(share.id) && !this.quality.app()?.hasCapture(share.id)) {
+    if (defaults && !this.capture.local(share.id) && !this.capture.app()?.hasCapture(share.id)) {
       Object.assign(share, defaults, { codec: undefined });
     }
     selection.screenId = share.id;
@@ -271,7 +367,7 @@ export class Stage {
   }
 
   forgetInactiveScreen(id: string): void {
-    if (!this.selectionFor({ kind: "screen", id }) && !this.screenPresent(id)) this.screens.delete(id);
+    if (!this.selectionFor({ kind: "screen", id }) && !this.capture.local(id) && !this.capture.app()?.screens.has(id)) this.screens.delete(id);
   }
 
   restoreScreen(share: ScreenShare): void {
