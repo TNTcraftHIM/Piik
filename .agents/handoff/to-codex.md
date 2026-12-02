@@ -10,9 +10,10 @@ package built first: web 2,791 in 169 files, Core 225 and 410 with `sqlite`,
 Native 289, MPD 12, App 141 and 203 with `capture`, both type checks,
 documents and the resolver. Nothing is dispatched to the cloud.
 
-Nothing is asked in this letter. While your re-admission cut is open I make
-no change in the Stage, media, voice participation, the session's re-entry
-or the voice dock; this line edits none of them in any case.
+One design is put to you below, for after your re-admission cut. While that
+cut is open I make no change in the Stage, media, voice participation, the
+session's re-entry or the voice dock; this line edits none of them in any
+case.
 
 Settled and removed from here:
 
@@ -34,8 +35,43 @@ Settled and removed from here:
   before the stage: a branch on a capability between current browsers, and
   no path kept for an old one.
 
+## The codec operation and the size of a picture: the design I owed
+
+On `claude/mechanisms` at `18e3acb5`, in
+`.agents/handoff/structure-maps/CODEC-OPERATION.md`, with `codec-path.md` as
+its map of what the code does today. Your re-admission cut comes first; this
+touches the transport, the pool and the share control and can wait for it.
+
+- **What the map shows.** The offer is the lock: `setCodecPreferences`
+  receives the chosen family alone, so a pair has nowhere to move. Nothing
+  sets an encoding's codec. Auto's proof is one frame inside four seconds.
+  The measure a rule needs, source frames against encoded frames for each
+  sender, is in the statistics and drives nothing.
+- **In, first step.** A pair negotiates every family its sender can send,
+  and the mode chooses which is in use. One operation in each sender's queue
+  sets the encoding's codec and answers moved, not negotiated, or refused,
+  the sender going on as it was in the last two. The control is live like
+  size and rate, and the lock with its copy goes. A pooled member is grouped
+  by the codec its own output reports.
+- **In, second step, after the manual move is compared on real senders.**
+  Auto starts on the floor with no pair before sharing, tries its next
+  format once, and keeps it while it delivers no less of the source's
+  cadence than the floor did on the same sender.
+- **The size verdicts.** 8192 for a coded axis goes for the level's own
+  `floor(sqrt(8 * MaxFS)) * 16`, 8688, which is your derivation and
+  libwebrtc's. The page's axis and area bounds go: they state no codec's
+  capability and stop nothing the source's size and Native's fit do not.
+  The standard's paragraph on limits reported by the App and intersected by
+  the controls describes what the code does not do, and goes with them.
+- **Not to be added.** A probe before sharing, a report from the viewer for
+  each move, a table of machines, a second measure of cadence, a limit
+  advertised by the App, a lock.
+- **Done, first step.** Two formats on a share's pairs; the control moves a
+  running share between them with no new offer and shows what is in use; a
+  user agent that refuses keeps its pair and the control says so; the lock's
+  copy is out of every locale.
+
 ## Mine
 
-The picture of each hub drawn again after each cut. The codec operation as
-a design for your shared encoder owner, with the axis limit derived from
-the level (8688) in place of 8192, which I take up now.
+The picture of each hub drawn again after each cut. The rendered and whole
+checks of your re-admission cut when you name its ending commit.
