@@ -173,13 +173,20 @@ then opened DataChannels in two of three trials. Resource controls released the
 withdrawal. These establish mechanism and ownership, not a population success
 rate.
 
-With 256 pool sockets, a 2 ms schedule and a five-second lifetime, increasing
+With 256 pool sockets, a 2 ms search schedule and a five-second lifetime, increasing
 the search from 512 to 1,024 targets raised the number of mappings reached by
 mutual checks from 55 to 63 across 64 matched seeded SNAT/APDF mappings. No-hit
 traffic rose from 80 to 120 KiB per pair. A separate Rust preparation reached a
 mapping at target 586 and opened a DataChannel. Matched media controls carried
-video and audio under both budgets. The survey and the search share the
-five-second lifetime.
+video and audio under both budgets.
+
+Initial pool priming uses a 5 ms gap after each completed send, following the
+mapping-creation baseline discussed in [RFC 8445 Appendix B.1](https://www.rfc-editor.org/rfc/rfc8445.html#appendix-B.1).
+The existing native deadline timer prevents delayed work from becoming a burst.
+This choice is scoped to priming; it does not establish aggregate ICE pacing.
+The ready pool stays with its pair until handoff or cancellation. Active search
+gets five seconds after peer readiness and search-slot acquisition, independently
+of preparation and queue wait. External mapping yield still needs field evidence.
 
 The search divides ports 1,024–65,535 into 1,024 strata of 63 ports. It visits
 strata in bit-reversed order with a random rotation and draws an independent,

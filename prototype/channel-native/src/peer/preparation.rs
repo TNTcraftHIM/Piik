@@ -1,5 +1,6 @@
 //! Pair-scoped preparation only. ICE/DTLS/media remain owned by the existing PC.
 use super::NativeEvent;
+use crate::deadline::Deadline;
 use crate::diagnostics::{rtc_pair, MappingKind, PreparationChecks, PreparationOutcome, PreparationStep, RtcPairEvent};
 use anyhow::{bail, ensure, Result};
 use futures_util::{
@@ -44,6 +45,8 @@ const RANDOM_REPLY_BUDGET: usize = 16;
 // The mean spacing of a schedule, not a sleep per packet: a timer that wakes on a
 // coarser tick (15.6 ms on Windows) sends what is due and the rate holds.
 const RANDOM_PACKET_INTERVAL: Duration = Duration::from_millis(2);
+// New mappings use the 5 ms baseline discussed in RFC 8445 Appendix B.1.
+const POOL_PRIMING_INTERVAL: Duration = Duration::from_millis(5);
 // Process-wide resources: pools reserve socket descriptors; searches reserve probe scheduling.
 static POOL_SOCKETS: Semaphore = Semaphore::const_new(2 * RANDOM_PORTS);
 static SEARCHES: Semaphore = Semaphore::const_new(2);
@@ -623,16 +626,19 @@ impl Survey {
         }
         let mut requests_left = if random { RANDOM_REQUEST_BUDGET } else { CHECK_PACKET_BUDGET };
         if is_pool {
+            let mut pacer = Deadline::new()?;
             let mut next_send = Instant::now();
             // M mappings share one measured remote tuple before its N guesses.
             for (socket, request) in sockets.iter().zip(&requests) {
-                sleep_until(next_send.into()).await;
+                pacer.wait(next_send).await?;
                 socket.send_to(&request.raw, plan.targets[0]).await?;
+                // A late send shifts the next wait, so missed time cannot become a burst.
+                next_send = Instant::now() + POOL_PRIMING_INTERVAL;
                 checks.pool_primed += 1;
                 checks.checks_sent += 1;
                 requests_left -= 1;
-                next_send += RANDOM_PACKET_INTERVAL;
             }
+            drop(pacer);
             send(commands, preparation.pair, UdpSignal::Ready {}).await?;
             checks.ready_sent = true;
         } else if is_search {
@@ -2345,10 +2351,9 @@ mod tests {
             ),
             "pool readiness missing"
         );
-        // A sleep per packet takes about four seconds here on a 15.6 ms timer and
-        // leaves the search none of the preparation's five.
+        // Priming should finish within three times its requested packet spacing.
         ensure!(
-            primed.elapsed() < RANDOM_PACKET_INTERVAL * RANDOM_PORTS as u32 * 3,
+            primed.elapsed() < POOL_PRIMING_INTERVAL * RANDOM_PORTS as u32 * 3,
             "pool priming lost its packet rate: {:?}",
             primed.elapsed()
         );
