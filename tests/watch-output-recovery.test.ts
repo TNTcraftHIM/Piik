@@ -25,7 +25,7 @@ vi.mock("react", async importOriginal => {
 it.each([false, true])("offers output recovery for a page-supplied player with a presented frame: %s", async presented => {
   setCopy({ lang: "en" });
   const video = Object.assign(new EventTarget(), {
-    readyState: 0, paused: true, ended: false, duration: 0, currentTime: 0,
+    requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, readyState: 0, paused: true, ended: false, duration: 0, currentTime: 0,
     pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn(),
     setSinkId: vi.fn(async (id: string) => {
       if (id === "missing") throw new DOMException("Device went away", "NotFoundError");
@@ -69,7 +69,7 @@ it("cancels deferred viewer playback when the room pauses before output is ready
   let releaseOutput!: () => void;
   const output = new Promise<void>(resolve => { releaseOutput = resolve; });
   const video = Object.assign(new EventTarget(), {
-    readyState: 4, paused: true, ended: false, duration: 60, currentTime: 0, playbackRate: 1, buffered: { length: 0 },
+    requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, readyState: 4, paused: true, ended: false, duration: 60, currentTime: 0, playbackRate: 1, buffered: { length: 0 },
     setSinkId: vi.fn(() => output), play: vi.fn(async () => {}), pause: vi.fn(),
     removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn(),
   });
@@ -102,7 +102,7 @@ it("cancels deferred viewer playback when the room pauses before output is ready
 it.each([false, true])("silences a wrong sink and restores the latest local mute intent (%s)", async finalMute => {
   let headphonesAvailable = true;
   const video = Object.assign(new EventTarget(), {
-    muted: false, volume: .6, paused: false, currentTime: 12, sinkId: "",
+    requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, muted: false, volume: .6, paused: false, currentTime: 12, sinkId: "",
     async setSinkId(id: string) {
       if (id === "headphones" && !headphonesAvailable) throw new DOMException("Unavailable", "NotFoundError");
       this.sinkId = id;
@@ -134,7 +134,7 @@ it.each(["play", "pause", "close"])("honors the latest %s when initial output se
   let refuse!: (reason: Error) => void;
   const applying = new Promise<void>((_, reject) => { refuse = reject; });
   const video = Object.assign(new EventTarget(), {
-    muted: false, volume: .7, paused: true, currentTime: 10, duration: 60, readyState: 4,
+    requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, muted: false, volume: .7, paused: true, currentTime: 10, duration: 60, readyState: 4,
     playbackRate: 1, ended: false, buffered: { length: 0 },
     setSinkId: vi.fn((id: string) => id === "headphones" ? applying : Promise.resolve()),
     play: vi.fn(async () => { expect(video.muted).toBe(true); video.paused = false; }),

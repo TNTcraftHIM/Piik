@@ -168,7 +168,7 @@ test.each(["response", "source failure", "cancel"] as const)("HLS reads carry th
   const { delivery, core, answer } = setup();
   const hlsSource = { ...source, format: "hls" as const };
   const callbacks = { onSuccess: vi.fn(), onError: vi.fn(), onTimeout: vi.fn(), onAbort: vi.fn() };
-  const video = Object.assign(new EventTarget(), { pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
   vi.stubGlobal("document", { createElement: () => video });
   const supported = vi.spyOn(Hls, "isSupported").mockReturnValue(true);
   const loadSource = vi.spyOn(Hls.prototype, "loadSource").mockImplementation(() => {});

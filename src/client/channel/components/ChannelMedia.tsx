@@ -22,7 +22,7 @@ import { bindPlaybackGestures } from "../../components/living/playback-gestures"
 import { toggleVideoFullscreen, videoFullscreenState } from "../../components/living/video-fullscreen";
 import { ViewerAudio, type ViewerAudioSnapshot, type VoicePlaybackContext } from "../../media/viewer-audio";
 import { observeDebugPlayback } from "../../lib/debug-webrtc";
-import { observeCompositedVideoFrame } from "../../media/video-frame-proof";
+import { observeCompositedVideoFrame, supportsVideoFrameCallbacks } from "../../media/video-frame-proof";
 import { elementPlaybackError, playbackFailure, type ScreenPlaybackError } from "../../media/viewer-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import type { VideoFit, VideoRotation, VideoSize } from "../../media/video-geometry";
@@ -379,7 +379,7 @@ function ChannelVideoInput({ input, negotiatedFlowId, visible, held, interactive
   input: ChannelScreenInput; negotiatedFlowId?: string; visible: boolean; interactive: boolean; label: string; fit: VideoFit; rotation: VideoRotation;
   /** This layer left the live inputs and holds its last frame. */
   held: boolean;
-  register(input: ChannelScreenInput, element: HTMLVideoElement | null): void;
+  register(input: ChannelScreenInput, element: HTMLVideoElement | null): boolean;
   frame(input: ChannelScreenInput, element: HTMLVideoElement): void;
   issue(input: ChannelScreenInput, element: HTMLVideoElement, error: unknown, playbackError?: ScreenPlaybackError): void;
   playing(input: ChannelScreenInput, paused: boolean): void;
@@ -399,10 +399,11 @@ function ChannelVideoInput({ input, negotiatedFlowId, visible, held, interactive
     return bindPlaybackGestures(video, onPictureFullscreen);
   }, [visible, interactive]);
   const attach = useCallback((element: HTMLVideoElement | null) => {
-    ref.current = element; register(input, element);
+    ref.current = register(input, element) ? element : null;
   }, [input.flowId, input.stream, register]);
   useLayoutEffect(() => {
-    const element = ref.current!;
+    const element = ref.current;
+    if (!element) return;
     element.muted = true;
     element.srcObject = input.stream;
     setComposited(false); setNaturalSize(undefined);
@@ -428,7 +429,7 @@ function ChannelVideoInput({ input, negotiatedFlowId, visible, held, interactive
       issue(input, element, element.error, elementPlaybackError(element.error));
     }}
     onKeyDown={event => {
-      if (visible && event.code === "Space") {
+      if (visible && ref.current && event.code === "Space") {
         event.preventDefault();
         const element = event.currentTarget;
         if (element.paused) void element.play().catch(error => issue(input, element, error));
@@ -524,6 +525,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const [remoteTouchMode, setRemoteTouchMode] = useState(() => readRoomPreferences("remoteTouchMode"));
   const output = useRef<ViewerAudio | null>(null);
   const [blocked, setBlocked] = useState(false);
+  const [browserUpdateRequired, setBrowserUpdateRequired] = useState(false);
   const [ready, setReady] = useState(false);
   const [paused, setPaused] = useState(true);
   const [streamHasAudio, setStreamHasAudio] = useState(false);
@@ -549,8 +551,13 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   useLayoutEffect(() => { if (presentation === "background") picturePanel.current?.hidePopover(); }, [presentation]);
   const visibility = usePlaybackControlsVisibility(playbackRef, controls, blocked || !ready);
   const register = useCallback((input: ChannelScreenInput, element: HTMLVideoElement | null) => {
+    if (element && !supportsVideoFrameCallbacks(element)) {
+      setBrowserUpdateRequired(true);
+      return false;
+    }
     if (element) consumers.current.set(input.stream, { element, composited: false });
     else consumers.current.delete(input.stream);
+    return true;
   }, []);
   const frame = useCallback((input: ChannelScreenInput, element: HTMLVideoElement) => {
     const consumer = consumers.current.get(input.stream);
@@ -699,7 +706,8 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       negotiatedFlowId={"localDisplayKey" in input ? undefined : input.flowId}
       interactive={interactive} label={label} fit={pictureFit} rotation={pictureRotation} register={register} frame={frame} issue={issue} playing={playing} fullscreen={fullscreenToggle} />)}
     <RoomChatOverlay session={interaction} visible={interactive && ready && !blocked && !paused && !sourcePaused} />
-    {(sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
+    {browserUpdateRequired ? <div className="c3-mini-message"><PictureFailure error="browser_update_required" /></div>
+      : (sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
       {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">
         {comic && <PictureComic kind={comic} />}
         {sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}

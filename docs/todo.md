@@ -13,6 +13,13 @@ maintenance line.
 
 ### Active work
 
+- [ ] **Forwarding count representation.** Remove the inherited ceiling of 20
+  from room, personal and per-screen settings while preserving their distinct
+  Auto, Off and positive-count meanings. Verify the existing wire integer range
+  across Browser, Native, persistence and Server. Separate byte-window resource
+  bounds from this setting without enlarging them; their policy remains with
+  the file-window review.
+
 - [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
   one order while preserving each live control and operation. Compare ordering
   existing IDs with time-ordered ID generation before changing identity policy.
@@ -88,7 +95,9 @@ maintenance line.
   history ownership, operation feedback, capture, embed
   and source-setting operations. Move screen and Watch operations to the Stage
   instances before cutting the App's capture and external-input owners. Review
-  acquisition and release at the actual resource owner.
+  acquisition and release at the actual resource owner. Next, give Stage the
+  host Watch candidate's provisional installation, confirmation and retirement;
+  Session retains room-request coordination and uncertain outcomes.
 - [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
   under the same byte budget, including completed bytes awaiting local writes.
   Verify direct and relayed downloads, cancellation and a slow destination.
@@ -290,12 +299,6 @@ maintenance line.
   owns the patch and removal boundary.
 
 ## Next
-
-- [ ] **Browser operation requirements.** Report missing native frame callbacks
-  at the playback owner and remove the alternate frame proof with its
-  operation-level admission. Reuse the entry's browser-update guidance.
-  Consolidate missing-function checks around the affected ownership boundaries,
-  retaining confirmed-message and attachment-retry behavior.
 
 - [ ] **Native proxy routing.** Define how HTTP and signaling use supported
   system and environment proxy settings, including direct access to App-owned

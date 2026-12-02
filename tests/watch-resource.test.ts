@@ -250,7 +250,7 @@ test("fetches share one read window: reads beyond it and a fifth fetch wait, and
 });
 
 test("closing during bounded direct format detection cancels I/O and cannot attach a late source", async () => {
-  const video = Object.assign(new EventTarget(), { playsInline: false, preload: "", src: "", pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, playsInline: false, preload: "", src: "", pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
   let signal: AbortSignal | undefined;
   let finish!: (value: Response) => void;
   vi.stubGlobal("document", { createElement: () => video });
@@ -266,7 +266,7 @@ test("closing during bounded direct format detection cancels I/O and cannot atta
 
 test("a server ignoring the direct sniff range is canceled after the bounded header", async () => {
   let cancelled = false;
-  const video = Object.assign(new EventTarget(), { readyState: 2, buffered: { length: 0 }, src: "", pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, readyState: 2, buffered: { length: 0 }, src: "", pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
   vi.stubGlobal("document", { createElement: () => video });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
     pull(controller) { controller.enqueue(new Uint8Array(65536)); }, cancel() { cancelled = true; },
@@ -282,7 +282,7 @@ test("closing while service-worker registration is pending leaves no reader leas
   const read = vi.fn();
   const serviceWorker = Object.assign(new EventTarget(), { register: () => new Promise<void>(resolve => { registered = resolve; }) });
   const listener = vi.spyOn(serviceWorker, "addEventListener"), removeListener = vi.spyOn(serviceWorker, "removeEventListener");
-  const video = Object.assign(new EventTarget(), { src: "", pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, src: "", pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
   vi.stubGlobal("document", { createElement: () => video }); vi.stubGlobal("isSecureContext", true);
   vi.stubGlobal("navigator", { serviceWorker });
   try {
@@ -297,7 +297,7 @@ test("closing while service-worker registration is pending leaves no reader leas
 
 test("a setup read is asked again at each reader deadline through a long route wait, and readiness abort retires it", async () => {
   vi.useFakeTimers();
-  const video = Object.assign(new EventTarget(), { src: "", readyState: 0, buffered: { length: 0 },
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, src: "", readyState: 0, buffered: { length: 0 },
     pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
   vi.stubGlobal("document", { createElement: () => video });
   vi.stubGlobal("MediaSource", { isTypeSupported: () => true });

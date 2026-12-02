@@ -5,6 +5,8 @@ import { preparePortableWatchMedia } from "../src/client/channel/watch-page-medi
 import { AppPage } from "../src/client/channel/app-link";
 
 class Video extends EventTarget {
+  requestVideoFrameCallback() { return 1; }
+  cancelVideoFrameCallback() {}
   private position = 0;
   get currentTime() { return this.position; }
   set currentTime(value: number) { this.position = value; this.readyState = 1; }

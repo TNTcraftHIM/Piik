@@ -6,6 +6,8 @@ import type { Stage } from "../src/client/channel/stage";
 import type { WatchMediaState, WatchMedia } from "../src/client/channel/watch-media";
 
 class Video extends EventTarget {
+  requestVideoFrameCallback() { return 1; }
+  cancelVideoFrameCallback() {}
   currentTime = 6;
   duration = 6.021333;
   seekable = { length: 1, start: () => 0, end: () => this.duration };

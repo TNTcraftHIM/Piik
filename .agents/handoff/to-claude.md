@@ -14,8 +14,11 @@ before integration, including the rebuilt WASM identity.
 The native-only AbortSignal.any wrapper is integrated. Watch admission checks
 before acquiring a player or route; microphone and attachment acquisition release
 at their existing owners. A confirmed message remains confirmed when its separate
-history follow fails. Frame-callback admission and alternate-proof removal remain
-one subsequent cut.
+history follow fails. Native frame-callback admission and alternate-proof removal
+are now integrated. HTML video checks before attaching output or media; live
+screens show the update result locally without reporting a transport failure.
+Initial and manual Watch admission preserves its incumbent on construction
+failure. Automatic fallback consumes its existing route attempt when it starts.
 
 ## Entry guidance
 
@@ -28,7 +31,7 @@ Popover asks for a browser update or another browser; the secure-context failure
 asks for HTTPS; unavailable WebAssembly asks to enable it or use a browser that
 permits it. Those results have no Refresh action. Transient module-loading
 failures retain Refresh. The entry change passed controlled browser checks and
-the integrated Web suite; frame-callback admission remains separate.
+the integrated Web suite.
 
 ## Current feedback
 
@@ -45,8 +48,32 @@ the retry of the same File, without deleting AbortSignal.any; keep it. Reduce
 Watch's matrix to one browser admission with a live original-page incumbent,
 checking that rejection precedes acquisition and subscription. Take removal of
 the standalone voice, file-preparation, archive and release-check probes; keep
-the confirmed-message parameter. This focused test cleanup follows the current
-frozen integration run, rather than changing its inputs while it runs.
+the confirmed-message parameter. This cleanup is integrated. The full frame run
+found two incomplete video fixtures; their callback contract was corrected and
+both affected files passed separately. The other files' passing results are
+unchanged, and actual Chrome covered normal composition and the local update result.
+
+## Next ownership cut
+
+The host Watch candidate is still assigned and released by both Session and
+Stage. Stage should own provisional installation, confirmation and release;
+Session keeps the room request, uncertain outcome and cross-kind coordination.
+Do not move the whole ScreenShare into ChannelApp: it carries Browser resources
+and pending edits whose lifetimes are shorter than a retained Native capture.
+
+## Forwarding settings and R018
+
+The ceiling of 20 traces to `83729cd0e` as an input policy, not a wire or planner
+requirement. The planner counts real peers rather than allocating configured
+slots. A candidate removes that ceiling across the room, personal and screen
+settings, retaining the existing u32 representation and each setting's minimum.
+Native and Server acceptance is in progress.
+
+Byte delivery currently derives MAX_RANGES as 20 times READ_WINDOW, and the
+control queue derives 1,280 from it. The candidate separates the unchanged 320
+range bound from the setting; it does not multiply the new representable maximum
+into the byte window. R018's resource policy remains yours to assess, and this
+retention supplies no new justification for those values.
 
 A confirmed forwarding defect is corrected: while signaling is down,
 existing relay outputs can keep running but the local personal limit was ignored.

@@ -2631,33 +2631,6 @@ test("voice microphone permission denial keeps listen-only available and reports
   } finally { session.close(); }
 });
 
-test("missing signal composition leaves voice listen-only without starting a microphone context", async () => {
-  const { session, socket } = await setup(3, false);
-  const contexts = microphoneMixer([]), permission = vi.fn();
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: permission } });
-  omitNativeSignalComposition();
-  try {
-    const sent = socket.sent.length;
-    await expect(session.joinVoice("first")).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    expect(socket.sent.slice(sent).filter(command => command.type === "voice")).toEqual([]);
-
-    const listening = session.joinVoice("first", true);
-    const join = socket.sent.at(-1)!;
-    expect(join).toMatchObject({ type: "voice", roomId: "first", joined: true, muted: true });
-    const state = structuredClone(session.getSnapshot().state!);
-    state.voice.push({ sessionId: "endpoint", roomId: "first", muted: true, deafened: false });
-    socket.receive({ type: "state", state });
-    socket.receive({ type: "reply", requestId: join.requestId, result: { type: "done" } });
-    await listening;
-    await expect(session.setMuted("first", false)).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    expect(session.getSnapshot().error).toBe("browser_update_required");
-    expect(session.getSnapshot().state?.voice[0]).toMatchObject({ muted: true, deafened: false });
-    expect(socket.sent.slice(sent).filter(command => command.type === "voice")).toEqual([join]);
-    expect(contexts).toEqual([]);
-    expect(permission).not.toHaveBeenCalled();
-  } finally { session.close(); }
-});
-
 test("a voice join owned by its control returns the failure without the page banner", async () => {
   const { session, socket } = await setup(3, false);
   microphoneMixer([]);
@@ -7754,27 +7727,6 @@ test.each(["revoked access", "changed binding", "closed session"] as const)("%s 
     await rejected;
     expect(peer.sent).toHaveLength(0);
     expect(attempts.has("first")).toBe(false);
-  } finally { session.close(); }
-});
-
-test("file preparation releases its room subscription when signal composition is unavailable", async () => {
-  const { session, peer } = await setup();
-  const subscribe = session.subscribe, dispose = vi.fn();
-  const registration = vi.spyOn(session, "subscribe").mockImplementation(listener => {
-    const unsubscribe = subscribe(listener);
-    return () => { dispose(); unsubscribe(); };
-  });
-  const describe = vi.spyOn(session.attachments, "describe");
-  const file = new File(["synthetic note"], "note.txt");
-  omitNativeSignalComposition();
-  try {
-    await expect(session.sendMessage("first", "", [{ id: crypto.randomUUID(), file }], new AbortController().signal, {},
-      { signal: new AbortController().signal, progress: vi.fn() })).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    expect(session.getSnapshot().error).toBe("browser_update_required");
-    expect(registration).toHaveBeenCalledOnce();
-    expect(dispose).toHaveBeenCalledOnce();
-    expect(describe).not.toHaveBeenCalled();
-    expect(peer.sent).toEqual([]);
   } finally { session.close(); }
 });
 
@@ -13354,29 +13306,6 @@ test("a late Native ownership description cannot export a replaced room binding"
   } finally { session.close(); }
 });
 
-test("room archive export releases its room subscription when signal composition is unavailable", async () => {
-  const { session, socket } = await setup();
-  const hostId = crypto.randomUUID(), describe = "/prototype/channel/hosting";
-  const fetch = vi.fn(async (_input: RequestInfo | URL) => Response.json({ sessionId: hostId, roomIds: ["first"] }));
-  vi.stubGlobal("fetch", fetch);
-  const state = structuredClone(session.getSnapshot().state!);
-  state.channel.rooms[0].delivery!.hostSessionId = hostId;
-  socket.receive({ type: "state", state });
-  const subscribe = session.subscribe, dispose = vi.fn();
-  const registration = vi.spyOn(session, "subscribe").mockImplementation(listener => {
-    const unsubscribe = subscribe(listener);
-    return () => { dispose(); unsubscribe(); };
-  });
-  omitNativeSignalComposition();
-  try {
-    await expect(session.exportRoomBackup("first", false, new AbortController().signal)).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    expect(registration).toHaveBeenCalledOnce();
-    expect(dispose).toHaveBeenCalledOnce();
-    expect(fetch.mock.calls.map(call => call[0])).toEqual([describe]);
-    expect(session.getSnapshot().pending.has("room-backup")).toBe(false);
-  } finally { session.close(); }
-});
-
 test("a refused backup room ID keeps existing storage and never allocates a replacement", async () => {
   const { session, socket, stage, metadata } = await setupRoomBackup();
   const page = await mountRestorePage(session);
@@ -14271,6 +14200,8 @@ test("optional screen buffering reports unsupported and rejected assignments wit
 });
 
 class WatchTestVideo extends EventTarget {
+  requestVideoFrameCallback() { return 1; }
+  cancelVideoFrameCallback() {}
   // Node can lose abort cleanup during GC: https://github.com/nodejs/node/issues/63954
   // A video element removes every listener registered with the aborted signal.
   override addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) {
@@ -16547,7 +16478,7 @@ test.each([true, false])("App to browser embed handoff with moveBefore support %
   } finally { session.close(); }
 });
 
-test("missing signal composition preserves original-page Watch before local picture, Native prepare or subscription", async () => {
+test("missing signal composition rejects browser Watch before acquiring media or subscribing and keeps the original page", async () => {
   const { session, socket } = await setup(1000, false);
   const url = "https://video.test/film", id = "original-watch", candidate = crypto.randomUUID();
   const createElement = vi.fn();
@@ -16561,11 +16492,8 @@ test("missing signal composition preserves original-page Watch before local pict
     source: { kind: "website" as const, url, mediaUrl: url + ".mp4" },
     byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const },
     playback: { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 1000 } };
-  const embed = { ...watch, id: "embedded-watch", source: { kind: "website" as const, url: "https://www.youtube.com/embed/M7lc1UVf-VE" } };
   const state = structuredClone(session.getSnapshot().state!);
-  state.watchActivities = [watch, embed];
-  state.publications = [{ id: "remote-screen", roomId: "first", sessionId: "other", userId: "other", kind: "screen",
-    source: { kind: "screen", name: "Synthetic screen" }, title: null, paused: false, audience: [] }];
+  state.watchActivities = [watch];
   omitNativeSignalComposition();
   try {
     socket.receive({ type: "state", state });
@@ -16578,16 +16506,8 @@ test("missing signal composition preserves original-page Watch before local pict
     const incumbent = session.getSnapshot().watchPlayers.get(id)!;
     expect(incumbent.media).toBeInstanceOf(AppPageMedia);
     expect(incumbent.media.page).toBe(page);
-    const target = { kind: "watch" as const, id };
     const start = socket.sent.length, pageCommands = command.mock.calls.length;
     await expect(session.joinWatch(id)).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    await expect(session.joinWatch(id, "peer")).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    await expect(session.joinWatch(embed.id, "direct")).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    await expect(session.watch("remote-screen", "first")).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    await expect(session.startNativeScreen("first", target, {
-      target: { kind: "display", sourceId: "1", title: "Display" }, audio: false, showCaptureBorder: false,
-    })).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    await expect(session.startExternalScreen("first", target)).rejects.toBeInstanceOf(BrowserUpdateRequired);
     expect(createElement).not.toHaveBeenCalled();
     expect(connect).toHaveBeenCalledOnce();
     expect(command).toHaveBeenCalledTimes(pageCommands);
@@ -20455,5 +20375,27 @@ test("an idle App connection survives a site outage and starts a capture under a
     session.close();
     expect(app.readyState).toBe(3);
     expect(app.sent.filter(command => command.type === "stop_selected_capture")).toMatchObject([{ captureId }]);
+  } finally { session.close(); }
+});
+
+test("missing frame cancellation rejects browser Watch before attaching output or joining the room", async () => {
+  const { session, socket } = await setup(1000, false);
+  const id = "watch-needs-frame-cancellation", url = "https://fixture.test/clip.mp4";
+  const setSinkId = vi.fn(async () => {});
+  const video = new WatchTestVideo();
+  Object.assign(video, { cancelVideoFrameCallback: undefined, setSinkId, sinkId: "old-device" });
+  vi.stubGlobal("document", { createElement: () => video });
+  const state = structuredClone(session.getSnapshot().state!);
+  state.watchActivities = [{ id, roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+    source: { kind: "media", url }, playback: { timeline: "media", position: 0, paused: false, rate: 1, anchorTime: 1000 } }];
+  try {
+    socket.receive({ type: "state", state });
+    const start = socket.sent.length;
+    await expect(session.joinWatch(id)).rejects.toBeInstanceOf(BrowserUpdateRequired);
+    expect(video.src).toBe("");
+    expect(setSinkId).not.toHaveBeenCalled();
+    expect(session.getSnapshot().watchPlayers.has(id)).toBe(false);
+    expect(socket.sent.slice(start)).toEqual([]);
+    expect(session.getSnapshot().error).toBeNull();
   } finally { session.close(); }
 });

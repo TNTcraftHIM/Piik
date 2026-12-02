@@ -10,7 +10,7 @@ import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function element() {
-  return Object.assign(new EventTarget(), { currentTime: 0, duration: 6, paused: true, playbackRate: 1, readyState: 0,
+  return Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, currentTime: 0, duration: 6, paused: true, playbackRate: 1, readyState: 0,
     error: null as { code: number; message: string } | null, src: "", videoWidth: 0, videoHeight: 0,
     buffered: { length: 0, start: () => 0, end: () => 0 }, playsInline: true, preload: "auto",
     play: vi.fn(async () => {}), pause: vi.fn(), load: vi.fn(), remove: vi.fn(), removeAttribute: vi.fn() });
