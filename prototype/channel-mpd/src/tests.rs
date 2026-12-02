@@ -10,6 +10,13 @@ fn limits() -> Limits {
 fn base() -> Url {
     Url::parse("https://owned.invalid/root.mpd").unwrap()
 }
+fn bindings(tracks: &[ResolvedTrack]) -> Result<BTreeMap<String, Uuid>> {
+    let mut ids = BTreeMap::new();
+    for resource in tracks.iter().flat_map(ResolvedTrack::resources) {
+        ids.entry(resource.url.clone()).or_insert_with(Uuid::new_v4);
+    }
+    Ok(ids)
+}
 #[test]
 fn opaque_selected_resources_and_static_input_remain_source_owned() {
     let xml = include_str!("../fixtures/bbb.mpd").to_owned();
@@ -32,17 +39,16 @@ fn opaque_selected_resources_and_static_input_remain_source_owned() {
         })
         .map(|c| c.id)
         .collect();
-    let tracks = doc.resolve_selected(&selected, Arc::new(|| false)).unwrap();
-    assert_eq!(tracks.len(), 2);
-    assert_eq!(tracks.iter().map(|t| t.segments.len()).sum::<usize>(), 318);
-    assert!(tracks
-        .iter()
-        .flat_map(ResolvedTrack::resources)
-        .all(|r| !r.url.contains("8000k")));
+    doc.prepare_selected(&selected, Arc::new(|| false), |tracks| {
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks.iter().map(|t| t.segments.len()).sum::<usize>(), 318);
+        assert!(tracks.iter().flat_map(ResolvedTrack::resources).all(|r| !r.url.contains("8000k")));
+        bindings(tracks)
+    }).unwrap();
     let replacement =
         MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false)).unwrap();
     assert!(replacement
-        .resolve_selected(&selected, Arc::new(|| false))
+        .prepare_selected(&selected, Arc::new(|| false), bindings)
         .err()
         .unwrap()
         .to_string()
@@ -106,13 +112,12 @@ fn logical_tracks_cover_all_periods_and_serialize_selected_closure() {
             .unwrap()
             .id
     });
-    let tracks = doc.resolve_selected(&ids, Arc::new(|| false)).unwrap();
-    assert_eq!(tracks.len(), 10);
-    let mut mapping = std::collections::BTreeMap::new();
-    for r in tracks.iter().flat_map(ResolvedTrack::resources) {
-        mapping.entry(r.url.clone()).or_insert_with(Uuid::new_v4);
-    }
-    let xml = doc.serialize_selected(&ids, &mapping, Arc::new(|| false)).unwrap();
+    let denied = doc.prepare_selected(&ids, Arc::new(|| false), |_| anyhow::bail!("watch_resource_limit"));
+    assert_eq!(denied.unwrap_err().to_string(), "watch_resource_limit");
+    let xml = doc.prepare_selected(&ids, Arc::new(|| false), |tracks| {
+        assert_eq!(tracks.len(), 10);
+        bindings(tracks)
+    }).unwrap();
     assert_eq!(xml.matches("<Period ").count(), 5);
     assert_eq!(xml.matches("<Representation ").count(), 10);
     assert!(!xml.contains("default_video2000"));
@@ -163,13 +168,7 @@ fn viewer_manifest_projects_playback_metadata() {
         assert_ne!(xml, fixture);
         let doc = MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false))?;
         let ids = [doc.choices()[0].id];
-        let tracks = doc.resolve_selected(&ids, Arc::new(|| false))?;
-        let mapping = tracks
-            .iter()
-            .flat_map(ResolvedTrack::resources)
-            .map(|r| (r.url.clone(), Uuid::new_v4()))
-            .collect();
-        doc.serialize_selected(&ids, &mapping, Arc::new(|| false))
+        doc.prepare_selected(&ids, Arc::new(|| false), bindings)
     };
     let output = serialize(r#"<!--fixture-note--><ProgramInformation><Title>fixture-title</Title></ProgramInformation><EventStream schemeIdUri="urn:fixture:event"/><ext:Annotation xmlns:ext="urn:fixture:ext">fixture-extension</ext:Annotation>"#).unwrap();
     for marker in [
@@ -180,5 +179,6 @@ fn viewer_manifest_projects_playback_metadata() {
     ] {
         assert!(!output.contains(marker));
     }
-    assert!(serialize(r#"<EssentialProperty schemeIdUri="urn:fixture:unsupported"/>"#).is_err());
+    assert_eq!(serialize(r#"<EssentialProperty schemeIdUri="urn:fixture:unsupported"/>"#).unwrap_err().to_string(),
+        "watch_mpd_unsupported");
 }

@@ -1,6 +1,7 @@
 use anyhow::{anyhow, ensure, Result};
-use rquickjs::{Context, Function, Runtime};
+use rquickjs::{convert::List, Context, Ctx, Function, Runtime};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use url::Url;
 use uuid::Uuid;
@@ -85,15 +86,9 @@ impl MpdSnapshot {
         limits: Limits,
         cancelled: Cancelled,
     ) -> Result<Self> {
-        let result = invoke(
-            "inspectMpd",
-            &xml,
-            base.as_str(),
-            None,
-            None,
-            limits,
-            cancelled.clone(),
-        )?;
+        let result = invoke("inspectMpd", limits, &cancelled, |inspect| {
+            Ok(inspect.call((xml.as_str(), base.as_str()))?)
+        })?;
         let infos: Vec<ChoiceInfo> =
             serde_json::from_str(&result).map_err(|_| anyhow!("watch_mpd_invalid"))?;
         ensure!(!infos.is_empty(), "watch_mpd_unsupported");
@@ -115,100 +110,77 @@ impl MpdSnapshot {
     pub fn choices(&self) -> &[Choice] {
         &self.choices
     }
-    pub fn serialize_selected(
+    pub fn prepare_selected(
         &self,
         ids: &[Uuid],
-        bindings: &std::collections::BTreeMap<String, Uuid>,
         cancelled: Cancelled,
+        bind: impl FnOnce(&[ResolvedTrack]) -> Result<BTreeMap<String, Uuid>>,
     ) -> Result<String> {
-        let indices: Vec<usize> = ids
-            .iter()
-            .map(|id| {
-                self.choices
-                    .iter()
-                    .find(|c| c.id == *id)
-                    .map(|c| c.info.indices.clone())
-                    .ok_or_else(|| anyhow!("watch_source_changed"))
-            })
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect();
-        let output = invoke(
-            "serializeMpd",
-            &self.xml,
-            self.base.as_str(),
-            Some(&serde_json::to_string(&indices)?),
-            Some(&serde_json::to_string(bindings)?),
-            self.limits,
-            cancelled.clone(),
-        )?;
+        let mut indices = Vec::new();
+        for id in ids {
+            let choice = self
+                .choices
+                .iter()
+                .find(|choice| choice.id == *id)
+                .ok_or_else(|| anyhow!("watch_source_changed"))?;
+            indices.extend_from_slice(&choice.info.indices);
+        }
+        let selected = serde_json::to_string(&indices)?;
+        let output = invoke("prepareMpd", self.limits, &cancelled, |prepare| {
+            let List((recipes, project)): List<(String, Function)> =
+                prepare.call((self.xml.as_str(), self.base.as_str(), selected))?;
+            let bindings = {
+                let tracks: Vec<ResolvedTrack> =
+                    serde_json::from_str(&recipes).map_err(|_| anyhow!("watch_mpd_invalid"))?;
+                drop(recipes);
+                validate_tracks(&tracks)?;
+                ensure!(!cancelled(), "watch_source_retired");
+                let ids = bind(&tracks)?;
+                drop(tracks);
+                ensure!(!cancelled(), "watch_source_retired");
+                serde_json::to_string(&ids)?
+            };
+            Ok(project.call((bindings,))?)
+        })?;
         ensure!(
             output.len() <= self.limits.manifest_bytes,
             "watch_manifest_limit"
         );
         Ok(output)
     }
-    pub fn resolve_selected(&self, ids: &[Uuid], cancelled: Cancelled) -> Result<Vec<ResolvedTrack>> {
-        let selected_groups: Vec<Vec<usize>> = ids
-            .iter()
-            .map(|id| {
-                self.choices
-                    .iter()
-                    .find(|c| c.id == *id)
-                    .map(|c| c.info.indices.clone())
-                    .ok_or_else(|| anyhow!("watch_source_changed"))
-            })
-            .collect::<Result<_>>()?;
-        let indices: Vec<usize> = selected_groups.into_iter().flatten().collect();
-        let selected = serde_json::to_string(&indices)?;
-        let result = invoke(
-            "resolveMpd",
-            &self.xml,
-            self.base.as_str(),
-            Some(&selected),
-            None,
-            self.limits,
-            cancelled.clone(),
-        )?;
-        let tracks: Vec<ResolvedTrack> =
-            serde_json::from_str(&result).map_err(|_| anyhow!("watch_mpd_invalid"))?;
-        for track in &tracks {
-            for segment in &track.segments {
+}
+fn validate_tracks(tracks: &[ResolvedTrack]) -> Result<()> {
+    for track in tracks {
+        for segment in &track.segments {
+            ensure!(
+                segment.duration.is_finite() && segment.duration > 0.0,
+                "watch_mpd_invalid"
+            );
+        }
+        for resource in track.resources() {
+            let url = Url::parse(&resource.url).map_err(|_| anyhow!("watch_mpd_invalid"))?;
+            ensure!(
+                matches!(url.scheme(), "http" | "https")
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none(),
+                "watch_resource_unavailable"
+            );
+            if let Some(range) = &resource.range {
                 ensure!(
-                    segment.duration.is_finite()
-                        && segment.duration > 0.0,
-                    "watch_mpd_invalid"
+                    range.length > 0 && range.offset.checked_add(range.length).is_some(),
+                    "invalid_watch_range"
                 );
-            }
-            for resource in track.resources() {
-                let url = Url::parse(&resource.url).map_err(|_| anyhow!("watch_mpd_invalid"))?;
-                ensure!(
-                    matches!(url.scheme(), "http" | "https")
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                        && url.fragment().is_none(),
-                    "watch_resource_unavailable"
-                );
-                if let Some(range) = &resource.range {
-                    ensure!(
-                        range.length > 0 && range.offset.checked_add(range.length).is_some(),
-                        "invalid_watch_range"
-                    );
-                }
             }
         }
-        Ok(tracks)
     }
+    Ok(())
 }
 fn invoke(
     name: &str,
-    xml: &str,
-    base: &str,
-    selected: Option<&str>,
-    bindings: Option<&str>,
     limits: Limits,
-    cancelled: Cancelled,
+    cancelled: &Cancelled,
+    run: impl FnOnce(Function<'_>) -> Result<String>,
 ) -> Result<String> {
     ensure!(!cancelled(), "watch_source_retired");
     let runtime = Runtime::new().map_err(|_| anyhow!("watch_mpd_engine_unavailable"))?;
@@ -219,17 +191,50 @@ fn invoke(
     let context = Context::full(&runtime).map_err(|_| anyhow!("watch_mpd_engine_unavailable"))?;
     #[cfg(test)]
     let weak = runtime.weak();
-    let mut failure = "watch_mpd_invalid";
-    let result = context.with(|ctx| -> rquickjs::Result<String> {
-        let join = Function::new(ctx.clone(), |value: String, base: String| -> String {
-            let base = Url::parse(&base).ok();
-            match Url::options().base_url(base.as_ref()).parse(&value) {
-                Ok(url) => serde_json::json!({"href":url.as_str(),"protocol":format!("{}:",url.scheme())}).to_string(),
-                Err(_) => "null".into(),
+    let result = context.with(|ctx| {
+        let result = load_resolver(&ctx, name)
+            .map_err(anyhow::Error::from)
+            .and_then(run);
+        result.map_err(|error| {
+            if !error.is::<rquickjs::Error>() {
+                return error;
             }
-        })?;
-        ctx.globals().set("__joinURL", join)?;
-        ctx.eval::<(), _>(r#"
+            // JS exceptions may contain source URLs. Only fixed codes cross this boundary.
+            let exception = ctx.catch();
+            let message = exception
+                .as_object()
+                .and_then(|o| o.get::<_, String>("message").ok());
+            if message.as_deref() == Some("unsupported_mpd") {
+                anyhow!("watch_mpd_unsupported")
+            } else {
+                anyhow!("watch_mpd_invalid")
+            }
+        })
+    });
+    drop(context);
+    drop(runtime);
+    #[cfg(test)]
+    assert!(
+        weak.try_ref().is_none(),
+        "operation retained its JS runtime"
+    );
+    ensure!(!cancelled(), "watch_source_retired");
+    result
+}
+fn load_resolver<'js>(ctx: &Ctx<'js>, name: &str) -> rquickjs::Result<Function<'js>> {
+    let join = Function::new(ctx.clone(), |value: String, base: String| -> String {
+        let base = Url::parse(&base).ok();
+        match Url::options().base_url(base.as_ref()).parse(&value) {
+            Ok(url) => {
+                serde_json::json!({"href":url.as_str(),"protocol":format!("{}:",url.scheme())})
+                    .to_string()
+            }
+            Err(_) => "null".into(),
+        }
+    })?;
+    ctx.globals().set("__joinURL", join)?;
+    ctx.eval::<(), _>(
+        r#"
             globalThis.window = globalThis;
             globalThis.URL = class {
                 constructor(value, base) {
@@ -243,37 +248,10 @@ fn invoke(
                     return this.href;
                 }
             };
-        "#)?;
-        ctx.eval::<(), _>(include_str!("resolver.js"))?;
-        let function: Function = ctx.globals().get(name)?;
-        let called = match (selected, bindings) {
-            (Some(selected), Some(bindings)) => function.call((xml, base, selected, bindings)),
-            (Some(selected), None) => function.call((xml, base, selected)),
-            _ => function.call((xml, base)),
-        };
-        if called.is_err() {
-            let exception = ctx.catch();
-            let message = exception
-                .as_object()
-                .and_then(|object| object.get::<_, String>("message").ok());
-            if matches!(message.as_deref(), Some("unsupported_mpd")) {
-                failure = "watch_mpd_unsupported";
-            }
-        }
-        called
-    });
-    drop(context);
-    drop(runtime);
-    #[cfg(test)]
-    assert!(
-        weak.try_ref().is_none(),
-        "operation retained its JS runtime"
-    );
-    if cancelled() {
-        return Err(anyhow!("watch_source_retired"));
-    }
-    // JS exceptions may contain source URLs. Only this fixed code crosses the source boundary.
-    result.map_err(|_| anyhow!(failure))
+        "#,
+    )?;
+    ctx.eval::<(), _>(include_str!("resolver.js"))?;
+    ctx.globals().get(name)
 }
 #[cfg(test)]
 mod tests;
