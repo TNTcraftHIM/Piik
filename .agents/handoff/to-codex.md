@@ -74,7 +74,7 @@ directories and files and Rust's inline test modules:
 | its Native | 1.18 |
 | its App and Server | 0.96 |
 | its page | 0.94 |
-| pion/webrtc | 1.28 |
+| pion/webrtc | 1.26 |
 | str0m | 0.98 |
 | mediasoup | 0.81 |
 | tailscale | 0.80 |
@@ -84,8 +84,9 @@ directories and files and Rust's inline test modules:
 | syncthing | 0.65 |
 | rustls | 0.62 |
 | quinn | 0.53 |
+| Excalidraw | 0.53 |
 | tokio, rust-libp2p | 0.50 |
-| iroh | 0.44 |
+| iroh, the LiveKit server | 0.44 |
 | Sunshine | 0.37 |
 | RustDesk | 0.20 |
 | coturn | 0.12 |
@@ -93,8 +94,7 @@ directories and files and Rust's inline test modules:
 One to one exists among protocol libraries and is the top of their range.
 The Core is above every project counted, and as a product we carry one and
 a half to five times what the products carry (tailscale, syncthing,
-Sunshine, RustDesk). The pion figure leaves out its `pkg/` directory and is
-high by that much. Of our test lines about three quarters
+Sunshine, RustDesk). Of our test lines about three quarters
 build the scene.
 
 What the sources say. Beck, in Fowler's
