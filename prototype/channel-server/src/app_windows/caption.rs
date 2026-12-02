@@ -83,7 +83,10 @@ impl Caption {
                     "systemmenu" => ServiceEvent::Caption(id, WindowAction::SystemMenu),
                     "drag" => ServiceEvent::Caption(id, WindowAction::Drag),
                     "close" => ServiceEvent::Caption(id, WindowAction::Close),
-                    _ => return,
+                    other => match serde_json::from_str(other) {
+                        Ok(motion) => ServiceEvent::Caption(id, WindowAction::Motion(motion)),
+                        Err(_) => return,
+                    },
                 };
                 let _ = events.send_event(event);
             })
@@ -91,6 +94,7 @@ impl Caption {
         super::disable_drag_regions(&view);
         view.load_html(
             &CAPTION
+                .replace("__PIIK_CAPTION_TOUCH__", super::CAPTION_TOUCH)
                 .replace("__PIIK_PALETTE__", PALETTE)
                 .replace("__PIIK_TYPOGRAPHY__", TYPOGRAPHY)
                 .replace("__PIIK_MODAL_BACKDROP__", MODAL_BACKDROP)
@@ -177,6 +181,15 @@ pub(super) fn window_size(
 
 pub(super) fn apply(window: &Window, action: &WindowAction) {
     match action {
+        WindowAction::Motion(super::CaptionMotion::CaptionMove { dx, dy }) => {
+            if !window.is_maximized() && window.fullscreen().is_none() {
+                if let Ok(mut position) = window.outer_position() {
+                    position.x = position.x.saturating_add(*dx);
+                    position.y = position.y.saturating_add(*dy);
+                    window.set_outer_position(position);
+                }
+            }
+        }
         WindowAction::Minimize => window.set_minimized(true),
         WindowAction::Maximize => window.set_maximized(!window.is_maximized()),
         WindowAction::SystemMenu => {

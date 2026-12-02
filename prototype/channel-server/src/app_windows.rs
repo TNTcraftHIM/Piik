@@ -45,6 +45,7 @@ use wry::{
 };
 
 const CONTROLS: &str = include_str!("../../../src/client/ui/window-controls.json");
+const CAPTION_TOUCH: &str = include_str!("../../../src/client/ui/caption-touch.js");
 const CAPTION: &str = include_str!("../../../src/client/ui/native-window-caption.html");
 const MODAL_BACKDROP: &str = include_str!("../../../src/client/ui/modal-backdrop.css");
 const TYPOGRAPHY: &str = include_str!("../../../src/client/ui/typography.css");
@@ -148,8 +149,15 @@ enum ContentMessage {
     SystemMenu,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum CaptionMotion {
+    CaptionMove { dx: i32, dy: i32 },
+}
+
 #[derive(Clone)]
 enum WindowAction {
+    Motion(CaptionMotion),
     SystemMenu,
     Minimize,
     Maximize,
@@ -728,6 +736,10 @@ impl MainWindow {
                 }
                 if let Ok(message) = serde_json::from_str::<reveal::Request>(request.body()) {
                     let _ = content_events.send_event(ServiceEvent::Reveal(message, request.uri().to_string(), ipc_document.get()));
+                    return;
+                }
+                if let Ok(motion) = serde_json::from_str::<CaptionMotion>(request.body()) {
+                    let _ = content_events.send_event(ServiceEvent::Caption(id, WindowAction::Motion(motion)));
                     return;
                 }
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {

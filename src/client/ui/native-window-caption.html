@@ -10,7 +10,7 @@ __PIIK_MODAL_BACKDROP__
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body { color: var(--ink); font: var(--type-caption-size)/var(--type-caption-line) var(--font); display: flex; align-items: center; user-select: none; }
-body[data-standalone] { background: var(--wall); }
+body[data-standalone] { touch-action: none; background: var(--wall); }
 body[data-panel] { background: var(--paper); }
 .title { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 16px 8px; font-weight: var(--type-weight-strong); }
 body[data-standalone] .title { display: block; flex: 1; }
@@ -27,11 +27,13 @@ button:last-child:hover { background: var(--danger); color: var(--primary-ink); 
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
 <span class="title"></span><div class="controls"></div>
-<script>
+<script type="module">
 const controls = __PIIK_WINDOW_CONTROLS__;
 let language = 'en';
 let maximized = false;
+__PIIK_CAPTION_TOUCH__
 if (window.piikCaptionStandalone) {
+  installCaptionTouch(document.body, ".controls");
   document.body.dataset.standalone = '';
   // The host moves the window; a CSS drag region would load its window thread.
   addEventListener('mousedown', event => {

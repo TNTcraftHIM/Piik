@@ -338,7 +338,10 @@ impl Prompt {
                     "deny" => ServiceEvent::PermissionDecision(id, false),
                     "systemmenu" => ServiceEvent::Caption(id, super::WindowAction::SystemMenu),
                     "drag" => ServiceEvent::Caption(id, super::WindowAction::Drag),
-                    _ => return,
+                    other => match serde_json::from_str(other) {
+                        Ok(motion) => ServiceEvent::Caption(id, super::WindowAction::Motion(motion)),
+                        Err(_) => return,
+                    },
                 };
                 let _ = events.send_event(event);
             })
@@ -346,6 +349,7 @@ impl Prompt {
         super::disable_drag_regions(&webview);
         webview.load_html(
             &DOCUMENT
+                .replace("__PIIK_CAPTION_TOUCH__", super::CAPTION_TOUCH)
                 .replace("__PIIK_PALETTE__", PALETTE)
                 .replace("__PIIK_TYPOGRAPHY__", TYPOGRAPHY)
                 .replace("__PIIK_BUTTONS__", BUTTONS)

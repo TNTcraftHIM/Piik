@@ -68,8 +68,6 @@ maintenance line.
   package, including modal surfaces and maximize/restore.
   Verify shared typography and the setup action
   through the actual Native windows.
-  Restore touch dragging with host-owned gestures. CSS drag regions are
-  disabled.
 - [ ] **Missing chat thumbnails.** On the reporting setup, trace the message
   through stored history, media clearing and rendering. Check whether the
   failure affects older history, new messages or both.
