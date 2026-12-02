@@ -117,6 +117,7 @@ export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
     // Without picture topology, a sample may be the App's local display hop.
     return [{ key: `${sample.ownerSessionId}/${sample.flowId}/${sample.metrics.rtpStatsId}`, connectionId: sample.connectionId,
       media: publication.kind === "voice" ? "audio" : "video", direction: sample.direction,
+      note: sample.sampleAgeMs === undefined ? undefined : t("connection.streamSampleAge", { ms: String(Math.round(sample.sampleAgeMs)) }),
       route: topology && !localDisplay ? hopRoute(topology, from, to) : undefined, label, metrics,
       detailOnly: publication.kind === "screen" && !topology?.screen || !!localDisplay || !sample.selected || undefined }];
   });

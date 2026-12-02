@@ -17,7 +17,7 @@ export function RoomReactionGrid({ reactionIds, canSend, onSend, compact = false
   compact?: boolean;
 }) {
   const { t } = useCopy();
-  return <div className={`lr-reaction-grid${compact ? " is-compact" : ""}`}>
+  return <div className={`lr-reaction-grid${compact ? " is-compact" : ""}`} data-tooltip-controls>
     {reactionIds.map(reaction => <Tooltip key={reaction} text={t(`interaction.reaction.${reaction}`)}><button type="button"
       className={`lr-btn is-compact is-quiet lr-reaction-option${isThrow(reaction) ? " is-prop" : ""}`}
       aria-label={t(`interaction.reaction.${reaction}`)} aria-disabled={!canSend}

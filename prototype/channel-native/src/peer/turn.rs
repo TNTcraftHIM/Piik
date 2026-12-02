@@ -3,8 +3,8 @@ use super::discovery::{IceServerUrl, IceTransport};
 #[path = "turn_stream.rs"]
 mod stream;
 use super::*;
-use futures_util::{stream::FuturesUnordered, StreamExt};
-use rtc_shared::{error::Error, TaggedBytesMut, TransportContext, TransportProtocol};
+use futures_util::{StreamExt, stream::FuturesUnordered};
+use rtc_shared::{TaggedBytesMut, TransportContext, TransportProtocol, error::Error};
 use rtc_stun::message::TransactionId;
 use rtc_turn::client::{Client, ClientConfig, Event as ClientEvent};
 use sansio::Protocol as _;
@@ -19,7 +19,10 @@ pub(super) fn setup(handle: Transport, config: Setup) -> impl std::future::Futur
     let source = handle.candidate_source();
     async move {
         let _source = source;
-        setup_with(handle, config, |host, port| tokio::net::lookup_host((host, port))).await;
+        setup_with(handle, config, |host, port| {
+            tokio::net::lookup_host((host, port))
+        })
+        .await;
     }
 }
 
@@ -400,13 +403,30 @@ mod tests {
     use crate::peer::{server_udp::ServerUdp, tests::support::endpoint};
     use rtc_stun::{
         attributes::{ATTR_NONCE, ATTR_REALM},
+        integrity::MessageIntegrity,
         message::*,
         textattrs::TextAttribute,
     };
     use rtc_turn::proto::{
-        lifetime::{Lifetime, DEFAULT_LIFETIME},
+        lifetime::{DEFAULT_LIFETIME, Lifetime},
         relayaddr::RelayedAddress,
     };
+
+    const USERNAME: &str = "user";
+    const REALM: &str = "test";
+    const PASSWORD: &str = "pwd";
+
+    fn sign_response(response: &mut Message) -> Result<()> {
+        let provider = rtc_crypto::default_provider()?;
+        MessageIntegrity::new_long_term_integrity_with_provider(
+            USERNAME.into(),
+            REALM.into(),
+            PASSWORD.into(),
+            provider.crypto(),
+        )?
+        .add_to(response)?;
+        Ok(())
+    }
 
     async fn allocation(socket: &UdpSocket, relay: Option<SocketAddr>) -> Result<()> {
         let mut buffer = [0; 2048];
@@ -424,7 +444,7 @@ mod tests {
                     Box::new(request.transaction_id),
                     Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE)),
                     Box::new(rtc_stun::error_code::CODE_UNAUTHORIZED),
-                    Box::new(TextAttribute::new(ATTR_REALM, "test".into())),
+                    Box::new(TextAttribute::new(ATTR_REALM, REALM.into())),
                     Box::new(TextAttribute::new(ATTR_NONCE, "nonce".into())),
                 ])?;
             } else if let Some(addr) = relay {
@@ -437,6 +457,7 @@ mod tests {
                     }),
                     Box::new(Lifetime(DEFAULT_LIFETIME)),
                 ])?;
+                sign_response(&mut response)?;
             } else {
                 response.build(&[
                     Box::new(request.transaction_id),
@@ -495,6 +516,8 @@ mod tests {
                     ])?;
                     if class == CLASS_ERROR_RESPONSE {
                         rtc_stun::error_code::CODE_FORBIDDEN.add_to(&mut response)?;
+                    } else {
+                        sign_response(&mut response)?;
                     }
                     socket.send_to(&response.raw, from).await?;
                 }
@@ -568,8 +591,8 @@ mod tests {
         .await?;
         let mut ice = IceServer::default();
         ice.urls.push("turn:relay.invalid".into());
-        ice.username = "user".into();
-        ice.credential = "pwd".into();
+        ice.username = USERNAME.into();
+        ice.credential = PASSWORD.into();
         let config = Setup {
             ready,
             urls: super::super::discovery::urls(&[ice]),

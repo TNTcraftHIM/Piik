@@ -23,7 +23,7 @@ piik-channel-mpd = { path = "../channel-mpd" }
 m3u8-rs = "=6.0.1"
 piik-channel-core = { path = "../channel-core", features = ["sqlite"] }
 piik-channel-native = { path = "../channel-native", default-features = false }
-rtc-stun = "=0.21.1"
+rtc-stun = "=0.21.2"
 anyhow = "1"
 crossterm = { version = "=0.29.0", default-features = false, features = ["events", "windows"] }
 base64ct = { version = "=1.8.3", features = ["alloc"] }

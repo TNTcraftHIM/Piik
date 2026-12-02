@@ -39,12 +39,6 @@ struct Directions {
     rooms: BTreeSet<String>,
 }
 
-impl Directions {
-    fn has_lease(&self) -> bool {
-        !(self.forward.is_empty() && self.reverse.is_empty() && self.rooms.is_empty())
-    }
-}
-
 #[derive(Clone, PartialEq)]
 struct Pair {
     id: Uuid,
@@ -349,7 +343,7 @@ impl TransportBook {
             if self
                 .pairs
                 .get(&key)
-                .is_some_and(|p| p.interest == Interest::Recovering && !p.flows.has_lease())
+                .is_some_and(|p| p.interest == Interest::Recovering)
             {
                 self.release(key);
             }

@@ -38,7 +38,7 @@ export function collectNativeConnectionMetrics(report: NativeConnectionMetrics, 
         audioJitterMs: stream.jitterMs } : { codec: stream.codec }),
     };
     previous.set(key, { timestamp: stream.sampleTimestampMs, bytes: stream.bytes, codec: stream.codec, bitrate, frames, fps });
-    return { ownerSessionId: report.sessionId, connectionId: connection.connectionId, selected: stream.selected,
+    return { sampleAgeMs: stream.ageMs, ownerSessionId: report.sessionId, connectionId: connection.connectionId, selected: stream.selected,
       pairId: connection.pairId, peerId: connection.peerId, flowId: stream.flowId, publicationId: stream.publicationId,
       direction: stream.direction, media: stream.media, metrics };
   }));

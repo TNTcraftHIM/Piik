@@ -21,6 +21,18 @@
     }
   },
   {
+    "name": "prepare-automatic",
+    "command": {
+      "type": "page_media_prepare_mpd",
+      "pageId": "c12ee2dc-6e5f-4d9e-9906-c7cf7243d90e",
+      "sourceId": "37d9d97c-6b56-46d1-b337-f6c2aaa5f24f",
+      "videoId": "d59d3660-c3f2-44ac-aa21-8568fa49be8b",
+      "audioId": "865146c1-bd3b-411b-9b6a-104cacd62a6a",
+      "id": "3803ba01-1697-4824-8ace-329e8a38b151",
+      "automatic": true
+    }
+  },
+  {
     "name": "inspect",
     "command": {
       "type": "page_media_resource",

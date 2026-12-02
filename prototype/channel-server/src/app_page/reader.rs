@@ -23,10 +23,13 @@ pub(super) fn memory_read(bytes: &[u8], mime: &str, offset: u64, length: Option<
         None if offset == 0 && mime == "application/vnd.apple.mpegurl" => bytes.len(),
         None => bail!("invalid_watch_range"),
     };
+    let mut output = Vec::new();
+    output.try_reserve_exact(end - start)?;
+    output.extend_from_slice(&bytes[start..end]);
     Ok(ReadResult {
         media_type: Some(mime.to_owned()),
         total_size: Some(bytes.len() as u64),
-        bytes: bytes[start..end].to_vec(),
+        bytes: output,
         eof: end == bytes.len(),
     })
 }
@@ -266,7 +269,10 @@ impl OriginReader {
                 );
                 let snapshot = match snapshot {
                     Some(snapshot) if !snapshot.live => snapshot,
-                    _ => self.playlist(id, &url, reload).await?,
+                    previous => {
+                        drop(previous);
+                        self.playlist(id, &url, reload).await?
+                    }
                 };
                 ensure!(
                     !snapshot.live || length.is_none(),
@@ -433,6 +439,7 @@ impl OriginReader {
                 self.context.format != Format::Dash || bytes.len() + chunk.len() <= MAX_MPD,
                 "watch_manifest_limit"
             );
+            bytes.try_reserve(chunk.len())?;
             bytes.extend_from_slice(&chunk);
         }
         Ok((resolved_url, bytes))

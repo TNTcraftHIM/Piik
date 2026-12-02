@@ -10,12 +10,12 @@ fn limits() -> Limits {
 fn base() -> Url {
     Url::parse("https://owned.invalid/root.mpd").unwrap()
 }
-fn bindings(tracks: &[ResolvedTrack]) -> Result<BTreeMap<String, Uuid>> {
+fn bindings(tracks: &[ResolvedTrack]) -> Result<(BTreeMap<String, Uuid>, ())> {
     let mut ids = BTreeMap::new();
     for resource in tracks.iter().flat_map(ResolvedTrack::resources) {
         ids.entry(resource.url.clone()).or_insert_with(Uuid::new_v4);
     }
-    Ok(ids)
+    Ok((ids, ()))
 }
 #[test]
 fn opaque_selected_resources_and_static_input_remain_source_owned() {
@@ -39,7 +39,7 @@ fn opaque_selected_resources_and_static_input_remain_source_owned() {
         })
         .map(|c| c.id)
         .collect();
-    doc.prepare_selected(&selected, Arc::new(|| false), |tracks| {
+    doc.project_selected(&selected, Arc::new(|| false), |tracks| {
         assert_eq!(tracks.len(), 2);
         assert_eq!(tracks.iter().map(|t| t.segments.len()).sum::<usize>(), 318);
         assert!(tracks.iter().flat_map(ResolvedTrack::resources).all(|r| !r.url.contains("8000k")));
@@ -48,7 +48,7 @@ fn opaque_selected_resources_and_static_input_remain_source_owned() {
     let replacement =
         MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false)).unwrap();
     assert!(replacement
-        .prepare_selected(&selected, Arc::new(|| false), bindings)
+        .project_selected(&selected, Arc::new(|| false), bindings)
         .err()
         .unwrap()
         .to_string()
@@ -112,9 +112,9 @@ fn logical_tracks_cover_all_periods_and_serialize_selected_closure() {
             .unwrap()
             .id
     });
-    let denied = doc.prepare_selected(&ids, Arc::new(|| false), |_| anyhow::bail!("watch_resource_limit"));
+    let denied = doc.project_selected::<()>(&ids, Arc::new(|| false), |_| anyhow::bail!("watch_resource_limit"));
     assert_eq!(denied.unwrap_err().to_string(), "watch_resource_limit");
-    let xml = doc.prepare_selected(&ids, Arc::new(|| false), |tracks| {
+    let (_, xml) = doc.project_selected(&ids, Arc::new(|| false), |tracks| {
         assert_eq!(tracks.len(), 10);
         bindings(tracks)
     }).unwrap();
@@ -168,9 +168,9 @@ fn viewer_manifest_projects_playback_metadata() {
         assert_ne!(xml, fixture);
         let doc = MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false))?;
         let ids = [doc.choices()[0].id];
-        doc.prepare_selected(&ids, Arc::new(|| false), bindings)
+        doc.project_selected(&ids, Arc::new(|| false), bindings)
     };
-    let output = serialize(r#"<!--fixture-note--><ProgramInformation><Title>fixture-title</Title></ProgramInformation><EventStream schemeIdUri="urn:fixture:event"/><ext:Annotation xmlns:ext="urn:fixture:ext">fixture-extension</ext:Annotation>"#).unwrap();
+    let (_, output) = serialize(r#"<!--fixture-note--><ProgramInformation><Title>fixture-title</Title></ProgramInformation><EventStream schemeIdUri="urn:fixture:event"/><ext:Annotation xmlns:ext="urn:fixture:ext">fixture-extension</ext:Annotation>"#).unwrap();
     for marker in [
         "fixture-note",
         "fixture-title",
@@ -181,4 +181,84 @@ fn viewer_manifest_projects_playback_metadata() {
     }
     assert_eq!(serialize(r#"<EssentialProperty schemeIdUri="urn:fixture:unsupported"/>"#).unwrap_err().to_string(),
         "watch_mpd_unsupported");
+}
+
+#[test]
+fn automatic_tracks_keep_equivalent_representations_in_every_period() -> Result<()> {
+    let doc = MpdSnapshot::inspect(
+        Uuid::new_v4(),
+        include_str!("../fixtures/auto-alternatives.mpd").into(),
+        base(),
+        limits(),
+        Arc::new(|| false),
+    )?;
+    let id = |label: &str| doc.choices().iter().find(|c| c.info.label == label).unwrap().id;
+    let video = id("avc");
+    let audio = id("aac");
+    let selected = doc.select_tracks(video, Some(audio), true)?;
+    assert_eq!(selected, vec![video, id("av1"), audio, id("opus")]);
+    let unknown = id("unknown");
+    assert_eq!(doc.select_tracks(unknown, None, true)?, [unknown]);
+    let (_, manifest) = doc.project_selected(&selected, Arc::new(|| false), bindings)?;
+    assert_eq!(manifest.matches("<Representation ").count(), 8);
+    assert!(manifest.contains("av01.0.08M.08") && manifest.contains("opus"));
+    assert_eq!(doc.select_tracks(video, Some(audio), false)?, [video, audio]);
+    assert_eq!(doc.select_tracks(video, None, false)?, [video]);
+    assert_eq!(doc.select_tracks(video, None, true)?, [video, id("av1")]);
+    Ok(())
+}
+
+#[test]
+fn oversized_automatic_projection_admits_only_default_resources() -> Result<()> {
+    let xml = include_str!("../fixtures/oversized-alternatives.mpd");
+    let stop: Cancelled = Arc::new(|| false);
+    let doc = MpdSnapshot::inspect(Uuid::new_v4(), xml.into(), base(), limits(), stop.clone())?;
+    let anchor = doc.choices()[0].id;
+    let selected = doc.select_tracks(anchor, None, true)?;
+    let bind = |tracks: &[ResolvedTrack]| {
+        let (ids, ()) = bindings(tracks)?;
+        Ok((ids.clone(), ids))
+    };
+    let (resources, manifest) = doc.project_for_playback(&selected, &[anchor], stop.clone(), bind)?;
+    assert_eq!(resources.len(), 9035);
+    assert!(resources.keys().all(|url| url.contains("avc")));
+    assert!(manifest.contains("avc1.4d401f") && !manifest.contains("av01.0.08M.08"));
+    let attempts = AtomicUsize::new(0);
+    let error = doc.project_for_playback(&selected, &selected, stop, |tracks| {
+        attempts.fetch_add(1, Ordering::Relaxed);
+        bind(tracks)
+    }).unwrap_err();
+    assert_eq!(error.to_string(), "watch_manifest_limit");
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn automatic_projection_drops_expanded_bindings_at_resource_capacity() -> Result<()> {
+    let fixture = include_str!("../fixtures/oversized-alternatives.mpd");
+    let extra = r#"<Representation id="vp9" width="1280" height="720" bandwidth="400000" codecs="vp09.00.31.08"/><Representation id="hevc" width="1280" height="720" bandwidth="300000" codecs="hvc1.1.6.L93.B0"/>"#;
+    let xml = fixture.replacen("</AdaptationSet>", &format!("{extra}</AdaptationSet>"), 1);
+    let stop: Cancelled = Arc::new(|| false);
+    let doc = MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), stop.clone())?;
+    let anchor = doc.choices()[0].id;
+    let selected = doc.select_tracks(anchor, None, true)?;
+    assert_eq!(selected.len(), 4);
+    let attempts = std::cell::RefCell::new(Vec::new());
+    let (resources, manifest) = doc.project_for_playback(&selected, &[anchor], stop, |tracks| {
+        let mut ids = BTreeMap::new();
+        for resource in tracks.iter().flat_map(ResolvedTrack::resources) {
+            ids.entry(resource.url.clone()).or_insert_with(Uuid::new_v4);
+            if ids.len() == 32768 {
+                attempts.borrow_mut().push(ids.len());
+                anyhow::bail!("watch_resource_limit");
+            }
+        }
+        attempts.borrow_mut().push(ids.len());
+        Ok((ids.clone(), ids))
+    })?;
+    assert_eq!(attempts.into_inner(), [32768, 9035]);
+    assert_eq!(resources.len(), 9035);
+    assert!(resources.keys().all(|url| url.contains("avc")));
+    assert_eq!(manifest.matches("<Representation ").count(), 1);
+    Ok(())
 }

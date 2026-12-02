@@ -64,9 +64,9 @@ str0m = { version = "=0.26.0", git = "https://github.com/TNTcraftHIM/str0m", rev
 rtc-rtp = "=0.21.2"
 rtc-shared = { version = "=0.21.2", default-features = false, features = ["marshal"] }
 url = "=2.5.9"
-rtc-stun = "=0.21.1"
-rtc-turn = "=0.21.1"
-rtc-crypto = { version = "=0.21.1", default-features = false, features = ["crypto-ring"] }
+rtc-stun = "=0.21.2"
+rtc-turn = "=0.21.2"
+rtc-crypto = { version = "=0.21.2", default-features = false, features = ["crypto-ring"] }
 sansio = "1"
 portmapper = { version = "=0.20.0", git = "https://github.com/TNTcraftHIM/net-tools", rev = "d13e83360e917a63dfad6ed6254757542f7a45f9", default-features = false }
 netwatch = { version = "=0.20.0", git = "https://github.com/TNTcraftHIM/net-tools", rev = "d13e83360e917a63dfad6ed6254757542f7a45f9" }

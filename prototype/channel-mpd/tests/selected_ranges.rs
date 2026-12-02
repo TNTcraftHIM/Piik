@@ -35,10 +35,10 @@ fn selected_segment_base_ranges_match_actual_shaka_reads_and_retired_choices_do_
         ("video_144p_96k_vp9.webm", 310, 243, 0, 310),
         ("audio_de_2c_128k_aac.mp4", 786, 212, 0, 786),
     ];
-    let mut reads = Vec::new();
-    old.prepare_selected(&ids, cancelled.clone(), |tracks| {
+    let (reads, _) = old.project_for_playback(&ids, &ids, cancelled.clone(), |tracks| {
         assert_eq!(tracks.len(), 2);
         let mut resources = BTreeMap::new();
+        let mut reads = Vec::new();
         for (track, (file, index_offset, index_length, init_offset, init_length)) in
             tracks.iter().zip(expected)
         {
@@ -65,22 +65,22 @@ fn selected_segment_base_ranges_match_actual_shaka_reads_and_retired_choices_do_
             }
         }
         assert_eq!(resources.len(), 2);
-        Ok(resources)
+        Ok((resources, reads))
     })?;
     assert_eq!(reads.len(), 4);
     assert_eq!(reads.iter().map(|r| r.2).sum::<u64>(), 1551);
-    let retired = old.prepare_selected(&ids, cancelled.clone(), |_| {
+    let retired = old.project_for_playback(&ids, &ids, cancelled.clone(), |_| {
         stopped.store(true, Ordering::Relaxed);
-        Ok(BTreeMap::new())
+        Ok((BTreeMap::new(), ()))
     });
     assert_eq!(retired.unwrap_err().to_string(), "watch_source_retired");
     assert!(
-        matches!(old.prepare_selected(&ids, cancelled.clone(), |_| unreachable!()), Err(error) if error.to_string() == "watch_source_retired")
+        matches!(old.project_for_playback::<()>(&ids, &ids, cancelled.clone(), |_| unreachable!()), Err(error) if error.to_string() == "watch_source_retired")
     );
     let next = MpdSnapshot::inspect(Uuid::new_v4(), xml.into(), base, limits, Arc::new(|| false))?;
     assert_ne!(next.source_id, old_root);
     assert!(
-        matches!(next.prepare_selected(&ids, Arc::new(|| false), |_| unreachable!()), Err(error) if error.to_string() == "watch_source_changed")
+        matches!(next.project_for_playback::<()>(&ids, &ids, Arc::new(|| false), |_| unreachable!()), Err(error) if error.to_string() == "watch_source_changed")
     );
     Ok(())
 }

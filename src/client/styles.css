@@ -703,8 +703,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-help .lr-app-connect-optional { color: var(--muted); font-size: 12px; margin-bottom: 0; }
 @media (prefers-reduced-motion: reduce) { .lr-anchored-card:popover-open { animation: none; } }
 .lr-help-content header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 2px 14px; }
-.lr-help-content header strong { font-size: 14px; }
-.lr-help-content header :is(a, span) { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.lr-help-content header strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.lr-help-content header :is(a, span) { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .lr-help-content header a { text-underline-offset: 3px; }
 .lr-help-content nav { display: grid; gap: 4px; }
 .lr-help-content nav .lr-btn { width: 100%; justify-content: flex-start; }

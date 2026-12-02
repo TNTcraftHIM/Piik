@@ -807,6 +807,9 @@ impl Engine {
             return Ok(self.fail_range(&extent, "invalid_response"));
         }
         let (reply, _) = range.partial.get_or_insert((described, header.length));
+        if reply.bytes.try_reserve(bytes.len()).is_err() {
+            return Ok(self.fail_range(&extent, "source_failed"));
+        }
         reply.bytes.extend_from_slice(bytes);
         if reply.bytes.len() < header.length {
             return Ok(Vec::new());

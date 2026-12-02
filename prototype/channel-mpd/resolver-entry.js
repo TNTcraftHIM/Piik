@@ -24,12 +24,17 @@ function document(xml, uri) {
       )
         throw Error("unsupported_mpd");
   let ordinal = 0;
+  const groups = [];
   for (const p of children(root, "Period"))
-    for (const a of children(p, "AdaptationSet"))
-      for (const r of children(a, "Representation"))
+    for (const a of children(p, "AdaptationSet")) {
+      const group = ordinal;
+      for (const r of children(a, "Representation")) {
+        groups.push(group);
         r.setAttribute("piikSourceNode", String(ordinal++));
+      }
+    }
   const inherited = inheritAttributes(root, { manifestUri: uri });
-  return { root, inherited };
+  return { root, inherited, groups };
 }
 const positive = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 function catalog(d) {
@@ -97,6 +102,8 @@ function catalog(d) {
     return [
       {
         indices,
+        groups: values.map((a) => d.groups[Number(a.piikSourceNode)]),
+        heights: kind === "video" ? values.map((a) => positive(a.height)) : [],
         kind,
         label: first.label || first.id || "",
         mimeType: first.mimeType,

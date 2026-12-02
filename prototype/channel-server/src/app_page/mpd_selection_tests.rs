@@ -23,7 +23,9 @@ async fn owned_manifest(
     if request.uri().path().ends_with(".mpd") {
         Response::builder()
             .header("content-type", "application/dash+xml")
-            .body(Body::from(CLEAR_MPD))
+            .body(Body::from(if request.uri().path() == "/a/manifest.mpd" {
+                include_str!("../../../channel-mpd/fixtures/oversized-alternatives.mpd")
+            } else { CLEAR_MPD }))
             .unwrap()
     } else {
         panic!(
@@ -146,7 +148,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     }
     let (source_a, video_a, audio_a) = selection(&a);
     connection
-        .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), host.clone())?
+        .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), true, host.clone())?
         .await?;
     let root_a = connection.scoped_source(page, None).unwrap().resource_id;
     assert_ne!(root_a, source_a);
@@ -154,7 +156,9 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
         .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
         .await?;
     let manifest = Base64::decode_vec(before["bytesBase64"].as_str().unwrap()).unwrap();
-    assert!(!manifest.is_empty());
+    let prefix = std::str::from_utf8(&manifest)?;
+    assert!(prefix.contains("avc1.4d401f"));
+    assert_eq!(registrations.load(Ordering::SeqCst), 1);
     let b = connection
         .inspect_mpd(page, None, choice_b, Uuid::new_v4())?
         .await?;
@@ -162,10 +166,10 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert_ne!(source_a, source_b);
     assert_ne!(video_a, video_b);
     assert!(
-        matches!(connection.prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), host.clone()), Err(e) if e.to_string() == "watch_source_changed")
+        matches!(connection.prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), false, host.clone()), Err(e) if e.to_string() == "watch_source_changed")
     );
     assert!(
-        matches!(connection.prepare_mpd_media(page, None, source_b, video_a, Some(audio_b), host.clone()), Err(e) if e.to_string() == "watch_source_changed")
+        matches!(connection.prepare_mpd_media(page, None, source_b, video_a, Some(audio_b), false, host.clone()), Err(e) if e.to_string() == "watch_source_changed")
     );
     assert_eq!(registrations.load(Ordering::SeqCst), 1);
     let still_a = connection
@@ -173,7 +177,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
         .await?;
     assert_eq!(still_a["bytesBase64"], before["bytesBase64"]);
     assert!(
-        matches!(connection.prepare_mpd_media(page, None, source_b, video_b, Some(audio_b), host.clone()), Err(e) if e.to_string() == "watch_source_busy")
+        matches!(connection.prepare_mpd_media(page, None, source_b, video_b, Some(audio_b), false, host.clone()), Err(e) if e.to_string() == "watch_source_busy")
     );
     assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
     // Both players live inside the same document.
@@ -183,7 +187,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     let (candidate_source, candidate_video, candidate_audio) = selection(&candidate);
     assert_ne!(candidate_source, source_b);
     assert!(
-        matches!(connection.prepare_mpd_media(page, Some(candidate_page), source_b, video_b, Some(audio_b), host.clone()), Err(e) if e.to_string() == "watch_source_changed")
+        matches!(connection.prepare_mpd_media(page, Some(candidate_page), source_b, video_b, Some(audio_b), false, host.clone()), Err(e) if e.to_string() == "watch_source_changed")
     );
     let failed = connection
         .prepare_mpd_media(
@@ -191,6 +195,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
             candidate_source,
             candidate_video,
             Some(candidate_audio),
+            false,
             host.clone(),
         )?
         .await
@@ -214,6 +219,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
             candidate_source,
             candidate_video,
             None,
+            false,
             host.clone(),
         )?
         .await?;

@@ -70,7 +70,7 @@
 }
 .c3-share-list:popover-open { display: grid; gap: 8px; }
 .c3-share-list .c3-share-actions { justify-content: start; }
-.c3-share-list > .c3-share-feedback[data-share-row] { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.c3-share-list > .c3-share-feedback[data-share-row]:has(~ .c3-share-feedback[data-share-row]) { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .c3-share-dock .c3-share-feedback[data-share-row] .c3-share-wait { margin: 0; }
 .c3-watch-forward-settings { padding: 16px 18px; }
 .c3-external-input, .c3-external-input-field { display: grid; gap: 10px; min-width: 0; }

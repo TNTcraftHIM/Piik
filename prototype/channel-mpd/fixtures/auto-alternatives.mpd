@@ -1,0 +1,58 @@
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT8S" minBufferTime="PT1S">
+  <Period id="0" start="PT0S" duration="PT4S">
+    <AdaptationSet mimeType="video/mp4">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="avc" bandwidth="400000" codecs="avc1.4d401f" height="720" width="1280"/>
+      <Representation id="av1" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
+      <Representation id="grows" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
+      <Representation id="unknown" bandwidth="400000" codecs="av01.0.08M.08" width="1280"/>
+      <Representation id="hd" bandwidth="400000" codecs="avc1.4d401f" height="1080" width="1920"/>
+      <Representation id="moves" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
+    </AdaptationSet>
+    <AdaptationSet mimeType="video/mp4">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="alternate"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="angle" bandwidth="400000" codecs="avc1.4d401f" height="720" width="1280"/>
+    </AdaptationSet>
+    <AdaptationSet mimeType="audio/mp4" lang="en">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="aac" bandwidth="64000" codecs="mp4a.40.2"/>
+      <Representation id="opus" bandwidth="64000" codecs="opus"/>
+    </AdaptationSet>
+    <AdaptationSet mimeType="audio/mp4" lang="en">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="commentary"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="comment" bandwidth="64000" codecs="mp4a.40.2"/>
+    </AdaptationSet>
+  </Period>
+  <Period id="1" start="PT4S" duration="PT4S">
+    <AdaptationSet mimeType="video/mp4">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="avc" bandwidth="400000" codecs="avc1.4d401f" height="720" width="1280"/>
+      <Representation id="av1" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
+      <Representation id="grows" bandwidth="400000" codecs="av01.0.08M.08" height="2160" width="1280"/>
+      <Representation id="unknown" bandwidth="400000" codecs="av01.0.08M.08" width="1280"/>
+      <Representation id="hd" bandwidth="400000" codecs="avc1.4d401f" height="1080" width="1920"/>
+    </AdaptationSet>
+    <AdaptationSet mimeType="video/mp4">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="alternate"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="angle" bandwidth="400000" codecs="avc1.4d401f" height="720" width="1280"/>
+      <Representation id="moves" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
+    </AdaptationSet>
+    <AdaptationSet mimeType="audio/mp4" lang="en">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="aac" bandwidth="64000" codecs="mp4a.40.2"/>
+      <Representation id="opus" bandwidth="64000" codecs="opus"/>
+    </AdaptationSet>
+    <AdaptationSet mimeType="audio/mp4" lang="en">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="commentary"/>
+      <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+      <Representation id="comment" bandwidth="64000" codecs="mp4a.40.2"/>
+    </AdaptationSet>
+  </Period>
+</MPD>
