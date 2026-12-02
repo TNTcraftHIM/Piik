@@ -69,7 +69,10 @@ reintroducing permanent loading HTML or an agent-name/version test.
 The clean DTLS port is prepared against official `d4996554`, using upstream's
 actual outbound-address owner. The same late-candidate regression fails pristine
 and passes the port. Forty-three focused upstream checks and formatting passed.
-The three-file patch and PR draft are ready; no upstream PR has been submitted.
+The repair is submitted as [upstream PR #1217](https://github.com/algesten/str0m/pull/1217),
+with its regression and the required numbered changelog entry. The pinned Piik
+repair remains separate from the current-upstream port until an accepted release
+can replace the temporary pin.
 
 Your next owner diagram, pacing, codec-operation, whole-site-loss, R018 and R030
 work retain their scope. The App capture plan is ready after Stage operations.
