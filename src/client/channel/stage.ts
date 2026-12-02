@@ -2,7 +2,7 @@ import { CaptureQualityRollbackError } from "./media";
 import type { AppPage, ChannelApp } from "./app-link";
 import type { EncodingExecution } from "../native/wire";
 import type { CommentaryInput, HostAudio } from "../media/host-audio";
-import { supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import type { BrowserVideoCodecMode, BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
@@ -66,6 +66,8 @@ interface ScreenCaptureEffects {
   local(id: string): { readonly kind: "screen" | "voice"; readonly audio?: HostAudio } | undefined;
   app(): ChannelApp | undefined;
   configureQuality(id: string, profile: QualityProfile, current: () => boolean): Promise<void>;
+  configureAudio(id: string, bitrate: number): Promise<void>;
+  rememberAudioBitrate(bitrate: number): void;
   retire(id: string): Promise<void>;
   rememberQuality(profile: QualityProfile): void;
 }
@@ -191,6 +193,90 @@ export class Stage {
     };
     settle(apply());
     return promise;
+  }
+
+  sourceAudio(publicationId: string) {
+    const share = this.screens.get(publicationId);
+    if (!share) return undefined;
+    const local = this.capture.local(publicationId);
+    const app = this.capture.app();
+    const canMute = !!local?.audio?.outputGainAvailable || !!app?.hasSourceAudioControl(publicationId);
+    if (!local && !canMute) return undefined;
+    const sourceAudioAvailable = local ? !!local.audio?.sourceAudioAvailable : !!app?.hasSourceAudio(publicationId);
+    const hasAudio = local ? !!local.audio?.audioAvailable : sourceAudioAvailable || !!app?.sourceMicrophone(publicationId)?.enabled;
+    return { ...share.volume, bitrate: screenAudioBitrate(share.profile.maxAudioBitrate),
+      sourceAudioAvailable, hasAudio, available: hasAudio && (!local || !!local.audio?.outputGainAvailable), canMute,
+      busy: this.sourceEditPending(publicationId) && !app?.hasSourceAudioControl(publicationId) };
+  }
+
+  setSourceAudio(publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> {
+    const share = this.screens.get(publicationId);
+    const local = this.capture.local(publicationId);
+    const stopping = settings.bitrate === undefined && (settings.muted === true || settings.level === 0) && !!local?.audio?.outputGainAvailable;
+    const native = this.capture.app()?.hasSourceAudioControl(publicationId);
+    if (!share || this.sourceEditPending(publicationId) && !(settings.bitrate === undefined && (stopping || native)))
+      return Promise.reject(new Error("capture_unavailable"));
+    const volume = { level: settings.level ?? share.volume.level, muted: settings.muted ?? share.volume.muted };
+    const profile = { ...share.profile, maxAudioBitrate: settings.bitrate ?? screenAudioBitrate(share.profile.maxAudioBitrate) };
+    if (!supportsCaptureProfile(profile) || !Number.isFinite(volume.level) || volume.level < 0 || volume.level > 2) return Promise.reject(new Error("invalid_audio_settings"));
+    let appliedVolume = share.volume, appliedProfile = share.profile;
+    if (settings.bitrate !== undefined) share.requestedAudioBitrate = settings.bitrate;
+    share.profile = profile; share.volume = volume;
+    if (stopping) local!.audio!.setVolume(0);
+    if (share.audioChange) {
+      this.changed();
+      return share.audioChange;
+    }
+    const current = () => this.screens.get(publicationId) === share;
+    const apply = async () => {
+      try {
+        do {
+          const volume = share.volume, profile = share.profile;
+          const requestedBitrate = share.requestedAudioBitrate;
+          const local = this.capture.local(publicationId);
+          try {
+            if (local) {
+              const gain = volume.muted ? 0 : volume.level;
+              if (local.audio?.outputGainAvailable) local.audio.setVolume(gain);
+              else if (gain !== (appliedVolume.muted ? 0 : appliedVolume.level)) throw new Error("source_audio_unavailable");
+              appliedVolume = volume;
+              await this.capture.configureAudio(publicationId, profile.maxAudioBitrate!);
+              if (!current() || this.capture.local(publicationId) !== local) throw new DOMException("Capture cancelled", "AbortError");
+              appliedProfile = profile;
+            }
+            const app = this.capture.app();
+            if (app?.hasSourceAudioControl(publicationId)) {
+              await app.setSourceAudio(publicationId, profile.maxAudioBitrate!, volume.muted ? 0 : volume.level);
+              if (this.capture.app() !== app) throw new DOMException("Capture cancelled", "AbortError");
+            } else if (!local) throw new Error("capture_unavailable");
+          } catch (error) {
+            if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+            if (volume !== share.volume) continue;
+            // The Browser adopted this gain when it took over the publication.
+            if (!local && this.capture.local(publicationId)) return;
+            throw error;
+          }
+          if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+          appliedVolume = volume; appliedProfile = profile;
+          if (requestedBitrate !== undefined) {
+            if (share.requestedAudioBitrate === requestedBitrate) share.requestedAudioBitrate = undefined;
+            this.capture.rememberAudioBitrate(requestedBitrate);
+          }
+          if (volume === share.volume) return;
+        } while (current());
+        throw new DOMException("Capture cancelled", "AbortError");
+      } catch (error) {
+        if (current()) {
+          share.volume = appliedVolume;
+          share.profile = { ...share.profile, maxAudioBitrate: appliedProfile.maxAudioBitrate };
+          this.changed();
+        }
+        throw error;
+      }
+    };
+    share.audioChange = apply().finally(() => { share.audioChange = undefined; share.requestedAudioBitrate = undefined; this.changed(); });
+    this.changed();
+    return share.audioChange;
   }
 
   sourceMicrophone(publicationId: string) {

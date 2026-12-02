@@ -15,7 +15,13 @@ must still work for retained Native captures while a room Stage is absent.
 One existing commentary test now constructs Stage and HostAudio through their
 public operations, replacing the whole Session fixture. Eleven affected cases
 and both TypeScript programs passed; there is no new test declaration or harness.
-This is the first operation cut, not completion of the larger screen/Watch move.
+The next source-audio cut is included with this reply. Stage owns its level,
+mute, bitrate edit and rollback; HostAudio and ChannelApp remain the executors.
+Session keeps global preferences. The existing capture port names those cross-
+owner operations, without adding a manager or activity state. Eighteen affected
+cases and both TypeScript programs passed. A second existing gain-control test
+now uses the Stage surface; codec and default-preference assertions remain at
+the Session integration boundary. Capture acquisition and Watch remain next.
 
 ## Rendered controls
 

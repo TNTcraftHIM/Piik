@@ -3828,31 +3828,35 @@ test("Browser screen pause stops the retained picture and source sound before re
   } finally { session.close(); }
 });
 
+function screenAudioStage(stream: MediaStream) {
+  const audio = new HostAudio(stream);
+  audio.start();
+  const local = { kind: "screen" as const, audio }, id = fixtureAdd.id;
+  const configureQuality = vi.fn<() => Promise<void>>();
+  const stage = new Stage("first", vi.fn(), {
+    local: publication => publication === id ? local : undefined, app: () => undefined,
+    configureQuality, rememberQuality: vi.fn(), configureAudio: vi.fn(), rememberAudioBitrate: vi.fn(), retire: vi.fn(),
+  });
+  stage.restoreScreen({ id, order: 1, profile: QUALITY_PROFILES["720p30"], codecMode: "auto", encodingExecution: "auto",
+    volume: { level: 1, muted: false }, microphone: { deviceId: "", volume: 1, voiceProcessing: true } });
+  return { stage, id, audio, configureQuality };
+}
+
 test("Browser source mute reaches the incumbent gain while picture quality is pending or rejected", async () => {
-  const { session, socket } = await setup(3, false);
-  session.setVideoCodecMode("vp8");
-  const setLocal = vi.spyOn(ChannelMedia.prototype, "setLocal");
   const contexts = microphoneMixer([]);
-  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("owned-screen", [remoteTrack("video"), remoteTrack("audio")]) } });
+  const { stage, id, audio, configureQuality } = screenAudioStage(remoteStream("owned-screen", [remoteTrack("video"), remoteTrack("audio")]));
   let rejectQuality!: (error: Error) => void;
+  configureQuality.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectQuality = reject; }));
   try {
-    const starting = session.startScreen("first", fixtureAdd);
-    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
-    const request = socket.sent.at(-1)!, id = (request.publication as { id: string }).id;
-    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } }); await starting;
-    const codec = setLocal.mock.lastCall![3];
-    await session.setSourceAudio(id, { bitrate: 96_000 });
-    expect(session.getSnapshot().quality.maxAudioBitrate).toBe(96_000);
-    expect(setLocal.mock.lastCall![3]).toBe(codec);
-    const configure = vi.spyOn(ChannelMedia.prototype, "configureLocal").mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectQuality = reject; }));
-    const changing = session.setScreenQuality(id, QUALITY_PROFILES["720p30"]).catch(error => error);
-    await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
-    await session.setSourceAudio(id, { muted: true });
+    const changing = stage.setScreenQuality(id, QUALITY_PROFILES["720p30"]).catch(error => error);
+    expect(configureQuality).toHaveBeenCalledOnce();
+    await stage.setSourceAudio(id, { muted: true });
     expect(contexts[0].gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, .01);
-    rejectQuality(new Error("quality_rejected")); await changing;
-    expect(session.sourceAudio(id)?.muted).toBe(true);
+    const error = new Error("quality_rejected");
+    rejectQuality(error); expect(await changing).toBe(error);
+    expect(stage.sourceAudio(id)?.muted).toBe(true);
     expect(contexts[0].gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, .01);
-  } finally { session.close(); }
+  } finally { stage.close(); audio.dispose(); }
 });
 
 test("commentary off stops an incumbent microphone before pending replacement permission returns", async () => {
@@ -3862,15 +3866,7 @@ test("commentary off stops an incumbent microphone before pending replacement pe
   const getUserMedia = vi.fn().mockResolvedValueOnce(remoteStream("old-commentary", [old]))
     .mockImplementationOnce(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
-  const audio = new HostAudio(remoteStream("owned-screen", [remoteTrack("video")]));
-  audio.start();
-  const local = { kind: "screen" as const, audio }, id = fixtureAdd.id;
-  const stage = new Stage("first", vi.fn(), {
-    local: publication => publication === id ? local : undefined, app: () => undefined,
-    configureQuality: vi.fn(), rememberQuality: vi.fn(), retire: vi.fn(),
-  });
-  stage.restoreScreen({ id, order: 1, profile: QUALITY_PROFILES["720p30"], codecMode: "auto", encodingExecution: "auto",
-    volume: { level: 1, muted: false }, microphone: { deviceId: "", volume: 1, voiceProcessing: true } });
+  const { stage, id, audio } = screenAudioStage(remoteStream("owned-screen", [remoteTrack("video")]));
   let replacing: Promise<unknown> | undefined;
   try {
     await stage.setSourceMicrophone(id, { enabled: true, deviceId: "old" });
@@ -4795,6 +4791,8 @@ test.each(["metadata", "sender"])("a rejected Browser quality rollback after %s 
 
 test("Browser source output gain and bitrate survive replacement and close with the capture", async () => {
   const { session, socket } = await setup();
+  session.setVideoCodecMode("vp8");
+  const setLocal = vi.spyOn(ChannelMedia.prototype, "setLocal");
   const contexts: Array<{ gain: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = [];
   const node = () => ({ connect() {}, disconnect() {} });
   vi.stubGlobal("AudioContext", class {
@@ -4817,7 +4815,10 @@ test("Browser source output gain and bitrate survive replacement and close with 
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await starting;
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, publications: [{ audience: [], title: null, ...publication, paused: false, sessionId: "endpoint", userId: "self" }] } });
     expect(session.sourceAudio(publication.id)).toMatchObject({ level: 1, muted: false, bitrate: 128_000, available: true });
+    const codec = setLocal.mock.lastCall![3];
     await session.setSourceAudio(publication.id, { level: 0.5, bitrate: 192_000 });
+    expect(session.getSnapshot().quality.maxAudioBitrate).toBe(192_000);
+    expect(setLocal.mock.lastCall![3]).toBe(codec);
     expect(contexts[0].gain).toHaveBeenLastCalledWith(0.5, 0, 0.01);
     const pausing = session.setScreenPaused(publication.id, true);
     expect(socket.sent.at(-1)).toMatchObject({ type: "set_paused", publicationId: publication.id, paused: true });
