@@ -59,7 +59,7 @@ capture = [
 h264-reader = "=0.9.0"
 bytes = "=1.12.1"
 piik-channel-core = { path = "../channel-core", features = ["sqlite"] }
-str0m = { version = "=0.26.0", git = "https://github.com/TNTcraftHIM/str0m", rev = "2779c8c5ba68af86ec8019c8ef72a2af0b265265", default-features = false, features = ["rust-crypto"] }
+str0m = { version = "=0.26.0", git = "https://github.com/TNTcraftHIM/str0m", rev = "04fc0ab128a6047ad51e2b8eb2fe0eec3baf4dd0", default-features = false, features = ["rust-crypto"] }
 rtc-rtp = "=0.21.2"
 rtc-shared = { version = "=0.21.2", default-features = false, features = ["marshal"] }
 url = "=2.5.9"

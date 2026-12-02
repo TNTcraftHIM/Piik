@@ -13,11 +13,6 @@ maintenance line.
 
 ### Active work
 
-- [ ] **Several shares from one participant.** Validate independent share
-  lifetimes under the
-  [activity model](./research/channel-network-design.md#activity-and-lifecycle).
-  Verify independent original-page windows.
-
 - [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
   one order while preserving each live control and operation. Compare ordering
   existing IDs with time-ordered ID generation before changing identity policy.
