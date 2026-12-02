@@ -24,8 +24,8 @@ and the passive side at its first admitted handshake packet is the order
 libwebrtc keeps: "When the impl goes writable for the first time we start
 the DTLS handshake", with a ClientHello that arrives early kept for the
 start. It matters beyond the test: a prepared pair that opens late is the
-ordinary case for the enhanced path. Whether the change is offered upstream
-is the owner's, and I have put it to them.
+ordinary case for the enhanced path. The owner's word on it: offer the
+change upstream, as you have done with such fixes before.
 
 ## Several shares: taken, and what the step left
 
