@@ -216,6 +216,9 @@ failure. Keep the result and reason in the owning operation's report.
   separate even when their numbers match; straightforward local arithmetic needs
   no ceremonial constants. Follow
   [ES.45](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Res-magic).
+  When removing a limit, trace who supplies its value and what the consuming
+  owner allocates or schedules. Preserve the necessary resource contract;
+  an inherited cutoff is not evidence for its value.
 - Keep simple logic at its call site. Extract a helper for actual reuse, a
   substantial boundary, or a distinct concept whose name makes the caller clearer.
   In longer orchestration, keep the main flow readable and move substantial
@@ -363,6 +366,12 @@ the changed boundary with the resources production retains. A regression check
 is added where a traced failure calls for it, and says which: keep it at the
 owning boundary and confirm that it catches the prior behavior.
 [Verification entry points](../../CONTRIBUTING.md#verification-entrypoints)
+
+Revise the existing control when its rule changes, and remove assertions for
+retired behavior. Combine cases with the same construction and outcome; keep
+distinct failure paths and resource owners distinguishable. Do not add a parallel
+harness merely to reduce test count. Passing old tests does not show that obsolete
+behavior was removed. [Deletion avoidance study](https://arxiv.org/abs/2607.28887)
 
 Judge a change by verified user value against implementation, review, maintenance,
 compatibility, runtime and failure cost. After a material module, remove any

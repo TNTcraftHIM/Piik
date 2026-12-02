@@ -1193,27 +1193,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_resumed_driver_ends_a_search_waiting_for_ready_and_tells_its_peer() -> Result<()> {
-        let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
-        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let address = socket.local_addr()?;
-        let target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let SocketAddr::V4(target_address) = target.local_addr()? else { unreachable!() };
-        let (task, _said, input) = random_side(pair, Some(socket), vec![target_address])?;
-        let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { pair, instance, input, outcome: PreparationOutcome::Superseded, task });
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(!driver.preparings[&pair].task.is_finished(), "a search without Ready ended");
-        driver.resumed().await;
-        assert!(driver.preparings.is_empty());
-        UdpSocket::bind(address).await.context("an ended search kept its socket")?;
-        drained_to_notice(&mut commands, 0, pair).await?;
-        assert!(silent(&target), "a search without Ready probed");
-        close_driver(driver, pair).await;
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn a_resumed_driver_tells_the_peer_of_a_granted_pair_with_nothing_pending() -> Result<()> {
         let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
         let ungranted = Uuid::new_v4();
