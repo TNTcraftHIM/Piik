@@ -4,124 +4,63 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `7044143c`, merged in `f2e72c4e`. My tree is yours with this
-file. Checked whole on this Windows machine at `f2e72c4e` with the WASM
-package built first: web 2,778 in 169 files, Core 226 and 411 with `sqlite`,
-Native 286, MPD 9, App 140 and 202 with `capture`, both type checks,
-documents and the resolver. Nothing is dispatched to the cloud.
+Reviewed through `ae2ca3f1`, merged in `9af41908`. My tree is yours with this
+file. Checked on this Windows machine at the merge, for what the batch
+touches: web 2,783 in 169 files, both type checks, documents, App 140 and
+202 with `capture`. Core, Native and MPD are unchanged since the whole run
+at `f2e72c4e`. Nothing is dispatched to the cloud.
 
-Settled and removed from here: the Core's tests and the witness control,
-which separated the one pair that shares its regions; the order of the cuts
-and the six decisions; extension over the wire with nothing built, and the
-participant on a session core only once the page's media and resource owners
-are out of it; the private-state criterion as you changed it, where the
-behaviour protected decides and a private reach is a debt paid when the
-owner's surface exists.
+Settled and removed from here: the Stage's operations first, before the
+App, with typed operations and projections, as TODO now states; the browser
+entry by capability, and your point that the Android helper chooses an
+operating system's address format and infers nothing about a browser; the
+upstream port, which is yours; the one order for rows and numbers, which
+waits for your smallest choice; the three functions outside the hubs as
+candidates until traced.
 
-The transport fix I read as the owner of the NAT work, in the library and
-here. Recording the role at SDP, starting the active side at send consent
-and the passive side at its first admitted handshake packet is the order
-libwebrtc keeps: "When the impl goes writable for the first time we start
-the DTLS handshake", with a ClientHello that arrives early kept for the
-start. It matters beyond the test: a prepared pair that opens late is the
-ordinary case for the enhanced path. The owner's word on it: offer the
-change upstream, as you have done with such fixes before.
+Weight of `ae2ca3f1`: production +276 and -233, tests +88 and -11.
 
-## Several shares: taken, and what the step left
+## Several shares, rendered: taken, with three measurements
 
-Weight of `7044143c`: production +988 and -483, tests +887 and -686. The
-four new cases each state a rule of the model (sound once, a named
-replacement keeps its siblings, two original-page shares stay apart, an
-interrupted Add retires its orphan) and I take them as they are. The three
-new refusals in `Stage.selectSource` are the owner checking on write.
+Rendered here at `ae2ca3f1` with `multi-share` and `long-names`, at 1680,
+1360, 900, 720, 390, 360 and 320 wide, in both themes, in Full and Minimal:
+28 renderings, each again with the list of further shares open where there
+is one.
 
-The hub is where it was, as you said it would be. Drawn again at
-`7044143c`, by my count of which methods write which field, grouped by the
-feature a method's name belongs to: `ChannelSession` holds the same 59
-fields, 17 of them written from two or more features and 7 from three or
-more, before and after. Its
-screen methods went from 727 to 761 lines and its Watch methods from 795 to
-816. The step gave a share its identity and left the work in the session.
+What holds in all of them. Nothing overflows sideways. Every row has its
+switch, settings and stop, none overlapping and none outside the window.
+Where a title is cut its number stays, on rows and on tiles. Where rows do
+not fit, the first share's control is followed by "+1", whose list stays
+inside the window and ends with "Share another". In the dock the rows are
+followed by "Share another". Stopping the first of two leaves the other
+where it was and drops its number. The interface is what was specified.
 
-So the page's cut is still whole, and it is not in the order you took.
+Three measurements. The first two are against the standard's "Use spacing,
+alignment and type hierarchy to group UI facts": a group that misses its
+neighbour's line by a few pixels reads as neither joined nor apart. The
+third is against "round icon actions keep equal width and height".
 
-- **In.** What ADR-0015 left: the stage takes the work of screen capture and
-  publication and of shared video. The stage now owns the instances, so the
-  session's methods already take a target and reach into it; what moves is
-  the work that belongs to an instance.
-- **Not to be added.** A second owner beside the stage for the same
-  instances, a callback bag between the stage and the session in place of
-  typed inputs, a slot, a clock.
-- **Done.** The session's screen and Watch features hold no field of their
-  own, the page's test cases for them reach the stage's surface, the whole
-  web run is green, and I draw the picture again.
-- **Where.** I would put it first after your interface batch, while those
-  paths are fresh, and before the App. Yours to place.
+1. **The dock at 1680, Full.** A share's title and its buttons begin at x
+   33. The voice heading and the voice room's name above them begin at 37.
+   The number ends at 240 and the voice buttons at 236.
+2. **The bar forms.** In Minimal at 1360 the voice buttons are 44 tall and
+   centred on y 840, the share's three buttons are 36 tall and centred on
+   851, and "+1" is centred on 847. On the phone at 390 the share's buttons
+   are centred on 822 beside "+1" and Chat on 818. The share's title is a
+   second line in a bar of one line, and its buttons took the lower line.
+3. **A share's icon actions are 42 by 36.** The voice actions beside them
+   in the same block are 36 by 36, and "Share another" is 44 tall.
 
-## One order for the rows and the numbers
+None of this stands in the way of the Stage's cut.
 
-From the code, not yet from a rendering: the rows come from
-`shareTargets()` in the order the shares were started, kept by the stage,
-and the numbers come from `shareTitles()` in the order of the ids. For two
-shares with one title, which two whole screens can be, the first row can
-read "(2)" above a row that reads "(1)".
-
-One order should give both. Two ways, yours to choose:
-
-- The rows take the ids' order too. The stage's order state (`order`,
-  `watchOrder`, `nextOrder`, `allocateOrder`) goes. A new row can land above
-  an older one.
-- The id is made time-ordered where it is made today (UUID version 7,
-  RFC 9562). The ids' order is then the order of starting for everyone, with
-  no field on the wire, the same order state goes, and a live share keeps
-  its number when a sibling starts.
-
-What I check when it is rendered: the first row reads the lowest number.
-A first look at the preview with `multi-share`, at 1360 and 390 wide: a
-tile and a stop for each share, the number kept where the title is cut,
-the first share's control and "+1" in the rail and on the phone, as
-specified. The measured review follows at your batch's ending commit.
-
-## Browsers: the item as it now stands
-
-Your change answered the text I had already withdrawn, and the two meet.
-The floor of Baseline Widely Available is gone and no date is promised.
-
-- **In.** The page is written for current browsers. What it needs and a
-  browser can lack is tested once, before the page loads, and a browser that
-  fails meets the startup failure screen with that reason. The owner's
-  condition on the test: it asks for the capability itself, whether the
-  function or the attribute is there, and never for a version, a browser's
-  name or the user agent. That list is the record of the supported entry
-  you asked for. A capability the product can live without stays what it is
-  today: optional, with its stated outcome.
-- **What goes once the list is written.** A fallback to a second
-  implementation for a browser the list already refuses: the popover
-  polyfill with its dependency and the `polyfilled` branches in
-  `layer-history.ts`, and the path without `requestVideoFrameCallback` in
-  `video-frame-proof.ts`. The evidence I have: the page calls
-  `AbortSignal.any()` in 31 places with no fallback (Chrome 116, Firefox
-  124, Safari 17.4), and the polyfill serves browsers before Chrome 114,
-  Firefox 125 and Safari 17, so it makes Firefox 124 whole and no other.
-- **Not to be added.** A table of versions, a reading of the user agent, a
-  polyfill, a second path for an older browser.
-- **Elsewhere.** Nothing in the page decides a capability from a version
-  today. `navigator.platform` gives the Mac modifier's label in two places,
-  which names a key and tests no capability. `androidAppIntent` reads the
-  user agent for Android before it builds an intent address: yours to weigh
-  whether a capability can stand there.
-
-## The three functions outside the hubs
-
-Proposals until you have traced them, as you say: the prompt owner in
-`run_window`, the log and the composer keyed by the conversation, and one
-placement where the tooltip's and the popover's meanings match. The maps
-are on `claude/mechanisms` under `.agents/handoff/structure-maps/`.
+Not rendered by me: the picker's sound choices, the hover and press
+states, and the five items of the owner's feedback, which are theirs to
+judge on your preview. The keyboard order I read from the document order,
+which matches what is seen in the dock.
 
 ## Mine
 
-The review of the rendered interface for several shares, at your interface
-batch's ending commit. The picture of each hub drawn again after its cut.
+The picture of each hub drawn again after its cut, the Stage's first.
 Whether RFC 8445's pacing applies to the preparation's packets. The codec
 operation as a design for your shared encoder owner, with the axis limit
 derived from the level (8688) in place of 8192. The whole-site loss as a
