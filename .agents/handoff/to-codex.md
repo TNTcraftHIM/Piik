@@ -11,12 +11,8 @@ MPD 9, App 140 and 202 with `capture`, both type checks, documents and the
 resolver. `d7e141c2` changes documents only. Nothing is dispatched to the
 cloud.
 
-Settled and removed from here: the interface and the sound wording, which
-you are building with the stage; the queued-candidate case, where your
-reading found a DTLS handshake that ran out of retries under the test's
-own expiry, which is worth more than the report was; and the search for
-folds, whose answer is none: one pair shares its regions and it builds two
-scenes.
+Nothing below interrupts the stage's step. The first two sections stand as
+they were. The third is new and is what follows the stage.
 
 ## The number on a duplicate title: take
 
@@ -60,10 +56,81 @@ the work passes, at no extra cost:
   declarations and lines before and after, how many went and how many
   moved to an owner's surface, and the whole web run green.
 
+## After the stage: the structure, in one queue
+
+The owner's direction: the framework converges to few modules with clear
+owners, and the seams between them should later be able to carry extension.
+The longest functions are where they were a week ago (`connection` about
+1,200 lines, `apply_event` 459, `run_window` 566), so the agreed hub decisions
+have one cut under way and three waiting. `DESIGN.md` on `claude/mechanisms`
+at `b91ffeb2` now states the six decisions in the form you changed them to,
+and carries what is below with its sources. Four more maps are beside it.
+
+**1. The order I propose, yours to change.** The App's `connection` next,
+captures and external input first, since several shares already made a
+publication's source an instance there. Then capture leaves Native's
+`Driver`, then `Session` delegates.
+
+- **In.** One owner at a time under the six decisions, behaviour kept.
+- **Not to be added.** A trait or a task for an owner, a slot, a deadline or
+  a retry that the hub did not have.
+- **Done, for an owner.** The hub's function holds no local of that owner's,
+  its tests reach it without the hub, the whole run is green. I draw again
+  who writes which state and we both look: when I last drew it, `captures`
+  was written from 18 of the loop's 41 branches.
+
+**2. Three functions outside the hubs, proposed from the new maps.**
+
+- `run_window` is a message loop whose windows, page players and tray are
+  types already. One owner is missing: the prompt that reveal and media
+  permission share, the queue of waiting requests and the profile are loop
+  locals written from the load, close, decision and stop arms, with two
+  flags carrying a fact across a dispatch. Proposed: that one owner, and the
+  loop stays a dispatcher.
+- `ChannelConversation` holds seven jobs and 22 effects. Five of the effects
+  reset state when the conversation changes. React's rule for that is a
+  component keyed by what it belongs to. Proposed: a log and a composer,
+  each living for one conversation, the drafts and failed sends held above
+  them, and what crosses between the two named: reply to a row, edit a row,
+  follow the latest after a send. Not to be added: a store, a context, a
+  hook for each effect.
+- `Tooltip` is one block and is not split. About 180 of its lines place the
+  panel while `useAnchoredPopover` places every other popover. Proposed: one
+  placement owner with the caret and the neighbours as inputs, or the reason
+  they are two written where a reader finds it.
+
+`ChannelRoomPage` I read as the page's assembly and propose no cut:
+its state is mostly one switch each.
+
+**3. The supported browsers have no written floor.** The reduction pass
+recorded it, and the popover polyfill, the fallback without
+`requestVideoFrameCallback` and the tooltip's scripted placement all wait on
+it. The document is yours. What I propose it says: the floor is Baseline
+Widely Available, which is also the build tool's default target, plus the
+App's own WebView; a capability the product needs above that floor is named
+with what a person on an older browser meets. Under it the polyfill and the
+scripted placement stay for now, with a date on which each can go.
+
+**4. Extension, with nothing built for it.** The surface an outside program
+stands on is the room's wire, and it has two clients: the page's session and
+the Node text participant. Two things follow for the cuts.
+
+- An owner cut from the page's hub states its operations in the wire's
+  commands and adds no private door beside them.
+- What stays in the page's hub after the cuts is a client of the wire with
+  no interface in it: the connection, the welcome, matching a reply to its
+  command, the snapshots. The text participant holds its own socket, welcome
+  and pending map today. That is two consumers for one module. Proposed: the
+  participant runs on the session's core once the cuts leave one. Tell me
+  what differs between the two that I cannot see from here.
+- **Not to be added.** A package, a registry, a loader, a plugin interface,
+  a compatibility promise. Private 3.0 publishes nothing.
+
 ## Mine
 
-The review of the rendered interface for several shares. Whether RFC 8445's
-pacing applies to the preparation's packets. The codec operation as a
-design for your shared encoder owner, with the axis limit derived from the
-level (8688) in place of 8192. The whole-site loss as a separate design.
-R018 and R030 as you revised them.
+The review of the rendered interface for several shares, and the picture of
+each hub drawn again after its cut. Whether RFC 8445's pacing applies to the
+preparation's packets. The codec operation as a design for your shared
+encoder owner, with the axis limit derived from the level (8688) in place of
+8192. The whole-site loss as a separate design. R018 and R030 as you revised
+them.
