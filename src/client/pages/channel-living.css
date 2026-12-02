@@ -389,9 +389,24 @@
 [data-layout="living"] .c3-room-tool-entry > small,
 [data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }
 .c3-living-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+/* The bar groups meet at the action row, below any room or share title. */
+[data-layout="living"]:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions { align-items: end; }
 [data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-living-actions .lr-btn-split { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; }
 [data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-living-actions .c3-share-actions { width: 100%; }
 .c3-living-actions .c3-voice-entry { padding: 0; }
+.c3-living-actions .c3-voice-entry:has(> .c3-settings-error) {
+  max-width: 100%;
+  > .c3-settings-error { order: 1; overflow-wrap: anywhere; }
+}
+[data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]) .c3-living-actions .c3-voice-entry:has(> div > strong) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+  > div, > .c3-settings-error { grid-column: 1 / -1; }
+  > div small { display: inline; margin: 0; margin-inline-end: 8px; white-space: nowrap; }
+  > div strong { display: inline; white-space: normal; overflow-wrap: anywhere; }
+  > .lr-comic-tip-wrap > .lr-btn { width: 100%; }
+}
 /* Keep the heading and one available room visible above the stacked rail controls. */
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-personal {
   max-height: calc(100cqh - var(--heading-line) - var(--rail-room-space, 0px) - var(--room-list-padding-end));
@@ -406,8 +421,9 @@
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-identity { justify-content: center; padding-inline: 0; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-share-dock > .c3-share-feedback > .c3-share-actions { justify-content: center; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-living-actions .c3-voice-entry {
-  flex-direction: column;
+  flex-flow: column nowrap;
   gap: 4px;
+  > .c3-settings-error { flex: none; }
   > div:has(> small), .lr-btn > .lr-cap { display: none; }
 }
 /* In the rail the split stands on end: the action over its options, one shape with the same chevron. */
@@ -489,7 +505,7 @@
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within, :has(.c3-name-popover:popover-open)),
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-identity { width: 100%; }
-[data-layout="living"][data-sidebars="phone"] .c3-living-actions { flex-direction: row; flex-wrap: wrap; align-items: flex-end; justify-content: center; max-width: 100%; }
+[data-layout="living"][data-sidebars="phone"] .c3-living-actions { flex-direction: row; flex-wrap: wrap; justify-content: center; max-width: 100%; }
 /* A phone's bar is as wide as the phone. With more than one voice room, the others stand on the line that names
    the room, above the controls, so the controls keep the one line they have with a single room. The name's line
    takes the controls' width and no more, whatever the room is called. */
@@ -618,7 +634,7 @@
   .c3-voice-room-actions .lr-btn .lr-cap { display: none; }
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-identity { grid-column: 1; justify-self: start; max-width: 100%; padding: 0; }
-[data-minimal]:not([data-sidebars="phone"]) .c3-living-actions { grid-column: 2; flex-direction: row; align-items: center; }
+[data-minimal]:not([data-sidebars="phone"]) .c3-living-actions { grid-column: 2; flex-direction: row; }
 /* A desktop's bar has one line: the room my voice is in, my other voice rooms, then the controls. */
 [data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] { display: flex; align-items: center; gap: 8px; }
 [data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] > .c3-voice-room-info { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; max-width: 12em; padding-inline: 0 4px; }

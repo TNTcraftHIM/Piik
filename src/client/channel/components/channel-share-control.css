@@ -35,14 +35,21 @@
   white-space: nowrap;
 }
 .c3-share-title-base { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.c3-share-feedback[data-share-row] .c3-share-actions .lr-btn.is-compact { --button-size: var(--control-dense-size); }
+.c3-share-feedback[data-share-row] .c3-share-actions .lr-btn.is-compact {
+  --button-size: var(--control-dense-size);
+  &:not(:has(> .lr-cap)) { inline-size: var(--button-size); padding-inline: 0; }
+}
+.c3-share-dock[data-density="rows"] { padding-inline: 4px; }
 .c3-share-dock[data-density="bar"] {
   display: flex;
   align-items: end;
   flex-wrap: wrap;
   max-width: 100%;
 }
-.c3-share-dock[data-density="bar"] > .c3-share-feedback[data-share-row] { max-inline-size: 12rem; }
+.c3-share-dock[data-density="bar"] > .c3-share-feedback[data-share-row] {
+  max-inline-size: 12rem;
+  > .c3-share-actions { min-block-size: var(--control-compact-size); }
+}
 .c3-share-dock[data-density="bar"] > .c3-share-instance { max-inline-size: 16rem; }
 .c3-share-dock[data-density="rail"] { justify-items: center; max-width: 100%; }
 .c3-share-dock[data-density="rail"] > .c3-share-feedback[data-share-row] > .c3-share-row-title { text-align: center; }
