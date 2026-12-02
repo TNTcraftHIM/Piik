@@ -20,6 +20,8 @@ fn main() -> Result<()> {
 }
 
 fn app_main() -> Result<()> {
+    #[cfg(unix)]
+    piik_channel_native::raise_open_file_limit();
     // The App may load bundled resources throughout its lifetime. Keep their
     // directory in place while any profile is using this installation.
     #[cfg(windows)]

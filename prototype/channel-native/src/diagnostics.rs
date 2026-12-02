@@ -108,6 +108,8 @@ pub(crate) enum TransportFailure {
 #[derive(Clone, Copy, Default, Serialize)]
 pub(crate) struct PreparationChecks {
     pub pool_opened: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bind_os_error: Option<i32>,
     pub pool_primed: usize,
     pub search_targets_sent: usize,
     pub checks_sent: usize,

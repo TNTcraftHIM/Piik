@@ -597,7 +597,9 @@ impl Survey {
         if let Some(socket) = retained { sockets.push(socket); }
         else {
             for _ in 0..if random { RANDOM_PORTS } else { 8 } {
-                sockets.push(UdpSocket::bind((preparation.local, 0)).await?);
+                let socket = UdpSocket::bind((preparation.local, 0)).await
+                    .inspect_err(|error| checks.bind_os_error = error.raw_os_error())?;
+                sockets.push(socket);
                 checks.pool_opened += usize::from(is_pool);
             }
         }

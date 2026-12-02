@@ -48,6 +48,8 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
         println!("{}", serde_json::to_string(&result)?);
         return Ok(std::process::ExitCode::from(result.exit_code()));
     }
+    #[cfg(unix)]
+    piik_channel_native::raise_open_file_limit();
     ensure!(
         std::env::var_os("PIIK_ENV").is_none(),
         "Detected Piik 2.x configuration (PIIK_ENV). Use the matching 2.x image or start 3.0 with its own configuration and data directory."
