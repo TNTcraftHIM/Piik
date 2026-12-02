@@ -162,10 +162,10 @@ test("authenticated users, conversation and selective source ownership", { timeo
   const screen = initial.state.publications.find(publication => publication.id === publicationId);
   assert.equal(Object.hasOwn(screen, "directLimit"), false);
   assert.equal((await other.request({ type: "set_screen_direct_limit", publicationId, limit: 1 })).result.type, "error");
-  assert.equal((await friend.request({ type: "set_screen_direct_limit", publicationId, limit: 21 })).result.code, "invalid_relay_capacity");
-  assert.equal((await friend.request({ type: "set_screen_direct_limit", publicationId, limit: 1 })).result.type, "done");
+  assert.equal((await friend.request({ type: "set_screen_direct_limit", publicationId, limit: 0 })).result.code, "invalid_relay_capacity");
+  assert.equal((await friend.request({ type: "set_screen_direct_limit", publicationId, limit: 24 })).result.type, "done");
   await other.wait(event => event.type === "state"
-    && event.state.publications.some(publication => publication.id === publicationId && publication.directLimit === 1),
+    && event.state.publications.some(publication => publication.id === publicationId && publication.directLimit === 24),
   "explicit screen source limit");
   assert.equal((await friend.request({ type: "set_screen_direct_limit", publicationId, limit: null })).result.type, "done");
   await other.wait(event => event.type === "state"

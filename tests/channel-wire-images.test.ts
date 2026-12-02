@@ -267,12 +267,12 @@ it("reads what an owner stored beyond today's limits, and still refuses a wrong 
   const state = snapshot(), room = state.channel.rooms[0];
   state.channel.name = "n".repeat(coreLimits.MAX_NAME_UNITS + 1);
   state.users[0].name = "u".repeat(coreLimits.MAX_USER_NAME_UNITS + 1);
-  Object.assign(room, { name: state.channel.name, relayCapacity: coreLimits.MAX_RELAY_CAPACITY + 1,
+  Object.assign(room, { name: state.channel.name, relayCapacity: coreLimits.U32_MAX,
     voiceBitrate: coreLimits.MAX_AUDIO_SEND_BITRATE + 1 });
   const screen = { id: "share", roomId: room.id, sessionId: "endpoint", userId: "user", kind: "screen",
     paused: false, audience: [], directLimit: 0, source: { kind: "screen", name: room.name }, title: room.name };
   expect(snapshotSchema.parse({ ...state, publications: [screen] }).publications[0]).toEqual(screen);
-  expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: 2 ** 32 }] } }).success).toBe(false);
+  expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: coreLimits.U32_MAX + 1 }] } }).success).toBe(false);
   const reserved = { ...room, voiceBitrate: 1, relayCapacity: 0 };
   expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
     .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity: 0 }] } });

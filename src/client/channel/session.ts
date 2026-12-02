@@ -39,7 +39,7 @@ import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, ty
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
-import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
+import { CHANNEL_EVENT_BYTES, U32_MAX, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation, type VoiceCapture } from "./voice-participation";
 import { debugEvent, debugSample, registerDebugCollector } from "../lib/debug";
@@ -2326,7 +2326,7 @@ export class ChannelSession {
   updateRoom = (roomId: string, settings: Partial<RoomSettings>): Promise<void> => this.action(`room:${roomId}`, () => this.request({ type: "update_room", roomId, ...settings }), false);
   setForwardingLimit = (forwardingLimit: number): void => {
     const { self, sessionId } = this.view, state = this.roomSnapshot;
-    if (!self || !sessionId || !state || !Number.isInteger(forwardingLimit) || forwardingLimit < -1 || forwardingLimit > MAX_RELAY_CAPACITY) return;
+    if (!self || !sessionId || !state || !Number.isInteger(forwardingLimit) || forwardingLimit < -1 || forwardingLimit > U32_MAX) return;
     const key = JSON.stringify([state.channel.id, self.id]);
     saveRoomPreferences({ forwardingLimitByIdentity: { ...readRoomPreferences("forwardingLimitByIdentity"), [key]: forwardingLimit } });
     this.patch({ forwardingLimit });
@@ -3763,7 +3763,7 @@ export class ChannelSession {
     const publication = this.view.state?.publications.find(value => value.id === publicationId && value.kind === "screen");
     if (!publication) throw new Error("publication_unavailable");
     if (this.view.connection !== "connected") throw new Error("disconnected");
-    if (limit !== null && !Number.isInteger(limit)) throw new Error("invalid_relay_capacity");
+    if (limit !== null && (!Number.isInteger(limit) || limit < 0 || limit > U32_MAX)) throw new Error("invalid_relay_capacity");
     const key = "direct-limit:" + publicationId;
     if (this.stages.get(publication.roomId)?.screens.get(publicationId)?.browser && publication.sessionId === this.view.sessionId) {
       await this.action(key, () => this.request({ type: "set_screen_direct_limit", publicationId, limit }, undefined, publication.roomId), false);

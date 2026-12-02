@@ -64,7 +64,6 @@ pub const DEFAULT_VOICE_BITRATE: u32 = 64_000;
 pub const MIN_AUDIO_SEND_BITRATE: u32 = 6_000;
 /// At 20 ms per frame this target leaves room for RTP/SRTP overhead in a 1200-byte packet.
 pub const MAX_AUDIO_SEND_BITRATE: u32 = 320_000;
-pub const MAX_RELAY_CAPACITY: u32 = 20;
 pub const DEFAULT_RELAY_CAPACITY: u32 = 2;
 pub const PASSWORD_UTF16_LIMIT: usize = 128;
 
@@ -113,7 +112,7 @@ impl RoomState {
         if !supports_audio_send_bitrate(self.voice_bitrate) {
             return Err("invalid_audio_bitrate");
         }
-        if !(1..=MAX_RELAY_CAPACITY).contains(&self.relay_capacity) {
+        if self.relay_capacity == 0 {
             return Err("invalid_relay_capacity");
         }
         Ok(())

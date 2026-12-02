@@ -74,6 +74,7 @@ export const zhHant = {
   "room.relay.appUnavailable": "暫時無法讀取 App 的轉傳設定。",
   "room.relay.defaultNote": "房間內每個傳送端直接傳送畫面、語音或檔案時的預設上限。每個接收資料的網頁或 App 工作階段分開計算。",
   "room.relay.route": "個",
+  "room.relay.invalidCount": "請輸入有效的轉傳數量。",
   "room.relay.routes": "個",
   "screen.directLimit": "直連接收端上限",
   "screen.directLimitDefault": "使用房間預設值（{count}）",

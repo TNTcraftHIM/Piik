@@ -1339,7 +1339,7 @@ fn separate_room_databases_reopen_without_overwriting_policy_or_restoring_activi
             host,
             owner,
             owner,
-            json!({"type":"update_room","icon":"rocket","picture":ROOM_PICTURE,"roomId":room,"name":format!("Saved {room}"),"access":"public","hidden":false,"relayCapacity":7}),
+            json!({"type":"update_room","icon":"rocket","picture":ROOM_PICTURE,"roomId":room,"name":format!("Saved {room}"),"access":"public","hidden":false,"relayCapacity":24}),
         );
         let personal = command(
             host,
@@ -1348,11 +1348,18 @@ fn separate_room_databases_reopen_without_overwriting_policy_or_restoring_activi
             json!({"type":"relay_capacity","roomId":room,"capacity":0}),
         );
         assert_eq!(personal.projection.views[&owner].relay_override, Some(0));
+        let personal = command(
+            host,
+            owner,
+            owner,
+            json!({"type":"relay_capacity","roomId":room,"capacity":24}),
+        );
+        assert_eq!(personal.projection.views[&owner].relay_override, Some(24));
         let invalid = command(
             host,
             owner,
             owner,
-            json!({"type":"update_room","icon":"rocket","picture":ROOM_PICTURE,"roomId":room,"name":"Invalid","access":"public","hidden":false,"relayCapacity":256}),
+            json!({"type":"update_room","icon":"rocket","picture":ROOM_PICTURE,"roomId":room,"name":"Invalid","access":"public","hidden":false,"relayCapacity":0}),
         );
         assert!(
             matches!(invalid.reply.unwrap().result, RoomResult::Error { code } if code == "invalid_relay_capacity")
@@ -1377,19 +1384,28 @@ fn separate_room_databases_reopen_without_overwriting_policy_or_restoring_activi
             owner,
             json!({"type":"browse","roomId":room,"active":true}),
         );
+        let publication = Uuid::new_v4();
         command(
             host,
             owner,
             owner,
-            json!({"type":"publish","publication":{"id":Uuid::new_v4(),"roomId":room,"kind":"screen","source":{"kind":"screen","name":null},"videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":29.97,"maxBitrate":2500000},"degradationPreference":"balanced"}}}),
+            json!({"type":"publish","publication":{"id":publication,"roomId":room,"kind":"screen","source":{"kind":"screen","name":null},"videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":29.97,"maxBitrate":2500000},"degradationPreference":"balanced"}}}),
         );
+        let output = command(
+            host,
+            owner,
+            owner,
+            json!({"type":"set_screen_direct_limit","publicationId":publication,"limit":24}),
+        );
+        let publications = serde_json::to_value(output.projection.publications).unwrap();
+        assert_eq!(publications[0]["directLimit"], 24);
     }
     drop((a, b));
     for (path, room) in [(&first, "first"), (&second, "second")] {
         let mut restored = StoredRoomHost::open(path).unwrap();
         assert_eq!(restored.policy().id, room);
         assert_eq!(restored.summary().name, format!("Saved {room}"));
-        assert_eq!(restored.policy().relay_capacity, 7);
+        assert_eq!(restored.policy().relay_capacity, 24);
         assert!(restored.policy().accepts_invite(&invitations[room]));
         let output = command(
             &mut restored,
@@ -1413,7 +1429,7 @@ fn separate_room_databases_reopen_without_overwriting_policy_or_restoring_activi
             .unwrap();
         assert!(!output.projection.views[&owner].reading);
         assert_eq!(output.projection.views[&owner].relay_override, None);
-        assert_eq!(output.projection.summary.relay_capacity, 7);
+        assert_eq!(output.projection.summary.relay_capacity, 24);
         assert!(output.projection.participant_session_ids.is_empty());
         assert!(output.projection.publications.is_empty());
         assert!(output.projection.flows.is_empty());

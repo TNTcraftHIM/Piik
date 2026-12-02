@@ -8,7 +8,7 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 import { downloadBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import { can, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy } from "../protocol";
-import { MAX_RELAY_CAPACITY, MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
+import { U32_MAX, MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { RoomCreationInterrupted, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch, type RoomDraft } from "../room-creation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
 import { channelErrorPresentation } from "../../ui/error-presentation";
@@ -49,7 +49,7 @@ export function RoomChatExport({ messages, users }: { messages: readonly Channel
 function RoomForwardingDefault({ value, disabled, onChange }: { value: number; disabled: boolean; onChange(value: number): void }) {
   const { t } = useCopy();
   const label = t("room.relay.defaultLimit");
-  return <NumberControl value={value} min={1} max={MAX_RELAY_CAPACITY} step={1} unit={t(value === 1 ? "room.relay.route" : "room.relay.routes")}
+  return <NumberControl value={value} min={1} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")} step={1} unit={t(value === 1 ? "room.relay.route" : "room.relay.routes")}
     name="relay-capacity" label={label} disabled={disabled} onChange={onChange} className="lr-door-group c3-relay-limit">
     {input => <><div className="lr-quality-heading"><span className="lr-door-glyph"><Glyph name="branch" size={18} />
       <span>{label}</span></span>{input}</div>

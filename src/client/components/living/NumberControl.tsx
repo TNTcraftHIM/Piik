@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 
-export function NumberControl({ value, min, max, step, unit, showUnit = true, name, label, placeholder, disabled, onChange, className, children }: {
+export function NumberControl({ value, min, max, step, unit, showUnit = true, name, label, placeholder, invalidMessage, disabled, onChange, className, children }: {
   value: number | null;
   min: number;
   max: number;
@@ -12,6 +12,7 @@ export function NumberControl({ value, min, max, step, unit, showUnit = true, na
   name: string;
   label: string;
   placeholder?: string;
+  invalidMessage?: string;
   disabled: boolean;
   onChange: (value: number) => void;
   className: string;
@@ -66,7 +67,7 @@ export function NumberControl({ value, min, max, step, unit, showUnit = true, na
     const valid = field.validity.valid && Number.isFinite(field.valueAsNumber);
     if (valid) select(field.valueAsNumber); else setInvalid(true);
   }}>{children(number, select, reset)}
-    {invalid && <small id={errorId} className="lr-quality-validation" role="alert">{t("host.quality.invalidNumber", {
+    {invalid && <small id={errorId} className="lr-quality-validation" role="alert">{invalidMessage ?? t("host.quality.invalidNumber", {
       min: String(min), max: String(max), step: String(step), unit,
     })}</small>}
   </div>;

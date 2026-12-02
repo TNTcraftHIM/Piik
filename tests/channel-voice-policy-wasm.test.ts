@@ -45,11 +45,14 @@ test("room summaries read u32 voice bitrates while Core enforces the creation ra
   }
 });
 
-test("lightweight creation shares password presence while writer settings remain local", () => {
+test("lightweight creation shares password presence while writer settings remain local", async () => {
+  await init({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
   const settings = { name: "Room", icon: "couch", access: "private" as const, hidden: true,
-    password: "local-only", picture: "data:image/png;base64,AAAA", allowServiceRelay: false, voiceBitrate: 96_000, relayCapacity: 4 };
+    password: "local-only", picture: "data:image/png;base64,AAAA", allowServiceRelay: false, voiceBitrate: 96_000, relayCapacity: 24 };
   const room = { name: settings.name, icon: settings.icon, access: settings.access, hidden: settings.hidden,
     voiceBitrate: settings.voiceBitrate, relayCapacity: settings.relayCapacity };
+  const policy = JSON.parse(create_room_policy(JSON.stringify({ ...room, password: settings.password, id: "room", creatorId: crypto.randomUUID() })));
+  expect(policy.relayCapacity).toBe(24);
   expect(createRoomCommand(settings, false)).toEqual({ type: "create_room", room, hasPassword: true });
   expect(createRoomCommand(settings, true)).toEqual({ type: "create_room", room,
     password: settings.password, picture: settings.picture, allowServiceRelay: false });

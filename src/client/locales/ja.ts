@@ -74,6 +74,7 @@ export const ja = {
   "room.relay.appUnavailable": "App の転送設定を取得できません。",
   "room.relay.defaultNote": "画面・音声・ファイルを直接送る際の、送信元ごとの既定の上限です。受信側のウェブページや App セッションは個別に数えます。",
   "room.relay.route": "件",
+  "room.relay.invalidCount": "転送数を正しく入力してください。",
   "room.relay.routes": "件",
   "screen.directLimit": "直接の送信先数",
   "screen.directLimitDefault": "ルームの既定値（{count}）",

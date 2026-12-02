@@ -61,7 +61,7 @@ impl RoomCopyMetadata {
             crate::wire::title(&info.name).as_deref() != Some(info.name.as_str())
                 || info.appearance.validate().is_err()
                 || !crate::supports_audio_send_bitrate(info.voice_bitrate)
-                || !(1..=crate::MAX_RELAY_CAPACITY).contains(&info.relay_capacity)
+                || info.relay_capacity == 0
         }) || self
             .authors
             .iter()

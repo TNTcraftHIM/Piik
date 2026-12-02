@@ -30,7 +30,7 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
 import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
-import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
+import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, U32_MAX, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
 import "./channel-interface-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
@@ -48,7 +48,7 @@ function ScreenDirectLimit({ sharing, channel, roomLimit, disabled }: {
   const value = sharing.directLimit ?? null;
   const change = (limit: number | null) => { void run(() => channel.setScreenDirectLimit(sharing.id, limit)); };
   return <div aria-busy={pending}>
-    <NumberControl name="screen-direct-limit" label={label} value={value} min={1} max={MAX_RELAY_CAPACITY}
+    <NumberControl name="screen-direct-limit" label={label} value={value} min={1} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")}
       step={1} unit={t("room.relay.routes")} showUnit={false} placeholder={String(roomLimit)}
       disabled={disabled || pending} onChange={change} className="c3-forwarding-limit">
       {(input, _, reset) => <div className="c3-interface-choice">
