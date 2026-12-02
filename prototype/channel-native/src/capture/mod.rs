@@ -280,7 +280,9 @@ impl VideoCodec {
 }
 
 #[cfg(any(feature = "capture", test))]
-const MAX_H264_CODED_AXIS_PIXELS: u32 = 8192;
+fn h264_max_axis_macroblocks(max_fs: u32) -> u32 {
+    (8 * max_fs).isqrt()
+}
 
 #[cfg(any(feature = "capture", test))]
 impl VideoCodec {
@@ -299,7 +301,6 @@ impl VideoCodec {
         }
 
         // Preserve the source aspect and account for partial edge macroblocks.
-        // The 8192 axis ceiling matches the native H.264 storage boundary.
         let longest = requested.width.max(requested.height);
         let fit = |edge: u32| {
             let even = |pixels: u32| {
@@ -309,7 +310,7 @@ impl VideoCodec {
             (even(requested.width), even(requested.height))
         };
         let macroblocks = |(width, height): (u32, u32)| width.div_ceil(16) * height.div_ceil(16);
-        let mut hi = longest.min(MAX_H264_CODED_AXIS_PIXELS) / 2;
+        let mut hi = longest.min(h264_max_axis_macroblocks(limits.max_fs) * 16) / 2;
         let mut lo = 1;
         if macroblocks(fit(hi * 2)) > frame_budget {
             while lo < hi {
@@ -617,14 +618,17 @@ mod tests {
 
     #[test]
     fn h264_spatial_fit_accounts_for_padded_edges() {
-        for (width, height) in [(7680, 4320), (4320, 7680), (8192, 8192), (16_384, 2), (3842, 2162)] {
+        for (width, height) in [(7680, 4320), (4320, 7680), (8192, 8192), (8688, 16), (8704, 16), (16_384, 2), (3842, 2162)] {
             let requested = super::Settings {
                 width, height, fps: 120, bitrate: 20_000_000,
                 degradation_preference: super::DegradationPreference::MaintainFramerate,
             };
             let (s, rate) = super::VideoCodec::H264.encoding_settings(requested, Some(120));
             let mbs = s.width.div_ceil(16) * s.height.div_ceil(16);
-            assert!(s.width <= width.min(8192) && s.height <= height.min(8192));
+            assert!(s.width <= width.min(8688) && s.height <= height.min(8688));
+            if height == 16 {
+                assert_eq!(s.width, 8688);
+            }
             assert!(s.width % 2 == 0 && s.height % 2 == 0);
             assert_eq!((s.fps, rate), (120, Some(120)));
             assert!(mbs <= 36_864 && mbs * s.fps <= 2_073_600);

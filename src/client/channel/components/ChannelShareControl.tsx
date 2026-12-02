@@ -22,7 +22,7 @@ import type { AppPageMediaSelection, NativeCaptureSources } from "../app-link";
 import type { NativeCaptureSelection } from "../../native/capture-selection";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
-import { screenTitle, type ShareDisplayTitle } from "../presentation";
+import { screenTitle, shareTitleKey, shareTitles, type ShareDisplayTitle } from "../presentation";
 import { formatMediaTime } from "../../media/media-time";
 import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
@@ -650,6 +650,10 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", on
     }
   }, onSuccess);
   const replacing = !!sourceTarget && sourceTarget.kind !== "add";
+  const currentWatch = sourceTarget?.kind === "watch" ? channel.state?.watchActivities.find(activity =>
+    activity.id === sourceTarget.id && activity.roomId === roomId && activity.sessionId === channel.sessionId) : undefined;
+  const currentName = currentWatch && shareTitles(channel.state, t).get(shareTitleKey("watch", currentWatch.id))?.text;
+  const currentPageURL = currentWatch?.source.kind === "website" ? currentWatch.source.url : undefined;
   const page = channel.watchPage(roomId, target);
   const confirmLabel = activityId ? "watch.start" : replacing ? "watch.switchVideo" : "watch.startVideo";
   const windowAction = useSettingsAction(!!page, page?.pageId);
@@ -786,7 +790,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", on
     else if (sourceTarget && (busy || page || preview)) void channel.cancelScreenSelection(roomId, sourceTarget).catch(() => {});
     onClose();
   };
-  return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={channel.state?.channel.rooms.find(room => room.id === roomId && can(room, "read"))?.name} error={failure} onClose={close} closeDisabled={committing}>
+  return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={currentName ? t("watch.currentlySharing", { name: currentName }) : channel.state?.channel.rooms.find(room => room.id === roomId && can(room, "read"))?.name} error={failure} onClose={close} closeDisabled={committing}>
     {sourceTarget && preview?.presentation?.kind === "embed" ? <WatchEmbedPreview media={preview} busy={busy}
       confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, sourceTarget, preview), onClose); }} onCancel={close}
       onOriginalPage={appPageAvailable ? () => { void run(async () => {
@@ -794,6 +798,9 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", on
         await channel.cancelScreenSelection(roomId, sourceTarget); await channel.prepareWatchPage(roomId, sourceTarget, url.trim());
     }); } : undefined} /> : sourceTarget && preview ? <PrivateWatchPreview media={preview} busy={busy} confirmLabel={confirmLabel}
       sourceName={(staged && source?.name) || sourceCandidate?.title}
+      otherVideos={otherVideos && <details key={sourceCandidate?.id} className="c3-settings-details">
+        <summary>{t("watch.chooseOnCurrentPage")}</summary>{otherVideos}
+      </details>}
       onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, sourceTarget, preview), onClose); }}
       discardLabel={!page ? "watch.changeAddress" : pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
       onDiscard={() => { void run(() => page ? channel.discardWatchPreview(roomId, sourceTarget, preview) : channel.cancelScreenSelection(roomId, sourceTarget)); }}>
@@ -873,6 +880,10 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", on
       if (sourceTarget) void run(() => channel.watchTogether(roomId, sourceTarget, url.trim()), outcome => { if (outcome === "started") onClose(); });
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
       <p>{t("watch.urlHelp")}</p>
+      {appPageAvailable && currentPageURL && <Btn icon="window" quiet size="compact" title="watch.chooseOnCurrentPage"
+        cap="watch.chooseOnCurrentPage" disabled={busy} onClick={() => {
+          void run(() => channel.prepareWatchPage(roomId, target, currentPageURL));
+        }} />}
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
         <input type="url" autoFocus required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
           onChange={event => setURL(event.target.value)} autoComplete="off" />

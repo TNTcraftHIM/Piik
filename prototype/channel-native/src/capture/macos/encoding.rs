@@ -273,18 +273,15 @@ fn run(
                 bitrate,
                 ..settings.fitted(width, height)
             };
-            let pixels = codec
-                .as_ref()
-                .map_or(fitted.width * fitted.height, |codec| {
-                    codec.size.0 * codec.size.1
-                });
-            policy.tick(
-                started.elapsed().as_millis() as u64,
-                Input {
-                    pixels,
-                    fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
-                },
-            );
+            if let Some(codec) = &codec {
+                policy.tick(
+                    started.elapsed().as_millis() as u64,
+                    Input {
+                        pixels: codec.size.0 * codec.size.1,
+                        fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
+                    },
+                );
+            }
             let restrictions = policy.restrictions();
             let fitted = restrictions.apply(fitted, requested_max);
             let (fitted, codec_limit) = VideoCodec::H264.encoding_settings(fitted, requested_max);

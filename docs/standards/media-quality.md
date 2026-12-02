@@ -177,18 +177,10 @@ The three recommended profiles are ceilings, not delivery guarantees:
 
 `1080p30` is the default. Quality settings carry numeric width/height ceilings;
 480p, 720p, 1080p, 1440p and 4K are UI shortcuts. Advanced picture settings also
-accept custom even dimensions within the combined implementation bounds below.
-Width and height form one applied edit. A size change caps the requested frame
-rate in the same quality operation when the larger size requires a lower limit.
-Larger wire-valid requests do not
-authorize an adapter to exceed its local capture, codec or allocation limits.
-Numeric requests use representational bounds rather than the current control
-ranges. Current capture admits integer 1..240 fps and 0.1..240 Mbps, further
-limited by picture size. Advanced controls accept typed values alongside sliders.
-These are product controls, not universal codec
-limits or a minimum for framework-driven output. Codec and resource budgets
-apply separately. App descriptions may advertise stronger capabilities;
-controls use their intersection with local support. An unsupported request is
+accept positive even dimensions within the unsigned 32-bit wire format.
+Width and height form one applied edit and preserve the requested frame rate.
+Current controls accept integer 1..240 fps and 0.1..240 Mbps. Capture sources
+and encoders determine achievable output. An unsupported request is
 an operation failure, not malformed signaling. An unsupported saved preference
 does not seed capture or overwrite its stored value with a fallback.
 Derived outputs must stay within their source bitrate ceiling, including when
@@ -230,11 +222,10 @@ large input. Visible dimensions come from the platform's display or clean
 aperture, separately from coded storage: a valid 3840x2160 picture is stored in a
 3840x2176 surface.
 
-The current sharing controls accept even dimensions up to 8192 per axis, 240 fps
-and 240 Mbps. Changing resolution preserves the requested frame rate. Browser
-WebRTC adapts the request to the chosen source and encoder. Native H.264
+Browser WebRTC adapts the request to the chosen source and encoder. Native H.264
 encoders fit dimensions and cadence to the supported Level 5.2 frame and
-processing bounds, including partial macroblocks. A preference for frame rate
+processing bounds, including partial macroblocks. The longest coded axis is
+limited to 543 macroblocks (8688 pixels) by the level’s MaxFS. A preference for frame rate
 can reduce the fitted size to retain cadence. Native VP8 uses the requested
 ceiling through its own encoder. Encoders and devices determine attainable
 output.
@@ -244,10 +235,6 @@ reference-picture storage follow the Level 5.2 row of
 [H.264 Table A-1](https://www.itu.int/rec/T-REC-H.264), which keeps Level 5.1's
 storage and raises only throughput. These are admission limits, not a device
 performance promise.
-App discovery reports size, pixel-count, frame-rate and bitrate limits through the
-existing native health description. Controls use the intersection with local
-implementation limits; a remote claim cannot raise those limits. Whole-route
-and physical-device acceptance remain separate from available controls.
 Use platform decoder defaults for internal provisioning, rather than turning
 independent axis ceilings into a maximum-square preallocation: setting both
 Windows decoder axes to 8192 made a 4K stream fail with `E_OUTOFMEMORY`. A

@@ -449,16 +449,12 @@
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] {
   /* Keep the picture and composer usable. When their minima exceed the shell, scroll the room. */
-  --phone-chat-stage-min: 0px;
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--phone-chat-stage-min), auto) auto minmax(min-content, 1fr) auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) auto minmax(min-content, 1fr) auto;
   grid-template-areas: "top" "stage" "couch" "side" "self";
   overflow: hidden auto;
 }
 [data-layout="living"][data-sidebars="phone"][data-companion="chat"] > .c3-chat-panel .c3-conversation {
   min-height: min-content;
-}
-[data-layout="living"][data-sidebars="phone"][data-companion="chat"]:has(.c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])) {
-  --phone-chat-stage-min: var(--c3-stage-picture-min);
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-sidebar {
   grid-area: 2 / 1 / -2 / -1;
@@ -498,7 +494,7 @@
 [data-layout="living"][data-sidebars="phone"] .c3-monitor:not(.is-theater) .c3-monitor-heading:has(.c3-monitor-layout) { display: flex; justify-content: flex-end; }
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-heading > div:first-child { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-grid { gap: 4px; }
-.c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] .c3-workspace.has-screens > .c3-monitor:not(.is-theater) { flex: 0 1 auto; max-height: 42svh; container-type: inline-size; }
+.c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] .c3-workspace.has-screens > .c3-monitor:not(.is-theater) { flex: none; max-height: 42svh; container-type: inline-size; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence .c3-couch { --c3-couch-zoom: 1; }
 /* Leave the room tool clear of the couch paging targets when both are shown. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 8px; }

@@ -144,16 +144,13 @@ export function ResolutionControl({ value, limits, disabled, onChange }: {
     }}>
     <div className="lr-quality-heading">
       <span className="lr-door-glyph"><Glyph name="expand" size={19} /><Cap k="host.advanced.resolution" /></span>
-      <Tooltip kind="hint-quality" text={t("host.video.resolutionHint", {
-        width: String(limits.maxVideoResolution.width), height: String(limits.maxVideoResolution.height),
-        pixels: limits.maxVideoPixels.toLocaleString("en-US"),
-      })}>
+      <Tooltip kind="hint-quality" text={t("host.video.resolutionHint")}>
         <span className="lr-input lr-video-size"
           role="group" aria-label={t("host.advanced.resolution")}>
           {axes.map((axis, index) => <Fragment key={axis}>
             {index === 1 ? <span aria-hidden="true">×</span> : null}
             <input type="number" inputMode="numeric" name={axis} defaultValue={value[axis]} required
-              min={4} max={limits.maxVideoResolution[axis]} step={2} disabled={disabled}
+              min={2} step={2} disabled={disabled}
               aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
               onInput={() => setInvalid(false)}
               aria-label={t(axis === "width" ? "host.video.width" : "host.video.height")} />
@@ -162,10 +159,7 @@ export function ResolutionControl({ value, limits, disabled, onChange }: {
         </span>
       </Tooltip>
     </div>
-    {invalid && <small id={errorId} className="lr-quality-validation" role="alert">{t("host.video.resolutionInvalid", {
-      width: String(limits.maxVideoResolution.width), height: String(limits.maxVideoResolution.height),
-      pixels: limits.maxVideoPixels.toLocaleString("en-US"),
-    })}</small>}
+    {invalid && <small id={errorId} className="lr-quality-validation" role="alert">{t("host.video.resolutionInvalid")}</small>}
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.resolution")}>
       {Object.entries(QUALITY_RESOLUTIONS).map(([label, resolution]) => <Chip key={label}
         selected={qualityResolutionEqual(value, resolution)}
