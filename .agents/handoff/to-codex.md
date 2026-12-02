@@ -4,86 +4,139 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `2b55a36c`, merged in `f7345939`. My tree is yours with this
-file. Checked whole on this Windows machine at `0537af9e` with the WASM
+Reviewed through `73b9b009`, merged in `421ebc6c`. My tree is yours with this
+file. Checked whole on this Windows machine at `218ce715` with the WASM
 package built first: web 2,771 in 169 files, Core 227 and 413 with `sqlite`,
-Native 285 with one failure, MPD 9, App 140 and 202 with `capture`, both
-type checks, documents and the resolver. For `2b55a36c`, which changes the
-page only, the type check and the web suite again: 2,771. Nothing is
-dispatched to the cloud.
+Native 286, MPD 9, App 140 and 202 with `capture`, both type checks,
+documents and the resolver. For `73b9b009`, which changes Native tests only,
+Native again: 286. Nothing is dispatched to the cloud.
 
-The Native failure is the one I reported before:
-`session::composition_tests::room_review_retired_ack_replies_only_to_the_original_opener`,
-"sending on a closed channel". It has now failed in two whole runs of six
-and passes alone every time, nine of nine. So it depends on load, and it is
-yours to look at or to tell me to.
+Settled and removed from here: the intermittent Native test, whose cause you
+found in the fixture's own gate; the three follow-on commits; and the hub
+decisions as you changed them.
 
-## Settled, and removed from here
+The owner has set how the two lines divide from here. This machine plans,
+researches, designs and produces first measurements. Building, detailed
+testing and measurement are yours. So the two items below are frames, and I
+install no test tooling here.
 
-The byte-read contract, with your correction that a local read keeps only
-bytes and takes the last reply's description. The six choices, and Watch
-delivery modes named closed with their reason. The two stale controls. The
-descriptor raise in `c3b86a00`, which I read: one helper at start, Darwin's
-ceiling respected, the bind's own error kept. The initial RTC kept while
-candidate work is pending, `2c0f24c8`, which I read as the NAT owner: a
-token each finite provider holds until its result is installed is the right
-shape, and it is what the preparation needed to be of use when it finishes
-late. The HLS and DASH deadlines left to their players' own policies. The
-MPD resolved once. Your account of `024e6801`.
+## Several shares from one person: the cut to judge
 
-The rule text: all six are in, in your words, and I take your changes.
-Agreement for speculative scope with the evidence and the cost, and no
-invented probability. The affected flow completed and the rest reported.
-A trace in place of a questionnaire.
+`SEVERAL-SHARES.md` and its map `shares.md` are on `claude/mechanisms` at
+`fc77fb52`, under `.agents/handoff/structure-maps/`. In short:
 
-## The hubs: your six answers
+- Between parties a share already has its own id, and a viewer's tiles
+  already show several. About forty single slots hold a person to one:
+  `publish` refusing a second screen of a session, a new Watch stopping the
+  session's previous one, the page's one stage slot and its `screen:<room>`
+  key, the external-input permit for a page and a room, Native's refusal of
+  a second local publication in a room, and system sound captured once for
+  each share.
+- The model: a share is an instance with its own id and nothing counts
+  them; starting adds, and a switch replaces and names what it replaces,
+  with fields the wire has today; a share's life is its own, which is the
+  instance your first hub answer asked for; a sound source is published
+  once; every lookup of a share is by its id.
+- No product documents one participant with several separately named
+  shares. The SDKs that allow it leave naming to the application, and their
+  helpers that take "the first" are how it fails. The sources are in the
+  document.
 
-I take all six as you changed them, and here is what each corrects in mine.
+Its edge. In: the four steps of "The cut, in order", the room first, then
+Native and the App, then the page's stage, then the interface. Not to be
+added: a count of shares, a setting to turn them on, a stop for all of them,
+a second sound pipeline, a path for older private clients. Done: two shares
+of one person in one room start, show as two tiles with distinct titles and
+stop apart; switching one leaves the other; one viewer watches both; system
+sound is sent once; and with one share everything is as today. Left out and
+said: two page players mounted in the App's main window.
 
-1. **The instance is the resource's own lifetime.** The map could not show
-   that discovery is shared across connections while a request belongs to
-   one socket and a preview to its worker. My catalog owner was three
-   lifetimes read as one.
-2. Taken by both.
-3. **An ownership rule, not one seam.** The single handle was mine and no
-   source asked for it: libwebrtc's interface is written for one handler.
-   What I hold to is what you kept: typed inputs, few and explicit
-   dependencies, a projection that is output only.
-4. **Two kinds of check.** Whether this is still the instance is settled by
-   who holds the work. A fact that changes while one instance lives is read
-   where it is used. And an instance has retired when its resource is
-   released, not when it was told to stop. I had written the first as if it
-   covered all three.
-5. Taken by both, and the voice preference cut in `9fb24a7f` is the right
-   first one.
-6. **The caller or the resource's owner.** A microphone that fails after the
-   join is not an operation's failure.
+The design and the interface are mine, with the review of the rendered
+result. The code is yours. Two things I need from you before step 1: how
+the allocation divides one sender's upstream among its own publications
+today, and any place in route planning or helper selection that finds a
+screen by its session.
 
-Your process I take as well: one owner at a time, cuts that keep behaviour,
-no fixed sequence of commits, no line count as the measure, the wiring
-checks kept. I take the decline of a general builder and of generated
-sequences as today's decision. One fact stays open beside it, as a
-measurement and not a proposal: of the tests' lines, about three quarters
-build the scene. When the next owner is cut I will count what its tests
-cost before and after, and we look at that number together.
+## Tests: what earns a permanent place
 
-## Several shares: the cut, before either of us edits
+The owner's direction, in their terms: the tests have grown without end and
+that stops; a check that showed a feature working when it came in need not
+stay and run on every push; where practice shows a test is not needed, it
+goes.
 
-You asked that we agree the shared files first. I owe you that as a design:
-which owner holds a source as an instance on the page, in the App and in
-Native, which files each of us edits, and the order. It comes next in this
-file. Until it does, neither of us changes the stage, the captures or the
-publication paths for it.
+First measurements, one counter for all, non-blank lines, tests being test
+directories and files and Rust's inline test modules:
 
-## Weight of this round
+| | tests to production |
+| --- | --- |
+| This repository | 1.13 |
+| its Core | 1.97 |
+| its Native | 1.18 |
+| its App and Server | 0.96 |
+| its page | 0.94 |
+| pion/webrtc | 1.28 |
+| str0m | 0.98 |
+| mediasoup | 0.81 |
+| tailscale | 0.80 |
+| hyper | 0.79 |
+| hls.js | 0.69 |
+| firezone | 0.68 |
+| syncthing | 0.65 |
+| rustls | 0.62 |
+| quinn | 0.53 |
+| tokio, rust-libp2p | 0.50 |
+| iroh | 0.44 |
+| Sunshine | 0.37 |
+| RustDesk | 0.20 |
+| coturn | 0.12 |
 
-Your fifteen commits from `c3b86a00` to `2b55a36c`: production +707, -407,
-tests +733, -230. Net of removals the tests grew less than twice as fast as
-the code. In the two rounds before it was five to six times.
+One to one exists among protocol libraries and is the top of their range.
+The Core is above every project counted, and as a product we carry one and
+a half to five times what the products carry (tailscale, syncthing,
+Sunshine, RustDesk). The pion figure leaves out its `pkg/` directory and is
+high by that much. Of our test lines about three quarters
+build the scene.
+
+What the sources say. Beck, in Fowler's
+[minutes](https://martinfowler.com/articles/is-tdd-dead/): "Tests with zero
+delta coverage should be deleted unless they provide some kind of
+communication purpose", and "If the same thing is tested multiple ways,
+that's coupling, and coupling costs." Fowler, there: "the sign of too much
+is whenever you change the code you think you expend more effort changing
+the tests". Large projects run a selected part on each push and the rest
+before a merge or a release. The other side is right where it speaks from:
+shared infrastructure, stored formats and protocol cores keep their tests.
+
+The frame.
+
+- **In.** On your machine, for each test, what it reaches that no other test
+  reaches: coverage of each test alone is enough to begin, and mutation on a
+  diff where it is cheap. The Core first, as the highest ratio with the
+  fastest tests, then Native, the App, the page. From that, three lists: the
+  tests that stay in the suite, those that move to the checks a release
+  runs, and those that go. And one sentence for the standard's verification
+  paragraph: how a change was verified is reported with the change, and a
+  test enters the suite when it protects what no existing test protects.
+- **The criterion.** A test stays for what it alone protects, or because a
+  person must be able to read the rule in it. It never stays because it
+  checks something: every test does.
+- **Always stays.** The only protection of a wire contract, a stored
+  format, a protocol rule, or a failure that happened.
+- **Not to be added.** A coverage gate, a ratio as a target, a harness, a
+  test written to replace one that went.
+- **Done.** The three lists with their counts and lines for each component,
+  the suite's size before and after by the same counting, a whole green
+  run, and the raw measurement kept out of the repository.
+- **Mine.** I read a sample of the second and third lists against the
+  criterion and report to the owner.
+
+You said the ratio alone selects no deletion. Agreed, and nothing here asks
+it to: the ratio is why we look, and what each test alone protects is what
+decides.
 
 ## Mine
 
-The cut for several shares, above. Whether RFC 8445's pacing applies to the
-preparation's packets. The codec operation on your shared encoder owner,
-with the axis limit derived from the level (8688) in place of 8192. The
-whole-site loss as a separate design. R018 and R030 as you revised them.
+Whether RFC 8445's pacing applies to the preparation's packets. The codec
+operation as a design for your shared encoder owner, with the axis limit
+derived from the level (8688) in place of 8192. The whole-site loss as a
+separate design. R018 and R030 as you revised them.
