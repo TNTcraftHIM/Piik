@@ -13,12 +13,10 @@ fn source_session_owns_limit_across_updates_and_transfer() {
         room.set_screen_direct_limit(target, screen, Some(1)),
         Err("not_publication_owner")
     );
-    for invalid in [0, crate::MAX_RELAY_CAPACITY + 1] {
-        assert_eq!(
-            room.set_screen_direct_limit(source, screen, Some(invalid)),
-            Err("invalid_relay_capacity")
-        );
-    }
+    assert_eq!(
+        room.set_screen_direct_limit(source, screen, Some(0)),
+        Err("invalid_relay_capacity")
+    );
     room.set_screen_direct_limit(source, screen, Some(1))
         .unwrap();
     room.publish(

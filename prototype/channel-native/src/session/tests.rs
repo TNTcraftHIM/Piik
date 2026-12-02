@@ -1689,7 +1689,7 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
         commands: received, ready: watch::channel(None).0, desktop: None,
     });
     assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), None);
-    for capacity in [Some(0), Some(3), None] {
+    for capacity in [Some(0), Some(24), None] {
         let (answer, response) = oneshot::channel();
         session.relay_capacity(RelayCapacityRequest::Set { session_id, capacity }, answer, Some(&mut socket)).await.unwrap();
         assert_eq!(response.await.unwrap().unwrap().relay_override, capacity);
@@ -1699,12 +1699,10 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
         assert!(matches!(request.command, Command::RelayCapacity { room_id, capacity: sent }
             if room_id == "target" && sent == capacity));
     }
-    for (expected, capacity) in [(Uuid::new_v4(), Some(2)), (session_id, Some(256))] {
-        let (answer, response) = oneshot::channel();
-        session.relay_capacity(RelayCapacityRequest::Set { session_id: expected, capacity }, answer, Some(&mut socket)).await.unwrap();
-        assert!(response.await.unwrap().is_err());
-        assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), None);
-    }
+    let (answer, response) = oneshot::channel();
+    session.relay_capacity(RelayCapacityRequest::Set { session_id: Uuid::new_v4(), capacity: Some(24) }, answer, Some(&mut socket)).await.unwrap();
+    assert!(matches!(response.await.unwrap(), Err(code) if code == "app_context_changed"));
+    assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), None);
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_RELAY_CAPACITY } from "../../shared/core-limits";
+import { U32_MAX } from "../../shared/core-limits";
 import { remoteControlModeSchema, remoteShortcutKeySchema } from "../remote-control/protocol";
 import { feedbackClipSchema } from "../channel/feedback-clip";
 import { voiceShortcutBindingSchema } from "../channel/voice-shortcut-binding";
@@ -28,7 +28,7 @@ const roomPreferencesSchema = z.object({
   pictureFit: z.enum(["contain", "cover", "fill"]).default("contain"),
   previewAutoPause: z.boolean().default(true),
   nicknamePromptDismissedByIdentity: z.record(z.string(), z.literal(true)).default({}),
-  forwardingLimitByIdentity: z.record(z.string(), z.number().int().min(-1).max(MAX_RELAY_CAPACITY)).default({}),
+  forwardingLimitByIdentity: z.record(z.string(), z.number().int().min(-1).max(U32_MAX)).default({}),
   overlayEnabled: z.boolean().default(false),
   overlayAppearance: z.object({
     scale: z.number().min(CHAT_OVERLAY_LIMITS.scale[0]).max(CHAT_OVERLAY_LIMITS.scale[1]),

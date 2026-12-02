@@ -29,7 +29,7 @@ pub const RANGE_BYTES: usize = 64 * 1024;
 pub const READ_WINDOW: usize = 16;
 /// Concurrent requests toward one supplier. A waiting continuation can retain a local
 /// reader's accumulated bytes.
-pub const MAX_RANGES: usize = crate::MAX_RELAY_CAPACITY as usize * READ_WINDOW;
+pub const MAX_RANGES: usize = 320;
 /// The codes a read can end with, on the wire and at a local reader. Any other code a
 /// peer or an adapter gives is reported as `source_failed`, so nothing private to a
 /// source crosses a relay.

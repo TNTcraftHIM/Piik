@@ -13,13 +13,6 @@ maintenance line.
 
 ### Active work
 
-- [ ] **Forwarding count representation.** Remove the inherited ceiling of 20
-  from room, personal and per-screen settings while preserving their distinct
-  Auto, Off and positive-count meanings. Verify the existing wire integer range
-  across Browser, Native, persistence and Server. Separate byte-window resource
-  bounds from this setting without enlarging them; their policy remains with
-  the file-window review.
-
 - [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
   one order while preserving each live control and operation. Compare ordering
   existing IDs with time-ordered ID generation before changing identity policy.
@@ -49,6 +42,10 @@ maintenance line.
   active-phase deadline separately from queue wait; the current two-permit
   policies and five-second active deadline still need their basis. Verify three
   simultaneous App viewers in both irregular-NAT directions.
+  Compare initial pool priming at 2 and 5 ms with the same search and deadline,
+  measuring admitted external mappings and authenticated completion on an owned
+  NAT. Keep transaction initiation distinct from responses and existing-mapping
+  traffic; a loopback scheduling result alone does not establish a mapping rate.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand. Field-test initial ICE retirement with finite candidate work,

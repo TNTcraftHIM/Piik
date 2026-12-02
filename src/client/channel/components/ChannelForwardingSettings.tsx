@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { MAX_RELAY_CAPACITY } from "../../../shared/core-limits";
+import { U32_MAX } from "../../../shared/core-limits";
 import { NumberControl } from "../../components/living/NumberControl";
 import { Chip } from "../../components/living/primitives";
 import type { NativeRelayCapacity } from "../app-link";
@@ -15,8 +15,8 @@ function ForwardingLimit({ name, label, value, disabled = false, onChange }: {
 }) {
   const { t } = useCopy();
   const auto = t("channel.forwarding.auto");
-  return <NumberControl name={name} label={label} value={value} min={0} max={MAX_RELAY_CAPACITY}
-    step={1} unit={t("room.relay.routes")} showUnit={false} placeholder={`0–${MAX_RELAY_CAPACITY}`}
+  return <NumberControl name={name} label={label} value={value} min={0} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")}
+    step={1} unit={t("room.relay.routes")} showUnit={false}
     disabled={disabled} onChange={onChange} className="c3-forwarding-limit">
     {(input, _, reset) => <div className="c3-interface-choice">
       <span>{label}</span>

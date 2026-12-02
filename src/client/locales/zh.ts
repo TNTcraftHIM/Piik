@@ -97,6 +97,7 @@ export const zh = {
   "channel.forwarding.auto": "自动",
   "room.relay.appUnavailable": "暂时无法读取 App 的转发设置。",
   "room.relay.route": "个",
+  "room.relay.invalidCount": "请输入有效的转发数量。",
   "room.relay.routes": "个",
   "room.create.appHostedNote": "App 运行时托管这个房间。",
   "room.create.browserHostedNote": "由此网页托管，关闭网页后房间暂停。",

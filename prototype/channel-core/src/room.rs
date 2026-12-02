@@ -452,9 +452,6 @@ impl RoomRuntime {
         capacity: Option<u32>,
     ) -> Result<(), &'static str> {
         self.authorize(member, RoomPermission::Read)?;
-        if capacity.is_some_and(|capacity| capacity > crate::MAX_RELAY_CAPACITY) {
-            return Err("invalid_relay_capacity");
-        }
         self.activity.entry(session).or_default().relay_capacity = capacity;
         Ok(())
     }
@@ -1198,7 +1195,7 @@ impl RoomRuntime {
         limit: Option<u32>,
     ) -> Result<(), &'static str> {
         let screen = self.owned_screen(session, id)?;
-        if limit.is_some_and(|value| !(1..=crate::MAX_RELAY_CAPACITY).contains(&value)) {
+        if limit == Some(0) {
             return Err("invalid_relay_capacity");
         }
         screen.direct_limit = limit;

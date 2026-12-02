@@ -4,7 +4,7 @@ import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
-  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, MAX_AUDIO_SEND_BITRATE, MAX_NAME_UNITS, MAX_RELAY_CAPACITY,
+  CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES, MAX_AUDIO_SEND_BITRATE, MAX_NAME_UNITS,
   MAX_SHORT_KEY_BYTES, MAX_WATCH_URL_BYTES, MIN_AUDIO_BITRATE,
 } from "../../shared/core-limits";
 
@@ -369,7 +369,7 @@ const roomCreationSettingsSchema = roomSummarySchema.pick({
 }).extend({
   name: z.string().max(MAX_NAME_UNITS),
   voiceBitrate: z.uint32().min(MIN_AUDIO_BITRATE).max(MAX_AUDIO_SEND_BITRATE).optional(),
-  relayCapacity: z.number().int().min(1).max(MAX_RELAY_CAPACITY).optional(),
+  relayCapacity: z.uint32().positive().optional(),
 });
 
 export function createRoomCommand(settings: RoomSettings, serverHosted: boolean): Extract<ChannelCommand, { type: "create_room" }> {

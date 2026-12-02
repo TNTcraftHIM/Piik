@@ -417,7 +417,7 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "MIN_AUDIO_BITRATE": piik_channel_core::MIN_AUDIO_SEND_BITRATE,
         "MAX_AUDIO_SEND_BITRATE": piik_channel_core::MAX_AUDIO_SEND_BITRATE,
         "DEFAULT_RELAY_CAPACITY": piik_channel_core::DEFAULT_RELAY_CAPACITY,
-        "MAX_RELAY_CAPACITY": piik_channel_core::MAX_RELAY_CAPACITY,
+        "U32_MAX": u32::MAX,
         "MAX_ATTACHMENT_NAME_CODE_POINTS": attachment::ATTACHMENT_NAME_CHARS,
         "MAX_MESSAGE_CODE_POINTS": history::MESSAGE_TEXT_CHARS,
         "MAX_REPLY_TEXT_UNITS": history::REPLY_TEXT_UTF16_LIMIT,

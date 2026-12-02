@@ -832,9 +832,7 @@ impl RoomRuntime {
                 allow_service_relay,
                 ..
             } => {
-                if relay_capacity
-                    .is_some_and(|capacity| !(1..=crate::MAX_RELAY_CAPACITY).contains(&capacity))
-                {
+                if relay_capacity == Some(0) {
                     return Err("invalid_relay_capacity");
                 }
                 let appearance = crate::RoomAppearance {

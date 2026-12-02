@@ -853,12 +853,7 @@ impl Hosting {
     fn forwarding_limit(directory: &std::path::Path) -> Result<Option<u32>> {
         match std::fs::File::open(directory.join("forwarding-limit.json")) {
             Ok(file) => {
-                let value: Option<u32> = serde_json::from_reader(file)?;
-                anyhow::ensure!(
-                    value.is_none_or(|n| n <= piik_channel_core::MAX_RELAY_CAPACITY),
-                    "invalid_relay_capacity"
-                );
-                Ok(value)
+                Ok(serde_json::from_reader(file)?)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
@@ -1422,10 +1417,6 @@ impl Session {
             } = request
             {
                 anyhow::ensure!(expected == session_id, "app_context_changed");
-                anyhow::ensure!(
-                    capacity.is_none_or(|n| n <= piik_channel_core::MAX_RELAY_CAPACITY),
-                    "invalid_relay_capacity"
-                );
                 let hosting = self
                     .hosting
                     .as_ref()

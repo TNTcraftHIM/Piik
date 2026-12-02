@@ -75,6 +75,7 @@ export const ko = {
   "room.relay.appUnavailable": "App 중계 설정을 불러올 수 없어요.",
   "room.relay.defaultNote": "각 송신 측에서 화면, 음성 또는 파일을 직접 보낼 때 적용할 기본 한도입니다. 수신하는 웹페이지나 App 세션은 각각 따로 셉니다.",
   "room.relay.route": "개",
+  "room.relay.invalidCount": "올바른 전달 수를 입력하세요.",
   "room.relay.routes": "개",
   "screen.directLimit": "직접 전송 대상 수",
   "screen.directLimitDefault": "방 기본값 사용 ({count})",

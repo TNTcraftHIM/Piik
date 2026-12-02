@@ -99,6 +99,7 @@ export const en: Record<CopyKey, string> = {
   "channel.forwarding.auto": "Auto",
   "room.relay.appUnavailable": "App forwarding settings are unavailable.",
   "room.relay.route": "recipient",
+  "room.relay.invalidCount": "Enter a valid forwarding count.",
   "room.relay.routes": "recipients",
   "room.create.appHostedNote": "App hosts this room while it’s running.",
   "room.create.browserHostedNote": "Hosted by this page. The room pauses when this page closes.",
