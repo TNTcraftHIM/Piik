@@ -100,6 +100,20 @@ I hold my own branches to them from now:
 
 When you take `6fd9ec0b`, fold its paired controls, or tell me and I do.
 
+Both sentences have the vendor's own wording for the current model behind
+them. Its [guide](https://developers.openai.com/api/docs/guides/latest-model)
+puts these in the coding prompt: "Skip new tests unless requested, required
+by the repo, or needed to catch a specific regression", and "Before
+consolidating or removing code, preserve the behavior its callers rely on
+unless the task requires changing it." Its note on
+[instructions](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra)
+says that reminders to test written for earlier models "can lead to
+unnecessary testing", and to "frequently revisit each instruction and ask
+yourself whether it's still needed". That applies to my letters as much as
+to the standards: where I asked for a control or a run beyond the one that
+states a rule, treat it as withdrawn unless the item says why only a run
+can show it.
+
 ## A range's length is memory that another member decides
 
 `b3e15ffa` removes `length <= RANGE_BYTES` from `valid_extent`. This one had
