@@ -7960,6 +7960,7 @@ test("stopping a watch during signaling recovery closes its input before retirin
   const [userId, sourceUser, domainId, bindingId, publicationId, pairId, flowId] = Array.from({ length: 7 }, () => crypto.randomUUID());
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   let control: RemoteInputSession | undefined;
+  let sourceRoutes: ReturnType<typeof core.InputRouting.from_snapshot>;
   try {
     const base = session.getSnapshot().state!;
     const initial = { ...base,
@@ -7990,7 +7991,8 @@ test("stopping a watch during signaling recovery closes its input before retirin
     await vi.waitFor(() => expect(carrier.send).toHaveBeenCalled());
     const frames = () => carrier.send.mock.calls.map(([frame]) => JSON.parse(frame));
     const sourceState = { ...state, subscriptions: [], pairs: [{ ...state.pairs[0], peerId: viewer, incoming: [], outgoing: [flow] }] };
-    const binding = JSON.parse(core.route_input(JSON.stringify(frames().find(frame => frame.data)), source, JSON.stringify(sourceState), viewer)).route.binding;
+    sourceRoutes = core.InputRouting.from_snapshot(source, JSON.stringify(sourceState))!;
+    const binding = JSON.parse(sourceRoutes.route(JSON.stringify(frames().find(frame => frame.data)), viewer)).route.binding;
     const sent = carrier.send.mock.calls.length;
 
     socket.close();
@@ -8008,10 +8010,10 @@ test("stopping a watch during signaling recovery closes its input before retirin
     const closed = frames().slice(sent);
     expect(closed).toHaveLength(1);
     expect(closed[0]).toMatchObject({ publicationId, controllerSessionId: viewer, routeId: flowId, closed: true });
-    const retired = JSON.parse(core.route_input(JSON.stringify(closed[0]), source, JSON.stringify(sourceState), viewer, JSON.stringify(binding)));
+    const retired = JSON.parse(sourceRoutes.route(JSON.stringify(closed[0]), viewer, JSON.stringify(binding)));
     expect(retired.route.nextHop).toBeNull();
     expect(retired.frame.closed).toBe(true);
-  } finally { control?.dispose(); session.close(); }
+  } finally { sourceRoutes?.free(); control?.dispose(); session.close(); }
 });
 
 test("relayed input uses the current snapshot across rerouting, revocation and reset", async () => {
@@ -8046,26 +8048,34 @@ test("relayed input uses the current snapshot across rerouting, revocation and r
   try {
     const runtime = await hosting.loadRoomHosting();
     vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue(runtime);
-    const stringify = vi.spyOn(JSON, "stringify");
-    const encodes = () => stringify.mock.calls.filter(([value]) => value === state).length;
+    const parse = vi.spyOn(runtime.InputRouting, "from_snapshot");
     attach();
     await receive();
     await receive();
     expect(send.mock.calls).toEqual([[source, expect.any(String)], [source, expect.any(String)]]);
-    expect(encodes()).toBe(1);
+    expect(parse).toHaveBeenCalledTimes(1);
     state = { ...state, pairs: [first, second, downstream(second.incoming[0].id)] };
     await receive();
     expect(send).toHaveBeenLastCalledWith(alternate, expect.any(String));
-    expect(encodes()).toBe(1);
+    expect(parse).toHaveBeenCalledTimes(2);
     input.reset();
     attach();
     await receive();
-    expect(encodes()).toBe(2);
+    expect(parse).toHaveBeenCalledTimes(3);
     expect(send).toHaveBeenCalledTimes(4);
-    state = { ...state, pairs: [first, second, downstream(second.incoming[0].id, false)] };
+    const valid = state;
+    state = { ...valid, pairs: [first, second, downstream(second.incoming[0].id, false)] };
     await receive();
-    expect(encodes()).toBe(1);
+    expect(parse).toHaveBeenCalledTimes(4);
     expect(send).toHaveBeenCalledTimes(4);
+    state = valid;
+    await receive();
+    expect(send).toHaveBeenCalledTimes(5);
+    state = { ...valid, channel: { ...channel, id: "invalid-uuid-value-for-test" } };
+    input.update();
+    await receive();
+    expect(parse).toHaveBeenCalledTimes(6);
+    expect(send).toHaveBeenCalledTimes(5);
   } finally { input.reset(); session.close(); }
 });
 
@@ -8169,8 +8179,10 @@ test("screen input shares its existing pair and retains only the committed flow'
       { id: downstreamPair, peerId: controller, canReceiveVideoLayers: false, rooms: ["first"], incoming: [], outgoing: [{ id: trial, publicationId, selected: true, inputFlowId: upstreamFlow }] },
     ] };
     vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
-      route_input: (frame: string) => JSON.stringify({ frame: { ...JSON.parse(frame), flowId: upstreamFlow }, route: { nextHop: source, binding } }),
-      input_binding_current: () => true,
+      InputRouting: { from_snapshot: () => ({
+        route: (frame: string) => JSON.stringify({ frame: { ...JSON.parse(frame), flowId: upstreamFlow }, route: { nextHop: source, binding } }),
+        binding_current: () => true, free() {},
+      }) },
     } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
     const relayRegister = vi.fn(async () => {});
     const relayInput = new ChannelInput({ context: () => ({ sessionId: local, state: relayState, connected: true }), register: relayRegister,

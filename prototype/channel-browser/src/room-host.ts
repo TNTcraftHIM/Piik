@@ -1,5 +1,5 @@
 import init, { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, message_retry_key, prepare_confirmation, reaction_result, RoomHost } from "../pkg/piik_channel_browser.js";
-export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, ByteDelivery, DomainArchiveCheck, ForwardingBudget, file_availability_limit, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, decode_control, encode_control, verify_conversation, route_input, input_binding_current } from "../pkg/piik_channel_browser.js";
+export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, ByteDelivery, DomainArchiveCheck, ForwardingBudget, InputRouting, file_availability_limit, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, decode_control, encode_control, verify_conversation } from "../pkg/piik_channel_browser.js";
 let initialization: Promise<void> | undefined;
 export function initializeRuntime(): Promise<void> {
   return initialization ??= init().then(() => {}, error => {
