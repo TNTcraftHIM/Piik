@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { closeLayer, installPopoverEscape, layerHistoryChange, observePopover, openLayers, useLayer, useLayerHistory } from "../src/client/ui/layer-history";
+import { closeLayer, layerHistoryChange, observePopover, openLayers, useLayer, useLayerHistory } from "../src/client/ui/layer-history";
 
 const cleanups = vi.hoisted(() => [] as Array<() => void>);
 vi.mock("react", async original => ({
@@ -34,7 +34,7 @@ function key(target: EventTarget, fields: Partial<KeyboardEvent> = {}, consumed 
 function popover(ownerDocument: Document, current?: () => (() => void) | null, history = true) {
   let shown = false;
   const element = Object.assign(new EventTarget(), {
-    ownerDocument, localName: "div", popover: "auto", isConnected: true, matches: () => shown,
+    ownerDocument, localName: "div", isConnected: true, matches: () => shown,
     hidePopover: vi.fn(() => toggle(false)),
   });
   function toggle(open: boolean) {
@@ -137,29 +137,18 @@ test("a failed pin consumes Escape and leaves editing in front of the detached w
   expect(closeWindow).toHaveBeenCalledOnce();
 });
 
-test("the polyfill closes the last auto, shields lower autos and honors a dialog veto", () => {
-  const doc = surface(), close = vi.fn(), closeAll = vi.fn();
-  installPopoverEscape(doc);
-  doc.addEventListener("keydown", event => { if (!event.defaultPrevented) closeAll(); });
-  const first = popover(doc), second = popover(doc);
-  key(doc, {}, true);
-  key(doc, { key: "Esc" });
-  key(doc, { keyCode: 229 });
-  key(doc, { repeat: true });
-  expect(second.hidePopover).not.toHaveBeenCalled();
-  key(doc);
-  expect(second.hidePopover).toHaveBeenCalledOnce();
-  useLayer(true, close);
-  key(doc);
-  expect(close).toHaveBeenCalledOnce();
+test("closing a dialog through history honors cancellation without requestClose", () => {
+  const doc = surface();
   const dialog = Object.assign(new EventTarget(), {
     ownerDocument: doc, localName: "dialog", isConnected: true, matches: () => true, close: vi.fn(),
   });
-  dialog.addEventListener("cancel", event => event.preventDefault());
+  const veto = (event: Event) => event.preventDefault();
+  dialog.addEventListener("cancel", veto);
   useLayerHistory({ current: dialog as unknown as HTMLElement }, true);
-  expect(key(doc).defaultPrevented).toBe(false);
-  closeLayer(openLayers(doc, true).next().value!);
+  const layer = openLayers(doc, true).next().value!;
+  closeLayer(layer);
   expect(dialog.close).not.toHaveBeenCalled();
-  expect(first.hidePopover).not.toHaveBeenCalled();
-  expect(closeAll).not.toHaveBeenCalled();
+  dialog.removeEventListener("cancel", veto);
+  closeLayer(layer);
+  expect(dialog.close).toHaveBeenCalledOnce();
 });

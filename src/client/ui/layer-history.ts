@@ -6,7 +6,6 @@ type Layer = HTMLElement | (() => void);
 type Entry = { current(): Layer | null; history: boolean };
 const layers = new WeakMap<Document, Set<Entry>>();
 export const layerHistoryChange = "piik-layer-history-change";
-const polyfilled = new WeakSet<Document>();
 
 /** Newest first. A close can retire another entry (e.g. the picker's wrapper). */
 export function* openLayers(owner: Document, historyOnly = false) {
@@ -29,27 +28,16 @@ export function closeLayer(layer: Layer) {
 function escape(owner: Document, event: KeyboardEvent) {
   if (!isDismissKey(event)) return;
   const top = openLayers(owner).next().value;
-  if (typeof top === "function" || (polyfilled.has(owner) && top?.popover === "auto")) {
+  if (typeof top === "function") {
     event.preventDefault();
     closeLayer(top);
   }
 }
 function onKeyDown(this: Window, event: KeyboardEvent) { escape(this.document, event); }
 
-/** OddBird installs a document listener that hides every auto popover. Intercept
- * it at the same bubble target, after controls and before apply() installs it. */
-export function installPopoverEscape(owner: Document) {
-  polyfilled.add(owner);
-  owner.addEventListener("keydown", event => {
-    if ((event.key !== "Escape" && event.key !== "Esc") || event.defaultPrevented || !layers.get(owner)?.size) return;
-    event.stopImmediatePropagation();
-    escape(owner, event);
-  });
-}
-
 function register(owner: Document, current: Entry["current"], history: boolean) {
   const stack = layers.get(owner) ?? new Set<Entry>();
-  const view = polyfilled.has(owner) ? null : owner.defaultView;
+  const view = owner.defaultView;
   if (!stack.size) view?.addEventListener("keydown", onKeyDown);
   layers.set(owner, stack);
   const entry = { current, history };

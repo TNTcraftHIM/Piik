@@ -1,18 +1,52 @@
 import { CaptureQualityRollbackError } from "./media";
 import type { AppPage, ChannelApp } from "./app-link";
-import type { EncodingExecution } from "../native/wire";
-import type { CommentaryInput, HostAudio } from "../media/host-audio";
-import { screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
-import type { BrowserVideoCodecMode, BrowserVideoCodecPreference } from "../webrtc/video-codec";
-import type { NativeCaptureSelection } from "../native/capture-selection";
+import type { NativeCaptureTarget, EncodingExecution } from "../native/wire";
+import { HostAudio, type CommentaryInput } from "../media/host-audio";
+import { captureBrowserSource, screenContentHint, type BrowserCaptureSource, screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { automaticVideoCodecPreference, manualVideoCodecPreference, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { WatchMediaSources, observeWatchSources } from "./watch-page-media";
-import { debugEvent } from "../lib/debug";
-import type { ChannelSnapshot, WatchSource } from "./protocol";
+import { debugEvent, debugOperation } from "../lib/debug";
+import type { ChannelSnapshot, ScreenSource, WatchSource } from "./protocol";
 import { sameWatchByteSource } from "./watch-bytes";
 import { can } from "./protocol";
+import { MAX_NAME_UNITS } from "../../shared/core-limits";
+import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
+
+async function waitForDisplaySurface(track: MediaStreamTrack, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  if (track.readyState !== "live") throw new Error("capture_unavailable");
+  const complete = debugOperation("capture", "display-unmute");
+  const listeners = new AbortController();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      track.addEventListener("unmute", () => resolve(), { signal: listeners.signal });
+      track.addEventListener("ended", () => reject(new Error("capture_unavailable")), { signal: listeners.signal });
+      signal.addEventListener("abort", () => reject(signal.reason), { signal: listeners.signal });
+    });
+    complete("available");
+  } catch (error) {
+    complete(signal.aborted ? "cancelled" : "failed", {}, error);
+    throw error;
+  } finally { listeners.abort(); }
+}
+
+export function captureSource(track: MediaStreamTrack | undefined, camera = false): ScreenSource {
+  const label = track?.label?.trim() ?? "";
+  // Chromium DeviceName exposes DesktopMediaID or a generated tab token, not a content title.
+  // chrome/browser/media/webrtc/desktop_capture_devices_util.cc (DeviceName).
+  if (!camera && (/^(?:screen|window):-?\d+:-?\d+(?::s)?$/.test(label)
+    || /^(?:current-)?web-contents-media-stream:\/\/[A-F0-9]{32}$/.test(label))) return { kind: "screen", name: null };
+  let name = "";
+  for (const character of label) {
+    if (name.length + character.length > MAX_NAME_UNITS) break;
+    name += character;
+  }
+  return { kind: camera ? "camera" : "screen", name: name || null };
+}
 
 export interface SourceSelection {
   readonly target: SourceTarget;
@@ -62,6 +96,30 @@ export interface ScreenShare {
   native?: NativeCaptureSelection;
 }
 
+type ScreenDefaults = Pick<ScreenShare, "profile" | "codecMode" | "encodingExecution">;
+type SoundOptions = Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">;
+
+interface ScreenSelection {
+  selection: SourceSelection;
+  share: ScreenShare;
+  current(): boolean;
+}
+
+export interface BrowserCaptureCandidate {
+  stream: MediaStream;
+  audio?: HostAudio;
+  video: MediaStreamTrack;
+  metadata: ScreenSource;
+  codec: BrowserVideoCodecPreference;
+  available(): boolean;
+  take(): void;
+}
+
+function makeScreen(id: string, order: number, defaults: ScreenDefaults): ScreenShare {
+  return { id, order, ...defaults, volume: { level: 1, muted: false },
+    microphone: { deviceId: "", volume: 1, voiceProcessing: true } };
+}
+
 interface ScreenCaptureEffects {
   local(id: string): { readonly kind: "screen" | "voice"; readonly audio?: HostAudio } | undefined;
   app(): ChannelApp | undefined;
@@ -83,8 +141,12 @@ export class Stage {
 
   constructor(readonly roomId: string, private readonly changed: () => void, private readonly capture: ScreenCaptureEffects) {}
 
-  sourceSelections(): IterableIterator<SourceSelection> { return this.selections.values(); }
   sourceSelection(target: SourceTarget): SourceSelection | undefined { return this.selections.get(sourceActionKey(this.roomId, target)); }
+  browserCapturePreparation(target: SourceTarget): "picker" | "preparing" | undefined {
+    const selection = this.sourceSelection(target);
+    const granted = selection?.browserCaptureGranted;
+    return selection?.committing || granted === undefined ? undefined : granted ? "preparing" : "picker";
+  }
   current(selection: SourceSelection): boolean { return this.sourceSelection(selection.target) === selection; }
   get empty(): boolean { return !this.selections.size && !this.screens.size && !this.players.size && !this.preparations.size; }
 
@@ -421,16 +483,130 @@ export class Stage {
     if (!available) for (const selection of this.selections.values()) this.finishSelection(selection);
   }
 
-  selectScreen(selection: SourceSelection, share: ScreenShare, defaults?: Pick<ScreenShare, "profile" | "codecMode" | "encodingExecution">):
-    { share: ScreenShare; selection: SourceSelection; current(): boolean } {
-    if (share.audioChange || share.microphoneChange?.current() || share.qualityEdit?.current()) throw new Error("operation_pending");
-    // An armed OBS permission retains the publication ID until a new capture starts.
-    if (defaults && !this.capture.local(share.id) && !this.capture.app()?.hasCapture(share.id)) {
-      Object.assign(share, defaults, { codec: undefined });
+  selectScreen(target: SourceTarget, defaults: ScreenDefaults): ScreenSelection {
+    const existing = this.screenFor(target);
+    const selection = this.selectSource(target);
+    try {
+      const share = existing ?? makeScreen(target.kind === "watch" ? crypto.randomUUID() : target.id, selection.order, defaults);
+      if (share.audioChange || share.microphoneChange?.current() || share.qualityEdit?.current()) throw new Error("operation_pending");
+      // An armed OBS permission retains the publication ID until a new capture starts.
+      if (existing && !this.capture.local(share.id) && !this.capture.app()?.hasCapture(share.id)) {
+        Object.assign(share, defaults, { codec: undefined });
+      }
+      selection.screenId = share.id;
+      this.screens.set(share.id, share);
+      this.changed();
+      return { share, selection, current: () => this.screens.get(share.id) === share && this.current(selection) };
+    } catch (error) { this.finishSelection(selection); throw error; }
+  }
+
+  restorePublishedScreen(id: string, defaults: ScreenDefaults, codec?: BrowserVideoCodecPreference): void {
+    if (!this.screens.has(id)) this.restoreScreen({ ...makeScreen(id, this.allocateOrder(), defaults), codec });
+  }
+
+  private soundScope(source?: NativeCaptureTarget, options?: SoundOptions): string {
+    if (source?.kind === "window") return `process:${audioApplicationKey(source)}`;
+    if (options?.excludeAudio) return `excluding:${audioApplicationKey(options.excludeAudio)}`;
+    if (options?.renderEndpointId) return `endpoint:${options.renderEndpointId}`;
+    return "system";
+  }
+
+  soundCarrier(target: SourceTarget, source?: NativeCaptureTarget, options?: SoundOptions): string | undefined {
+    const ownId = this.screenFor(target)?.id;
+    const scope = this.soundScope(source, options);
+    for (const screen of this.screens.values())
+      if (screen.id !== ownId && screen.soundScope === scope) return screen.id;
+    for (const selection of this.selections.values())
+      if (selection.screenId !== ownId && selection.soundScope === scope) return selection.screenId;
+  }
+
+  reserveNativeSound(selection: SourceSelection, native: NativeCaptureSelection): void {
+    if (!native.audio) return;
+    if (this.soundCarrier(selection.target, native.target, native)) throw new Error("source_audio_unavailable");
+    selection.soundScope = this.soundScope(native.target, native);
+    this.changed();
+  }
+
+  applyScreenSelection(share: ScreenShare, selection: SourceSelection, armedTarget?: SourceTarget): void {
+    share.soundScope = selection.soundScope;
+    if (armedTarget) share.armedTarget = armedTarget;
+    else delete share.armedTarget;
+  }
+
+  async acquireBrowser({ selection, share, current }: ScreenSelection, source: BrowserCaptureSource, deviceId = ""): Promise<BrowserCaptureCandidate> {
+    selection.controller.signal.throwIfAborted();
+    let context = this.capture.local(share.id)?.audio?.outputGainAvailable ? null : HostAudio.activate();
+    let candidate: MediaStream | undefined;
+    let audio: HostAudio | undefined;
+    const releaseCandidate = () => {
+      delete selection.releaseBrowserCandidate;
+      void context?.close().catch(() => {});
+      context = null;
+      const unownedTracks = audio ? candidate?.getVideoTracks() : candidate?.getTracks();
+      audio?.dispose();
+      unownedTracks?.forEach(track => track.stop());
+      audio = undefined;
+      candidate = undefined;
+    };
+    selection.releaseBrowserCandidate = releaseCandidate;
+    try {
+      if (source === "browser") { selection.browserCaptureGranted = false; this.changed(); }
+      candidate = await captureBrowserSource(share.profile, source, deviceId, selection.controller.signal, !!this.soundCarrier(selection.target));
+      if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      const video = candidate.getVideoTracks()[0];
+      const metadata = captureSource(video, source === "camera");
+      if (!video || video.readyState !== "live") throw new Error("capture_unavailable");
+      if (source === "browser" && video.getSettings?.().displaySurface === "monitor" && candidate.getAudioTracks().length) {
+        if (this.soundCarrier(selection.target)) {
+          for (const track of candidate.getAudioTracks()) { candidate.removeTrack(track); track.stop(); }
+        } else selection.soundScope = "system";
+      }
+      if (source === "browser") {
+        selection.browserCaptureGranted = true;
+        this.changed();
+        if (video.muted) await waitForDisplaySurface(video, selection.controller.signal);
+      }
+      const available = () => video.readyState === "live" && (source !== "browser" || !video.muted);
+      let codec = share.codec;
+      if (!codec) {
+        const complete = debugOperation("capture", "codec-selection", { mode: share.codecMode });
+        try {
+          codec = share.codecMode === "auto"
+            ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(video, selection.controller.signal,
+              screenContentHint(share.profile.degradationPreference, metadata.kind === "screen")))
+            : manualVideoCodecPreference(share.codecMode);
+          complete("selected", { codec });
+        } catch (error) {
+          complete(selection.controller.signal.aborted ? "cancelled" : "failed", {}, error);
+          throw error;
+        }
+      }
+      if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      share.codec = codec;
+      if (!this.capture.local(share.id)?.audio?.outputGainAvailable) {
+        const mixer = new HostAudio(candidate, source, () => {
+          if (this.capture.local(share.id)?.audio === mixer) this.changed();
+        });
+        audio = mixer;
+        audio.setVolume(share.volume.muted ? 0 : share.volume.level);
+        candidate = audio.start(context);
+        context = null;
+        if (!audio.outputGainAvailable && audio.sourceAudioAvailable && !share.volume.muted
+          && share.volume.level !== 0 && share.volume.level !== 1) throw new Error("source_audio_unavailable");
+      }
+      if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      if (!available()) throw new Error("capture_unavailable");
+      return { stream: candidate, audio, video, metadata, codec, available, take() {
+        if (!candidate) throw new DOMException("Capture cancelled", "AbortError");
+        candidate = undefined;
+        audio = undefined;
+        releaseCandidate();
+      } };
+    } catch (error) {
+      releaseCandidate();
+      this.finishSelection(selection);
+      throw error;
     }
-    selection.screenId = share.id;
-    this.screens.set(share.id, share);
-    return { share, selection, current: () => this.screens.get(share.id) === share && this.current(selection) };
   }
 
   finishSelection(selection: SourceSelection): void {

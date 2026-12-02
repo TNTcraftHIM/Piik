@@ -1,5 +1,5 @@
 import { isDocumentActive } from "../ui/document-active";
-import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
+import type { NativeCaptureSelection } from "../native/capture-selection";
 import { RoomCreationInterrupted } from "./room-creation";
 import { YouTubeMedia } from "./watch-youtube-media";
 import { PeerTubeMedia } from "./watch-peertube-media";
@@ -13,7 +13,7 @@ import { readWatchBytes, sameWatchByteSource } from "./watch-bytes";
 import { directWatchFormat } from "../../shared/watch-format";
 import { z } from "zod";
 import { WatchPlayer } from "./watch-playback";
-import { Stage, type SourceSelection, type ScreenShare } from "./stage";
+import { Stage, captureSource, type BrowserCaptureCandidate, type SourceSelection, type ScreenShare } from "./stage";
 import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, needsPeerWatchProbe, probeWatchHls, waitForWatchMedia, type WatchMedia } from "./watch-media";
 import { can, sharableWatchURL, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
@@ -38,12 +38,12 @@ import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, ty
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
-import { CHANNEL_EVENT_BYTES, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
+import { CHANNEL_EVENT_BYTES, MAX_RELAY_CAPACITY, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
 import { VoiceParticipation } from "./voice-participation";
-import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
-import { HostAudio } from "../media/host-audio";
-import { readPreferredQuality, savePreferredQuality, screenContentHint, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { debugEvent, debugSample, registerDebugCollector } from "../lib/debug";
+import type { HostAudio } from "../media/host-audio";
+import { readPreferredQuality, savePreferredQuality, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { type ScreenPlaybackError } from "../media/viewer-playback";
 import { browserCaptureDevices } from "../media/capture-devices";
 import type { RoomInteractionSession, RoomInteraction } from "../lib/room-interactions";
@@ -51,16 +51,17 @@ import { RoomReader } from "./room-reader";
 import { isThrow } from "../../shared/room-interactions";
 import { FeedbackAudio, type FeedbackCue } from "./feedback-audio";
 import { validateCustomFeedbackClip } from "./feedback-clip";
-import { captureBrowserSource, setMediaPaused, type BrowserCaptureSource } from "../media/quality";
+import { setMediaPaused, type BrowserCaptureSource } from "../media/quality";
 import { loadCameraPreviews, type CameraPreview } from "../media/camera-previews";
 import { prepareHostedRoomArchive, readBackup, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
 import type { RetainedFile } from "./file-store";
 import { automaticVideoCodecPreference, manualVideoCodecPreference, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
-import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
 
 const credentialKey = "piik.channel.prototype.credential";
 const nameKey = "piik.channel.prototype.name";
+
+type LocalCapture = { admitted: boolean; roomId: string; kind: "screen" | "voice"; stream: MediaStream; microphone?: MicrophoneInput; audio?: HostAudio; camera?: boolean };
 
 interface RoomReading {
   reader: RoomReader;
@@ -104,38 +105,6 @@ interface SourceIntent {
  */
 type WaitingSource = SourceIntent & { state: "waiting"; predecessor: { kind: "watch" | "screen"; id: string }; priorMode: WatchMode; browser: boolean };
 type Intent = WaitingSource | SourceIntent & { state: "followed" | "left" };
-
-async function waitForDisplaySurface(track: MediaStreamTrack, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  if (track.readyState !== "live") throw new Error("capture_unavailable");
-  const complete = debugOperation("capture", "display-unmute");
-  const listeners = new AbortController();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      track.addEventListener("unmute", () => resolve(), { signal: listeners.signal });
-      track.addEventListener("ended", () => reject(new Error("capture_unavailable")), { signal: listeners.signal });
-      signal.addEventListener("abort", () => reject(signal.reason), { signal: listeners.signal });
-    });
-    complete("available");
-  } catch (error) {
-    complete(signal.aborted ? "cancelled" : "failed", {}, error);
-    throw error;
-  } finally { listeners.abort(); }
-}
-
-function captureSource(track: MediaStreamTrack | undefined, camera = false): ScreenSource {
-  const label = track?.label?.trim() ?? "";
-  // Chromium DeviceName exposes DesktopMediaID or a generated tab token, not a content title.
-  // chrome/browser/media/webrtc/desktop_capture_devices_util.cc (DeviceName).
-  if (!camera && (/^(?:screen|window):-?\d+:-?\d+(?::s)?$/.test(label)
-    || /^(?:current-)?web-contents-media-stream:\/\/[A-F0-9]{32}$/.test(label))) return { kind: "screen", name: null };
-  let name = "";
-  for (const character of label) {
-    if (name.length + character.length > MAX_NAME_UNITS) break;
-    name += character;
-  }
-  return { kind: camera ? "camera" : "screen", name: name || null };
-}
 
 function fullHistoryCommand(roomId: string, before?: number): Extract<ChannelCommand, { type: "history" }> {
   return { type: "history", roomId, ...(before === undefined ? {} : { before }), parts: [HISTORY_INLINE_IMAGES] };
@@ -319,7 +288,7 @@ export class ChannelSession {
   private readonly stages = new Map<string, Stage>();
   /** How this page follows each watch source or screen it follows, waits to follow or left, by the source's id. */
   private readonly intents = new Map<string, Intent>();
-  private local = new Map<string, { admitted: boolean; roomId: string; kind: "screen" | "voice"; stream: MediaStream; microphone?: MicrophoneInput; audio?: HostAudio; camera?: boolean }>();
+  private local = new Map<string, LocalCapture>();
   private readonly voice = new VoiceParticipation({
     local: this.local,
     view: () => this.view,
@@ -2560,7 +2529,7 @@ export class ChannelSession {
       capture.admitted = true;
       if (kind === "screen") {
         const stage = this.stage(roomId);
-        if (!stage.screens.has(id)) stage.restoreScreen({ ...this.makeScreen(id, stage.allocateOrder()), profile: sourceProfile!, codec });
+        stage.restorePublishedScreen(id, this.screenDefaults(this.media.localProfile(id) ?? sourceProfile!), codec);
         this.observeScreen(id, stream);
       }
       else primary?.addEventListener("ended", () => this.voice.captureEnded(id, stream), { once: true });
@@ -2572,6 +2541,26 @@ export class ChannelSession {
       }
       throw error;
     }
+  }
+
+  private installBrowserReplacement(roomId: string, share: ScreenShare, source: BrowserCaptureSource,
+    candidate: BrowserCaptureCandidate, previous: LocalCapture | undefined): void {
+    if (this.local.get(share.id) !== previous) throw new DOMException("Capture cancelled", "AbortError");
+    const retainedAudio = candidate.audio ? undefined : previous?.audio;
+    const mixed = candidate.audio ?? retainedAudio;
+    if (!mixed) throw new DOMException("Capture cancelled", "AbortError");
+    const stream = retainedAudio ? retainedAudio.attach(candidate.stream, source)
+      : mixed.output(share.volume.muted ? 0 : share.volume.level);
+    const paused = share.paused = (previous ? share.paused : undefined)
+      ?? this.view.state?.publications.find(publication => publication.id === share.id)?.paused ?? false;
+    setMediaPaused(stream, paused);
+    setMediaPaused(mixed.sourceStream, paused);
+    this.local.set(share.id, { roomId, kind: "screen", stream, audio: mixed, camera: source === "camera", admitted: true });
+    this.media.setLocal(share.id, stream, share.profile, candidate.codec, paused);
+    this.observeScreen(share.id, stream);
+    candidate.take();
+    if (!retainedAudio) previous?.audio?.dispose();
+    previous?.stream.getVideoTracks().forEach(track => track.stop());
   }
 
   private stage(roomId: string): Stage {
@@ -2611,26 +2600,8 @@ export class ChannelSession {
     this.stages.get(roomId)?.finishSelection(selection);
   }
 
-  private makeScreen(id: string, order: number): ScreenShare {
-    return { id, order, profile: this.media.localProfile(id) ?? this.view.quality,
-      codecMode: this.view.videoCodecMode, encodingExecution: this.view.encodingExecution,
-      volume: { level: 1, muted: false }, microphone: { deviceId: "", volume: 1, voiceProcessing: true } };
-  }
-
-  private selectScreen(roomId: string, target: SourceTarget): { share: ScreenShare; selection: SourceSelection; current(): boolean } {
-    const stage = this.stage(roomId);
-    let share = stage.screenFor(target);
-    const selection = stage.selectSource(target);
-    if (!share) {
-      const id = target.kind === "watch" ? crypto.randomUUID() : target.id;
-      share = this.makeScreen(id, selection.order);
-    }
-    try {
-      const result = stage.selectScreen(selection, share, { profile: this.view.quality, codecMode: this.view.videoCodecMode,
-        encodingExecution: this.view.encodingExecution });
-      this.patch({});
-      return result;
-    } catch (error) { stage.finishSelection(selection); throw error; }
+  private screenDefaults(profile = this.view.quality) {
+    return { profile, codecMode: this.view.videoCodecMode, encodingExecution: this.view.encodingExecution };
   }
 
   private forgetInactiveScreen(publicationId: string): void {
@@ -2645,79 +2616,21 @@ export class ChannelSession {
   }
 
   sourceSelectionCommitting = (roomId: string, target: SourceTarget): boolean => this.stages.get(roomId)?.sourceSelection(target)?.committing ?? false;
-  browserCapturePreparation = (roomId: string, target: SourceTarget): "picker" | "preparing" | undefined => {
-    const selection = this.stages.get(roomId)?.sourceSelection(target);
-    const granted = selection?.browserCaptureGranted;
-    return selection?.committing || granted === undefined ? undefined : granted ? "preparing" : "picker";
-  };
+  browserCapturePreparation = (roomId: string, target: SourceTarget) => this.stages.get(roomId)?.browserCapturePreparation(target);
   cancelScreenSelection = (roomId: string, target: SourceTarget): Promise<void> =>
     this.stages.get(roomId)?.cancelScreenSelection(target) ?? Promise.resolve();
 
   startScreen = (roomId: string, target: SourceTarget, source: BrowserCaptureSource = "browser", deviceId = ""): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
     if (source === "camera" ? !navigator.mediaDevices?.getUserMedia : !navigator.mediaDevices?.getDisplayMedia) throw new Error("capture_unavailable");
-    const { share, selection, current } = this.selectScreen(roomId, target);
-    let context = this.local.get(share.id)?.audio?.outputGainAvailable ? null : HostAudio.activate();
-    let candidate: MediaStream | undefined;
-    let audio: HostAudio | undefined;
-    const releaseCandidate = () => {
-      void context?.close().catch(() => {});
-      context = null;
-      const unownedTracks = audio ? candidate?.getVideoTracks() : candidate?.getTracks();
-      audio?.dispose();
-      unownedTracks?.forEach(track => track.stop());
-      audio = undefined;
-      candidate = undefined;
-    };
-    selection.releaseBrowserCandidate = releaseCandidate;
+    const stage = this.stage(roomId);
+    const selected = stage.selectScreen(target, this.screenDefaults());
+    const { share, selection, current } = selected;
     try {
-      if (source === "browser") { selection.browserCaptureGranted = false; this.patch({}); }
-      candidate = await captureBrowserSource(share.profile, source, deviceId, selection.controller.signal, !!this.soundCarrier(roomId, target));
+      const candidate = await stage.acquireBrowser(selected, source, deviceId);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      const video = candidate.getVideoTracks()[0];
-      const metadata = captureSource(video, source === "camera");
-      if (!video || video.readyState !== "live") throw new Error("capture_unavailable");
-      if (source === "browser" && video.getSettings?.().displaySurface === "monitor" && candidate.getAudioTracks().length) {
-        if (this.soundCarrier(roomId, target)) {
-          for (const track of candidate.getAudioTracks()) { candidate.removeTrack(track); track.stop(); }
-        } else selection.soundScope = "system";
-      }
-      if (source === "browser") {
-        selection.browserCaptureGranted = true;
-        this.patch({});
-        if (video.muted) await waitForDisplaySurface(video, selection.controller.signal);
-      }
-      const available = () => video.readyState === "live" && (source !== "browser" || !video.muted);
-      let codec = share.codec;
-      if (!codec) {
-        const complete = debugOperation("capture", "codec-selection", { mode: share.codecMode });
-        try {
-          codec = share.codecMode === "auto"
-            ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(video, selection.controller.signal,
-              screenContentHint(share.profile.degradationPreference, metadata.kind === "screen")))
-            : manualVideoCodecPreference(share.codecMode);
-          complete("selected", { codec });
-        } catch (error) {
-          complete(selection.controller.signal.aborted ? "cancelled" : "failed", {}, error);
-          throw error;
-        }
-      }
-      if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      share.codec = codec;
-      const previous = this.local.get(share.id);
-      const retainedAudio = previous?.audio?.outputGainAvailable ? previous.audio : undefined;
-      if (!retainedAudio) {
-        const mixer = new HostAudio(candidate, source, () => {
-          if (this.local.get(share.id)?.audio === mixer) this.patch({});
-        });
-        audio = mixer;
-        audio.setVolume(share.volume.muted ? 0 : share.volume.level);
-        candidate = audio.start(context);
-        context = null;
-        if (!audio.outputGainAvailable && audio.sourceAudioAvailable && !share.volume.muted
-          && share.volume.level !== 0 && share.volume.level !== 1) throw new Error("source_audio_unavailable");
-      }
-      if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      const { video, metadata, codec, available } = candidate;
       if (!available()) throw new Error("capture_unavailable");
+      const previous = this.local.get(share.id);
       selection.committing = true;
       this.patch({});
       const app = this.app;
@@ -2761,20 +2674,7 @@ export class ChannelSession {
             throw new Error("capture_unavailable");
           }
         }
-        if (retainedAudio) candidate = retainedAudio.attach(candidate, source);
-        else if (audio) candidate = audio.output(share.volume.muted ? 0 : share.volume.level);
-        const mixed = retainedAudio ?? audio;
-        const paused = share.paused = (previous ? share.paused : undefined)
-          ?? this.view.state?.publications.find(publication => publication.id === share.id)?.paused ?? false;
-        setMediaPaused(candidate, paused);
-        if (mixed) setMediaPaused(mixed.sourceStream, paused);
-        this.local.set(share.id, { roomId, kind: "screen", stream: candidate, audio: mixed, camera: source === "camera", admitted: true });
-        this.media.setLocal(share.id, candidate, share.profile, codec, paused);
-        this.observeScreen(share.id, candidate);
-        candidate = undefined;
-        audio = undefined;
-        if (!retainedAudio) previous?.audio?.dispose();
-        previous?.stream.getVideoTracks().forEach(track => track.stop());
+        this.installBrowserReplacement(roomId, share, source, candidate, previous);
         const reporting = !previous ? reportSource() : undefined;
         const stopping = !previous ? app!.stopCapture(share.id) : undefined;
         if (!previous) {
@@ -2787,13 +2687,10 @@ export class ChannelSession {
         const effects = await Promise.allSettled([reporting, stopping]);
         for (const effect of effects) if (effect.status === "rejected") throw effect.reason;
       } else {
-        const stream = candidate;
-        candidate = undefined; // publish owns failure cleanup from this point.
-        const mixer = audio; audio = undefined;
-        await this.publish("screen", roomId, stream, { audio: mixer, profile: share.profile, codec, camera: source === "camera", source: metadata, publicationId: share.id, signal: selection.controller.signal });
+        candidate.take();
+        await this.publish("screen", roomId, candidate.stream, { audio: candidate.audio, profile: share.profile, codec, camera: source === "camera", source: metadata, publicationId: share.id, signal: selection.controller.signal });
       }
-      share.soundScope = selection.soundScope;
-      delete share.armedTarget;
+      stage.applyScreenSelection(share, selection);
       await this.finishScreenSelection(roomId, share.id, selection);
       if (app?.externalInput(share.id)) {
         const stopping = app.stopCapture(share.id);
@@ -2802,9 +2699,7 @@ export class ChannelSession {
         await stopping;
       }
     } finally {
-      delete selection.releaseBrowserCandidate;
-      releaseCandidate();
-      this.finishSourceSelection(roomId, selection);
+      stage.finishSelection(selection);
     }
   }, false);
   private retireWatchPlayer(id: string, reason?: string): void { this.watchStage(id)?.retireWatch(id, reason); }
@@ -3719,25 +3614,9 @@ export class ChannelSession {
       this.patch({ encodingExecution: "auto" });
     return sources;
   };
-  private soundScope(source?: NativeCaptureTarget, options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">): string {
-    if (source?.kind === "window") return `process:${audioApplicationKey(source)}`;
-    if (options?.excludeAudio) return `excluding:${audioApplicationKey(options.excludeAudio)}`;
-    if (options?.renderEndpointId) return `endpoint:${options.renderEndpointId}`;
-    return "system";
-  }
-
   soundCarrier = (roomId: string, target: SourceTarget, source?: NativeCaptureTarget,
-    options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">): string | undefined => {
-    const stage = this.stages.get(roomId);
-    if (!stage) return;
-    const ownId = stage.screenFor(target)?.id;
-    const scope = this.soundScope(source, options);
-    for (const screen of stage.screens.values())
-      if (screen.id !== ownId && screen.soundScope === scope) return screen.id;
-    for (const selection of stage.sourceSelections())
-      if (selection.screenId !== ownId && selection.soundScope === scope) return selection.screenId;
-    return undefined;
-  };
+    options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">): string | undefined =>
+    this.stages.get(roomId)?.soundCarrier(target, source, options);
 
   externalInput = (roomId: string, target: SourceTarget) => {
     const share = this.stages.get(roomId)?.screenFor(target);
@@ -3757,7 +3636,7 @@ export class ChannelSession {
     });
   };
   startExternalScreen = (roomId: string, target: SourceTarget): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
-    const { share, selection, current } = this.selectScreen(roomId, target);
+    const { share, selection, current } = this.stage(roomId).selectScreen(target, this.screenDefaults());
     try {
       const app = await this.connectApp(selection.controller.signal);
       if (!current()) throw new DOMException("Input cancelled", "AbortError");
@@ -3810,8 +3689,7 @@ export class ChannelSession {
           throw error;
         }
         if (!current()) return;
-        share.armedTarget = { kind: "screen", id: share.id };
-        delete share.soundScope;
+        stage.applyScreenSelection(share, selection, { kind: "screen", id: share.id });
         share.native = undefined;
         share.paused = undefined;
         share.codec = automaticVideoCodecPreference(codec);
@@ -3856,14 +3734,14 @@ export class ChannelSession {
   setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> =>
     this.screenStage(publicationId)?.setSourceAudio(publicationId, settings) ?? Promise.reject(new Error("capture_unavailable"));
   startNativeScreen = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(sourceActionKey(roomId, sourceTarget), async () => {
-    const { share, selection, current } = this.selectScreen(roomId, sourceTarget);
+    const stage = this.stage(roomId);
+    const { share, selection, current } = stage.selectScreen(sourceTarget, this.screenDefaults());
     const signal = selection.controller.signal;
     const native = { target, audio, renderEndpointId, excludeAudio: target.kind === "display" ? excludeAudio : undefined, showCaptureBorder };
     let app: ChannelApp | undefined;
     let ownsPreparation = false;
     try {
-      if (audio && this.soundCarrier(roomId, sourceTarget, target, native)) throw new Error("source_audio_unavailable");
-      if (audio) { selection.soundScope = this.soundScope(target, native); this.patch({}); }
+      stage.reserveNativeSound(selection, native);
       app = await this.connectApp(signal);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       const codecMode = share.codec?.primary ?? (share.codecMode === "auto"
@@ -3888,8 +3766,7 @@ export class ChannelSession {
       this.nativeShares.set(share.id, { roomId, roomName: this.view.state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
         title: target.title, captureId: prepared.captureId, sessionId: prepared.sessionId, share });
       share.native = native;
-      share.soundScope = selection.soundScope;
-      delete share.armedTarget;
+      stage.applyScreenSelection(share, selection);
       share.paused = undefined;
       share.codec ??= share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
       this.retireCapture(share.id);

@@ -7,6 +7,12 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Independent Native shares.** Two owned Windows test windows delivered
+  simultaneous H.264 pictures to an independent Browser. Replacing, cancelling
+  a replacement and stopping one publication preserved the other's capture and
+  receiver identity while decoded frames continued. The picker was restricted
+  to those generated windows, and sound was disabled. Independent original-page
+  windows and physical audio retain their separate acceptance work.
 - **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
   and 3.1 passed both pairing directions through real admission, chat
   and orderly leave. The standalone Server rejected a different major without

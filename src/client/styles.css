@@ -131,7 +131,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lr-header-more { display: inline-flex; }
 /* The menu is one column on one edge. Its groups are parted by a rule, their rows by an even step, and a row
    that is a button reaches past the edge so that its icon stands on it. */
-.lr-header-options:is(:popover-open, .\:popover-open) { display: grid; gap: 12px; }
+.lr-header-options:popover-open { display: grid; gap: 12px; }
 .lr-header-settings { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lr-capture-device-controls > .lr-device-value { flex: 1; min-width: 0; }
 .lr-header-options .c3-forwarding-settings { padding-top: 6px; border-top: 1px solid var(--control-edge); }
@@ -183,7 +183,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* Extra locales share one menu after the familiar shortcuts. */
 .lr-lang-more .lr-glyph:last-child { transition: transform var(--motion-control) var(--spring); }
-.lr-header-controls:has(.lr-language-menu:is(:popover-open, .\:popover-open)) .lr-lang-more .lr-glyph:last-child { transform: rotate(180deg); }
+.lr-header-controls:has(.lr-language-menu:popover-open) .lr-lang-more .lr-glyph:last-child { transform: rotate(180deg); }
 .lr-language-menu {
   position: fixed;
   inset: auto;
@@ -200,7 +200,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   font: 600 14px/1.4 var(--font);
   transform-origin: top right;
 }
-.lr-language-menu:is(:popover-open, .\:popover-open) { animation: lr-language-open var(--motion-surface) var(--spring); }
+.lr-language-menu:popover-open { animation: lr-language-open var(--motion-surface) var(--spring); }
 .lr-language-menu.is-above { transform-origin: bottom right; --language-offset: 5px; }
 @keyframes lr-language-open { from { opacity: 0; transform: translateY(var(--language-offset, -5px)) scale(.97); } }
 .lr-language-menu button {
@@ -684,7 +684,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   overflow: auto; overscroll-behavior: contain;
 }
 .lr-anchored-card.lr-anchored-dialog { padding: 0; overflow: hidden; }
-.lr-anchored-dialog:is(:popover-open, .\:popover-open) { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.lr-anchored-dialog:popover-open { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .lr-anchored-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lr-anchored-dialog-heading > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .lr-anchored-dialog-heading > :last-child { flex: none; }
@@ -692,7 +692,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-help p { margin: 12px 0; font-size: 13px; line-height: 1.6; text-align: center; }
 .lr-app-connect-help .lr-app-connect-version { color: var(--muted); font-size: 12px; }
 .lr-app-connect-help .lr-client-release { margin-block: 12px; }
-.lr-anchored-card:is(:popover-open, .\:popover-open) { animation: lr-language-open var(--motion-surface) var(--spring); }
+.lr-anchored-card:popover-open { animation: lr-language-open var(--motion-surface) var(--spring); }
 .lr-anchored-card.is-above { --language-offset: 5px; }
 .lr-app-connect-head { display: grid; grid-template-columns: var(--control-dense-size) minmax(0, 1fr) var(--control-dense-size); align-items: start; }
 .lr-app-connect-head > :first-child { grid-area: 1 / 2; }
@@ -701,7 +701,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-scene > svg { width: 100% !important; }
 .lr-app-connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lr-app-connect-help .lr-app-connect-optional { color: var(--muted); font-size: 12px; margin-bottom: 0; }
-@media (prefers-reduced-motion: reduce) { .lr-anchored-card:is(:popover-open, .\:popover-open) { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .lr-anchored-card:popover-open { animation: none; } }
 .lr-help-content header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 2px 14px; }
 .lr-help-content header strong { font-size: 14px; }
 .lr-help-content header :is(a, span) { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -1414,7 +1414,7 @@ details[open] > summary > .lr-sharing-chevron { transform: rotate(180deg); }
 .lr-audio-settings { min-width: 0; gap: 6px; }
 .lr-audio-volume-menu { display: inline-flex; flex: none; }
 .lr-audio-volume-popover { position: fixed; inset: auto; margin: 0; width: 224px; padding: 12px; border-radius: 16px; }
-.lr-audio-volume-popover:is(:popover-open, .\:popover-open) { display: grid; }
+.lr-audio-volume-popover:popover-open { display: grid; }
 .lr-audio-volume-popover > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .lr-audio-settings .lr-capture-device { padding: 0; }
 .lr-source-audio-settings .lr-capture-device { padding: 0; }

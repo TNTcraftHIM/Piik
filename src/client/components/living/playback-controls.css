@@ -31,7 +31,7 @@
 .lr-playback-picture-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .lr-playback-picture-options .lr-btn { width: 100%; padding: 0 8px; }
 .lr-playback-menu { --playback-menu-padding: 8px; position: fixed; inset: auto; margin: 0; padding: var(--playback-menu-padding); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
-.lr-playback-menu:is(:popover-open, .\:popover-open) { display: grid; gap: 6px; animation: lr-language-open var(--motion-surface) var(--spring); }
+.lr-playback-menu:popover-open { display: grid; gap: 6px; animation: lr-language-open var(--motion-surface) var(--spring); }
 .lr-playback-settings { --playback-menu-padding: 16px; width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
 .lr-playback-settings:has(> .lr-viewer-settings.is-single) { width: min(360px, calc(100vw - 16px)); }
 /* Sections differ in height, so they fill two columns in reading order. */
@@ -56,7 +56,7 @@
   .lr-tv-overlay > .lr-waiting-caption > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lr-playback-menu:is(:popover-open, .\:popover-open), .lr-playback-settings { animation: none; }
+  .lr-playback-menu:popover-open, .lr-playback-settings { animation: none; }
 }
 
 @container playback-settings (max-width: 480px) {
