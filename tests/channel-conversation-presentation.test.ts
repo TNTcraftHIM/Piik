@@ -250,3 +250,22 @@ test("profile pages retry the failed cursor and retire a pending read when the q
     vi.unstubAllGlobals();
   }
 });
+
+test("the reply composer follows edits and retains its latest excerpt when the target leaves the window", async () => {
+  const { container, root, dispatch } = mountReactDOM();
+  const props = conversationProps([1]);
+  const render = (messages: ChannelMessage[]) => act(() => root.render(createElement(ConversationView, { ...props, messages })));
+  try {
+    await render(props.messages);
+    Object.assign(container.getElementsByTagName("textarea")[0], { focus: vi.fn() });
+    const button = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === "Reply to this message");
+    expect(button).toBeDefined();
+    Object.assign(button!, { blur: vi.fn() });
+    await act(() => dispatch("click", button));
+    await render([{ ...props.messages[0], text: "changed", editedAt: 2 }]);
+    expect(Array.from(container.getElementsByTagName("small")).some(node => node.textContent === "changed")).toBe(true);
+    await render([]);
+    expect(Array.from(container.getElementsByTagName("small")).some(node => node.textContent === "changed")).toBe(true);
+    expect(container.textContent).toContain("Replying to");
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});

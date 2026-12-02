@@ -186,18 +186,17 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const projectedTarget = quote && messages.find(message => message.seq === quote.seq);
   const quoteUnavailable = !!quote && (authorized === false || messageRemoved(historyChanges, quote.seq)
     || !!projectedTarget && projectedTarget.id !== quote.messageId);
-  const draftReply = authorized && !quoteUnavailable && quote
-    ? { ...quote, text: projectedTarget?.text ?? quote.text } : undefined;
-  const clearReply = useCallback((messageId: string) => {
+  const draftReply = authorized && !quoteUnavailable ? quote : undefined;
+  const excerpt = projectedTarget && (projectedTarget.text || t("conversation.attachment"));
+  useLayoutEffect(() => {
+    if (!quote || !quoteUnavailable && (excerpt === undefined || excerpt === quote.text)) return;
     setDrafts(previous => {
       const value = previous[conversationScope];
-      if (value?.reply?.messageId !== messageId) return previous;
-      return { ...previous, [conversationScope]: { ...value, reply: undefined } };
+      if (value?.reply !== quote) return previous;
+      const reply = quoteUnavailable ? undefined : { ...quote, text: excerpt! };
+      return { ...previous, [conversationScope]: { ...value, reply } };
     });
-  }, [conversationScope]);
-  useEffect(() => {
-    if (quoteUnavailable && quote) clearReply(quote.messageId);
-  }, [quoteUnavailable, quote, clearReply]);
+  }, [conversationScope, quote, quoteUnavailable, excerpt]);
   const text = composerDraft.text;
   const hasText = text.trim().length > 0;
   const belowMentionLimit = composerDraft.mentions.length < MESSAGE_MENTION_LIMIT;
