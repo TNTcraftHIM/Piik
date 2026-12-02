@@ -3558,6 +3558,8 @@ mod lifecycle_tests {
         impl Drop for PendingHttp {
             fn drop(&mut self) { let _ = self.0.send(()); }
         }
+        let sibling_release = Arc::new(tokio::sync::Notify::new());
+        let release_sibling = sibling_release.clone();
         let http = tokio::spawn(async move {
             axum::serve(
                 origin,
@@ -3566,6 +3568,7 @@ mod lifecycle_tests {
                     get(move |headers: HeaderMap| {
                         let entered = entered.clone();
                         let released = released.clone();
+                        let release_sibling = release_sibling.clone();
                         async move {
                             let value = headers
                                 .get("range")
@@ -3577,6 +3580,17 @@ mod lifecycle_tests {
                             let (start, end) = value.split_once('-').unwrap();
                             let start = start.parse::<u64>().unwrap();
                             let end = end.parse::<u64>().unwrap().min(131071);
+                            if start >= 131072 {
+                                return Response::builder()
+                                    .status(416)
+                                    .header("Content-Range", "bytes */131072")
+                                    .body(axum::body::Body::empty())
+                                    .unwrap();
+                            }
+                            if start == 32768 {
+                                entered.send(()).unwrap();
+                                release_sibling.notified().await;
+                            }
                             if start == 65536 {
                                 let _pending = PendingHttp(released);
                                 entered.send(()).unwrap();
@@ -3586,10 +3600,9 @@ mod lifecycle_tests {
                                 .status(206)
                                 .header("Content-Type", "video/mp4")
                                 .header("Content-Range", format!("bytes {start}-{end}/131072"))
-                                .body(axum::body::Body::from(vec![
-                                    42u8;
-                                    (end - start + 1) as usize
-                                ]))
+                                .body(axum::body::Body::from(
+                                    (start..=end).map(|offset| (offset % 251) as u8).collect::<Vec<_>>(),
+                                ))
                                 .unwrap()
                         }
                     }),
@@ -3780,20 +3793,37 @@ mod lifecycle_tests {
         assert_eq!(registered_root.to_string(), root);
         assert_eq!(
             reader.read(registered_root, 0, Some(1)).await.unwrap().bytes,
-            vec![42]
+            vec![0]
         );
-        let read = |id: Uuid, offset: u64, length: u32| json!({"id":id,"type":"page_media_resource","action":"read","pageId":page,"sourceId":root,"resourceId":root,"readId":id,"offset":offset,"length":length});
-        send!(read(Uuid::new_v4(), 0, 65536));
+        let read = |id: Uuid, offset: u64, length: usize| json!({"id":id,"type":"page_media_resource","action":"read","pageId":page,"sourceId":root,"resourceId":root,"readId":id,"offset":offset,"length":length});
+        let check = |reply: Value, offset: u64, length: usize, eof: bool| {
+            use base64ct::{Base64, Encoding};
+            assert!(reply["error"].is_null(), "{reply}");
+            let result = &reply["result"];
+            let actual = Base64::decode_vec(result["bytesBase64"].as_str().unwrap()).unwrap();
+            let expected: Vec<_> = (offset..offset + length as u64).map(|offset| (offset % 251) as u8).collect();
+            assert_eq!(actual, expected);
+            assert_eq!(result["totalSize"], 131072);
+            assert_eq!(result["eof"], eof);
+            println!("App WebSocket/HTTP read at {offset}: {} source bytes, eof={eof}", actual.len());
+        };
+        send!(read(Uuid::new_v4(), 37, 65537));
         let full = receive!();
-        assert!(full["error"].is_null(), "{full}");
-        assert_eq!(full["result"]["bytesBase64"].as_str().unwrap().len(), 87384);
         assert!(full.to_string().len() < MAX_REQUEST_BYTES);
+        check(full, 37, 65537, false);
+        send!(read(Uuid::new_v4(), 65535, 65539));
+        check(receive!(), 65535, 65537, true);
+        send!(read(Uuid::new_v4(), 131072, 65537));
+        check(receive!(), 131072, 0, true);
         let pending = Uuid::new_v4();
-        send!(read(pending, 65536, 65536));
+        send!(read(pending, 65536, 65537));
         timeout(Duration::from_secs(3), slow.recv())
             .await
             .unwrap()
             .unwrap();
+        let sibling = Uuid::new_v4();
+        send!(read(sibling, 32768, 65537));
+        timeout(Duration::from_secs(3), slow.recv()).await.unwrap().unwrap();
         send!(
             json!({"id":"cancel","type":"page_media_resource","action":"cancel","pageId":page,"readId":pending})
         );
@@ -3806,6 +3836,11 @@ mod lifecycle_tests {
             .iter()
             .any(|v| v["id"] == pending.to_string() && v["error"] == "watch_read_cancelled"));
         timeout(Duration::from_secs(3), released_reads.recv()).await.unwrap().unwrap();
+        sibling_release.notify_one();
+        let surviving = receive!();
+        assert_eq!(surviving["id"], sibling.to_string());
+        check(surviving, 32768, 65537, false);
+        println!("App cancellation dropped its HTTP request while an in-flight sibling completed");
         send!(json!({"id":"stop-closed","type":"page_media_stop","pageId":Uuid::new_v4(),"candidateId":Uuid::new_v4()}));
         assert_eq!(receive!(), json!({"id":"stop-closed","error":"page_player_closed"}));
         send!(read(Uuid::new_v4(), 0, 1));

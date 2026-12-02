@@ -377,7 +377,7 @@ fn a_file_pull_needs_no_alignment_and_is_checked_against_the_files_size() {
     }));
     assert!(matches!(
         reads(&ask(&mut source, 7)).as_slice(),
-        [(_, 7, n)] if *n == RANGE_BYTES + 1
+        [(_, 7, n)] if *n == RANGE_BYTES
     ));
     // The read is cut to what the file holds, and its reply says that it ends there.
     let tail = ask(&mut source, size - 5);
@@ -399,13 +399,10 @@ fn a_file_pull_needs_no_alignment_and_is_checked_against_the_files_size() {
         serde_json::from_slice::<serde_json::Value>(&frame[2..2 + header]).unwrap(),
         serde_json::json!({"requestId": id(20), "offset": size - 5, "length": 5, "eof": true})
     );
-    // A read that returns less than the file holds there is not a reply.
+    // A positive prefix can finish this peer request.
     let (request, ..) = reads(&ask(&mut source, 0))[0];
     let short = source.read_result(request, whole(&bytes[..9]));
-    assert_eq!(
-        errors(&short, id(2)),
-        [(id(20), "invalid_response".to_string())]
-    );
+    assert!(matches!(short.as_slice(), [ByteEffect::SendReply { .. }]));
 }
 
 #[test]

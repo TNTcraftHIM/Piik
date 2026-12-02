@@ -7,8 +7,9 @@ remains held. No cloud build was dispatched.
 ## Release contract
 
 1. **Take the byte-read agreement.** `codex/byte-read-contract` at `978fcfbc`
-   is being integrated against the current line with the existing Native/App
-   controls. Peer reads return a positive prefix or EOF; local exact reads
+   is integrated here. The combined source on `0f1f4ad4` passed the existing
+   Core byte/file and six Native/App controls after production recompilation.
+   Peer reads return a positive prefix or EOF; local exact reads
    continue through the same consumer map. No peer ask determines a relay's
    allocation. A correction since `9644fcce` removes equal-MIME/equal-total
    requirements between replies: the local consumer retains only bytes and
