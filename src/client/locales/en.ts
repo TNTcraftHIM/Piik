@@ -152,6 +152,7 @@ export const en: Record<CopyKey, string> = {
   "room.settings.notInRoom": "You are not in this room and cannot see inside it.",
   "room.settings.identifierOnly": "This site keeps only this room’s identifier: its owner removed it from the list, or a deletion did not finish.",
   "room.list.notJoined": "Rooms you are not in",
+  "room.list.offline": "Offline rooms",
   "room.settings.members": "Users with access",
   "room.settings.revokeAccess": "Remove room access",
   "room.settings.profilesFailed": "Could not load user profiles. Reopen to retry.",

@@ -150,6 +150,7 @@ export const zh = {
   "room.settings.notInRoom": "你不在这个房间里，看不到其中的内容。",
   "room.settings.identifierOnly": "本站只留着这个房间的编号：房主把它从列表移除了，或删除还没有完成。",
   "room.list.notJoined": "未加入的房间",
+  "room.list.offline": "离线房间",
   "room.settings.members": "已获准的用户",
   "room.settings.revokeAccess": "移除房间资格",
   "room.settings.profilesFailed": "未能读取用户资料，请重新打开重试。",

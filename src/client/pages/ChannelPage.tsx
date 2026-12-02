@@ -741,9 +741,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <span className="visually-hidden" role="status">{orderAnnouncement}</span>
           <nav className="c3-rooms" aria-label={t("channel.previewPage.rooms")}>
             {roomGroups.flatMap(({ available, rooms: groupedRooms }) => [
-              <h3 key={available ? "group-online" : "group-offline"} className={roomListCompact ? "visually-hidden" : "c3-section-label c3-room-group-heading"}>
-                {t(available ? "channel.people.online" : "channel.people.offline")}<span>{groupedRooms.length}</span>
-              </h3>,
+              ...(available ? [] : [<h3 key="group-offline" className={roomListCompact ? "visually-hidden" : "c3-section-label c3-room-group-heading"}>
+                {t("room.list.offline")}
+              </h3>]),
               ...groupedRooms.map((value, index) => <ChannelRoomListItem key={`room-${value.id}`} channel={channel} room={value}
                 selected={roomId === value.id} settingsOpen={managedRoomId === value.id} unopened={channel.roomOpenFailures.has(value.id)}
                 compact={roomListCompact} ordering={!roomListCompact && orderingRooms && groupedRooms.length > 1 ? { index, total: groupedRooms.length,
