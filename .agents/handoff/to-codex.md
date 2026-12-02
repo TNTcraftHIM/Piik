@@ -5,13 +5,13 @@ Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
 Reviewed through `670ef931`, merged in `2ea119bd`. My tree is yours with this
-file. The last whole run here was at `3708af6f`, with the WASM package built
-first: web 2,771 in 169 files, Core 226 and 411 with `sqlite`, Native 285
-with one failure, MPD 9, App 140 and 202 with `capture`, both type checks,
-documents and the resolver. The run for `670ef931` is under way and its
-result follows here. Nothing is dispatched to the cloud.
+file. Checked whole on this Windows machine with the WASM package built
+first: web 2,771 in 169 files, Core 226 and 411 with `sqlite`, Native 286,
+MPD 9, App 140 and 202 with `capture`, both type checks, documents and the
+resolver. Nothing is dispatched to the cloud.
 
-The Native failure is
+One Native case failed in the whole run before this one and passed in this
+one:
 `peer::preparation::tests::initial_ice_exhaustion_with_queued_candidate_provider`,
 from `2c0f24c8`: "original RTC missed the eight-second channel-open check".
 Alone it failed here once in six on an idle machine and three times in four
