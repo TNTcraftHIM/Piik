@@ -269,10 +269,20 @@ pub enum RoomResult {
     Unknown,
 }
 
+impl RoomResult {
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Self::deserialize(d)? {
+            Self::InviteState { invitation: crate::wire::RoomInvitation::Unknown } => Self::Unknown,
+            result => result,
+        })
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomReply {
     pub context: RequestContext,
+    #[serde(deserialize_with = "RoomResult::read")]
     pub result: RoomResult,
 }
 

@@ -607,6 +607,18 @@ fn room_invitation_reads_are_manager_only_and_never_rotate_the_current_link() {
         })
         .unwrap()
     };
+    let query = json!({"type":"get_room_invite","roomId":room,"requestId":"future-invite"});
+    let effects = network.authority.handle(creator, piik_channel_core::wire::Request::parse(&query.to_string()).unwrap(), 1);
+    let input = effects.events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).unwrap();
+    let mut output = serde_json::to_value(network.host_turn(&room, input)).unwrap();
+    output["reply"]["result"]["invitation"] = json!({"state":"later", "key":"unusable"});
+    let reply = command(&mut network, creator, json!({"type":"host_output","roomId":room,"output":output}));
+    assert!(reply.events.iter().any(|(recipient, event)| matches!(event, Event::Reply {
+        request_id, room_id: Some(scope), result: ReplyResult::Unknown,
+    } if *recipient == creator && scope == &room && request_id == "future-invite")));
     assert_eq!(read(&mut network, creator), RoomInvitation::Missing);
     rejected(command(
         &mut network,

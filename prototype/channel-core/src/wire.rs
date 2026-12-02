@@ -82,6 +82,7 @@ pub enum Command {
     },
     ByteBranchRefused {
         room_id: String,
+        #[serde(deserialize_with = "ByteBranchTarget::read")]
         target: ByteBranchTarget,
         downstream_id: Uuid,
     },
@@ -288,6 +289,7 @@ pub enum Command {
 impl Command {
     pub(crate) fn is_unsupported(&self) -> bool {
         matches!(self, Self::Unknown
+            | Self::ByteBranchRefused { target: ByteBranchTarget::Unknown, .. }
             | Self::LinkState { state: LinkState::Unknown, .. }
             | Self::FlowState { state: FlowState::Unknown, .. })
     }
@@ -1092,10 +1094,27 @@ fn file_availability_wire_is_additive() {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[serde(try_from = "Value", tag = "state", rename_all = "snake_case")]
 pub enum RoomInvitation {
     Missing,
     Available { key: String },
+    #[serde(skip_serializing)]
+    Unknown,
+}
+
+impl TryFrom<Value> for RoomInvitation {
+    type Error = &'static str;
+
+    fn try_from(mut value: Value) -> Result<Self, Self::Error> {
+        match value["state"].as_str().ok_or("invalid_invitation_state")? {
+            "missing" => Ok(Self::Missing),
+            "available" => match value["key"].take() {
+                Value::String(key) => Ok(Self::Available { key }),
+                _ => Err("invalid_invitation_key"),
+            },
+            _ => Ok(Self::Unknown),
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -1384,6 +1403,7 @@ pub enum Event {
         request_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "reply_room")]
         room_id: Option<String>,
+        #[serde(deserialize_with = "ReplyResult::read")]
         result: ReplyResult,
     },
     /// An ID-less successful operation may still require a hosted storage commit.
@@ -1484,6 +1504,15 @@ pub enum ReplyResult {
     Error { code: String },
     #[serde(other, rename = "unknown_outcome")]
     Unknown,
+}
+
+impl ReplyResult {
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Self::deserialize(d)? {
+            Self::InviteState { invitation: RoomInvitation::Unknown } => Self::Unknown,
+            result => result,
+        })
+    }
 }
 
 impl From<crate::host::RoomResult> for ReplyResult {
@@ -1620,6 +1649,18 @@ pub struct WatchSubscription {
 pub enum ByteBranchTarget {
     File { message_seq: u64, attachment_id: Uuid, source_id: Uuid },
     Watch { activity_id: Uuid, source: WatchByteSource },
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl ByteBranchTarget {
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(d)?;
+        if !value["kind"].is_string() {
+            return Err(serde::de::Error::custom("invalid_branch_kind"));
+        }
+        Self::deserialize(value).map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]

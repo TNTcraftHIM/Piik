@@ -501,6 +501,7 @@ impl RoomRuntime {
             self.authorize(member, RoomPermission::Read)?;
         }
         match target {
+            crate::wire::ByteBranchTarget::Unknown => Err("unsupported"),
             crate::wire::ByteBranchTarget::File { message_seq, attachment_id, source_id } =>
                 self.files.refuse_branch(message_seq, attachment_id, source_id, sender, downstream),
             crate::wire::ByteBranchTarget::Watch { activity_id, source } => {

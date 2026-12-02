@@ -5787,6 +5787,14 @@ fn watch_uses_an_alternate_while_a_file_keeps_the_relays_only_slot() {
     let refuse=serde_json::to_value(&commands[0]).unwrap();
     assert_eq!(refuse,json!({"type":"byte_branch_refused","roomId":room,"downstreamId":v,
         "target":{"kind":"watch","activityId":watch,"source":byte_source}}));
+    let mut later = refuse.clone();
+    later["requestId"] = json!("future-branch");
+    later["target"]["kind"] = json!("future");
+    assert_eq!(piik_channel_core::wire::Request::parse(&later.to_string()).err(),
+        Some((Some("future-branch".into()), "unsupported")));
+    later["target"]["kind"] = json!(0);
+    assert_eq!(piik_channel_core::wire::Request::parse(&later.to_string()).err(),
+        Some((Some("future-branch".into()), "invalid_request")));
     command(&mut net,relay,refuse.clone());
     assert_eq!(upstream(&net),Some(a));
     assert_eq!(net.state(relay).files.iter().find(|p|p.room_id==file_room).unwrap().downstream, [x]);
