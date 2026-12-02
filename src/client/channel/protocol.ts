@@ -66,7 +66,7 @@ const publicationBaseSchema = z.object({
   audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional() })),
 });
 export const publicationSchema = z.discriminatedUnion("kind", [
-  publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.number().int().min(1).optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
+  publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.number().int().nonnegative().optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
   publicationBaseSchema.extend({ kind: z.literal("voice"), directLimit: z.never().optional(), videoSettings: z.never().optional(), source: z.never().optional(), title: z.never().optional(), audience: z.array(z.never()).max(0) }),
 ]);
 // RFC 6838 section 4.2 type/subtype names. Inline renditions have their own decoder contract.

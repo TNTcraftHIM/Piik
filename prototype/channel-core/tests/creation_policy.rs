@@ -97,15 +97,49 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     // Keep the real writer's binding and scope while emulating newer settings.
     advertised.name.push('!');
     output.projection.summary = advertised.clone();
+    let session = output.projection.views.keys().copied().next().unwrap();
+    let mut output = serde_json::to_value(output).unwrap();
+    let projection = &mut output["projection"];
+    let view = &mut projection["views"][session.to_string()];
+    view["relayOverride"] = json!(advertised.relay_capacity);
+    view["reading"] = json!(true);
+    let available = vec![true; piik_channel_core::wire::FILE_AVAILABILITY_LIMIT + 1];
+    view["fileAvailability"] = json!({"observationId":Uuid::new_v4(),"available":available});
+    let filename = "f".repeat(241);
+    let files: Vec<_> = (1..=1001).map(|seq| json!({
+        "roomId":room_id, "messageSeq":seq, "authorId":advertised.creator_id,
+        "attachment":{"id":Uuid::new_v4(),"name":filename,"size":1,"sha256":"a".repeat(64),"mediaType":"text/plain"},
+        "sourceId":session,"upstream":null,"downstream":[],"receiving":false
+    })).collect();
+    view["files"] = files.into();
+    projection["publications"] = json!([{
+        "id":Uuid::new_v4(),"roomId":room_id,"userId":advertised.creator_id,"sessionId":session,
+        "kind":"screen","paused":false,"audience":[],"directLimit":0,
+        "source":{"kind":"screen","name":advertised.name},"title":advertised.name
+    }]);
+    let url = format!("https://example.test/{}", "x".repeat(piik_channel_core::wire::WATCH_URL_BYTES));
+    projection["watchActivities"] = json!([{
+        "id":Uuid::new_v4(),"roomId":room_id,"userId":advertised.creator_id,"sessionId":session,
+        "source":{"kind":"media","url":url},"viewerSessionIds":[],
+        "playback":{"timeline":"media","position":0,"paused":false,"rate":17,"anchorTime":100}
+    }]);
     site.command(connection, json!({"type":"host_output","roomId":room_id,"output":output}));
-    let shown = site
-        .state(connection)
-        .channel
+    let state = site.state(connection);
+    assert_eq!(state.files.len(), 1001);
+    assert_eq!(state.files[0].attachment.name, filename);
+    let screen = state.publications[0].screen.as_ref().unwrap();
+    assert_eq!(screen.title.as_ref(), Some(&advertised.name));
+    assert_eq!(screen.source.name, screen.title);
+    assert_eq!(screen.direct_limit, Some(0));
+    assert_eq!(state.watch_activities[0].playback.rate, 17.0);
+    let shown = state.channel
         .rooms
         .iter()
         .find(|room| room.id == room_id)
         .unwrap();
     assert!(shown.available);
+    assert_eq!(shown.relay_override, Some(advertised.relay_capacity));
+    assert_eq!(shown.file_availability.as_ref().unwrap().available, available);
     assert_eq!(shown.name, advertised.name);
     assert_eq!(shown.voice_bitrate, advertised.voice_bitrate);
     assert_eq!(shown.relay_capacity, advertised.relay_capacity);

@@ -922,9 +922,6 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
         "unauthorized_activity",
         "missing_screen_metadata",
         "voice_screen_metadata",
-        "long_source_name",
-        "long_screen_title",
-        "invalid_relay_override",
     ] {
         let mut core = Authority::new("owner".into(), vec![]).unwrap();
         let source = Uuid::new_v4();
@@ -1054,14 +1051,6 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                             }
                         }
                         "candidate_without_selected" => flows[0].selected = false,
-                        "invalid_relay_override" => {
-                            output
-                                .projection
-                                .views
-                                .get_mut(&viewer_session)
-                                .unwrap()
-                                .relay_override = Some(21)
-                        }
                         "missing_screen_metadata" => {
                             output.projection.publications[0].screen = None
                         }
@@ -1070,21 +1059,6 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                             publication.kind = Kind::Voice;
                             publication.video_settings = None;
                             publication.audience.clear();
-                        }
-                        "long_source_name" => {
-                            output.projection.publications[0]
-                                .screen
-                                .as_mut()
-                                .unwrap()
-                                .source
-                                .name = Some("\u{1f600}".repeat(33))
-                        }
-                        "long_screen_title" => {
-                            output.projection.publications[0]
-                                .screen
-                                .as_mut()
-                                .unwrap()
-                                .title = Some("x".repeat(65))
                         }
                         "members_nonmanager" => {
                             output

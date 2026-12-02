@@ -1570,11 +1570,17 @@ pub enum WatchTimeline {
 }
 impl WatchPlayback {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.rate > WATCH_RATE_LIMIT {
+            return Err("invalid_watch_playback");
+        }
+        self.validate_clock()
+    }
+
+    pub(crate) fn validate_clock(&self) -> Result<(), &'static str> {
         if !self.position.is_finite()
             || self.position < 0.0
             || !self.rate.is_finite()
             || self.rate <= 0.0
-            || self.rate > WATCH_RATE_LIMIT
         {
             return Err("invalid_watch_playback");
         }
@@ -1698,17 +1704,26 @@ pub enum WatchSource {
 }
 impl WatchSource {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        match self {
-            Self::Media { url } => validate_watch_url(url),
-            Self::Website { url, media_url } => {
-                for url in url.iter().chain(media_url) { validate_watch_url(url)?; }
-                Ok(())
-            }
+        if self.urls().any(|url| url.len() > WATCH_URL_BYTES) {
+            return Err("invalid_watch_url");
         }
+        self.validate_urls()
+    }
+
+    pub(crate) fn validate_urls(&self) -> Result<(), &'static str> {
+        self.urls().try_for_each(validate_watch_url)
+    }
+
+    fn urls(&self) -> impl Iterator<Item = &str> {
+        let (first, second) = match self {
+            Self::Media { url } => (Some(url.as_str()), None),
+            Self::Website { url, media_url } => (url.as_deref(), media_url.as_deref()),
+        };
+        first.into_iter().chain(second)
     }
 }
 fn validate_watch_url(value: &str) -> Result<(), &'static str> {
-    if value.len() > WATCH_URL_BYTES || value.trim() != value {
+    if value.trim() != value {
         return Err("invalid_watch_url");
     }
     let url = url::Url::parse(value).map_err(|_| "invalid_watch_url")?;

@@ -266,7 +266,9 @@ it("reads what an owner stored beyond today's limits, and still refuses a wrong 
   state.users[0].name = "u".repeat(coreLimits.MAX_USER_NAME_UNITS + 1);
   Object.assign(room, { name: state.channel.name, relayCapacity: coreLimits.MAX_RELAY_CAPACITY + 1,
     voiceBitrate: coreLimits.MAX_AUDIO_SEND_BITRATE + 1 });
-  expect(snapshotSchema.safeParse(state).success).toBe(true);
+  const screen = { id: "share", roomId: room.id, sessionId: "endpoint", userId: "user", kind: "screen",
+    paused: false, audience: [], directLimit: 0, source: { kind: "screen", name: room.name }, title: room.name };
+  expect(snapshotSchema.parse({ ...state, publications: [screen] }).publications[0]).toEqual(screen);
   const reserved = { ...room, voiceBitrate: 1, relayCapacity: 0 };
   expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
     .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity: 0 }] } });
