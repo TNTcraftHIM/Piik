@@ -2,8 +2,7 @@ import { useCopy } from "../../ui/copy";
 import { Comic } from "./Comic";
 import { Btn, Cap } from "./primitives";
 
-export type StartupRequirement = "WebSocket" | "WebAssembly" | "crypto.randomUUID" | "secure-address"
-  | "Popover" | "AbortController" | "TextEncoder" | "TextDecoder" | "ResizeObserver";
+export type StartupRequirement = "updateBrowser" | "allowWebAssembly" | "secureAddress";
 
 export function StartupFailure({ requirement }: { requirement?: StartupRequirement }) {
   return <FailurePanel missing={false} requirement={requirement} />;
@@ -15,10 +14,7 @@ export function PageNotFound() {
 
 function FailurePanel({ missing, requirement }: { missing: boolean; requirement?: StartupRequirement }) {
   const { t } = useCopy();
-  const detail = missing ? t("navigation.askInvitation")
-    : requirement === "secure-address" ? t("startup.secureAddress")
-    : requirement ? t("startup.missingCapability", { capability: requirement })
-    : t("startup.retry");
+  const detail = missing ? t("navigation.askInvitation") : t(`startup.${requirement ?? "retry"}`);
   return <div className="lr-app">
     <main className="lr-join">
       <div className="lr-join-panel">
@@ -28,7 +24,7 @@ function FailurePanel({ missing, requirement }: { missing: boolean; requirement?
           <p>{detail}</p>
         </div>
         {missing ? <a className="lr-btn" href="/"><Cap k="client.connect.openSite" /></a>
-          : <Btn icon="refresh" title="common.refresh" cap="common.refresh"
+          : !requirement && <Btn icon="refresh" title="common.refresh" cap="common.refresh"
           onClick={() => window.location.reload()} />}
       </div>
     </main>

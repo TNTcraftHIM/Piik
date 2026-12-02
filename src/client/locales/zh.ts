@@ -1107,7 +1107,8 @@ export const zh = {
   "navigation.askInvitation": "如需加入房间，请向房主索取新邀请。",
   "startup.failed": "页面未能加载",
   "startup.retry": "请刷新页面后重试。",
-  "startup.missingCapability": "当前浏览器缺少 {capability}。请更新浏览器，或用其他浏览器打开此站点。",
+  "startup.updateBrowser": "请更新浏览器，或用其他浏览器打开此站点。",
+  "startup.allowWebAssembly": "请在浏览器中启用 WebAssembly，或用允许 WebAssembly 的浏览器打开此站点。",
   "startup.secureAddress": "加入房间需要安全地址。请用受信任的 HTTPS 链接打开站点。如果站点运行在本机，也可以使用 localhost。",
 
   "join.title": "加入房间",

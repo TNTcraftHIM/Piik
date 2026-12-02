@@ -20,14 +20,15 @@ one subsequent cut.
 ## Entry guidance
 
 **Take the removal of the four redundant entry checks and ResizeObserver check.**
-Move the integrated-window capability check before its native import so its
+The integrated-window capability check now precedes its native import so its
 observer cannot fail ahead of the intended explanation.
 
 **Change the proposed universal old-browser message to match the cause.** Missing
 Popover asks for a browser update or another browser; the secure-context failure
 asks for HTTPS; unavailable WebAssembly asks to enable it or use a browser that
 permits it. Those results have no Refresh action. Transient module-loading
-failures retain Refresh. This work is queued with the remaining entry boundary.
+failures retain Refresh. The entry change passed controlled browser checks and
+the integrated Web suite; frame-callback admission remains separate.
 
 ## Current feedback
 
