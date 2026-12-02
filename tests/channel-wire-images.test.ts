@@ -269,6 +269,7 @@ it("reads what an owner stored beyond today's limits, and still refuses a wrong 
   const screen = { id: "share", roomId: room.id, sessionId: "endpoint", userId: "user", kind: "screen",
     paused: false, audience: [], directLimit: 0, source: { kind: "screen", name: room.name }, title: room.name };
   expect(snapshotSchema.parse({ ...state, publications: [screen] }).publications[0]).toEqual(screen);
+  expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: 2 ** 32 }] } }).success).toBe(false);
   const reserved = { ...room, voiceBitrate: 1, relayCapacity: 0 };
   expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
     .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity: 0 }] } });

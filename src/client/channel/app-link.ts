@@ -1,5 +1,4 @@
 import type { NativeCaptureSelection } from "../native/capture-selection";
-import { MAX_RELAY_CAPACITY } from "../../shared/core-limits";
 import { roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
 import { PRODUCT_VERSION, productVersionSchema } from "./product-version";
 import { unsupportedVideoFormatSchema, type UnsupportedVideoFormat, nativePageEventSchema, nativePageStateSchema, nativePageMediaChoiceSchema, nativePageIndexedCandidateSchema,
@@ -64,7 +63,7 @@ export const nativeConnectionMetricsSchema = z.object({
 export type NativeConnectionMetrics = z.infer<typeof nativeConnectionMetricsSchema>;
 const nativeRelayCapacitySchema = z.object({
   sessionId: z.uuid(),
-  relayOverride: z.number().int().min(0).max(MAX_RELAY_CAPACITY).nullable(),
+  relayOverride: z.uint32().nullable(),
 });
 export type NativeRelayCapacity = z.infer<typeof nativeRelayCapacitySchema>;
 // Capture lists expose only choices this Browser can select.

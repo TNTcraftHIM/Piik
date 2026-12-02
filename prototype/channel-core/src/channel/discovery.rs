@@ -829,7 +829,7 @@ mod tests {
             room.set_writer(writer, HostingMode::Lightweight);
             for peer in peers {
                 room.browse(ep[&peer].member, peer, true).unwrap();
-                room.set_relay_capacity(ep[&peer].member, peer, Some(u8::from(peer == relay).into())).unwrap();
+                room.set_relay_capacity(ep[&peer].member, peer, Some(u32::from(peer == relay))).unwrap();
             }
             let support = if source_leg_confirmed { pair(source, relay) } else { pair(viewer, relay) };
             let spare = pair(helper, relay);

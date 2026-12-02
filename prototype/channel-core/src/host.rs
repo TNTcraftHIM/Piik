@@ -23,7 +23,7 @@ pub struct RoomSummary {
     pub hidden: bool,
     pub has_password: bool,
     pub voice_bitrate: u32,
-    pub relay_capacity: u8,
+    pub relay_capacity: u32,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -36,11 +36,11 @@ pub struct RoomCreationSettings {
     #[serde(default = "default_voice_bitrate")]
     voice_bitrate: u32,
     #[serde(default = "default_relay_capacity")]
-    relay_capacity: u8,
+    relay_capacity: u32,
 }
 
 fn default_voice_bitrate() -> u32 { crate::DEFAULT_VOICE_BITRATE }
-fn default_relay_capacity() -> u8 { crate::DEFAULT_RELAY_CAPACITY }
+fn default_relay_capacity() -> u32 { crate::DEFAULT_RELAY_CAPACITY }
 
 impl RoomCreationSettings {
     pub(crate) fn assigned(self, id: String, creator_id: Uuid, has_password: bool) -> RoomSummary {

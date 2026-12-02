@@ -50,7 +50,7 @@ pub struct RoomState {
     pub access: RoomAccess,
     pub hidden: bool,
     pub voice_bitrate: u32,
-    pub relay_capacity: u8,
+    pub relay_capacity: u32,
     #[serde(default)]
     pub allow_service_relay: bool,
     password_hash: Option<String>,
@@ -64,8 +64,8 @@ pub const DEFAULT_VOICE_BITRATE: u32 = 64_000;
 pub const MIN_AUDIO_SEND_BITRATE: u32 = 6_000;
 /// At 20 ms per frame this target leaves room for RTP/SRTP overhead in a 1200-byte packet.
 pub const MAX_AUDIO_SEND_BITRATE: u32 = 320_000;
-pub const MAX_RELAY_CAPACITY: u8 = 20;
-pub const DEFAULT_RELAY_CAPACITY: u8 = 2;
+pub const MAX_RELAY_CAPACITY: u32 = 20;
+pub const DEFAULT_RELAY_CAPACITY: u32 = 2;
 pub const PASSWORD_UTF16_LIMIT: usize = 128;
 
 pub fn supports_audio_send_bitrate(bitrate: u32) -> bool {

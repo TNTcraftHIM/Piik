@@ -1387,7 +1387,7 @@ enum Operation {
     },
     CaptureDirectLimit {
         publication_id: Uuid,
-        limit: Option<u8>,
+        limit: Option<u32>,
     },
     CaptureTitle {
         publication_id: Uuid,

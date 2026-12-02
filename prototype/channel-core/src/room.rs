@@ -27,7 +27,7 @@ struct Activity {
     watch_subscriptions: BTreeMap<Uuid, crate::wire::WatchMode>,
     watching: BTreeMap<Uuid, Option<Uuid>>,
     voice: Option<VoiceInfo>,
-    relay_capacity: Option<u8>,
+    relay_capacity: Option<u32>,
     next_interaction_at: u64,
 }
 
@@ -104,7 +104,7 @@ pub struct RoomRecipient {
     pub reading: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_availability: Option<crate::wire::FileAvailability>,
-    pub relay_override: Option<u8>,
+    pub relay_override: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<Uuid>>,
     pub files: Vec<crate::file_room::FilePlan>,
@@ -430,14 +430,14 @@ impl RoomRuntime {
         projection
     }
 
-    pub(crate) fn set_default_relay_capacity(&mut self, capacity: u8) {
+    pub(crate) fn set_default_relay_capacity(&mut self, capacity: u32) {
         self.policy.relay_capacity = capacity;
     }
     pub(crate) fn set_relay_capacity(
         &mut self,
         member: Member,
         session: Uuid,
-        capacity: Option<u8>,
+        capacity: Option<u32>,
     ) -> Result<(), &'static str> {
         self.authorize(member, RoomPermission::Read)?;
         if capacity.is_some_and(|capacity| capacity > crate::MAX_RELAY_CAPACITY) {
@@ -1187,7 +1187,7 @@ impl RoomRuntime {
         &mut self,
         session: Uuid,
         id: Uuid,
-        limit: Option<u8>,
+        limit: Option<u32>,
     ) -> Result<(), &'static str> {
         let screen = self.owned_screen(session, id)?;
         if limit.is_some_and(|value| !(1..=crate::MAX_RELAY_CAPACITY).contains(&value)) {
@@ -1591,7 +1591,7 @@ impl RoomRuntime {
                     .screen
                     .as_ref()
                     .and_then(|s| s.direct_limit)
-                    .map(usize::from);
+                    .map(|limit| limit as usize);
                 for (&(sender, receiver), &count) in &reserved {
                     if count > 0 && sender != publication.info.session_id {
                         screen_limits

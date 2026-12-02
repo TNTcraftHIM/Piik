@@ -482,7 +482,7 @@ impl ForwardingBudget {
 
     pub fn apply(
         &mut self,
-        limit: Option<u8>,
+        limit: Option<u32>,
         session_id: &str,
         user_id: &str,
         snapshot: &str,

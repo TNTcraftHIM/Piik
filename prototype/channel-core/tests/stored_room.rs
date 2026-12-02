@@ -1352,7 +1352,7 @@ fn separate_room_databases_reopen_without_overwriting_policy_or_restoring_activi
             host,
             owner,
             owner,
-            json!({"type":"update_room","icon":"rocket","picture":ROOM_PICTURE,"roomId":room,"name":"Invalid","access":"public","hidden":false,"relayCapacity":0}),
+            json!({"type":"update_room","icon":"rocket","picture":ROOM_PICTURE,"roomId":room,"name":"Invalid","access":"public","hidden":false,"relayCapacity":256}),
         );
         assert!(
             matches!(invalid.reply.unwrap().result, RoomResult::Error { code } if code == "invalid_relay_capacity")

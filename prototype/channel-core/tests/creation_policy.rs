@@ -76,7 +76,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     let mut advertised = RoomSummary::from_policy(&policy);
     advertised.name = "x".repeat(piik_channel_core::wire::NAME_UTF16_LIMIT + 1);
     advertised.voice_bitrate = piik_channel_core::MAX_AUDIO_SEND_BITRATE + 1;
-    advertised.relay_capacity = piik_channel_core::MAX_RELAY_CAPACITY + 1;
+    advertised.relay_capacity = 256;
     assert_eq!(advertised.new_policy(None, None, None).err(), Some("invalid_room_name"));
 
     let mut host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
@@ -114,7 +114,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     view["files"] = files.into();
     projection["publications"] = json!([{
         "id":Uuid::new_v4(),"roomId":room_id,"userId":advertised.creator_id,"sessionId":session,
-        "kind":"screen","paused":false,"audience":[],"directLimit":0,
+        "kind":"screen","paused":false,"audience":[],"directLimit":advertised.relay_capacity,
         "source":{"kind":"screen","name":advertised.name},"title":advertised.name
     }]);
     let url = format!("https://example.test/{}", "x".repeat(piik_channel_core::wire::WATCH_URL_BYTES));
@@ -124,13 +124,16 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
         "playback":{"timeline":"media","position":0,"paused":false,"rate":17,"anchorTime":100}
     }]);
     site.command(connection, json!({"type":"host_output","roomId":room_id,"output":output}));
-    let state = site.state(connection);
+    let frame = json!({"type":"state","state":site.state(connection)}).to_string();
+    let Event::State { state } = piik_channel_core::wire_images::StateImageDecoder::default().decode(&frame).unwrap() else {
+        panic!("expected a room state");
+    };
     assert_eq!(state.files.len(), 1001);
     assert_eq!(state.files[0].attachment.name, filename);
     let screen = state.publications[0].screen.as_ref().unwrap();
     assert_eq!(screen.title.as_ref(), Some(&advertised.name));
     assert_eq!(screen.source.name, screen.title);
-    assert_eq!(screen.direct_limit, Some(0));
+    assert_eq!(screen.direct_limit, Some(advertised.relay_capacity));
     assert_eq!(state.watch_activities[0].playback.rate, 17.0);
     let shown = state.channel
         .rooms

@@ -158,7 +158,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         voice_bitrate: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        relay_capacity: Option<u8>,
+        relay_capacity: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allow_service_relay: Option<bool>,
         #[serde(
@@ -175,7 +175,7 @@ pub enum Command {
     },
     RelayCapacity {
         room_id: String,
-        capacity: Option<u8>,
+        capacity: Option<u32>,
     },
     RoomInvite {
         room_id: String,
@@ -232,7 +232,7 @@ pub enum Command {
     },
     SetScreenDirectLimit {
         publication_id: Uuid,
-        limit: Option<u8>,
+        limit: Option<u32>,
     },
     SetTitle {
         publication_id: Uuid,
@@ -961,8 +961,8 @@ pub struct Room {
     pub hidden: bool,
     pub has_password: bool,
     pub voice_bitrate: u32,
-    pub relay_capacity: u8,
-    pub relay_override: Option<u8>,
+    pub relay_capacity: u32,
+    pub relay_override: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_relay: Option<ServiceRelay>,
     /// What this viewer may ask for here: its writer's names, then the site's.
@@ -1543,7 +1543,7 @@ pub struct ScreenInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predecessor: Option<ViewSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direct_limit: Option<u8>,
+    pub direct_limit: Option<u32>,
     pub source: ScreenSource,
     pub title: Option<String>,
 }

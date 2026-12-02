@@ -41,8 +41,8 @@ export const roomSchema = z.object({
   id, name: z.string(), icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
   hidden: z.boolean(), hasPassword: z.boolean(), can: permissionsSchema,
   voiceBitrate: z.uint32(),
-  relayCapacity: z.number().int().nonnegative(),
-  relayOverride: z.number().int().min(0).nullable().default(null),
+  relayCapacity: z.uint32(),
+  relayOverride: z.uint32().nullable().default(null),
   members: z.array(id).optional(),
   participantSessionIds: z.array(id),
   fileActivity: z.array(z.object({ sessionId: id, sending: z.boolean(), receiving: z.boolean() })),
@@ -66,7 +66,7 @@ const publicationBaseSchema = z.object({
   audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional() })),
 });
 export const publicationSchema = z.discriminatedUnion("kind", [
-  publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.number().int().nonnegative().optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
+  publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.uint32().optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
   publicationBaseSchema.extend({ kind: z.literal("voice"), directLimit: z.never().optional(), videoSettings: z.never().optional(), source: z.never().optional(), title: z.never().optional(), audience: z.array(z.never()).max(0) }),
 ]);
 // RFC 6838 section 4.2 type/subtype names. Inline renditions have their own decoder contract.

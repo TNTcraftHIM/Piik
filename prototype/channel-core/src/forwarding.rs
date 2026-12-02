@@ -19,8 +19,8 @@ pub struct ForwardingBudget {
     refused: BTreeSet<(Uuid, Uuid)>,
     refused_bytes: BTreeSet<(String, ByteBranchTarget, Uuid)>,
     limited_rooms: BTreeSet<(String, ForwardingKind)>,
-    previous_limit: Option<u8>,
-    pending_capacity: BTreeMap<Uuid, (Uuid, Option<u8>)>,
+    previous_limit: Option<u32>,
+    pending_capacity: BTreeMap<Uuid, (Uuid, Option<u32>)>,
 }
 
 impl ForwardingBudget {
@@ -34,7 +34,7 @@ impl ForwardingBudget {
         }
     }
 
-    pub fn capacity_updates(&mut self, session: Uuid, limit: Option<u8>, snapshot: &Snapshot) -> Vec<Request> {
+    pub fn capacity_updates(&mut self, session: Uuid, limit: Option<u32>, snapshot: &Snapshot) -> Vec<Request> {
         let mut updates = Vec::new();
         let mut pending = BTreeMap::new();
         for room in snapshot
@@ -78,7 +78,7 @@ impl ForwardingBudget {
     /// Apply all room grants together, before handing plans to the transports.
     pub fn apply(
         &mut self,
-        limit: Option<u8>,
+        limit: Option<u32>,
         user_id: Uuid,
         snapshot: &mut Snapshot,
     ) -> Vec<Command> {
@@ -148,7 +148,7 @@ impl ForwardingBudget {
             ] {
                 let used = self.admitted.iter().filter(|slot| slot.0 == kind).count();
                 let needed = requested.iter().filter(|slot| slot.0 == kind).count();
-                if needed < used && needed < usize::from(limit) {
+                if needed < used && needed < limit as usize {
                     freed.insert(kind);
                 }
             }
@@ -234,7 +234,7 @@ impl ForwardingBudget {
 
     fn reconcile(
         &mut self,
-        limit: Option<u8>,
+        limit: Option<u32>,
         requested: BTreeSet<(ForwardingKind, Uuid)>,
         selected: &BTreeSet<(ForwardingKind, Uuid)>,
     ) {
@@ -251,7 +251,7 @@ impl ForwardingBudget {
             .chain(requested.difference(&self.admitted))
         {
             let count = counts.entry(slot.0).or_insert(0usize);
-            if *count < usize::from(limit) && next.insert(*slot) {
+            if *count < limit as usize && next.insert(*slot) {
                 *count += 1;
             }
         }
