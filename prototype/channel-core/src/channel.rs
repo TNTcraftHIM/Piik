@@ -859,7 +859,7 @@ impl Channel {
         if !assigned {
             return Err("forbidden");
         }
-        self.validate_room_summary(&summary)?;
+        self.check_room_policy(&summary)?;
         let room_id = summary.id.clone();
         let remote = self.remote.get_mut(&room_id).ok_or("room_not_in_domain")?;
         if remote.summary().creator_id != summary.creator_id {
@@ -962,7 +962,7 @@ impl Channel {
         &mut self,
         creation: &crate::RoomCreation,
     ) -> Result<(), &'static str> {
-        self.validate_room_summary(&creation.summary)?;
+        self.check_room_policy(&creation.summary)?;
         self.insert_validated_room(creation.summary.clone())?;
         self.remote.get_mut(&creation.summary.id).unwrap().reserve_for(creation.session);
         Ok(())
@@ -979,7 +979,10 @@ impl Channel {
         if room.creator_id != member.user_id {
             return Err("forbidden");
         }
-        self.validate_room_summary(&room)?;
+        if !valid_id(&room.id) {
+            return Err("invalid_room_id");
+        }
+        self.check_room_policy(&room)?;
         if let Some(current) = self.remote.get(&room.id) {
             return if current.summary().creator_id == room.creator_id {
                 Ok(())
@@ -993,11 +996,6 @@ impl Channel {
             return Err("room_not_in_domain");
         }
         self.insert_validated_room(room)
-    }
-
-    pub(crate) fn validate_room_summary(&self, room: &RoomSummary) -> Result<(), &'static str> {
-        room.validate()?;
-        self.check_room_policy(room)
     }
 
     fn insert_validated_room(&mut self, room: RoomSummary) -> Result<(), &'static str> {
@@ -1027,7 +1025,7 @@ impl Channel {
         replies
     }
 
-    fn check_room_policy(&self, summary: &RoomSummary) -> Result<(), &'static str> {
+    pub(crate) fn check_room_policy(&self, summary: &RoomSummary) -> Result<(), &'static str> {
         if self
             .room_creation_policy
             .permits(Some(self.identity.owner_id), summary)
@@ -1480,8 +1478,7 @@ impl Channel {
         }
         let projection = &output.projection;
         self.check_room_policy(&projection.summary)?;
-        if projection.summary.validate().is_err()
-            || projection.history_lineage.is_nil()
+        if projection.history_lineage.is_nil()
             || projection.last_message_seq > i64::MAX as u64
             || projection.summary.id != id
             || projection.summary.creator_id != room.summary().creator_id
@@ -2408,7 +2405,7 @@ impl DomainStateHeader {
             || self
                 .hosted_rooms
                 .iter()
-                .any(|(id, room)| id != &room.id || room.validate().is_err())
+                .any(|(id, room)| id != &room.id || !valid_id(id) || room.creator_id.is_nil())
         {
             return Err("invalid_state");
         }

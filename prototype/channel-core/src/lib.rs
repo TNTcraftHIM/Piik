@@ -316,7 +316,7 @@ impl Authority {
         if self.hosting_mode() != wire::HostingMode::Hosted || creation.connection != connection {
             return Err("disconnected");
         }
-        self.channel.validate_room_summary(&creation.summary)?;
+        self.channel.check_room_policy(&creation.summary)?;
         Ok(creation)
     }
 

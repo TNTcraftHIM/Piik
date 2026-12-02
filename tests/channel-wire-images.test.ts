@@ -267,8 +267,11 @@ it("reads what an owner stored beyond today's limits, and still refuses a wrong 
   Object.assign(room, { name: state.channel.name, relayCapacity: coreLimits.MAX_RELAY_CAPACITY + 1,
     voiceBitrate: coreLimits.MAX_AUDIO_SEND_BITRATE + 1 });
   expect(snapshotSchema.safeParse(state).success).toBe(true);
-  expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [{ ...room, voiceBitrate: 1 }] } }))
-    .toHaveProperty("channel.rooms.0.voiceBitrate", 1);
+  const reserved = { ...room, voiceBitrate: 1, relayCapacity: 0 };
+  expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
+    .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity: 0 }] } });
+  expect(decode(new ChannelEventDecoder(), { type: "reply", requestId: "create", result: { type: "room_created", room: reserved } }))
+    .toHaveProperty("result.room.relayCapacity", 0);
   expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: "many" }] } }).success).toBe(false);
 });
 

@@ -109,12 +109,21 @@ fn valid_password_hash(encoded: &str) -> bool {
 }
 
 impl RoomState {
+    pub(crate) fn validate_media_settings(&self) -> Result<(), &'static str> {
+        if !supports_audio_send_bitrate(self.voice_bitrate) {
+            return Err("invalid_audio_bitrate");
+        }
+        if !(1..=MAX_RELAY_CAPACITY).contains(&self.relay_capacity) {
+            return Err("invalid_relay_capacity");
+        }
+        Ok(())
+    }
+
     /// Validate retained policy without changing its password or invitation.
     pub fn validate(&self) -> Result<(), &'static str> {
         self.appearance.validate()?;
         if !crate::wire::valid_id(&self.id)
-            || !(1..=MAX_RELAY_CAPACITY).contains(&self.relay_capacity)
-            || !supports_audio_send_bitrate(self.voice_bitrate)
+            || self.validate_media_settings().is_err()
             || self.creator_id.is_nil()
             || crate::wire::title(&self.name).as_deref() != Some(self.name.as_str())
             || self.grants.iter().any(Uuid::is_nil)
