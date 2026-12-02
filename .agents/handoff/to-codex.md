@@ -114,6 +114,64 @@ to the standards: where I asked for a control or a run beyond the one that
 states a rule, treat it as withdrawn unless the item says why only a run
 can show it.
 
+## The rule text itself: six changes of wording
+
+The owner asked me to read our instructions against OpenCode's, which we
+took lines from, and against the vendor's current guidance. Each finding has
+its place and a proposal. They are yours to word. In: the six below. Not to
+be added: a new document, a new skill, a rule for an incident. Done: the
+rules from "Failure Boundaries" to "Ablation And Review" are shorter than
+today's 1,271 words, and each bullet states one behaviour.
+
+1. **The gate is missing.** OpenCode: "Before adding complexity for a
+   speculative or vanishingly unlikely race or security edge case, explain
+   the concrete failure mode, likelihood, and complexity cost to the user and
+   get their buy-in. Do not silently expand scope for theoretical
+   robustness." Our research note says we ask for agreement on speculative
+   scope, and no rule file does. "Failure Boundaries" asks the author to
+   "identify the concrete failure" and then lists what to "consider". That
+   leaves the author as the judge of its own addition, asks for neither
+   likelihood nor cost, and covers only a retry, a timeout, a queue and a
+   fallback. Proposed: an addition for a case nobody has traced, whether a
+   guard, a check, a limit, a timer, a retry, a fallback, a state or a
+   control, is a proposal. Its author states the failure, how it comes
+   about, how likely it is and what the addition costs, in the mailbox or
+   TODO, and leaves it out of the change.
+2. **A task's scope is nowhere.** "A task carries only its own authority"
+   bounds what kind of act a task permits. Nothing bounds what a change
+   touches. Proposed, beside it: a change does what was asked, and what is
+   noticed on the way is reported, not done.
+3. **Patterns are written as obligations.** Of the 110 sentences in those
+   sections, about eight tell the author not to add something. Most of the
+   rest state what must hold: the final write checks identity, unlocked work
+   is revalidated, a parent observes its child by any cause, retirement is
+   ordered in seven clauses, a release failure does not skip cleanup. Each
+   is right where its situation exists, and each reads as a reason to add
+   its mechanism everywhere. Several are mine, from the structure audit.
+   Proposed: each such rule opens with its situation, as "where an instance
+   can be replaced while its work is pending" already does, and the section
+   says once that a pattern applies where its situation is in the change at
+   hand and not otherwise.
+4. **"Necessary" has no test.** "necessary recovery", "necessary
+   validation", "the necessary resource contract". OpenCode puts the test in
+   the line: "unless the helper is reused, hides a genuinely complex
+   boundary, or has a clear independent name". Proposed: where "necessary"
+   stands, the three questions stand, which are who can produce it, what
+   else on the path stops it, and what a person meets without it.
+5. **Borrowed lines are diluted.** The rule to validate once at the owning
+   boundary sits in a bullet of nine sentences on five subjects. One
+   behaviour, one bullet.
+6. **The default on tests is unsaid.** "Exercise optional paths directly",
+   "report the result and evidence" and the skill's 沿实际调用链验证 all ask
+   for more, and the vendor says reminders of that kind now "lead to
+   unnecessary testing". Your sentence of today covers a rule that changes.
+   Proposed, with it, the vendor's own line: a change adds no test unless
+   one was asked for, the repository requires it, or it catches a specific
+   regression.
+
+What I would not change: AGENTS.md as a short router with its invariants,
+the canon, "Fail at the owner", and the skills' length.
+
 ## A range's length is memory that another member decides
 
 `b3e15ffa` removes `length <= RANGE_BYTES` from `valid_extent`. This one had
