@@ -12,13 +12,13 @@
     "microphone": ["M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"]
   },
   "permissionScope": {
-    "en": "If you allow, Piik remembers this site's permission. To ask again, open Manage sites and choose Reset website permissions in the site’s details.",
-    "zh": "允许后，Piik 会为此站点记住这项权限。要再次询问，请打开「站点管理」，在站点详情中选择「重置网页权限」。"
+    "en": "If you allow, Piik remembers this site's permission. To ask again, open My sites and choose Reset website permissions in the site’s details.",
+    "zh": "允许后，Piik 会为此站点记住这项权限。要再次询问，请打开「我的站点」，在站点详情中选择「重置网页权限」。"
   },
   "labels": {
     "en": {
       "share": "Share…",
-      "bookmarks": "Manage sites",
+      "bookmarks": "My sites",
       "revealQuestion": "Show the downloaded file in File Explorer?",
       "reveal": "Show file",
       "minimize": "Minimize",
@@ -34,7 +34,7 @@
     },
     "zh": {
       "share": "分享…",
-      "bookmarks": "站点管理",
+      "bookmarks": "我的站点",
       "revealQuestion": "在文件资源管理器中显示下载的文件？",
       "reveal": "显示文件",
       "minimize": "最小化",

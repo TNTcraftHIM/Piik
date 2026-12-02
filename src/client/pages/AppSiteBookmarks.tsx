@@ -18,9 +18,8 @@ type BookmarkView = {
 };
 
 /** Only the local launcher owns this directory and explicit main-window requests. */
-export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = false, render, temporaryAddress, ...access }: {
+export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = false, render, ...access }: {
   windowNavigation: boolean; entryURL(target: string): string; closeOnOpen?: boolean; render?: (view: BookmarkView) => ReactNode;
-  temporaryAddress?: ReactNode;
 } & Omit<SiteManagementProps, "bookmarks" | "currentOrigin" | "onSave" | "onRemove" | "onOpen">) {
   const { t } = useCopy();
   const [entry] = useState(() => {
@@ -131,10 +130,6 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
         <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2></header>
         <div className="lr-site-bookmark-body">
-          {temporaryAddress && <section className="c3-settings-panels">
-            <h3>{t("client.launcher.thisDevice")}</h3>
-            {temporaryAddress}
-          </section>}
           {editor}<div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>
         </div>
       </section>}

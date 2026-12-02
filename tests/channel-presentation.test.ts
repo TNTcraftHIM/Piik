@@ -105,6 +105,8 @@ it("projects joined watch people independently of transport and deduplicates the
     player.blockedReason = "autoplay";
     player.error = "watch_media_failed";
     expect(viewing("viewer")).toBe("failed");
+    expect(roomPeople(state, "room", undefined, local).find(person => person.userId === "viewer")?.failedPictures)
+      .toEqual([{ name: "owner", title: "video.test/watch" }]);
     expect(localViewing()).toBe("failed");
   } finally { player.close(); }
   let sample = { position: 0, paused: true, rate: 1, duration: 10, readyState: 1, ended: false, buffered: null };
@@ -213,6 +215,17 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const viewer = () => screenAudience(state, share, new Map(), [preparation]).find(person => person.userId === "chat");
   expect(viewer()).toMatchObject({ state: "active" });
   expect(viewer()?.udpPreparation).toBeUndefined();
+  const chatSeat = () => roomPeople(state, "room").find(person => person.userId === "chat");
+  expect(chatSeat()?.failedPictures).toBeUndefined();
+  if (share.kind !== "screen") throw new Error("expected screen fixture");
+  state.publications.push({ ...share, id: "second", title: "Kitchen", audience: [{ sessionId: "chat-page", state: "failed" }] });
+  expect(chatSeat()).toMatchObject({ viewing: "active", failedPictures: [{ title: "Kitchen", name: "self" }] });
+  expect(roomActivityPeople(state, "room").find(person => person.id === "chat")?.failedPictures).toEqual(chatSeat()?.failedPictures);
+  share.title = "Kitchen";
+  expect(chatSeat()?.failedPictures?.[0].title).toBe(say("screen.numberedTitle", { title: "Kitchen", number: "2" }));
+  share.title = null;
+  state.publications.pop();
+  expect(chatSeat()?.failedPictures).toBeUndefined();
   share.audience.reverse();
   expect(viewer()?.udpPreparation).toBeUndefined();
   share.audience = [{ sessionId: "chat-helper", state: "failed" }];

@@ -13,25 +13,15 @@ maintenance line.
 
 ### Active work
 
-- [ ] **Several shares from one participant.** Implement independent share
-  instances through the page stage and controls under the
+- [ ] **Several shares from one participant.** Validate independent share
+  lifetimes under the
   [activity model](./research/channel-network-design.md#activity-and-lifecycle).
   Verify simultaneous physical App captures and independent original-page
   windows. An add or failed switch preserves unrelated shares.
 
-- [ ] **Shared workspace frame.** Use the same header and sidebar geometry in
-  Full and Minimal. Keep room-panel buttons beside their panels, stable on
-  open and close, and separate from global App and window controls.
-- [ ] **Participant failure feedback.** Preserve failures of distinct watched
-  sources in the sofa and member summaries without counting a second endpoint
-  of the same working source as another failed activity.
-- [ ] **Sound and floating-window controls.** Put playback and feedback settings
-  beside voice controls, available without joining voice. Present the room
-  window and speaking overlay as views of one window.
-- [ ] **Public address management entry.** Reach the existing local App address
-  controls from the invitation panel; keep bookmarks focused on saved sites,
-  permissions and launch preferences. Verify local-host authority and refreshed
-  room links and QR codes.
+- [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
+  one order while preserving each live control and operation. Compare ordering
+  existing IDs with time-ordered ID generation before changing identity policy.
 
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
@@ -102,8 +92,9 @@ maintenance line.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
   history ownership, operation feedback, capture, embed
-  and source-setting operations. Review acquisition and release at the actual
-  resource owner.
+  and source-setting operations. Move screen and Watch operations to the Stage
+  instances before cutting the App's capture and external-input owners. Review
+  acquisition and release at the actual resource owner.
 - [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
   under the same byte budget, including completed bytes awaiting local writes.
   Verify direct and relayed downloads, cancellation and a slow destination.
@@ -305,6 +296,11 @@ maintenance line.
   owns the patch and removal boundary.
 
 ## Next
+
+- [ ] **Browser entry capabilities.** Record the primitives required before the
+  page loads, report missing requirements through the startup failure view,
+  and retain optional-feature outcomes. Retire a fallback only when the entry
+  requirements already exclude the browser it serves.
 
 - [ ] **Native proxy routing.** Define how HTTP and signaling use supported
   system and environment proxy settings, including direct access to App-owned

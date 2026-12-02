@@ -208,14 +208,15 @@ The room invitation sits beside the upper room title, and Share with its
 parameters on the opposite side. Personal voice and identity stay lower left.
 The left list contains the site's rooms. The Piik mark returns to the site
 overview, with the site name visible beside it and maintenance actions attached
-to that name rather than the personal controls. Global connection, App,
-language, theme and help belong to the site bar above the room toolbar; they do
-not move into the sharing group when a sidebar collapses. Connection dots sit
-beside the site identity; App leads the right-hand utility group. The room
-toolbar owns the single companion-pane toggle; the main body fills the released
-width. The site bar sizes from its own available width: it shortens the site
-name and uses shared compact actions before wrapping identity and utilities as
-complete groups. Site maintenance is separate from a room's access settings.
+to that name rather than the personal controls. The site identity and room
+heading occupy the same header row when the room list is shown. Connection
+dots sit beside the site identity. The room toolbar ends with the companion
+controls at the panel edge where space permits. A divider separates the room
+controls from App and More options, followed by the native caption controls
+when present. Opening a companion pane changes the width of the body and keeps
+the header controls in place. The header shortens names and uses shared compact
+actions before wrapping controls as complete groups. Site maintenance is
+separate from a room's access settings.
 
 The room list shows who is present in each available room the viewer can enter,
 with a person's Browser and App sessions combined into one identity. The arrow
@@ -225,15 +226,18 @@ The couch seats people present through chat or media. Selecting a seated person
 opens their reaction palette. The headset shows voice state. The figure wears
 one activity mark: sharing, files, then viewing, with remote control taking
 precedence when present. A plus beside it indicates another active non-voice
-category. The seat's hint and accessible description retain all activities.
+category. When another source has a confirmed viewing failure, one alert
+replaces the plus and the main activity remains visible. The seat's hint
+and accessible description name the failed share and retain all activities.
+The player owns the recovery action.
 The people panel on the right covers the whole site. It uses the same presence
 for its current-room group, then lists other online people and offline people.
 Background forwarding and cached copies belong to connection and file details.
 The couch anchors the bottom of the central body. The personal area sits at the
 bottom of the left sidebar and sizes to its own controls. Sidebars collapse
-independently. Full places the room-list control in the list heading. Minimal and narrow
-rooms open the list beside the room name. The personal controls and site
-overview offer the Full and Minimal layout choice.
+independently. The room-list control stays beside the room name in Full,
+Minimal and narrow rooms. The personal controls and site overview offer
+the Full and Minimal layout choice.
 Narrow layouts use temporary drawers without replacing those desktop preferences.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal

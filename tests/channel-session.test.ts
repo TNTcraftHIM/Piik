@@ -4,6 +4,7 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { stubTransferStorage } from "./fixtures/transfer-storage";
 import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { mountReactDOM } from "./fixtures/react-dom";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
 import { channelConnectionGraph } from "../src/client/channel/components/channel-connection-data";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../src/client/channel/types";
@@ -2900,12 +2901,10 @@ test("focused voice dock mutes the first join while microphone permission is pen
   const contexts = microphoneMixer([]);
   let grant!: (stream: MediaStream) => void;
   vi.stubGlobal("navigator", { platform: "Win32", mediaDevices: { getUserMedia: () => new Promise<MediaStream>(resolve => { grant = resolve; }) } });
-  const view = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });
-  const doc = Object.assign(new EventTarget(), { nodeType: 9, defaultView: view, hasFocus: () => true, activeElement: null });
-  vi.stubGlobal("window", Object.assign(view, { document: doc }));
-  vi.stubGlobal("document", doc);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: doc }) as unknown as HTMLElement);
+  const { root, container } = mountReactDOM();
+  const keyboard = new EventTarget();
+  Object.assign(container.ownerDocument!, { defaultView: window, hasFocus: () => true, activeElement: null,
+    addEventListener: keyboard.addEventListener.bind(keyboard), removeEventListener: keyboard.removeEventListener.bind(keyboard) });
   function Dock() {
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const channel = { ...snapshot, voiceMicrophonePending: session.voiceMicrophonePending, toggleVoiceShortcut: session.toggleVoiceShortcut };
@@ -2916,7 +2915,7 @@ test("focused voice dock mutes the first join while microphone permission is pen
     const event = Object.assign(new Event("keydown", { cancelable: true }), {
       key: "M", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, getModifierState: () => false,
     });
-    doc.dispatchEvent(event);
+    keyboard.dispatchEvent(event);
     return event.defaultPrevented;
   };
   try {

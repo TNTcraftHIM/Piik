@@ -248,7 +248,8 @@ so the nomination can be sent on the next RTC processing tick
 ([upstream #1192](https://github.com/algesten/str0m/pull/1192)).
 SDP records the DTLS role without consuming handshake retries before ICE has a
 usable path. The client starts on send consent; the passive provider starts its
-clock at the first admitted DTLS packet. Explicit Direct API startup is unchanged.
+clock at the first admitted DTLS packet. Applications using only the Direct API
+retain immediate startup.
 The SDK's `is`, `str0m-proto` and `str0m-rust-crypto` packages remain in its
 official workspace layout and share that Git revision and MIT/Apache-2.0
 licensing.

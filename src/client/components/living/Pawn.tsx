@@ -6,7 +6,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { microphoneLevelFill } from "../../room-voice/MicrophoneLevel";
 
 export interface PawnVoice { microphone: boolean; deafened?: boolean; level?: number }
-export interface PawnState { voice?: PawnVoice; collaboration?: boolean; host?: boolean; activity?: GlyphName; additionalActivity?: boolean }
+export interface PawnState { voice?: PawnVoice; collaboration?: boolean; host?: boolean; activity?: GlyphName; additionalActivity?: "plus" | "alert" }
 
 /** The accepted A silhouette, shared with the explanatory cast. */
 export function PersonShape({ eyes = true, gaze = 0, eyeClassName, host }: {
@@ -33,6 +33,7 @@ function PawnAdornment({ voice, collaboration, activity, additionalActivity, hos
   if (emblem && emblem !== lastEmblem) setLastEmblem(emblem);
   const drawn = emblem ?? lastEmblem;
   const pointer = drawn === "mouse";
+  const alert = additionalActivity === "alert";
   return <g className="lr-person-status" data-voice={voice ? "" : undefined}
     data-deafened={voice?.deafened || undefined} data-microphone={voice?.microphone || undefined}
     style={voice?.microphone && voice.level !== undefined ? { "--voice-level": `${microphoneLevelFill(voice.level) * 100}%` } as CSSProperties : undefined}
@@ -56,15 +57,16 @@ function PawnAdornment({ voice, collaboration, activity, additionalActivity, hos
         <circle className="lr-person-mic-tip" r="1.2" fill="currentColor" stroke="none" />
       </g>
     </g>
-    <g className="lr-person-emblem" color={avatar ? "var(--ink)" : undefined}>
+    <g className="lr-person-emblem" color={drawn === "alert" ? "var(--danger-ink)" : avatar ? "var(--ink)" : undefined}>
       {avatar && <circle cx="10" cy="48" r="7" fill="var(--paper)" stroke="none" />}
+      {!avatar && drawn === "alert" && <circle cx="24" cy="40" r="8" fill="var(--paper)" stroke="none" />}
       <g transform={avatar ? `translate(4.5 42.5)${pointer ? " rotate(-45 5.5 5.5)" : ""}`
         : pointer ? `translate(${additionalActivity ? 13.5 : 16.5} 32.5) rotate(-45 7.5 7.5)` : `translate(${additionalActivity ? 14 : 17} 33)`}>
         {drawn && <Glyph name={drawn} size={avatar ? 11 : pointer ? 15 : 14} className={emblem === "loader" ? "lr-spin" : undefined} />}
       </g>
-      {additionalActivity && <g transform={avatar ? "translate(14 43)" : "translate(27 35)"}>
-        {avatar && <circle cx="5" cy="5" r="4.5" fill="var(--paper)" stroke="none" />}
-        <Glyph name="plus" size={10} />
+      {additionalActivity && <g transform={avatar ? "translate(14 43)" : "translate(27 35)"} color={alert ? "var(--danger-ink)" : undefined}>
+        {(avatar || alert) && <circle cx="5" cy="5" r={alert ? 7 : 4.5} fill="var(--paper)" stroke="none" />}
+        <g transform={alert ? "translate(-1 -1)" : undefined}><Glyph name={additionalActivity} size={alert ? 12 : 10} /></g>
       </g>}
     </g>
   </g>;

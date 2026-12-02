@@ -10,11 +10,12 @@ import { Btn } from "./primitives";
 import "./floating-panel.css";
 
 const COMPACT_SIZE = { width: 304, height: undefined };
+const DIRECT_WINDOW_SIZE = { width: PANEL_SIZE.width, height: PANEL_SIZE.width };
 type PanelGesture = "move" | "nw" | "se";
 type PanelChange = { x: number; y: number } | { rect: DOMRect; corner: "nw" | "se"; dx: number; dy: number };
 
 /** Native visibility owns the shell; content owns its session, draft and reading position. */
-export interface PanelWindowControl { open(): Promise<boolean>; close(): void }
+export interface PanelWindowControl { close(): void }
 export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn = false, windowControl, id, trigger, title, compact = false, anchorOnOpen = false, detachable = false, directWindow = false, detachedAction = directWindow ? "return" : "focus", className = "", children, onOpenChange }: {
   id: string; trigger: string | RefObject<HTMLElement | null>; title: string; compact?: boolean; className?: string;
   onDetachedTrigger?: () => void;
@@ -31,7 +32,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
   const returnedClosed = useRef(false);
-  const opening = useRef<Promise<boolean> | null>(null);
+  const opening = useRef(false);
   const panelWindow = usePanelWindow(detachable || directWindow, owner => {
     if ((directWindow || closeOnReturn) && owner === document) {
       returnToPage(owner);
@@ -39,10 +40,9 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
   }, onNativeReady);
   const { container, slot, surfaceDocument, detached } = panelWindow;
   useImperativeHandle(windowControl, () => ({
-    open: () => openWindow(PANEL_SIZE),
     close: panelWindow.close,
   }));
-  const defaultSize = compact ? COMPACT_SIZE : directWindow ? { width: PANEL_SIZE.width, height: PANEL_SIZE.width } : PANEL_SIZE;
+  const defaultSize = compact ? COMPACT_SIZE : directWindow ? DIRECT_WINDOW_SIZE : PANEL_SIZE;
   const position = useRef({ x: 1, y: 1 });
   const preferredSize = useRef(defaultSize);
   const placePanel = useRef<((change?: PanelChange) => void) | null>(null);
@@ -62,18 +62,15 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     focusTrigger();
   }
 
-  function openWindow(size: typeof PANEL_SIZE = { width: PANEL_SIZE.width, height: PANEL_SIZE.width }) {
-    if (detached) return Promise.resolve(true);
-    if (opening.current) return opening.current;
-    if (panelWindow.opening) return Promise.resolve(false);
-    opening.current = panelWindow.open(size).then(() => {
+  async function openWindow() {
+    if (opening.current || panelWindow.opening) return;
+    opening.current = true;
+    try {
+      await panelWindow.open(DIRECT_WINDOW_SIZE);
       const panel = panelRef.current;
-      if (panel && panel.ownerDocument !== document) return true;
       // A refused request keeps the in-page panel usable.
-      panel?.showPopover();
-      return false;
-    }).finally(() => { opening.current = null; });
-    return opening.current;
+      if (panel?.ownerDocument === document) panel.showPopover();
+    } finally { opening.current = false; }
   }
 
   useLayoutEffect(() => {

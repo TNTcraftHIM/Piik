@@ -34,8 +34,6 @@ import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
 import { ChannelPeople } from "../channel/components/ChannelPeople";
 import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor";
-import { PlaybackDeviceSelect } from "../channel/components/PlaybackDeviceSelect";
-import { ChannelFeedbackSounds } from "../channel/components/ChannelFeedbackSounds";
 import { ChannelForwardingSettings } from "../channel/components/ChannelForwardingSettings";
 import { ChannelInterfaceControl, ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, RoomHostingNote, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
@@ -547,15 +545,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     ? t("channel.previewPage.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
 
   const personalControls = <>
-    <PlaybackDeviceSelect />
-    <ChannelFeedbackSounds channel={channel} />
     <ChannelForwardingSettings channel={channel} />
     {previewOptions}
   </>;
   const chatToggle = state && !overview && !roomToolOpen && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" title="conversation.chat" size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
   const connections = can(room, "read") && <ChannelConnections key={`connections:${roomId}`} channel={channel} roomId={roomId} />;
-  const standingTools = <div className="c3-standing-room-tools" hidden={phone && roomListOpen}>
+  const standingTools = <div className="c3-standing-room-tools">
     {/* A phone's header keeps the room's name, so the room's window opens from beside the couch it lifts out. */}
     {connections}{can(room, "read") && !phone && <div ref={setToolTriggerHome} />}
   </div>;
@@ -564,26 +560,24 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
             expanded={roomListForced ? roomListOpen : !roomListFolded} onClick={toggleRoomList} />
         </span>;
-  const roomHeading = <div className="c3-room-heading" data-tooltip-controls>
-  {bar && roomListToggle}
-  <div className="c3-room-name"><ChannelIdentityMark icon={room?.icon ?? "couch"} picture={room?.picture} size={25} />
-    <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
-      <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
-    </Tooltip>
-    {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedRoomId(room.id)} />}
-  </div>
-  <div className="c3-heading-actions"><div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
-    {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
-    {state && !overview && !roomToolOpen && <>
-      {!chatInBar && chatToggle}
-      <Btn id="c3-people-trigger" icon="users" title={{ text: t("channel.people.users") }} size="compact" quiet textTooltip
-        pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />
-    </>}
-  </div></div>
-  <div className="lr-top c3-global-tools">{standingTools}<HeaderControls appControl={appControl} personalControls={personalControls}
-    diagnosticControl={<DiagnosticsButton appPort={channel.appPort ?? lastAppPort} size="compact" quiet />}
-    maintenanceControls={(open, restoreFocus) => <ChannelHostMediaCleanup channel={channel} moreOpen={open} restoreFocus={restoreFocus} />} /></div></div>
-</div>;
+  const roomHeading = <div className="c3-room-heading">
+    {roomListToggle}
+    <div className="c3-room-name"><ChannelIdentityMark icon={room?.icon ?? "couch"} picture={room?.picture} size={25} />
+      <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
+        <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
+      </Tooltip>
+      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedRoomId(room.id)} />}
+    </div>
+    <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
+      {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
+      {standingTools}
+      {state && !overview && !roomToolOpen && <>
+        {!chatInBar && chatToggle}
+        <Btn id="c3-people-trigger" icon="users" title={{ text: t("channel.people.users") }} size="compact" quiet textTooltip
+          pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />
+      </>}
+    </div></div>
+  </div>;
   const shareTargets = channel.shareTargets(roomId);
   const startPrefix = sourceActionKey(roomId, { kind: "add", id: "" });
   const failedAdds = Array.from(shareStart.errors).flatMap(([key, error]) => {
@@ -708,7 +702,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
       data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
       data-companion={visibleCompanion}>
-      <header className="c3-site-bar">
+      <header className="c3-site-bar" data-tooltip-controls>
         <div className="c3-site-identity lr-embedded-actions"
           hidden={minimal && !phone && !roomListOpen} inert={minimal && !phone && !roomListOpen || undefined}>
           <button ref={siteHome} className={`lr-btn ${phone ? "is-compact" : "is-dense"} is-quiet c3-site-home`} type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
@@ -719,7 +713,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
               : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
         </div>
-        <div className="c3-heading-column">{roomHeading}</div>
+        {roomHeading}
+        <div className="lr-top c3-global-tools">
+          <HeaderControls appControl={appControl} personalControls={personalControls}
+            diagnosticControl={<DiagnosticsButton appPort={channel.appPort ?? lastAppPort} size="compact" quiet />}
+            maintenanceControls={(open, restoreFocus) => <ChannelHostMediaCleanup channel={channel} moreOpen={open} restoreFocus={restoreFocus} />} />
+        </div>
       </header>
       <div className="c3-room-sidebar">
       <aside id="c3-room-list" className="c3-sidebar" aria-label={t("channel.previewPage.rooms")}
@@ -727,7 +726,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <div className="c3-sidebar-browse">
         <div className={`c3-room-navigation${!rooms.length ? " is-empty" : ""}`}>
           <SidebarHeading className="c3-section-label lr-embedded-actions">
-            {!bar && roomListToggle}
             <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
             <div className="c3-room-list-actions">
               <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger} />
@@ -925,10 +923,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             historyChanges={channel.historyChangesByRoom[roomId]}
             interaction={channel.interactionsByRoom.get(roomId) ?? null}
             onSend={channel.sendMessage} onDiscardSend={channel.discardMessageRetry} floating={roomToolOpen} hidden={conversationHidden} /></>}
-          voice={<><section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
-            {joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong>{room?.name}</strong></div>}{joinVoice}</>}
-          </section><ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
-            renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} /></>} />
+          voice={<ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
+            joinRoom={joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong>{room?.name}</strong></div>}{joinVoice}</>}
+            renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} />} />
         <div ref={couchSlot} className="c3-room-slot" />
       </div>
     </main>

@@ -27,6 +27,7 @@ type VoiceDockProps = {
   renderingBySpeaker: ReadonlyMap<string, VoiceRendering>;
   onBrowse: (id: string) => void;
   browsingRoomId: string;
+  joinRoom?: ReactNode;
   density?: VoiceRoomDensity;
   directRoomId?: string;
 };
@@ -42,7 +43,7 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
     joined.length && channel.connection === "connected" ? channel.backgroundVoiceShortcuts : undefined,
     joined.length && channel.voiceTransmission.mode === "push" ? channel.talk : undefined);
   const controls = useRef<HTMLDivElement>(null);
-  // What adjusts all of my voice stands with the voice controls: the rooms render its place, and it is filled here.
+  // Joined rooms place the shared sound controls in their active layout.
   const [toolsHome, setToolsHome] = useState<HTMLElement | null>(null);
   const roomId = activity?.roomId ?? "";
   const overlay = useContext(VoiceOverlay);
@@ -50,18 +51,17 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const readLevels = useCallback(() => channel.voiceActivity(roomId, !readRemote), [channel.voiceActivity, roomId, readRemote]);
   const levels = useVoiceLevels(readLevels, !!activity && !!overlay?.target && (!activity.muted || readRemote), overlay?.target?.ownerDocument);
   useEffect(() => { if (!activity && overlay?.target) overlay.close(); }, [activity, overlay]);
-  if (!joined.length || !state) return null;
+  if (!state) return null;
   const nameOfRoom = (id: string) => state.channel.rooms.find(room => room.id === id)?.name ?? id;
   const interaction = channel.interactionsByRoom.get(roomId) ?? null;
   const roomName = nameOfRoom(roomId);
   const appearances = overlay?.target ? roomVoicePeople(state, roomId, levels) : null;
   const speaking = appearances ? state.users.filter(user => (appearances.get(user.id)?.level ?? 0) > SPEAKING_LEVEL) : [];
   const duplicates = duplicateMemberNames(speaking);
-  const overlayTools = overlay && activity && <>
+  const overlayTools = overlay?.target && activity && <>
     <Btn icon={overlay.mode === "editing" ? "check" : "pip"} size="compact" quiet textTooltip
-      title={overlay.mode === "panel" ? { text: t("channel.voiceDock.openRoomOverlay", { name: roomName }) } : overlay.mode === "editing" ? "channel.voiceDock.pinOverlay" : "channel.voiceDock.adjustOverlay"}
-      onClick={overlay.mode === "panel" ? overlay.show : overlay.edit} />
-    {overlay.target && <Btn icon="x" size="compact" quiet textTooltip title="common.close" onClick={overlay.close} />}
+      title={overlay.mode === "editing" ? "channel.voiceDock.pinOverlay" : "channel.voiceDock.adjustOverlay"} onClick={overlay.edit} />
+    <Btn icon="x" size="compact" quiet textTooltip title="common.close" onClick={overlay.close} />
   </>;
   const overlayView = overlay?.target && activity && createPortal(<SurfaceDocument.Provider value={overlay.target.ownerDocument}>
       <div className="c3-speaking-overlay">
@@ -93,18 +93,23 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const inputAvailable = channel.connection === "connected" && state.channel.rooms.some(room => room.available
     && joined.some(value => value.roomId === room.id));
   // The rows, the rail and the bar each give the tools a place, and can replace it while settings are open.
-  const renderTools = (settings: ReactNode) => toolsHome && createPortal(
-    <SurfaceDocument.Provider value={toolsHome.ownerDocument}><div className="c3-voice-shared-tools">{settings}{overlayTools}</div></SurfaceDocument.Provider>, toolsHome);
+  const renderTools = (settings: ReactNode) => <>
+    <section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
+      {props.joinRoom}{!joined.length && settings}
+    </section>
+    {joined.length > 0 && toolsHome && createPortal(
+      <SurfaceDocument.Provider value={toolsHome.ownerDocument}><div className="c3-voice-shared-tools">{settings}{overlayTools}</div></SurfaceDocument.Provider>, toolsHome)}
+  </>;
   return <>
-    <div ref={controls} className="c3-voice-dock-rooms">
+    <ChannelVoiceSettings channel={channel} joined={joined.length > 0} available={inputAvailable} shortcuts={shortcuts}
+      triggerDocument={joined.length ? toolsHome?.ownerDocument : undefined} renderTrigger={renderTools} />
+    {joined.length > 0 && <div ref={controls} className="c3-voice-dock-rooms">
       <ChannelVoiceRooms key={props.density} channel={channel} state={state} joined={joined} browsingRoomId={props.browsingRoomId}
         onBrowse={onBrowse} renderingBySpeaker={renderingBySpeaker} shortcuts={shortcuts}
         shortcutRoomId={joined.length === 1 ? activity?.roomId : undefined} density={props.density}
         directRoomId={props.directRoomId} toolsHome={setToolsHome} />
       {mutedNotice}
-    </div>
-    <ChannelVoiceSettings channel={channel} available={inputAvailable} shortcuts={shortcuts}
-      triggerDocument={toolsHome?.ownerDocument} renderTrigger={renderTools} />
+    </div>}
     {overlayView}
   </>;
 }

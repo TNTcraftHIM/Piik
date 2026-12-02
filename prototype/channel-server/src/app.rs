@@ -854,10 +854,16 @@ async fn discovery(State(app): State<Arc<App>>) -> Json<Value> {
         "windowNavigation":app.config.window_navigation.is_some(),"connectURL":format!("http://127.0.0.1:{}/client",app.port)}),
     )
 }
-async fn health(State(app): State<Arc<App>>) -> Json<Value> {
+async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> {
     let mut state = json!({"service":SERVICE,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"port":app.port,"token":app.token,
         "version":BUILD_VERSION,"revision":BUILD_REVISION,"packageTarget":PACKAGE_TARGET,
         "windowNavigation":app.config.window_navigation.is_some()});
+    let origin = request_origin(&headers);
+    if app.registry.lock().await.local.as_ref().is_some_and(|site| {
+        origin.as_deref() == Some(site.origin.as_str()) && matches!(site.mode, hosted::Mode::Link)
+    }) {
+        state["canManageSiteAddress"] = json!(true);
+    }
     if app.config.page_player.is_some() {
         state["pagePlayer"] = json!(true);
     }
@@ -4498,6 +4504,11 @@ mod lifecycle_tests {
                 .unwrap()
                 .status()
         };
+        let health_for = async |site: &str| -> Value {
+            let reply = client.get(format!("{control}/health")).header("Origin", site)
+                .send().await.unwrap().error_for_status().unwrap();
+            serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap()
+        };
         let checks = std::panic::AssertUnwindSafe(async {
             // Nothing has started here, so there is no record to start from.
             assert_eq!(post("reopen", json!({})).await.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -4609,8 +4620,13 @@ mod lifecycle_tests {
             let current = state().await;
             assert_eq!(current["localSite"], local);
             assert_eq!(current["publicOrigin"], invitation);
+            assert!(health_for(&local).await.get("canManageSiteAddress").is_none());
             app.launch.lock().await.take().unwrap().close().await;
             assert_eq!(access_status(remote).await, StatusCode::OK);
+            assert_eq!(post("launch", json!({"mode":"link", "port":port})).await.status(), StatusCode::OK);
+            assert_eq!(health_for(&local).await["canManageSiteAddress"], true);
+            assert!(health_for(remote).await.get("canManageSiteAddress").is_none());
+            app.launch.lock().await.take().unwrap().close().await;
             assert_eq!(
                 post("site", json!({"site":remote,"allowed":false}))
                     .await
