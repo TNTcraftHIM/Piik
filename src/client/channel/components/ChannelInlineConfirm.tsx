@@ -3,9 +3,9 @@ import { Btn } from "../../components/living/primitives";
 import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
 
-export function ChannelInlineConfirm({ label, accessibleLabel = label, question, size = "compact",
+export function ChannelInlineConfirm({ label, accessibleLabel = label, question, describedBy, size = "compact",
   danger = true, disabled, busy, onConfirm }: {
-  label: string; accessibleLabel?: string; question: string; size?: "compact" | "dense";
+  label: string; accessibleLabel?: string; question: string; describedBy?: string; size?: "compact" | "dense";
   danger?: boolean; disabled?: boolean; busy?: boolean; onConfirm(): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -33,7 +33,7 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
       cancel();
     }
   }}>
-    {open ? <div className="c3-backup-confirm c3-inline-confirm-panel" role="group" aria-labelledby={panelId}>
+    {open ? <div className="c3-backup-confirm c3-inline-confirm-panel" role="group" aria-labelledby={panelId} aria-describedby={describedBy}>
       <p id={panelId}>{question}</p>
       <div className="c3-form-actions">
         <Btn icon="x" size="compact" quiet title="room.action.cancel" cap="room.action.cancel" onClick={cancel} />

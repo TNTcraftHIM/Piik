@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Btn } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
@@ -20,6 +20,7 @@ export function ChannelHostMediaCleanup({ channel, moreOpen, restoreFocus }: {
   const [dialogTargets, setDialogTargets] = useState<HostMediaTarget[] | null>(null);
   const site = channel.state?.channel;
   const owner = !!channel.self && site?.ownerId === channel.self.id;
+  const scopeId = useId();
   const title = t("channel.hostMedia.title");
   const busy = [...channel.pending].some(key => key.startsWith("host-media:"));
   useEffect(() => {
@@ -40,9 +41,9 @@ export function ChannelHostMediaCleanup({ channel, moreOpen, restoreFocus }: {
     {dialogTargets && <ChannelSettingsDialog title={title} compact
       onClose={() => { setDialogTargets(null); restoreFocus(); }}>
       <div className="c3-settings-panels c3-host-media">
-        <p>{t("channel.hostMedia.scope")}</p>
+        <p id={scopeId}>{t("channel.hostMedia.scope")}</p>
         <ul>
-          {dialogTargets.map(target => <CleanupTarget key={target} target={target} channel={channel}
+          {dialogTargets.map(target => <CleanupTarget key={target} target={target} channel={channel} describedBy={scopeId}
             disabled={busy || connection !== "connected" || target === "app" && !appConnected} />)}
         </ul>
       </div>
@@ -50,10 +51,11 @@ export function ChannelHostMediaCleanup({ channel, moreOpen, restoreFocus }: {
   </>;
 }
 
-function CleanupTarget({ channel, target, disabled }: {
+function CleanupTarget({ channel, target, disabled, describedBy }: {
   channel: ChannelController;
   target: HostMediaTarget;
   disabled: boolean;
+  describedBy: string;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction();
@@ -67,7 +69,7 @@ function CleanupTarget({ channel, target, disabled }: {
   return <li>
     <strong>{name}</strong>
     <ChannelInlineConfirm label={t("channel.hostMedia.clear")}
-      danger={false}
+      describedBy={describedBy}
       accessibleLabel={t("channel.hostMedia.clearTarget", { target: name })}
       question={t("channel.hostMedia.confirm", { target: name })}
       busy={busy} disabled={disabled}
