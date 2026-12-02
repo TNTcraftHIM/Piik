@@ -1146,3 +1146,45 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
     native.live.as_mut().unwrap().peers.close().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_resumed_session_ends_what_its_lost_connection_carried_before_applying_its_state() -> Result<()> {
+    use piik_channel_core::wire::{PairInfo, Request, UdpPreparation, UdpSignal};
+    let mut core = CoreBurst::new()?;
+    let mut welcome = core.recovery()?.into_iter()
+        .find(|e| matches!(e, Event::Welcome { .. })).context("missing state")?;
+    let Event::Welcome { state, session_id, .. } = &mut welcome else { unreachable!() };
+    ensure!(*session_id == core.session, "the welcome does not resume the fixture's session");
+    let mut native = session(&mut core, state.clone());
+    let granted = |id| PairInfo {
+        id, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation::Available),
+        can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
+    };
+    // The pair the connection carried when it was lost.
+    let carried = Uuid::new_v4();
+    {
+        let live = native.live.as_mut().unwrap();
+        live.pairs.insert(carried);
+        live.peers.update(vec![granted(carried)], vec![], vec![], vec![]).await?;
+    }
+    // The resumed session's welcome keeps it and plans a new one.
+    let planned = Uuid::new_v4();
+    state.pairs = vec![granted(carried), granted(planned)];
+    let mut sink = RecordedSink::default();
+    native.route_event(welcome, &mut sink).await?;
+    let live = native.live.as_mut().unwrap();
+    let queued = std::iter::from_fn(|| live.commands.try_recv().ok()).filter_map(|event| match event {
+        NativeEvent::Command(command) => Some(command),
+        _ => None,
+    });
+    let written = sink.messages.iter().filter_map(|message| Request::parse(message.to_text().ok()?).ok())
+        .map(|request| request.command);
+    let told: Vec<_> = written.chain(queued).filter_map(|command| match command {
+        Command::Signal { pair_id, payload } if matches!(payload.udp, Some(UdpSignal::Unavailable {})) => Some(pair_id),
+        _ => None,
+    }).collect();
+    // Resumed before the state: only the carried pair is told, the planned one is untouched.
+    ensure!(told == [carried], "told {told:?}, carried {carried}, planned {planned}");
+    native.live.as_mut().unwrap().peers.close().await?;
+    Ok(())
+}
