@@ -102,14 +102,31 @@ publication's source an instance there. Then capture leaves Native's
 `ChannelRoomPage` I read as the page's assembly and propose no cut:
 its state is mostly one switch each.
 
-**3. The supported browsers have no written floor.** The reduction pass
-recorded it, and the popover polyfill, the fallback without
-`requestVideoFrameCallback` and the tooltip's scripted placement all wait on
-it. The document is yours. What I propose it says: the floor is Baseline
-Widely Available, which is also the build tool's default target, plus the
-App's own WebView; a capability the product needs above that floor is named
-with what a person on an older browser meets. Under it the polyfill and the
-scripted placement stay for now, with a date on which each can go.
+**3. Browsers: one check at the door and no second path.** I withdraw what
+stood here, a floor of Baseline Widely Available with the polyfill kept. The
+owner's rule is no compatibility baggage, and the code agrees with the rule.
+The page calls `AbortSignal.any()` in 31 places with no fallback, eight of
+them in the session's share, Watch and file paths: Chrome 116, Firefox 124,
+Safari 17.4. The popover polyfill serves browsers without `popover`: before
+Chrome 114, Firefox 125, Safari 17. So the one browser it makes whole is
+Firefox 124. Every other browser it admits opens the page and fails at the
+first share, Watch or file. The fallback without `requestVideoFrameCallback`
+serves Firefox 124 to 131.
+
+- **In.** The page is written for current browsers. What it needs and a
+  browser can lack is tested once, before the page loads, and a browser that
+  fails meets the startup failure screen with that reason. The polyfill and
+  its dependency, the `polyfilled` branches in `layer-history.ts` and the
+  fallback in `video-frame-proof.ts` go. The document that owns this says it
+  in one sentence, in your words.
+- **Not to be added.** A table of versions, a reading of the user agent, a
+  polyfill, a second path for an older browser.
+- **A newer platform feature replaces a scripted one whole or not at all.**
+  Anchor positioning for the two placements in item 2 is the candidate, and
+  it is yours to weigh: by the accounts I read it is in Safari from 26 and
+  Firefox from 147, which is a higher door than today's.
+- **Done.** The check names what it tests, the dependency is out of the
+  lockfile, the whole web run is green.
 
 **4. Extension, with nothing built for it.** The surface an outside program
 stands on is the room's wire, and it has two clients: the page's session and
