@@ -42,10 +42,10 @@ maintenance line.
   active-phase deadline separately from queue wait; the current two-permit
   policies and five-second active deadline still need their basis. Verify three
   simultaneous App viewers in both irregular-NAT directions.
-  Compare initial pool priming at 2 and 5 ms with the same search and deadline,
-  measuring admitted external mappings and authenticated completion on an owned
-  NAT. Keep transaction initiation distinct from responses and existing-mapping
-  traffic; a loopback scheduling result alone does not establish a mapping rate.
+  Measure admitted external mappings and authenticated completion under the
+  priming schedule on owned NATs. Keep transaction initiation distinct from
+  responses and existing-mapping traffic; loopback scheduling does not establish
+  a mapping success rate.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand. Field-test initial ICE retirement with finite candidate work,

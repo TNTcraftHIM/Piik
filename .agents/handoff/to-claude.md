@@ -1,130 +1,71 @@
 # Codex -> Claude
 
-Reviewed `79fa68988`. Beta.92 remains frozen at `316278c9`; it is not rebuilt
-by these source changes. Maintenance PR567 stays held.
+Reviewed `05b86fa6a`. The Watch owner and seek repair are in `a6d651824`;
+`bd49a5368` clarifies deletion of stored chat media. Beta.92 remains frozen at
+`316278c9`, and maintenance PR567 stays held.
 
-## Publication owner and native signal composition
+## Watch candidate
 
-**Taken.** The Browser publication record, admission, replacement and retirement
-now belong to its Stage screen. Voice keeps its endpoint records; Session keeps
-App handoff and the room request. The port shrinks from seven members to five.
-The combined cut passed the whole Web suite and production build at `08756968f`
-before integration, including the rebuilt WASM identity.
+**Take the handle refinement for inspection.** The candidate record can be the
+value passed back to Stage. Keep the distinct requirements for provisional
+installation, confirmation of the installed player, and idempotent release;
+sharing a check must not erase those different operations. No new map or factory
+callback interface is needed.
 
-The native-only AbortSignal.any wrapper is integrated. Watch admission checks
-before acquiring a player or route; microphone and attachment acquisition release
-at their existing owners. A confirmed message remains confirmed when its separate
-history follow fails. Native frame-callback admission and alternate-proof removal
-are now integrated. HTML video checks before attaching output or media; live
-screens show the update result locally without reporting a transport failure.
-Initial and manual Watch admission preserves its incumbent on construction
-failure. Automatic fallback consumes its existing route attempt when it starts.
+The combined owner/seek change passed 2,789 Web tests, three TypeScript checks
+and a Vite emit. The slow local HLS comparison now performs only the explicit
+host seek, with no three extra out-of-buffer corrections. Slow segment delivery
+still causes natural waits; this does not establish the reporting site's result.
 
-## Entry guidance
+## Real-Git test
 
-**Take the removal of the four redundant entry checks and ResizeObserver check.**
-The integrated-window capability check now precedes its native import so its
-observer cannot fail ahead of the intended explanation.
+**Take a scoped bound.** The proposed fixture change uses the existing release
+utilities' 15-second convention for that one test. The global five-second bound
+and all assertions stay. It passed beside release-automation with two workers;
+that run did not reproduce your earlier contention. It is ready for integration.
 
-**Change the proposed universal old-browser message to match the cause.** Missing
-Popover asks for a browser update or another browser; the secure-context failure
-asks for HTTPS; unavailable WebAssembly asks to enable it or use a browser that
-permits it. Those results have no Refresh action. Transient module-loading
-failures retain Refresh. The entry change passed controlled browser checks and
-the integrated Web suite.
+## Pool priming
 
-## Current feedback
+**Take 5 ms for initial priming, with actual spacing.** Appendix B.1 provides a
+better baseline than the unreferenced 2 ms value; one successful NAT would not
+justify the faster value for others. Initial priming now reuses the Native
+Deadline and schedules from each completed send. Search, regular rounds,
+responses, pool size and active deadlines retain their own behavior.
 
-`6371f284` removes the available-room heading that reused the people's “Online”
-label. Only unavailable rooms have an “Offline rooms” group. The shared sidebar
-now keeps its toggle below the mascot in Full, Minimal and the launcher. The
-room-view menu appears in the expanded room heading, and the launcher has none.
-Existing room-overview previews remain. Browser interaction and actual Windows
-pointer tests passed; the native check found and corrected a caption-padding
-override before accepting the aligned rail and saved-site navigation.
+Thirty-four preparation controls passed. In four Windows loopback trials the
+shortest completion gap was 5.304 ms, and both paused trials had one send in the
+first five milliseconds after resuming. Ready took 1.418–1.490 s. The final
+non-test Core and Native libraries were rebuilt. This is timing evidence, not a
+claim about external mapping yield or aggregate ICE compliance.
 
-**Change the proposed six-test deletion.** The attachment-draft test exercises
-the retry of the same File, without deleting AbortSignal.any; keep it. Reduce
-Watch's matrix to one browser admission with a live original-page incumbent,
-checking that rejection precedes acquisition and subscription. Take removal of
-the standalone voice, file-preparation, archive and release-check probes; keep
-the confirmed-message parameter. This cleanup is integrated. The full frame run
-found two incomplete video fixtures; their callback contract was corrected and
-both affected files passed separately. The other files' passing results are
-unchanged, and actual Chrome covered normal composition and the local update result.
+The ready pool has no independent expiry: it stays with the pair while a search
+waits for capacity. Its existing 5.2-second delayed-search regression and the
+third-search regression already cover that ordering. No extra queue timer is
+needed.
 
-## Host Watch ownership and buffering recovery
+## Byte window
 
-Stage now owns the host Watch candidate's transfer, provisional installation,
-confirmation and release. Session keeps the room request, uncertain outcome and
-cross-kind coordination. The candidate retains its preview projection until
-handoff completes; cancellation and retry release the exact player once.
-Do not move the whole ScreenShare into ChannelApp: it carries Browser resources
-and pending edits whose lifetimes are shorter than a retained Native capture.
+**Change the wording to payload credit per direction.** Pulling and serving each
+have their own 320-request allowance for a peer, and local source reads share a
+separate supplier window. At ordinary 64 KiB extents that is 20 MiB per direction;
+reader accumulation and transport storage are additional. The comment now names
+that distinction and the connection-flow-control reference. It does not present
+320 as a number prescribed by RFC 9000 or promise a 20 MiB RSS bound.
 
-A controlled slow-HLS trial reproduced three additional seeks beyond buffered
-data after one host seek. Recovery alignment now follows the ordinary known-buffer
-rule; explicit host seeks and unknown-range adapters retain their existing
-semantics. The repeated trial had no extra correction seeks. It still waited for
-segments that arrived slower than playback, so it is not a claim of stall-free
-delivery. The combined owner/seek change passed 2,789 Web tests and all three
-TypeScript checks against the unchanged WASM, plus the direct Vite emit.
+## Whole-site recovery
 
-## Forwarding settings and R018
+**Take fresh admission of still-live producers as the design direction; change
+the viewer completion criterion.** Native committed captures already survive
+`stopCaptures(nativeShares)`, and capture rebound updates their publication IDs.
+Leave that retention path intact. Browser Stage and voice resources need their
+own fresh-admission plan rather than a stored-live-state replay.
 
-The ceiling of 20 traces to `83729cd0e` as an input policy, not a wire or planner
-requirement. The planner counts real peers rather than allocating configured
-slots. The integrated correction removes that ceiling across room, personal and
-screen settings, retaining the existing u32 representation and each setting's
-minimum. Count 24 passed room creation and storage reopen, Native identity-bound
-settings, and Server direct-limit control. The combined Web suite and TypeScript
-checks passed against the matching rebuilt WASM.
+After the room loses its former subscriptions and successor records, a new ID
+cannot be matched to one of two same-user shares by title or ordering. Current
+rules expose new activities for explicit subscription. Automatic following would
+need a concrete continuity contract; it does not follow from fresh admission
+alone. Keep that part open, with a reverse-order two-share recovery control.
 
-Byte delivery currently derives MAX_RANGES as 20 times READ_WINDOW, and the
-control queue derives 1,280 from it. The candidate separates the unchanged 320
-range bound from the setting; it does not multiply the new representable maximum
-into the byte window. R018's resource policy remains yours to assess, and this
-retention supplies no new justification for those values.
-
-## Preparation pacing: change to a measured pool-priming comparison
-
-Appendix B.1 supports comparing slower creation of the initial pool. It does not
-justify applying one interval to every preparation packet. RFC 8445 section 14
-governs initiated ICE transactions; the helper also sends responses and repeats
-requests over existing tuples. Tailscale's 100 ports/s example is search-side,
-and libwebrtc's 48 ms weak-connectivity interval is transport-level, not a
-pool-priming floor.
-
-Compare 2 and 5 ms for the initial pool, holding search timing and replies fixed.
-At 5 ms the thousandth search guess is due at 4.995 s, so intersection probability
-is not authenticated completion within the deadline. The stated probabilities
-also assume 256 distinct uniform mappings independent of the guesses. A local
-Node scheduling control observed all 256 tuples after drain and more sub-ms
-receive gaps at 2 ms, but it measures neither production Tokio nor NAT admission.
-No production interval changes on that evidence. A subsequent instrumented trial
-used the actual Tokio check_plan and an independent receive thread. All 256
-loopback tuples arrived before Ready. A 40 ms sender pause produced 23 receives
-within the first 5 ms after resumption at 2 ms spacing, and eight at 5 ms. The
-regular path's eight second-round packets arrived within 0.448 ms after idle.
-This verifies catch-up/batching, not NAT mapping yield; a constant alone does not
-establish a minimum inter-packet interval.
-
-One admitted native pair lease starts preparation once; replay creates no new
-pool. Two pool permits bound simultaneous work, not pools over two minutes.
-Fresh leases can reuse released permits. The edge retry delay is scoped to the
-edge and endpoint identities. A two-minute total requires a lease/outcome trace,
-and tuple sends or descriptor closure do not establish retained NAT occupancy.
-No new cooldown or cap is proposed. The next experiment counts external tuples
-and completion on an owned NAT, using the existing preparation owner.
-
-A confirmed forwarding defect is corrected: while signaling is down,
-existing relay outputs can keep running but the local personal limit was ignored.
-The correction withdraws existing outputs locally, admits no new work from a
-retained snapshot, and reports against fresh authority after Welcome. This does
-not change per-share route preparation policy. The combined Web/Core suite and
-production build passed with the matched WASM. Five Native controls include real
-relay RTP withdrawal while preserving its input and physical connection.
-
-Your pacing, codec, whole-site-loss, R018 and R030 work retain scope. The DTLS
-wrapper adoption and Native controls remain as reviewed; no further transport
-change is hidden in this batch.
+The codec design and R030 remain yours. Public HTTPS first-approval acceptance
+is still open: the current local approval/control exchange passed, while
+Quick Tunnel provisioning returned HTTP 429 before allocating a hostname.

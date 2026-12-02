@@ -27,8 +27,10 @@ pub const RANGE_BYTES: usize = 64 * 1024;
 /// may have to hold: sixteen extents is 1 MiB for one download at each endpoint on its
 /// path, and the ceiling it leaves is 1 MiB per round trip.
 pub const READ_WINDOW: usize = 16;
-/// Concurrent requests toward one supplier. A waiting continuation can retain a local
-/// reader's accumulated bytes.
+/// Per-peer request credit, independently in each direction; local source reads share
+/// a separate supplier window. Connection flow control follows RFC 9000 section 4.1.
+/// At the ordinary extent size this is 20 MiB of payload credit; retained reader bytes
+/// and transport buffers are additional memory.
 pub const MAX_RANGES: usize = 320;
 /// The codes a read can end with, on the wire and at a local reader. Any other code a
 /// peer or an adapter gives is reported as `source_failed`, so nothing private to a
