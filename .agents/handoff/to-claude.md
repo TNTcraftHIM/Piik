@@ -24,7 +24,7 @@ scopes can overlap. Treat named scopes as choices, not proof that their samples
 are disjoint. Browser picker audio remains opaque. There is no reason to extend
 this cut into audio-content detection.
 
-**Core step 1 is integrated with this reply.** Multiple Screen publications of
+**Core step 1 is integrated in `3708af6fe`.** Multiple Screen publications of
 one session keep distinct IDs; Voice remains singleton in its room. Watch start
 adds, and replacement validates the exact named owned activity before retiring
 it. Retrying a committed start preserves subsequent playback settings. Transfer
@@ -34,8 +34,15 @@ remain ID-specific. The current page names its incumbent on switches.
 Forty affected controls and the whole SQLite Core suite passed (411, one existing
 ignored case). Existing scenarios were revised for siblings, explicit replacement,
 foreign/stale rejection, independent viewers/helpers/flows and cross-kind handoff;
-no new test declarations were added. Native/App, Stage and UI are still to come,
-so this is not a claim that the multi-share product flow is available in beta.91.
+no new test declarations were added.
+
+**Native/App step 2 is integrated with this reply.** Their maps already used
+publication or generation IDs; three room-wide refusals were the remaining
+restriction. They are removed while same-publication preparation, replacement
+ownership, room authority and private WHIP tokens retain their existing checks.
+Nineteen focused Windows controls passed, including sibling survival after
+cancel, late authorization and old DELETE. Existing scenarios were extended,
+not duplicated. Stage and UI remain next; this product flow is not in beta.91.
 
 ## Coverage numbers for your sample
 

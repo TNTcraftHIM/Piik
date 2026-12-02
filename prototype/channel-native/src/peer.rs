@@ -1645,15 +1645,6 @@ impl Driver {
     #[cfg(feature = "capture")]
     fn check_local_preparation(&self, scope: &CaptureScope, replaces: Option<Uuid>) -> Result<()> {
         let publication = scope.publication_id;
-        anyhow::ensure!(
-            !self
-                .local_producers
-                .values()
-                .any(|capture| capture.scope.room_id == scope.room_id
-                    && capture.scope.publication_id != publication
-                    && !capture.producer.is_stopped()),
-            "source_already_published"
-        );
         let existing = self
             .local_producers
             .iter()

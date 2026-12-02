@@ -127,6 +127,26 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         headers.insert(header::AUTHORIZATION, format!("Bearer {}", descriptor["token"].as_str().unwrap()).parse()?);
         headers.insert(header::CONTENT_TYPE, "application/sdp".parse()?);
         ensure!(app.external_inputs.authorized(permit, &headers).is_some());
+
+        let sibling = Uuid::new_v4();
+        send!(json!({"id":"arm-sibling","type":"prepare_external_input","publicationId":sibling,"roomId":"room"}));
+        let HostCommand::AuthorizeInput { publication_id, result, .. } = timeout(Duration::from_secs(3), requests.recv()).await?.unwrap() else { panic!("expected sibling authorization") };
+        assert_eq!(publication_id, sibling);
+        let mut sibling_authority = authority.clone();
+        sibling_authority.scope.publication_id = sibling;
+        assert!(result.send(Ok(sibling_authority)).is_ok());
+        let armed = replies(&mut socket, &["arm-sibling"]).await;
+        let sibling_descriptor = &reply(&armed, "arm-sibling")["result"];
+        let sibling_endpoint = url::Url::parse(sibling_descriptor["endpoint"].as_str().unwrap())?;
+        let sibling_permit = Uuid::parse_str(sibling_endpoint.path_segments().unwrap().next_back().unwrap())?;
+        let mut sibling_headers = HeaderMap::new();
+        sibling_headers.insert(header::AUTHORIZATION, format!("Bearer {}", sibling_descriptor["token"].as_str().unwrap()).parse()?);
+        ensure!(app.external_inputs.authorized(sibling_permit, &sibling_headers).is_some());
+        ensure!(app.external_inputs.authorized(sibling_permit, &headers).is_none());
+        let missing_generation = Uuid::new_v4();
+        let missing_delete = delete(State(app.clone()), Path((permit, missing_generation)), headers.clone()).await;
+        assert_eq!(missing_delete.status(), StatusCode::NOT_FOUND);
+
         let capture = |id| json!({"id":id,"type":"prepare_capture","publicationId":publication,"roomId":"room",
             "target":{"kind":"display","sourceId":"owned","title":"Owned fixture"},
             "settings":{"width":1280,"height":720,"fps":24,"bitrate":2_500_000,"degradationPreference":"balanced"},
@@ -165,6 +185,9 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         ensure!(!native_next.result.is_closed(), "OBS cancellation stopped the Native candidate");
         ensure!(app.external_inputs.authorized(permit, &headers).is_none());
         ensure!(offer(State(app.clone()), Path(permit), headers.clone(), "owned-offer".into()).await.status() == StatusCode::UNAUTHORIZED);
+        let stale_delete = delete(State(app.clone()), Path((permit, missing_generation)), headers.clone()).await;
+        assert_eq!(stale_delete.status(), StatusCode::UNAUTHORIZED);
+        ensure!(app.external_inputs.authorized(sibling_permit, &sibling_headers).is_some());
         send!(json!({"id":"cleanup-native","type":"cancel_capture","publicationId":publication}));
         let cancelled = replies(&mut socket, &["native-next", "cleanup-native"]).await;
         ensure!(reply(&cancelled, "native-next")["error"] == "capture_cancelled");
@@ -182,7 +205,13 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         let cancelled = replies(&mut socket, &["early-obs", "cancel-early"]).await;
         ensure!(reply(&cancelled, "early-obs")["error"] == "capture_cancelled");
         ensure!(reply(&cancelled, "cancel-early")["error"].is_null());
-        ensure!(result.is_closed());
+        assert!(result.send(Ok(authority)).is_err(), "cancelled authorization accepted a late completion");
+        send!(json!({"id":"sibling-again","type":"prepare_external_input","publicationId":sibling,"roomId":"room"}));
+        let repeated = replies(&mut socket, &["sibling-again"]).await;
+        assert_eq!(&reply(&repeated, "sibling-again")["result"], sibling_descriptor);
+        send!(json!({"id":"stop-sibling","type":"cancel_external_input","publicationId":sibling}));
+        ensure!(reply(&replies(&mut socket, &["stop-sibling"]).await, "stop-sibling")["error"].is_null());
+        ensure!(app.external_inputs.authorized(sibling_permit, &sibling_headers).is_none());
         socket.close(None).await?;
         Ok::<_, anyhow::Error>(())
     }.await;

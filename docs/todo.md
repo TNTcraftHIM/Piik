@@ -14,7 +14,7 @@ maintenance line.
 ### Active work
 
 - [ ] **Several shares from one participant.** Implement independent share
-  instances through Native/App, page stage and controls under the
+  instances through the page stage and controls under the
   [activity model](./research/channel-network-design.md#activity-and-lifecycle).
   Apply the scoped sound choices in the picker. An add or failed switch
   preserves unrelated shares.

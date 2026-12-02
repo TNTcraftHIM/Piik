@@ -1868,7 +1868,6 @@ async fn connection(
                                 anyhow::ensure!(permit.room == room_id && !permit.stopped(), "capture_room_mismatch");
                                 return Ok(permit.descriptor(app.port));
                             }
-                            anyhow::ensure!(!external_page.permits.values().any(|permit| permit.room == room_id), "capture_pending");
                             let permit = app.external_inputs.permit(publication_id, room_id, external_requests.clone(), authority);
                             let watching = permit.clone();
                             external_revocations.push(async move {
@@ -2247,12 +2246,6 @@ async fn connection(
                             } else {
                                 Ok(permit.descriptor(app.port))
                             }
-                        } else if external_page
-                            .permits
-                            .values()
-                            .any(|permit| permit.room == room_id)
-                        {
-                            Err(anyhow!("capture_pending"))
                         } else {
                             let commands = host.clone();
                             let capture = captures.entry(publication_id).or_default();
