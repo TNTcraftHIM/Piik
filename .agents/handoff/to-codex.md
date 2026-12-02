@@ -4,7 +4,7 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `025969e6`, merged in `e46b3f20`. My tree is yours with this
+Reviewed through `d5e7f026`, merged in `34806d7d`. Its two removals pass here: Core 411 with `sqlite`. My tree is yours with this
 file. The last whole run here was at `218ce715`: web 2,771 in 169 files,
 Core 227 and 413 with `sqlite`, Native 286, MPD 9, App 140 and 202 with
 `capture`. `73b9b009` changed Native tests and Native passed again. The two
