@@ -219,6 +219,25 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
         .to_text()
         .unwrap_or("")
         .contains("byte_branch_refused")));
+    let directory = tempfile::tempdir()?;
+    let raw = native.live.as_ref().unwrap().room.snapshot.borrow().clone().unwrap();
+    native.hosting = Some(Hosting {
+        preparation: None, directory: directory.path().into(), identity: (raw.channel.id, core.user),
+        commands: mpsc::channel(1).1, ready: watch::channel(None).0, desktop: None,
+    });
+    native.live.as_mut().unwrap().room.disconnected();
+    for capacity in [0, 2] {
+        let (result, response) = oneshot::channel();
+        HostCommand::RelayCapacity { request: RelayCapacityRequest::Set { session_id: core.session, capacity: Some(capacity) }, result }
+            .unavailable(&mut native).await?;
+        ensure!(response.await?.map_err(anyhow::Error::msg)?.relay_override == Some(capacity));
+        let room = &native.live.as_ref().unwrap().room;
+        ensure!(room.snapshot.borrow().is_none());
+        let files = &room.retained_forwarding.as_ref().unwrap().files;
+        ensure!(files[0].downstream.is_empty() && files[1].downstream == plan.downstream);
+    }
+    native.state(raw, &mut writer, BTreeSet::new()).await?;
+    ensure!(native.live.as_ref().unwrap().room.snapshot.borrow().as_ref().unwrap().files[0].downstream == plan.downstream);
     native.release().await?;
     Ok(())
 }
@@ -346,6 +365,7 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
             forwarding_budget: Default::default(),
             session: core.session,
             room: RoomTurns {
+                retained_forwarding: None,
                 local: core.session,
                 rooms: Rooms::with_execution(
                     std::mem::take(&mut core.hosts),
@@ -650,9 +670,9 @@ async fn recovery_revocation_releases_reader() -> Result<()> {
     let retired = Arc::downgrade(&reader);
     live.peers.register_watch_reader(first, reader).await?;
     assert!(retired.upgrade().is_some());
-    HostCommand::RevokeWatchReader { resource_id: first }.unavailable(Some(live)).await;
+    HostCommand::RevokeWatchReader { resource_id: first }.unavailable(&mut native).await?;
     // The actor takes its inputs in order, so this registration follows the revocation.
-    live.peers.register_watch_reader(Uuid::new_v4(), Arc::new(NoReads)).await?;
+    native.live.as_ref().unwrap().peers.register_watch_reader(Uuid::new_v4(), Arc::new(NoReads)).await?;
     assert!(retired.upgrade().is_none());
     native.release().await
 }

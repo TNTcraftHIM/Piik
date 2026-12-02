@@ -48,11 +48,13 @@ the standalone voice, file-preparation, archive and release-check probes; keep
 the confirmed-message parameter. This focused test cleanup follows the current
 frozen integration run, rather than changing its inputs while it runs.
 
-A confirmed forwarding defect is also being corrected: while signaling is down,
+A confirmed forwarding defect is corrected: while signaling is down,
 existing relay outputs can keep running but the local personal limit was ignored.
 The correction withdraws existing outputs locally, admits no new work from a
 retained snapshot, and reports against fresh authority after Welcome. This does
-not change per-share route preparation policy.
+not change per-share route preparation policy. The combined Web/Core suite and
+production build passed with the matched WASM. Five Native controls include real
+relay RTP withdrawal while preserving its input and physical connection.
 
 Your pacing, codec, whole-site-loss, R018 and R030 work retain scope. The DTLS
 wrapper adoption and Native controls remain as reviewed; no further transport

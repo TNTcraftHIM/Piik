@@ -11903,7 +11903,7 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     ];
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
     expect(apply).toHaveReturned();
-    const capacity = JSON.parse(budget.apply(256, sessionId, userId, JSON.stringify(state))).capacity;
+    const capacity = JSON.parse(budget.apply(256, sessionId, userId, JSON.stringify(state), true)).capacity;
     expect(capacity).toContainEqual(expect.objectContaining({ type: "relay_capacity", roomId: room.id, capacity: 256 }));
     expect(session.getSnapshot().state?.publications[0]).toEqual(share);
     expect(media.mock.lastCall?.[1].subscriptions).toEqual([picture, voice]);
@@ -12016,6 +12016,38 @@ test("Browser applies the shared per-kind budget before dispatching assignments 
     state.channel.rooms[0].relayOverride = 2;
     socket.receive({ type: "state", state });
     expect(updates().at(-1)).toBe(retry);
+
+    competing.selected = false;
+    socket.receive({ type: "state", state });
+    socket.close();
+    session.setForwardingLimit(1);
+    const outputs = () => media.mock.lastCall![1].pairs.map(pair => pair.outgoing);
+    expect(outputs()).toEqual([first, [voiceFlow, own, microphone]]);
+    session.setForwardingLimit(0);
+    expect(outputs()).toEqual([[], [own, microphone]]);
+    expect(files.mock.lastCall![2][0].downstream).toEqual([]);
+
+    session.reconnect();
+    const resumed = ChannelSocket.current;
+    await resumed.onopen?.();
+    session.setForwardingLimit(2);
+    expect(outputs()).toEqual([[], [own, microphone]]);
+    expect(files.mock.lastCall![2][0].downstream).toEqual([]);
+    session.setForwardingLimit(0);
+    expect(resumed.sent.map(command => command.type)).toEqual(["join"]);
+
+    // The room withdrew the trial during the outage. Report only its current grants.
+    state.pairs[1].outgoing = [voiceFlow, own, microphone];
+    resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    expect(outputs()).toEqual([[], [own, microphone]]);
+    expect(resumed.sent.filter(command => command.type === "relay_capacity")).toEqual([capacities(0)[0]]);
+    const failed = () => resumed.sent.filter(command => command.type === "flow_state" && command.state === "failed");
+    expect(failed().map(command => command.flowId).sort()).toEqual([...first, voiceFlow].map(flow => flow.id).sort());
+    const refusedFiles = () => resumed.sent.filter(command => command.type === "byte_branch_refused");
+    expect(refusedFiles()).toEqual([expect.objectContaining({ downstreamId: otherPeer })]);
+    resumed.receive({ type: "state", state });
+    expect(failed()).toHaveLength(first.length + 1);
+    expect(refusedFiles()).toHaveLength(1);
   } finally { session.close(); }
 });
 
@@ -12041,6 +12073,15 @@ test("App forwarding settings target the connected endpoint independently of roo
     expect(await write).toEqual({ ...setting, relayOverride: 3 });
     expect(session.getSnapshot().forwardingLimit).toBe(4);
     expect(socket.sent.some(command => command.type === "relay_capacity")).toBe(false);
+    socket.close();
+    const retained = session.appRelayCapacity();
+    expect(app.sent.at(-1)).toMatchObject({ type: "relay_capacity", action: "read" });
+    app.receive({ id: app.sent.at(-1)!.id, result: setting });
+    expect(await retained).toEqual(setting);
+    const off = session.setAppRelayOverride(setting, 0);
+    expect(app.sent.at(-1)).toMatchObject({ type: "relay_capacity", action: "set", sessionId: setting.sessionId, capacity: 0 });
+    app.receive({ id: app.sent.at(-1)!.id, result: { ...setting, relayOverride: 0 } });
+    expect((await off).relayOverride).toBe(0);
     const wrongEndpoint = session.setAppRelayOverride(setting, 2);
     const rejectedEndpoint = expect(wrongEndpoint).rejects.toThrow("app_disconnected");
     app.receive({ id: app.sent.at(-1)!.id, result: { ...setting, sessionId: crypto.randomUUID(), relayOverride: 2 } });

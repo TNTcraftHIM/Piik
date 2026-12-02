@@ -7,6 +7,12 @@ async fn local_endpoint(commands: &mpsc::Sender<HostCommand>) -> Result<Option<U
     request(commands.reserve().await, HostCommand::LocalEndpoint).await
 }
 
+async fn set_capacity(commands: &mpsc::Sender<HostCommand>, session_id: Uuid, capacity: u32) -> Result<RelayCapacityState> {
+    request(commands.reserve().await, |result| HostCommand::RelayCapacity {
+        request: RelayCapacityRequest::Set { session_id, capacity: Some(capacity) }, result,
+    }).await?.map_err(anyhow::Error::msg)
+}
+
 #[tokio::test]
 async fn host_request_reports_unavailable_before_or_after_handoff() {
     let (commands, mut host) = mpsc::channel(1);
@@ -220,6 +226,9 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
             local_endpoint(&commands).await? == first_id,
             "temporary admission loss erased retained local provenance"
         );
+        let retained = first_id.context("missing retained session")?;
+        ensure!(set_capacity(&commands, Uuid::new_v4(), 0).await.unwrap_err().to_string() == "app_context_changed");
+        ensure!(set_capacity(&commands, retained, 0).await?.relay_override == Some(0));
         authority.disconnect(connection, 1);
         authority.expire(piik_channel_core::RECOVERY_MS + 2);
         let next_connection = Uuid::new_v4();
@@ -236,6 +245,8 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
             "prior success survived before current Welcome"
         );
         ensure!(local_endpoint(&commands).await? == first_id);
+        ensure!(set_capacity(&commands, retained, 2).await?.relay_override == Some(2));
+        ensure!(status.borrow().is_none());
         let (answer, response) = oneshot::channel();
         commands
             .send(HostCommand::Describe(answer))

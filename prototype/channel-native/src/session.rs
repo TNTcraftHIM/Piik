@@ -139,6 +139,8 @@ struct RoomTurns {
     local: Uuid,
     rooms: Rooms,
     snapshot: watch::Sender<Option<Snapshot>>,
+    // Removed from the authority watch. Only personal forwarding can subtract from it.
+    retained_forwarding: Option<Snapshot>,
 }
 impl RoomTurns {
     fn address(&self, packet: &ConversationPacket) -> Result<conversation::ConversationAddress> {
@@ -206,7 +208,9 @@ impl RoomTurns {
     }
     fn disconnected(&mut self) {
         self.rooms.disconnected();
-        self.snapshot.send_replace(None);
+        if let Some(state) = self.snapshot.send_replace(None) {
+            self.retained_forwarding = Some(state);
+        }
     }
 }
 
@@ -771,14 +775,13 @@ pub fn request<T>(
 }
 
 impl HostCommand {
-    async fn unavailable(self, live: Option<&Live>) {
+    async fn unavailable(self, session: &mut Session) -> Result<()> {
+        let live = session.live.as_ref();
         match self {
             Self::LocalEndpoint(result) => {
                 let _ = result.send(live.map(|live| live.session));
             }
-            Self::RelayCapacity { result, .. } => {
-                let _ = result.send(Err("hosting_unavailable".into()));
-            }
+            Self::RelayCapacity { request, result } => return session.relay_capacity(request, result, None).await,
             Self::RegisterWatchReader { result, .. } => {
                 let _ = result.send(Err("hosting_unavailable".into()));
             }
@@ -833,6 +836,7 @@ impl HostCommand {
                 let _ = request.result.send(Err("hosting_unavailable".into()));
             }
         }
+        Ok(())
     }
 }
 
@@ -1180,7 +1184,7 @@ impl Session {
                 event = next_peer_event(events) => self.offline_peer(event).await?,
                 command = next_host_command(&mut self.hosting) => {
                     command.ok_or_else(|| anyhow!("hosting_control_closed"))?
-                        .unavailable(self.live.as_ref()).await;
+                        .unavailable(self).await?;
                 }
             }
         }
@@ -1189,15 +1193,7 @@ impl Session {
     async fn offline_peer(&mut self, event: Option<NativeEvent>) -> Result<()> {
         let event = event.ok_or_else(|| anyhow!("native_peer_stopped"))?;
         if let Some(live) = &mut self.live {
-            if let NativeEvent::Command(Command::Signal { pair_id, payload }) = event {
-                if payload.candidate.is_some() && live.pairs.contains(&pair_id) && live.offline_candidates.len() < crate::peer::MAX_ICE_CANDIDATES {
-                    live.offline_candidates.push((pair_id, payload));
-                }
-                return Ok(());
-            }
-            // The producer retires locally. Welcome reconciles any orphan publication
-            // and resyncs current peer state on the admitted socket.
-            collect_peer_event(event, &live.pairs, None).await?;
+            collect_offline_peer_event(event, &live.pairs, &mut live.offline_candidates).await?;
         }
         Ok(())
     }
@@ -1299,12 +1295,12 @@ impl Session {
                         (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)} => {
                             self.admit(Some(Arc::new(permit)));
                             let request = request.ok_or_else(|| anyhow!("hosting_control_closed"))?;
-                            if !admitted { request.unavailable(self.live.as_ref()).await; }
+                            if !admitted { request.unavailable(self).await?; }
                             else { match request {
                                 HostCommand::LocalEndpoint(result) => {
                                     let _ = result.send(self.live.as_ref().map(|live| live.session));
                                 },
-                                HostCommand::RelayCapacity { request, result } => self.relay_capacity(request, result, socket).await?,
+                                HostCommand::RelayCapacity { request, result } => self.relay_capacity(request, result, Some(socket)).await?,
                                 HostCommand::RegisterWatchReader { resource_id, reader, result } => {
                                     let registered = if let Some(live) = &mut self.live {
                                         live.peers.register_watch_reader(resource_id, reader).await.map(|retired| WatchReaderRegistration { session_id: live.session, retired })
@@ -1409,7 +1405,7 @@ impl Session {
         &mut self,
         request: RelayCapacityRequest,
         result: oneshot::Sender<Result<RelayCapacityState, String>>,
-        socket: &mut Writer<'_>,
+        socket: Option<&mut Writer<'_>>,
     ) -> Result<()> {
         if result.is_closed() {
             return Ok(());
@@ -1437,7 +1433,18 @@ impl Session {
                 let file = tempfile::NamedTempFile::new_in(&hosting.directory)?;
                 serde_json::to_writer(file.as_file(), &capacity)?;
                 file.persist(hosting.directory.join("forwarding-limit.json"))?;
-                self.set_forwarding_limit(capacity, socket).await?;
+                match socket {
+                    Some(socket) => self.set_forwarding_limit(capacity, socket).await?,
+                    None => {
+                        self.forwarding_limit = capacity;
+                        let live = self.live.as_mut().unwrap();
+                        if let Some(state) = &mut live.room.retained_forwarding {
+                            live.forwarding_budget.apply_retained(capacity, hosting.identity.1, state);
+                            let (pairs, files, watches) = (state.pairs.clone(), state.files.clone(), state.watch_bytes.clone());
+                            live.drive_peer(&self.pending_captures, None, |peers| peers.withdraw_forwarding(pairs, files, watches)).await?;
+                        }
+                    }
+                }
             }
             Ok::<_, anyhow::Error>(RelayCapacityState {
                 session_id,
@@ -1950,6 +1957,7 @@ impl Session {
                         forwarding_budget: Default::default(),
                         session: session_id,
                         room: RoomTurns {
+                            retained_forwarding: None,
                             rooms,
                             local: session_id,
                             snapshot,
@@ -1972,6 +1980,7 @@ impl Session {
                         }
                     }
                     live.forwarding_budget.reconnected();
+                    live.room.retained_forwarding = None;
                 }
                 self.admit(self.turn.clone());
                 if resumed {
@@ -3752,17 +3761,45 @@ impl Live {
         socket: &mut Writer<'_>,
         turn: impl FnOnce(&'a NativePeers) -> F,
     ) -> Result<T> {
+        self.drive_peer(pending, Some(socket), turn).await
+    }
+
+    async fn drive_peer<'a, T, F: Future<Output = Result<T>>>(
+        &'a mut self,
+        pending: &BTreeMap<String, PendingCapture>,
+        mut socket: Option<&mut Writer<'_>>,
+        turn: impl FnOnce(&'a NativePeers) -> F,
+    ) -> Result<T> {
         let mut turn = std::pin::pin!(turn(&self.peers));
         loop {
             tokio::select! {
                 result = &mut turn => return result,
                 command = self.commands.recv() => {
                     let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
-                    process_peer(command, &mut self.commands, &self.pairs, &self.room, &self.peers, pending, socket).await?;
+                    if let Some(socket) = socket.as_deref_mut() {
+                        process_peer(command, &mut self.commands, &self.pairs, &self.room, &self.peers, pending, socket).await?;
+                    } else {
+                        collect_offline_peer_event(command, &self.pairs, &mut self.offline_candidates).await?;
+                    }
                 },
             }
         }
     }
+}
+
+async fn collect_offline_peer_event(
+    event: NativeEvent,
+    pairs: &BTreeSet<Uuid>,
+    candidates: &mut Vec<(Uuid, piik_channel_core::wire::Signal)>,
+) -> Result<()> {
+    if let NativeEvent::Command(Command::Signal { pair_id, payload }) = event {
+        if payload.candidate.is_some() && pairs.contains(&pair_id) && candidates.len() < crate::peer::MAX_ICE_CANDIDATES {
+            candidates.push((pair_id, payload));
+        }
+    } else {
+        collect_peer_event(event, pairs, None).await?;
+    }
+    Ok(())
 }
 
 // Give already accepted frames bounded time to finish after their carrier closed.

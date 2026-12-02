@@ -486,16 +486,17 @@ impl ForwardingBudget {
         session_id: &str,
         user_id: &str,
         snapshot: &str,
+        connected: bool,
     ) -> Result<String, JsValue> {
         let mut snapshot = parse(snapshot)?;
-        let capacity = self.0.capacity_updates(
-            Uuid::parse_str(session_id).map_err(|_| error("invalid_session"))?, limit, &snapshot,
-        );
-        let commands = self.0.apply(
-            limit,
-            Uuid::parse_str(user_id).map_err(|_| error("invalid_user"))?,
-            &mut snapshot,
-        );
+        let user = Uuid::parse_str(user_id).map_err(|_| error("invalid_user"))?;
+        let (capacity, commands) = if connected {
+            let session = Uuid::parse_str(session_id).map_err(|_| error("invalid_session"))?;
+            (self.0.capacity_updates(session, limit, &snapshot), self.0.apply(limit, user, &mut snapshot))
+        } else {
+            self.0.apply_retained(limit, user, &mut snapshot);
+            (Vec::new(), Vec::new())
+        };
         encode(&serde_json::json!({
             "snapshot": {
                 "pairs": snapshot.pairs,
