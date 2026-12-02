@@ -30,8 +30,6 @@ maintenance line.
   reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
   format, playback mode, reads and seek events. Check element-volume
   restrictions against audible output.
-- [ ] **Unified diagnostic export.** Verify combined-archive saving from the
-  Windows native window.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
   preparation feedback through App-assisted viewing and Native voice relay paths.
   Correlate the displayed result with the selected path and actual playback.
@@ -288,6 +286,11 @@ maintenance line.
   owns the patch and removal boundary.
 
 ## Next
+
+- [ ] **Native proxy routing.** Define how HTTP and signaling use supported
+  system and environment proxy settings, including direct access to App-owned
+  listeners. Validate the destination boundary before enabling additional
+  dependency proxy features.
 
 - [ ] **Push-to-talk release behavior.** Compare the existing post-release
   transmission tail and click ramp with immediate gating before changing what

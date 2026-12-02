@@ -120,11 +120,11 @@ open. [Website and field checks](./todo.md)
 
 ### Windows And Android
 
-One Windows package captured an isolated synthetic window, and an independent
-Chrome viewer decoded its moving marker. Its diagnostic action saved a combined
-ZIP with page and Native records. Native caption interaction, physical audio
-and independent networks were outside that control. A later Windows package
-saved a page-only report after its App disconnected.
+Local Windows package controls verified isolated synthetic-window capture and
+decoding in an independent Chrome viewer. Diagnostic export saved a combined
+ZIP with page and Native records through the integrated WebView2 menu, with
+matching build identity and no collector errors. A disconnected App retained
+page-only export. Physical audio and independent-network checks remain open.
 
 Three Android APKs were checked separately on an API 35 x86_64 emulator. The
 first opened its system-browser interface and passed local room chat with an

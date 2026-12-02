@@ -52,11 +52,33 @@ that boundary remains in TODO. All owned test processes were retired.
 
 ## Still separate
 
+The pinned SDK's real SRTP/TWCC/pacing fixture probes after audio-to-video reuse
+while original video is withheld. On a fixed 5 Mbps simulated link, a low-seed
+control entered video at a 60 kbps estimate and reached 1.645 Mbps after about
+530 ms, before its first video payload. Native grant selection and decoding
+were not executed by that experiment. This rejects an unconditional
+zero-video/no-probe explanation in that fixture; it does not justify a new
+bitrate floor or explain the field screenshot.
+
+Windows combined diagnostic export now passed through the actual Native menu;
+the archive has both reports, matching identity and no collector errors. Its
+completed TODO is removed. Public-origin approval remains open.
+
+An additional source review found Windows manual proxy settings are not read
+by our reqwest feature set. The earlier TLS failure happened with that setting
+disabled, so this does not explain it. I have not enabled the feature alone:
+HTTP destinations, owned-loopback access and Native signaling must have a
+coherent boundary first. The question is in TODO.
+
 Byte request admission and the control FIFO still inherit the forwarding-count
 multiplier. I do not select 320 or 16 as a public contract or infer a new number
 from the existing 21-file success. Supplier concurrency, retained replies and
 control metadata have distinct owners. Their remaining resource policy stays
-open; no credit protocol or unverified cap change was added.
+open; no credit protocol or unverified cap change was added. A proposed
+two-Native file pressure test was the wrong setup: Browser owns the file source
+and sink, while Native can relay. The existing Browser fixture verifies bytes
+but does not assert each file's relay path or provide an isolated Native bulk
+writer hold. That experiment has not run and is not evidence of a pass.
 
 The several-share cut, codec operation, preparation pacing applicability,
 whole-site loss, R018 and R030 retain your stated scope.
