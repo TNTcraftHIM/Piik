@@ -3,7 +3,7 @@ import {
   mediaFragmentBytes,
   mediaManifestBytes,
 } from "../../shared/media-resource";
-import { windowWatchReads, type WatchByteReader, type WatchReadDeadline } from "./watch-resource";
+import { windowWatchReads, type WatchByteReader } from "./watch-resource";
 import { readWatchWindows } from "./watch-read-windows";
 
 /** One Shaka player binds one opaque Native resource graph; no origin URLs cross this adapter. */
@@ -11,12 +11,11 @@ export function attachWatchDashReader(
   library: typeof shaka,
   player: shaka.Player,
   read: WatchByteReader<number>,
-  deadline: WatchReadDeadline,
   lifetime: AbortSignal,
 ) {
   const scheme = `piikwatch${crypto.randomUUID().replaceAll("-", "")}`,
     base = `${scheme}://source/`;
-  const bounded = windowWatchReads(read, deadline),
+  const bounded = windowWatchReads(read, "player"),
     requests = new Set<AbortController>();
   const unavailable = () => new Error("watch_source_unavailable");
   const parse = (
@@ -68,7 +67,11 @@ export function attachWatchDashReader(
       const id = parse(uri, type, request);
       signal.throwIfAborted();
       requests.add(controller);
+      // Shaka's scheme plugin owns the whole-attempt timeout, as its HTTP plugins do.
+      const { timeout } = request.retryParameters;
+      const timer = timeout ? setTimeout(() => controller.abort(new Error("watch_media_timeout")), timeout) : undefined;
       try {
+        const began = performance.now();
         const first = await bounded(id, 0, 1, signal);
         signal.throwIfAborted();
         const size = first.totalSize;
@@ -98,21 +101,23 @@ export function attachWatchDashReader(
             ? mediaManifestBytes()
             : mediaFragmentBytes();
         if (end - start > budget) throw new Error("watch_resource_limit");
-        const bytes = new Uint8Array(end - start),
-          began = performance.now();
-        let done = 0,
-          progressedAt = began;
+        const bytes = new Uint8Array(end - start);
+        let done = 0, progressedAt = performance.now();
+        // The size probe establishes the connection but contributes no payload bytes.
+        progress(progressedAt - began, 0, bytes.length);
         for await (const part of readWatchWindows(
           bounded,
           id,
           { start, end, size },
           signal,
+          length => {
+            done += length;
+            const now = performance.now();
+            progress(now - progressedAt, length, bytes.length - done);
+            progressedAt = now;
+          },
         )) {
           bytes.set(part.bytes, part.offset - start);
-          done += part.bytes.length;
-          const now = performance.now();
-          progress(now - progressedAt, part.bytes.length, bytes.length - done);
-          progressedAt = now;
         }
         signal.throwIfAborted();
         return {
@@ -126,9 +131,10 @@ export function attachWatchDashReader(
           fromCache: false,
         };
       } finally {
+        clearTimeout(timer);
         requests.delete(controller);
       }
-    })().catch(error => { throw passing(error, uri, type); });
+    })().catch(error => { throw passing(signal.aborted ? signal.reason : error, uri, type); });
     return new library.util.AbortableOperation(work, () => {
       controller.abort();
       return work.then(
@@ -141,6 +147,7 @@ export function attachWatchDashReader(
     scheme,
     plugin,
     library.net.NetworkingEngine.PluginPriority.APPLICATION,
+    true,
   );
   const close = () => {
     for (const controller of requests) controller.abort();
