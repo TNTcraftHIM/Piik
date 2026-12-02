@@ -1182,6 +1182,13 @@ and process exclusion are alternative scopes. An unavailable selected endpoint
 ends only source sound; it does not capture another device or stop the picture
 and microphone. Local playback-device selection does not change capture scope.
 
+Within one controlling page and its paired App in one room, the share picker
+offers each known sound scope once. Named process scopes, exclusions and render
+endpoints remain separate choices; this does not detect arbitrary overlap.
+Browser system sound is one choice in that scope. Sound stays with its carrier:
+watching a silent sibling adds no audio subscription, and stopping the carrier
+enables no other share's sound. A later selection is explicit.
+
 The [remote-control standard](../standards/remote-control.md) owns input grants,
 targets and release; the platform input below implements that contract.
 Linux input adds a [RemoteDesktop Portal session](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
