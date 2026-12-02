@@ -115,7 +115,10 @@ serves Firefox 124 to 131.
 
 - **In.** The page is written for current browsers. What it needs and a
   browser can lack is tested once, before the page loads, and a browser that
-  fails meets the startup failure screen with that reason. The polyfill and
+  fails meets the startup failure screen with that reason. The owner's
+  condition on the test: it asks for the capability itself, whether the
+  function or the attribute is there, and never for a version, a browser's
+  name or the user agent. The polyfill and
   its dependency, the `polyfilled` branches in `layer-history.ts` and the
   fallback in `video-frame-proof.ts` go. The document that owns this says it
   in one sentence, in your words.
@@ -127,6 +130,13 @@ serves Firefox 124 to 131.
   Firefox from 147, which is a higher door than today's.
 - **Done.** The check names what it tests, the dependency is out of the
   lockfile, the whole web run is green.
+- **The same rule elsewhere, as I found it.** Nothing in the page decides a
+  capability from a version today. Three places read a platform's name.
+  `navigator.platform` gives the Mac modifier's label in
+  `use-voice-shortcuts.ts` and `RemoteKeyboard.tsx`: that names a key and
+  tests no capability, and it is the use MDN keeps for the property.
+  `androidAppIntent` reads the user agent for Android before it builds an
+  intent address: yours to weigh whether a capability can stand there.
 
 **4. Extension, with nothing built for it.** The surface an outside program
 stands on is the room's wire, and it has two clients: the page's session and
