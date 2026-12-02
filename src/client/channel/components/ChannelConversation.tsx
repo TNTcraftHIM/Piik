@@ -170,7 +170,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       }
     }
   }, [messages, conversationScope, hidden, loadingHistory, history?.atLatest]);
-  const [edit, setEdit] = useState<{ message: ChannelMessage; trigger: HTMLButtonElement; draft: Draft; saving?: boolean; failed?: boolean } | null>(null);
+  const [edit, setEdit] = useState<{ message: ChannelMessage; draft: Draft; saving?: boolean; failed?: boolean } | null>(null);
   useLayoutEffect(() => { setEdit(null); }, [conversationScope, bindingId, !!onEditMessage]);
   useEffect(() => {
     setEdit(current => current && messageRemoved(historyChanges, current.message.seq) ? null : current);
@@ -425,9 +425,9 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     const selected = incoming.map(file => ({ id: crypto.randomUUID(), file }));
     updateDraft(value => ({ ...value, files: [...value.files, ...selected] }));
   }
-  function beginEdit(message: ChannelMessage, trigger: HTMLButtonElement) {
+  function beginEdit(message: ChannelMessage) {
     if (edit?.saving || composing.current) return;
-    setEdit({ message, trigger, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
+    setEdit({ message, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
     setSelection(null);
     input.current?.focus({ preventScroll: true });
   }
@@ -435,14 +435,11 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     if (!edit || edit.saving) return;
     setEdit(null);
     setSelection(null);
-    const { trigger } = edit;
-    if (trigger.isConnected) {
-      trigger.closest<HTMLElement>("article")?.focus({ preventScroll: true });
-      trigger.focus({ preventScroll: true });
-    } else input.current?.focus({ preventScroll: true });
+    input.current?.focus({ preventScroll: true });
   }
   async function saveEdit() {
     if (!edit || edit.saving || !onEditMessage || !available || textTooLong || (!hasText && !edit.message.attachments.length) || composing.current) return;
+    input.current?.focus({ preventScroll: true });
     const saving = { ...edit, saving: true, failed: false };
     setEdit(saving);
     setSelection(null);
@@ -707,7 +704,7 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, users, p
   onReply?(reply: NonNullable<Draft["reply"]>): void;
   onMention(user: Pick<ChannelUser, "id" | "name">): void;
   onMessage?(seq: number): void;
-  onEdit?(message: ChannelMessage, trigger: HTMLButtonElement): void;
+  onEdit?(message: ChannelMessage): void;
   onDelete?(target: { message: ChannelMessage; trigger: HTMLButtonElement }): void;
 }) {
   const { lang } = useCopy();
@@ -756,7 +753,7 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
   selfUserId?: string | null;
   mentionName?: string;
   onMention(user: Pick<ChannelUser, "id" | "name">): void;
-  onEdit?(message: ChannelMessage, trigger: HTMLButtonElement): void;
+  onEdit?(message: ChannelMessage): void;
   onDelete?(target: { message: ChannelMessage; trigger: HTMLButtonElement }): void;
   deleting?: boolean;
 }) {
@@ -796,7 +793,7 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
         seq: message.seq, messageId: message.id, notify: true, name, text: message.text || t("conversation.attachment"),
       })} />
       {onEdit && <ChannelAction icon="pencil" iconOnly quiet textTooltip label={t("conversation.editMessage")}
-        disabled={!available} onClick={event => { if (event) onEdit(message, event.currentTarget); }} />}
+        disabled={!available} onClick={() => onEdit(message)} />}
       {onDelete && <ChannelAction icon="x" iconOnly quiet danger textTooltip label={t("conversation.deleteMessage")}
         disabled={!available} busy={deleting} hasPopup="dialog" onClick={event => {
           if (!event) return;

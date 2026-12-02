@@ -27,10 +27,12 @@ test("a displayed frame suffices while paused and running playback needs data fo
   const player = new WatchPlayer("room", false, media, vi.fn());
   try {
     expect(player.waitingForPicture).toBe(true);
+    expect(player.buffering).toBe(false);
     player.presentFrame();
     expect(player.waitingForPicture).toBe(false);
     element.paused = false;
     expect(player.waitingForPicture).toBe(true);
+    expect(player.buffering).toBe(true);
     element.ended = true;
     expect(player.waitingForPicture).toBe(false);
     element.ended = false;
@@ -486,10 +488,12 @@ test.each([
     sample(event);
     await vi.advanceTimersByTimeAsync(0);
     expect(player.waitingForPicture).toBe(true);
+    expect(player.buffering).toBe(true);
     readyState = 3;
     sample(recovery);
     await vi.advanceTimersByTimeAsync(0);
     expect(player.waitingForPicture).toBe(false);
+    expect(player.buffering).toBe(false);
   } finally { player.close(); }
 });
 

@@ -519,7 +519,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         setAppWatchId(activity.id);
       } : undefined,
       roomName: nameOfRoom(activity.roomId), avatar: userProfile(state, channel.profiles, activity.userId)?.avatar ?? undefined,
-      owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state ? watchAudience(state, activity, channel.profiles) : [],
+      owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state ? watchAudience(state, activity, channel.profiles, channel) : [],
       receiving: !owned ? { peerAvailable: !!activity.byteSource, peerUnavailable: peerWatchUnavailable(activity.byteSource?.format),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
         fellBack: player?.mode === "peer" && player.fallbackFrom === "direct",

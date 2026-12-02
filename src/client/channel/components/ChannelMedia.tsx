@@ -147,7 +147,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const livePosition = live?.active ? live.syncPosition : null;
   const thumbnail = presentation === "thumbnail";
   const waitingLabel = receiving?.connecting && !thumbnail ? "watch.forward.connecting"
-    : surface.kind === "video" && player.hasPresentedFrame ? "watch.buffering" : "watch.waiting";
+    : player.buffering ? "watch.buffering" : "watch.waiting";
   const waitSince = useMemo(() => waiting && !showOutputRecovery ? performance.now() : undefined,
     [player, waiting, showOutputRecovery]);
   const longWait = useLongWait(waitSince);

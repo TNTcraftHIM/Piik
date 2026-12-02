@@ -296,9 +296,9 @@ function sourceAudience(state: ChannelSnapshot, source: { roomId: string; userId
   return people;
 }
 
-/** Joining a watch is a room fact; it does not assert local video readiness. */
-export function watchAudience(state: ChannelSnapshot, activity: WatchActivity, profiles: ReadonlyMap<string, ChannelUser> = new Map()) {
-  return sourceAudience(state, activity, activity.viewerSessionIds.map(sessionId => ({ sessionId, state: "joined" })), profiles);
+/** Only the local endpoint can add playback evidence to the room's watch membership. */
+export function watchAudience(state: ChannelSnapshot, activity: WatchActivity, profiles: ReadonlyMap<string, ChannelUser> = new Map(), local?: LocalWatchPresentation) {
+  return sourceAudience(state, activity, activity.viewerSessionIds.map(sessionId => ({ sessionId, state: watchViewerState(activity, sessionId, local) })), profiles);
 }
 
 export function screenAudience(state: ChannelSnapshot, publication: ChannelPublication, profiles: ReadonlyMap<string, ChannelUser> = new Map(),

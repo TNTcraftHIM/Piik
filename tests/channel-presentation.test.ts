@@ -78,6 +78,7 @@ it("projects joined watch people independently of transport and deduplicates the
   const local = { sessionId: "viewer-web", watchPlayers: new Map([["watch", player]]) };
   const viewing = (userId: string) => roomActivityPeople(state, "room", undefined, local).find(person => person.id === userId)?.viewing;
   const localViewing = () => roomSessionViewing([], state.watchActivities, [], local);
+  const audienceViewing = (userId: string) => watchAudience(state, state.watchActivities[0], undefined, local).find(person => person.userId === userId)?.state;
   try {
     player.blockedReason = "autoplay";
     expect(viewing("viewer")).toBe("joined");
@@ -85,9 +86,12 @@ it("projects joined watch people independently of transport and deduplicates the
     player.blockedReason = null;
     expect(viewing("viewer")).toBe("preparing"); // Metadata is not a composited frame.
     expect(localViewing()).toBe("preparing");
+    expect(audienceViewing("viewer")).toBe("preparing");
     player.presentFrame();
     expect(viewing("viewer")).toBe("active");
     expect(localViewing()).toBe("active");
+    expect(audienceViewing("viewer")).toBe("active");
+    expect(audienceViewing("direct")).toBe("joined");
     player.blockedReason = "local-seek";
     expect(viewing("viewer")).toBe("joined");
     expect(localViewing()).toBe("joined");
@@ -108,6 +112,7 @@ it("projects joined watch people independently of transport and deduplicates the
     expect(roomPeople(state, "room", undefined, local).find(person => person.userId === "viewer")?.failedPictures)
       .toEqual([{ name: "owner", title: "video.test/watch" }]);
     expect(localViewing()).toBe("failed");
+    expect(audienceViewing("viewer")).toBe("failed");
   } finally { player.close(); }
   let sample = { position: 0, paused: true, rate: 1, duration: 10, readyState: 1, ended: false, buffered: null };
   const page = new AppPageMedia({ id: "native-page", selectedCandidateId: "native-video", read: async () => sample,
@@ -121,10 +126,12 @@ it("projects joined watch people independently of transport and deduplicates the
     await originalPlayer.sample();
     expect(viewing("viewer")).toBe("preparing");
     expect(localViewing()).toBe("preparing");
+    expect(audienceViewing("viewer")).toBe("preparing");
     sample = { ...sample, readyState: 4 };
     await originalPlayer.sample();
     expect(viewing("viewer")).toBe("active");
     expect(localViewing()).toBe("active");
+    expect(audienceViewing("viewer")).toBe("active");
     expect(viewing("direct")).toBe("joined");
     sample = { ...sample, readyState: 2, ended: true };
     await originalPlayer.sample();
