@@ -84,6 +84,10 @@ export interface BrowserPublication {
   stream: MediaStream;
   audio?: HostAudio;
   camera?: boolean;
+  source?: ScreenSource;
+  readmission?: AbortController;
+  readmissionSettings?: { title: string | null; directLimit?: number };
+  unobserve?: () => void;
 }
 
 function pauseBrowserTracks({ stream, audio }: BrowserPublication, paused: boolean): void {
@@ -141,8 +145,8 @@ function makeScreen(id: string, order: number, defaults: ScreenDefaults): Screen
 
 interface ScreenCaptureEffects {
   app(): ChannelApp | undefined;
-  media: Pick<ChannelMedia, "setLocal" | "removeLocal" | "configureLocal" | "configureLocalAudio" | "localProfile" | "setLocalPaused">;
-  request(command: Extract<ChannelCommand, { type: "publish" }>, signal?: AbortSignal): Promise<void>;
+  media: Pick<ChannelMedia, "setLocal" | "hasLocal" | "takeLocal" | "removeLocal" | "configureLocal" | "configureLocalAudio" | "localProfile" | "setLocalPaused">;
+  request(command: Extract<ChannelCommand, { type: "publish" | "set_paused" | "set_title" | "set_screen_direct_limit" }>, signal?: AbortSignal): Promise<void>;
   remember(edit: { picture: QualityProfile } | { audioBitrate: number }): void;
   retire(id: string, expected: BrowserPublication): Promise<void>;
 }
@@ -526,7 +530,7 @@ export class Stage {
     const existing = this.screens.get(id);
     const share = existing ?? makeScreen(id, this.allocateOrder(), defaults);
     if (!existing) this.restoreScreen(share);
-    const record: BrowserPublication = { stream, audio, camera, admitted: false };
+    const record: BrowserPublication = { stream, audio, camera, source, admitted: false };
     share.browser = record;
     try {
       this.capture.media.setLocal(id, stream, defaults.profile, codec);
@@ -567,28 +571,40 @@ export class Stage {
     const stream = retainedAudio ? retainedAudio.attach(candidate.stream, source)
       : audio.output(share.volume.muted ? 0 : share.volume.level);
     const paused = share.paused = (previous ? share.paused : undefined) ?? confirmedPause;
-    const record = { stream, audio, camera: source === "camera", admitted: true };
+    const record = { stream, audio, camera: source === "camera", source: candidate.metadata, admitted: true };
     pauseBrowserTracks(record, paused);
     share.browser = record;
     this.capture.media.setLocal(share.id, stream, share.profile, candidate.codec, paused);
     this.observeBrowser(share, record);
     candidate.take();
     if (!retainedAudio) previous?.audio?.dispose();
+    previous?.unobserve?.();
     previous?.stream.getVideoTracks().forEach(track => track.stop());
   }
 
   private observeBrowser(share: ScreenShare, record: BrowserPublication): void {
-    record.stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+    const track = record.stream.getVideoTracks()[0];
+    if (!track) return;
+    const ended = () => {
       if (share.browser === record) void this.capture.retire(share.id, record).catch(() => {});
-    }, { once: true });
+    };
+    track.addEventListener("ended", ended, { once: true });
+    record.unobserve = () => track.removeEventListener("ended", ended);
   }
+
+  browserSubmitted(id: string): boolean { return this.capture.media.hasLocal(id); }
 
   detachBrowser(id: string, expected: BrowserPublication): boolean {
     const share = this.screens.get(id);
     if (share?.browser !== expected) return false;
     delete share.browser;
+    expected.readmission?.abort();
+    expected.unobserve?.();
     expected.audio?.dispose();
-    this.capture.media.removeLocal(id);
+    if (expected.readmission) {
+      this.capture.media.takeLocal(id);
+      expected.stream.getTracks().forEach(track => track.stop());
+    } else this.capture.media.removeLocal(id);
     return true;
   }
 
@@ -887,6 +903,71 @@ export class Stage {
         } else player.update(activity.playback);
       }
     }
+  }
+
+  keepBrowserCaptures(publications: ChannelSnapshot["publications"], sessionId: string): void {
+    for (const selection of this.selections.values()) this.finishSelection(selection);
+    for (const id of this.preparations.keys()) this.retireCandidate(id);
+    for (const id of this.players.keys()) this.retireWatch(id, "session-released");
+    for (const [id, share] of [...this.screens]) {
+      const old = share.browser;
+      if (!old) { this.screens.delete(id); continue; }
+      if ((!old.admitted && !old.readmission) || old.stream.getVideoTracks()[0]?.readyState !== "live") {
+        this.detachBrowser(id, old);
+        this.screens.delete(id);
+        continue;
+      }
+      delete share.browser;
+      old.readmission?.abort();
+      old.unobserve?.();
+      this.capture.media.takeLocal(id);
+      this.screens.delete(id);
+      const nextId = crypto.randomUUID();
+      const previous = publications.find(publication => publication.kind === "screen" && publication.id === id
+        && publication.roomId === this.roomId && publication.sessionId === sessionId);
+      const readmissionSettings = old.readmissionSettings ?? (previous?.kind === "screen"
+        ? { title: previous.title, directLimit: previous.directLimit } : undefined);
+      const browser = { ...old, admitted: false, readmission: new AbortController(), readmissionSettings };
+      const next = { ...share, id: nextId, browser, armedTarget: undefined, qualityEdit: undefined,
+        audioChange: undefined, requestedAudioBitrate: undefined, microphoneChange: undefined };
+      this.screens.set(nextId, next);
+      this.observeBrowser(next, browser);
+    }
+  }
+
+  async readmitBrowserCaptures(admit: (signal: AbortSignal, attempt: (current: () => boolean) => Promise<void>) => Promise<void>, confirmed: (id: string) => boolean, failure: (error: unknown) => void): Promise<void> {
+    await Promise.all([...this.screens.values()].map(async share => {
+      const record = share.browser;
+      if (!record?.readmission) return;
+      const signal = record.readmission.signal;
+      try {
+        await admit(signal, async current => {
+          this.capture.media.setLocal(share.id, record.stream, share.profile, share.codec, share.paused);
+          if (!confirmed(share.id)) await this.capture.request({ type: "publish", publication: { id: share.id, roomId: this.roomId, kind: "screen",
+            source: record.source ?? captureSource(record.stream.getVideoTracks()[0], record.camera), videoSettings: screenVideoSettings(share.profile) } }, signal);
+          signal.throwIfAborted();
+          if (!current()) return;
+          if (share.paused) await this.capture.request({ type: "set_paused", publicationId: share.id, paused: true }, signal);
+          const settings = record.readmissionSettings;
+          if (!current()) return;
+          if (settings?.directLimit !== undefined)
+            await this.capture.request({ type: "set_screen_direct_limit", publicationId: share.id, limit: settings.directLimit }, signal);
+          if (!current()) return;
+          if (settings?.title != null)
+            await this.capture.request({ type: "set_title", publicationId: share.id, title: settings.title }, signal);
+        });
+        signal.throwIfAborted();
+        record.admitted = true;
+        delete record.readmission;
+        delete record.readmissionSettings;
+      } catch (error) {
+        if (share.browser === record) {
+          void this.capture.retire(share.id, record).catch(() => {});
+          failure(error);
+        }
+      }
+      this.changed();
+    }));
   }
 
   close(): void {

@@ -278,6 +278,16 @@ device again under a new publication. Viewers must subscribe again.
 Stopping capture, losing the page or its App control connection, a denied
 rejoin, or device failure ends the capture.
 
+The Browser keeps an already accepted, live screen or microphone source when
+the same site and person receive a fresh session. Stage and VoiceParticipation
+own that source independently of its publication request. They wait for the
+current room writer and use ordinary admission with new publication IDs,
+preserving confirmed source settings. A resumed session can reconcile or
+resubmit its same publication ID. Stop, Leave, source end, explicit rejection
+or a different identity retires the source. Waiting voice remains visible and
+can be left; it is not presented as an admitted room member. This does not
+restore viewers, remote-input grants or stopped capture devices.
+
 A viewer's selected stage window can outlive its media. When a source stops,
 the window retains its title and sharer while playback resources retire.
 Explicitly closing the window or losing room access ends this local selection.

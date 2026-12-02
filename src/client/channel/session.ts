@@ -296,11 +296,11 @@ export class ChannelSession {
     snapshot: () => this.roomSnapshot,
     lifetime: () => this.captureLifetime.signal,
     action: (key, work, reportError) => this.action(key, work, reportError),
-    request: (command, signal) => this.request(command, undefined, undefined, { signal }),
+    request: (command, signal) => this.request(command, undefined, "roomId" in command ? command.roomId : undefined, { signal }),
     send: command => this.send(command),
     write: command => this.write(command),
     unpublishMissing: (state, scope) => this.unpublishMissing(state, scope),
-    publish: (roomId, stream, microphone, publicationId, signal) => this.publish("voice", roomId, stream, { microphone, publicationId, signal }),
+    publish: (roomId, stream, microphone, publicationId, signal, keepOnFailure) => this.publish("voice", roomId, stream, { microphone, publicationId, signal, keepOnFailure }),
     retire: id => this.retireVoiceCapture(id),
     refresh: () => this.refreshActivity(),
     levels: roomId => this.media.voiceActivity(roomId),
@@ -639,8 +639,9 @@ export class ChannelSession {
   private receive(event: ChannelEvent, skipRestoreRoom?: string, bootstrap?: OwnerBootstrap): void {
     if (event.type === "welcome") {
       const resumed = this.view.sessionId === event.sessionId;
-      if (this.view.sessionId && !resumed) this.releaseSessionResources();
       const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
+      const readmit = !!this.view.sessionId && !resumed && this.historyOwner === identityKey;
+      if (this.view.sessionId && !resumed) this.releaseSessionResources(readmit);
       if (this.historyOwner !== undefined && this.historyOwner !== identityKey) this.releaseApp();
       if (!resumed) this.hosting.release();
       this.credential = event.credential;
@@ -676,6 +677,14 @@ export class ChannelSession {
       for (const room of event.state.channel.rooms) if (room.reading) this.readingRooms.add(room.id);
       for (const stage of this.stages.values()) stage.retireJoiningCandidates();
       this.applyState(event.state, true);
+      if (readmit) {
+        for (const stage of this.stages.values()) {
+          const failed = this.beginActionFeedback(true);
+          void stage.readmitBrowserCaptures((signal, attempt) => this.admitRetainedSource(stage.roomId, signal, attempt),
+            id => this.hasRetainedPublication(stage.roomId, id, "screen"), failed);
+        }
+        this.voice.readmitMicrophones((roomId, signal, attempt) => this.admitRetainedSource(roomId, signal, attempt), this.beginActionFeedback(true));
+      }
       void this.syncAppWatching(resumed);
       void this.resumeWatches();
       const socket = this.socket, current = () => this.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
@@ -1032,7 +1041,7 @@ export class ChannelSession {
     if (bindingId && command.type !== "chat" && reading !== this.readings.get(roomId!)) throw new DOMException("Read cancelled", "AbortError");
     if (this.view.connection !== "connected" || this.socket !== socket) throw new Error("disconnected");
     if (conversation && (!expectedBinding || this.conversationBinding(roomId) !== expectedBinding)) throw new Error("room_unavailable");
-    const tracksRoomBinding = command.type === "browse" || command.type === "room_topology";
+    const tracksRoomBinding = command.type === "browse" || command.type === "room_topology" || command.type === "publish" || command.type === "voice" || command.type === "set_paused" || command.type === "set_title" || command.type === "set_screen_direct_limit";
     const replyBinding = expectedBinding ?? (tracksRoomBinding
       ? this.view.state?.channel.rooms.find(room => room.id === roomId)?.delivery?.bindingId : undefined);
     const requestId = crypto.randomUUID();
@@ -2501,7 +2510,7 @@ export class ChannelSession {
   }, false);
   clearError = (): void => this.patch({ error: null });
 
-  async publish(kind: "screen" | "voice", roomId: string, stream: MediaStream, { microphone, audio, profile, codec, camera, source, publicationId, signal }: { signal?: AbortSignal; microphone?: MicrophoneInput; audio?: HostAudio; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; camera?: boolean; source?: ScreenSource; publicationId?: string } = {}): Promise<string> {
+  async publish(kind: "screen" | "voice", roomId: string, stream: MediaStream, { microphone, audio, profile, codec, camera, source, publicationId, signal, keepOnFailure }: { keepOnFailure?: () => boolean; signal?: AbortSignal; microphone?: MicrophoneInput; audio?: HostAudio; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; camera?: boolean; source?: ScreenSource; publicationId?: string } = {}): Promise<string> {
     const id = publicationId ?? crypto.randomUUID();
     if (kind === "screen") return this.stage(roomId).admitBrowser(id, this.screenDefaults(profile), stream, { audio, camera, codec, source, signal });
     const capture: VoiceCapture = { roomId, stream, microphone, admitted: false };
@@ -2509,7 +2518,8 @@ export class ChannelSession {
     this.media.setLocal(id, stream);
     try {
       if (microphone && !microphone.stream.active) throw new Error("microphone_unavailable");
-      await this.request({ type: "publish", publication: { id, roomId, kind } }, undefined, roomId, { signal });
+      if (!keepOnFailure || !this.hasRetainedPublication(roomId, id, kind))
+        await this.request({ type: "publish", publication: { id, roomId, kind } }, undefined, roomId, { signal });
       signal?.throwIfAborted();
       if (this.voiceCaptures.get(id) !== capture) throw new DOMException("Capture cancelled", "AbortError");
       const primary = stream.getAudioTracks()[0];
@@ -2521,7 +2531,12 @@ export class ChannelSession {
       primary?.addEventListener("ended", () => this.voice.captureEnded(id, stream), { once: true });
       return id;
     } catch (error) {
-      if (this.voiceCaptures.get(id) === capture) this.retireVoiceCapture(id);
+      if (this.voiceCaptures.get(id) === capture) {
+        if (keepOnFailure?.()) {
+          this.voiceCaptures.delete(id);
+          this.media.takeLocal(id);
+        } else this.retireVoiceCapture(id);
+      }
       throw error;
     }
   }
@@ -3838,11 +3853,12 @@ export class ChannelSession {
 
   private async retireScreenPublication(publicationId: string, expected: BrowserPublication, roomId: string): Promise<void> {
     const stage = this.stages.get(roomId);
+    const submitted = stage?.browserSubmitted(publicationId);
     if (!stage?.detachBrowser(publicationId, expected)) return;
     this.retireWatch(publicationId);
     stage.forgetInactiveScreen(publicationId);
     this.refreshActivity();
-    if (this.view.connection === "connected")
+    if (submitted && this.view.connection === "connected")
       await this.request({ type: "unpublish", publicationId }, undefined, roomId);
   }
 
@@ -3854,6 +3870,7 @@ export class ChannelSession {
   canUnmute = this.voice.canUnmute;
   voiceMicrophonePending = this.voice.microphonePending;
   voiceBusy = this.voice.busy;
+  pendingVoiceReadmission = () => this.voice.pendingReadmission();
   voiceActivity = this.voice.activity;
   setInputVolume = this.voice.setInputVolume;
   configureVoiceInput = this.voice.configureInput;
@@ -3902,17 +3919,68 @@ export class ChannelSession {
     for (const [requestId, request] of this.requests) { this.retireRequest(requestId); request.reject(new Error(message)); }
   }
 
-  private releaseSessionResources(): void {
+  private hasRetainedPublication(roomId: string, id: string, kind: "screen" | "voice"): boolean {
+    return this.roomSnapshot?.publications.some(publication => publication.roomId === roomId && publication.id === id
+      && publication.kind === kind && publication.sessionId === this.view.sessionId) === true;
+  }
+
+  private async admitRetainedSource(roomId: string, signal: AbortSignal, attempt: (current: () => boolean) => Promise<void>): Promise<void> {
+    for (;;) {
+      const binding = await this.waitForRoomAdmission(roomId, signal);
+      signal.throwIfAborted();
+      const socket = this.socket;
+      const current = () => this.socket === socket && this.view.connection === "connected" &&
+        this.roomSnapshot?.channel.rooms.some(room => room.id === roomId && room.available && can(room, "read") && room.delivery?.bindingId === binding) === true;
+      if (!current()) continue;
+      try {
+        await attempt(current);
+        signal.throwIfAborted();
+        if (current()) return;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (current() || error instanceof ChannelCommandRejected) throw error;
+      }
+    }
+  }
+
+  private waitForRoomAdmission(roomId: string, signal: AbortSignal): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const finish = (binding?: string, error?: unknown) => {
+        unsubscribe();
+        signal.removeEventListener("abort", abort);
+        if (binding) resolve(binding); else reject(error);
+      };
+      const abort = () => finish(undefined, signal.reason);
+      const check = () => {
+        const state = this.roomSnapshot;
+        if (!state || this.view.connection !== "connected") return;
+        const room = state.channel.rooms.find(value => value.id === roomId);
+        if (!room || room.available && !can(room, "read")) finish(undefined, new Error("room_unavailable"));
+        else if (room.available && room.delivery) finish(room.delivery.bindingId);
+      };
+      const unsubscribe = this.subscribe(check);
+      if (signal.aborted) abort();
+      else { signal.addEventListener("abort", abort, { once: true }); check(); }
+    });
+  }
+
+  private releaseSessionResources(readmit = false): void {
     this.offlineCandidates = [];
     this.forwardingBudget?.free();
     this.forwardingBudget = undefined;
+    const previous = this.roomSnapshot;
     this.roomSnapshot = undefined;
     this.clearReadings();
     this.readingRooms.clear();
     this.captureLifetime.abort();
     this.captureLifetime = new AbortController();
-    for (const stage of this.stages.values()) stage.close();
-    this.stages.clear();
+    if (readmit) {
+      for (const stage of this.stages.values()) stage.keepBrowserCaptures(previous?.publications ?? [], this.view.sessionId!);
+      this.voice.keepMicrophones(id => this.media.takeLocal(id));
+    } else {
+      for (const stage of this.stages.values()) stage.close();
+      this.stages.clear();
+    }
     this.intents.clear();
     this.app?.stopCaptures(this.nativeShares);
     this.input.reset();
@@ -3921,7 +3989,7 @@ export class ChannelSession {
     this.media.reset();
     this.voiceCaptures.clear();
     this.localNativeEndpoints.clear();
-    this.voice.close();
+    if (!readmit) this.voice.close();
     for (const id of this.watching.keys()) this.retireWatch(id);
   }
 
