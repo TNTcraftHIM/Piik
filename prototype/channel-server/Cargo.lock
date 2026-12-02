@@ -4574,9 +4574,9 @@ dependencies = [
 
 [[package]]
 name = "rtc-crypto"
-version = "0.21.1"
+version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "404ea28682271626739dfb1f3a04e96c596490b948d7629d9e4651dd4ba6aaf3"
+checksum = "d4568a9ae8e5330d200ae056caa55236818f973b6f3f7f934da8d7cc5cf35c56"
 dependencies = [
  "aes 0.8.4",
  "ccm 0.5.0",
@@ -4623,9 +4623,9 @@ dependencies = [
 
 [[package]]
 name = "rtc-stun"
-version = "0.21.1"
+version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e59e5c70b7900f537ded24cfee5fa476e8fdc186b90ced528611e441f4063b4"
+checksum = "c62d5631daecba710fe614916c660786fa2f3d8b82925fa004c064efe0916418"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -4640,7 +4640,7 @@ dependencies = [
 
 [[package]]
 name = "rtc-turn"
-version = "0.21.1"
+version = "0.21.2"
 dependencies = [
  "bytes",
  "log",

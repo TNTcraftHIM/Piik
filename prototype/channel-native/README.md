@@ -185,10 +185,10 @@ warm output, stream, SSRC, source clock and feedback owner.
 Native, Server and Android use the published `rtc-rtp` and `rtc-shared` 0.21.2.
 This release includes [the H264 parser repair](https://github.com/webrtc-rs/rtc/pull/308)
 for interrupted FU-A sequences and truncated STAP-A lengths.
-STUN and crypto use the published 0.21.1 crates. The three workspace roots
-take rtc-turn 0.21.1 from native/third_party/rtc-turn, based on the published
-archive (SHA-256 c53078a0696df5a3a5e4947bc550c5e903b59803b252f1d39062d637ebd3d17e)
-at [upstream commit 2a732df5](https://github.com/webrtc-rs/rtc/tree/2a732df55ca4bcf26b80914fa0f570cfaf74cfcb/rtc-turn).
+STUN and crypto use the published 0.21.2 crates. The three workspace roots
+take rtc-turn 0.21.2 from native/third_party/rtc-turn, based on the published
+archive (SHA-256 40837a136cd6307aca6b962c232d895d36ac0141896799cef09549ee851454eb)
+at [upstream commit d37c9a5f](https://github.com/webrtc-rs/rtc/tree/d37c9a5feb5efcc5c5d4ad67115b910cf220fa4c/rtc-turn).
 The retained MIT and Apache-2.0 notices accompany the source. The local
 changes retry a Refresh challenged by a stale nonce once, preserving the
 requested lifetime and using a new transaction. TURN permissions track each
