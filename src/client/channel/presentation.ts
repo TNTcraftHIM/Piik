@@ -79,6 +79,10 @@ export function shareTitleKey(kind: "screen" | "watch", id: string): string {
   return `${kind}:${id}`;
 }
 
+export function compareShareKeys(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function shareTitle(source: ShareMetadata, t: Copy["t"]): string {
   if (!("playback" in source)) return screenTitle(source, t);
   if (!source.source.url) return t("watch.video");
@@ -99,7 +103,7 @@ export function shareTitles(state: Pick<ChannelSnapshot, "publications" | "watch
   }
   const titles = new Map<string, ShareDisplayTitle>();
   for (const { title, keys } of groups.values()) {
-    keys.sort().forEach((key, index) => {
+    keys.sort(compareShareKeys).forEach((key, index) => {
       const number = String(index + 1);
       titles.set(key, keys.length === 1 ? { text: title, base: title } : {
         text: t("screen.numberedTitle", { title, number }),

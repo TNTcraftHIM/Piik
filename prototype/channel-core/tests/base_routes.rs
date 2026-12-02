@@ -3143,7 +3143,7 @@ fn publication_completion_waits_for_installed_projection_and_keeps_request_owner
 }
 
 #[test]
-fn room_default_reduction_converges_through_the_room_host() {
+fn room_default_reduction_applies_on_the_next_host_plan() {
     let mut network = RoomNetwork::new();
     let [source, a, b] = [(); 3].map(|_| Uuid::new_v4());
     let (session, _) = join(&mut network, source, None);
@@ -3180,10 +3180,6 @@ fn room_default_reduction_converges_through_the_room_host() {
         source,
         json!({"type":"update_room","roomId":room,"name":"Friends","icon":"couch","access":"public","hidden":false,"relayCapacity":1}),
     );
-    assert_eq!(outputs(&network), 2);
-    let effects = network.authority.expire(20_100);
-    assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { room_id, input } if room_id == &room && matches!(input.action, piik_channel_core::host::HostAction::RouteWake))));
-    network.deliver(effects);
     assert_eq!(outputs(&network), 1);
 }
 
@@ -5383,23 +5379,6 @@ fn reader_relay_follows_room_scope_and_releases_proved_flows_at_zero() {
         reader,
         json!({"type":"relay_capacity","roomId":room,"capacity":0}),
     );
-    assert_eq!(
-        screen_input(&network, viewer, relay, screen),
-        Some((downstream_pair, downstream))
-    );
-    network.command_at(
-        reader,
-        json!({"type":"browse","roomId":room,"active":true}),
-        10_100,
-    );
-    let just_before = network.authority.expire(20_099);
-    network.deliver(just_before);
-    assert_eq!(
-        screen_input(&network, viewer, relay, screen),
-        Some((downstream_pair, downstream))
-    );
-    let deadline = network.authority.expire(20_100);
-    network.deliver(deadline);
     assert!(screen_input(&network, viewer, relay, screen).is_none());
     assert_eq!(
         screen_input(&network, reader, source, screen),

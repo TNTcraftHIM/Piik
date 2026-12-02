@@ -3116,16 +3116,16 @@ export class ChannelSession {
     const current = () => stage.current(selection);
     const id = selection.target.kind === "add" ? selection.target.id : crypto.randomUUID();
     const player = this.makeWatchPlayer(id, roomId, true, media, source.kind, "direct");
+    const candidate = stage.adoptHostWatch(selection, id, player);
     let canRetry = true;
     let committed = false;
     let startSocket: WebSocket | null = null;
     try {
-      stage.adoptHostWatch(selection, id, player);
       await player.ready(selection.controller.signal);
       const initial = await media.read();
       if (media instanceof HTMLVideoMedia && media.needsFinitePreview && !media.hasSeekableTimeline(initial.position))
         throw new Error("watch_source_inspection_unavailable");
-      stage.installHostWatch(selection, id, player);
+      stage.installHostWatch(candidate);
       this.patch({});
       const start = performance.now();
       const replaceId = selection.target.kind === "watch" ? selection.target.id : undefined;
@@ -3165,7 +3165,7 @@ export class ChannelSession {
         player.sourceUnavailable({ ...initial, paused: true });
         sourceUnavailable = true;
       }
-      stage.confirmHostWatch(selection, id, player);
+      stage.confirmHostWatch(candidate);
       committed = true;
       if (media instanceof PageSuppliedMedia) void media.page.hide().catch(() => {});
       this.activateWatchOwner(id, player);
@@ -3195,7 +3195,7 @@ export class ChannelSession {
     } finally {
       if (committed) stage.finishSelection(selection);
       else {
-        const release = stage.releaseHostWatch(selection, id, player, canRetry);
+        const release = stage.releaseHostWatch(candidate, canRetry);
         // Once submitted, this selection owns rollback. A replacement socket
         // reconciles orphaned activities when the room projects them.
         if (!player.stopRequested && startSocket && this.socket === startSocket) this.send({ type: "stop_watch", roomId, id });

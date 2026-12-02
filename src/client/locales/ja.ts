@@ -264,6 +264,7 @@ export const ja = {
   "screen.shareSettings": "共有設定",
   "screen.shareSettingsInRoom": "{room}の共有設定",
   "screen.switchRoomSource": "{room}のソースを切り替え",
+  "screen.shares": "{count} 件の共有",
   "screen.screenSharing": "画面共有",
   "screen.obsWaiting": "OBS を待っています",
   "screen.obsFailed": "OBS の入力に失敗しました",

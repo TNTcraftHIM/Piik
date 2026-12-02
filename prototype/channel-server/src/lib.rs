@@ -7,6 +7,8 @@ pub mod app_windows;
 mod backup;
 pub mod domain;
 pub mod web;
+#[doc(hidden)]
+pub mod outbound;
 
 use domain::Domain;
 use piik_channel_core::host::TransitKinds;
@@ -95,6 +97,7 @@ impl NativeService {
         let service_domain = domain.clone();
         let task = tokio::spawn(async move {
             let running = native::run_host(
+                native::Routing::OwnedListener,
                 config,
                 rooms,
                 Some(management),

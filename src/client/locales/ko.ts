@@ -265,6 +265,7 @@ export const ko = {
   "screen.shareSettings": "공유 설정",
   "screen.shareSettingsInRoom": "{room}의 공유 설정",
   "screen.switchRoomSource": "{room}에서 소스 전환",
+  "screen.shares": "공유 {count}개",
   "screen.screenSharing": "화면 공유",
   "screen.obsWaiting": "OBS 기다리는 중",
   "screen.obsFailed": "OBS 입력 실패",

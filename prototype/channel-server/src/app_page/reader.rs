@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{watch, Mutex, OnceCell};
 use uuid::Uuid;
 
 const MAX_MPD: usize = piik_channel_core::wire::WATCH_MEDIA_MANIFEST_BYTES;
@@ -95,7 +95,8 @@ pub struct OriginReader {
     pub root: Uuid,
     pub(super) context: MediaContext,
     stopped: watch::Receiver<bool>,
-    client: reqwest::Client,
+    direct_client: Arc<OnceCell<reqwest::Client>>,
+    external_client: Arc<OnceCell<reqwest::Client>>,
     resources: Mutex<BTreeMap<Uuid, Resource>>,
 }
 impl OriginReader {
@@ -141,10 +142,8 @@ impl OriginReader {
             root,
             context,
             stopped,
-            client: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .referer(false)
-                .build()?,
+            direct_client: Arc::default(),
+            external_client: Arc::default(),
             resources: Mutex::new(BTreeMap::from([(root, resource)])),
         });
         Ok(reader)
@@ -172,8 +171,19 @@ impl OriginReader {
             None
         };
         let response = loop {
-            let mut request = self
-                .client
+            let client = if piik_channel_native::proxy::is_loopback(&target) {
+                &self.direct_client
+            } else {
+                &self.external_client
+            };
+            let client = client.get_or_try_init(|| async {
+                crate::outbound::client(&target)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .referer(false)
+                    .build()
+                    .map_err(request_failure)
+            }).await?;
+            let mut request = client
                 .get(target.clone())
                 .header(reqwest::header::ACCEPT_ENCODING, "identity");
             if let Some(range) = &range {
@@ -926,6 +936,71 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn environment_proxy_redirect_detaches_source_cookie_and_dials_loopback_directly() -> Result<()> {
+        use std::process::Command;
+
+        if let Ok(proxy) = std::env::var("PIIK_TEST_PROXY_CHILD") {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let (mut context, _page, _) =
+                context("http://media.invalid/etc".into(), Format::File, Some(4));
+            let (_stop, stopped) = watch::channel(false);
+            context.cookies = Arc::new(|_| Box::pin(async { Ok(Some("fixture=synthetic".into())) }));
+            let reader = OriginReader::new(context, stopped)?;
+            let result = tokio::time::timeout(Duration::from_secs(3), reader.read_metadata(0, 4)).await??;
+            assert_eq!(result.bytes, b"test");
+            assert!(reader.direct_client.get().is_some());
+            assert!(reader.external_client.get().is_some());
+            assert_eq!(std::env::var("HTTP_PROXY")?, proxy);
+            return Ok(());
+        }
+
+        let origin = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let location = format!("http://{}/binary", origin.local_addr()?);
+        let origin_task = tokio::spawn(async move {
+            axum::serve(origin, Router::new().route("/binary", get(|request: Request| async move {
+                assert!(request.headers().get("cookie").is_none());
+                assert_eq!(request.headers()["range"], "bytes=0-3");
+                Response::builder().status(206).header("content-range", "bytes 0-3/4").body(Body::from("test")).unwrap()
+            }))).await
+        });
+
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let proxy_addr = format!("http://{}", proxy.local_addr()?);
+        let proxy_task = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+            let (mut socket, _) = proxy.accept().await?;
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await?);
+                ensure!(request.len() < 4096);
+            }
+            let request = String::from_utf8(request)?;
+            assert!(request.starts_with("GET http://media.invalid/etc HTTP/1.1\r\n"));
+            assert!(request.contains("cookie: fixture=synthetic\r\n"));
+            socket.write_all(format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ).as_bytes()).await?;
+            Result::<()>::Ok(())
+        });
+        let mut command = Command::new(std::env::current_exe()?);
+        for key in ["http_proxy", "https_proxy", "all_proxy", "no_proxy",
+                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "REQUEST_METHOD"] {
+            command.env_remove(key);
+        }
+        command.arg("environment_proxy_redirect_detaches_source_cookie_and_dials_loopback_directly")
+            .arg("--nocapture")
+            .env("HTTP_PROXY", &proxy_addr)
+            .env("PIIK_TEST_PROXY_CHILD", &proxy_addr);
+        let output = tokio::task::spawn_blocking(move || command.output()).await??;
+        origin_task.abort();
+        assert!(output.status.success(), "proxy child failed: {}{}",
+            String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        tokio::time::timeout(Duration::from_secs(1), proxy_task).await???;
+        Ok(())
+    }
+
     #[derive(Default)]
     struct LiveOrigin {
         file_size: std::sync::atomic::AtomicU64,
@@ -1155,9 +1230,7 @@ mod tests {
         );
         let (ctx, _page, _) = context(url.clone(), Format::File, Some(1000));
         let (_stop, stopped) = watch::channel(false);
-        let mut reader = OriginReader::new(ctx, stopped).unwrap();
-        Arc::get_mut(&mut reader).unwrap().client =
-            reqwest::Client::builder().no_proxy().build().unwrap();
+        let reader = OriginReader::new(ctx, stopped).unwrap();
         let error = reader.read_metadata(0, 16)
             .await
             .unwrap_err();

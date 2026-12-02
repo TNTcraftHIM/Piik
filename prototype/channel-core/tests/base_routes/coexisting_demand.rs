@@ -156,7 +156,7 @@ fn peer_watch_establishes_the_grant_after_both_provider_pair_reports() {
 }
 
 #[test]
-fn one_screen_reduces_two_decoded_outputs_while_another_stays_selected() {
+fn screen_limit_retires_excess_immediately_and_preserves_another_screen() {
     let mut net = RoomNetwork::new();
     let [a, b, c, x, y] = [(); 5].map(|_| Uuid::new_v4());
     let [as_, bs, cs, xs, _] = [a, b, c, x, y].map(|peer| join(&mut net, peer, None).0);
@@ -207,7 +207,7 @@ fn one_screen_reduces_two_decoded_outputs_while_another_stays_selected() {
     };
     assert_eq!(count(&net), 2);
     limit(&mut net, 1);
-    assert_eq!(count(&net), 2);
+    assert_eq!(count(&net), 1);
     assert_eq!(screen_input(&net, y, xs, sibling), Some(stable));
     let warm = publish(&mut net, b, &room, "screen");
     subscribe_screen(&mut net, c, warm);
@@ -219,11 +219,11 @@ fn one_screen_reduces_two_decoded_outputs_while_another_stays_selected() {
             screen_input(&net, peer, sender, picture).map(|binding| (peer, binding))
         })
         .expect("alternate flow");
-    assert!(!flow.selected);
+    assert!(flow.selected);
     command(
         &mut net,
         peer,
-        json!({"type":"flow_state","pairId":pair,"flowId":flow.id,"state":"switch_ready"}),
+        json!({"type":"flow_state","pairId":pair,"flowId":flow.id,"state":"decoded"}),
     );
     let sender = if peer == b { cs } else { bs };
     assert!(screen_input(&net, peer, sender, picture)
@@ -423,19 +423,9 @@ fn room_capacity_changes_apply_to_an_active_screen() {
     for viewer in &viewers[1..] {
         decode(&mut network, *viewer);
     }
-    let admitted = inputs(&network);
+    assert!(inputs(&network).iter().all(Option::is_some));
     update(&mut network, 1);
-    assert_eq!(inputs(&network), admitted);
-    for (now, remaining) in [(20_100, 2), (40_100, 1)] {
-        let effects = network.authority.expire(now);
-        network.deliver(effects);
-        let current = inputs(&network);
-        assert_eq!(current.iter().flatten().count(), remaining);
-        assert!(current
-            .iter()
-            .zip(admitted)
-            .all(|(input, old)| input.is_none() || *input == old));
-    }
+    assert_eq!(inputs(&network), [Some(first), None, None]);
 }
 
 #[test]

@@ -10,6 +10,7 @@ use crate::{
     },
 };
 use anyhow::{anyhow, bail, Result};
+pub use crate::proxy::Routing;
 use futures_util::{SinkExt, StreamExt};
 use piik_channel_core::{
     backup::OwnCredential,
@@ -34,18 +35,15 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    net::TcpStream,
     sync::{mpsc, oneshot, watch},
     time::{self, Instant},
 };
 use tokio_tungstenite::{
-    connect_async_tls_with_config,
     tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Error as SocketError, Message},
-    MaybeTlsStream, WebSocketStream,
+    WebSocketStream,
 };
 use uuid::Uuid;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Writer<'a> = dyn futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
     + Send
     + Unpin
@@ -867,10 +865,11 @@ pub async fn run(
     files: Vec<RoomFile>,
     stop: impl Future<Output = ()> + Send,
 ) -> Result<()> {
-    run_host(config, files, None, None, stop).await
+    run_host(Routing::Configured, config, files, None, None, stop).await
 }
 
 pub async fn run_host(
+    routing: Routing,
     config: Config,
     files: Vec<RoomFile>,
     hosting: Option<Hosting>,
@@ -898,7 +897,7 @@ pub async fn run_host(
         room_discovery: None,
     };
     let mut stop = std::pin::pin!(stop);
-    let result = session.drive(&mut stop).await;
+    let result = session.drive(&mut stop, routing).await;
     session.fail_pending_requests("hosting_stopped");
     let closed = session.release().await;
     #[cfg(feature = "capture")]
@@ -1074,7 +1073,9 @@ impl Session {
     async fn drive(
         &mut self,
         stop: &mut (impl Future<Output = ()> + Unpin),
+        routing: Routing,
     ) -> Result<()> {
+        let mut signaling = crate::proxy::Signaling::new(&self.config.url, routing)?;
         loop {
             #[cfg(feature = "capture")]
             self.retained.reap(false).await;
@@ -1086,27 +1087,12 @@ impl Session {
             let limits = WebSocketConfig::default()
                 .max_message_size(Some(piik_channel_core::wire::CHANNEL_MESSAGE_BYTES))
                 .max_frame_size(Some(piik_channel_core::wire::CHANNEL_MESSAGE_BYTES));
-            #[cfg(target_os = "android")]
-            let connector = {
-                use rustls_platform_verifier::BuilderVerifierExt;
-                let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-                    rustls::crypto::ring::default_provider(),
-                ))
-                .with_safe_default_protocol_versions()?
-                .with_platform_verifier()?
-                .with_no_client_auth();
-                Some(tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(
-                    config,
-                )))
-            };
-            #[cfg(not(target_os = "android"))]
-            let connector = None;
             let connecting = time::timeout(
                 Duration::from_secs(5),
-                connect_async_tls_with_config(request, Some(limits), true, connector),
+                signaling.connect(request, limits),
             );
             let Some(connection) = self.wait_unadmitted(connecting, stop).await? else { return Ok(()) };
-            if let Ok(Ok((mut socket, _))) = connection {
+            if let Ok(Ok(mut socket)) = connection {
                 let join = Command::Join {
                     snapshot_form: Default::default(),
                     version: PRODUCT_VERSION,
@@ -3835,7 +3821,10 @@ async fn write_frame(socket: &mut Writer<'_>, frame: Message) -> Result<()> {
 
 // The acknowledged Leave retires domain resources before dropping a socket that
 // may still contain unread state. Otherwise a TCP reset can overtake that command.
-async fn leave(socket: &mut Socket) {
+async fn leave<S>(socket: &mut WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin,
+{
     let _ = time::timeout(Duration::from_secs(5), async {
         write(socket, &Command::Leave, Some("native-leave")).await?;
         while let Some(message) = socket.next().await {

@@ -29,6 +29,10 @@ impl RelayLimits {
         if endpoint == source {
             return self.source_direct_limit.unwrap_or(self.default);
         }
+        self.relay_limit(endpoint)
+    }
+
+    pub fn relay_limit(&self, endpoint: Uuid) -> usize {
         self.overrides.get(&endpoint).copied().unwrap_or(self.default)
     }
 }
@@ -867,21 +871,10 @@ impl Plan {
         });
     }
 
-    /// Necessary reductions in deterministic child order. Select a feasible
-    /// move before binding the next operation to its child and deadline.
-    pub fn capacity_children(
-        &self,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) -> Vec<Uuid> {
+    pub fn within_capacity(&self, helpers: &BTreeMap<Uuid, Uuid>, limits: &RelayLimits) -> bool {
         self.parents
             .iter()
-            .filter_map(|(child, parent)| {
-                (helpers.get(child) != Some(parent)
-                    && !self.admitted_output(*parent, *child, helpers, limits))
-                .then_some(*child)
-            })
-            .collect()
+            .all(|(child, parent)| self.admitted_output(*parent, *child, helpers, limits))
     }
 
     pub fn mark_ready(&mut self, child: Uuid, parent: Uuid, proof: Readiness) -> bool {

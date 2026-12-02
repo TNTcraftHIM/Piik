@@ -192,6 +192,22 @@ that listener. `/` opens the frontend. Missing assets
 and unknown API paths return 404. Vite is only the development server; the
 deployed frontend requires no Node runtime.
 
+### Native outbound proxies
+
+Native site verification, release metadata, watch-media HTTP requests and room
+signaling use HTTP(S) proxies from `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
+(with lowercase variants) and the matcher's `NO_PROXY` exclusions. Secure
+signaling uses the HTTPS proxy setting. Windows also reads an enabled manual
+proxy with one server address and supported override entries. PAC, per-scheme
+Windows server lists, the Windows `<local>` token and SOCKS are outside this
+support.
+
+Loopback URLs connect directly. The Server's connection to its own listener
+also connects directly when bound to an explicit LAN address. Browser and
+WebView networking, media UDP and the public-tunnel helper keep their own
+network settings.
+
+
 ### Public origin and UDP
 
 Use the [Compose file](../../deploy/container/compose.yaml) and

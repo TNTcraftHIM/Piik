@@ -30,4 +30,4 @@ it("binds a package revision to its exact clean checkout", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 15_000); // Real Git subprocesses share the runner with the rest of the suite.

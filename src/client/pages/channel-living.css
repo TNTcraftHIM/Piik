@@ -399,7 +399,7 @@
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-sidebar-browse { scrollbar-width: none; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) :is(.c3-living-actions, .c3-identity) { align-items: center; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { justify-content: center; padding-inline: 0; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-share-dock > .c3-share-feedback > .c3-share-actions { justify-content: center; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-share-list-inline > .c3-share-feedback > .c3-share-actions { justify-content: center; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .c3-voice-entry {
   flex-flow: column nowrap;
   gap: 4px;

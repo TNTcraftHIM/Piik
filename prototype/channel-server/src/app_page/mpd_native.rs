@@ -64,7 +64,8 @@ impl OriginReader {
             root: Uuid::new_v4(),
             context: self.context.clone(),
             stopped,
-            client: self.client.clone(),
+            direct_client: self.direct_client.clone(),
+            external_client: self.external_client.clone(),
             resources: Mutex::new(BTreeMap::new()),
         });
         reader.source_operation(async {

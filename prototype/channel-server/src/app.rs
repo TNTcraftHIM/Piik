@@ -160,6 +160,16 @@ struct Registry {
     local: Option<LocalSite>,
 }
 impl Registry {
+    fn owned_loopback(&self, site: &str) -> Option<&str> {
+        self.local
+            .as_ref()
+            .filter(|local| {
+                matches!(local.mode, hosted::Mode::Local)
+                    && local.invitation().as_deref() == Some(site)
+            })
+            .map(|local| local.origin.as_str())
+    }
+
     fn permission(&self, site: &str) -> Option<&Arc<Permission>> {
         self.local
             .as_ref()
@@ -323,8 +333,12 @@ impl App {
             let (commands, receiver) = mpsc::channel(64);
             let (ready, admitted) = watch::channel(None);
             let (stop, mut stopped) = watch::channel(false);
+            let (dial_origin, routing) = match registry.owned_loopback(site) {
+                Some(origin) => (origin, session::Routing::OwnedListener),
+                None => (site, session::Routing::Configured),
+            };
             let config = session::Config {
-                url: format!("{}/prototype/channel", site.replacen("http", "ws", 1)),
+                url: format!("{}/prototype/channel", dial_origin.replacen("http", "ws", 1)),
                 origin: site.to_owned(),
                 name,
                 credential: Some(credential.clone()),
@@ -349,6 +363,7 @@ impl App {
                 ready,
             };
             let task = tokio::spawn(session::run_host(
+                routing,
                 config,
                 vec![],
                 Some(management),
@@ -1019,21 +1034,25 @@ async fn delete_bookmark(State(app): State<Arc<App>>, Path(id): Path<Uuid>) -> A
 async fn verify_launcher_site(app: &App, origin: &str) -> std::result::Result<(), (StatusCode, Json<Value>)> {
     // An active LAN listener and the loopback listener serve the same App-owned domain.
     // Its ephemeral HTTPS certificate belongs to that listener only.
-    let local = app.registry.lock().await.local.as_ref()
-        .filter(|local| matches!(local.mode, hosted::Mode::Local) && local.invitation().as_deref() == Some(origin))
-        .map(|local| local.origin.clone());
+    let local = app
+        .registry
+        .lock()
+        .await
+        .owned_loopback(origin)
+        .map(str::to_owned);
     verify_site(local.as_deref().unwrap_or(origin)).await
 }
 
 async fn verify_site(origin: &str) -> std::result::Result<(), (StatusCode, Json<Value>)> {
     let unavailable = || (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"site_unavailable"})));
     let mismatch = || (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":"not_piik_site"})));
-    let client = reqwest::Client::builder()
+    let target = url::Url::parse(&format!("{origin}/healthz")).map_err(|_| unavailable())?;
+    let client = crate::outbound::client(&target)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(IO_TIMEOUT)
         .build()
         .map_err(|_| unavailable())?;
-    let mut response = client.get(format!("{origin}/healthz")).send().await.map_err(|_| unavailable())?;
+    let mut response = client.get(target).send().await.map_err(|_| unavailable())?;
     if response.status() == StatusCode::NOT_FOUND {
         return Err(mismatch());
     }
@@ -4092,7 +4111,13 @@ mod lifecycle_tests {
         let domain = crate::domain::Domain::open(
             &directory.path().join("domain"), Some("owner"), site_origin.clone(), Some(lan_origin.clone()), vec![],
         ).unwrap();
-        let site = tokio::spawn(domain.serve_with_https(site_listener, Some(lan), Router::new(), std::future::pending()));
+        let serving = domain.clone();
+        let site = tokio::spawn(serving.serve_with_https(
+            site_listener,
+            Some(lan),
+            Router::new(),
+            std::future::pending(),
+        ));
         let mut sites = sites::Sites::open(directory.path()).unwrap();
         let permission = Arc::new(Permission::new(sites.approve(remote, true, false).unwrap()));
         sites
@@ -4403,7 +4428,7 @@ mod lifecycle_tests {
         // The very same self-signed entry is unavailable externally and verifiable while App-owned.
         assert_eq!(verify_site(&lan_origin).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
         app.registry.lock().await.local = Some(LocalSite {
-            origin: site_origin.clone(), domain: test_site(&site_origin, &lan_origin),
+            origin: site_origin.clone(), domain: domain.clone(),
             mode: hosted::Mode::Local,
             permission: Arc::new(Permission::new(Uuid::new_v4())),
         });
@@ -4414,6 +4439,73 @@ mod lifecycle_tests {
             assert_eq!(response.status(), StatusCode::OK);
         }
         assert_eq!(navigations.lock().unwrap().last(), Some(&lan_origin));
+        use tokio_tungstenite::{
+            connect_async,
+            tungstenite::{client::IntoClientRequest, Message},
+        };
+        let mut request = format!(
+            "{}/prototype/channel",
+            site_origin.replacen("http", "ws", 1)
+        )
+        .into_client_request()
+        .unwrap();
+        request
+            .headers_mut()
+            .insert("Origin", lan_origin.parse().unwrap());
+        let (mut browser, _) = connect_async(request).await.unwrap();
+        browser
+            .send(Message::Text(
+                json!({
+                    "type": "join",
+                    "canUsePeerTransport": true,
+                    "major": piik_channel_core::PRODUCT_VERSION.major,
+                    "minor": piik_channel_core::PRODUCT_VERSION.minor,
+                    "name": "Owner",
+                    "ownerKey": "owner",
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        let payload = tokio::time::timeout(IO_TIMEOUT, browser.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        let welcome: Value = serde_json::from_str(&payload).unwrap();
+        let credential = welcome["credential"]
+            .as_str()
+            .expect("owner Welcome")
+            .to_owned();
+        let (channel, user) = domain.identity();
+        let lan_permission = Arc::new(Permission::new(Uuid::new_v4()));
+        {
+            let mut registry = app.registry.lock().await;
+            assert!(registry
+                .owned_loopback("https://other-lan.invalid")
+                .is_none());
+            registry
+                .approvals
+                .insert(lan_origin.clone(), lan_permission.clone());
+        }
+        tokio::time::timeout(
+            IO_TIMEOUT,
+            app.hello(
+                &lan_origin,
+                &lan_permission,
+                channel,
+                user,
+                credential,
+                "Owner".into(),
+            ),
+        )
+        .await
+        .expect("approved LAN origin admits over the owned listener")
+        .unwrap();
+        app.shutdown().await;
         site.abort();
         let _ = site.await;
         server.abort();

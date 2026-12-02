@@ -1554,6 +1554,16 @@ impl RoomRuntime {
         }) {
             *reserved.entry((flow.sender, flow.receiver)).or_default() += 1;
         }
+        // Over-budget reservations cannot protect one another across screens.
+        // Rebuild only those senders' reservations in publication order.
+        let mut reserved_outputs = BTreeMap::<Uuid, usize>::new();
+        for &(sender, _) in reserved.keys() {
+            *reserved_outputs.entry(sender).or_default() += 1;
+        }
+        let over_budget: BTreeSet<_> = reserved_outputs.into_iter()
+            .filter_map(|(sender, count)| (count > limits.relay_limit(sender)).then_some(sender))
+            .collect();
+        reserved.retain(|(sender, _), _| !over_budget.contains(sender));
         for (id, publication) in &mut self.publications {
             publication.retain_sessions(&routable);
             let helpers = self
@@ -1577,7 +1587,9 @@ impl RoomRuntime {
             }
             if publication.info.kind == Kind::Screen {
                 for flow in publication.relay_flows(&helpers) {
-                    *reserved.get_mut(&(flow.sender, flow.receiver)).unwrap() -= 1;
+                    if !over_budget.contains(&flow.sender) {
+                        *reserved.get_mut(&(flow.sender, flow.receiver)).unwrap() -= 1;
+                    }
                 }
             }
             let mut screen_limits = limits.clone();
@@ -1615,7 +1627,6 @@ impl RoomRuntime {
                 publication.collect_frontiers(&subscribers, &neighbors, &offered(&new_relays, carried), &helpers,
                     &screen_limits, &mut self.delivery_frontiers);
             }
-            publication.bound_screen_preparation(&screen_limits, &helpers);
             if publication.info.kind == Kind::Screen {
                 for flow in publication.relay_flows(&helpers) {
                     *reserved.entry((flow.sender, flow.receiver)).or_default() += 1;
@@ -1983,6 +1994,16 @@ mod tests {
         assert!(old
             .values()
             .all(|old| room.flows().any(|flow| flow.id == old.id && flow.selected)));
+        let mut reduced = room.clone();
+        reduced.set_default_relay_capacity(1);
+        reduced.reconcile_with_pairs(&endpoints, 3, &pairs);
+        assert_eq!(reduced.flows().filter(|f| f.sender == id(3)).count(), 1);
+        assert!(old.values().all(|old| reduced.flows().any(|f| f.id == old.id && f.selected)));
+        let retired = &trial[&id(5)];
+        assert_eq!(
+            reduced.flow_state(retired.id, retired.receiver, retired.sender, FlowState::Forwardable, 3, &BTreeSet::new()),
+            Err("unassigned_flow"),
+        );
         for flow in trial.values() {
             room.flow_state(
                 flow.id,
@@ -2651,11 +2672,10 @@ mod tests {
     }
 
     #[test]
-    fn paused_screen_releases_relay_capacity_for_another_screen() {
+    fn paused_screen_applies_relay_limits_immediately() {
         let id = Uuid::from_u128;
         let (relay, publisher, first, second) = (id(2), id(3), id(10), id(20));
         let reduction_at = 10;
-        let deadline = reduction_at + SCREEN_PREPARE_MS;
         let pairs = confirmed_pairs(&[(3, 1), (1, 2), (2, 4), (2, 5), (2, 6)]);
 
         for pause_before_reduction in [false, true] {
@@ -2701,12 +2721,10 @@ mod tests {
             if !pause_before_reduction {
                 room.set_paused(publisher, first, true).unwrap();
             }
-            assert_eq!(
-                room.next_route_deadline(),
-                Some(deadline),
-                "pause before reduction: {pause_before_reduction}"
-            );
-
+            assert_eq!(room.next_route_deadline(), None);
+            assert!(!room.flows().any(|flow| {
+                flow.publication_id == first && flow.sender == relay && flow.receiver == id(6)
+            }));
             room.publish(
                 endpoints[&id(1)].member,
                 id(1),
@@ -2724,20 +2742,12 @@ mod tests {
                     flow.publication_id == second && flow.sender == relay && flow.receiver == id(5)
                 })
             };
-            room.reconcile_with_pairs(&endpoints, deadline - 1, &pairs);
+            room.reconcile_with_pairs(&endpoints, reduction_at + 1, &pairs);
             assert!(room.flows().any(|flow| {
                 flow.publication_id == first && flow.sender == relay && flow.receiver == id(4)
             }));
             assert!(!second_can_reach_viewer(&room));
 
-            room.reconcile_with_pairs(&endpoints, deadline, &pairs);
-            // Keep one downstream on the paused screen and make one slot available.
-            room.set_relay_capacity(relay_member, relay, Some(2)).unwrap();
-            room.reconcile_with_pairs(&endpoints, deadline + 1, &pairs);
-            assert!(
-                second_can_reach_viewer(&room),
-                "pause before reduction: {pause_before_reduction}"
-            );
         }
     }
 
@@ -3133,12 +3143,19 @@ mod tests {
         room.failed_pair(d, b);
         room.reconcile_with_pairs(&endpoints, 6, &pairs);
         assert!(!room.flows().any(|f| f.sender == a && f.receiver == b));
-        room.set_relay_capacity(member(a), a, Some(0)).unwrap();
+        room.set_relay_capacity(member(a), a, Some(2)).unwrap();
         room.reconcile_with_pairs(&endpoints, 7, &pairs);
-        assert!(room
-            .flows()
-            .any(|flow| flow.id == output.id && flow.selected));
-        room.reconcile_with_pairs(&endpoints, 7 + SCREEN_PREPARE_MS, &pairs);
+        assert!(room.flows().any(|f| f.sender == a && f.receiver == b));
+
+        room.set_relay_capacity(member(a), a, Some(1)).unwrap();
+        room.reconcile_with_pairs(&endpoints, 8, &pairs);
+        let outputs: Vec<_> = room.flows().filter(|f| f.sender == a).collect();
+        assert_eq!(outputs.len(), 2);
+        assert!(outputs.iter().all(|f| f.receiver == c));
+        assert!(outputs.iter().any(|f| f.id == output.id));
+
+        room.set_relay_capacity(member(a), a, Some(0)).unwrap();
+        room.reconcile_with_pairs(&endpoints, 9, &pairs);
         assert!(!room
             .flows()
             .any(|flow| flow.sender == a && flow.receiver == c));
@@ -3384,7 +3401,7 @@ mod tests {
     }
 
     #[test]
-    fn capacity_reduction_moves_a_feasible_sibling_and_releases_abandoned_reservations() {
+    fn voice_uses_the_new_room_default_on_the_next_plan() {
         let id = Uuid::from_u128;
         let endpoints: BTreeMap<_, _> = (1..=5)
             .map(|value| {
@@ -3444,288 +3461,42 @@ mod tests {
             )
             .unwrap();
         }
-        let old: BTreeSet<_> = room.flows().map(|flow| flow.id).collect();
-        assert!(!old.is_empty());
+        let outputs = |room: &RoomRuntime| {
+            room.flows().filter(|f| f.sender == id(1) && f.publication_id == id(21)).count()
+        };
+        let sibling = room.flows().find(|f| f.publication_id == id(25) && f.receiver == id(2)).unwrap();
+        assert_eq!(outputs(&room), 3);
         room.set_default_relay_capacity(2);
         room.reconcile_with_pairs(&endpoints, 10, &pairs);
-        let deadline = room.next_route_deadline();
-        assert!(deadline.is_some());
-        assert!(room.flows().all(|flow| flow.selected));
+        assert_eq!(outputs(&room), 2);
+        assert_eq!(room.next_route_deadline(), None);
         pairs.insert((id(3), id(5)));
         room.reconcile_with_pairs(&endpoints, 11, &pairs);
-        let abandoned = room.flows().find(|flow| !flow.selected).unwrap();
+        assert_eq!(outputs(&room), 2);
+        assert!(room.flows().all(|flow| flow.selected));
+        assert!(room.flows().any(|f| f.id == sibling.id));
         room.set_default_relay_capacity(3);
         room.reconcile_with_pairs(&endpoints, 12, &pairs);
-        assert!(room.flows().all(|flow| flow.selected));
-        assert_eq!(
-            room.flows().map(|flow| flow.id).collect::<BTreeSet<_>>(),
-            old
-        );
-        assert_eq!(
-            room.flow_state(
-                abandoned.id,
-                abandoned.receiver,
-                abandoned.sender,
-                FlowState::Forwardable,
-                12,
-                &BTreeSet::new()
-            ),
-            Err("unassigned_flow")
-        );
-        room.set_default_relay_capacity(2);
-        room.reconcile_with_pairs(&endpoints, 22, &pairs);
-        let replacement = room
-            .flows()
-            .find(|flow| !flow.selected)
-            .expect("the publication needs media proof on its replacement path");
-        assert_eq!(
-            (
-                replacement.publication_id,
-                replacement.sender,
-                replacement.receiver
-            ),
-            (id(21), id(5), id(3))
-        );
-        assert!(old
-            .iter()
-            .all(|id| room.flows().any(|flow| flow.id == *id && flow.selected)));
-        for flow in room
-            .flows()
-            .filter(|flow| !flow.selected)
-            .collect::<Vec<_>>()
-        {
-            room.flow_state(
-                flow.id,
-                flow.receiver,
-                flow.sender,
-                FlowState::Forwardable,
-                23,
-                &BTreeSet::new(),
-            )
-            .unwrap();
-        }
-        room.reconcile_with_pairs(&endpoints, 24, &pairs);
-
-        assert!(!room.flows().any(|flow| !flow.selected));
-        assert!(room
-            .flows()
-            .any(|flow| flow.id == replacement.id && flow.selected));
-        assert_eq!(
-            room.flows().filter(|flow| flow.receiver == id(3)).count(),
-            2
-        );
-        assert_ne!(replacement.id, abandoned.id);
-        assert!(room.flows().any(|flow| flow.publication_id == id(25)
-            && flow.sender == id(1)
-            && flow.receiver == id(3)));
+        assert_eq!(outputs(&room), 3);
     }
 
     #[test]
-    fn reduction_selection_keeps_existing_operations_and_picture_proof() {
-        let id = Uuid::from_u128;
-        for multiple_parents in [false, true] {
-            let count = if multiple_parents { 7 } else { 5 };
-            let all: BTreeSet<_> = (1..=count).map(id).collect();
-            let mut limits = RelayLimits {
-                fallback: None,
-                shared: Default::default(),
-                source_direct_limit: None,
-                default: 3,
-                overrides: if multiple_parents {
-                    [(id(3), 0), (id(4), 0), (id(5), 0), (id(6), 0), (id(7), 2)].into()
-                } else {
-                    [(id(2), 1), (id(3), 0), (id(4), 0), (id(5), 2)].into()
-                },
-            };
-            let mut picture = Publication::new(PublicationInfo {
-                screen: Some(crate::wire::ScreenInfo {
-                    predecessor: None,
-                    direct_limit: None,
-                    source: Default::default(),
-                    title: None,
-                }),
-                id: id(10),
-                room_id: "capacity".into(),
-                session_id: id(1),
-                user_id: id(1),
-                kind: Kind::Screen,
-                paused: false,
-                audience: Vec::new(),
-                video_settings: screen_settings(),
-            });
-            let helpers = BTreeMap::new();
-            let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
-            let origin_edges = [(1, 2), (1, 3), (1, 4), (2, 5)];
-            let extra_edges = if multiple_parents {
-                &[(2, 6), (2, 7)][..]
-            } else {
-                &[]
-            };
-            for &(a, b) in origin_edges.iter().chain(extra_edges) {
-                neighbors.entry(id(a)).or_default().insert(id(b));
-                neighbors.entry(id(b)).or_default().insert(id(a));
-            }
-            let requested: BTreeSet<_> = (2..=count).map(id).collect();
-            for requested in [
-                [id(2), id(3), id(4)].into_iter().collect(),
-                requested.clone(),
-            ] {
-                picture.reconcile(
-                    &BTreeSet::new(),
-                    &requested,
-                    &all,
-                    &all,
-                    &helpers,
-                    &limits,
-                    &neighbors,
-                    0,
-                );
-                for flow in picture.flows().collect::<Vec<_>>() {
-                    picture.flow_state(
-                        flow.id,
-                        flow.receiver,
-                        flow.sender,
-                        FlowState::Decoded,
-                        1,
-                        &BTreeSet::new(),
-                    );
-                }
-            }
-            let old: BTreeMap<_, _> = picture
-                .flows()
-                .map(|flow| (flow.receiver, flow.id))
-                .collect();
-            limits.default = 2;
-            let expected = if multiple_parents {
-                (id(7), id(5))
-            } else {
-                (id(5), id(3))
-            };
-            neighbors.entry(expected.0).or_default().insert(expected.1);
-            neighbors.entry(expected.1).or_default().insert(expected.0);
-            picture.reconcile(
-                &BTreeSet::new(),
-                &requested,
-                &all,
-                &all,
-                &helpers,
-                &limits,
-                &neighbors,
-                10,
-            );
-            let candidate = picture.flows().find(|flow| !flow.selected).unwrap();
-            assert_eq!((candidate.sender, candidate.receiver), expected);
-            let deadline = picture.deadline();
-            picture.reconcile(
-                &BTreeSet::new(),
-                &requested,
-                &all,
-                &all,
-                &helpers,
-                &limits,
-                &neighbors,
-                1_000,
-            );
-            assert_eq!(picture.deadline(), deadline);
-            assert!(picture
-                .flows()
-                .any(|flow| flow.id == candidate.id && !flow.selected));
-            picture.flow_state(
-                candidate.id,
-                candidate.receiver,
-                candidate.sender,
-                FlowState::Decoded,
-                1_001,
-                &BTreeSet::new(),
-            );
-            assert!(picture
-                .flows()
-                .any(|flow| flow.id == old[&candidate.receiver] && flow.selected));
-            picture.flow_state(
-                candidate.id,
-                candidate.receiver,
-                candidate.sender,
-                FlowState::SwitchReady,
-                1_002,
-                &BTreeSet::new(),
-            );
-            picture.reconcile(
-                &BTreeSet::new(),
-                &requested,
-                &all,
-                &all,
-                &helpers,
-                &limits,
-                &neighbors,
-                1_003,
-            );
-            assert!(picture
-                .flows()
-                .any(|flow| flow.id == candidate.id && flow.selected));
-            for (&receiver, &old) in &old {
-                if receiver == candidate.receiver {
-                    continue;
-                }
-                assert!(picture.flows().any(|flow| flow.id == old && flow.selected));
-            }
-        }
-    }
-
-    #[test]
-    fn relay_reduction_uses_the_picture_switch_proof_and_preserves_the_viewer() {
+    fn reduced_relay_output_retires_before_the_replacement_proves_picture() {
         let id = Uuid::from_u128;
         let (mut room, endpoints) = screen_room();
         let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 4)]);
         for flow in room.flows().collect::<Vec<_>>() {
-            room.flow_state(
-                flow.id,
-                flow.receiver,
-                flow.sender,
-                FlowState::Decoded,
-                1,
-                &BTreeSet::new(),
-            )
-            .unwrap();
+            room.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, 1, &BTreeSet::new()).unwrap();
         }
         let old = room.flows().find(|flow| flow.receiver == id(4)).unwrap();
-        room.set_relay_capacity(endpoints[&id(2)].member, id(2), Some(0))
-            .unwrap();
-        room.set_relay_capacity(endpoints[&id(3)].member, id(3), Some(0))
-            .unwrap();
-        room.reconcile_with_pairs(&endpoints, 2, &pairs);
-        let candidate = room
-            .flows()
-            .find(|flow| flow.publication_id == id(10) && flow.receiver == id(4) && !flow.selected)
-            .unwrap();
-        assert_eq!(candidate.sender, id(3), "the publication origin uses the room default even when its personal relay override is zero");
-        for state in [FlowState::Forwardable, FlowState::Decoded] {
-            room.flow_state(
-                candidate.id,
-                candidate.receiver,
-                candidate.sender,
-                state,
-                3,
-                &BTreeSet::new(),
-            )
-            .unwrap();
-            assert!(room.flows().any(|flow| flow.id == old.id && flow.selected));
+        for relay in [id(2), id(3)] {
+            room.set_relay_capacity(endpoints[&relay].member, relay, Some(0)).unwrap();
         }
-        room.flow_state(
-            candidate.id,
-            candidate.receiver,
-            candidate.sender,
-            FlowState::SwitchReady,
-            4,
-            &BTreeSet::new(),
-        )
-        .unwrap();
-        room.reconcile_with_pairs(&endpoints, 5, &pairs);
-        assert!(room
-            .flows()
-            .any(|flow| flow.id == candidate.id && flow.selected));
-        assert!(!room
-            .flows()
-            .any(|flow| flow.publication_id == id(10) && flow.sender == id(2)));
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        let replacement = room.flows().find(|flow| flow.receiver == id(4)).unwrap();
+        assert_eq!(replacement.sender, id(3), "a source uses the room default even with a personal relay override of zero");
+        assert!(replacement.selected && replacement.proof.is_none());
+        assert!(!room.flows().any(|flow| flow.id == old.id || flow.sender == id(2)));
         assert!(room.subscriptions(id(4)).contains(&id(10)));
     }
 
@@ -3764,7 +3535,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_relay_limit_retires_an_excess_branch_at_its_deadline_but_allows_own_voice() {
+    fn zero_relay_limit_retires_the_branch_immediately_but_allows_own_voice() {
         let id = Uuid::from_u128;
         let (mut room, endpoints) = screen_room();
         let pairs = screen_room_pairs();
@@ -3798,15 +3569,12 @@ mod tests {
         )
         .unwrap();
         room.reconcile_with_pairs(&endpoints, 10, &pairs);
-        assert!(room
-            .flows()
-            .any(|flow| flow.publication_id == id(10) && flow.sender == id(2) && flow.selected));
+
         assert!(
             room.flows()
                 .any(|flow| flow.publication_id == id(20) && flow.sender == id(2)),
             "zero rejects relaying others, not originating voice"
         );
-        room.reconcile_with_pairs(&endpoints, 20_010, &pairs);
         assert!(!room
             .flows()
             .any(|flow| flow.publication_id == id(10) && flow.sender == id(2)));
