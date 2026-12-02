@@ -893,17 +893,11 @@ impl RoomRuntime {
             return Ok(());
         }
         self.validate_watch_byte_source(member, byte_source.as_ref(), endpoints)?;
-        let previous = self
-            .watch_activities
-            .iter()
-            .find_map(|(id, activity)| (activity.session_id == session).then_some(*id));
-        if replace_id.is_some() && replace_id != previous {
-            return Err("watch_identity_conflict");
-        }
-        if let Some(previous) = previous {
-            if replace_id.is_some() {
-                self.handoff(ViewSource::Watch(previous), ViewSource::Watch(id));
+        if let Some(previous) = replace_id {
+            if self.watch_owner(previous) != Some(session) {
+                return Err("watch_identity_conflict");
             }
+            self.handoff(ViewSource::Watch(previous), ViewSource::Watch(id));
             self.stop_watch(member, session, previous)?;
         }
         self.watch_activities.insert(
@@ -1133,9 +1127,11 @@ impl RoomRuntime {
                     .source = source;
             }
         } else {
-            if self.publications.values().any(|publication| {
-                publication.info.session_id == session && publication.info.kind == kind
-            }) {
+            if kind == Kind::Voice
+                && self.publications.values().any(|publication| {
+                    publication.info.session_id == session && publication.info.kind == Kind::Voice
+                })
+            {
                 return Err("source_already_published");
             }
             self.publications.insert(
@@ -1265,13 +1261,6 @@ impl RoomRuntime {
             .ok_or("source_unavailable")?;
         if target.member.user_id != publication.user_id {
             return Err("forbidden");
-        }
-        if self.publications.values().any(|other| {
-            other.info.id != id
-                && other.info.session_id == to_session
-                && other.info.kind == Kind::Screen
-        }) {
-            return Err("source_already_published");
         }
         self.publications
             .get_mut(&id)
@@ -2354,12 +2343,24 @@ mod tests {
         room.command(viewer, id(2), watch(id(5)), &endpoints)
             .unwrap();
         let source = endpoints[&id(3)].member;
+        room.publish(
+            source,
+            id(3),
+            id(11),
+            Kind::Screen,
+            screen_settings(),
+            Some(crate::wire::ScreenSource::default()),
+        )
+        .unwrap();
+        room.subscribe(endpoints[&id(1)].member, id(1), id(11), true, None)
+            .unwrap();
         let check_audience = |room: &RoomRuntime, helper: Option<Uuid>| {
-            let publication = room
-                .snapshot(source, id(3))
-                .unwrap()
-                .publications
-                .into_iter()
+            let snapshot = room.snapshot(source, id(3)).unwrap();
+            let sibling = snapshot.publications.iter().find(|p| p.id == id(11)).unwrap();
+            assert_eq!(sibling.audience.len(), 1);
+            assert_eq!(sibling.audience[0].session_id, id(1));
+            assert_eq!(sibling.audience[0].helper_session_id, None);
+            let publication = snapshot.publications.iter()
                 .find(|p| p.id == id(10))
                 .unwrap();
             assert_eq!(publication.audience.len(), 2);
@@ -2388,7 +2389,9 @@ mod tests {
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         assert!(room
             .flows()
-            .any(|flow| flow.sender == id(5) || flow.receiver == id(5)));
+            .any(|flow| flow.publication_id == id(10) && flow.receiver == id(5)));
+        assert!(room.flows().any(|flow| flow.publication_id == id(11)
+            && flow.sender == id(3) && flow.receiver == id(1)));
         endpoints.get_mut(&id(5)).unwrap().connected = false;
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert_eq!(
@@ -4867,11 +4870,10 @@ mod tests {
             Some(crate::wire::ScreenSource::default()),
         )
         .unwrap();
-        assert_eq!(
-            room.transfer_source(source, id(3), id(10), id(5), &endpoints),
-            Err("source_already_published")
-        );
-        assert_eq!(room.publication(id(10)).unwrap().session_id, id(3));
+        room.transfer_source(source, id(3), id(10), id(5), &endpoints)
+            .unwrap();
+        assert_eq!(room.publication(id(10)).unwrap().session_id, id(5));
+        assert_eq!(room.publication(id(11)).unwrap().session_id, id(5));
         assert!(room
             .snapshot(endpoints[&id(4)].member, id(4))
             .unwrap()

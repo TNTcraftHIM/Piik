@@ -14,10 +14,10 @@ maintenance line.
 ### Active work
 
 - [ ] **Several shares from one participant.** Implement independent share
-  instances through the Core, Native/App, page stage and controls under the
+  instances through Native/App, page stage and controls under the
   [activity model](./research/channel-network-design.md#activity-and-lifecycle).
-  Confirm the system-sound picker scope and treatment of distinct mixes before
-  changing audio ownership. An add or failed switch preserves unrelated shares.
+  Apply the scoped sound choices in the picker. An add or failed switch
+  preserves unrelated shares.
 
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,

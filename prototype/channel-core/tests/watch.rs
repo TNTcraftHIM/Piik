@@ -324,46 +324,58 @@ fn watch_disconnect_recovers_until_session_expiry() {
 #[test]
 fn replacing_watch_validates_before_retiring_source_and_viewers() {
     let (mut net, owner, viewer, room) = setup();
-    let old = Uuid::new_v4();
+    let sibling = Uuid::from_u128(1);
+    let old = Uuid::from_u128(2);
     let next = Uuid::new_v4();
-    net.command(owner, start(&room, old));
-    net.command(
-        viewer,
-        json!({"type":"join_watch","roomId":room,"id":old,"mode":"direct"}),
-    );
+    for id in [sibling, old] {
+        net.command(owner, start(&room, id));
+        net.command(
+            viewer,
+            json!({"type":"join_watch","roomId":room,"id":id,"mode":"direct"}),
+        );
+    }
+    let before = net.state(viewer);
+    assert_eq!(before.watch_activities.len(), 2);
+    assert_eq!(before.watch_subscriptions.len(), 2);
+    let activities = json!(before.watch_activities);
+    let subscriptions = before.watch_subscriptions.clone();
     let mut replacement = start(&room, next);
+    replacement["replaceId"] = json!(old);
     replacement["source"] =
         json!({"kind":"website","url":"https://example.com/watch","mediaUrl":"javascript:bad"});
     error(net.command(owner, replacement.clone()), "invalid_watch_url");
-    assert_eq!(
-        net.state(viewer)
-            .watch_subscriptions
-            .iter()
-            .map(|s| s.id)
-            .collect::<Vec<_>>(),
-        vec![old]
-    );
-    assert_eq!(net.state(viewer).watch_activities[0].id, old);
     replacement["source"]["mediaUrl"] = json!("https://example.com/next.mp4");
-    replacement["replaceId"] = json!(Uuid::new_v4());
-    error(net.command(owner, replacement.clone()), "watch_identity_conflict");
-    assert_eq!(net.state(viewer).watch_subscriptions[0].id, old);
-    replacement["replaceId"] = json!(old);
-    let expected_source = replacement["source"].clone();
+    error(net.command(viewer, replacement.clone()), "watch_identity_conflict");
     let mut conflict = replacement.clone();
     conflict["id"] = json!(old);
     error(net.command(owner, conflict), "watch_identity_conflict");
-    ready(net.command_at(owner, replacement, 6000), 6000);
-    assert_eq!(
-        serde_json::to_value(&net.state(viewer).watch_activities[0].source).unwrap(),
-        expected_source
-    );
-    assert!(net.state(viewer).watch_subscriptions.is_empty());
-    assert_eq!(net.state(viewer).watch_activities.len(), 1);
-    assert_eq!(net.state(viewer).watch_activities[0].predecessor, Some(ViewSource::Watch(old)));
-    assert_eq!(net.state(viewer).watch_activities[0].id, next);
-    net.command(owner, json!({"type":"stop_watch","roomId":room,"id":old}));
-    assert_eq!(net.state(viewer).watch_activities[0].id, next);
+    let after_rejections = net.state(viewer);
+    assert_eq!(json!(after_rejections.watch_activities), activities);
+    assert_eq!(after_rejections.watch_subscriptions, subscriptions);
+    ready(net.command_at(owner, replacement.clone(), 6000), 6000);
+    let mut stale = replacement.clone();
+    stale["id"] = json!(Uuid::new_v4());
+    error(net.command_at(owner, stale, 6200), "watch_identity_conflict");
+    net.command_at(owner, json!({"type":"stop_watch","roomId":room,"id":old}), 6300);
+    net.command_at(owner, json!({"type":"update_watch","roomId":room,"id":next,
+        "playback":{"timeline":"media","position":30,"paused":true,"rate":1,"anchorTime":6500}}), 6500);
+    ready(net.command_at(owner, replacement.clone(), 7000), 7000);
+    let after = net.state(viewer);
+    assert_eq!(after.watch_activities.len(), 2);
+    assert_eq!(after.watch_subscriptions.len(), 1);
+    assert_eq!(after.watch_subscriptions[0].id, sibling);
+    let successor = after.watch_activities.iter().find(|a| a.id == next).unwrap();
+    assert_eq!(json!(successor.source), replacement["source"]);
+    assert_eq!(successor.predecessor, Some(ViewSource::Watch(old)));
+    assert_eq!(successor.playback.position, 30.0);
+    assert_eq!(successor.playback.anchor_time, 6500);
+    net.command_at(owner, json!({"type":"stop_watch","roomId":room,"id":next}), 7100);
+    let remaining = net.state(viewer);
+    assert_eq!(remaining.watch_activities.len(), 1);
+    assert_eq!(remaining.watch_activities[0].id, sibling);
+    assert_eq!(remaining.watch_activities[0].predecessor, None);
+    assert_eq!(remaining.watch_subscriptions.len(), 1);
+    assert_eq!(remaining.watch_subscriptions[0].id, sibling);
 }
 
 #[test]
@@ -397,6 +409,7 @@ fn initial_watch_bytes_validate_before_replacing_the_activity_and_subscriptions(
     let activities = serde_json::to_value(&before.watch_activities).unwrap();
     let subscriptions = before.watch_subscriptions.clone();
     let mut replacement = start(&room, next);
+    replacement["replaceId"] = json!(old);
     replacement["source"] = json!({"kind":"website","url":"https://example.com/watch"});
     replacement["byteSource"] =
         json!({"sessionId":provider_session,"resourceId":Uuid::new_v4(),"format":"hls"});
@@ -966,11 +979,9 @@ fn confirmed_exit_links_once_to_an_existing_source_in_the_same_room() {
 fn queued_joins_and_batched_retirements_preserve_both_windows() {
     use piik_channel_core::wire::Request;
     let (mut net, owner, viewer, room) = setup();
-    let second = Uuid::new_v4();
     let bystander = Uuid::new_v4();
-    net.command(second, json!({"type":"join","name":"Second"}));
     net.command(bystander, json!({"type":"join","name":"Bystander"}));
-    let sources = [(owner, Uuid::new_v4(), Uuid::new_v4()), (second, Uuid::new_v4(), Uuid::new_v4())];
+    let sources = [(owner, Uuid::new_v4(), Uuid::new_v4()), (owner, Uuid::new_v4(), Uuid::new_v4())];
     for (publisher, watch, screen) in sources {
         net.command(publisher, start(&room, watch));
         net.command(publisher, json!({"type":"publish","publication":{"id":screen,"roomId":room,"kind":"screen","source":{"kind":"screen","name":"Desktop"}}}));

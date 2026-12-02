@@ -893,7 +893,7 @@ fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
 }
 
 #[test]
-fn hosted_room_catalogs_keep_the_per_room_source_limit_without_a_domain_total() {
+fn hosted_room_catalogs_allow_independent_screens_and_one_voice_per_session() {
     let mut core = core();
     let peers: Vec<_> = (0..20).map(|index| {
         let connection = Uuid::new_v4();
@@ -918,23 +918,36 @@ fn hosted_room_catalogs_keep_the_per_room_source_limit_without_a_domain_total() 
                 );
             }
         }
+        let screen = Uuid::new_v4();
+        let second_screen = || json!({"type":"publish","publication":{"id":screen,"roomId":room,"kind":"screen","source":{"kind":"window","name":"Another share"}}});
+        command(&mut core, peers[0], second_screen());
         let duplicate = command(
             &mut core,
             peers[0],
-            json!({"type":"publish","publication":{"id":Uuid::new_v4(),"roomId":room,"kind":"screen","source":{"kind":"screen","name":null},"videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":29.97,"maxBitrate":2500000},"degradationPreference":"balanced"}}}),
+            json!({"type":"publish","publication":{"id":Uuid::new_v4(),"roomId":room,"kind":"voice"}}),
         );
         assert!(duplicate.events.iter().any(|(_, event)| matches!(event,
             Event::Error { room_id: Some(_), code } if code == "source_already_published")));
+        for (peer, request) in [
+            (peers[1], second_screen()),
+            (peers[0], json!({"type":"publish","publication":{"id":screen,"roomId":room,"kind":"voice"}})),
+        ] {
+            let effects = command(&mut core, peer, request);
+            assert!(effects.events.iter().any(|(_, event)| matches!(event,
+                Event::Error { room_id: Some(_), code } if code == "publication_identity_conflict")));
+        }
+        let state = core.state(peers[0]);
+        assert!(state.publications.iter().any(|publication| publication.id == screen
+            && publication.kind == piik_channel_core::wire::Kind::Screen));
         assert_eq!(
-            core.state(peers[0])
-                .publications
+            state.publications
                 .iter()
                 .filter(|publication| &publication.room_id == room)
                 .count(),
-            40
+            41
         );
     }
-    assert_eq!(core.state(peers[0]).publications.len(), 120);
+    assert_eq!(core.state(peers[0]).publications.len(), 123);
 }
 
 #[test]
