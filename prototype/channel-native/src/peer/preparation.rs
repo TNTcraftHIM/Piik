@@ -94,6 +94,8 @@ async fn survey_source(
 }
 
 pub(super) struct Pending {
+    // The Driver keeps this through adoption, including the interval after the task finishes.
+    pub(super) candidate_source: Option<std::sync::Arc<()>>,
     pub pair: Uuid,
     pub instance: Uuid,
     input: mpsc::Sender<UdpSignal>,
@@ -105,7 +107,7 @@ impl Pending {
     pub fn start(
         local: Uuid,
         plan: &PairInfo,
-        instance: Uuid,
+        pc: &super::Transport,
         servers: Vec<StunServer>,
         commands: mpsc::Sender<NativeEvent>,
     ) -> Self {
@@ -116,9 +118,14 @@ impl Pending {
         let deadline = Instant::now() + PHASE_BOUND;
         // The Driver tells the peer when this task ends without a result.
         let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, deadline));
+        Self::for_transport(pc, pair, input, task)
+    }
+
+    fn for_transport(pc: &super::Transport, pair: Uuid, input: mpsc::Sender<UdpSignal>, task: JoinHandle<Result<Prepared>>) -> Self {
         Self {
+            candidate_source: pc.candidate_source(),
             pair,
-            instance,
+            instance: pc.instance,
             input,
             outcome: PreparationOutcome::Superseded,
             task,
@@ -129,6 +136,7 @@ impl Pending {
         if matches!(message, UdpSignal::Unavailable {}) {
             self.outcome = PreparationOutcome::PeerRefused;
             self.task.abort();
+            self.candidate_source.take();
         } else if matches!(self.input.try_send(message), Err(mpsc::error::TrySendError::Full(_))) {
             bail!("preparation signal queue full");
         }
@@ -835,6 +843,182 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
 
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn initial_ice_exhaustion_with_queued_candidate_provider() -> Result<()> {
+        use crate::peer::{tests::{driver, support::exchange}, Event, PeerState, server_udp::ServerUdp, transport::Runtime};
+        use piik_channel_core::wire::{PairInfo, UdpPreparation};
+        use std::sync::Mutex;
+        let _alone = BUDGETS.lock().await;
+        let mut retained = Vec::new();
+        for (delay, useful) in [(false, true), (true, true), (true, false)] {
+            let mut peers = Vec::new();
+            let mut feeds = Vec::new();
+            let id = Uuid::new_v4();
+            let mut traces = Vec::new();
+            let mut handles = Vec::new();
+            let mut signals = Vec::new();
+            for _ in 0..2 {
+                let (mut d, events, commands, stop) = driver();
+                d.transport = Runtime::new(Some(ServerUdp::bind(&[("[::1]:0".parse()?, None)])?));
+                d.create_pair(&PairInfo { id, peer_id: Uuid::new_v4(), rooms: vec![],
+                    incoming: vec![], outgoing: vec![], can_receive_video_layers: false,
+                    udp_preparation: Some(UdpPreparation::Available) }).await?;
+                let pc = d.pairs[&id].pc.clone();
+                let trace = Arc::new(Mutex::new(vec![]));
+                let observer = trace.clone();
+                pc.observe_ice_states(observer).await?;
+                traces.push(trace);
+                handles.push(pc);
+                peers.push(d);
+                feeds.push(events);
+                signals.push((commands, stop));
+            }
+            let places = SEARCHES.acquire_many(2).await?;
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let (pool, sources) = open_pool(id, &socket).await?;
+            // Exactly one authorized tuple can answer, independently of search ordering.
+            let known = sources.into_iter().min().context("pool sent no local probe")?;
+            let silent_target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let SocketAddr::V4(miss) = silent_target.local_addr()? else { unreachable!() };
+            let search = random_side(id, Some(socket), vec![known, miss])?;
+            search.2.send(UdpSignal::Ready {}).await?;
+            waits(&search).await?;
+            let mut events = Vec::new();
+            let mut jobs = Vec::new();
+            for (index, (task, rx, input)) in [pool, search].into_iter().enumerate() {
+                jobs.push(task.abort_handle());
+                peers[index].preparings.insert(id, Pending::for_transport(&handles[index], id, input, task));
+                events.push(rx);
+            }
+            let silent = UdpSocket::bind("[::1]:0").await?;
+            let silent_addr = silent.local_addr()?;
+            let sink = |sdp: String| -> Result<String> {
+                let mut seen = false;
+                let sdp = sdp.lines().map(|line| {
+                    if let Some(c) = line.strip_prefix("a=candidate:") {
+                        seen = true;
+                        let mut fields: Vec<_> = c.split_ascii_whitespace().map(String::from).collect();
+                        fields[4] = silent_addr.ip().to_string();
+                        fields[5] = silent_addr.port().to_string();
+                        format!("a=candidate:{}\r\n", fields.join(" "))
+                    } else { format!("{line}\r\n") }
+                }).collect();
+                ensure!(seen, "missing ordinary host candidate");
+                Ok(sdp)
+            };
+            let channel = handles[0].create_channel("piik-room").await?;
+            let offer = handles[0].offer().await?.context("no offer")?;
+            let answer = handles[1].accept(offer.kind, sink(offer.sdp.unwrap())?).await?.context("no answer")?;
+            handles[0].accept(answer.kind, sink(answer.sdp.unwrap())?).await?;
+            let start = Instant::now();
+            let mut checks = 0;
+            if delay {
+                let mut buf = [0; 1500];
+                tokio::time::timeout(Duration::from_secs(35), async {
+                    while !traces.iter().all(|trace| trace.lock().unwrap().contains(&str0m::IceConnectionState::Disconnected)) {
+                        tokio::select! {
+                            result = silent.recv_from(&mut buf) => { let (size, _) = result?;
+                                if size >= 20 && buf[0..2] == [0,1] { checks += 1; } },
+                            _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+                        }
+                    }
+                    Ok::<_, anyhow::Error>(())
+                }).await.context("ordinary ICE did not exhaust")??;
+                ensure!(checks >= 2);
+            }
+            for (i, receiver) in feeds.iter_mut().enumerate() {
+                while let Ok(event) = receiver.try_recv() {
+                    if matches!(event, Event::State(_, PeerState::Failed)) { peers[i].event(event).await?; }
+                }
+            }
+            let live = peers.iter().all(|peer| peer.pairs.contains_key(&id));
+            eprintln!("GATHER delay={delay} useful={useful} t_ms={} checks={checks} live={live} pending={:?} jobs_ended={:?}",
+                start.elapsed().as_millis(), peers.iter().map(|p| p.preparings.len()).collect::<Vec<_>>(),
+                jobs.iter().map(|j| j.is_finished()).collect::<Vec<_>>());
+            if !live {
+                ensure!(peers.iter().all(|p| p.preparings.is_empty()) && jobs.iter().all(|j| j.is_finished()));
+            } else {
+                let released = Instant::now();
+                if !useful {
+                    for peer in &mut peers { peer.preparings.get_mut(&id).unwrap().signal(UdpSignal::Unavailable {})?; }
+                }
+                drop(places);
+                if useful {
+                    for i in [1, 0] {
+                        let signal = udp(tokio::time::timeout(Duration::from_secs(6), events[i].recv()).await?)
+                            .context("missing mutual proof")?;
+                        ensure!(matches!(signal, UdpSignal::Complete));
+                        peers[1-i].preparings.get_mut(&id).unwrap().signal(signal)?;
+                    }
+                }
+                let mut tuples = Vec::new();
+                for peer in &mut peers {
+                    let (_, result) = next(&mut peer.preparings).await.unwrap();
+                    if let Ok(Ok(winner)) = &result {
+                        tuples.push((winner.socket.local_addr()?, SocketAddr::V4(winner.remote)));
+                    }
+                    let pending = peer.preparings.remove(&id).unwrap();
+                    peer.prepared(pending, result).await;
+                    eprintln!("GATHER adopt state={:?} provider={:?}", peer.pairs[&id].state.load(Ordering::Acquire), peer.pairs[&id].preparation_result);
+                }
+                if useful {
+                    ensure!(tuples.len() == 2 && tuples[0] == (tuples[1].1, tuples[1].0), "different winning tuples {tuples:?}");
+                    ensure!(tuples[0].0 == SocketAddr::V4(known));
+                    let opening = async {
+                        while let Some(event) = feeds[1].recv().await {
+                            if let Event::Channel(_, channel) = event { return Ok(channel); }
+                        }
+                        bail!("RTC event stream closed");
+                    };
+                    tokio::pin!(opening);
+                    let remote = match tokio::time::timeout(Duration::from_secs(8), &mut opening).await {
+                        Ok(result) => result?,
+                        Err(_) => {
+                            for (pc, states) in handles.iter().zip(&traces) {
+                                let (snapshot, _) = pc.gathering_snapshot().await?;
+                                eprintln!("GATHER eight_seconds {snapshot} states={:?}", states.lock().unwrap());
+                            }
+                            bail!("original RTC missed the eight-second channel-open check");
+                        }
+                    };
+                    for dc in [&channel, &remote] {
+                        ensure!(matches!(tokio::time::timeout(Duration::from_secs(5), dc.poll()).await?, Some(crate::peer::ChannelEvent::Open)));
+                    }
+                    exchange(&channel, &remote, "late candidate").await?;
+                    ensure!(peers.iter().zip(&handles).all(|(d,h)| d.pairs[&id].pc.instance == h.instance));
+                    let data_ms = released.elapsed().as_millis();
+                    for pc in &handles {
+                        let snapshot = tokio::time::timeout(Duration::from_secs(3), async {
+                            loop {
+                                let (snapshot, selected) = pc.gathering_snapshot().await?;
+                                if selected { return Ok::<_, anyhow::Error>(snapshot); }
+                                tokio::time::sleep(Duration::from_millis(20)).await;
+                            }
+                        }).await.context("prepared tuple was not selected")??;
+                        eprintln!("GATHER {snapshot}");
+                    }
+                    eprintln!("GATHER same_instance_sctp=true release_to_data_ms={data_ms}");
+                } else {
+                    for (d, receiver) in peers.iter_mut().zip(&mut feeds) {
+                        tokio::time::timeout(Duration::from_secs(3), async {
+                            while let Some(event) = receiver.recv().await {
+                                if matches!(event, Event::State(_, PeerState::Failed)) { return d.event(event).await; }
+                            }
+                            bail!("missing terminal report")
+                        }).await.context("exhausted RTC survived empty provider")??;
+                        ensure!(!d.pairs.contains_key(&id));
+                    }
+                    eprintln!("GATHER empty_provider_retired=true");
+                }
+            }
+            retained.push(live);
+            for d in peers { close_driver(d, id).await; }
+        }
+        ensure!(retained == [true, true, true], "ordinary exhaustion retired the pending provider: {retained:?}");
+        Ok(())
+    }
+
     struct PendingLookup(Arc<AtomicUsize>);
     impl Drop for PendingLookup {
         fn drop(&mut self) {
@@ -1048,7 +1232,7 @@ mod tests {
         waits(&pool).await?;
         let (task, mut said, input) = pool;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let NativeEvent::Command(Command::Signal { payload, .. }) = signal(pair, UdpSignal::Unavailable {})
             else { unreachable!() };
         driver.signal(pair, payload).await?;
@@ -1070,7 +1254,7 @@ mod tests {
         let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
         let (task, input, _target) = ready_pool(pair).await?;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { pair, instance, input: input.clone(), outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input: input.clone(), outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         // Only Complete may follow Ready: the pool fails on a second Ready.
         input.send(UdpSignal::Ready {}).await?;
@@ -1096,7 +1280,7 @@ mod tests {
         let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
         let (task, input, _target) = ready_pool(pair).await?;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         {
             let stop = driver.stop_preparation(pair, PreparationOutcome::Failed);
@@ -1122,7 +1306,7 @@ mod tests {
         let (input, _incoming) = mpsc::channel(1);
         let instance = driver.pairs[&pair].pc.instance;
         let task = tokio::spawn(async { panic!("preparation fixture panics") });
-        driver.preparings.insert(pair, Pending { pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let (id, result) = next(&mut driver.preparings).await.unwrap();
         assert!(matches!(&result, Err(error) if error.is_panic()));
         let pending = driver.preparings.remove(&id).unwrap();
@@ -1139,7 +1323,7 @@ mod tests {
         let (input, _incoming) = mpsc::channel(1);
         let instance = driver.pairs[&pair].pc.instance;
         let task = tokio::spawn(async { bail!("preparation fixture fails") });
-        driver.preparings.insert(pair, Pending { pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         let (id, result) = next(&mut driver.preparings).await.unwrap();
         let pending = driver.preparings.remove(&id).unwrap();
@@ -1184,7 +1368,7 @@ mod tests {
         let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
         let (task, input, _target) = ready_pool(pair).await?;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         driver.resumed().await;
         assert!(driver.preparings.is_empty());
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS, "an ended pool kept its sockets");
@@ -1317,13 +1501,14 @@ mod tests {
             checks.await
         });
         entered.await?;
-        let pending = Pending { pair, instance: Uuid::new_v4(), input, outcome: PreparationOutcome::Superseded, task };
+        let pending = Pending { candidate_source: None, pair, instance: Uuid::new_v4(), input, outcome: PreparationOutcome::Superseded, task };
         pending.close(PreparationOutcome::Superseded).await;
 
         // Shutdown can discard a completed driver turn before adoption.
         let interrupted = Uuid::new_v4();
         let (input, _) = mpsc::channel(1);
         let mut completed = Pending {
+            candidate_source: None,
             pair: interrupted, instance: Uuid::new_v4(), input,
             outcome: PreparationOutcome::Superseded, task: tokio::spawn(async { bail!("fixture") }),
         };
@@ -1744,6 +1929,7 @@ mod tests {
         driver.preparings.insert(
             pair,
             Pending {
+                candidate_source: None,
                 pair,
                 instance: driver.pairs[&pair].pc.instance,
                 input,
@@ -1848,6 +2034,7 @@ mod tests {
         let (input, _incoming) = mpsc::channel(1);
         input.try_send(UdpSignal::Ready {})?;
         driver.preparings.insert(id, Pending {
+            candidate_source: None,
             pair: id, instance, input, outcome: PreparationOutcome::Superseded,
             task: tokio::spawn(std::future::pending()),
         });
@@ -1883,6 +2070,7 @@ mod tests {
         for udp in [json!({"type":"future_step"}), json!({"type":"answer","observation":{"kind":"future_mapping"}})] {
             let (input, _incoming) = mpsc::channel(1);
             driver.preparings.insert(id, Pending {
+                candidate_source: None,
                 pair: id, instance: rtc.instance, input, outcome: PreparationOutcome::Superseded,
                 task: tokio::spawn(std::future::pending()),
             });
@@ -2011,6 +2199,7 @@ mod tests {
         driver.preparings.insert(
             pair,
             Pending {
+                candidate_source: None,
                 pair,
                 instance: driver.pairs[&pair].pc.instance,
                 input,
@@ -2315,6 +2504,7 @@ mod tests {
         });
         started.notified().await;
         let mut pending = Pending {
+            candidate_source: None,
             pair,
             instance: Uuid::new_v4(),
             input,

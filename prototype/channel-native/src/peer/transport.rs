@@ -120,7 +120,7 @@ enum Command {
         oneshot::Sender<()>,
     ),
     #[cfg(not(target_os = "android"))]
-    RefreshedHosts(Uuid, Uuid, Vec<Candidate>),
+    RefreshedHosts(Uuid, Uuid, Vec<Candidate>, Arc<()>),
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
     TurnReady(Uuid, Uuid),
     Adopt(Uuid, Uuid, super::preparation::Prepared, oneshot::Sender<Result<bool>>),
@@ -180,6 +180,7 @@ pub(crate) struct Runtime {
 }
 #[derive(Clone)]
 pub(crate) struct Transport {
+    initial_candidates: Weak<()>,
     shared_v4: Option<Weak<UdpIo>>,
     pub(super) pair: Uuid,
     pub(super) turn_possible: bool,
@@ -439,6 +440,9 @@ impl HostRefresh {
     }
 }
 pub(crate) struct Engine {
+    // Each finite candidate provider holds one reference until its result is installed.
+    initial_candidates: Arc<()>,
+    ice_disconnected: bool,
     #[cfg(test)]
     test_drop_stun: bool,
     #[cfg(test)]
@@ -457,7 +461,7 @@ pub(crate) struct Engine {
     handle: Transport,
     sockets: Vec<Arc<UdpIo>>,
     connectivity_tasks: JoinSet<()>,
-    refreshed_bases: Option<mpsc::Sender<discovery::Base>>,
+    refreshed_bases: Option<mpsc::Sender<(discovery::Base, Arc<()>)>>,
     #[cfg(not(target_os = "android"))]
     host_refresh: Option<HostRefresh>,
     nat64: Option<nat64::Bootstrap>,
@@ -590,12 +594,14 @@ impl Runtime {
                             let engine=engines.get_mut(&id).unwrap();
                             if let Some((config,turn))=connectivity {
                                 engine.connectivity_tasks.spawn(discovery::gather(engine.handle.clone(), config));
-                                engine.connectivity_tasks.spawn(turn::setup(engine.handle.clone(), turn));
+                                if engine.handle.turn_possible {
+                                    engine.connectivity_tasks.spawn(turn::setup(engine.handle.clone(), turn));
+                                }
                             }
                             let _=done.send(());
                         }
                         #[cfg(not(target_os = "android"))]
-                        Some(Command::RefreshedHosts(id, instance, fresh)) => {
+                        Some(Command::RefreshedHosts(id, instance, fresh, _source)) => {
                             if let Some(engine) = engines.get_mut(&id).filter(|e| e.handle.instance == instance) {
                                 let shared = engine.add_refreshed_host_candidates(fresh);
                                 for host in &shared {
@@ -716,6 +722,12 @@ impl Runtime {
                         for engine in engines.values_mut().filter(|e|e.deadline<=now) {
                             for endpoint in engine.turn.values_mut(){endpoint.timeout(now);}
                             let _=engine.rtc.handle_input(Input::Timeout(now));engine.drain();
+                            // Recheck only after the SDK has considered any late candidates.
+                            if engine.ice_disconnected && !engine.rtc.has_send_consent()
+                                && engine.state.load(Ordering::Acquire) == PeerState::New as u8
+                                && Arc::strong_count(&engine.initial_candidates) == 1 {
+                                engine.fail(TransportFailure::SendConsentUnavailable);
+                            }
                         }
                     }
                 }
@@ -941,7 +953,9 @@ impl Runtime {
             }
         }
         let urls = discovery::urls(ice);
+        let initial_candidates = Arc::new(());
         let handle = Transport {
+            initial_candidates: Arc::downgrade(&initial_candidates),
             turn_possible: urls.iter().any(|url| url.is_turn),
             pair,
             shared_v4,
@@ -1052,6 +1066,8 @@ impl Runtime {
         let watch_bases = false;
         let (new_bases, updates) = mpsc::channel(super::MAX_ICE_CANDIDATES);
         let engine = Engine {
+            initial_candidates,
+            ice_disconnected: false,
             #[cfg(test)]
             test_drop_stun: false,
             #[cfg(test)]
@@ -1222,6 +1238,24 @@ fn add_reader(
 }
 
 impl Transport {
+    pub(super) fn candidate_source(&self) -> Option<Arc<()>> {
+        self.initial_candidates.upgrade()
+    }
+    #[cfg(test)]
+    pub(super) async fn observe_ice_states(&self, states: Arc<Mutex<Vec<str0m::IceConnectionState>>>) -> Result<()> {
+        self.call(move |e| { e.test_ice_states = Some(states); Ok(()) }).await
+    }
+    #[cfg(test)]
+    pub(super) async fn gathering_snapshot(&self) -> Result<(String, bool)> {
+        self.call(|e| {
+            let selected = e.peer_stats.as_ref().and_then(|stats| stats.selected_candidate_pair.as_ref())
+                .map(|pair| (pair.local.addr, pair.remote.addr));
+            Ok((format!("instance={} alive={} consent={} prepared={:?} selected={selected:?} next_sdk_wake_ms={}",
+                e.handle.instance, e.rtc.is_alive(), e.rtc.has_send_consent(), e.prepared_path,
+                e.deadline.saturating_duration_since(Instant::now()).as_millis()),
+                selected.is_some() && selected == e.prepared_path))
+        }).await
+    }
     #[cfg(not(target_os = "android"))]
     async fn refresh_host_candidates(
         self,
@@ -1251,7 +1285,8 @@ impl Transport {
             if fresh.is_empty() {
                 continue;
             }
-            let updated = self.tx.send(Command::RefreshedHosts(self.pair, self.instance, fresh)).await;
+            let Some(source) = self.candidate_source() else { return };
+            let updated = self.tx.send(Command::RefreshedHosts(self.pair, self.instance, fresh, source)).await;
             if updated.is_err() {
                 return;
             }
@@ -1916,7 +1951,8 @@ impl Engine {
                     if let Some(updates) = &self.refreshed_bases {
                         let wildcard = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), local.port());
                         if let Some(socket) = self.sockets.iter().find(|s| s.local_addr().ok() == Some(wildcard)) {
-                            let _ = updates.try_send(discovery::Base { socket: socket.clone(), local });
+                            let base = discovery::Base { socket: socket.clone(), local };
+                            let _ = updates.try_send((base, self.initial_candidates.clone()));
                         }
                     }
                 }
@@ -2259,6 +2295,7 @@ impl Engine {
     fn event(&mut self, event: RtcEvent) {
         match event {
             RtcEvent::IceConnectionStateChange(state) => {
+                self.ice_disconnected = state.is_disconnected();
                 #[cfg(test)]
                 if let Some(states) = &self.test_ice_states {
                     states.lock().unwrap().push(state);
@@ -2272,10 +2309,10 @@ impl Engine {
                 } else if state.is_disconnected() {
                     self.trace_pair(RtcPairEvent::IceDisconnected);
                 }
-                if state.is_disconnected() {
+                if state.is_disconnected() && PeerState::established(self.state.load(Ordering::Acquire)) {
                     if !self.rtc.has_send_consent() {
                         self.fail(TransportFailure::SendConsentUnavailable);
-                    } else if PeerState::established(self.state.load(Ordering::Acquire)) {
+                    } else {
                         self.report_connection(PeerState::Disconnected);
                     }
                 } else if state.is_connected() && self.rtc.is_connected() {

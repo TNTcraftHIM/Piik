@@ -91,7 +91,7 @@ impl IceServerUrl {
 }
 pub(super) struct Config {
     pub(super) bases: Vec<Base>,
-    updates: mpsc::Receiver<Base>,
+    updates: mpsc::Receiver<(Base, Arc<()>)>,
     generation: String,
     urls: Vec<IceServerUrl>,
     linear: Option<Arc<Mutex<linear::Linear>>>,
@@ -102,7 +102,7 @@ impl Config {
         urls: &[IceServerUrl],
         generation: String,
         linear: bool,
-        updates: mpsc::Receiver<Base>,
+        updates: mpsc::Receiver<(Base, Arc<()>)>,
     ) -> Self {
         Self {
             bases,
@@ -190,11 +190,12 @@ pub(super) fn address_families(addresses: impl IntoIterator<Item = SocketAddr>) 
     families
 }
 
-pub(super) async fn gather(handle: Transport, config: Config) {
-    gather_with(handle, config, |url| tokio::net::lookup_host((url.host, url.port))).await;
+pub(super) fn gather(handle: Transport, config: Config) -> impl std::future::Future<Output = ()> {
+    let source = if config.urls.is_empty() { None } else { handle.candidate_source() };
+    gather_with(handle, config, source, |url| tokio::net::lookup_host((url.host, url.port)))
 }
 
-async fn gather_with<F, A>(handle: Transport, mut config: Config, lookup: impl Fn(IceServerUrl) -> F)
+async fn gather_with<F, A>(handle: Transport, mut config: Config, mut source: Option<Arc<()>>, lookup: impl Fn(IceServerUrl) -> F)
 where
     F: std::future::Future<Output = std::io::Result<A>>,
     A: IntoIterator<Item = SocketAddr>,
@@ -266,6 +267,10 @@ where
                 dns = resolve();
             }
         }
+        // Listening for a future interface does not itself produce a candidate.
+        if dns.is_empty() && probes.is_empty() {
+            source.take();
+        }
         tokio::select! {
             Some(addresses)=dns.next(),if !dns.is_empty()=> {
                 for server in addresses.into_iter().flatten() {
@@ -282,7 +287,8 @@ where
                 }
             }
             update=config.updates.recv(),if watching => {
-                if let Some(base) = update {
+                if let Some((base, queued_source)) = update {
+                    source = Some(queued_source);
                     for server in &servers {
                         probe(&mut probes, &base, server, true);
                     }
@@ -498,7 +504,7 @@ mod tests {
         ice.urls.push("stun:observer.invalid:3478".into());
         let config = Config::new(vec![], &urls(&[ice]), generation.clone(), false, receiver);
         let (queries, mut requests) = mpsc::unbounded_channel::<oneshot::Sender<Vec<SocketAddr>>>();
-        let mut discovery = Box::pin(gather_with(peer.clone(), config, move |_| {
+        let mut discovery = Box::pin(gather_with(peer.clone(), config, peer.candidate_source(), move |_| {
             let (reply, addresses) = oneshot::channel();
             queries.send(reply).unwrap();
             async move { Ok(addresses.await.unwrap()) }
@@ -507,13 +513,16 @@ mod tests {
         requests.try_recv()?.send(vec![]).unwrap();
         assert!(futures_util::poll!(&mut discovery).is_pending());
         assert!(requests.try_recv().is_err());
+        assert_eq!(peer.initial_candidates.strong_count(), 1, "idle base receiver counted as gathering");
 
         let local = base.local;
         peer.call(move |engine| {
-            engine.refreshed_bases.as_ref().unwrap().try_send(base).unwrap();
+            engine.refreshed_bases.as_ref().unwrap().try_send((base, engine.initial_candidates.clone())).unwrap();
             Ok(())
         }).await?;
+        assert_eq!(peer.initial_candidates.strong_count(), 2, "queued base did not hold gathering");
         assert!(futures_util::poll!(&mut discovery).is_pending());
+        assert_eq!(peer.initial_candidates.strong_count(), 2, "refresh lookup lost gathering");
         let observer = UdpSocket::bind("127.0.0.1:0").await?;
         let silent = UdpSocket::bind(("127.0.0.2", observer.local_addr()?.port())).await?;
         requests.try_recv()?.send(vec![silent.local_addr()?, observer.local_addr()?]).unwrap();
@@ -545,6 +554,10 @@ mod tests {
             }
             anyhow::bail!("candidate stream closed");
         }).await??;
+        // The resolved base stays cached while the watcher is idle.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while peer.initial_candidates.strong_count() != 1 { tokio::task::yield_now().await; }
+        }).await.context("cached base kept gathering active")?;
         peer.call(|engine| {
             engine.stop_host_refresh();
             Ok(())

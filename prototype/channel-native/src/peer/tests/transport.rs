@@ -177,6 +177,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
     let (commands, receiver) = mpsc::channel(1);
     drop(receiver); // Exercise Driver/Track queues without constructing a network engine.
     let pc = Transport {
+        initial_candidates: Weak::new(),
         turn_possible: false,
         shared_v4: None,
         pair,
@@ -450,6 +451,7 @@ async fn install_retirement_pair(
     let id = Uuid::new_v4();
     let instance = Uuid::new_v4();
     let pc = Transport {
+        initial_candidates: Weak::new(),
         turn_possible: false,
         shared_v4: None,
         pair: id,
@@ -1518,11 +1520,25 @@ async fn refresh_publishes_late_ipv4_on_owned_socket() -> Result<()> {
     let ip = state.interfaces.values().next().unwrap().addrs().next().unwrap().addr();
     let mut empty = state.clone();
     empty.interfaces.clear();
-    let states = n0_watcher::Watchable::new(empty);
-    runtime.test_interfaces = Some(states);
+    runtime.test_interfaces = Some(n0_watcher::Watchable::new(empty.clone()));
     let (peer, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
-    let socket = peer.call(|e| Ok(e.sockets[0].clone())).await?;
-    runtime.test_interfaces.as_ref().unwrap().set(state).unwrap();
+    let (bases, mut queued_bases) = mpsc::channel(1);
+    let socket = peer.call(move |e| {
+        e.refreshed_bases = Some(bases);
+        Ok(e.sockets[0].clone())
+    }).await?;
+    // Hold the actual watcher command before passing it to its normal pump.
+    let states = n0_watcher::Watchable::new(empty);
+    let (tx, mut commands) = mpsc::channel(1);
+    let watcher = Transport { tx, ..peer.clone() };
+    let mut refresh = Box::pin(watcher.refresh_host_candidates(states.watch(), vec![socket.local_addr()?], HashSet::new()));
+    assert!(futures_util::poll!(&mut refresh).is_pending());
+    assert_eq!(peer.initial_candidates.strong_count(), 1, "idle interface observer counted as work");
+    states.set(state).unwrap();
+    assert!(futures_util::poll!(&mut refresh).is_pending());
+    let command = commands.try_recv()?;
+    assert_eq!(peer.initial_candidates.strong_count(), 2, "queued host update lost its reference");
+    peer.tx.send(command).await.map_err(|_| anyhow!("runtime closed"))?;
     let expected = SocketAddr::new(ip, socket.local_addr()?.port());
     tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(event) = events.recv().await {
@@ -1530,6 +1546,12 @@ async fn refresh_publishes_late_ipv4_on_owned_socket() -> Result<()> {
         }
         Err(anyhow!("candidate event stream closed"))
     }).await??;
+    peer.call(|_| Ok(())).await?;
+    let (base, source) = queued_bases.try_recv()?;
+    assert_eq!(base.local, expected);
+    assert_eq!(peer.initial_candidates.strong_count(), 2, "queued STUN base lost its reference");
+    drop(source);
+    assert_eq!(peer.initial_candidates.strong_count(), 1);
     let receiver = UdpSocket::bind("127.0.0.1:0").await?;
     socket.socket.send_to(b"refresh", receiver.local_addr()?).await?;
     let mut bytes = [0; 7];
