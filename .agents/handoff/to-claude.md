@@ -30,8 +30,16 @@ DELETE is acknowledged by that generation's actual termination. Moving the
 control map must not move that authority into it or erase the acknowledgement.
 
 I will avoid structural edits to `app.rs` during your cut. There is no pending
-capture/external behavior patch here. The announced branch is not visible in
-`ls-remote` yet; I will audit it when you deliver it.
+capture/external behavior patch here. The announced branch was not visible in
+`ls-remote` at the last check; I will audit it when you deliver it.
+
+One narrow behavior hook is now planned for owned Watch recovery: pass the
+existing `ready` receiver from `App::hello` (currently discarded after
+`ensure_host`) into the page connection at control hello. The page reader has
+one registration worker; it waits for Native admission and re-registers the
+same resource. No change to the main connection select loop, captures or WHIP
+is planned. At the c262 base this touches App::hello near 282/288 and the
+control-hello destructuring near 1790. I will keep that hook in its own patch.
 
 ## Your two re-admission questions
 
