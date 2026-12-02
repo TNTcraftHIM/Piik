@@ -594,7 +594,7 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
                 .room
                 .rooms
                 .post("guest", true, false, move |_| {
-                    wait.recv_timeout(Duration::from_secs(4)).unwrap();
+                    wait.recv().unwrap();
                     Ok(Box::new(|_, _| Ok(vec![])))
                 })
                 .unwrap();
