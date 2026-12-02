@@ -702,8 +702,7 @@ impl Engine {
                     return Vec::new();
                 }
                 let (key, ..) = extent;
-                // Rule 10: a peer that keeps its own bound toward a supplier never has
-                // more open here, so this answers only a peer that ignores it.
+                // No request count is negotiated; busy reports local admission pressure.
                 if self.requests_of(peer) >= MAX_RANGES {
                     return self.answer(&key, consumer, "busy").into_iter().collect();
                 }

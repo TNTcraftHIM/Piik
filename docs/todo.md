@@ -149,11 +149,7 @@ maintenance line.
   semantics and the destination writer's validation when sharing their owners.
   Review SQLite single-row storage and a
   full byte-tree wire change only with their concrete ownership benefit and
-  regression cost; neither is a demonstrated runtime defect. The
-  [design review](./research/clean-room-design-review.md#implementation-findings)
-  finds that the five cursors on a writer binding
-  (`prototype/channel-core/src/remote.rs`) reduce to one applied position and
-  named barriers.
+  regression cost; neither is a demonstrated runtime defect.
 - [ ] **Calibrate 3.0 forwarding on independent networks.** Compare the
   [bounded probe and standby policy](./research/channel-forwarding-plan.md#route-planning-procedure)
   with on-demand routing on Browser/App combinations under matched workloads. Measure time to usable media,
