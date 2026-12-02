@@ -4694,6 +4694,27 @@ fn coordinated_udp_preparation_requires_distinct_configured_stun_authorities() {
 }
 
 #[test]
+fn admitted_pair_carries_rtc_description_and_candidate_strings() {
+    let mut network = preparation_network(preparation_ice());
+    let host = Uuid::new_v4();
+    let viewer = Uuid::new_v4();
+    let (host_session, _) = prepare_capable_join(&mut network, host);
+    prepare_capable_join(&mut network, viewer);
+    let room = network.create(host, RoomAccess::Public, false);
+    join_room_interests(&mut network, viewer, &room);
+    let pair_id = pair(&network, viewer, host_session).id;
+    for payload in [
+        json!({"exchangeId":Uuid::new_v4(),"description":{"type":"offer","sdp":"a".repeat(150_001)}}),
+        json!({"candidate":{"candidate":"b".repeat(4097),"sdpMid":"m".repeat(129),"usernameFragment":"u".repeat(257)}}),
+    ] {
+        let effects = network.command(host, json!({"type":"signal","pairId":pair_id,"payload":payload}));
+        assert!(effects.events.iter().any(|(to, event)| *to == viewer && matches!(event,
+            Event::Signal { pair_id: id, payload: delivered, .. } if *id == pair_id
+                && serde_json::to_value(delivered).unwrap() == payload)));
+    }
+}
+
+#[test]
 fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
     let mut network = preparation_network(preparation_ice());
     let host = Uuid::new_v4();

@@ -687,6 +687,32 @@ test("a supported viewer rate restores alignment while a player failure survives
   } finally { player.close(); }
 });
 
+test.each([new DOMException("Unsupported playback rate", "NotSupportedError"), new Error("invalid_watch_playback")])(
+  "a viewer recovers from its adapter rejecting a rate without changing the shared clock", async rejection => {
+    vi.useFakeTimers();
+    const state = { position: 0, paused: true, rate: 1, duration: 30, readyState: 4, ended: false, buffered: [] };
+    const patch = vi.fn(async (value: Partial<typeof state>) => {
+      if (value.rate === 18) throw rejection;
+      Object.assign(state, value);
+    });
+    const viewer = new WatchPlayer("room", false, { read: async () => ({ ...state }), patch,
+      ready: vi.fn(), listen: () => () => {}, close: vi.fn() }, vi.fn());
+    const anchor = async (rate: number) => {
+      viewer.update({ timeline: "media", position: 0, paused: true, rate, anchorTime: 0 });
+      await viewer.serialize(async () => {});
+    };
+    try {
+      viewer.calibrate(0, 0, 0);
+      await anchor(18);
+      expect(viewer.error).toBe("watch_media_unsupported");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(patch).toHaveBeenCalledTimes(1);
+      await anchor(17);
+      expect(state.rate).toBe(17);
+      expect(viewer.error).toBeNull();
+    } finally { viewer.close(); }
+  });
+
 test("a paused aligned viewer observes three idle ticks without writes or UI notifications", async () => {
   vi.useFakeTimers();
   const state = { position: 12, rate: 1, paused: true, duration: 60, ended: false, readyState: 4, buffered: [] };

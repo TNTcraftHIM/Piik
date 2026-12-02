@@ -11,8 +11,6 @@ pub const ID_BYTES: usize = 128;
 /// Channel, room and screen source names and publication titles.
 pub const NAME_UTF16_LIMIT: usize = 64;
 pub const SHORT_KEY_BYTES: usize = 64;
-pub const SIGNAL_SDP_BYTES: usize = 150_000;
-pub const SIGNAL_CANDIDATE_BYTES: usize = 4096;
 pub const WATCH_URL_BYTES: usize = 4096;
 pub const WATCH_RATE_LIMIT: f64 = 16.0;
 // Source-admission bounds for an encoded media fragment and an in-memory manifest.
@@ -695,25 +693,9 @@ impl Signal {
         self.description.is_some() == self.exchange_id.is_some()
             && self.description.as_ref().is_none_or(|description| {
                 ["offer", "answer"].contains(&description.kind.as_str())
-                    && description
-                        .sdp
-                        .as_ref()
-                        .is_none_or(|sdp| sdp.len() <= SIGNAL_SDP_BYTES)
             })
             && self.candidate.as_ref().is_none_or(|candidate| {
-                candidate
-                    .candidate
-                    .as_ref()
-                    .is_none_or(|value| value.len() <= SIGNAL_CANDIDATE_BYTES)
-                    && candidate
-                        .sdp_mid
-                        .as_ref()
-                        .is_none_or(|value| value.len() <= 128)
-                    && candidate
-                        .username_fragment
-                        .as_ref()
-                        .is_none_or(|value| value.len() <= 256)
-                    && (candidate.origin.is_none()
+                candidate.origin.is_none()
                         || (candidate
                             .candidate
                             .as_ref()
@@ -721,7 +703,7 @@ impl Signal {
                             && candidate
                                 .username_fragment
                                 .as_ref()
-                                .is_some_and(|value| !value.trim().is_empty())))
+                                .is_some_and(|value| !value.trim().is_empty()))
             })
             && self
                 .tracks

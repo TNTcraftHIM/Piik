@@ -3,7 +3,7 @@ import type { NativePageMediaChoice, NativePageIndexedCandidate, NativePageMpdCa
 import { inspectIndexedTrack, type IndexedTrackInspection } from "./watch-indexed-source";
 import { windowWatchReads } from "./watch-resource";
 import { HTMLVideoMedia, type WatchMedia } from "./watch-media";
-import { watchSourceSchema, type WatchByteSource, type WatchFormat, type WatchTimeline } from "./protocol";
+import { sharableWatchURL, type WatchByteSource, type WatchFormat, type WatchTimeline } from "./protocol";
 import { debugEvent } from "../lib/debug";
 
 export interface WatchIndexedChoice { candidate: NativePageIndexedCandidate; inspection?: IndexedTrackInspection; error?: string }
@@ -11,7 +11,7 @@ export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: N
 export interface WatchMediaSources { currentChoiceId?: string | null; currentURL?: string | null; choices: readonly NativePageMediaChoice[]; indexed: readonly WatchIndexedChoice[]; mpd: readonly WatchMpdChoice[]; error?: string; retryIndexed?: () => Promise<void> }
 
 export function directForwardMediaURL(choice: NativePageMediaChoice): string | undefined {
-  if ((choice.format === "file" || choice.format === "hls") && watchSourceSchema.safeParse({ kind: "media", url: choice.displayURL }).success) return choice.displayURL;
+  if ((choice.format === "file" || choice.format === "hls") && sharableWatchURL(choice.displayURL)) return choice.displayURL;
 }
 
 /** One page observation owns its resource cache, reads and listener retirement. */

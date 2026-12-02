@@ -6643,7 +6643,8 @@ test("decorative identity keys remain extensible while missing icons and invalid
     expect(snapshotSchema.parse(state).channel).toMatchObject({ name: state.channel.name, icon: "Future_domain-7", rooms: [
       expect.objectContaining({ icon: "Future_room-8" }), expect.anything(),
     ] });
-    expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, name: "😀".repeat(33) } }).success).toBe(false);
+    // The site refuses a longer name when it is set. A page that reads one shows it.
+    expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, name: "😀".repeat(33) } }).success).toBe(true);
     expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, icon: undefined } }).success).toBe(false);
     expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...state.channel.rooms[0], icon: undefined }] } }).success).toBe(false);
     expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...state.channel.rooms[0], participantSessionIds: undefined }] } }).success).toBe(false);
@@ -13473,7 +13474,7 @@ test("socket ingress hydrates room pictures and rejection drops them until a ful
     expect(attachments.mock.lastCall?.[3][0]).not.toHaveProperty("picture");
     vi.useFakeTimers();
     const close = vi.spyOn(socket, "close"), invalid = structuredClone(state);
-    invalid.users[0].name = "x".repeat(41);
+    Object.assign(invalid.users[0], { name: 41 });
     socket.receive({ type: "state", state: invalid });
     expect(close).toHaveBeenCalledWith();
     expect(session.getSnapshot()).toMatchObject({ connection: "reconnecting", error: "invalid_response" });

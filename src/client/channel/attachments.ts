@@ -6,6 +6,7 @@ import type { AttachmentHash } from "../../../prototype/channel-browser/pkg/piik
 import type { ByteDelivery, FileOwner } from "./byte-delivery";
 import { can, attachmentMediaTypeSchema, attachmentSchema, canPreviewImage, fileKeyString, type ChannelAttachment, type ChannelCommand, type ChannelFileKey, type ChannelFilePlan, type ChannelMessage, type ChannelRoom, type ImageRendition } from "./protocol";
 import { VisibleFileAvailability } from "./file-availability";
+import { MAX_ATTACHMENT_NAME_CODE_POINTS } from "../../shared/core-limits";
 import { inlineImageFile, prepareInlineImage } from "./image-preview";
 import { openTransferStorage, type TransferStorage } from "./transfer-storage";
 
@@ -453,7 +454,9 @@ export class ChannelAttachments implements FileOwner {
     const preparation = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
     const module = await this.module(), limits = attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
     preparation.throwIfAborted();
-    if (files.length > limits.maxAttachmentsPerMessage || files.some(entry => entry.file.size > limits.maxFileBytes)) throw new Error("invalid_attachments");
+    // Validate upload metadata before reading and hashing the files.
+    if (files.length > limits.maxAttachmentsPerMessage || files.some(entry => entry.file.size > limits.maxFileBytes
+      || Array.from(entry.file.name).length > MAX_ATTACHMENT_NAME_CODE_POINTS)) throw new Error("invalid_attachments");
     const prepared: PreparedFile[] = [];
     let inlineBytes = 0;
     const totalBytes = files.reduce((total, entry) => total + entry.file.size, 0);
