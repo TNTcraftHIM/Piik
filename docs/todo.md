@@ -42,8 +42,8 @@ maintenance line.
   simultaneous App viewers in both irregular-NAT directions.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
-  activity demand. Keep initial ICE retirement consistent with finite candidate
-  work, including results queued for the original RTC. Identify proxies and
+  activity demand. Field-test initial ICE retirement with finite candidate work,
+  including results queued for the original RTC. Identify proxies and
   tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
   Find why a same-egress Android run received STUN replies and no peer
@@ -84,8 +84,9 @@ maintenance line.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
   history ownership, operation feedback, capture, embed
-  and source-setting operations. Review their acquisition and release at the
-  actual resource owner.
+  and source-setting operations. Remove voice preference reads through the
+  published view while keeping preference persistence with its existing owner.
+  Review acquisition and release at the actual resource owner.
 - [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
   under the same byte budget, including completed bytes awaiting local writes.
   Verify direct and relayed downloads, cancellation and a slow destination.

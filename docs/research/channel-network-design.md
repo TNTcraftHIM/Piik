@@ -773,6 +773,11 @@ Runtime admits the socket, reader and candidates together before polling the
 original RTC. The pair retains its ICE credentials, DTLS certificate and logical
 leases. The SDK owns nomination.
 
+Before first transport establishment, exhausted ICE checks end the pair only
+after its finite candidate work and queued results have settled. Idle interface
+and gateway observations do not count as such work. Established connections
+continue to follow the SDK's send-consent expiry.
+
 Ordinary ICE continues independently through preparation failure or refusal.
 The physical connection and room control channel await their RTC outcomes while
 their grants remain current. Room media operations own their delivery deadlines.
