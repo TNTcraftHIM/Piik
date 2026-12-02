@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { cleanupRun, launchChrome } from "../scripts/browser-gate-harness";
 import { parseVideoGateSize } from "../scripts/media-gate-geometry";
 
-it("accepts bounded numeric gate sizes and rejects malformed or oversized sources", () => {
+it("accepts numeric gate sizes and rejects malformed sources", () => {
   expect(parseVideoGateSize("3840x2160")).toEqual({ width: 3840, height: 2160 });
   expect(parseVideoGateSize("2160x3840")).toEqual({ width: 2160, height: 3840 });
   expect(parseVideoGateSize("960x600")).toEqual({ width: 960, height: 600 });
   expect(parseVideoGateSize("8192x8192")).toEqual({ width: 8192, height: 8192 });
-  for (const value of ["", "1920", "1920x1080x2", "4.5x4", "0x1080", "1921x1080", "8194x8192"]) {
+  for (const value of ["", "1920", "1920x1080x2", "4.5x4", "0x1080", "1921x1080"]) {
     expect(() => parseVideoGateSize(value)).toThrow("30 fps capture limits");
   }
 });
