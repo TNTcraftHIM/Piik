@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelled_external_preparation_joins_without_stopping_its_successor() -> Result<()> {
+    async fn cancelled_external_preparation_leaves_its_same_room_sibling_and_successor_live() -> Result<()> {
         let (mut driver, mut events, mut commands, _stop) = crate::peer::tests::driver();
         let sender_runtime = transport::Runtime::ipv4_loopback();
         let (sender, _events) = endpoint(&sender_runtime, Uuid::new_v4())
@@ -621,6 +621,25 @@ mod tests {
             .prepare_external(scope.clone(), None, offer.clone())
             .await?
             .lease;
+        let sibling_scope = CaptureScope {
+            publication_id: Uuid::new_v4(),
+            ..scope.clone()
+        };
+        let sibling = driver
+            .prepare_external(sibling_scope, None, offer.clone())
+            .await?
+            .lease;
+        assert_eq!(
+            driver.check_local_preparation(&scope, None).unwrap_err().to_string(),
+            "capture_pending"
+        );
+        driver.local_producers.get_mut(&old.id).unwrap().selected = true;
+        assert_eq!(
+            driver.check_local_preparation(&scope, Some(sibling.id)).unwrap_err().to_string(),
+            "capture_not_owned"
+        );
+        driver.check_local_preparation(&scope, Some(old.id))?;
+        driver.local_producers.get_mut(&old.id).unwrap().selected = false;
         let old_control = old.control();
         old_control.record_failure(&crate::media::UnsupportedH264Format([0x6e, 0, 0x34]).into());
         old.stop();
@@ -637,6 +656,7 @@ mod tests {
             old_control.stop();
             assert!(!next.is_stopped());
             assert!(driver.capture_current(next.id, false));
+            assert!(driver.capture_current(sibling.id, false));
             assert!(
                 commands.try_recv().is_err(),
                 "retiring a predecessor cannot withdraw its successor"
@@ -648,6 +668,8 @@ mod tests {
                     .await?;
             }
             assert_eq!(next.ended.take().unwrap().await?, Ok(()));
+            assert!(driver.capture_current(sibling.id, false));
+            sibling.stop();
             Ok::<_, anyhow::Error>(())
         })
         .await;
