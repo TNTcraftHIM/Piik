@@ -290,6 +290,9 @@ maintenance line.
 
 ## Next
 
+- [ ] **Push-to-talk release behavior.** Compare the existing post-release
+  transmission tail and click ramp with immediate gating before changing what
+  speech is sent after key-up or focus loss.
 - [ ] **Desktop background presentation.** Verify packaged Windows tray use during
   active sharing and voice, including background playback. Evaluate translucent
   floating surfaces with readable text; Browser picture-in-picture cannot
