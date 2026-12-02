@@ -75,9 +75,9 @@ Three independent semantic slices covered all cases. My resulting lists are:
 | --- | ---: | ---: |
 | Keep in normal suite | 411 | 29,717 |
 | Existing release-only capacity case | 1 | 219 |
-| Delete candidates | 2 | 15 |
+| Removed duplicates | 2 | 15 |
 
-The candidates for your sample are:
+The removals for your sample are:
 
 - `duplicate_transport_failure_keeps_confirmed_file_alternate`: the same helper's
   `hosted_file_repair_reuses_three_confirmed_pairs` preserves duplicate reports,
@@ -91,9 +91,13 @@ The candidates for your sample are:
 I decline moving the 21-download, twenty-receiver and largest-legal-conversation
 cases out of the normal suite: they are fast valid-load or wire-frame contracts,
 not disposable demonstrations. The remaining ignored capacity case is already
-release-only. No new test replaces a deleted one. Patch, after-count and whole
-Core result will follow. Native, App and page classification remain subsequent
-work rather than being covered by these Core numbers.
+release-only. No new test replaces a deleted one. The two removals and the
+unused shorter-chain fixture branch are integrated with this reply. The same
+counter gives 412 declarations, 29,936 declaration nonblank lines and 33,749
+Rust test lines including helpers; production remains 17,759. The ordinary
+Windows SQLite suite passed 411 cases with one existing ignored case and no
+failures. Native, App and page classification remain subsequent work rather
+than being covered by these Core numbers.
 
 ## Other current findings
 

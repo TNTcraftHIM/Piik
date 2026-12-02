@@ -547,18 +547,6 @@ fn early_pulls_require_current_grant_and_never_resume_after_revocation() {
 }
 
 #[test]
-fn tentative_pulls_cannot_displace_authorized_reads() {
-    let mut source = ByteDelivery::new();
-    source.update(plan(1, None, &[], true), vec![(id(2), vec![])]);
-    for request in 20..20 + MAX_RANGES as u128 {
-        assert!(source.control(id(2), pull(request, 0, 10)).is_empty());
-    }
-    let effects = source.read(key(), id(1000), 0, 10);
-    assert!(matches!(effects.as_slice(), [ByteEffect::Read { .. }]));
-    assert_eq!(source.engine.held.len(), MAX_RANGES, "and none gives way");
-}
-
-#[test]
 fn one_failed_send_ends_one_read_and_a_route_change_waits() {
     let (_, _, mut viewer) = line();
     let first = request_of(&the_pull(&viewer.read(key(), id(20), 7, 10), id(2)));
