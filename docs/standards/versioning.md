@@ -147,8 +147,9 @@ action's constraints. Invalid contents still fail validation for their known for
 Closed baseline choices are those a reader cannot skip: publication classes,
 which determine authorization, subscriptions and forwarding budgets; the
 Domain's rules for hosting, room creation and access, which remain effective in
-welcome and later state; Watch source kinds, clocks and byte formats, which
-select the activity's player, clock and reader; and encoding degradation
+welcome and later state; Watch source kinds, delivery modes, clocks and byte
+formats, which select the player, clock, reader and authorization for peer byte
+delivery; and encoding degradation
 priorities, which select adaptation behavior. A change to playback semantics
 requires a distinct request and a requested state form. Capture preparation
 requires a supported codec before a source can transfer or commit.

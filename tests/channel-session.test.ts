@@ -14547,7 +14547,7 @@ test.each(["watch_unavailable", "room_busy"] as const)("a successor the room nam
   } finally { session.close(); }
 });
 
-test.each(["watching", "left", "revoked"] as const)("watch replacement obtains a new ordinary subscription for a %s viewer", async status => {
+test.each(["watching", "left", "revoked", "unknown predecessor"] as const)("watch replacement obtains a new ordinary subscription for a %s viewer", async status => {
   const { session, socket } = await setup(1000, false);
   const first = new WatchTestVideo(), next = new WatchTestVideo();
   vi.stubGlobal("document", { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(next) });
@@ -14567,12 +14567,16 @@ test.each(["watching", "left", "revoked"] as const)("watch replacement obtains a
       reply();
       await left;
     }
-    const successor = { ...activity, id: "watch-two", predecessor: { kind: "watch", id: activity.id }, source: { kind: "media", url: "https://media.test/two.mp4" } };
+    const successor = { ...activity, id: "watch-two", predecessor: { kind: status === "unknown predecessor" ? "future" : "watch", id: activity.id },
+      source: { kind: "media", url: "https://media.test/two.mp4" } };
     const channel = { ...snapshot.channel, rooms: snapshot.channel.rooms.map(room => status === "revoked" && room.id === "first" ? { ...room, can: [] } : room) };
-    socket.receive({ type: "state", state: { ...snapshot, channel, watchActivities: [successor], watchSubscriptions: [] } });
+    const keepOriginal = status === "unknown predecessor";
+    socket.receive({ type: "state", state: { ...snapshot, channel,
+      watchActivities: keepOriginal ? [activity, successor] : [successor],
+      watchSubscriptions: keepOriginal ? [{ id: activity.id, mode: "direct" }] : [] } });
     const joins = socket.sent.filter(c => c.type === "join_watch" && c.id === successor.id);
     expect(joins).toHaveLength(status === "watching" ? 1 : 0);
-    expect(first.src).toBe("");
+    expect(first.src).toBe(keepOriginal ? activity.source.url : "");
     if (status === "watching") {
       expect(joins[0]).toMatchObject({ mode: "direct" });
       reply();

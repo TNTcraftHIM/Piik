@@ -37,6 +37,18 @@ pub struct SourceHandoff {
     pub target: ViewSource,
 }
 
+fn read_handoffs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SourceHandoff>, D::Error> {
+    #[derive(Deserialize)]
+    struct Handoff {
+        predecessor: crate::wire::ViewSourceHint,
+        target: crate::wire::ViewSourceHint,
+    }
+
+    Ok(Vec::<Handoff>::deserialize(d)?.into_iter().filter_map(|hint| {
+        Some(SourceHandoff { predecessor: hint.predecessor.0?, target: hint.target.0? })
+    }).collect())
+}
+
 #[derive(Clone)]
 struct FileObservation {
     id: Uuid,
@@ -91,7 +103,7 @@ pub struct RoomSnapshot {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomRecipient {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "read_handoffs")]
     pub handoffs: Vec<SourceHandoff>,
     pub screen_helpers: BTreeMap<Uuid, Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

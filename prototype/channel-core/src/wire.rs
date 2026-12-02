@@ -1537,10 +1537,30 @@ pub enum ViewSource {
     Watch(Uuid),
 }
 
+#[derive(Deserialize)]
+#[serde(try_from = "Value")]
+pub(crate) struct ViewSourceHint(pub Option<ViewSource>);
+
+impl TryFrom<Value> for ViewSourceHint {
+    type Error = serde_json::Error;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        match value["kind"].as_str() {
+            Some("screen" | "watch") => ViewSource::deserialize(value).map(|source| Self(Some(source))),
+            Some(_) => Ok(Self(None)),
+            None => Err(serde::de::Error::custom("invalid_view_source_kind")),
+        }
+    }
+}
+
+fn read_predecessor<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ViewSource>, D::Error> {
+    Ok(Option::<ViewSourceHint>::deserialize(d)?.and_then(|hint| hint.0))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenInfo {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_predecessor")]
     pub predecessor: Option<ViewSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_limit: Option<u32>,
@@ -1619,7 +1639,7 @@ impl WatchPlayback {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchActivity {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_predecessor")]
     pub predecessor: Option<ViewSource>,
     pub id: Uuid,
     pub room_id: String,
@@ -1634,6 +1654,7 @@ pub struct WatchActivity {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+/// Direct URL playback or authorized peer-byte delivery; new modes need a requested state form.
 pub enum WatchMode {
     Direct,
     Peer,

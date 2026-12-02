@@ -147,7 +147,10 @@ it("ignores extra members in watch state while validating known values", () => {
     .toHaveProperty("state.watchActivities.0.playback.rate", coreLimits.MAX_WATCH_RATE + 1);
   expect(() => read({ ...activity, playback: { ...activity.playback, rate: "fast" } })).toThrow();
   expect(() => read({ ...activity, source: { ...activity.source, kind: "playlist" } })).toThrow();
-  expect(() => read({ ...activity, predecessor: { ...activity.predecessor, kind: "playlist" } })).toThrow();
+  expect(read({ ...activity, predecessor: { ...activity.predecessor, kind: "playlist" } }))
+    .not.toHaveProperty("state.watchActivities.0.predecessor");
+  expect(() => read({ ...activity, predecessor: { kind: "screen" } })).toThrow();
+  expect(() => read({ ...activity, predecessor: { kind: 0, id: "screen" } })).toThrow();
   expect(() => read(activity, { ...subscription, mode: "automatic" })).toThrow();
   expect(() => read(activity, subscription, { ...plan, source: { ...source, format: "playlist" } })).toThrow();
   expect(() => read(activity, subscription, { ...plan, receiving: "yes" })).toThrow();
