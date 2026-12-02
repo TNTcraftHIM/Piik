@@ -22,10 +22,6 @@ own behavior; research and Git/PRs own evidence and completed history.
 - [ ] **Release mirror platform integration.** Verify a supported way to create
   the platform's Release tag or trigger its immediate synchronization during
   publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
-- [ ] **Public invitation timeout feedback (#557).** Verify the App timeout
-  title and fixed public address guide link in the maintenance candidate, then
-  confirm both in the published build.
-  [#557](https://github.com/TNTcraftHIM/Piik/issues/557)
 - [ ] **Windows H.264 output negotiation (#452).** Verify the format-change
   handling on the reporter's Intel device, including startup and bitrate changes.
   The App diagnostic identifies `MF_E_TRANSFORM_STREAM_CHANGE`; preserve the
