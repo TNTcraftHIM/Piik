@@ -1,3 +1,25 @@
+:root {
+  --workspace-rail: 72px;
+  --workspace-rail-inset: calc((var(--workspace-rail) - var(--control-dense-size)) / 2);
+}
+.lr-workspace-shell {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--c3-shell-radius);
+  box-shadow: var(--panel-shadow);
+  overflow: clip;
+}
+.lr-workspace-sidebar {
+  min-width: 0;
+  min-height: 0;
+  border-inline-end: 1px solid var(--line);
+  background: var(--surface-frame);
+}
+.lr-sidebar-heading.is-rail-heading {
+  min-height: 46px;
+  gap: 6px;
+  padding-inline: var(--workspace-rail-inset) 8px;
+}
 .lr-sidebar-heading {
   display: flex;
   align-items: center;

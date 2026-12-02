@@ -1,6 +1,5 @@
 import { HintComic } from "../../components/living/hints";
 import { useCallback, useId, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { Btn, Chip } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy, type Copy } from "../../ui/copy";
@@ -53,8 +52,7 @@ export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }:
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>
       <ChannelInterfaceControl value={value} onChange={next => {
-        // Let a retiring drawer consume the menu's history entry in the same transition.
-        flushSync(() => onChange(next));
+        onChange(next);
         panel.current?.hidePopover();
         returnFocus()?.focus({ preventScroll: true });
       }} />

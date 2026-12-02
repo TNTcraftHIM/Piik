@@ -9,3 +9,4 @@
 .lr-site-row-identity > strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-site-row-address { overflow: hidden; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 .lr-site-row-manage { flex: none; }
+.lr-site-row[data-compact] .lr-site-row-open { justify-content: center; padding: 4px; }

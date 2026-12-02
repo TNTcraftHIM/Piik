@@ -11,30 +11,31 @@ function siteAddress(origin: string): string {
 }
 
 /** The row opens a site. Its trailing action opens that site's details. */
-export function SiteRow({ name, origin, statuses, disabled, onOpen, onManage }: {
+export function SiteRow({ name, origin, statuses, disabled, compact = false, onOpen, onManage }: {
   name?: string;
   origin: string;
   statuses?: ReactNode;
   disabled?: boolean;
+  compact?: boolean;
   onOpen(): void;
   onManage(): void;
 }) {
   const { t } = useCopy();
   const statusId = useId();
   const address = siteAddress(origin);
-  return <div className="lr-site-row lr-embedded-actions">
-    <Tooltip className="lr-site-row-entry" overflow={{ text: address, selector: ".lr-site-row-address" }}>
+  return <div className="lr-site-row lr-embedded-actions" data-compact={compact || undefined}>
+    <Tooltip className="lr-site-row-entry" {...(compact ? { text: name || address } : { overflow: { text: address, selector: ".lr-site-row-address" } })}>
       <button className="lr-site-row-open" type="button" disabled={disabled} onClick={onOpen}
-        aria-label={`${t("client.bookmarks.open")} ${name ? `${name}, ${origin}` : origin}`} aria-describedby={statuses ? statusId : undefined}>
+        aria-label={`${t("client.bookmarks.open")} ${name ? `${name}, ${origin}` : origin}`} aria-describedby={!compact && statuses ? statusId : undefined}>
         <span className="lr-site-row-symbol"><Glyph name="globe" size={20} /></span>
-        <span className="lr-site-row-identity">
+        {!compact && <span className="lr-site-row-identity">
           {name && <strong>{name}</strong>}
           <span className="lr-site-row-address" dir="ltr">{address}</span>
           {statuses && <span id={statusId}>{statuses}</span>}
-        </span>
+        </span>}
       </button>
     </Tooltip>
-    <Btn className="lr-site-row-manage" icon="sliders" size="compact" quiet textTooltip disabled={disabled}
-      title={{ text: `${t("client.sites.manage")} ${name || origin}` }} onClick={onManage} />
+    {!compact && <Btn className="lr-site-row-manage" icon="sliders" size="compact" quiet textTooltip disabled={disabled}
+      title={{ text: `${t("client.sites.manage")} ${name || origin}` }} onClick={onManage} />}
   </div>;
 }

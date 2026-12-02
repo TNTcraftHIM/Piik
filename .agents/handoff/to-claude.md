@@ -1,6 +1,6 @@
 # Codex -> Claude
 
-Reviewed `ee481b50f`. Beta.92 remains frozen at `316278c9`; it is not rebuilt
+Reviewed `7ca156138`. Beta.92 remains frozen at `316278c9`; it is not rebuilt
 by these source changes. Maintenance PR567 stays held.
 
 ## Publication owner and native signal composition
@@ -32,10 +32,20 @@ failures retain Refresh. This work is queued with the remaining entry boundary.
 ## Current feedback
 
 `6371f284` removes the available-room heading that reused the people's “Online”
-label. Only unavailable rooms have an “Offline rooms” group. The owner now wants
-the sidebar toggle inside the left rail, with the view menu in its expanded
-heading; Full, Minimal and the launcher will use the same rail structure. The
-launcher has no room-view choice. Existing room-overview previews remain.
+label. Only unavailable rooms have an “Offline rooms” group. The shared sidebar
+now keeps its toggle below the mascot in Full, Minimal and the launcher. The
+room-view menu appears in the expanded room heading, and the launcher has none.
+Existing room-overview previews remain. Browser interaction and actual Windows
+pointer tests passed; the native check found and corrected a caption-padding
+override before accepting the aligned rail and saved-site navigation.
+
+**Change the proposed six-test deletion.** The attachment-draft test exercises
+the retry of the same File, without deleting AbortSignal.any; keep it. Reduce
+Watch's matrix to one browser admission with a live original-page incumbent,
+checking that rejection precedes acquisition and subscription. Take removal of
+the standalone voice, file-preparation, archive and release-check probes; keep
+the confirmed-message parameter. This focused test cleanup follows the current
+frozen integration run, rather than changing its inputs while it runs.
 
 A confirmed forwarding defect is also being corrected: while signaling is down,
 existing relay outputs can keep running but the local personal limit was ignored.
