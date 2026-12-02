@@ -364,7 +364,8 @@ export class WatchPlayer {
     if (!force && displaced && movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA)) {
       this.blockedReason = "local-seek"; this.changed();
     }
-    const rejoin = resumed && displaced && !playback.paused && this.blockedReason !== "local-seek";
+    const rejoin = resumed && displaced && !playback.paused && this.blockedReason !== "local-seek" &&
+      (buffered || state.buffered === null);
     const offerResync = !force && !rejoin && displaced && state.buffered === null;
     if (this.displacedWithoutRange !== offerResync) {
       this.displacedWithoutRange = offerResync;
@@ -376,7 +377,7 @@ export class WatchPlayer {
       return false;
     }
     if (this.error === "watch_live_position_unavailable") { this.error = null; this.changed(); }
-    // A look that is neither a command nor a rejoin moves a viewer only inside its known buffer.
+    // Automatic correction stays inside known buffered data, including when resuming from a wait.
     if (seekChanged || displaced && (force || rejoin || ready && buffered)) patch.position = target;
     if (playback.paused && (!state.paused || pauseChanged)) patch.paused = true;
     const needsRate = state.rate !== playback.rate || force && prior && prior.rate !== playback.rate;

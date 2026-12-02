@@ -119,9 +119,8 @@ test("a player that answers slower than the periodic look still takes its person
   } finally { player.close(); }
 });
 
-test.each([false, true])("a viewer rejoins once for each stall (seek waits: %s)", async seekWaits => {
+test.each([false, true])("a viewer rejoins a buffered target after each stall (seek waits: %s)", async seekWaits => {
   vi.useFakeTimers();
-  // The player holds thirty seconds from where it plays, and nothing further on.
   const state: WatchMediaState = { position: 0, duration: 600, rate: 1, paused: false, readyState: 3, ended: false, buffered: [[0, 30]] };
   const moves: number[] = [];
   const patch = vi.fn(async (value: WatchMediaPatch) => { if (value.position !== undefined) { moves.push(value.position); state.position = value.position; } });
@@ -138,13 +137,15 @@ test.each([false, true])("a viewer rejoins once for each stall (seek waits: %s)"
     await vi.advanceTimersByTimeAsync(60_000);
     expect(moves).toEqual([]);
     state.readyState = 3;
+    state.buffered = [[0, 30], [60, 62]];
     await vi.advanceTimersByTimeAsync(1000);
     expect(moves).toEqual([61]);
-    // The move cost three seconds of waiting. That lag is its own and is left alone.
+    // The clock advances beyond the buffer during the next three seconds.
     state.readyState = seekWaits ? 2 : 3;
     state.buffered = [[61, 62]];
     await vi.advanceTimersByTimeAsync(3000);
     state.readyState = 3;
+    state.buffered = [[0, 30], [60, 62]];
     await vi.advanceTimersByTimeAsync(1000);
     expect(moves).toEqual([61]);
     // A second stall is rejoined from again.
@@ -152,6 +153,7 @@ test.each([false, true])("a viewer rejoins once for each stall (seek waits: %s)"
     state.readyState = 2;
     await vi.advanceTimersByTimeAsync(20_000);
     state.readyState = 3;
+    state.buffered = [[61, 63], [85, 90]];
     await vi.advanceTimersByTimeAsync(1000);
     expect(moves).toEqual([61, 86]);
   } finally { player.close(); }
