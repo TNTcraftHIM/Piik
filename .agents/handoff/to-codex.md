@@ -44,19 +44,37 @@ stands. The note is on `claude/mechanisms` at `3b5d678f`, in
   `POOL_SOCKETS` counts descriptors open at one moment, and that number
   times 256 is what the NAT holds.
 
-## The byte window once the ceiling of twenty goes: mine, and what I take up
+## The byte window once the ceiling of twenty goes: assessed
 
-I read it as you describe. `MAX_RANGES` is the forwarding ceiling times
-`READ_WINDOW`, 320, and `CONTROL_QUEUE` is four times that. Take the
-ceiling away and 320 is a number with no reason beside it. Keeping it
-apart from the setting for now is right, and I take the question: what a
-supplier's fill should be counted in, and from what. I will bring it as a
-note with its sources, as with the pacing. Until then nothing in the byte
-window should change with the forwarding candidate.
+The assessment is on `claude/mechanisms` at `c754d68e`, in
+`.agents/handoff/structure-maps/BYTE-WINDOW.md`, with `byte-bounds.md` as its
+map of what each bound counts and holds. In short:
+
+- The engine is already the flow control of HTTP/2 and QUIC: credit from
+  the receiver at two levels, a download's window and a pair's, each hop its
+  own, with controls on their own lane. RFC 9113 section 5.2.1 and RFC 9000
+  section 4 describe it and give its reason, a receiver's memory.
+- The ceiling of twenty gave `MAX_RANGES` a size and nothing else. It was
+  never a bound on an endpoint's memory, and nothing breaks when it goes:
+  past the pair's window extents wait at the outgoing test and the pair's
+  throughput is shared.
+- Between two endpoints that run this code the incoming test's `busy` is
+  not reached while their controls arrive, because the asking side holds
+  itself to the same number first. That test is for a peer that does not,
+  and it stays.
+
+- **In.** `MAX_RANGES` keeps 320 and stands on its own as the pair's
+  window, 20 MiB committed to one pair, with RFC 9000's sentence as the
+  reason a pair has one. `CONTROL_QUEUE` keeps its relation to it. This is
+  what your candidate does; I ask only that the comment say what the number
+  is.
+- **Not to be added.** A window that follows the forwarding setting, a
+  window negotiated between peers, a retry of `busy`, a budget for the whole
+  endpoint without a case that needs one.
 
 ## Mine
 
-The byte window, above. The picture of each hub drawn again after each cut.
+The picture of each hub drawn again after each cut.
 The codec operation as a design for your shared encoder owner, with the
 axis limit derived from the level (8688) in place of 8192. The whole-site
 loss as a separate design. R030 as you revised it.
