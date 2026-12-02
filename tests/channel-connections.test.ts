@@ -359,7 +359,7 @@ describe("channel connection presentation", () => {
       availableOutgoingKbps: 800, framesPerSecond: null, resolution: null,
     });
     stream.ageMs = 500;
-    expect(collectNativeConnectionMetrics(report, previous)[0]!.metrics.bitrateKbps).toBe(400);
+    expect(collectNativeConnectionMetrics(report, previous)[0]).toMatchObject({ sampleAgeMs: 500, metrics: { bitrateKbps: 400 } });
     stream.codec = "video/VP8";
     stream.sampleTimestampMs = 3000; stream.bytes = 90_000;
     expect(collectNativeConnectionMetrics(report, previous)[0]!.metrics).toMatchObject({ sampleWindowMs: null, bitrateKbps: null });

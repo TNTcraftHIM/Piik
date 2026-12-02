@@ -5253,7 +5253,6 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(app.sent.at(-1)).toMatchObject({ type: "cancel_capture", publicationId });
     const cancelRequest = app.sent.at(-1)!;
     expect(session.setSourceMicrophone(publicationId, { volume: .8 })).toBe(pendingDevice);
-    app.receive({ id: candidateRequest.id, error: "capture_cancelled" });
     app.receive({ id: cancelRequest.id, result: null });
     await cancellingMicrophone; await cancelledMicrophone;
     expect(app.sent.at(-1)).toBe(cancelRequest);
@@ -5261,6 +5260,8 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     const disablingMicrophone = session.setSourceMicrophone(publicationId, { enabled: false });
     const closingRequest = app.sent.at(-1)!;
+    app.receive({ id: candidateRequest.id, result: { ...enabledMicrophone, deviceId: "candidate" } });
+    expect(session.sourceMicrophone(publicationId)?.deviceId).toBe(enabledMicrophone.deviceId);
     expect(session.setSourceMicrophone(publicationId, { volume: .6 })).toBe(disablingMicrophone);
     expect(session.sourceMicrophone(publicationId)).toMatchObject({ enabled: true, requested: { enabled: false, volume: .6 } });
     app.receive({ id: closingRequest.id, result: { ...enabledMicrophone, enabled: false } });
@@ -5950,6 +5951,75 @@ test.each(["supported", "unsupported", "capture_cancelled", "malformed"] as cons
     expect(session.getSnapshot().pending.size).toBe(0);
     expect(app.sent.filter(command => command.type === "stop_selected_capture")).toHaveLength(1);
     expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
+  } finally { session.close(); }
+});
+
+test("cancelling Native selection allows a new preparation before the old App reply", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const app = await startFixtureApp(session);
+  const start = (sourceId: string) => session.startNativeScreen("first", fixtureAdd, {
+    target: { kind: "display", sourceId, title: sourceId }, audio: false, showCaptureBorder: false,
+  }).catch(error => error);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const starting = start("A");
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
+    const first = app.sent.at(-1)!;
+    const cancelling = session.cancelScreenSelection("first", fixtureAdd);
+    expect(app.sent.at(-1)).toMatchObject({ type: "cancel_capture", publicationId: first.publicationId });
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await cancelling;
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(false));
+    expect(await starting).toMatchObject({ name: "AbortError" });
+
+    const retrying = start("B");
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({
+      type: "prepare_capture", publicationId: first.publicationId, target: { sourceId: "B" },
+    }));
+    const second = app.sent.at(-1)!;
+    app.receive({ id: first.id, result: { captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" } });
+    const captureId = crypto.randomUUID();
+    app.receive({ id: second.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_retained_capture", captureId }));
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    expect(await retrying).toBeUndefined();
+    expect(session.getSnapshot().ownedScreens).toEqual(new Set([first.publicationId]));
+    expect(app.sent.filter(command => command.type === "cancel_capture")).toHaveLength(1);
+  } finally { session.close(); }
+});
+
+test("cancelling OBS authorization lets a new request arm the same source", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session } = await setup();
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const starting = session.startExternalScreen("first", fixtureAdd).catch(error => error);
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
+    const first = app.sent.at(-1)!;
+    const cancelling = session.cancelScreenSelection("first", fixtureAdd);
+    expect(app.sent.at(-1)).toMatchObject({ type: "cancel_external_input", publicationId: first.publicationId });
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await cancelling;
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(false));
+    expect(await starting).toMatchObject({ name: "AbortError" });
+
+    const retrying = session.startExternalScreen("first", fixtureAdd).catch(error => error);
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "prepare_external_input", publicationId: first.publicationId }));
+    const second = app.sent.at(-1)!;
+    app.receive({ id: first.id, result: { endpoint: "http://127.0.0.1:8793/whip/old", token: "old" } });
+    expect(session.externalInput("first", fixtureAdd)).toBeUndefined();
+    const input = { endpoint: "http://127.0.0.1:8793/whip/new", token: "new" };
+    app.receive({ id: second.id, result: input });
+    expect(await retrying).toBeUndefined();
+    expect(session.externalInput("first", fixtureAdd)).toMatchObject({ ...input, state: "waiting" });
   } finally { session.close(); }
 });
 

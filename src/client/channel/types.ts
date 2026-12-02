@@ -43,6 +43,7 @@ export interface ChannelMediaMetrics {
 }
 
 export interface ChannelConnectionSample extends ChannelMediaMetric {
+  sampleAgeMs?: number;
   ownerSessionId: string;
   connectionId: string;
   selected: boolean;

@@ -1,7 +1,7 @@
 .lr-site-management { width: 100%; box-sizing: border-box; }
 .lr-site-list-header, .lr-site-statuses, .lr-site-status, .lr-site-form-actions, .lr-site-consent { display: flex; align-items: center; gap: 8px; }
 .lr-site-list-header { position: sticky; top: 0; z-index: 1; background: var(--paper); justify-content: space-between; gap: 20px; padding-bottom: 8px; }
-.lr-site-list-header > p { font-size: 12px; line-height: 1.6; }
+.lr-site-list-header > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-site-list-header > span { flex: none; margin-left: auto; }
 .lr-site-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .lr-site-list > li { padding: 4px 0; }

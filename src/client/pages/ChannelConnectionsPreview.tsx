@@ -48,7 +48,7 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
   ] } : null };
   const metric = (publicationId: string, peerId: string, direction: "send" | "receive", media: "video" | "audio", ownerSessionId = "self"): ChannelConnectionSample => ({
     pairId: `pair-${peerId}`, flowId: `${publicationId}-${direction}`, publicationId, peerId, direction, media,
-    ownerSessionId, connectionId: `${ownerSessionId}/pair-${peerId}`, selected: true,
+    ownerSessionId, sampleAgeMs: ownerSessionId === "app" ? 125 : undefined, connectionId: `${ownerSessionId}/pair-${peerId}`, selected: true,
     metrics: media === "video" ? { ...(ownerSessionId === "self" ? PREVIEW_METRICS : { ...EMPTY_METRICS,
       bitrateKbps: 7200, rttMs: 24, packetLossPercent: .2, codec: "video/h264", availableOutgoingKbps: 10_000 }), rtpStatsId: publicationId }
       : { ...EMPTY_METRICS, rtpStatsId: publicationId, bitrateKbps: 48, audioBitrateKbps: 48,

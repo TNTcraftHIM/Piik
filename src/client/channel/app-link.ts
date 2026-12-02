@@ -940,9 +940,19 @@ export class ChannelApp {
   async cancelCapture(publicationId: string): Promise<void> {
     const prepared = this.prepared.get(publicationId);
     this.prepared.delete(publicationId);
-    const microphone = [...this.requests.values()].some(({ command }) => command.type === "capture_microphone" && command.publicationId === publicationId);
-    if (!prepared && !microphone) return;
-    if (this.connected) await this.request({ type: prepared?.kind === "external" ? "cancel_external_input" : "cancel_capture", publicationId });
+    const external = prepared?.kind === "external";
+    const pending = [...this.requests].filter(([, { command }]) => command.publicationId === publicationId
+      && (external ? command.type === "prepare_external_input"
+        : command.type === "prepare_capture" || command.type === "capture_microphone"));
+    if (!prepared && !pending.length) return;
+    const cancelling = this.connected
+      ? this.request({ type: external ? "cancel_external_input" : "cancel_capture", publicationId })
+      : undefined;
+    for (const [id, request] of pending) {
+      this.requests.delete(id);
+      request.reject(new DOMException("Capture cancelled", "AbortError"));
+    }
+    await cancelling;
   }
 
   async stopCapture(publicationId: string, successorWatchId?: string): Promise<string | void> {
