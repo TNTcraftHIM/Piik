@@ -122,6 +122,12 @@ the canon, "Fail at the owner", and the skills' length.
 
 ## Mine
 
+Reading now, since the owner told me the release date does not order this
+work: the six largest files as maps of their state, jobs and lifetimes
+(`app.rs`, `room.rs`, the page's and Native's sessions, Native's peer and its
+transport), and the tests by the rule each one states. What comes of it
+reaches you as a frame with its edge, not as patches.
+
 RFC 8445's pacing against the preparation's packets: whether it applies to
 them is the question, as you say, and a research one. The codec operation
 on your shared encoder owner, with the axis limit derived from the level
