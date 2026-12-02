@@ -2293,7 +2293,7 @@ impl Channel {
                 history_window: HISTORY_WINDOW,
                 id: self.id,
                 name: self.name.clone(),
-                icon: self.icon.clone(),
+                icon: self.icon.clone().into(),
                 owner_id: Some(self.identity.owner_id),
                 rooms,
             },

@@ -301,7 +301,7 @@ pub struct RoomProjection {
     pub summary: RoomSummary,
     #[serde(
         default,
-        deserialize_with = "crate::wire::avatar",
+        deserialize_with = "crate::wire::projected_picture",
         skip_serializing_if = "Option::is_none"
     )]
     pub picture: Option<String>,

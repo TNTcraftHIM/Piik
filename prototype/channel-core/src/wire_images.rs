@@ -233,13 +233,21 @@ mod tests {
 
     #[test]
     fn images_follow_frame_scope_and_subject_lifetime_without_changing_full_state() {
+        use base64ct::{Base64, Encoding};
+
         let mut greeting = welcome();
-        let Event::Welcome { state, .. } = &mut greeting else {
+        let Event::Welcome { state, self_profile, .. } = &mut greeting else {
             unreachable!()
         };
-        let image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==".to_owned();
+        let mut bytes = Base64::decode_vec("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==").unwrap();
+        bytes.resize(crate::wire::IDENTITY_IMAGE_URL_BYTES, 0);
+        let image = format!("data:image/png;base64,{}", Base64::encode_string(&bytes));
+        assert!(Request::parse(&json!({"type":"update_domain", "icon":image}).to_string()).is_err());
+        assert!(Request::parse(&json!({"type":"set_profile", "avatar":image}).to_string()).is_err());
+        assert!(Request::parse(&json!({"type":"update_room", "roomId":"room", "picture":image}).to_string()).is_err());
+        self_profile.avatar = Some(image.clone());
         let user = state.users[0].id;
-        state.channel.icon = image.clone().try_into().unwrap();
+        state.channel.icon = image.clone();
         let policy = crate::RoomState::new(
             "room".into(),
             "Room".into(),
@@ -251,15 +259,22 @@ mod tests {
         )
         .unwrap();
         let member = crate::identity::Member { user_id: user };
-        let room = crate::RoomRuntime::new(policy).snapshot(member, user).unwrap().room;
+        let runtime = crate::RoomRuntime::new(policy);
+        let mut projection = serde_json::to_value(runtime.projection(&Default::default(), user)).unwrap();
+        projection["picture"] = json!(image);
+        let projection: crate::host::RoomProjection = serde_json::from_value(projection).unwrap();
+        let room = runtime.snapshot(member, user).unwrap().room;
         state.channel.rooms.push(room);
         state.channel.rooms[0].reading = true;
-        state.channel.rooms[0].picture = Some(image.clone());
+        state.channel.rooms[0].picture = projection.picture;
         let mut state = state.clone();
         let mut encoder = StateImageEncoder::default();
         let mut decoder = StateImageDecoder::default();
         let full = encoder.encode(&greeting).unwrap();
         decoder.decode(&full).unwrap();
+        let mut invalid: Value = serde_json::from_str(&full).unwrap();
+        invalid["state"]["channel"]["icon"] = json!("data:image/png;base64,PHN2Zz4=");
+        assert_eq!(decoder.decode(&invalid.to_string()).err(), Some("invalid_channel_event"));
         let compact = encoder
             .encode(&Event::State {
                 state: state.clone(),
@@ -290,7 +305,7 @@ mod tests {
         assert!(decoder.decode(&compact).is_ok());
         let replacement = image.replace("HwAFgAI", "HwAFgAJ");
         state.channel.rooms[0].picture = Some(replacement);
-        state.channel.icon = "star".to_owned().try_into().unwrap();
+        state.channel.icon = "star".to_owned();
         let changed = encoder
             .encode(&Event::State {
                 state: state.clone(),

@@ -376,7 +376,7 @@ pub(super) mod tests {
                 history_window: 100,
                 id: id(10),
                 name: "input".into(),
-                icon: Default::default(),
+                icon: "couch".into(),
                 owner_id: None,
                 rooms: vec![],
             },

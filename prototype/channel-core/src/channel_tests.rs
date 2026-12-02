@@ -258,7 +258,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
     .unwrap()
     .len();
     let mut state = channel.snapshot(sessions[0]);
-    state.channel.icon = icon.clone();
+    state.channel.icon = picture.clone();
     state.channel.name = "域".repeat(64);
     state.users = (0..64)
         .map(|_| UserSummary {

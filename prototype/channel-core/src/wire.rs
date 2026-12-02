@@ -389,9 +389,10 @@ pub(crate) fn title(value: &str) -> Option<String> {
 pub const IDENTITY_IMAGE_URL_BYTES: usize = 24 * 1024;
 
 pub(crate) fn identity_image(value: &str) -> bool {
-    if value.len() > IDENTITY_IMAGE_URL_BYTES {
-        return false;
-    }
+    value.len() <= IDENTITY_IMAGE_URL_BYTES && raster_image(value)
+}
+
+fn raster_image(value: &str) -> bool {
     let Some((media_type, encoded)) = value
         .strip_prefix("data:")
         .and_then(|data| data.split_once(";base64,"))
@@ -407,14 +408,24 @@ pub(crate) fn identity_image(value: &str) -> bool {
 pub(crate) fn avatar<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
-    let avatar = Option::<String>::deserialize(deserializer)?;
-    if avatar
-        .as_deref()
-        .is_some_and(|value| !identity_image(value))
-    {
+    read_picture(deserializer, identity_image)
+}
+
+pub(crate) fn projected_picture<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    read_picture(deserializer, raster_image)
+}
+
+fn read_picture<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    valid: fn(&str) -> bool,
+) -> Result<Option<String>, D::Error> {
+    let picture = Option::<String>::deserialize(deserializer)?;
+    if picture.as_deref().is_some_and(|value| !valid(value)) {
         return Err(serde::de::Error::custom("invalid_identity_image"));
     }
-    Ok(avatar)
+    Ok(picture)
 }
 
 fn short_wire_key(value: &str) -> bool {
@@ -467,6 +478,20 @@ impl TryFrom<String> for IdentityIcon {
         }
         Ok(Self(value))
     }
+}
+
+impl From<IdentityIcon> for String {
+    fn from(icon: IdentityIcon) -> Self {
+        icon.0
+    }
+}
+
+fn projected_icon<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let icon = String::deserialize(deserializer)?;
+    if !short_wire_key(&icon) && !raster_image(&icon) {
+        return Err(serde::de::Error::custom("invalid_identity_icon"));
+    }
+    Ok(icon)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -922,7 +947,7 @@ pub struct Room {
     pub icon: RoomIcon,
     #[serde(
         default,
-        deserialize_with = "avatar",
+        deserialize_with = "projected_picture",
         skip_serializing_if = "Option::is_none"
     )]
     pub picture: Option<String>,
@@ -1177,7 +1202,7 @@ pub enum FlowState {
 pub struct UserInfo {
     pub id: Uuid,
     pub name: String,
-    #[serde(deserialize_with = "avatar")]
+    #[serde(deserialize_with = "projected_picture")]
     pub avatar: Option<String>,
     pub version: String,
 }
@@ -1208,7 +1233,8 @@ pub struct ChannelInfo {
     pub history_window: usize,
     pub id: Uuid,
     pub name: String,
-    pub icon: IdentityIcon,
+    #[serde(deserialize_with = "projected_icon")]
+    pub icon: String,
     pub owner_id: Option<Uuid>,
     pub rooms: Vec<Room>,
 }
