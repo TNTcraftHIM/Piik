@@ -446,7 +446,7 @@ impl OriginReader {
         let mut resources = self.resources.lock().await;
         maintain(&mut resources, Instant::now());
         // rewrite publishes its pending resources only after validation succeeds.
-        let snapshot = Arc::new(rewrite(&bytes, &resolved_url, &mut resources, was_live)?);
+        let snapshot = Arc::new(rewrite(bytes, &resolved_url, &mut resources, was_live)?);
         for (child, grace) in &snapshot.children {
             if let Some(Resource::File { retention, .. }) = resources.get_mut(child) {
                 retention.grace = retention.grace.max(*grace);
@@ -519,21 +519,16 @@ fn low_latency_line(line: &str) -> bool {
     )
 }
 
-fn rewrite(
-    bytes: &[u8],
-    base: &url::Url,
-    resources: &mut BTreeMap<Uuid, Resource>,
-    was_live: bool,
-) -> Result<Snapshot> {
-    use m3u8_rs::{Playlist, SessionDataField};
-    let source = std::str::from_utf8(bytes)?;
+fn parse_hls(bytes: Vec<u8>, was_live: bool) -> Result<(m3u8_rs::Playlist, bool, Duration)> {
+    use m3u8_rs::Playlist;
+    let source = std::str::from_utf8(&bytes)?;
     // The room player reloads ordinary complete segments. Omit part resources and
     // delivery directives before the parser can attach them to a segment as unknown tags.
     let complete = source.lines().any(low_latency_line).then(|| {
         source.split_inclusive('\n').filter(|line| !low_latency_line(line)).collect::<String>()
     });
     let text = complete.as_deref().unwrap_or(source);
-    let (rest, mut playlist) = m3u8_rs::parse_playlist(text.as_bytes())
+    let (rest, playlist) = m3u8_rs::parse_playlist(text.as_bytes())
         .map_err(|_| anyhow!("watch_invalid_manifest"))?;
     ensure!(
         rest.iter().all(u8::is_ascii_whitespace),
@@ -636,6 +631,17 @@ fn rewrite(
     } else {
         Duration::ZERO
     };
+    Ok((playlist, live, grace))
+}
+
+fn rewrite(
+    bytes: Vec<u8>,
+    base: &url::Url,
+    resources: &mut BTreeMap<Uuid, Resource>,
+    was_live: bool,
+) -> Result<Snapshot> {
+    use m3u8_rs::{Playlist, SessionDataField};
+    let (mut playlist, live, grace) = parse_hls(bytes, was_live)?;
     let mut children = BTreeMap::new();
     let mut pending = BTreeMap::new();
     let mut known: BTreeMap<String, Uuid> = resources
@@ -1626,7 +1632,7 @@ mod tests {
         let pending = format!("{published}#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"private-hint\"\n\
             #EXT-X-RENDITION-REPORT:URI=\"private-report\"\n");
         let mut resources = BTreeMap::new();
-        let first = rewrite(pending.as_bytes(), &base, &mut resources, false).unwrap();
+        let first = rewrite(pending.into_bytes(), &base, &mut resources, false).unwrap();
         let manifest = std::str::from_utf8(&first.bytes).unwrap();
         assert!(first.live);
         assert_eq!(resources.len(), 3);
@@ -1641,7 +1647,7 @@ mod tests {
             assert!(matches!(&resources[&id], Resource::File { url, .. } if url.path() == path));
         }
         let ended = format!("{published}#EXTINF:4,\nc.ts\n#EXT-X-ENDLIST\n");
-        let last = rewrite(ended.as_bytes(), &base, &mut resources, true).unwrap();
+        let last = rewrite(ended.into_bytes(), &base, &mut resources, true).unwrap();
         let final_manifest = std::str::from_utf8(&last.bytes).unwrap();
         assert!(!last.live && final_manifest.contains("#EXT-X-ENDLIST"));
         assert_eq!(resources.len(), 4);
@@ -1661,7 +1667,7 @@ mod tests {
             let playlist = format!("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=1\n\
                 {extension}\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n");
             let mut resources = BTreeMap::new();
-            let failure = rewrite(playlist.as_bytes(), &base, &mut resources, false).err().unwrap();
+            let failure = rewrite(playlist.into_bytes(), &base, &mut resources, false).err().unwrap();
             assert_eq!(failure.to_string(), "watch_manifest_extension_unsupported");
             assert!(resources.is_empty());
         }
@@ -1677,7 +1683,7 @@ mod tests {
             "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:02Z\n#EXTINF:2,\na.ts\n#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:01Z\n#EXTINF:2,\nb.ts\n",
         ] {
             let content=content.replace("\\n","\n");
-            assert!(rewrite(content.as_bytes(),&base,&mut BTreeMap::new(),false).is_err());
+            assert!(rewrite(content.into_bytes(),&base,&mut BTreeMap::new(),false).is_err());
         }
         let mut large = String::from(
             "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:00Z\n",
@@ -1686,10 +1692,10 @@ mod tests {
             large.push_str(&format!("#EXTINF:2,\n{i}.ts\n"));
         }
         let mut resources = BTreeMap::new();
-        let live = rewrite(large.as_bytes(), &base, &mut resources, false).unwrap();
+        let live = rewrite(large.as_bytes().to_vec(), &base, &mut resources, false).unwrap();
         assert!(live.live && live.bytes.len() > piik_channel_core::byte_delivery::RANGE_BYTES);
         large.push_str("#EXT-X-ENDLIST\n");
-        let ended = rewrite(large.as_bytes(), &base, &mut resources, true).unwrap();
+        let ended = rewrite(large.into_bytes(), &base, &mut resources, true).unwrap();
         assert!(!ended.live);
         assert_eq!(segment_ids(&live.bytes), segment_ids(&ended.bytes));
         assert!(ended.bytes.ends_with(b"#EXT-X-ENDLIST\n"));
@@ -1697,14 +1703,14 @@ mod tests {
     #[test]
     fn unsupported_hls_is_explicit_and_long_vod_is_not_truncated() {
         let base = url::Url::parse("https://media.example/video/root.m3u8").unwrap();
-        for content in ["#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n", "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"license\"\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n", "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"private\"\n#EXT-X-ENDLIST\n"]{assert!(rewrite(content.as_bytes(),&base,&mut BTreeMap::new(),false).is_err());}
+        for content in ["#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n", "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"license\"\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n", "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"private\"\n#EXT-X-ENDLIST\n"]{assert!(rewrite(content.as_bytes().to_vec(),&base,&mut BTreeMap::new(),false).is_err());}
         let mut vod = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-CUSTOM:harmless\n");
         for i in 0..3600 {
             vod.push_str(&format!("#EXTINF:2,\n{i}.ts\n"));
         }
         vod.push_str("#EXT-X-ENDLIST\n");
         let mut resources = BTreeMap::new();
-        let output = rewrite(vod.as_bytes(), &base, &mut resources, false).unwrap();
+        let output = rewrite(vod.into_bytes(), &base, &mut resources, false).unwrap();
         assert_eq!(resources.len(), 3600);
         assert!(String::from_utf8(output.bytes)
             .unwrap()
