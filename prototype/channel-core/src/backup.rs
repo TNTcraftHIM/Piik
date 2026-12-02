@@ -39,7 +39,7 @@ pub struct RoomCopyInfo {
     #[serde(flatten)]
     pub appearance: crate::RoomAppearance,
     pub voice_bitrate: u32,
-    pub relay_capacity: u8,
+    pub relay_capacity: u32,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

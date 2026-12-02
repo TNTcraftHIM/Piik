@@ -1,6 +1,6 @@
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, LoaderContext, LoaderResponse, LoaderStats, RetryConfig } from "hls.js";
 import { mediaFragmentBytes } from "../../shared/media-resource";
-import { windowWatchReads, type WatchByteReader, type WatchReadDeadline } from "./watch-resource";
+import { windowWatchReads, type WatchByteReader } from "./watch-resource";
 import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
 
 // hls.js resolves rewritten UUID basenames here; these URLs never enter fetch().
@@ -20,9 +20,8 @@ const retryDelay = (policy: RetryConfig, count: number) =>
   Math.min((policy.backoff === "linear" ? 1 : 2 ** count) * policy.retryDelayMs, policy.maxRetryDelayMs);
 
 /** One player's HLS requests share one window of source reads; a request beyond it waits its turn. */
-export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: AbortSignal,
-  deadline: WatchReadDeadline = "player"): HlsConfig["loader"] {
-  const read = windowWatchReads(sourceRead, deadline);
+export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: AbortSignal): HlsConfig["loader"] {
+  const read = windowWatchReads(sourceRead, "player");
   return class WatchHlsLoader implements Loader<LoaderContext> {
     context: LoaderContext | null = null;
     stats: LoaderStats = { aborted: false, loaded: 0, total: 0, retry: 0, chunkCount: 0, bwEstimate: 0,
@@ -60,8 +59,7 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
         };
         const arm = (duration: number) => {
           clearTimeout(this.timer);
-          // A room read carries the reader's deadline; a page source's follows the player's load policy.
-          if (deadline === "player" && Number.isFinite(duration)) this.timer = setTimeout(() => failed("watch_media_timeout"), Math.max(0, duration));
+          if (Number.isFinite(duration)) this.timer = setTimeout(() => failed("watch_media_timeout"), Math.max(0, duration));
         };
         arm(Math.min(maxTimeToFirstByteMs, maxLoadTimeMs));
         void this.read(context, controller.signal, () => {

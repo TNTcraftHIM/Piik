@@ -1,6 +1,6 @@
 //! Select room-authorized connections and retain in-progress paths until delivery takes over.
 use super::Channel;
-use crate::host::{DeliveryFrontier, PairDemand, RoomProjection};
+use crate::host::{ConfirmedTails, DeliveryFrontier, PairDemand, RoomProjection};
 use crate::identity::{Endpoint, Identity};
 use crate::transport::{DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;
@@ -154,7 +154,7 @@ impl DiscoveryPlan {
                 if !f.waiting.contains(&target) {
                     continue;
                 }
-                let tail = discovery.suffix(f, target, &scope, projection);
+                let tail = discovery.confirmed_tails(f, &scope, projection).tail(target);
                 let index = tails.len();
                 for (rank, edge, prefix, to, terminal) in
                     discovery.crossings(f, &scope)
@@ -214,14 +214,13 @@ fn confirmed_prefix(
 }
 
 impl Discovery<'_> {
-    fn suffix(
+    fn confirmed_tails<'a>(
         &self,
-        frontier: &DeliveryFrontier,
-        target: Uuid,
+        frontier: &'a DeliveryFrontier,
         scope: &BTreeSet<Uuid>,
         projection: &RoomProjection,
-    ) -> BTreeMap<Uuid, Uuid> {
-        frontier.tail(target, |a, b| {
+    ) -> ConfirmedTails<'a> {
+        frontier.confirmed_tails(|a, b| {
             scope.contains(&a)
                 && scope.contains(&b)
                 && projection.relay_session_ids.contains(&a)
@@ -394,9 +393,10 @@ impl Discovery<'_> {
                     edges.truncate(2);
                 }
             }
+            let tails = self.confirmed_tails(frontier, scope, projection);
             for target in targets {
                 let direct = pair(source, target);
-                let tail = self.suffix(frontier, target, scope, projection);
+                let tail = tails.tail(target);
                 let best = entering
                     .iter()
                     .filter(|((to, leaf), _)| tail.contains_key(to) && (!*leaf || *to == target))
@@ -829,7 +829,7 @@ mod tests {
             room.set_writer(writer, HostingMode::Lightweight);
             for peer in peers {
                 room.browse(ep[&peer].member, peer, true).unwrap();
-                room.set_relay_capacity(ep[&peer].member, peer, Some(u8::from(peer == relay).into())).unwrap();
+                room.set_relay_capacity(ep[&peer].member, peer, Some(u32::from(peer == relay))).unwrap();
             }
             let support = if source_leg_confirmed { pair(source, relay) } else { pair(viewer, relay) };
             let spare = pair(helper, relay);

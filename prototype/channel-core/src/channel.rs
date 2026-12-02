@@ -1,5 +1,4 @@
 use crate::{
-    file_room::FILE_REGISTRATION_LIMIT,
     history::HISTORY_WINDOW,
     host::{HostAction, HostOutput, RequestContext, RoomReply, RoomResult, RoomSummary},
     identity::{Admission, Admitted, Identity, StoredUser},
@@ -381,7 +380,7 @@ impl Channel {
                         broadcast = true;
                         confirmed_peer = Some(peer);
                     }
-                } else {
+                } else if matches!(state, LinkState::Failed) {
                     self.transports.retire(pair_id, &self.identity, now);
                     let affected: Vec<_> = self
                         .remote
@@ -1543,8 +1542,8 @@ impl Channel {
                 .collect();
             if !watch_ids.insert(activity.id)
                 || activity.room_id != id
-                || activity.playback.validate().is_err()
-                || activity.source.validate().is_err()
+                || activity.playback.validate_clock().is_err()
+                || activity.source.validate_urls().is_err()
                 || activity.viewer_session_ids.len() > sessions
                 || viewers.len() != activity.viewer_session_ids.len()
                 || viewers.contains(&activity.session_id)
@@ -1577,15 +1576,13 @@ impl Channel {
         let mut file_trees = BTreeMap::new();
         for (recipient, view) in &projection.views {
             let ordinary = participant(recipient);
-            if view.file_availability.as_ref().is_some_and(|observation| {
-                !ordinary
-                    || !view.reading
-                    || observation.available.len() > crate::wire::FILE_AVAILABILITY_LIMIT
-            }) || view.transit_endpoint.is_some_and(|endpoint| {
-                !projection.allow_service_relay
-                    || Some(endpoint) != self.service_endpoint
-                    || byte_transit(view) && !self.service_kinds.files
-            }) {
+            if view.file_availability.is_some() && !(ordinary && view.reading)
+                || view.transit_endpoint.is_some_and(|endpoint| {
+                    !projection.allow_service_relay
+                        || Some(endpoint) != self.service_endpoint
+                        || byte_transit(view) && !self.service_kinds.files
+                })
+            {
                 return Err("invalid_room_projection");
             }
             if !endpoints.contains_key(recipient)
@@ -1597,9 +1594,6 @@ impl Channel {
                             || byte_transit(view)))
                 || !self.writer_may_say(view, endpoints[recipient].member.user_id, projection.summary.creator_id)
                 || view.members.is_some() && !view.manages()
-                || view
-                    .relay_override
-                    .is_some_and(|capacity| capacity > crate::MAX_RELAY_CAPACITY)
                 || view.handoffs.iter().any(|p| !ordinary || match p.target {
                     crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),
                     crate::wire::ViewSource::Watch(id) => !watch_ids.contains(&id),
@@ -1626,7 +1620,6 @@ impl Channel {
                             p.id == *id && p.kind == Kind::Screen && p.session_id != *recipient
                         })
                 })
-                || view.files.len() > FILE_REGISTRATION_LIMIT
                 || (!ordinary
                     && (view.reading
                         || !view.watch_subscriptions.is_empty()
@@ -1695,7 +1688,7 @@ impl Channel {
                             || file.upstream.is_none()
                             || file.downstream.is_empty())
                     || file.message_seq == 0
-                    || file.attachment.validate().is_err()
+                    || file.attachment.validate_byte_descriptor().is_err()
                     || file.downstream.len() > max_tree_edges
                     || file.source_id.is_some_and(|source| {
                         !projection
@@ -1789,19 +1782,7 @@ impl Channel {
         for publication in &projection.publications {
             if publications.insert(publication.id, publication).is_some()
                 || validate_video_settings(publication.kind, publication.video_settings).is_err()
-                || match (publication.kind, &publication.screen) {
-                    (Kind::Screen, Some(screen)) => {
-                        screen
-                            .direct_limit
-                            .is_some_and(|n| !(1..=crate::MAX_RELAY_CAPACITY).contains(&n))
-                            || [&screen.source.name, &screen.title]
-                                .into_iter()
-                                .flatten()
-                                .any(|value| title(value).as_deref() != Some(value.as_str()))
-                    }
-                    (Kind::Voice, None) => false,
-                    _ => true,
-                }
+                || (publication.kind == Kind::Screen) != publication.screen.is_some()
                 || publication.room_id != id
                 || publication.audience.len() > sessions
                 || (publication.kind != Kind::Screen && !publication.audience.is_empty())

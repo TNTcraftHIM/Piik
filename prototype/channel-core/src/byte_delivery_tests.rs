@@ -316,7 +316,7 @@ fn unaligned_window_crosses_transit_and_keeps_frames_bounded() {
         effects.as_slice(),
         [ByteEffect::Read { offset: 7, .. }]
     ));
-    let bytes: Vec<_> = (0..RANGE_BYTES + 1).map(|i| i as u8).collect();
+    let bytes: Vec<_> = (0..RANGE_BYTES - 1).map(|i| i as u8).collect();
     let total = Some(offset + bytes.len() as u64);
     let response = source.read_result(the_read(&effects), reply(bytes.clone(), total, true));
     let response = frames(&response, id(2));
@@ -927,7 +927,7 @@ fn the_same_read_after_delivery_is_read_again() {
 }
 
 #[test]
-fn a_reply_is_short_only_at_the_end_and_agrees_with_its_total() {
+fn a_reply_has_progress_and_agrees_with_its_total() {
     let mut source = ByteDelivery::new();
     source.update(plan(1, None, &[2], false), peers());
     let mut answer = |result: ByteReply| {
@@ -960,7 +960,7 @@ fn a_reply_is_short_only_at_the_end_and_agrees_with_its_total() {
     );
     assert_eq!(
         answer(reply(vec![1; 2], None, false)),
-        invalid,
+        Ok(1),
         "short before the end"
     );
     assert_eq!(
@@ -1434,4 +1434,57 @@ fn effects_and_keys_keep_their_json_shape() {
             "mediaType": "video/mp4", "totalSize": 8})
     );
     assert_eq!(frame[2 + header..], [1]);
+}
+#[test]
+fn local_exact_and_peer_prefix_share_a_read_but_only_local_continues() {
+    let mut origin = ByteDelivery::new();
+    origin.update(plan(1, None, &[2], true), peers());
+    let effects = origin.control(id(2), pull(30, 0, RANGE_BYTES + 5));
+    let [(supply, 0, RANGE_BYTES)] = reads(&effects)[..] else { panic!("bounded read") };
+    assert!(origin.read(key(), id(40), 0, RANGE_BYTES + 3).is_empty());
+    let effects = origin.read_result(supply, reply(vec![1; RANGE_BYTES], None, false));
+    assert!(!frames(&effects, id(2)).is_empty());
+    assert!(received(&effects).is_empty());
+    let [(tail, offset, 3)] = reads(&effects)[..] else { panic!("local tail") };
+    assert_eq!(offset, RANGE_BYTES as u64);
+    origin.control(id(2), cancel(id(30)));
+    let total = (RANGE_BYTES + 3) as u64;
+    let mut tail_reply = reply(vec![2; 3], Some(total), true);
+    tail_reply.media_type = Some("VIDEO/MP4".into());
+    let complete = origin.read_result(tail, tail_reply);
+    let results = received(&complete);
+    let [(request, result)] = &results[..] else { panic!("local exact read did not complete") };
+    assert_eq!(*request, id(40));
+    assert_eq!(result.total_size, Some(total));
+    assert_eq!(result.media_type.as_deref(), Some("VIDEO/MP4"));
+    assert!(result.eof);
+    assert_eq!(result.bytes, [vec![1; RANGE_BYTES], vec![2; 3]].concat());
+    assert!(frames(&complete, id(2)).is_empty());
+}
+
+#[test]
+fn two_hops_choose_a_block_and_local_cancellation_releases_just_its_reader() {
+    let (mut source, mut relay, _) = line();
+    relay.update(plan(2, Some(1), &[3], true), peers());
+    let upstream = the_pull(&relay.control(id(3), pull(30, 7, RANGE_BYTES + 19)), id(1));
+    assert!(relay.read(key(), id(40), 7, RANGE_BYTES + 8).is_empty());
+    assert!(relay.cancel(id(40)).is_empty());
+    let [(source_id, 7, RANGE_BYTES)] = reads(&source.control(id(2), upstream))[..] else {
+        panic!("each hop reads one block");
+    };
+    let effects = source.read_result(source_id, reply(vec![1; 3], None, false));
+    let effects = pass(&mut relay, id(1), frames(&effects, id(2)));
+    assert!(!frames(&effects, id(3)).is_empty());
+    assert!(received(&effects).is_empty());
+    assert!(pulls(&effects, id(1)).is_empty());
+    assert!(relay.engine.ranges.is_empty());
+}
+
+#[test]
+fn prefix_descriptor_is_checked_before_buffering() {
+    let live = plan(1, None, &[2], false).pop().unwrap().content;
+    let description = reply(vec![], None, false);
+    assert!(!live.accepts(0, Some(RANGE_BYTES), RANGE_BYTES + 1, &description));
+    assert!(!live.accepts(0, Some(RANGE_BYTES), 0, &description));
+    assert!(live.accepts(0, Some(RANGE_BYTES), 1, &description));
 }

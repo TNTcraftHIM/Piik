@@ -55,10 +55,18 @@ fn valid_media_type(value: &str) -> bool {
 
 impl AttachmentDescriptor {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.id.is_nil()
-            || self.name.trim().is_empty()
+        if self.name.trim().is_empty()
             || self.name.chars().count() > ATTACHMENT_NAME_CHARS
             || self.name.chars().any(char::is_control)
+        {
+            return Err("invalid_attachments");
+        }
+        self.validate_byte_descriptor()
+    }
+
+    pub(crate) fn validate_byte_descriptor(&self) -> Result<(), &'static str> {
+        if self.id.is_nil()
+            || self.name.is_empty()
             || self.size > ATTACHMENT_LIMITS.max_file_bytes
             || !valid_media_type(&self.media_type)
             || self.sha256.len() != 64

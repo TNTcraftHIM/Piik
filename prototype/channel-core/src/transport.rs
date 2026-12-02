@@ -27,6 +27,7 @@ pub struct Flow {
     pub receiver: Uuid,
     pub selected: bool,
     // Refreshed from the room plan when projecting leases, never inferred by transport.
+    #[serde(default, deserialize_with = "FlowState::read_proof")]
     pub proof: Option<FlowState>,
     pub presentation: bool,
 }

@@ -6864,7 +6864,7 @@ test("Domain extensions keep the active screen and settle only the matching topo
     expect(session.getSnapshot().state).toEqual(before);
 
     const response = topologyResponse();
-    response.screen.edges[0].proof = "future_observation";
+    response.screen.edges[0].proof = "future_observation".repeat(5);
     const reading = session.roomTopology("first", "screen");
     const requestId = socket.sent.at(-1)!.requestId;
     socket.receive({ type: "future_topology_notice", requestId });
@@ -11703,9 +11703,10 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     state.users[0].id = userId;
     state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
     room.participantSessionIds = [sessionId, publisher, viewer];
+    room.relayCapacity = 256;
     const base = { roomId: room.id, sessionId: publisher, userId, paused: false, audience: [] };
     const origin = { kind: "future-Capture_42", name: null };
-    const share = { ...base, id: picture, kind: "screen" as const, source: origin, title: null,
+    const share = { ...base, id: picture, kind: "screen" as const, source: origin, title: null, directLimit: 256,
       videoSettings: screenVideoSettings({ ...QUALITY_PROFILES["1080p30"], degradationPreference: "maintain-resolution" }) };
     state.publications = [share, { ...base, id: voice, kind: "voice" }];
     state.subscriptions = [picture, voice];
@@ -11718,6 +11719,8 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     ];
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
     expect(apply).toHaveReturned();
+    const capacity = JSON.parse(budget.apply(256, sessionId, userId, JSON.stringify(state))).capacity;
+    expect(capacity).toContainEqual(expect.objectContaining({ type: "relay_capacity", roomId: room.id, capacity: 256 }));
     expect(session.getSnapshot().state?.publications[0]).toEqual(share);
     expect(media.mock.lastCall?.[1].subscriptions).toEqual([picture, voice]);
     expect(session.getSnapshot().state?.pairs[0].incoming).toEqual([input, microphone]);
@@ -11840,7 +11843,7 @@ test("App forwarding settings target the connected endpoint independently of roo
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const setting = { sessionId: crypto.randomUUID(), relayOverride: null };
+    const setting = { sessionId: crypto.randomUUID(), relayOverride: 256 };
     const read = session.appRelayCapacity();
     expect(app.sent.at(-1)).toMatchObject({ type: "relay_capacity", action: "read" });
     expect(app.sent.at(-1)).not.toHaveProperty("roomId");
@@ -14544,7 +14547,7 @@ test.each(["watch_unavailable", "room_busy"] as const)("a successor the room nam
   } finally { session.close(); }
 });
 
-test.each(["watching", "left", "revoked"] as const)("watch replacement obtains a new ordinary subscription for a %s viewer", async status => {
+test.each(["watching", "left", "revoked", "unknown predecessor"] as const)("watch replacement obtains a new ordinary subscription for a %s viewer", async status => {
   const { session, socket } = await setup(1000, false);
   const first = new WatchTestVideo(), next = new WatchTestVideo();
   vi.stubGlobal("document", { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(next) });
@@ -14564,12 +14567,16 @@ test.each(["watching", "left", "revoked"] as const)("watch replacement obtains a
       reply();
       await left;
     }
-    const successor = { ...activity, id: "watch-two", predecessor: { kind: "watch", id: activity.id }, source: { kind: "media", url: "https://media.test/two.mp4" } };
+    const successor = { ...activity, id: "watch-two", predecessor: { kind: status === "unknown predecessor" ? "future" : "watch", id: activity.id },
+      source: { kind: "media", url: "https://media.test/two.mp4" } };
     const channel = { ...snapshot.channel, rooms: snapshot.channel.rooms.map(room => status === "revoked" && room.id === "first" ? { ...room, can: [] } : room) };
-    socket.receive({ type: "state", state: { ...snapshot, channel, watchActivities: [successor], watchSubscriptions: [] } });
+    const keepOriginal = status === "unknown predecessor";
+    socket.receive({ type: "state", state: { ...snapshot, channel,
+      watchActivities: keepOriginal ? [activity, successor] : [successor],
+      watchSubscriptions: keepOriginal ? [{ id: activity.id, mode: "direct" }] : [] } });
     const joins = socket.sent.filter(c => c.type === "join_watch" && c.id === successor.id);
     expect(joins).toHaveLength(status === "watching" ? 1 : 0);
-    expect(first.src).toBe("");
+    expect(first.src).toBe(keepOriginal ? activity.source.url : "");
     if (status === "watching") {
       expect(joins[0]).toMatchObject({ mode: "direct" });
       reply();

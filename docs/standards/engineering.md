@@ -177,17 +177,19 @@ denial. When an error prevents completion, stop the affected operation and
 report it to the waiting owner. Reuse recovery whenever the required action
 is the same. [Error-handling philosophy](https://erlang.org/download/armstrong_thesis_2003.pdf)
 
-Before adding a retry, timeout, queue or fallback, identify the concrete
-failure the existing owner cannot resolve. Consider trust, authority, privacy,
-irreversible effects, unresolved callers and demonstrated resource or user
-impact. Put necessary recovery at the owner that can repeat the operation safely
-and bound its work. [End-to-end argument](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf)
+Place recovery at the owner that can safely repeat and bound the work. Trace
+the failure the existing path leaves unresolved. Before expanding scope for a
+speculative race or security edge case, explain the failure, the evidence for
+its likelihood and the implementation and maintenance cost. Get the user's
+agreement before adding the mechanism. [End-to-end argument](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf)
 
 Exercise optional paths directly when ordinary success could conceal their
 failure. Keep the result and reason in the owning operation's report.
 [RFC 9170, sections 2.2 and 4.4](https://www.rfc-editor.org/rfc/rfc9170.html#section-2.2)
 
 ## Implementation Rules
+
+Apply each pattern where its condition occurs in the affected flow.
 
 - Prefer cohesive, maintained dependencies for substantial protocol and
   platform work; keep narrow, stable logic local when integration and patch
@@ -216,9 +218,9 @@ failure. Keep the result and reason in the owning operation's report.
   separate even when their numbers match; straightforward local arithmetic needs
   no ceremonial constants. Follow
   [ES.45](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Res-magic).
-  When removing a limit, trace who supplies its value and what the consuming
-  owner allocates or schedules. Preserve the necessary resource contract;
-  an inherited cutoff is not evidence for its value.
+  When removing a limit, trace its input to the consuming allocation or
+  scheduled work. Retain a bound only for an external requirement or a
+  demonstrated failure.
 - Keep simple logic at its call site. Extract a helper for actual reuse, a
   substantial boundary, or a distinct concept whose name makes the caller clearer.
   In longer orchestration, keep the main flow readable and move substantial
@@ -251,12 +253,12 @@ failure. Keep the result and reason in the owning operation's report.
   Cancellation, failure, missing observation and success keep distinct
   meanings, and a later cancellation does not erase a failure its owner
   already accepted.
-- A parent observes its children. Whoever spawns a task or process learns of its
+- When an owner spawns a task or process, it observes its
   exit by any cause, including a panic, without relying on the child to report
   it. A mandatory child's exit ends the parent. An optional child's exit, or a
   consumer's failure to attach, retires only itself. Use a drop guard for
   unconditional synchronous release; own asynchronous shutdown until it completes.
-- Retirement is ordered. Dependants retire first, so a transport
+- Where resources depend on each other, retire dependants first so a transport
   needed for shutdown outlives the stop request. Replacing an exclusive resource
   awaits its predecessor's retirement, shared by repeated callers; a shared
   lease is released only after its replacement is confirmed. Blocking retirement
@@ -276,15 +278,12 @@ failure. Keep the result and reason in the owning operation's report.
   authority hook does not block on I/O or release the caller's lock. Schedule
   slow work at an explicit, owned effect boundary that stays cancellable and
   keeps control responsive.
-- Validate and normalize unknown input once at each owning trust boundary,
-  with one shared normalizer for any canonical form that is stored or compared,
-  then pass typed values inward. Do not repeat shape checks already guaranteed by a
-  schema, constructor or internal contract. Authorization and mutable state or
-  resource identity remain checked where they can change.
-  Keep stable domain errors in state and resolve localized copy at presentation.
-  Keep raw exceptions in diagnostics.
-  Where a queue is bounded, a full queue applies backpressure; a valid burst
-  does not become session failure.
+- Validate unknown input once at its owning trust boundary. Use one normalizer
+  for a stored or compared canonical form and pass typed values inward.
+- Check authority, mutable state and resource identity where they can change.
+- Store stable domain errors, localize them at presentation and keep raw
+  exceptions in diagnostics.
+- When a bounded queue fills, apply backpressure so a valid burst can proceed.
 - Deployment configuration describes available services; room preferences
   request allowed behavior. The server enforces the policy even when a client
   requests more. The UI retains the same controls and explains locked choices.
@@ -361,11 +360,11 @@ UI automation selects controls by accessible role and name within their dialog
 or panel, then verifies the resulting state and data change.
 [User-facing locators](https://playwright.dev/docs/locators#locating-elements)
 
-Trace the real producer, guards and consumer to establish reachability. Test
-the changed boundary with the resources production retains. A regression check
-is added where a traced failure calls for it, and says which: keep it at the
-owning boundary and confirm that it catches the prior behavior.
-[Verification entry points](../../CONTRIBUTING.md#verification-entrypoints)
+Trace the producer, existing guards and consumer. Run the applicable
+[verification entry points](../../CONTRIBUTING.md#verification-entrypoints).
+Add a test when requested, required by the repository or needed for a specific
+regression existing checks miss. For a regression, confirm the check catches
+the prior behavior at the owning boundary.
 
 Revise the existing control when its rule changes, and remove assertions for
 retired behavior. Combine cases with the same construction and outcome; keep

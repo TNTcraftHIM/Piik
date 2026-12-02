@@ -27,7 +27,8 @@ pub const RANGE_BYTES: usize = 64 * 1024;
 /// may have to hold: sixteen extents is 1 MiB for one download at each endpoint on its
 /// path, and the ceiling it leaves is 1 MiB per round trip.
 pub const READ_WINDOW: usize = 16;
-/// Concurrent requests toward one supplier. Waiting ranges retain only their descriptors.
+/// Concurrent requests toward one supplier. A waiting continuation can retain a local
+/// reader's accumulated bytes.
 pub const MAX_RANGES: usize = crate::MAX_RELAY_CAPACITY as usize * READ_WINDOW;
 /// The codes a read can end with, on the wire and at a local reader. Any other code a
 /// peer or an adapter gives is reported as `source_failed`, so nothing private to a
@@ -387,7 +388,7 @@ impl ByteContent {
         };
         described
             && length <= asked
-            && (length == asked || reply.eof)
+            && (length > 0 || reply.eof)
             && total.is_none_or(|total| end <= total && reply.eof == (end == total))
     }
 }
@@ -410,12 +411,16 @@ enum Supplier {
     Peer(Uuid, Uuid),
 }
 struct Range {
-    consumers: BTreeSet<Consumer>,
+    consumers: BTreeMap<Consumer, Option<Exact>>,
     supplier: Supplier,
     /// The reply received so far and the length its frames declare.
     partial: Option<(ByteReply, usize)>,
     /// Rule 10: ranges that wait for a supplier take their turn in the order they opened.
     opened: u64,
+}
+struct Exact {
+    end: u64,
+    bytes: Vec<u8>,
 }
 struct Held {
     key: ByteKey,
@@ -620,7 +625,7 @@ impl Engine {
             let scope = key.scope();
             let plan = kept(&scope);
             let planned = previous.contains_key(&scope);
-            range.consumers.retain(|consumer| {
+            range.consumers.retain(|consumer, _| {
                 let admitted = match consumer {
                     // A read before its plan waits for it.
                     Consumer::Local(_) => plan.map_or(!planned, |plan| plan.receiving),
@@ -689,8 +694,9 @@ impl Engine {
                 .collect(),
             Incoming::Pull { offset, length } => {
                 let slot = (peer, request_id);
+                let length = length.map(|n| n.min(RANGE_BYTES));
                 let extent = (key, offset, length);
-                let consumes = |range: &Range| range.consumers.contains(&consumer);
+                let consumes = |range: &Range| range.consumers.contains_key(&consumer);
                 self.sending.retain(|_, reply| reply.strong_count() != 0);
                 if self.sending.contains_key(&slot) || self.held.contains_key(&slot) || self.ranges.get(&extent).is_some_and(consumes) {
                     return Vec::new();
@@ -727,7 +733,8 @@ impl Engine {
                 }
                 let mut effects =
                     self.drop_consumers(|wanted, other| *wanted == key && *other == consumer);
-                // A delivered reply is the adapter's queue; the engine keeps no record of it.
+                // The adapter owns the delivered reply. Its live cursor still counts toward
+                // this peer's request limit.
                 effects.push(ByteEffect::DropRequest { peer, request_id });
                 effects
             }
@@ -912,23 +919,34 @@ impl Engine {
         length: Option<usize>,
         consumer: Consumer,
     ) -> Vec<ByteEffect> {
+        let exact = match consumer {
+            Consumer::Local(_) => length.map(|n| Exact { end: offset + n as u64, bytes: Vec::new() }),
+            Consumer::Peer(..) => None,
+        };
+        let Some(extent) = self.queue_part(key, offset, length, consumer, exact) else {
+            return Vec::new();
+        };
+        let mut out = self.requests_out();
+        self.dispatch(&extent, &mut out)
+    }
+
+    fn queue_part(&mut self, key: ByteKey, offset: u64, length: Option<usize>,
+        consumer: Consumer, exact: Option<Exact>) -> Option<Extent> {
+        let length = length.map(|n| n.min(RANGE_BYTES));
         let extent = (key, offset, length);
         if let Some(range) = self.ranges.get_mut(&extent) {
-            range.consumers.insert(consumer);
-            return Vec::new();
+            range.consumers.insert(consumer, exact);
+            return None;
         }
         self.opened += 1;
         let range = Range {
-            consumers: BTreeSet::from([consumer]),
+            consumers: BTreeMap::from([(consumer, exact)]),
             supplier: Supplier::Waiting,
             partial: None,
             opened: self.opened,
         };
         self.ranges.insert(extent.clone(), range);
-        // A supplier with room has nobody waiting for a turn: every request that ends
-        // gives the turn at once.
-        let mut out = self.requests_out();
-        self.dispatch(&extent, &mut out)
+        Some(extent)
     }
 
     /// Rules 3 and 10 for one waiting range. `out` counts the requests out by supplier.
@@ -1018,19 +1036,42 @@ impl Engine {
         let Some(range) = self.ranges.remove(extent) else {
             return Vec::new();
         };
-        if let (1, Some(&Consumer::Local(request_id))) = (range.consumers.len(), range.consumers.first()) {
-            let mut effects = vec![ByteEffect::Received { request_id, result: reply }];
-            effects.extend(self.dispatch_waiting());
-            return effects;
-        }
         let (key, offset, _) = extent;
+        if range.consumers.len() == 1 {
+            if let Some((Consumer::Local(request_id), exact)) = range.consumers.first_key_value() {
+                if exact.as_ref().is_none_or(|read| read.bytes.is_empty()
+                    && (reply.eof || *offset + reply.bytes.len() as u64 == read.end)) {
+                    let mut effects = vec![ByteEffect::Received { request_id: *request_id, result: reply }];
+                    effects.extend(self.dispatch_waiting());
+                    return effects;
+                }
+            }
+        }
         let reply = Arc::new(reply);
         let mut effects = Vec::new();
-        for consumer in range.consumers {
+        for (consumer, exact) in range.consumers {
             match consumer {
-                Consumer::Local(request_id) => effects.push(ByteEffect::Received {
-                    request_id, result: (*reply).clone(),
-                }),
+                Consumer::Local(request_id) => {
+                    let bytes = if let Some(mut exact) = exact {
+                        exact.bytes.extend_from_slice(&reply.bytes);
+                        let next = *offset + reply.bytes.len() as u64;
+                        if next < exact.end && !reply.eof {
+                            let remaining = (exact.end - next) as usize;
+                            self.queue_part(key.clone(), next, Some(remaining), consumer, Some(exact));
+                            continue;
+                        }
+                        exact.bytes
+                    } else {
+                        reply.bytes.clone()
+                    };
+                    let result = ByteReply {
+                        bytes,
+                        media_type: reply.media_type.clone(),
+                        total_size: reply.total_size,
+                        eof: reply.eof,
+                    };
+                    effects.push(ByteEffect::Received { request_id, result });
+                }
                 Consumer::Peer(peer, request_id) => {
                     if let Some(frames) = ReplyFrames::new(request_id, *offset, reply.clone()) {
                         self.sending.insert((peer, request_id), Arc::downgrade(&frames.data));
@@ -1065,7 +1106,7 @@ impl Engine {
             range
                 .consumers
                 .into_iter()
-                .filter_map(|consumer| self.answer(&extent.0, consumer, code)),
+                .filter_map(|(consumer, _)| self.answer(&extent.0, consumer, code)),
         );
         effects
     }
@@ -1079,7 +1120,7 @@ impl Engine {
         let mut ended = false;
         let room_peers = &self.room_peers;
         self.ranges.retain(|(key, ..), range| {
-            range.consumers.retain(|consumer| !gone(key, consumer));
+            range.consumers.retain(|consumer, _| !gone(key, consumer));
             if !range.consumers.is_empty() {
                 return true;
             }
@@ -1154,7 +1195,8 @@ impl ByteDelivery {
     /// A read of the session's own reader. It ends with `Received` or `Failed`, or with
     /// nothing after `cancel`. It waits while its plan has no supplier or its supplier
     /// has its fill of requests, and is never answered `busy` by this session: the
-    /// reader's bound is its own.
+    /// reader's bound is its own. A finite local read joins the positive prefixes
+    /// returned by peer pulls until it reaches the requested length or EOF.
     pub fn read(
         &mut self,
         key: ByteKey,

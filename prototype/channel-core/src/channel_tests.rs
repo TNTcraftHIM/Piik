@@ -585,13 +585,18 @@ fn domain_terminals_and_notifications_have_distinct_wire_roles() {
     let invite = scoped(json!({"type":"invite", "key":"k"}));
     let event: Event = serde_json::from_value(invite.clone()).unwrap();
     assert_eq!(serde_json::to_value(event).unwrap(), invite);
-    let unknown: Event = serde_json::from_value(scoped(json!({"type":"future", "detail":3}))).unwrap();
-    assert!(matches!(unknown, Event::Reply { request_id, room_id: Some(room), result: ReplyResult::Unknown }
-        if request_id == "a" && room == "r"));
+    for result in [json!({"type":"future", "detail":3}),
+        json!({"type":"invite_state","invitation":{"state":"later","key":"unusable"}})] {
+        let unknown: Event = serde_json::from_value(scoped(result)).unwrap();
+        assert!(matches!(unknown, Event::Reply { request_id, room_id: Some(room), result: ReplyResult::Unknown }
+            if request_id == "a" && room == "r"));
+    }
     for malformed in [
         json!({"type":"reply","result":{"type":"done"}}),
         json!({"type":"reply","requestId":"","result":{"type":"done"}}),
         scoped(json!({"type":"invite"})),
+        scoped(json!({"type":"invite_state","invitation":{"state":"available"}})),
+        scoped(json!({"type":"invite_state","invitation":{"state":17}})),
         scoped(json!({"type":"room_created"})),
     ] {
         assert!(serde_json::from_value::<Event>(malformed).is_err());

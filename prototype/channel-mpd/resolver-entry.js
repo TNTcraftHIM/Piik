@@ -115,12 +115,13 @@ globalThis.inspectMpd = (xml, uri) =>
   JSON.stringify(catalog(document(xml, uri)));
 const resource = (r) =>
   r ? { url: r.resolvedUri, range: r.byterange ?? null } : null;
-globalThis.resolveMpd = (xml, uri, indicesJson) => {
+globalThis.prepareMpd = (xml, uri, indicesJson) => {
   const d = document(xml, uri),
     indices = JSON.parse(indicesJson),
-    selected = indices.map((i) => d.inherited.representationInfo[i]);
-  return JSON.stringify(
-    toPlaylists(selected).map((p) => ({
+    selected = indices.map((i) => d.inherited.representationInfo[i]),
+    tracks = toPlaylists(selected);
+  const recipes = JSON.stringify(
+    tracks.map((p) => ({
       indexResource: resource(p.sidx),
       indexInit: resource(p.sidx?.map),
       segments: p.segments.map((s) => ({
@@ -130,19 +131,13 @@ globalThis.resolveMpd = (xml, uri, indicesJson) => {
       })),
     })),
   );
+  return [recipes, (bindings) => projectSelected(d, selected, tracks, JSON.parse(bindings))];
 };
-// Serialization is added at the same trusted manifest boundary, not by a Viewer URL recipe.
-globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
-  const d = document(xml, uri),
-    indices = JSON.parse(indicesJson),
-    bindings = JSON.parse(bindingsJson),
-    infos = d.inherited.representationInfo,
-    selected = indices.map((i) => infos[i]);
-  const tracks = toPlaylists(selected),
-    byNode = new Map();
+function projectSelected(d, selected, tracks, bindings) {
+  const byNode = new Map();
   for (let i = 0; i < selected.length; i++) {
     const k = String(selected[i].attributes.piikSourceNode);
-    byNode.set(k, { info: selected[i], track: tracks[i] });
+    byNode.set(k, tracks[i]);
   }
   const opaque = (u) => {
     const id = bindings[u];
@@ -181,12 +176,11 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
   for (const period of children(d.root, "Period"))
     for (const adaptation of children(period, "AdaptationSet")) {
       for (const r of children(adaptation, "Representation")) {
-        const item = byNode.get(r.getAttribute("piikSourceNode"));
-        if (!item) {
+        const track = byNode.get(r.getAttribute("piikSourceNode"));
+        if (!track) {
           adaptation.removeChild(r);
           continue;
         }
-        const { info, track } = item;
         const base = mergeAddress(r, period, adaptation, "SegmentBase"),
           template = mergeAddress(r, period, adaptation, "SegmentTemplate"),
           list = mergeAddress(r, period, adaptation, "SegmentList");
@@ -328,4 +322,4 @@ globalThis.serializeMpd = (xml, uri, indicesJson, bindingsJson) => {
   }
   project(d.root, output.documentElement);
   return new XMLSerializer().serializeToString(output.documentElement);
-};
+}

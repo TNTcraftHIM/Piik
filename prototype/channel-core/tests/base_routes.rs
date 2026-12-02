@@ -2970,13 +2970,9 @@ fn publication_completion_waits_for_installed_projection_and_keeps_request_owner
             .unwrap();
         let output = network.host_turn(&room, input);
         if outcome == "pending" {
-            use piik_channel_core::wire::{FileAvailability, FILE_AVAILABILITY_LIMIT};
+            use piik_channel_core::wire::FileAvailability;
 
-            for (count, authorized, reading) in [
-                (FILE_AVAILABILITY_LIMIT + 1, true, true),
-                (1, true, false),
-                (1, false, true),
-            ] {
+            for (authorized, reading) in [(true, false), (false, true)] {
                 let mut invalid = output.clone();
                 let view = invalid
                     .projection
@@ -2989,7 +2985,7 @@ fn publication_completion_waits_for_installed_projection_and_keeps_request_owner
                 view.reading = reading;
                 view.file_availability = Some(FileAvailability {
                     observation_id: Uuid::new_v4(),
-                    available: vec![true; count],
+                    available: vec![true],
                 });
                 let rejected = network.command(
                     host,
@@ -2999,7 +2995,7 @@ fn publication_completion_waits_for_installed_projection_and_keeps_request_owner
                     rejected.events.iter().any(|(_, event)| matches!(
                         event, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "invalid_room_projection"
                     )),
-                    "accepted invalid observation ({count}, {authorized}, {reading})"
+                    "accepted invalid observation ({authorized}, {reading})"
                 );
             }
         }
@@ -5787,6 +5783,14 @@ fn watch_uses_an_alternate_while_a_file_keeps_the_relays_only_slot() {
     let refuse=serde_json::to_value(&commands[0]).unwrap();
     assert_eq!(refuse,json!({"type":"byte_branch_refused","roomId":room,"downstreamId":v,
         "target":{"kind":"watch","activityId":watch,"source":byte_source}}));
+    let mut later = refuse.clone();
+    later["requestId"] = json!("future-branch");
+    later["target"]["kind"] = json!("future");
+    assert_eq!(piik_channel_core::wire::Request::parse(&later.to_string()).err(),
+        Some((Some("future-branch".into()), "unsupported")));
+    later["target"]["kind"] = json!(0);
+    assert_eq!(piik_channel_core::wire::Request::parse(&later.to_string()).err(),
+        Some((Some("future-branch".into()), "invalid_request")));
     command(&mut net,relay,refuse.clone());
     assert_eq!(upstream(&net),Some(a));
     assert_eq!(net.state(relay).files.iter().find(|p|p.room_id==file_room).unwrap().downstream, [x]);
@@ -5814,7 +5818,7 @@ fn watch_uses_an_alternate_while_a_file_keeps_the_relays_only_slot() {
         for &(socket, member) in live {
             let state = net.state(socket);
             let room = state.channel.rooms.iter().find(|entry| entry.id == room).unwrap();
-            let limit = usize::from(room.relay_override.unwrap_or(room.relay_capacity));
+            let limit = room.relay_override.unwrap_or(room.relay_capacity) as usize;
             let mut used = 0;
             for plan in state.watch_bytes.iter().filter(|p| p.activity_id == watch) {
                 if let Some(parent) = plan.upstream {

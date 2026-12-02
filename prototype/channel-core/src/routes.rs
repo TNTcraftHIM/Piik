@@ -1063,7 +1063,7 @@ mod tests {
         let choices: BTreeSet<_> = out[0].candidates(id(4)).collect();
         assert!(choices.contains(&(id(5), id(3))) && choices.contains(&(id(1), id(3))));
         assert_eq!(out[0].before.get(&id(5)), Some(&id(1)));
-        assert_eq!(out[0].tail(id(4), |_, _| true).get(&id(3)), Some(&id(4)));
+        assert_eq!(out[0].confirmed_tails(|_, _| true).tail(id(4)).get(&id(3)), Some(&id(4)));
         links.entry(id(5)).or_default().insert(id(3));
         links.entry(id(3)).or_default().insert(id(5));
         let parents = plan.activity_parents(

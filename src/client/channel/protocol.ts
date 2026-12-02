@@ -41,8 +41,8 @@ export const roomSchema = z.object({
   id, name: z.string(), icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
   hidden: z.boolean(), hasPassword: z.boolean(), can: permissionsSchema,
   voiceBitrate: z.uint32(),
-  relayCapacity: z.number().int().nonnegative(),
-  relayOverride: z.number().int().min(0).nullable().default(null),
+  relayCapacity: z.uint32(),
+  relayOverride: z.uint32().nullable().default(null),
   members: z.array(id).optional(),
   participantSessionIds: z.array(id),
   fileActivity: z.array(z.object({ sessionId: id, sending: z.boolean(), receiving: z.boolean() })),
@@ -60,15 +60,22 @@ export const roomSummarySchema = roomSchema.pick({ id: true, name: true, icon: t
 export const screenSourceSchema = z.object({ kind: shortWireKey, name: z.string().nullable() });
 export type ScreenSource = z.infer<typeof screenSourceSchema>;
 const viewSourceSchema = z.object({ kind: z.enum(["screen", "watch"]), id });
+function readPredecessor(value: unknown) {
+  if (!record(value) || !record(value.predecessor)) return value;
+  const kind = value.predecessor.kind;
+  if (typeof kind !== "string" || viewSourceSchema.shape.kind.options.some(known => known === kind)) return value;
+  const { predecessor, ...source } = value;
+  return source;
+}
 const publicationBaseSchema = z.object({
   id, roomId: id, sessionId: id, userId: id,
   paused: z.boolean(),
   audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional() })),
 });
-export const publicationSchema = z.discriminatedUnion("kind", [
-  publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.number().int().min(1).optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
+export const publicationSchema = z.preprocess(readPredecessor, z.discriminatedUnion("kind", [
+  publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.uint32().optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
   publicationBaseSchema.extend({ kind: z.literal("voice"), directLimit: z.never().optional(), videoSettings: z.never().optional(), source: z.never().optional(), title: z.never().optional(), audience: z.array(z.never()).max(0) }),
-]);
+]));
 // RFC 6838 section 4.2 type/subtype names. Inline renditions have their own decoder contract.
 export const attachmentMediaTypeSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9!#$&^_.+\-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+\-]{0,126}$/);
 const rasterMediaTypeSchema = z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -122,7 +129,7 @@ export type WatchByteSource = z.infer<typeof watchByteSourceSchema>;
 export type WatchMode = "direct" | "peer";
 export const watchBytePlanSchema = z.object({ roomId: id, activityId: z.uuid(), source: watchByteSourceSchema, upstream: z.uuid().nullable(), downstream: z.array(z.uuid()), receiving: z.boolean() });
 export type WatchBytePlan = z.infer<typeof watchBytePlanSchema>;
-export const watchActivitySchema = z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewerSessionIds: z.array(id), byteSource: watchByteSourceSchema.optional() });
+export const watchActivitySchema = z.preprocess(readPredecessor, z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewerSessionIds: z.array(id), byteSource: watchByteSourceSchema.optional() }));
 export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 export const snapshotSchema = z.object({
@@ -178,7 +185,7 @@ export const channelTopologySchema = z.object({
   pairs: z.array(z.object({ first: id, second: id, confirmed: z.boolean() })
     .refine(pair => pair.first < pair.second)),
   screen: z.object({ publicationId: id, sourceSessionId: id, edges: z.array(z.object({
-    sender: id, receiver: id, selected: z.boolean(), proof: shortWireKey.nullable(),
+    sender: id, receiver: id, selected: z.boolean(), proof: z.string().nullable(),
     presentation: z.boolean(),
   })) }).nullable(),
 });

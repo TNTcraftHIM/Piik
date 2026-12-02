@@ -14,6 +14,13 @@ use piik_channel_core::{
 };
 use std::{future::Future, pin::Pin, sync::atomic::AtomicUsize};
 
+const SOURCE_SIZE: u64 = 1_000_000;
+const GATED_OFFSET: u64 = RANGE_BYTES as u64 + 99;
+
+fn source_bytes(offset: u64, length: usize) -> Vec<u8> {
+    (0..length).map(|n| ((offset + n as u64) % 251) as u8).collect()
+}
+
 struct Source {
     calls: Arc<AtomicUsize>,
     entered: Arc<Notify>,
@@ -29,7 +36,7 @@ impl Reader for Source {
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            if offset == 99 {
+            if offset == GATED_OFFSET {
                 struct Guard(Arc<Notify>);
                 impl Drop for Guard {
                     fn drop(&mut self) {
@@ -44,13 +51,14 @@ impl Reader for Source {
                     std::future::pending::<()>().await;
                 }
             }
+            let available = (SOURCE_SIZE - offset) as usize;
+            let available = if offset == 37 { available.min(RANGE_BYTES - 17) } else { available };
+            let length = length.unwrap().min(available);
             Ok(ReadResult {
-                bytes: (0..length.unwrap())
-                    .map(|n| ((offset + n as u64) % 251) as u8)
-                    .collect(),
+                bytes: source_bytes(offset, length),
                 media_type: Some("video/mp4".into()),
-                total_size: Some(1_000_000),
-                eof: false,
+                total_size: Some(SOURCE_SIZE),
+                eof: offset + length as u64 == SOURCE_SIZE,
             })
         })
     }
@@ -168,7 +176,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     let (failures, _failed) = mpsc::channel(8);
     let link = DataLink::new(Uuid::new_v4(), failures);
     let token = Uuid::new_v4();
-    link.bind(Lane::Control, token, control_lane).set(true);
+    link.bind(Lane::Control, token, control_lane.clone()).set(true);
     link.bind(Lane::Bulk, Uuid::new_v4(), bulk).set(true);
     let session = Uuid::new_v4();
     let peer = Uuid::new_v4();
@@ -235,28 +243,74 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     delivery.update(vec![], vec![], &pairs).await;
     ensure!(calls.load(Ordering::SeqCst) == 0);
     delivery.update(vec![], vec![plan.clone()], &pairs).await;
-    let bytes = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if let Some(ChannelEvent::Message(bytes)) = remote_bulk.poll().await {
-                for effect in consumer
-                    .chunk(session, bytes.as_slice())
-                    .map_err(anyhow::Error::msg)?
-                {
-                    if let ByteEffect::Received { result, .. } = effect {
-                        return Ok::<_, anyhow::Error>(result.bytes);
-                    }
+    for (request, offset, expected, eof) in [
+        (request, 37, RANGE_BYTES + 1, false),
+        (Uuid::new_v4(), SOURCE_SIZE - RANGE_BYTES as u64 - 1, RANGE_BYTES + 1, true),
+        (Uuid::new_v4(), SOURCE_SIZE, 0, true),
+    ] {
+        if offset != 37 {
+            for effect in consumer.read(watch_key.clone(), request, offset, RANGE_BYTES + 2) {
+                if let ByteEffect::SendControl { control, .. } = effect {
+                    receiver.control(peer, token, control).await;
                 }
             }
         }
+        let reply = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(ChannelEvent::Message(bytes)) = remote_bulk.poll().await {
+                    for effect in consumer.chunk(session, &bytes).map_err(anyhow::Error::msg)? {
+                        match effect {
+                            ByteEffect::SendControl { control, .. } => {
+                                receiver.control(peer, token, control).await;
+                            }
+                            ByteEffect::Received { request_id, result } => {
+                                ensure!(request_id == request);
+                                return Ok::<_, anyhow::Error>(result);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .context("range delivery")??;
+        ensure!(reply.bytes == source_bytes(offset, expected) && reply.eof == eof);
+        ensure!(reply.total_size == Some(SOURCE_SIZE));
+        println!("SCTP exact read at {offset}: {} source bytes, eof={eof}", reply.bytes.len());
+    }
+    ensure!(calls.load(Ordering::SeqCst) == 5);
+
+    let raw = Uuid::new_v4();
+    let raw_length = 3 * RANGE_BYTES + 19;
+    let raw_offset = 137;
+    let command = piik_channel_core::conversation::encode_control(
+        &control(&watch_key, raw, Ask::Pull(raw_offset, raw_length)),
+    ).map_err(anyhow::Error::msg)?;
+    ensure!(remote_control.write(false, command, crate::data::MessageScope::Bytes(None), false).await?);
+    let ChannelEvent::Message(command) = within("raw peer Pull", control_lane.poll()).await? else {
+        anyhow::bail!("expected a control message");
+    };
+    receiver.control(peer, token, decode_control(&command).map_err(anyhow::Error::msg)?).await;
+    let reply = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut reply = Vec::new();
+        while reply.len() < RANGE_BYTES {
+            if let Some(ChannelEvent::Message(frame)) = remote_bulk.poll().await {
+                ensure!(request_of(&frame)? == raw);
+                let header_end = 2 + u16::from_be_bytes([frame[0], frame[1]]) as usize;
+                let header: serde_json::Value = serde_json::from_slice(&frame[2..header_end])?;
+                ensure!(header["length"] == RANGE_BYTES && header["eof"] == false);
+                ensure!(header["offset"] == raw_offset + reply.len() as u64);
+                reply.extend_from_slice(&frame[header_end..]);
+            }
+        }
+        Ok::<_, anyhow::Error>(reply)
     })
     .await
-    .context("range delivery")??;
-    ensure!(
-        bytes
-            == (0..RANGE_BYTES + 1)
-                .map(|n| ((37 + n) % 251) as u8)
-                .collect::<Vec<_>>()
-    );
+    .context("raw peer prefix")??;
+    ensure!(reply == source_bytes(raw_offset, RANGE_BYTES));
+    ensure!(calls.load(Ordering::SeqCst) == 6);
+    println!("SCTP raw pull for {raw_length}: {} source bytes via one read", reply.len());
     // Retiring A tells its peer nothing: the peer learns from its own plan. B's real
     // consumer keeps receiving through the same physical peer.
     let other_key = WatchKey {
@@ -297,15 +351,35 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     let surviving = Uuid::new_v4();
     for (key, request) in [(key.clone(), stopped), (other_key.clone(), surviving)] {
         let length = if request == stopped { RANGE_BYTES + 1 } else { 1024 };
-        for effect in consumer.read(ByteKey::Watch(key), request, 99, length) {
+        let offset = if request == stopped { 99 } else { GATED_OFFSET };
+        for effect in consumer.read(ByteKey::Watch(key), request, offset, length) {
             if let ByteEffect::SendControl { control, .. } = effect {
                 receiver.control(peer, token, control).await;
             }
         }
     }
+    // A has a buffered prefix by the time its continuation is blocked.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(ChannelEvent::Message(bytes)) = remote_bulk.poll().await {
+                for effect in consumer.chunk(session, &bytes).map_err(anyhow::Error::msg)? {
+                    match effect {
+                        ByteEffect::SendControl { control, .. } => {
+                            receiver.control(peer, token, control).await;
+                            return Ok::<_, anyhow::Error>(());
+                        }
+                        ByteEffect::Received { .. } => anyhow::bail!("A completed before its continuation"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .context("A's first prefix")??;
     tokio::time::timeout(Duration::from_secs(3), entered.notified())
         .await
-        .context("A read start")?;
+        .context("A continuation start")?;
     tokio::time::timeout(Duration::from_secs(3), other_entered.notified())
         .await
         .context("B read start")?;
@@ -345,7 +419,8 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
                     if let Some(ChannelEvent::Message(bytes)) = event {
                         for effect in consumer.chunk(session, bytes.as_slice()).map_err(anyhow::Error::msg)? {
                             if let ByteEffect::Received { request_id, result } = effect {
-                                ensure!(request_id == surviving && result.bytes == (0..1024).map(|n| ((99+n)%251) as u8).collect::<Vec<_>>());
+                                ensure!(request_id == surviving && result.bytes == source_bytes(GATED_OFFSET, 1024));
+                                println!("SCTP retired A during its continuation; B returned {} source bytes", result.bytes.len());
                                 return Ok::<_, anyhow::Error>(());
                             }
                         }
@@ -373,7 +448,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
         ensure!(held.scope.allowed());
         let request = Uuid::new_v4();
         receiver
-            .control(peer, token, control(&watch_key, request, Ask::Pull(99, 1024)))
+            .control(peer, token, control(&watch_key, request, Ask::Pull(GATED_OFFSET, 1024)))
             .await;
         tokio::time::timeout(Duration::from_secs(3), entered.notified())
             .await

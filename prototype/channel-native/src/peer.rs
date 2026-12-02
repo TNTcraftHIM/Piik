@@ -2175,7 +2175,7 @@ impl Driver {
                         let ice = self.ice.iter().map(|server| serde_json::json!({"urls":server.urls})).collect::<Vec<_>>();
                         if let Some(servers) = piik_channel_core::udp::stun_servers(&ice) {
                             self.preparings.insert(id, preparation::Pending::start(
-                                self.session, &plan, self.pairs[&id].pc.instance, servers, self.commands.clone()));
+                                self.session, &plan, &self.pairs[&id].pc, servers, self.commands.clone()));
                         }
                     }
                 } else if plan.udp_preparation.is_none() {
@@ -2366,6 +2366,7 @@ impl Driver {
         let refused = matches!(pending.outcome, PreparationOutcome::PeerRefused);
         if !refused && !matches!(result, Ok(Ok(_))) {
             // The task has ended, so its sockets and permits are already back.
+            pending.candidate_source.take();
             self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
         }
         let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == pending.instance) else {

@@ -15,11 +15,12 @@ pub(super) struct Setup {
     pub urls: Vec<IceServerUrl>,
     pub ready: mpsc::Sender<Endpoint>,
 }
-pub(super) async fn setup(handle: Transport, config: Setup) {
-    setup_with(handle, config, |host, port| {
-        tokio::net::lookup_host((host, port))
-    })
-    .await;
+pub(super) fn setup(handle: Transport, config: Setup) -> impl std::future::Future<Output = ()> {
+    let source = handle.candidate_source();
+    async move {
+        let _source = source;
+        setup_with(handle, config, |host, port| tokio::net::lookup_host((host, port))).await;
+    }
 }
 
 async fn setup_with<F, A>(handle: Transport, config: Setup, lookup: impl Fn(String, u16) -> F)

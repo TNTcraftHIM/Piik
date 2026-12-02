@@ -42,8 +42,9 @@ maintenance line.
   simultaneous App viewers in both irregular-NAT directions.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
-  activity demand. Identify proxies and tunnels in regional reachability
-  measurements. Trace the reported sequential streamless Browser attempts
+  activity demand. Field-test initial ICE retirement with finite candidate work,
+  including results queued for the original RTC. Identify proxies and
+  tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
   Find why a same-egress Android run received STUN replies and no peer
   datagrams.
@@ -83,8 +84,8 @@ maintenance line.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
   history ownership, operation feedback, capture, embed
-  and source-setting operations. Review their acquisition and release at the
-  actual resource owner.
+  and source-setting operations. Review acquisition and release at the actual
+  resource owner.
 - [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
   under the same byte budget, including completed bytes awaiting local writes.
   Verify direct and relayed downloads, cancellation and a slow destination.
@@ -135,8 +136,10 @@ maintenance line.
   against actual readers, writers and release storage fixtures. Complete
   Browser/App mixed-version artifact acceptance before publication alongside
   the SDK/Server controls.
-  Establish unknown outcomes or tested baseline writer projections before the
-  first public contract is frozen.
+  Review remaining frame budgets and request admission independently of the
+  forwarding settings before the first public contract is frozen.
+  Complete artifact controls for the unknown
+  outcomes and baseline writer projections.
   Confirm the [module and connection-pool owners](./standards/engineering.md#architecture-baseline)
   and [public compatibility boundary](./standards/versioning.md#public-compatibility-promise).
   Verify unknown request outcomes cannot confirm work in the selected Native,

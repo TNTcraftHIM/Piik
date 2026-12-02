@@ -18,7 +18,7 @@ test("restored room summaries accept the same opaque room IDs as Core", async ()
   }
 });
 
-test("the room voice wire schema matches Core's creation default and send range", async () => {
+test("room summaries read u32 voice bitrates while Core enforces the creation range", async () => {
   await init({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
   const settings = { id: "room", creatorId: crypto.randomUUID(), name: "Room", icon: "couch", access: "public", hidden: false };
   const schema = roomSummarySchema.shape.voiceBitrate;
@@ -40,8 +40,8 @@ test("the room voice wire schema matches Core's creation default and send range"
     expect(schema.parse(bitrate)).toBe(create(bitrate));
   }
   for (const bitrate of [MIN_AUDIO_BITRATE - 1, MAX_AUDIO_SEND_BITRATE + 1]) {
-    expect(schema.safeParse(bitrate).success).toBe(false);
-    expect(() => create(bitrate)).toThrow("invalid_room_policy");
+    expect(schema.parse(bitrate)).toBe(bitrate);
+    expect(() => create(bitrate)).toThrow("invalid_audio_bitrate");
   }
 });
 

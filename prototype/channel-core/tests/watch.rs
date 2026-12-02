@@ -945,6 +945,15 @@ fn confirmed_exit_links_once_to_an_existing_source_in_the_same_room() {
     assert!(net.state(viewer).subscriptions.contains(&screen));
     assert_eq!(net.state(viewer).publications[0].screen.as_ref().unwrap().predecessor, None);
     net.command(owner, start(&room, next));
+    let snapshot = json!(net.state(viewer));
+    let mut future = snapshot.clone();
+    for field in ["publications", "watchActivities"] {
+        future[field][0]["predecessor"] = json!({"kind":"other","id":old});
+    }
+    let decoded: piik_channel_core::wire::Snapshot = serde_json::from_value(future.clone()).unwrap();
+    assert_eq!(json!(decoded), snapshot);
+    future["watchActivities"][0]["predecessor"]["kind"] = json!(0);
+    assert!(serde_json::from_value::<piik_channel_core::wire::Snapshot>(future).is_err());
     error(net.command(viewer, unpublish.clone()), "watch_identity_conflict");
     net.command(owner, unpublish);
     assert!(net.state(viewer).subscriptions.is_empty());
@@ -985,6 +994,15 @@ fn queued_joins_and_batched_retirements_preserve_both_windows() {
     // Changing the participant scope requires a covering revision before either stop reply is delivered.
     delay(&mut net, bystander, json!({"type":"leave"}));
     assert!(outputs.len() >= 5);
+    let covering = &mut outputs.last_mut().unwrap().1["output"]["projection"]["views"];
+    let handoffs = covering.as_object_mut().unwrap().values_mut()
+        .find_map(|view| view.get_mut("handoffs")?.as_array_mut()).unwrap();
+    let known = handoffs[0].clone();
+    for field in ["predecessor", "target"] {
+        let mut hint = known.clone();
+        hint[field]["kind"] = json!("future");
+        handoffs.push(hint);
+    }
     let mut marked = Vec::new();
     for (host, output) in outputs {
         let effects = net.command(host, output);

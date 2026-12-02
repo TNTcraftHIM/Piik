@@ -27,7 +27,7 @@ struct Activity {
     watch_subscriptions: BTreeMap<Uuid, crate::wire::WatchMode>,
     watching: BTreeMap<Uuid, Option<Uuid>>,
     voice: Option<VoiceInfo>,
-    relay_capacity: Option<u8>,
+    relay_capacity: Option<u32>,
     next_interaction_at: u64,
 }
 
@@ -35,6 +35,18 @@ struct Activity {
 pub struct SourceHandoff {
     pub predecessor: ViewSource,
     pub target: ViewSource,
+}
+
+fn read_handoffs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SourceHandoff>, D::Error> {
+    #[derive(Deserialize)]
+    struct Handoff {
+        predecessor: crate::wire::ViewSourceHint,
+        target: crate::wire::ViewSourceHint,
+    }
+
+    Ok(Vec::<Handoff>::deserialize(d)?.into_iter().filter_map(|hint| {
+        Some(SourceHandoff { predecessor: hint.predecessor.0?, target: hint.target.0? })
+    }).collect())
 }
 
 #[derive(Clone)]
@@ -91,7 +103,7 @@ pub struct RoomSnapshot {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomRecipient {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "read_handoffs")]
     pub handoffs: Vec<SourceHandoff>,
     pub screen_helpers: BTreeMap<Uuid, Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,7 +116,7 @@ pub struct RoomRecipient {
     pub reading: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_availability: Option<crate::wire::FileAvailability>,
-    pub relay_override: Option<u8>,
+    pub relay_override: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<Uuid>>,
     pub files: Vec<crate::file_room::FilePlan>,
@@ -430,14 +442,14 @@ impl RoomRuntime {
         projection
     }
 
-    pub(crate) fn set_default_relay_capacity(&mut self, capacity: u8) {
+    pub(crate) fn set_default_relay_capacity(&mut self, capacity: u32) {
         self.policy.relay_capacity = capacity;
     }
     pub(crate) fn set_relay_capacity(
         &mut self,
         member: Member,
         session: Uuid,
-        capacity: Option<u8>,
+        capacity: Option<u32>,
     ) -> Result<(), &'static str> {
         self.authorize(member, RoomPermission::Read)?;
         if capacity.is_some_and(|capacity| capacity > crate::MAX_RELAY_CAPACITY) {
@@ -501,6 +513,7 @@ impl RoomRuntime {
             self.authorize(member, RoomPermission::Read)?;
         }
         match target {
+            crate::wire::ByteBranchTarget::Unknown => Err("unsupported"),
             crate::wire::ByteBranchTarget::File { message_seq, attachment_id, source_id } =>
                 self.files.refuse_branch(message_seq, attachment_id, source_id, sender, downstream),
             crate::wire::ByteBranchTarget::Watch { activity_id, source } => {
@@ -1186,7 +1199,7 @@ impl RoomRuntime {
         &mut self,
         session: Uuid,
         id: Uuid,
-        limit: Option<u8>,
+        limit: Option<u32>,
     ) -> Result<(), &'static str> {
         let screen = self.owned_screen(session, id)?;
         if limit.is_some_and(|value| !(1..=crate::MAX_RELAY_CAPACITY).contains(&value)) {
@@ -1590,7 +1603,7 @@ impl RoomRuntime {
                     .screen
                     .as_ref()
                     .and_then(|s| s.direct_limit)
-                    .map(usize::from);
+                    .map(|limit| limit as usize);
                 for (&(sender, receiver), &count) in &reserved {
                     if count > 0 && sender != publication.info.session_id {
                         screen_limits

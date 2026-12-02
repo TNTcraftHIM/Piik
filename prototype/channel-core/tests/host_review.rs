@@ -922,11 +922,6 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
         "unauthorized_activity",
         "missing_screen_metadata",
         "voice_screen_metadata",
-        "long_source_name",
-        "long_screen_title",
-        "invalid_summary_voice_bitrate",
-        "invalid_summary_relay_capacity",
-        "invalid_relay_override",
     ] {
         let mut core = Authority::new("owner".into(), vec![]).unwrap();
         let source = Uuid::new_v4();
@@ -1056,20 +1051,6 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                             }
                         }
                         "candidate_without_selected" => flows[0].selected = false,
-                        "invalid_summary_voice_bitrate" => {
-                            output.projection.summary.voice_bitrate = 0
-                        }
-                        "invalid_summary_relay_capacity" => {
-                            output.projection.summary.relay_capacity = 21
-                        }
-                        "invalid_relay_override" => {
-                            output
-                                .projection
-                                .views
-                                .get_mut(&viewer_session)
-                                .unwrap()
-                                .relay_override = Some(21)
-                        }
                         "missing_screen_metadata" => {
                             output.projection.publications[0].screen = None
                         }
@@ -1078,21 +1059,6 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                             publication.kind = Kind::Voice;
                             publication.video_settings = None;
                             publication.audience.clear();
-                        }
-                        "long_source_name" => {
-                            output.projection.publications[0]
-                                .screen
-                                .as_mut()
-                                .unwrap()
-                                .source
-                                .name = Some("\u{1f600}".repeat(33))
-                        }
-                        "long_screen_title" => {
-                            output.projection.publications[0]
-                                .screen
-                                .as_mut()
-                                .unwrap()
-                                .title = Some("x".repeat(65))
                         }
                         "members_nonmanager" => {
                             output
@@ -1576,7 +1542,15 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
                     flows[2].id = Uuid::new_v4();
                 }
             }
-            "shadow" | "promotion" => {}
+            "shadow" => {
+                let mut wire = serde_json::to_value(&prepared).unwrap();
+                wire["projection"]["flows"][0]["proof"] = serde_json::json!("switch_ready");
+                wire["projection"]["flows"][3]["proof"] = serde_json::json!("future_proof");
+                prepared = serde_json::from_value(wire).unwrap();
+                assert_eq!(prepared.projection.flows[0].proof, Some(piik_channel_core::wire::FlowState::SwitchReady));
+                assert_eq!(prepared.projection.flows[3].proof, None);
+            }
+            "promotion" => {}
             _ => unreachable!(),
         }
         let effects = review_host_turn(&mut core, connections[0], room_id, prepared);
@@ -2332,13 +2306,14 @@ fn new_host_action_uses_the_pending_revision_and_a_later_projection_remains_usab
     }
     let input: HostInput = serde_json::from_value(extended).unwrap();
     assert_eq!(serde_json::to_value(input).unwrap(), baseline);
-    for nested in [false, true] {
-        let mut wire = serde_json::to_value(&first).unwrap();
-        if nested {
-            wire["action"]["command"] = json!({"type":"later_command","value":2});
-        } else {
-            wire["action"] = json!({"type":"later_action","value":2});
-        }
+    for action in [
+        json!({"type":"later_action","value":2}),
+        json!({"type":"command","context":baseline["action"]["context"],"command":{"type":"later_command"}}),
+        json!({"type":"flow_state","context":baseline["action"]["context"],"flowId":owner,
+            "sender":owner,"receiver":owner,"state":"later_state"}),
+    ] {
+        let mut wire = baseline.clone();
+        wire["action"] = action;
         let input: HostInput = serde_json::from_value(wire).unwrap();
         assert!(input.action.is_unsupported());
     }

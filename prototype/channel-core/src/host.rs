@@ -23,7 +23,7 @@ pub struct RoomSummary {
     pub hidden: bool,
     pub has_password: bool,
     pub voice_bitrate: u32,
-    pub relay_capacity: u8,
+    pub relay_capacity: u32,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -36,11 +36,11 @@ pub struct RoomCreationSettings {
     #[serde(default = "default_voice_bitrate")]
     voice_bitrate: u32,
     #[serde(default = "default_relay_capacity")]
-    relay_capacity: u8,
+    relay_capacity: u32,
 }
 
 fn default_voice_bitrate() -> u32 { crate::DEFAULT_VOICE_BITRATE }
-fn default_relay_capacity() -> u8 { crate::DEFAULT_RELAY_CAPACITY }
+fn default_relay_capacity() -> u32 { crate::DEFAULT_RELAY_CAPACITY }
 
 impl RoomCreationSettings {
     pub(crate) fn assigned(self, id: String, creator_id: Uuid, has_password: bool) -> RoomSummary {
@@ -171,7 +171,11 @@ pub enum HostAction {
 
 impl HostAction {
     pub fn is_unsupported(&self) -> bool {
-        matches!(self, Self::Unknown | Self::Command { command: Command::Unknown, .. })
+        match self {
+            Self::Unknown | Self::FlowState { state: FlowState::Unknown, .. } => true,
+            Self::Command { command, .. } => command.is_unsupported(),
+            _ => false,
+        }
     }
 }
 
@@ -265,10 +269,20 @@ pub enum RoomResult {
     Unknown,
 }
 
+impl RoomResult {
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Self::deserialize(d)? {
+            Self::InviteState { invitation: crate::wire::RoomInvitation::Unknown } => Self::Unknown,
+            result => result,
+        })
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomReply {
     pub context: RequestContext,
+    #[serde(deserialize_with = "RoomResult::read")]
     pub result: RoomResult,
 }
 
@@ -414,36 +428,23 @@ mod frontier_wire {
     }
 }
 
-impl DeliveryFrontier {
-    pub(crate) fn tail(
-        &self,
-        receiver: Uuid,
-        confirmed: impl Fn(Uuid, Uuid) -> bool,
-    ) -> BTreeMap<Uuid, Uuid> {
-        let mut incoming = vec![Vec::new(); self.after.len()];
-        for (byte, &bits) in self.suffix.iter().enumerate() {
-            let mut rest = bits;
-            while rest != 0 {
-                let index = byte * 8 + rest.trailing_zeros() as usize;
-                rest &= rest - 1;
-                let (i, j) = (index / self.after.len(), index % self.after.len());
-                if i < self.after.len() && confirmed(self.after[i], self.after[j]) {
-                    incoming[j].push(i);
-                }
-            }
-        }
-        for &(i, j) in &self.terminal {
-            if self.after[j] == receiver && confirmed(self.after[i], receiver) {
-                incoming[j].push(i);
-            }
-        }
+pub(crate) struct ConfirmedTails<'a> {
+    after: &'a [Uuid],
+    incoming: Vec<Vec<(usize, bool)>>,
+}
+
+impl ConfirmedTails<'_> {
+    pub(crate) fn tail(&self, receiver: Uuid) -> BTreeMap<Uuid, Uuid> {
         let Ok(index) = self.after.binary_search(&receiver) else {
             return BTreeMap::new();
         };
         let mut queue = std::collections::VecDeque::from([index]);
         let mut parents = BTreeMap::from([(receiver, receiver)]);
         while let Some(at) = queue.pop_front() {
-            for &i in &incoming[at] {
+            for &(i, terminal) in &self.incoming[at] {
+                if terminal && at != index {
+                    continue;
+                }
                 if let std::collections::btree_map::Entry::Vacant(slot) =
                     parents.entry(self.after[i])
                 {
@@ -453,6 +454,35 @@ impl DeliveryFrontier {
             }
         }
         parents
+    }
+}
+
+impl DeliveryFrontier {
+    pub(crate) fn confirmed_tails(
+        &self,
+        confirmed: impl Fn(Uuid, Uuid) -> bool,
+    ) -> ConfirmedTails<'_> {
+        let mut incoming = vec![Vec::new(); self.after.len()];
+        for (byte, &bits) in self.suffix.iter().enumerate() {
+            let mut rest = bits;
+            while rest != 0 {
+                let index = byte * 8 + rest.trailing_zeros() as usize;
+                rest &= rest - 1;
+                let (i, j) = (index / self.after.len(), index % self.after.len());
+                if i < self.after.len() && confirmed(self.after[i], self.after[j]) {
+                    incoming[j].push((i, false));
+                }
+            }
+        }
+        for &(i, j) in &self.terminal {
+            if confirmed(self.after[i], self.after[j]) {
+                incoming[j].push((i, true));
+            }
+        }
+        ConfirmedTails {
+            after: &self.after,
+            incoming,
+        }
     }
     fn crossing(&self, row: usize, column: usize) -> Option<bool> {
         let bit = row * self.after.len() + column;
@@ -979,13 +1009,13 @@ mod tests {
         #[derive(Serialize, Deserialize)]
         struct Advice(#[serde(with = "frontier_wire")] Vec<DeliveryFrontier>);
 
-        let [source, relay, viewer] = [1, 2, 3].map(Uuid::from_u128);
+        let [source, relay, viewer, other] = [1, 2, 3, 4].map(Uuid::from_u128);
         let frontier = DeliveryFrontier {
             source,
-            waiting: [viewer].into(),
+            waiting: [viewer, other].into(),
             before: [(source, source)].into(),
-            after: vec![relay, viewer],
-            suffix: vec![0],
+            after: vec![relay, viewer, other],
+            suffix: vec![1 << 5, 0], // viewer -> other
             bridges: vec![0],
             terminal: [(0, 1)].into(),
             terminal_bridges: [(0, 1)].into(),
@@ -1004,7 +1034,9 @@ mod tests {
         let result = &decoded.0[0];
         assert_eq!(result.terminal.len(), 1);
         assert_eq!(result.terminal_bridges.len(), 1);
-        assert_eq!(result.tail(viewer, |_, _| true)[&relay], viewer);
+        let tails = result.confirmed_tails(|_, _| true);
+        assert_eq!(tails.tail(viewer)[&relay], viewer);
+        assert_eq!(tails.tail(other), [(other, other), (viewer, other)].into());
         assert_eq!(result.candidates(viewer).collect::<Vec<_>>(), [(source, viewer)]);
         assert_eq!(serde_json::to_value(decoded).unwrap(), original);
     }

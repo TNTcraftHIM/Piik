@@ -82,6 +82,7 @@ pub enum Command {
     },
     ByteBranchRefused {
         room_id: String,
+        #[serde(deserialize_with = "ByteBranchTarget::read")]
         target: ByteBranchTarget,
         downstream_id: Uuid,
     },
@@ -157,7 +158,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         voice_bitrate: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        relay_capacity: Option<u8>,
+        relay_capacity: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allow_service_relay: Option<bool>,
         #[serde(
@@ -174,7 +175,7 @@ pub enum Command {
     },
     RelayCapacity {
         room_id: String,
-        capacity: Option<u8>,
+        capacity: Option<u32>,
     },
     RoomInvite {
         room_id: String,
@@ -231,7 +232,7 @@ pub enum Command {
     },
     SetScreenDirectLimit {
         publication_id: Uuid,
-        limit: Option<u8>,
+        limit: Option<u32>,
     },
     SetTitle {
         publication_id: Uuid,
@@ -285,6 +286,15 @@ pub enum Command {
     Unknown,
 }
 
+impl Command {
+    pub(crate) fn is_unsupported(&self) -> bool {
+        matches!(self, Self::Unknown
+            | Self::ByteBranchRefused { target: ByteBranchTarget::Unknown, .. }
+            | Self::LinkState { state: LinkState::Unknown, .. }
+            | Self::FlowState { state: FlowState::Unknown, .. })
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -326,9 +336,9 @@ impl Request {
         {
             return Err((request_id, "control_frame_too_large"));
         }
-        let command =
+        let command: Command =
             serde_json::from_value(input).map_err(|_| (request_id.clone(), "invalid_request"))?;
-        if matches!(command, Command::Unknown) {
+        if command.is_unsupported() {
             return Err((request_id, "unsupported"));
         }
         Ok(Self {
@@ -651,11 +661,24 @@ fn video_settings_preserves_fractional_fps_and_rejects_invalid_source_facts() {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(from = "String", rename_all = "snake_case")]
 pub enum LinkState {
     Disconnected,
     Connected,
     Failed,
+    #[serde(skip_serializing)]
+    Unknown,
+}
+
+impl From<String> for LinkState {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "disconnected" => Self::Disconnected,
+            "connected" => Self::Connected,
+            "failed" => Self::Failed,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -938,8 +961,8 @@ pub struct Room {
     pub hidden: bool,
     pub has_password: bool,
     pub voice_bitrate: u32,
-    pub relay_capacity: u8,
-    pub relay_override: Option<u8>,
+    pub relay_capacity: u32,
+    pub relay_override: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_relay: Option<ServiceRelay>,
     /// What this viewer may ask for here: its writer's names, then the site's.
@@ -1071,10 +1094,27 @@ fn file_availability_wire_is_additive() {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[serde(try_from = "Value", tag = "state", rename_all = "snake_case")]
 pub enum RoomInvitation {
     Missing,
     Available { key: String },
+    #[serde(skip_serializing)]
+    Unknown,
+}
+
+impl TryFrom<Value> for RoomInvitation {
+    type Error = &'static str;
+
+    fn try_from(mut value: Value) -> Result<Self, Self::Error> {
+        match value["state"].as_str().ok_or("invalid_invitation_state")? {
+            "missing" => Ok(Self::Missing),
+            "available" => match value["key"].take() {
+                Value::String(key) => Ok(Self::Available { key }),
+                _ => Err("invalid_invitation_key"),
+            },
+            _ => Ok(Self::Unknown),
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -1172,12 +1212,32 @@ pub struct FlowBinding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(from = "String", rename_all = "snake_case")]
 pub enum FlowState {
     Failed,
     Forwardable,
     Decoded,
     SwitchReady,
+    #[serde(skip_serializing)]
+    Unknown,
+}
+
+impl From<String> for FlowState {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "failed" => Self::Failed,
+            "forwardable" => Self::Forwardable,
+            "decoded" => Self::Decoded,
+            "switch_ready" => Self::SwitchReady,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+impl FlowState {
+    pub(crate) fn read_proof<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        Ok(Option::<Self>::deserialize(d)?.filter(|state| *state != Self::Unknown))
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1343,6 +1403,7 @@ pub enum Event {
         request_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "reply_room")]
         room_id: Option<String>,
+        #[serde(deserialize_with = "ReplyResult::read")]
         result: ReplyResult,
     },
     /// An ID-less successful operation may still require a hosted storage commit.
@@ -1445,6 +1506,15 @@ pub enum ReplyResult {
     Unknown,
 }
 
+impl ReplyResult {
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Self::deserialize(d)? {
+            Self::InviteState { invitation: RoomInvitation::Unknown } => Self::Unknown,
+            result => result,
+        })
+    }
+}
+
 impl From<crate::host::RoomResult> for ReplyResult {
     fn from(result: crate::host::RoomResult) -> Self {
         use crate::host::RoomResult;
@@ -1467,13 +1537,33 @@ pub enum ViewSource {
     Watch(Uuid),
 }
 
+#[derive(Deserialize)]
+#[serde(try_from = "Value")]
+pub(crate) struct ViewSourceHint(pub Option<ViewSource>);
+
+impl TryFrom<Value> for ViewSourceHint {
+    type Error = serde_json::Error;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        match value["kind"].as_str() {
+            Some("screen" | "watch") => ViewSource::deserialize(value).map(|source| Self(Some(source))),
+            Some(_) => Ok(Self(None)),
+            None => Err(serde::de::Error::custom("invalid_view_source_kind")),
+        }
+    }
+}
+
+fn read_predecessor<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ViewSource>, D::Error> {
+    Ok(Option::<ViewSourceHint>::deserialize(d)?.and_then(|hint| hint.0))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenInfo {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_predecessor")]
     pub predecessor: Option<ViewSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direct_limit: Option<u8>,
+    pub direct_limit: Option<u32>,
     pub source: ScreenSource,
     pub title: Option<String>,
 }
@@ -1529,11 +1619,17 @@ pub enum WatchTimeline {
 }
 impl WatchPlayback {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.rate > WATCH_RATE_LIMIT {
+            return Err("invalid_watch_playback");
+        }
+        self.validate_clock()
+    }
+
+    pub(crate) fn validate_clock(&self) -> Result<(), &'static str> {
         if !self.position.is_finite()
             || self.position < 0.0
             || !self.rate.is_finite()
             || self.rate <= 0.0
-            || self.rate > WATCH_RATE_LIMIT
         {
             return Err("invalid_watch_playback");
         }
@@ -1543,7 +1639,7 @@ impl WatchPlayback {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchActivity {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_predecessor")]
     pub predecessor: Option<ViewSource>,
     pub id: Uuid,
     pub room_id: String,
@@ -1558,6 +1654,7 @@ pub struct WatchActivity {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+/// Direct URL playback or authorized peer-byte delivery; new modes need a requested state form.
 pub enum WatchMode {
     Direct,
     Peer,
@@ -1573,6 +1670,18 @@ pub struct WatchSubscription {
 pub enum ByteBranchTarget {
     File { message_seq: u64, attachment_id: Uuid, source_id: Uuid },
     Watch { activity_id: Uuid, source: WatchByteSource },
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl ByteBranchTarget {
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(d)?;
+        if !value["kind"].is_string() {
+            return Err(serde::de::Error::custom("invalid_branch_kind"));
+        }
+        Self::deserialize(value).map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -1657,17 +1766,26 @@ pub enum WatchSource {
 }
 impl WatchSource {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        match self {
-            Self::Media { url } => validate_watch_url(url),
-            Self::Website { url, media_url } => {
-                for url in url.iter().chain(media_url) { validate_watch_url(url)?; }
-                Ok(())
-            }
+        if self.urls().any(|url| url.len() > WATCH_URL_BYTES) {
+            return Err("invalid_watch_url");
         }
+        self.validate_urls()
+    }
+
+    pub(crate) fn validate_urls(&self) -> Result<(), &'static str> {
+        self.urls().try_for_each(validate_watch_url)
+    }
+
+    fn urls(&self) -> impl Iterator<Item = &str> {
+        let (first, second) = match self {
+            Self::Media { url } => (Some(url.as_str()), None),
+            Self::Website { url, media_url } => (url.as_deref(), media_url.as_deref()),
+        };
+        first.into_iter().chain(second)
     }
 }
 fn validate_watch_url(value: &str) -> Result<(), &'static str> {
-    if value.len() > WATCH_URL_BYTES || value.trim() != value {
+    if value.trim() != value {
         return Err("invalid_watch_url");
     }
     let url = url::Url::parse(value).map_err(|_| "invalid_watch_url")?;

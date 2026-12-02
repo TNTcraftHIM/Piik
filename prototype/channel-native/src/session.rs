@@ -331,7 +331,7 @@ struct Session {
     ingress: Arc<tokio::sync::Semaphore>,
     turn: room_owner::Admission,
     local_slots: Option<Arc<tokio::sync::Semaphore>>,
-    forwarding_limit: Option<u8>,
+    forwarding_limit: Option<u32>,
     snapshot_job: Option<SnapshotJob>,
     room_discovery: Option<tokio::task::JoinHandle<Result<WelcomeFiles>>>,
     config: Config,
@@ -563,7 +563,7 @@ pub enum CaptureEdit {
     Stop { successor_watch_id: Uuid },
     Paused(bool),
     Title(Option<String>),
-    DirectLimit(Option<u8>),
+    DirectLimit(Option<u32>),
 }
 pub struct EditCapture {
     pub scope: CaptureScope,
@@ -685,14 +685,14 @@ pub enum RelayCapacityRequest {
     Read {},
     Set {
         session_id: Uuid,
-        capacity: Option<u8>,
+        capacity: Option<u32>,
     },
 }
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelayCapacityState {
     pub session_id: Uuid,
-    pub relay_override: Option<u8>,
+    pub relay_override: Option<u32>,
 }
 #[derive(Debug)]
 pub struct WatchReaderRegistration {
@@ -846,10 +846,10 @@ pub struct Hosting {
 }
 
 impl Hosting {
-    fn forwarding_limit(directory: &std::path::Path) -> Result<Option<u8>> {
+    fn forwarding_limit(directory: &std::path::Path) -> Result<Option<u32>> {
         match std::fs::File::open(directory.join("forwarding-limit.json")) {
             Ok(file) => {
-                let value: Option<u8> = serde_json::from_reader(file)?;
+                let value: Option<u32> = serde_json::from_reader(file)?;
                 anyhow::ensure!(
                     value.is_none_or(|n| n <= piik_channel_core::MAX_RELAY_CAPACITY),
                     "invalid_relay_capacity"
@@ -3330,7 +3330,7 @@ impl Session {
     }
     async fn set_forwarding_limit(
         &mut self,
-        limit: Option<u8>,
+        limit: Option<u32>,
         socket: &mut Writer<'_>,
     ) -> Result<()> {
         self.forwarding_limit = limit;
@@ -3529,7 +3529,7 @@ fn service_hosts_rooms(service_admitted: bool, state: &Snapshot) -> bool {
 struct WelcomeFiles {
     candidates: Vec<(RoomFile, Option<Uuid>)>,
     ambiguous: BTreeSet<String>,
-    forwarding_limit: Option<u8>,
+    forwarding_limit: Option<u32>,
 }
 
 fn welcome_files(

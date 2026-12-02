@@ -18,9 +18,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function surface({ native = false, anchorTop = 600 } = {}) {
+function surface({ native = false, anchorTop = 600, startsOpen = true } = {}) {
   const frame = new Map<number, FrameRequestCallback>();
-  let sequence = 0, visible = true, open = true;
+  let sequence = 0, visible = true, open = startsOpen;
   const field = {};
   const opener = { checkVisibility: () => true, focus: vi.fn() };
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, offsetLeft: 0, offsetTop: 0 });
@@ -28,7 +28,7 @@ function surface({ native = false, anchorTop = 600 } = {}) {
     visualViewport: viewport, innerWidth: 390, innerHeight: 844,
     ResizeObserver: class { observe() {} disconnect() {} },
     getComputedStyle: () => ({ getPropertyValue: () => "58px" }),
-    requestAnimationFrame: (callback: FrameRequestCallback) => { frame.set(++sequence, callback); return sequence; },
+    requestAnimationFrame: vi.fn((callback: FrameRequestCallback) => { frame.set(++sequence, callback); return sequence; }),
     cancelAnimationFrame: (id: number) => { frame.delete(id); },
   });
   const owner = { defaultView: view, body: {}, documentElement: { dataset: { piikNativeWindow: native ? "integrated" : undefined } }, activeElement: null as unknown };
@@ -48,6 +48,11 @@ function surface({ native = false, anchorTop = 600 } = {}) {
   useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, {
     returnFocus: () => opener as unknown as HTMLElement,
   });
+  const show = () => {
+    menu.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: "open" }));
+    open = true;
+    menu.dispatchEvent(new Event("toggle"));
+  };
   const close = (destination: unknown) => {
     menu.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: "closed" }));
     hidePopover();
@@ -59,10 +64,39 @@ function surface({ native = false, anchorTop = 600 } = {}) {
     viewport.dispatchEvent(new Event("resize"));
     for (const [id, callback] of [...frame]) { frame.delete(id); callback(0); }
   };
-  return { owner, field, menu, style, hidePopover, resize, close, opener, removeAnchor: () => { visible = false; } };
+  return { owner, field, menu, style, hidePopover, resize, show, close, opener, frame, removeAnchor: () => { visible = false; } };
 }
 
 describe("Anchored popover input ownership", () => {
+  it("tracks viewport movement only while open and cancels pending placement on close", () => {
+    const current = surface({ startsOpen: false });
+    const view = current.owner.defaultView;
+    const move = () => {
+      for (const target of [view, view.visualViewport]) {
+        target.dispatchEvent(new Event("resize"));
+        target.dispatchEvent(new Event("scroll"));
+      }
+    };
+    move();
+    expect(view.requestAnimationFrame).not.toHaveBeenCalled();
+
+    current.show();
+    view.requestAnimationFrame.mockClear();
+    move();
+    expect(view.requestAnimationFrame).toHaveBeenCalled();
+    expect(current.frame.size).toBe(1);
+
+    current.close(current.owner.body);
+    expect(current.frame.size).toBe(0);
+    view.requestAnimationFrame.mockClear();
+    move();
+    expect(view.requestAnimationFrame).not.toHaveBeenCalled();
+
+    current.show();
+    current.resize(800);
+    expect(current.style.maxHeight).toBe("784px");
+  });
+
   it("returns a nested menu to its actual opener when native close leaves focus on the body", () => {
     const current = surface();
     current.owner.activeElement = current.field;

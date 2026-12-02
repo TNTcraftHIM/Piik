@@ -147,7 +147,10 @@ it("ignores extra members in watch state while validating known values", () => {
     .toHaveProperty("state.watchActivities.0.playback.rate", coreLimits.MAX_WATCH_RATE + 1);
   expect(() => read({ ...activity, playback: { ...activity.playback, rate: "fast" } })).toThrow();
   expect(() => read({ ...activity, source: { ...activity.source, kind: "playlist" } })).toThrow();
-  expect(() => read({ ...activity, predecessor: { ...activity.predecessor, kind: "playlist" } })).toThrow();
+  expect(read({ ...activity, predecessor: { ...activity.predecessor, kind: "playlist" } }))
+    .not.toHaveProperty("state.watchActivities.0.predecessor");
+  expect(() => read({ ...activity, predecessor: { kind: "screen" } })).toThrow();
+  expect(() => read({ ...activity, predecessor: { kind: 0, id: "screen" } })).toThrow();
   expect(() => read(activity, { ...subscription, mode: "automatic" })).toThrow();
   expect(() => read(activity, subscription, { ...plan, source: { ...source, format: "playlist" } })).toThrow();
   expect(() => read(activity, subscription, { ...plan, receiving: "yes" })).toThrow();
@@ -266,7 +269,10 @@ it("reads what an owner stored beyond today's limits, and still refuses a wrong 
   state.users[0].name = "u".repeat(coreLimits.MAX_USER_NAME_UNITS + 1);
   Object.assign(room, { name: state.channel.name, relayCapacity: coreLimits.MAX_RELAY_CAPACITY + 1,
     voiceBitrate: coreLimits.MAX_AUDIO_SEND_BITRATE + 1 });
-  expect(snapshotSchema.safeParse(state).success).toBe(true);
+  const screen = { id: "share", roomId: room.id, sessionId: "endpoint", userId: "user", kind: "screen",
+    paused: false, audience: [], directLimit: 0, source: { kind: "screen", name: room.name }, title: room.name };
+  expect(snapshotSchema.parse({ ...state, publications: [screen] }).publications[0]).toEqual(screen);
+  expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: 2 ** 32 }] } }).success).toBe(false);
   const reserved = { ...room, voiceBitrate: 1, relayCapacity: 0 };
   expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
     .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity: 0 }] } });

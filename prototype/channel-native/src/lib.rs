@@ -15,12 +15,16 @@ pub mod windows_hotkeys;
 pub mod windows_job;
 mod media;
 pub mod peer;
+#[cfg(unix)]
+mod process;
 #[cfg(all(feature = "capture", target_os = "linux"))]
 mod portal;
 pub mod session;
 mod shutdown;
 
 pub use shutdown::shutdown_signal;
+#[cfg(unix)]
+pub use process::raise_open_file_limit;
 
 pub use media::{
     vp8::Vp8FrameMetadata,

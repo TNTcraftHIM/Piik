@@ -1699,7 +1699,7 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
         assert!(matches!(request.command, Command::RelayCapacity { room_id, capacity: sent }
             if room_id == "target" && sent == capacity));
     }
-    for (expected, capacity) in [(Uuid::new_v4(), Some(2)), (session_id, Some(u8::MAX))] {
+    for (expected, capacity) in [(Uuid::new_v4(), Some(2)), (session_id, Some(256))] {
         let (answer, response) = oneshot::channel();
         session.relay_capacity(RelayCapacityRequest::Set { session_id: expected, capacity }, answer, &mut socket).await.unwrap();
         assert!(response.await.unwrap().is_err());

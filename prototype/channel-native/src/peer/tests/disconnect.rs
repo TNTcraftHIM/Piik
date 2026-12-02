@@ -124,6 +124,7 @@ async fn native_disconnection_preserves_established_media_until_sdk_consent_expi
         eprintln!("RECOVERY renewed_responses={:?}", [consent_responses(&left).await?, consent_responses(&right).await?]);
 
         // A second outage runs through the SDK's own consent deadline. Other pairs keep their resources.
+        let _provider = left.candidate_source().context("missing candidate source")?;
         f.reported.clear();
         drop_stun(&left, true).await?;
         drop_stun(&right, true).await?;
@@ -165,7 +166,7 @@ async fn ice_observations_do_not_admit_a_transport_before_dtls() -> Result<()> {
             ensure!(!PeerState::established(
                 engine.state.load(Ordering::Acquire)
             ));
-            ensure!(!engine.rtc.is_alive());
+            ensure!(!engine.can_send_media());
             Ok(())
         })
         .await;

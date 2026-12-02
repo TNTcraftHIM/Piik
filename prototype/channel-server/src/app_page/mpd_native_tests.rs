@@ -139,23 +139,26 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
     assert!(!xml.contains("127.0.0.1"));
     assert!(!xml.contains("video_360p_400k_h264.mp4"));
     assert_eq!(facts.requests.lock().unwrap().len(), 1);
-    let mut reads = 0;
-    for track in snapshot.resolve_selected(&ids, reader.mpd_cancelled())? {
-        for recipe in track.resources() {
-            let range = recipe.range.as_ref().unwrap();
+    for (file, index_start, index_end) in [
+        ("video_360p_400k_h264.mp4", 862, 1073),
+        ("audio_en_2c_128k_aac.mp4", 786, 1009),
+    ] {
+        let url = url::Url::parse(&base)?.join(file)?;
+        let resource = admitted[url.as_str()];
+        assert!(xml.contains(&format!("<BaseURL>{resource}</BaseURL>")));
+        assert!(xml.contains(&format!("indexRange=\"{index_start}-{index_end}\"")));
+        for (start, end) in [(0, index_start - 1), (index_start, index_end)] {
             let data = reader
-                .read(admitted[&recipe.url], range.offset, Some(usize::try_from(range.length)?))
+                .read(resource, start, Some(usize::try_from(end - start + 1)?))
                 .await?;
             assert_eq!(
                 data.bytes,
-                (range.offset..range.offset + range.length)
+                (start..=end)
                     .map(|v| (v % 251) as u8)
                     .collect::<Vec<_>>()
             );
-            reads += 1
         }
     }
-    assert_eq!(reads, 4);
     assert_eq!(facts.requests.lock().unwrap().len(), 5);
     assert!(facts
         .requests

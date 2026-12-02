@@ -90,7 +90,7 @@ test.each([
   ["watch_source_failed", "error", 0],
 ] as const)("a reader's %s reaches hls.js as a %s its load policy can retry", async (code, report, status) => {
   const read = vi.fn<WatchByteReader>(async () => { throw new Error(code); });
-  const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal, "reader"), cb = callbacks();
+  const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load(context(), config(), cb);
   await vi.waitFor(() => expect(cb.onTimeout.mock.calls.length + cb.onError.mock.calls.length).toBe(1));
   if (report === "timeout") expect(cb.onError).not.toHaveBeenCalled();
@@ -114,7 +114,7 @@ const failingReader = (failures: string[]) => vi.fn<WatchByteReader>(async (_id,
 test("a manifest read that times out is retried by the policy handed to the loader and succeeds later", async () => {
   vi.useFakeTimers();
   const read = failingReader(["watch_media_timeout", "watch_media_timeout"]), cb = callbacks();
-  const Loader = createWatchHlsLoader(read, new AbortController().signal, "reader"), loader = new Loader(Hls.DefaultConfig);
+  const Loader = createWatchHlsLoader(read, new AbortController().signal), loader = new Loader(Hls.DefaultConfig);
   loader.load(context(0, 1000), manifestConfig(2, 1), cb);
   await vi.advanceTimersByTimeAsync(10);
   expect(cb.onSuccess).toHaveBeenCalledOnce(); expect(cb.onTimeout).not.toHaveBeenCalled();
@@ -124,11 +124,11 @@ test("a manifest read that times out is retried by the policy handed to the load
 test("a busy manifest read waits the policy's delay, and a spent policy is reported", async () => {
   vi.useFakeTimers();
   const busy = failingReader(["watch_read_busy"]), cb = callbacks();
-  new (createWatchHlsLoader(busy, new AbortController().signal, "reader"))(Hls.DefaultConfig).load(context(0, 1000), manifestConfig(2, 1), cb);
+  new (createWatchHlsLoader(busy, new AbortController().signal))(Hls.DefaultConfig).load(context(0, 1000), manifestConfig(2, 1), cb);
   await vi.advanceTimersByTimeAsync(999); expect(busy).toHaveBeenCalledTimes(1); expect(cb.onSuccess).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1); expect(busy).toHaveBeenCalledTimes(2); expect(cb.onSuccess).toHaveBeenCalledOnce();
   const spent = failingReader(["watch_media_timeout", "watch_media_timeout", "watch_media_timeout"]), other = callbacks();
-  new (createWatchHlsLoader(spent, new AbortController().signal, "reader"))(Hls.DefaultConfig).load(context(0, 1000), manifestConfig(2, 1), other);
+  new (createWatchHlsLoader(spent, new AbortController().signal))(Hls.DefaultConfig).load(context(0, 1000), manifestConfig(2, 1), other);
   await vi.advanceTimersByTimeAsync(10);
   expect(spent).toHaveBeenCalledTimes(3); expect(other.onTimeout).toHaveBeenCalledOnce(); expect(other.onSuccess).not.toHaveBeenCalled();
 });
@@ -136,7 +136,7 @@ test("a busy manifest read waits the policy's delay, and a spent policy is repor
 test("a fragment, whose policy carries no retries, is not retried by the loader", async () => {
   vi.useFakeTimers();
   const read = failingReader(["watch_media_timeout"]), cb = callbacks();
-  const Loader = createWatchHlsLoader(read, new AbortController().signal, "reader");
+  const Loader = createWatchHlsLoader(read, new AbortController().signal);
   new Loader(Hls.DefaultConfig).load(context(0, 1000), config(), cb);
   await vi.advanceTimersByTimeAsync(0);
   expect(read).toHaveBeenCalledOnce(); expect(cb.onTimeout).toHaveBeenCalledOnce();
@@ -277,18 +277,24 @@ test("switching movies drops the old playlist even when its reader replies after
   expect(old.onError).not.toHaveBeenCalled();
 });
 
-test("page-source manifest retries after its timer aborts a slow attempt", async () => {
+test("manifest waits for slow bytes after retrying an attempt that exceeded its load policy", async () => {
   vi.useFakeTimers();
   const read = vi.fn<WatchByteReader>()
     .mockImplementationOnce(async (_id, _offset, _length, signal) => new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     }))
-    .mockImplementation(async () => ({ bytes: new TextEncoder().encode("#EXTM3U"), totalSize: 7, mimeType: "application/vnd.apple.mpegurl", eof: true }));
+    .mockImplementation(async (_id, _offset, _length, signal) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 6000);
+        signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+      });
+      return { bytes: new TextEncoder().encode("#EXTM3U"), totalSize: 7, mimeType: "application/vnd.apple.mpegurl", eof: true };
+    });
   const policy = { ...config(), loadPolicy: Hls.DefaultConfig.manifestLoadPolicy.default };
 
-  const Loader = createWatchHlsLoader(read, new AbortController().signal, "player"), cb = callbacks();
+  const Loader = createWatchHlsLoader(read, new AbortController().signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load({ ...context(), responseType: "text" }, policy, cb);
-  await vi.advanceTimersByTimeAsync(policy.loadPolicy.maxLoadTimeMs + 1000);
+  await vi.advanceTimersByTimeAsync(policy.loadPolicy.maxLoadTimeMs + 6001);
   expect(cb.onError).not.toHaveBeenCalled();
   expect(read).toHaveBeenCalledTimes(2);
   expect(cb.onSuccess).toHaveBeenCalledOnce();

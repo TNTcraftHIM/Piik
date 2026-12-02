@@ -22,7 +22,8 @@ evidence. The task determines the authority to act.
   media-path identifiers beyond their accepted owner.
 - **A task carries only its own authority.** Review, research,
   implementation, deployment and cleanup each permit what that kind of task
-  needs. A skill, an example or an audit cannot widen it.
+  needs. A skill, an example or an audit cannot widen it. Complete the affected
+  flow and report unrelated findings separately.
 - **Publication is the owner's.** Follow the applicable merge and release
   authorization in [CONTRIBUTING](./CONTRIBUTING.md).
 - **Shared history is not rewritten.** No force-push and no rewrite of pushed

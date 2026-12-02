@@ -80,7 +80,12 @@ impl Bootstrap {
     }
     pub fn start_if_ready(&mut self, handle: &super::Transport) {
         if self.has_ipv6 && !self.pending.is_empty() && self.task.is_none() {
-            self.task = Some(tokio::spawn(super::discovery::nat64(handle.clone())));
+            let source = handle.candidate_source();
+            let handle = handle.clone();
+            self.task = Some(tokio::spawn(async move {
+                let _source = source;
+                super::discovery::nat64(handle).await;
+            }));
         }
     }
     pub fn candidate(&mut self, candidate: Candidate) -> Vec<Candidate> {
