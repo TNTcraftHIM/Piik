@@ -20491,7 +20491,7 @@ test("missing frame cancellation rejects browser Watch before attaching output o
   } finally { session.close(); }
 });
 
-test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume absent", "settings"] as const)("fresh Browser screen re-entry waits for authority or can %s", async outcome => {
+test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume absent", "resume denied", "settings"] as const)("fresh Browser screen re-entry waits for authority or can %s", async outcome => {
   const { session, socket } = await setup(1000, false);
   const track = remoteTrack("video");
   const initial = session.getSnapshot().state!;
@@ -20525,7 +20525,7 @@ test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume 
     if (outcome !== "stop") {
       await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(2));
       const next = socket.sent.findLast(command => command.type === "publish")!;
-      expect(next.publication).toMatchObject({ id: target.id });
+      expect(next.publication).toMatchObject({ id: target.id, previousId: oldId });
       if (outcome !== "second welcome" && !outcome.startsWith("resume")) socket.receive({ type: "reply", requestId: next.requestId,
         result: outcome === "admit" || outcome === "settings" ? { type: "done" } : { type: "error", code: "forbidden" } });
     }
@@ -20538,7 +20538,7 @@ test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume 
         socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
       }
       expect(track.stop).not.toHaveBeenCalled();
-    } else if (outcome === "resume present" || outcome === "resume absent") {
+    } else if (outcome.startsWith("resume")) {
       const issued = socket.sent.findLast(command => command.type === "publish")!;
       session.reconnect();
       const next = ChannelSocket.current;
@@ -20549,10 +20549,17 @@ test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume 
         userId: "self", sessionId: "fresh", paused: false, audience: [], title: null,
       }] : [];
       next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state: { ...active, publications } });
-      if (outcome === "resume absent") {
+      if (outcome !== "resume present") {
         await vi.waitFor(() => expect(next.sent.find(command => command.type === "publish")).toMatchObject({ publication: { id: target.id } }));
         const publish = next.sent.find(command => command.type === "publish")!;
-        next.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
+        next.receive({ type: "reply", requestId: publish.requestId, result: outcome === "resume denied"
+          ? { type: "error", code: "forbidden" } : { type: "done" } });
+        if (outcome === "resume denied") {
+          await vi.waitFor(() => expect(session.getSnapshot().error).toBe("forbidden"));
+          expect(track.stop).toHaveBeenCalledOnce();
+          expect(session.shareTargets("first")).toEqual([]);
+          return;
+        }
       } else {
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(next.sent.some(command => command.type === "publish")).toBe(false);
@@ -20568,6 +20575,7 @@ test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume 
       socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "freshest", state: nextState });
       await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(3));
       const current = socket.sent.findLast(command => command.type === "publish")!;
+      expect(current.publication).toMatchObject({ previousId: oldId });
       socket.receive({ type: "reply", requestId: previous.requestId, result: { type: "done" } });
       socket.receive({ type: "reply", requestId: current.requestId, result: { type: "done" } });
       expect(track.stop).not.toHaveBeenCalled();
@@ -20581,6 +20589,7 @@ test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume 
     else {
       await vi.waitFor(() => expect(track.stop).toHaveBeenCalledOnce());
       expect(session.shareTargets("first")).toEqual([]);
+      if (outcome === "stop") expect(session.getSnapshot().error).toBeNull();
     }
   } finally { session.close(); }
 });
@@ -20665,5 +20674,94 @@ test.each(["admit", "leave", "deny", "rebind"] as const)("fresh Browser micropho
       expect(session.pendingVoiceReadmission()).toEqual([]);
       expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(1);
     }
+  } finally { session.close(); }
+});
+
+test.each(["confirmed", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor"] as const)(
+  "fresh viewer follows only its exact confirmed screen intent (%s)", async outcome => {
+    const { session, socket } = await setup(1000, false);
+    const base = session.getSnapshot().state!;
+    const prior = { id: "prior-screen", userId: "friend", sessionId: "old-owner", roomId: "first", kind: "screen" as const,
+      paused: false, audience: [], source: { kind: "screen" as const, name: "Display" }, title: null };
+    try {
+      socket.receive({ type: "state", state: { ...base, publications: [prior] } });
+      const opening = session.watch(prior.id, prior.roomId);
+      const join = socket.sent.findLast(command => command.type === "subscribe")!;
+      if (outcome !== "pending") {
+        socket.receive({ type: "reply", requestId: join.requestId, result: { type: "done" } });
+        await opening;
+        socket.receive({ type: "state", state: { ...base, publications: [prior], subscriptions: [prior.id] } });
+      }
+      if (outcome === "left") {
+        const leaving = session.unwatch(prior.id);
+        const leave = socket.sent.findLast(command => command.type === "subscribe")!;
+        socket.receive({ type: "reply", requestId: leave.requestId, result: { type: "done" } });
+        await leaving;
+      }
+      session.reconnect();
+      await opening.catch(() => {});
+      const fresh = ChannelSocket.current;
+      await fresh.onopen?.();
+      const sessionId = "fresh-viewer";
+      const userId = outcome === "new account" ? "another-viewer" : "self";
+      const state = { ...base, sessions: base.sessions.map(value => ({ ...value, id: sessionId, userId })),
+        users: userId === "self" ? base.users : [{ ...base.users[0], id: userId }] };
+      fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+      if (outcome === "left while recovering") {
+        expect(session.getSnapshot().recoveringViews?.get(prior.id)).toEqual({ kind: "screen", roomId: "first" });
+        await session.unwatch(prior.id);
+        expect(session.getSnapshot().recoveringViews?.has(prior.id)).toBe(false);
+      }
+      if (outcome === "revoked") fresh.receive({ type: "state", state: { ...state, channel: { ...state.channel,
+        rooms: state.channel.rooms.map(room => room.id === "first" ? { ...room, can: [] } : room) } } });
+      if (outcome === "revoked" || outcome === "new account") expect(session.getSnapshot().recoveringViews?.has(prior.id)).toBe(false);
+      const successor = { ...prior, id: "successor-screen", sessionId: "new-owner",
+        userId: outcome === "wrong author" ? "another-author" : prior.userId,
+        roomId: outcome === "wrong room" ? "second" : prior.roomId, predecessor: { kind: "screen", id: prior.id } };
+      fresh.receive({ type: "state", state: { ...state, publications: [successor] } });
+      const follows = () => fresh.sent.filter(command => command.type === "subscribe" && command.enabled === true);
+      if (outcome === "confirmed" || outcome === "denied successor")
+        await vi.waitFor(() => expect(follows()).toMatchObject([{ publicationId: successor.id }]));
+      else expect(follows()).toEqual([]);
+      if (outcome === "denied successor") {
+        fresh.receive({ type: "reply", requestId: follows()[0].requestId, result: { type: "error", code: "forbidden" } });
+        await vi.waitFor(() => expect(fresh.sent.some(command => command.type === "subscribe" && command.enabled === false)).toBe(true));
+        session.reconnect();
+        const again = ChannelSocket.current;
+        await again.onopen?.();
+        const next = { ...state, sessions: state.sessions.map(value => ({ ...value, id: "newer-viewer" })) };
+        again.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "newer-viewer", state: { ...next, publications: [successor] } });
+        again.receive({ type: "state", state: { ...next, publications: [{ ...successor, id: "later-screen" }] } });
+        expect(again.sent.filter(command => command.type === "subscribe" && command.enabled === true)).toEqual([]);
+      }
+    } finally { session.close(); }
+  },
+);
+
+test("fresh same-author screen publications retain separate predecessors when projected in reverse order", async () => {
+  const { session, socket } = await setup(1000, false);
+  const base = session.getSnapshot().state!;
+  const sources = ["one", "two"].map(id => ({ id, userId: "friend", sessionId: "old-owner", roomId: "first", kind: "screen" as const,
+    paused: false, audience: [], source: { kind: "screen" as const, name: "Display" }, title: null }));
+  try {
+    socket.receive({ type: "state", state: { ...base, publications: sources } });
+    for (const source of sources) {
+      const opening = session.watch(source.id, source.roomId);
+      const request = socket.sent.findLast(command => command.type === "subscribe")!;
+      socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
+      await opening;
+    }
+    socket.receive({ type: "state", state: { ...base, publications: sources, subscriptions: sources.map(source => source.id) } });
+    session.reconnect();
+    const fresh = ChannelSocket.current;
+    await fresh.onopen?.();
+    const state = { ...base, sessions: base.sessions.map(value => ({ ...value, id: "fresh-viewer" })) };
+    fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh-viewer", state });
+    const successors = sources.toReversed().map(source => ({ ...source, id: "new-" + source.id,
+      sessionId: "new-owner", predecessor: { kind: "screen", id: source.id } }));
+    socket.close();
+    fresh.receive({ type: "state", state: { ...state, publications: successors } });
+    expect(fresh.sent.filter(command => command.type === "subscribe" && command.enabled).map(command => command.publicationId))
+      .toEqual(["new-two", "new-one"]);
   } finally { session.close(); }
 });

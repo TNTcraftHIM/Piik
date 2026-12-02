@@ -485,6 +485,7 @@ export const ja = {
   "watch.seek": "全員の再生位置",
   "watch.rate": "全員の再生速度",
   "watch.failed": "動画を再生できませんでした。直接 URL を確認するか、退出して再参加してください。",
+  "screen.waitingForShare": "{name} が {title} を再び共有するのを待っています",
   "watch.waiting": "動画を準備中",
   "watch.buffering": "動画をバッファリング中",
   "watch.resume": "このデバイスで再生を開始",

@@ -52,11 +52,12 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Whole-site viewer continuity.** Match a projected successor against
-  the viewer's confirmed local intent before making a new subscription after
-  fresh admission. Keep the activity kind, old ID, room and author; retire the
-  intent on Unwatch, lost permission, room departure or identity change.
-  Preserve the current atomic replacement meaning of `replaceId`.
+- [ ] **Watch source re-admission.** Retain an active webpage source separately
+  from its room registration when the same site and person obtain a fresh
+  session. Re-establish any byte-provider grant under the new authority and
+  preserve local Stop. The confirmed viewer-intent path is shared with screens;
+  the current Watch producer still retires its player on fresh admission.
+  Preserve `replaceId` for atomic source changes.
   [Producer lifetime](./research/channel-network-design.md#synchronized-video-sources)
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.

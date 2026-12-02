@@ -26,6 +26,7 @@ fn source_session_owns_limit_across_updates_and_transfer() {
         Kind::Screen,
         screen_settings(),
         Some(Default::default()),
+        None,
     )
     .unwrap();
     room.transfer_source(member, source, screen, target, &endpoints)
@@ -66,6 +67,7 @@ fn source_direct_limit_replans_live_outputs() {
         Kind::Screen,
         screen_settings(),
         Some(Default::default()),
+        None,
     )
     .unwrap();
     for viewer in [id(1), id(2), id(4)] {

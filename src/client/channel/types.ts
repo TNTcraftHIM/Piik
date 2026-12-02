@@ -81,6 +81,7 @@ export function roomOpenFailure(error: unknown): RoomOpenFailure {
 }
 
 export interface ChannelView {
+  recoveringViews?: ReadonlyMap<string, { roomId: string; kind: "screen" | "watch" }>;
   waitingWatchPages?: ReadonlySet<string>;
   watchPlayers: ReadonlyMap<string, WatchPlayer>;
   pagePlayer: boolean;

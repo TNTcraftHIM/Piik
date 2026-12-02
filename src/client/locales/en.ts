@@ -612,6 +612,7 @@ export const en: Record<CopyKey, string> = {
   "watch.rate": "Playback speed for everyone",
   "watch.following": "Playback follows the sharer. Volume only affects you.",
   "watch.failed": "This video could not play. Check the direct URL or leave and rejoin.",
+  "screen.waitingForShare": "Waiting for {name} to share {title} again",
   "watch.waiting": "Preparing video",
   "watch.buffering": "Buffering video",
   "watch.audioTrack": "Audio track for me",

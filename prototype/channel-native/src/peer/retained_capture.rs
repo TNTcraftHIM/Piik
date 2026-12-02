@@ -20,7 +20,7 @@ struct HeldCapture {
 }
 
 impl RetainedCaptures {
-    pub(crate) fn candidates(&self, session: Uuid) -> Vec<(Uuid, PublicationInfo, bool, bool)> {
+    pub(crate) fn candidates(&self, session: Uuid) -> Vec<(Uuid, PublicationInfo, Option<Uuid>, bool, bool)> {
         let mut held = self.0.lock().unwrap();
         held.iter_mut()
             .filter_map(|(id, capture)| {
@@ -28,7 +28,12 @@ impl RetainedCaptures {
                     return None;
                 }
                 if capture.next.is_none_or(|(owner, _)| owner != session) {
-                    capture.next = Some((session, Uuid::new_v4()));
+                    let id = if capture.publication.session_id == session {
+                        capture.publication.id
+                    } else {
+                        Uuid::new_v4()
+                    };
+                    capture.next = Some((session, id));
                     capture.admitted = false;
                     capture.confirmed = false;
                 }
@@ -36,7 +41,8 @@ impl RetainedCaptures {
                 let mut publication = capture.publication.clone();
                 publication.id = publication_id;
                 publication.session_id = session;
-                Some((*id, publication, capture.admitted, capture.confirmed))
+                let previous_id = (publication_id != capture.publication.id).then_some(capture.publication.id);
+                Some((*id, publication, previous_id, capture.admitted, capture.confirmed))
             })
             .collect()
     }
@@ -49,7 +55,11 @@ impl RetainedCaptures {
 
     pub(crate) fn confirmed(&self, id: Uuid) {
         if let Some(c) = self.0.lock().unwrap().get_mut(&id) {
-            c.confirmed = true;
+            if let Some((session, publication)) = c.next {
+                c.publication.session_id = session;
+                c.publication.id = publication;
+                c.confirmed = true;
+            }
         }
     }
 

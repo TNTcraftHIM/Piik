@@ -610,6 +610,7 @@ export const zh = {
   "watch.rate": "所有人的播放速度",
   "watch.following": "播放进度由分享者控制，音量只影响你自己。",
   "watch.failed": "无法播放此视频。请检查直链是否可用，或重新加入。",
+  "screen.waitingForShare": "正在等待 {name} 重新分享 {title}",
   "watch.waiting": "正在准备视频",
   "watch.buffering": "正在缓冲视频",
   "watch.audioTrack": "我听的音轨",

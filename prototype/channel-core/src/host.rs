@@ -871,6 +871,7 @@ impl RoomRuntime {
                 };
             }
             Command::StartWatch {
+                previous_id,
                 id,
                 replace_id,
                 source,
@@ -886,6 +887,7 @@ impl RoomRuntime {
                 playback,
                 byte_source,
                 endpoints,
+                previous_id,
             )?,
             Command::UpdateWatch { id, playback, .. } => {
                 self.update_watch(member, session, id, playback)?
@@ -912,6 +914,7 @@ impl RoomRuntime {
                 publication.kind,
                 publication.video_settings,
                 publication.source,
+                publication.previous_id,
             )?,
             Command::Unpublish { publication_id, successor_watch_id } => {
                 if let Some(next) = successor_watch_id {
@@ -1107,7 +1110,7 @@ mod tests {
                         .unwrap();
                 }
                 host.room
-                    .publish(member, source, id(5), crate::wire::Kind::Voice, None, None)
+                    .publish(member, source, id(5), crate::wire::Kind::Voice, None, None, None)
                     .unwrap();
             } else {
                 let attachment = crate::AttachmentDescriptor {
@@ -1230,6 +1233,7 @@ mod tests {
                 crate::wire::Kind::Screen,
                 Some(settings),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
         host.room
@@ -1240,6 +1244,7 @@ mod tests {
                 crate::wire::Kind::Screen,
                 Some(settings),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
         let send = |host: &mut RoomHost, nonce, target, reaction: &str, now, fail| {
@@ -1341,6 +1346,7 @@ mod tests {
                 crate::wire::Kind::Screen,
                 Some(settings),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
         assert_eq!(
@@ -1391,6 +1397,7 @@ mod tests {
                 crate::wire::Kind::Screen,
                 Some(settings),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
         assert!(host

@@ -57,6 +57,7 @@ struct FileObservation {
 
 #[derive(Clone)]
 struct Watch {
+    previous_id: Option<Uuid>,
     replace_id: Option<Uuid>,
     bytes: ByteTree,
     user_id: Uuid,
@@ -351,7 +352,7 @@ impl RoomRuntime {
                 .watch_activities
                 .iter()
                 .map(|(id, activity)| crate::wire::WatchActivity {
-                    predecessor: None,
+                    predecessor: activity.previous_id.map(ViewSource::Watch),
                     id: *id,
                     room_id: self.policy.id.clone(),
                     user_id: activity.user_id,
@@ -874,8 +875,12 @@ impl RoomRuntime {
         playback: crate::wire::WatchPlayback,
         byte_source: Option<crate::wire::WatchByteSource>,
         endpoints: &BTreeMap<Uuid, Endpoint>,
+        previous_id: Option<Uuid>,
     ) -> Result<(), &'static str> {
         self.authorize(member, RoomPermission::Read)?;
+        if previous_id.is_some() && (previous_id == Some(id) || replace_id.is_some()) {
+            return Err("watch_identity_conflict");
+        }
         source.validate()?;
         playback.validate()?;
         if let Some(current) = self.watch_activities.get(&id) {
@@ -900,6 +905,7 @@ impl RoomRuntime {
         self.watch_activities.insert(
             id,
             Watch {
+                previous_id,
                 replace_id,
                 bytes: ByteTree::default(),
                 user_id: member.user_id,
@@ -1091,10 +1097,11 @@ impl RoomRuntime {
         kind: Kind,
         video_settings: Option<VideoSettings>,
         source: Option<crate::wire::ScreenSource>,
+        previous_id: Option<Uuid>,
     ) -> Result<(), &'static str> {
         self.authorize(member, RoomPermission::Read)?;
         validate_video_settings(kind, video_settings)?;
-        if kind == Kind::Voice && source.is_some() {
+        if previous_id == Some(id) || kind == Kind::Voice && (source.is_some() || previous_id.is_some()) {
             return Err("invalid_screen_publication");
         }
         let source = source
@@ -1136,7 +1143,7 @@ impl RoomRuntime {
                 Publication::new(PublicationInfo {
                     screen: if kind == Kind::Screen {
                         Some(crate::wire::ScreenInfo {
-                            predecessor: None,
+                            predecessor: previous_id.map(ViewSource::Screen),
                             direct_limit: None,
                             source: source.ok_or("invalid_screen_source")?,
                             title: None,
@@ -1811,6 +1818,7 @@ mod tests {
             },
             None,
             &endpoints,
+            None,
         )
         .unwrap();
         room.join_watch(
@@ -2368,6 +2376,7 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             Some(crate::wire::ScreenSource::default()),
+            None,
         )
         .unwrap();
         room.subscribe(endpoints[&id(1)].member, id(1), id(11), true, None)
@@ -2663,12 +2672,48 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             Some(crate::wire::ScreenSource::default()),
+            None,
         )
         .unwrap();
         room.subscribe(endpoints[&id(4)].member, id(4), publication, true, None)
             .unwrap();
         room.reconcile_with_pairs(&endpoints, 0, &screen_room_pairs());
         (room, endpoints)
+    }
+
+    #[test]
+    fn registration_predecessor_is_a_hint_without_authority_over_old_activity() {
+        use crate::wire::{WatchMode, WatchPlayback, WatchSource, WatchTimeline};
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        let member = endpoints[&id(2)].member;
+        let viewer = endpoints[&id(4)].member;
+        let publish = |room: &mut RoomRuntime, previous| room.publish(member, id(2), id(20),
+            Kind::Screen, screen_settings(), Some(crate::wire::ScreenSource::default()), previous);
+        publish(&mut room, Some(id(10))).unwrap();
+        publish(&mut room, Some(id(30))).unwrap();
+        let snapshot = room.snapshot(viewer, id(4)).unwrap();
+        assert!(snapshot.subscriptions.contains(&id(10)));
+        assert!(!snapshot.subscriptions.contains(&id(20)));
+        let next = snapshot.publications.iter().find(|p| p.id == id(20)).unwrap();
+        assert_eq!(next.user_id, member.user_id);
+        assert_eq!(next.screen.as_ref().unwrap().predecessor, Some(ViewSource::Screen(id(10))));
+        let start = |room: &mut RoomRuntime, session, target, replace, previous| room.start_watch(
+            endpoints[&session].member, session, target, replace,
+            WatchSource::Media { url: "https://example.com/movie.mp4".into() },
+            WatchPlayback { timeline: WatchTimeline::Media, position: 0., paused: true, rate: 1., anchor_time: 0 },
+            None, &endpoints, previous);
+        start(&mut room, id(3), id(40), None, None).unwrap();
+        room.join_watch(viewer, id(4), id(40), Some(WatchMode::Direct)).unwrap();
+        start(&mut room, id(2), id(41), None, Some(id(40))).unwrap();
+        assert_eq!(room.watch_owner(id(40)), Some(id(3)));
+        let snapshot = room.snapshot(viewer, id(4)).unwrap();
+        assert_eq!(snapshot.watch_activities.iter().find(|w| w.id == id(41)).unwrap().predecessor, Some(ViewSource::Watch(id(40))));
+        assert!(snapshot.watch_activities.iter().find(|w| w.id == id(41)).unwrap().viewer_session_ids.is_empty());
+        assert!(start(&mut room, id(2), id(42), Some(id(41)), Some(id(40))).is_err());
+        room.handoff(ViewSource::Watch(id(40)), ViewSource::Screen(id(20)));
+        let snapshot = room.snapshot(viewer, id(4)).unwrap();
+        assert_eq!(snapshot.publications.iter().find(|p| p.id == id(20)).unwrap().screen.as_ref().unwrap().predecessor, Some(ViewSource::Watch(id(40))));
     }
 
     #[test]
@@ -2732,6 +2777,7 @@ mod tests {
                 Kind::Screen,
                 screen_settings(),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
             room.subscribe(endpoints[&id(5)].member, id(5), second, true, None)
@@ -2926,7 +2972,7 @@ mod tests {
                     room.set_voice(endpoints[&peer].member, peer, true, true, false)
                         .unwrap();
                 }
-                room.publish(endpoints[&a].member, a, id(10), Kind::Voice, None, None)
+                room.publish(endpoints[&a].member, a, id(10), Kind::Voice, None, None, None)
                     .unwrap();
             } else {
                 room.files.install(a, 1, a, file.clone(), true).unwrap();
@@ -3004,6 +3050,7 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             Some(Default::default()),
+            None,
         )
         .unwrap();
         let watch = |room: &mut RoomRuntime, peer| {
@@ -3090,6 +3137,7 @@ mod tests {
                 Kind::Screen,
                 screen_settings(),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
         }
@@ -3188,7 +3236,7 @@ mod tests {
                 r.files.install(id(1), 1, id(1), a.clone(), true).unwrap();
                 r.files.install(id(3), 1, id(1), a, false).unwrap();
             } else {
-                r.publish(ends[&id(1)].member, id(1), id(20), Kind::Voice, None, None)
+                r.publish(ends[&id(1)].member, id(1), id(20), Kind::Voice, None, None, None)
                     .unwrap();
             }
             let pairs = confirmed_pairs(&[(1, 2), (2, 3)]);
@@ -3235,6 +3283,7 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             Some(Default::default()),
+            None,
         )
         .unwrap();
         room.subscribe(member(viewer), viewer, screen, true, None)
@@ -3301,6 +3350,7 @@ mod tests {
             id(1),
             id(20),
             Kind::Voice,
+            None,
             None,
             None,
         )
@@ -3445,6 +3495,7 @@ mod tests {
                 Kind::Voice,
                 None,
                 None,
+                None,
             )
             .unwrap();
         }
@@ -3515,12 +3566,13 @@ mod tests {
         for session in [source, listeners[0], listeners[1]] {
             room.set_voice(endpoints[&session].member, session, true, false, false).unwrap();
         }
-        room.publish(owner, source, voice, Kind::Voice, None, None).unwrap();
+        room.publish(owner, source, voice, Kind::Voice, None, None, None).unwrap();
         room.start_watch(owner, source, watch, None,
             WatchSource::Media { url: "https://example.com/movie.mp4".into() },
             WatchPlayback { timeline: WatchTimeline::Media, position: 0., paused: true, rate: 1., anchor_time: 0 },
             Some(WatchByteSource { session_id: source, resource_id: id(11), format: WatchFormat::File }),
             &endpoints,
+            None,
         ).unwrap();
         for session in listeners {
             room.join_watch(endpoints[&session].member, session, watch, Some(WatchMode::Peer)).unwrap();
@@ -3564,6 +3616,7 @@ mod tests {
             id(2),
             id(20),
             Kind::Voice,
+            None,
             None,
             None,
         )
@@ -3778,6 +3831,7 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             metadata("Editor"),
+            None,
         )
         .unwrap();
         room.set_title(id(3), id(10), Some("  Demo  ".into()))
@@ -3789,9 +3843,10 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             metadata("Browser"),
+            None,
         )
         .unwrap();
-        room.publish(member, id(3), id(10), Kind::Screen, screen_settings(), None)
+        room.publish(member, id(3), id(10), Kind::Screen, screen_settings(), None, None)
             .unwrap();
         let screen = room.publication(id(10)).unwrap().screen.as_ref().unwrap();
         assert_eq!(screen.title.as_deref(), Some("Demo"));
@@ -3835,7 +3890,7 @@ mod tests {
         room.unpublish(id(4), id(10)).unwrap();
         assert!(room.publication(id(10)).is_none());
         assert_eq!(
-            room.publish(member, id(4), id(10), Kind::Screen, screen_settings(), None),
+            room.publish(member, id(4), id(10), Kind::Screen, screen_settings(), None, None),
             Err("invalid_screen_source")
         );
     }
@@ -3856,6 +3911,7 @@ mod tests {
             Kind::Screen,
             Some(ceiling),
             Some(crate::wire::ScreenSource::default()),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -3877,6 +3933,7 @@ mod tests {
             Kind::Screen,
             Some(ceiling),
             Some(crate::wire::ScreenSource::default()),
+            None,
         )
         .unwrap();
         assert!(room.publication(id(10)).unwrap().paused);
@@ -3894,7 +3951,7 @@ mod tests {
                 id(10),
                 Kind::Screen,
                 Some(rejected),
-                Some(crate::wire::ScreenSource::default())
+                Some(crate::wire::ScreenSource::default()), None
             ),
             Err("publication_identity_conflict")
         );
@@ -3915,17 +3972,17 @@ mod tests {
                     },
                     ..ceiling
                 }),
-                Some(crate::wire::ScreenSource::default())
+                Some(crate::wire::ScreenSource::default()), None
             ),
             Err("invalid_video_settings")
         );
         assert_eq!(
-            room.publish(member, id(3), id(11), Kind::Voice, Some(ceiling), None),
+            room.publish(member, id(3), id(11), Kind::Voice, Some(ceiling), None, None),
             Err("invalid_video_settings")
         );
         room.set_voice(member, id(3), false, true, false).unwrap();
         assert_eq!(
-            room.publish(member, id(3), id(11), Kind::Voice, None, None),
+            room.publish(member, id(3), id(11), Kind::Voice, None, None, None),
             Err("voice_not_joined")
         );
         endpoints.get_mut(&id(4)).unwrap().member = member;
@@ -3934,7 +3991,7 @@ mod tests {
         let publication = room.publication(id(10)).unwrap();
         assert_eq!(publication.video_settings, Some(ceiling));
         assert!(publication.paused);
-        room.publish(member, id(4), id(10), Kind::Screen, None, None)
+        room.publish(member, id(4), id(10), Kind::Screen, None, None, None)
             .unwrap();
         assert!(room.publication(id(10)).unwrap().video_settings.is_none());
         assert!(room.publication(id(10)).unwrap().paused);
@@ -3996,6 +4053,7 @@ mod tests {
                 Kind::Screen,
                 screen_settings(),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
             room.subscribe(
@@ -4168,9 +4226,9 @@ mod tests {
             room.set_voice(member(session), session, true, false, false).unwrap();
         }
         let screen = Some(crate::wire::ScreenSource::default());
-        room.publish(member(source), source, id(10), Kind::Screen, screen_settings(), screen)
+        room.publish(member(source), source, id(10), Kind::Screen, screen_settings(), screen, None)
             .unwrap();
-        room.publish(member(source), source, id(11), Kind::Voice, None, None).unwrap();
+        room.publish(member(source), source, id(11), Kind::Voice, None, None, None).unwrap();
         room.subscribe(member(viewer), viewer, id(10), true, None).unwrap();
         room.reconcile_with_pairs(&endpoints, 0, &confirmed_pairs(pairs));
         room
@@ -4365,6 +4423,7 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             Some(crate::wire::ScreenSource::default()),
+            None,
         )
         .unwrap();
         room.subscribe(endpoints[&viewer].member, viewer, id(10), true, None)
@@ -4401,6 +4460,7 @@ mod tests {
             host,
             id(20),
             Kind::Voice,
+            None,
             None,
             None,
         )
@@ -4460,6 +4520,7 @@ mod tests {
                 Kind::Screen,
                 screen_settings(),
                 Some(crate::wire::ScreenSource::default()),
+                None,
             )
             .unwrap();
             for n in 2..=count {
@@ -4489,6 +4550,7 @@ mod tests {
                     Kind::Screen,
                     screen_settings(),
                     Some(crate::wire::ScreenSource::default()),
+                    None,
                 )
                 .unwrap();
                 room.subscribe(endpoints[&id(1)].member, id(1), id(11), true, None)
@@ -4633,6 +4695,7 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             Some(crate::wire::ScreenSource::default()),
+            None,
         )
         .unwrap();
         room.transfer_source(source, id(3), id(10), id(5), &endpoints)
@@ -4658,7 +4721,7 @@ mod tests {
             room.set_voice(endpoints[&session].member, session, true, false, false)
                 .unwrap();
         }
-        room.publish(source, id(3), id(11), Kind::Voice, None, None)
+        room.publish(source, id(3), id(11), Kind::Voice, None, None, None)
             .unwrap();
         let mut pairs = screen_room_pairs();
         pairs.insert((id(3), id(5)));
@@ -4917,6 +4980,7 @@ mod tests {
             id(3),
             id(11),
             Kind::Voice,
+            None,
             None,
             None,
         )
@@ -5393,11 +5457,12 @@ mod tests {
             Kind::Screen,
             screen_settings(),
             Some(crate::wire::ScreenSource::default()),
+            None,
         )
         .unwrap();
         room.set_voice(owner, owner_session, true, false, false)
             .unwrap();
-        room.publish(owner, owner_session, voice, Kind::Voice, None, None)
+        room.publish(owner, owner_session, voice, Kind::Voice, None, None, None)
             .unwrap();
         room.set_voice(viewer, viewer_session, true, false, false)
             .unwrap();

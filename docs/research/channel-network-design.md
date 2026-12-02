@@ -267,6 +267,12 @@ the successor, explicitly leaving, losing room access or retiring the session
 clears that intent. The Browser owns local playback and receiving-method choice;
 the successor requires ordinary room authorization. Old byte grants, media and
 input permission are not transferred.
+After fresh admission, a producer can name its previous activity. This is a
+continuity hint, not authority over the old activity. A viewer follows only when
+its confirmed local viewing intent matches the previous kind, ID, room and
+author. A confirmed handoff for that viewer takes precedence. Pending recovery
+uses the existing waiting card and can be closed; declining a successor, leaving
+the room, losing permission or changing identity retires that intent.
 Native capture retirement uses the App's current capture lease and releases it
 after room confirmation; a refusal preserves that capture. Ordinary stop remains
 immediate and prevents a pending confirmation from restoring the player.
@@ -274,7 +280,8 @@ immediate and prevents a pending confirmation from restoring the player.
 If the site connection or room session drops, the App keeps a committed capture
 while the selecting page retains control of the App. The sharer can still stop
 capture locally. After fresh room admission, the App can publish the same
-device again under a new publication. Viewers must subscribe again.
+device again under a new publication. A viewer with matching confirmed intent
+can subscribe to that successor automatically.
 Stopping capture, losing the page or its App control connection, a denied
 rejoin, or device failure ends the capture.
 
@@ -286,7 +293,7 @@ preserving confirmed source settings. A resumed session can reconcile or
 resubmit its same publication ID. Stop, Leave, source end, explicit rejection
 or a different identity retires the source. Waiting voice remains visible and
 can be left; it is not presented as an admitted room member. This does not
-restore viewers, remote-input grants or stopped capture devices.
+restore old subscriptions, remote-input grants or stopped capture devices.
 
 A viewer's selected stage window can outlive its media. When a source stops,
 the window retains its title and sharer while playback resources retire.
