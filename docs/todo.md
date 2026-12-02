@@ -16,8 +16,22 @@ maintenance line.
 - [ ] **Several shares from one participant.** Implement independent share
   instances through the page stage and controls under the
   [activity model](./research/channel-network-design.md#activity-and-lifecycle).
-  Apply the scoped sound choices in the picker. An add or failed switch
-  preserves unrelated shares.
+  Verify simultaneous physical App captures and independent original-page
+  windows. An add or failed switch preserves unrelated shares.
+
+- [ ] **Shared workspace frame.** Use the same header and sidebar geometry in
+  Full and Minimal. Keep room-panel buttons beside their panels, stable on
+  open and close, and separate from global App and window controls.
+- [ ] **Participant failure feedback.** Preserve failures of distinct watched
+  sources in the sofa and member summaries without counting a second endpoint
+  of the same working source as another failed activity.
+- [ ] **Sound and floating-window controls.** Put playback and feedback settings
+  beside voice controls, available without joining voice. Present the room
+  window and speaking overlay as views of one window.
+- [ ] **Public address management entry.** Reach the existing local App address
+  controls from the invitation panel; keep bookmarks focused on saved sites,
+  permissions and launch preferences. Verify local-host authority and refreshed
+  room links and QR codes.
 
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,

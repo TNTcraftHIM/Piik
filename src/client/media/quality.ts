@@ -235,7 +235,7 @@ function captureConstraints(profile: VideoCeiling): MediaTrackConstraints {
   };
 }
 
-export async function captureDisplay(profile: QualityProfile, signal?: AbortSignal): Promise<MediaStream> {
+export async function captureDisplay(profile: QualityProfile, signal?: AbortSignal, excludeSystemAudio = false): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getDisplayMedia) {
     throw new Error("getDisplayMedia unavailable");
   }
@@ -245,7 +245,7 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
   try {
     stream = await acquireMediaStream(() => navigator.mediaDevices.getDisplayMedia(displayMediaOptions({
       ...captureConstraints(profile),
-    })), signal);
+    }, excludeSystemAudio ? "exclude" : "include")), signal);
   } catch (error) {
     complete(signal?.aborted ? "cancelled" : "failed", {}, error);
     throw error;
@@ -265,8 +265,8 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
 
 export type BrowserCaptureSource = "browser" | "camera";
 
-export async function captureBrowserSource(profile: QualityProfile, source: BrowserCaptureSource, deviceId = "", signal?: AbortSignal): Promise<MediaStream> {
-  if (source !== "camera") return captureDisplay(profile, signal);
+export async function captureBrowserSource(profile: QualityProfile, source: BrowserCaptureSource, deviceId = "", signal?: AbortSignal, excludeSystemAudio = false): Promise<MediaStream> {
+  if (source !== "camera") return captureDisplay(profile, signal, excludeSystemAudio);
   const stream = await acquireUserMedia({ audio: false,
     video: cameraCaptureConstraints(profile.resolution, { ideal: profile.maxFramerate, max: profile.maxFramerate }, deviceId) }, signal);
   const track = stream.getVideoTracks()[0];

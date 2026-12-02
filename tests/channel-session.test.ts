@@ -6,7 +6,7 @@ import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
 import { channelConnectionGraph } from "../src/client/channel/components/channel-connection-data";
-import type { ChannelController } from "../src/client/channel/types";
+import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../src/client/channel/types";
 import { en } from "../src/client/locales/en";
 import { zh } from "../src/client/locales/zh";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -51,6 +51,11 @@ import { BrowserEncodingPool, type BrowserPooledSender } from "../src/client/med
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import * as browserDiagnostics from "../src/client/lib/debug";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
+
+const fixtureAdd = { kind: "add", id: "11111111-1111-4111-8111-111111111111" } as const;
+const secondShare = { kind: "add", id: "22222222-2222-4222-8222-222222222222" } as const;
+const fixtureScreen = { kind: "screen", id: fixtureAdd.id } as const;
+const fixtureWatch = { kind: "watch", id: fixtureAdd.id } as const;
 
 const roomDefaults = { voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY };
 
@@ -3196,7 +3201,7 @@ test.each(["stop offline", "replace identity"])("a signaling outage preserves th
   try {
     const publish = async (target: ChannelSocket) => {
       const next = nextSocketCommand(target, "publish");
-      const starting = session.startScreen("first");
+      const starting = session.startScreen("first", { kind: "add", id: crypto.randomUUID() });
       const command = await next;
       target.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
       await starting;
@@ -3430,18 +3435,18 @@ test("a screen capture replaces a prepared webpage and survives a second start w
   const getDisplayMedia = vi.fn(async () => remoteStream("display", [remoteTrack("video")]));
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
   try {
-    await session.prepareWatchPage("first", page.url);
-    expect(session.watchPage("first")?.url).toBe(page.url);
-    const starting = session.startScreen("first");
+    await session.prepareWatchPage("first", fixtureAdd, page.url);
+    expect(session.watchPage("first", fixtureAdd)?.url).toBe(page.url);
+    const starting = session.startScreen("first", fixtureAdd);
     // Observe a rejection immediately if the candidate loses ownership before publish.
     await Promise.race([starting, vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"))]);
     const publish = socket.sent.at(-1)!;
-    await expect(session.startScreen("first")).rejects.toThrow("operation_pending");
+    await expect(session.startScreen("first", fixtureAdd)).rejects.toThrow("operation_pending");
     socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
     await starting;
     expect(getDisplayMedia).toHaveBeenCalledOnce();
     expect(closePage).toHaveBeenCalledOnce();
-    expect(session.watchPage("first")).toBeUndefined();
+    expect(session.watchPage("first", fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().ownedScreens.has((publish.publication as { id: string }).id)).toBe(true);
   } finally { session.close(); }
 });
@@ -3455,7 +3460,7 @@ test("camera and display shares use independent picture publications and the sam
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia, getUserMedia } });
   const previews = vi.spyOn(cameraPreviews, "loadCameraPreviews").mockResolvedValue();
   try {
-    const screenStarting = session.startScreen("first");
+    const screenStarting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const first = socket.sent.at(-1)!;
     socket.receive({ type: "reply", requestId: first.requestId, result: { type: "done" } });
@@ -3467,13 +3472,23 @@ test("camera and display shares use independent picture publications and the sam
       systemAudio: "include", windowAudio: "window",
     });
 
-    const cameraStarting = session.startScreen("second", "camera", "rear");
+    const cameraStarting = session.startScreen("first", secondShare, "camera", "rear");
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(2));
     const second = socket.sent.at(-1)!;
+    let grant!: (value: MediaStream) => void;
+    getDisplayMedia.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+    const cancelled = session.startScreen("first", fixtureScreen).catch(error => error);
+    expect(session.shareTargets("first")).toEqual([fixtureScreen, secondShare]);
+    await session.cancelScreenSelection("first", fixtureScreen);
+    expect(await cancelled).toMatchObject({ name: "AbortError" });
+    const late = remoteTrack("video");
+    grant(remoteStream("cancelled-window", [late]));
+    await vi.waitFor(() => expect(late.stop).toHaveBeenCalledOnce());
     socket.receive({ type: "reply", requestId: second.requestId, result: { type: "done" } });
     await cameraStarting;
     const firstId = (first.publication as { id: string }).id, secondId = (second.publication as { id: string }).id;
-    expect(second.publication).toEqual({ id: secondId, roomId: "second", kind: "screen", source: { kind: "camera", name: null },
+    expect(session.shareTargets("first")).toEqual([fixtureScreen, { kind: "screen", id: secondShare.id }]);
+    expect(second.publication).toEqual({ id: secondId, roomId: "first", kind: "screen", source: { kind: "camera", name: null },
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]) });
     expect(secondId).not.toBe(firstId);
     session.setVideoCodecMode("vp8");
@@ -3491,6 +3506,7 @@ test("camera and display shares use independent picture publications and the sam
     const stopping = session.stopScreen(firstId);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await stopping;
+    expect(session.shareTargets("first")).toEqual([{ kind: "screen", id: secondShare.id }]);
     expect(display.stop).toHaveBeenCalledOnce();
     expect(camera.stop).not.toHaveBeenCalled();
     camera.dispatchEvent(new Event("ended"));
@@ -3505,6 +3521,37 @@ test("camera and display shares use independent picture publications and the sam
   } finally { session.close(); }
 });
 
+test("two display shares publish computer sound once even when the picker returns it twice", async () => {
+  const { session, socket } = await setup();
+  const sound = remoteTrack("audio"), repeated = remoteTrack("audio");
+  const monitor = () => Object.assign(remoteTrack("video"), { getSettings: () => ({ displaySurface: "monitor" }) });
+  const first = remoteStream("first-monitor", [monitor(), sound]), second = remoteStream("other-monitor", [monitor(), repeated]);
+  const getDisplayMedia = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
+  session.setVideoCodecMode("vp8");
+  try {
+    for (const target of [fixtureAdd, secondShare]) {
+      const next = nextSocketCommand(socket, "publish");
+      const starting = session.startScreen("first", target);
+      const request = await next;
+      socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
+      await starting;
+    }
+    expect(getDisplayMedia.mock.calls.map(([options]) => options.systemAudio)).toEqual(["include", "exclude"]);
+    expect(session.soundCarrier("first", secondShare)).toBe(fixtureAdd.id);
+    expect(session.soundCarrier("second", secondShare)).toBeUndefined();
+    expect(repeated.stop).toHaveBeenCalledOnce();
+    expect(second.getAudioTracks()).toEqual([]);
+    expect(sound.stop).not.toHaveBeenCalled();
+    const stopping = session.stopScreen(fixtureAdd.id);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    await stopping;
+    expect(session.soundCarrier("first", secondShare)).toBeUndefined();
+    expect(second.getAudioTracks()).toEqual([]);
+    expect(session.shareTargets("first")).toEqual([{ kind: "screen", id: secondShare.id }]);
+  } finally { session.close(); }
+});
+
 test("codec selection cancellation releases capture without publishing or stopping a replacement", async () => {
   const { session, socket } = await setup();
   const video = remoteTrack("video");
@@ -3515,10 +3562,10 @@ test("codec selection cancellation releases capture without publishing or stoppi
     return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")), { once: true }));
   });
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     const result = expect(starting).rejects.toMatchObject({ name: "AbortError" });
     await vi.waitFor(() => expect(cancelled).toBeDefined());
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", fixtureAdd);
     await result;
     expect(cancelled!.aborted).toBe(true);
     expect(video.stop).toHaveBeenCalledOnce();
@@ -3537,7 +3584,7 @@ test.each([
   const probe = vi.spyOn(codecPreflight, "preferredVideoCodecForTrack").mockRejectedValue(new DOMException("cancelled", "AbortError"));
   session.setQuality({ ...QUALITY_PROFILES["1080p30"], degradationPreference });
   try {
-    await expect(session.startScreen("first")).rejects.toMatchObject({ name: "AbortError" });
+    await expect(session.startScreen("first", fixtureAdd)).rejects.toMatchObject({ name: "AbortError" });
     expect(probe).toHaveBeenCalledWith(video, expect.any(AbortSignal), hint);
   } finally { session.close(); }
 });
@@ -3562,7 +3609,7 @@ test.each([
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("targets"));
     app.receive({ id: app.sent.at(-1)!.id, result: { sources: [target], codecs, softwareEncodingCodecs: ["h264", "vp8"], videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false } });
     await listing;
-    const selecting = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    const selecting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     expect(app.sent.at(-1)?.codecMode).toBe(expected);
     const publicationId = app.sent.at(-1)!.publicationId as string;
@@ -3612,7 +3659,7 @@ test("Native capability catalog retains known choices without echoing future des
     await expect(list({ ...catalog, sources: [{ kind: "future-source" }], codecs: ["future-codec"],
       softwareEncodingCodecs: ["future-codec"] })).resolves.toEqual({ ...catalog, sources: [], codecs: [], softwareEncodingCodecs: [] });
     await list(catalog);
-    const selecting = session.startNativeScreen("first", { target: choices.sources[0]!, audio: false, showCaptureBorder: false }).catch(error => error);
+    const selecting = session.startNativeScreen("first", fixtureAdd, { target: choices.sources[0]!, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     expect(app.sent.at(-1)?.target).toEqual(target);
     expect(app.sent.at(-1)?.codecMode).not.toBe("future-codec");
@@ -3754,7 +3801,7 @@ test("Browser screen pause stops the retained picture and source sound before re
   microphoneMixer([]);
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("owned-screen", [video, sound]) } });
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const request = socket.sent.at(-1)!, publication = request.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } }); await starting;
@@ -3789,7 +3836,7 @@ test("Browser source mute reaches the incumbent gain while picture quality is pe
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("owned-screen", [remoteTrack("video"), remoteTrack("audio")]) } });
   let rejectQuality!: (error: Error) => void;
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const request = socket.sent.at(-1)!, id = (request.publication as { id: string }).id;
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } }); await starting;
@@ -3818,7 +3865,7 @@ test("commentary off stops an incumbent microphone before pending replacement pe
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("owned-screen", [remoteTrack("video")]), getUserMedia } });
   let replacing: Promise<unknown> | undefined;
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const request = socket.sent.at(-1)!, id = (request.publication as { id: string }).id;
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } }); await starting;
@@ -3847,7 +3894,7 @@ test("screen commentary owns a separate microphone and keeps its mixed track acr
     .mockResolvedValueOnce(remoteStream("next-commentary", [nextCommentary]));
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia, getUserMedia } });
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await starting;
@@ -3879,7 +3926,7 @@ test("screen commentary owns a separate microphone and keeps its mixed track acr
     expect(voiceTrack.stop).not.toHaveBeenCalled();
     await session.setSourceMicrophone(publication.id, { enabled: true });
 
-    const replacing = session.startScreen("first");
+    const replacing = session.startScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("transfer_source"));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await ackSourceUpdate(socket); await replacing;
     const stream = session.getSnapshot().streams.get(publication.id)!;
@@ -3914,7 +3961,7 @@ test("a rejected camera start preserves the current session error", async () => 
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn().mockRejectedValue(new DOMException("Declined", "NotAllowedError")) } });
   try {
     socket.receive({ type: "error", code: "invalid_name" });
-    await expect(session.startScreen("first", "camera", "front")).rejects.toMatchObject({ name: "NotAllowedError" });
+    await expect(session.startScreen("first", fixtureAdd, "camera", "front")).rejects.toMatchObject({ name: "NotAllowedError" });
     expect(session.getSnapshot().error).toBe("invalid_name");
     expect(session.getSnapshot().pending.size).toBe(0);
   } finally { session.close(); }
@@ -3925,7 +3972,7 @@ test("a rejected camera publication releases its capture without retaining a pic
   const camera = remoteTrack("video");
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => remoteStream("camera", [camera]) } });
   try {
-    const starting = session.startScreen("first", "camera", "front");
+    const starting = session.startScreen("first", fixtureAdd, "camera", "front");
     const rejected = expect(starting).rejects.toThrow("permission_denied");
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "error", code: "permission_denied" } });
@@ -3944,9 +3991,9 @@ test("camera permission denial permits retry and closing discards a late camera 
     .mockImplementationOnce(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
   try {
-    await expect(session.startScreen("first", "camera")).rejects.toBe(denied);
+    await expect(session.startScreen("first", fixtureAdd, "camera")).rejects.toBe(denied);
     expect(session.getSnapshot().pending.size).toBe(0);
-    const retrying = session.startScreen("first", "camera");
+    const retrying = session.startScreen("first", fixtureAdd, "camera");
     const closed = expect(retrying).rejects.toMatchObject({ name: "AbortError" });
     expect(grant).toBeDefined();
     session.close();
@@ -3967,12 +4014,12 @@ test.each(["camera", "browser"] as const)("cancelled %s permission releases the 
     .mockResolvedValueOnce(remoteStream("new-source", [current]));
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: acquire, getDisplayMedia: acquire } });
   try {
-    const previous = session.startScreen("first", source);
+    const previous = session.startScreen("first", fixtureAdd, source);
     const cancelled = expect(previous).rejects.toMatchObject({ name: "AbortError" });
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", fixtureAdd);
     await cancelled;
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
-    const next = session.startScreen("first", source);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(false);
+    const next = session.startScreen("first", secondShare, source);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await next;
@@ -4003,10 +4050,10 @@ test("Browser source replacement keeps its publication, rejects only the candida
     await initial;
     const state = { ...session.getSnapshot().state!, publications: [{ audience: [], title: null, ...publication, paused: false, sessionId: "endpoint", userId: "self" }] };
     socket.receive({ type: "state", state });
-    await expect(session.startScreen("first")).rejects.toMatchObject({ name: "NotAllowedError" });
+    await expect(session.startScreen("first", { kind: "screen", id: publication.id })).rejects.toMatchObject({ name: "NotAllowedError" });
     expect(old.stop).not.toHaveBeenCalled();
     expect(session.getSnapshot().streams.get(publication.id)).toBe(oldStream);
-    const ending = session.startScreen("first");
+    const ending = session.startScreen("first", { kind: "screen", id: publication.id });
     const ended = expect(ending).rejects.toThrow("capture_unavailable");
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("transfer_source"));
     Object.defineProperty(expired, "readyState", { value: "ended" });
@@ -4018,7 +4065,7 @@ test("Browser source replacement keeps its publication, rejects only the candida
     expect(session.getSnapshot().streams.get(publication.id)).toBe(oldStream);
     expect(socket.sent.some(command => command.type === "unpublish")).toBe(false);
     const endedRequestId = socket.sent.at(-1)!.requestId;
-    const replacing = session.startScreen("first");
+    const replacing = session.startScreen("first", { kind: "screen", id: publication.id });
     await vi.waitFor(() => {
       expect(socket.sent.at(-1)?.type).toBe("transfer_source");
       expect(socket.sent.at(-1)!.requestId).not.toBe(endedRequestId);
@@ -4036,14 +4083,14 @@ test("Browser source replacement keeps its publication, rejects only the candida
     expect(old.stop).toHaveBeenCalledOnce();
     old.dispatchEvent(new Event("ended"));
     expect(socket.sent.some(command => command.type === "unpublish")).toBe(false);
-    const pendingCancel = session.startScreen("first");
+    const pendingCancel = session.startScreen("first", { kind: "screen", id: publication.id });
     const aborted = expect(pendingCancel).rejects.toMatchObject({ name: "AbortError" });
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", { kind: "screen", id: publication.id });
     grant(remoteStream("cancelled", [cancelled]));
     await aborted;
     expect(cancelled.stop).toHaveBeenCalledOnce();
     expect(next.stop).not.toHaveBeenCalled();
-    const pendingStop = session.startScreen("first");
+    const pendingStop = session.startScreen("first", { kind: "screen", id: publication.id });
     const late = expect(pendingStop).rejects.toMatchObject({ name: "AbortError" });
     const stopping = session.stopScreen(publication.id);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
@@ -4080,7 +4127,7 @@ test.each(["ended", "muted", "restore-rejected", "accepted", "stopped"] as const
   session.setVideoCodecMode("vp8");
   try {
     const published = nextSocketCommand(socket, "publish");
-    const initial = session.startScreen("first");
+    const initial = session.startScreen("first", fixtureAdd);
     const publication = await published;
     socket.receive({ type: "reply", requestId: publication.requestId, result: { type: "done" } }); await initial;
     const description = publication.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
@@ -4088,7 +4135,7 @@ test.each(["ended", "muted", "restore-rejected", "accepted", "stopped"] as const
       paused: false, sessionId: "endpoint", userId: "self" }] };
     socket.receive({ type: "state", state });
     const transferring = nextSocketCommand(socket, "transfer_source");
-    const replacement = session.startScreen("first").then(() => undefined, error => error);
+    const replacement = session.startScreen("first", fixtureScreen).then(() => undefined, error => error);
     const transfer = await transferring;
     const updating = nextSocketCommand(socket, "publish");
     socket.receive({ type: "reply", requestId: transfer.requestId, result: { type: "done" } });
@@ -4145,7 +4192,7 @@ test.each(["ended", "muted", "restore-rejected", "accepted", "stopped"] as const
     }
     expect(socket.sent.some(command => command.type === "unpublish")).toBe(outcome === "stopped");
     expect(session.getSnapshot().ownedScreens.has(description.id)).toBe(outcome !== "stopped");
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
   } finally { session.close(); }
 });
 
@@ -4161,23 +4208,23 @@ test("a muted window grant keeps the incumbent and can be cancelled and retried 
   session.setVideoCodecMode("vp8");
   try {
     const publishing = nextSocketCommand(socket, "publish");
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     const publish = await publishing;
     const { id } = publish.publication as { id: string };
     socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
     await starting;
 
-    const pending = session.startScreen("first").catch(error => error);
-    await vi.waitFor(() => expect(session.browserCapturePreparation("first")).toBe("preparing"));
-    expect(session.sourceSelectionCommitting("first")).toBe(false);
-    await session.cancelScreenSelection("first");
+    const pending = session.startScreen("first", fixtureScreen).catch(error => error);
+    await vi.waitFor(() => expect(session.browserCapturePreparation("first", fixtureScreen)).toBe("preparing"));
+    expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false);
+    await session.cancelScreenSelection("first", fixtureScreen);
     expect(await pending).toMatchObject({ name: "AbortError" });
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
     expect(cancelled.stop).toHaveBeenCalledOnce();
     expect(session.getSnapshot().streams.get(id)).toBe(original);
 
-    const retry = session.startScreen("first");
-    await vi.waitFor(() => expect(session.browserCapturePreparation("first")).toBe("preparing"));
+    const retry = session.startScreen("first", fixtureScreen);
+    await vi.waitFor(() => expect(session.browserCapturePreparation("first", fixtureScreen)).toBe("preparing"));
     expect(socket.sent.some(command => command.type === "transfer_source")).toBe(false);
     expect(oldVideo.stop).not.toHaveBeenCalled();
     const transferring = nextSocketCommand(socket, "transfer_source");
@@ -4189,7 +4236,7 @@ test("a muted window grant keeps the incumbent and can be cancelled and retried 
     await retry;
     expect(session.getSnapshot().streams.get(id)).toBe(replacement);
     expect(oldVideo.stop).toHaveBeenCalledOnce();
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
   } finally { session.close(); }
 });
 
@@ -4200,12 +4247,12 @@ test("Browser publication leaves cancellable preparation before requesting room 
   session.setVideoCodecMode("vp8");
   try {
     const next = nextSocketCommand(socket, "publish");
-    const starting = session.startScreen("first").then(() => "published", error => error.name);
+    const starting = session.startScreen("first", fixtureAdd).then(() => "published", error => error.name);
     const publish = await next;
-    const committing = session.sourceSelectionCommitting("first");
-    const preparation = session.browserCapturePreparation("first");
-    await session.cancelScreenSelection("first");
-    const pending = session.getSnapshot().pending.has("screen:first");
+    const committing = session.sourceSelectionCommitting("first", fixtureAdd);
+    const preparation = session.browserCapturePreparation("first", fixtureAdd);
+    await session.cancelScreenSelection("first", fixtureAdd);
+    const pending = session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd));
     socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
     expect(await starting).toBe("published");
     expect(committing).toBe(true);
@@ -4214,7 +4261,7 @@ test("Browser publication leaves cancellable preparation before requesting room 
     expect(video.stop).not.toHaveBeenCalled();
     expect(socket.sent.some(command => command.type === "unpublish")).toBe(false);
     expect(session.getSnapshot().ownedScreens.size).toBe(1);
-    expect(session.sourceSelectionCommitting("first")).toBe(false);
+    expect(session.sourceSelectionCommitting("first", fixtureAdd)).toBe(false);
   } finally { session.close(); }
 });
 
@@ -4226,7 +4273,7 @@ test("Browser replacement cannot cancel preparation after transferring source au
   session.setVideoCodecMode("vp8");
   try {
     const published = nextSocketCommand(socket, "publish");
-    const initial = session.startScreen("first");
+    const initial = session.startScreen("first", fixtureAdd);
     const publication = await published;
     socket.receive({ type: "reply", requestId: publication.requestId, result: { type: "done" } }); await initial;
     const description = publication.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
@@ -4234,10 +4281,10 @@ test("Browser replacement cannot cancel preparation after transferring source au
       paused: false, sessionId: "endpoint", userId: "self" }] };
     socket.receive({ type: "state", state });
     const transferring = nextSocketCommand(socket, "transfer_source");
-    const replacement = session.startScreen("first").then(() => "replaced", error => error.name);
+    const replacement = session.startScreen("first", fixtureScreen).then(() => "replaced", error => error.name);
     const transfer = await transferring;
-    const committing = session.sourceSelectionCommitting("first");
-    await session.cancelScreenSelection("first");
+    const committing = session.sourceSelectionCommitting("first", fixtureScreen);
+    await session.cancelScreenSelection("first", fixtureScreen);
     const send = socket.send.bind(socket);
     vi.spyOn(socket, "send").mockImplementation(data => {
       send(data);
@@ -4251,7 +4298,7 @@ test("Browser replacement cannot cancel preparation after transferring source au
     expect(old.stop).toHaveBeenCalledOnce();
     expect(candidate.stop).not.toHaveBeenCalled();
     expect(session.getSnapshot().ownedScreens.has(description.id)).toBe(true);
-    expect(session.sourceSelectionCommitting("first")).toBe(false);
+    expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false);
   } finally { session.close(); }
 });
 
@@ -4264,13 +4311,13 @@ test("stopping the publication releases both Browser replacement streams before 
   session.setVideoCodecMode("vp8");
   try {
     const published = nextSocketCommand(socket, "publish");
-    const initial = session.startScreen("first");
+    const initial = session.startScreen("first", fixtureAdd);
     const publication = await published;
     const id = (publication.publication as { id: string }).id;
     socket.receive({ type: "reply", requestId: publication.requestId, result: { type: "done" } });
     await initial;
     const transferring = nextSocketCommand(socket, "transfer_source");
-    const replacement = session.startScreen("first").catch(error => error);
+    const replacement = session.startScreen("first", fixtureScreen).catch(error => error);
     const transfer = await transferring;
     const stopping = session.stopScreen(id);
     expect.soft(old.stop).toHaveBeenCalledOnce();
@@ -4281,7 +4328,7 @@ test("stopping the publication releases both Browser replacement streams before 
     socket.receive({ type: "reply", requestId: unpublish.requestId, result: { type: "done" } });
     await stopping;
     expect(await replacement).toMatchObject({ name: "AbortError" });
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
     socket.receive({ type: "reply", requestId: transfer.requestId, result: { type: "done" } });
     expect(candidate.stop).toHaveBeenCalledOnce();
     expect(sound.stop).toHaveBeenCalledOnce();
@@ -4301,7 +4348,7 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const publishing = nextSocketCommand(socket, "publish");
-    const initial = session.startScreen("first");
+    const initial = session.startScreen("first", fixtureAdd);
     const publish = await publishing;
     socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } }); await initial;
     const description = publish.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
@@ -4331,7 +4378,7 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
       if (command.type === "transfer_source") transferred(command);
       if (command.type === "subscribe" || command.type === "unpublish") queueMicrotask(() => socket.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } }));
     });
-    const starting = session.startNativeScreen("first", { target: { kind: "display", sourceId: "1", title: "Fixture" }, audio: false, showCaptureBorder: false })
+    const starting = session.startNativeScreen("first", fixtureScreen, { target: { kind: "display", sourceId: "1", title: "Fixture" }, audio: false, showCaptureBorder: false })
       .then(() => "native-started", error => error.name);
     const prepare = await prepareReady;
     app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "vp8" } });
@@ -4342,10 +4389,10 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
     };
     let commit: Record<string, unknown> | undefined;
     if (stage !== "transfer") { acknowledgeTransfer(); commit = await commitReady; }
-    const committing = session.sourceSelectionCommitting("first");
-    const confirmationStillPending = !!session.nativeCaptureRequest("first");
+    const committing = session.sourceSelectionCommitting("first", fixtureScreen);
+    const confirmationStillPending = !!session.nativeCaptureRequest("first", fixtureScreen);
     if (stage === "stop") await session.stopScreen(description.id);
-    else await session.cancelScreenSelection("first");
+    else await session.cancelScreenSelection("first", fixtureScreen);
     if (stage === "transfer") acknowledgeTransfer();
     else app.receive({ id: commit!.id, result: null });
     expect(await starting).toBe(stage === "stop" ? "AbortError" : "native-started");
@@ -4353,13 +4400,13 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
     expect(committing).toBe(true);
     expect(confirmationStillPending).toBe(false);
     expect(old.stop).toHaveBeenCalledOnce();
-    expect(session.sourceSelectionCommitting("first")).toBe(false);
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+    expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
     if (stage === "stop") {
       expect(app.sent.filter(command => command.type === "stop_capture")).toHaveLength(1);
       expect(session.getSnapshot().ownedScreens.size).toBe(0);
-      expect(session.nativeCaptureSelection("first")).toBeUndefined();
-    } else expect(session.nativeCaptureSelection("first")).toBeDefined();
+      expect(session.nativeCaptureSelection("first", fixtureAdd)).toBeUndefined();
+    } else expect(session.nativeCaptureSelection("first", fixtureAdd)).toBeDefined();
   } finally { session.close(); }
 });
 
@@ -4383,7 +4430,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
   try {
     await app.onopen?.(); appReply();
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const initial = session.startScreen("first");
+    const initial = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
     coreReply(); await initial;
@@ -4391,17 +4438,17 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     socket.receive({ type: "state", state });
     session.setEncodingExecution("software");
     expect(session.screenEncodingExecution(publication.id)).toBe("auto");
-    const cancelled = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+    const cancelled = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false });
     const cancelledResult = expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
     const prepare = await appCommand("prepare_capture");
-    const cancel = session.cancelScreenSelection("first");
+    const cancel = session.cancelScreenSelection("first", fixtureScreen);
     expect(app.sent.at(-1)).toMatchObject({ type: "cancel_capture", publicationId: publication.id });
     appReply(); await cancel;
     app.receive({ id: prepare.id, error: "capture_cancelled" }); await cancelledResult;
     expect(old.stop).not.toHaveBeenCalled();
     expect(app.sent.some(command => command.type === "stop_capture")).toBe(false);
 
-    const native = session.startNativeScreen("first", { target, audio: true, showCaptureBorder: false });
+    const native = session.startNativeScreen("first", fixtureScreen, { target, audio: true, showCaptureBorder: false });
     const nativePrepare = await appCommand("prepare_capture");
     expect(nativePrepare).toMatchObject({ publicationId: publication.id, roomId: "first", target, audio: true, encodingExecution: "auto" });
     expect(app.sent.at(-1)?.codecMode).toBe("vp8");
@@ -4416,7 +4463,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       expect(session.sourceAudio(publication.id)?.muted).toBe(true);
       if (outcome === "mute-rejected-during-native-prepare") {
         const cancelled = expect(native).rejects.toMatchObject({ name: "AbortError" });
-        const cancelling = session.cancelScreenSelection("first"); appReply(); await cancelling;
+        const cancelling = session.cancelScreenSelection("first", fixtureScreen); appReply(); await cancelling;
         app.receive({ id: nativePrepare.id, error: "capture_cancelled" }); await cancelled;
         expect(old.stop).not.toHaveBeenCalled();
         return;
@@ -4470,7 +4517,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     expect(coalesced).toBe(audioSettings); expect(latest).toBe(audioSettings);
     expect(session.getSnapshot().pending.has(`source-audio:${publication.id}`)).toBe(true);
     expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(1);
-    await expect(session.startScreen("first")).rejects.toThrow("operation_pending");
+    await expect(session.startScreen("first", fixtureScreen)).rejects.toThrow("operation_pending");
     appReply();
     await vi.waitFor(() => expect(app.sent.filter(command => command.type === "capture_audio_settings")).toHaveLength(2));
     expect(app.sent.at(-1)).toMatchObject({ settings: { bitrate: 192_000, gain: 1.5 } });
@@ -4510,7 +4557,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const oldShortcutCommand = app.sent.at(-1)!;
     const retiredShortcut = expect(oldShortcut).rejects.toMatchObject({ name: "AbortError" });
     const replacementTarget = { ...target, sourceId: "2", title: "Second display" };
-    const nativeAgain = session.startNativeScreen("first", { target: replacementTarget, audio: inheritsMute, showCaptureBorder: false });
+    const nativeAgain = session.startNativeScreen("first", fixtureScreen, { target: replacementTarget, audio: inheritsMute, showCaptureBorder: false });
     expect(await appCommand("prepare_capture")).toMatchObject({ publicationId: publication.id });
     expect(session.sourceAudio(publication.id)?.canMute).toBe(true);
     expect(app.sent.at(-1)?.codecMode).toBe("vp8");
@@ -4560,7 +4607,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       const unity = session.setSourceAudio(publication.id, { level: 1 });
       await appCommand("capture_audio_settings"); appReply(); await unity;
     }
-    const browser = session.startScreen("first");
+    const browser = session.startScreen("first", fixtureScreen);
     const transferring = await appCommand("transfer_source");
     expect(transferring).toMatchObject({ publicationId: publication.id, captureId: secondCaptureId, toSessionId: "endpoint" });
     if (inheritsMute) {
@@ -4681,7 +4728,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const withSound = remoteStream("another-replacement", [remoteTrack("video"), remoteTrack("audio")]);
     vi.mocked(navigator.mediaDevices.getDisplayMedia).mockResolvedValueOnce(raw).mockResolvedValueOnce(withSound);
     async function replace() {
-      const changing = session.startScreen("first");
+      const changing = session.startScreen("first", fixtureScreen);
       await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("transfer_source"));
       coreReply(); await ackSourceUpdate(socket); await changing;
     }
@@ -4708,7 +4755,7 @@ test.each(["metadata", "sender"])("a rejected Browser quality rollback after %s 
   const video = remoteTrack("video"), stream = remoteStream("quality", [video]);
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => stream } });
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const { publication, requestId } = socket.sent.at(-1)!;
     const { id } = publication as { id: string };
@@ -4760,7 +4807,7 @@ test("Browser source output gain and bitrate survive replacement and close with 
   const next = remoteStream("replacement", [remoteTrack("video"), remoteTrack("audio")]);
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(next) } });
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await starting;
@@ -4834,14 +4881,14 @@ test("Browser source output gain and bitrate survive replacement and close with 
     const page = new appLink.AppPage(crypto.randomUUID(), "https://video.test/", async () => null, () => {}, () => {});
     vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, "connectApp")
       .mockResolvedValue({ preparePage: async () => page } as unknown as appLink.ChannelApp);
-    await session.prepareWatchPage("first", page.url);
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+    await session.prepareWatchPage("first", fixtureScreen, page.url);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
     expect(session.sourceAudio(publication.id)).toMatchObject({ busy: true, canMute: true });
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", fixtureScreen);
     await session.setSourceAudio(publication.id, { muted: true });
     expect(contexts[0].gain).toHaveBeenLastCalledWith(0, 0, 0.01);
     expect(first.getVideoTracks()[0].stop).not.toHaveBeenCalled();
-    const switching = session.startScreen("first");
+    const switching = session.startScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("transfer_source"));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await ackSourceUpdate(socket); await switching;
     expect(session.sourceAudio(publication.id)).toMatchObject({ level: 0.5, muted: true, bitrate: 192_000 });
@@ -4881,7 +4928,7 @@ test("explicit source audio edits report sender rejection, restore sibling outpu
   const state = structuredClone(session.getSnapshot().state!);
   try {
     for (const roomId of ["first", "second"]) {
-      const starting = session.startScreen(roomId);
+      const starting = session.startScreen(roomId, { kind: "add", id: crypto.randomUUID() });
       await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "publish", publication: { roomId } }));
       const request = socket.sent.at(-1)!;
       const publication = request.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
@@ -4946,7 +4993,7 @@ test("a late source-ceiling rejection cannot configure a stopped capture or its 
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn()
     .mockResolvedValueOnce(remoteStream("old-source", [previous])).mockResolvedValueOnce(remoteStream("new-source", [next])) } });
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const first = socket.sent.at(-1)!;
     const id = (first.publication as { id: string }).id;
@@ -4959,7 +5006,7 @@ test("a late source-ceiling rejection cannot configure a stopped capture or its 
     const updating = socket.sent.at(-1)!;
     const stopping = session.stopScreen(id);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await stopping;
-    const replacing = session.startScreen("first");
+    const replacing = session.startScreen("first", secondShare);
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "publish", publication: { id: expect.not.stringMatching(id) } }));
     const replacement = socket.sent.at(-1)!;
     socket.receive({ type: "reply", requestId: replacement.requestId, result: { type: "done" } }); await replacing;
@@ -5025,13 +5072,13 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     await Promise.resolve();
     expect(app.sent.filter(command => command.type === "preview")).toHaveLength(1);
     session.setEncodingExecution("software");
-    const starting = session.startNativeScreen("first", { target, audio: true, showCaptureBorder: true, excludeAudio: excluded });
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: true, showCaptureBorder: true, excludeAudio: excluded });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     expect(app.sent.at(-1)).toMatchObject({ type: "prepare_capture", publicationId, roomId: "first", target, audio: true, excludeAudio: excluded, showCaptureBorder: true, encodingExecution: "software" });
     expect(app.sent.at(-1)).not.toHaveProperty("renderEndpointId");
-    expect(session.nativeCaptureSelection("first")).toBeUndefined();
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureSelection("first", fixtureAdd)).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
     const captureId = crypto.randomUUID(), nativeSessionId = crypto.randomUUID();
     expect(app.sent.at(-1)?.codecMode).toBe("auto");
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
@@ -5039,8 +5086,8 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(app.sent.at(-1)).toMatchObject({ publicationId, captureId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(true);
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(true);
     const watch = socket.sent.at(-1)!;
     const state = session.getSnapshot().state!;
     socket.receive({ type: "state", state });
@@ -5053,7 +5100,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     await starting;
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     expect(session.getSnapshot().state?.subscriptions).toEqual([publicationId]);
-    expect(session.nativeCaptureSelection("first")).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
+    expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
 
     const microphone = { enabled: false, deviceId: "", volume: 1 };
     app.receive({ type: "capture_audio_state", publicationId, state: { sourceAudio: true, microphone } });
@@ -5062,15 +5109,15 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     app.receive({ type: "capture_audio_failed", publicationId });
     for (const error of ["capture_cancelled", "capture_failed"]) {
       const previousRequest = app.sent.at(-1)?.id;
-      const replacement = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
+      const replacement = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false }).catch(error => error);
       await vi.waitFor(() => expect(app.sent.at(-1)?.id).not.toBe(previousRequest));
       expect(app.sent.at(-1)?.type).toBe("prepare_capture");
-      expect(session.nativeCaptureSelection("first")).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
+      expect(session.nativeCaptureSelection("first", fixtureScreen)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
       app.receive({ id: app.sent.at(-1)!.id, error });
       expect(await replacement).toMatchObject(error === "capture_cancelled" ? { name: "AbortError" } : { message: error });
       expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: true, available: true });
-      expect(session.nativeCaptureSelection("first")).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
-      expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
+      expect(session.nativeCaptureSelection("first", fixtureScreen)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
+      expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
       expect(session.getSnapshot().error).toBe("capture_audio_failed");
     }
     const settingsPanel = new AbortController();
@@ -5088,12 +5135,12 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     const activateMicrophone = vi.spyOn(nativeActivation, "activateNativePicker").mockImplementation(() => {});
     const enablingMicrophone = session.setSourceMicrophone(publicationId, { enabled: true, deviceId: "native-device" });
     expect(activateMicrophone).not.toHaveBeenCalled();
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureScreen)).toBeUndefined();
     const micPicker = crypto.randomUUID();
     const micURL = activationURL.replace("media#", `media/${micPicker}#`);
     app.receive({ type: "picker_ready", requestId: app.sent.at(-1)!.id, captureId: micPicker });
     expect(activateMicrophone).toHaveBeenCalledWith(micURL);
-    expect(session.nativeCaptureRequest("first")).toEqual({ publicationId, activationURL: micURL });
+    expect(session.nativeCaptureRequest("first", fixtureScreen)).toEqual({ publicationId, activationURL: micURL });
     expect(app.sent.at(-1)).toMatchObject({ type: "capture_microphone", publicationId, roomId: "first", captureId,
       settings: { enabled: true, deviceId: "native-device", volume: 1 } });
     expect(session.sourceMicrophone(publicationId)).toMatchObject({ enabled: false, requested: { enabled: true } });
@@ -5103,17 +5150,17 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(session.getSnapshot()).not.toBe(revision);
     expect(session.sourceMicrophone(publicationId)?.enabled).toBe(true);
     app.receive({ id: app.sent.at(-1)!.id, result: enabledMicrophone }); await enablingMicrophone;
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureScreen)).toBeUndefined();
     activateMicrophone.mockClear();
     const gaining = session.setSourceMicrophone(publicationId, { volume: .9 });
     expect(activateMicrophone).not.toHaveBeenCalled();
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureScreen)).toBeUndefined();
     enabledMicrophone.volume = .9;
     app.receive({ id: app.sent.at(-1)!.id, result: enabledMicrophone }); await gaining;
     expect(session.getSnapshot().error).toBe("capture_audio_failed");
     const failedDevice = session.setSourceMicrophone(publicationId, { deviceId: "missing" });
     expect(activateMicrophone).not.toHaveBeenCalled();
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureScreen)).toBeUndefined();
     app.receive({ id: app.sent.at(-1)!.id, error: "microphone_unavailable" });
     await expect(failedDevice).rejects.toThrow("microphone_unavailable");
     expect(session.sourceMicrophone(publicationId)).toMatchObject({ ...enabledMicrophone, requested: enabledMicrophone });
@@ -5142,7 +5189,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     patchView.mockRestore();
     const replacingBeforeOff = session.setSourceMicrophone(publicationId, { deviceId: "pending-before-off" });
     const heldMicrophone = app.sent.at(-1)!;
-    await expect(session.startExternalScreen("first")).rejects.toThrow("operation_pending");
+    await expect(session.startExternalScreen("first", fixtureScreen)).rejects.toThrow("operation_pending");
     expect(app.sent.at(-1)).toBe(heldMicrophone);
     const otherScreen = { ...published.publications[0]!, id: crypto.randomUUID(), sessionId: "other", userId: "other" };
     socket.receive({ type: "state", state: { ...published, publications: [...published.publications, otherScreen] } });
@@ -5150,11 +5197,11 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     await expect(session.setSourceMicrophone(otherScreen.id, { enabled: false })).rejects.toThrow("microphone_unavailable");
     expect(app.sent.at(-1)).toBe(heldMicrophone);
     app.receive({ type: "picker_ready", requestId: heldMicrophone.id, captureId: micPicker });
-    expect(session.nativeCaptureRequest("first")).toEqual({ publicationId, activationURL: micURL });
+    expect(session.nativeCaptureRequest("first", fixtureScreen)).toEqual({ publicationId, activationURL: micURL });
     activateMicrophone.mockClear();
     const immediateOff = session.setSourceMicrophone(publicationId, { enabled: false });
     expect(activateMicrophone).not.toHaveBeenCalled();
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureScreen)).toBeUndefined();
     app.receive({ type: "picker_ready", requestId: heldMicrophone.id, captureId: micPicker });
     expect(activateMicrophone).not.toHaveBeenCalled();
     const immediateOffRequest = app.sent.at(-1)!;
@@ -5177,7 +5224,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     const cancelledMicrophone = expect(pendingDevice).rejects.toMatchObject({ name: "AbortError" });
     const candidateRequest = app.sent.at(-1)!;
     expect(session.setSourceMicrophone(publicationId, { volume: .7 })).toBe(pendingDevice);
-    const cancellingMicrophone = session.cancelScreenSelection("first");
+    const cancellingMicrophone = session.cancelScreenSelection("first", fixtureScreen);
     expect(app.sent.at(-1)).toMatchObject({ type: "cancel_capture", publicationId });
     const cancelRequest = app.sent.at(-1)!;
     expect(session.setSourceMicrophone(publicationId, { volume: .8 })).toBe(pendingDevice);
@@ -5295,7 +5342,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(session.getSnapshot().error).toBe("capture_audio_failed");
     app.receive({ type: "capture_audio_state", publicationId, state: { sourceAudio: false, microphone: disabledMicrophone } });
     expect(session.sourceAudio(publicationId)).toMatchObject({ sourceAudioAvailable: false, hasAudio: false, available: false });
-    expect(session.nativeCaptureSelection("first")?.audio).toBe(true);
+    expect(session.nativeCaptureSelection("first", fixtureScreen)?.audio).toBe(true);
     expect(session.getSnapshot().appConnected).toBe(true);
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     expect(session.getSnapshot().state?.publications).toEqual(published.publications);
@@ -5330,10 +5377,10 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
       { audio: false },
     ];
     for (const change of changes) {
-      const previous = session.nativeCaptureSelection("first")!;
+      const previous = session.nativeCaptureSelection("first", fixtureScreen)!;
       const next = { ...previous, ...change };
       const { audio, excludeAudio: exclusion, renderEndpointId } = next;
-      const changing = session.startNativeScreen("first", next);
+      const changing = session.startNativeScreen("first", fixtureScreen, next);
       await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
       expect(app.sent.at(-1)).toMatchObject({ publicationId, audio, target, showCaptureBorder: true,
         audioSettings: { bitrate: 96_000, gain: .7 } });
@@ -5343,7 +5390,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
       else expect(app.sent.at(-1)).not.toHaveProperty("renderEndpointId");
       if (audio && exclusion) expect(app.sent.at(-1)?.excludeAudio).toEqual(exclusion);
       else expect(app.sent.at(-1)).not.toHaveProperty("excludeAudio");
-      expect(session.nativeCaptureSelection("first")).toEqual(previous);
+      expect(session.nativeCaptureSelection("first", fixtureScreen)).toEqual(previous);
       const audioToken = crypto.randomUUID();
       audioTokens.add(audioToken);
       const prepare = app.sent.at(-1)!;
@@ -5374,7 +5421,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
         await off;
       }
       app.receive({ type: "input_state", publicationId, state: heldInput });
-      expect(session.nativeCaptureSelection("first")).toEqual({ target, audio, excludeAudio: exclusion, renderEndpointId, showCaptureBorder: true, current: true });
+      expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual({ target, audio, excludeAudio: exclusion, renderEndpointId, showCaptureBorder: true, current: true });
       expect(session.getSnapshot().remoteControls.get(publicationId)).toEqual(heldInput);
       expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: audio, available: audio });
       expect(socket.sent).toEqual(routeCommands);
@@ -5419,7 +5466,7 @@ test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committe
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const starting = session.startNativeScreen("first", { target: { kind: "picker", sourceId: "", title: "System picker" }, audio: false, showCaptureBorder: false }).catch(error => error);
+    const starting = session.startNativeScreen("first", fixtureAdd, { target: { kind: "picker", sourceId: "", title: "System picker" }, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId: crypto.randomUUID(), sessionId: nativeSessionId, codec: "h264" } });
@@ -5481,7 +5528,7 @@ test.each([
     app.receive({ id: app.sent.at(-1)!.id, result: { sources: [target], codecs: ["h264"], softwareEncodingCodecs: ["h264", "vp8"], videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false, activationURL: "intent://media#Intent;scheme=piik;package=tv.piik.android.test;end" } });
     await sources;
     const nativeSessionId = crypto.randomUUID(), oldCaptureId = crypto.randomUUID(), captureId = crypto.randomUUID();
-    const starting = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId: oldCaptureId, sessionId: nativeSessionId, codec: "h264" } });
@@ -5495,13 +5542,13 @@ test.each([
       kind: "screen" as const, source: { kind: "screen" as const, name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }], subscriptions: [publicationId] };
     socket.receive({ type: "state", state: published });
 
-    const replacing = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    const replacing = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const prepare = app.sent.at(-1)!;
     socket.receive({ type: "state", state: empty });
     app.receive({ type: "capture_ended", publicationId, captureId: oldCaptureId, failed: false });
     app.receive({ type: "picker_ready", requestId: prepare.id, captureId });
-    expect(session.nativeCaptureRequest("first")?.publicationId).toBe(publicationId);
+    expect(session.nativeCaptureRequest("first", fixtureScreen)?.publicationId).toBe(publicationId);
     expect(app.sent.some(command => command.type === "stop_capture" || command.type === "cancel_capture")).toBe(false);
     app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
     await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_retained_capture", captureId }));
@@ -5529,7 +5576,7 @@ test.each([
     await cancelled;
     expect(session.getSnapshot().error).toBe(failed ? "capture_failed" : null);
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
-    expect(session.nativeCaptureSelection("first")).toBeUndefined();
+    expect(session.nativeCaptureSelection("first", fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().appConnected).toBe(true);
     expect(app.sent.some(command => command.type === "stop_capture" || command.type === "cancel_capture")).toBe(false);
   } finally { session.close(); }
@@ -5543,13 +5590,13 @@ test.each(["track ended", "explicit stop"] as const)("a synchronized video loadi
   session.setVideoCodecMode("vp8");
   try {
     const publishing = nextSocketCommand(socket, "publish");
-    const sharing = session.startScreen("first");
+    const sharing = session.startScreen("first", fixtureAdd);
     const publication = await publishing;
     socket.receive({ type: "reply", requestId: publication.requestId, result: { type: "done" } });
     await sharing;
 
     player.readyState = 0;
-    const watching = session.startWatch("first", "https://media.test/film.mp4").catch(error => error);
+    const watching = session.startWatch("first", fixtureScreen, "https://media.test/film.mp4").catch(error => error);
     await vi.waitFor(() => expect(player.src).toBe("https://media.test/film.mp4"));
     const id = (publication.publication as { id: string }).id;
     let stopping: Promise<void> | undefined;
@@ -5598,7 +5645,7 @@ test.each(["native", "obs", "refused"] as const)("committed %s capture retires o
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     for (const roomId of ["first", "second"]) {
-      const opening = session.startWatch(roomId, "https://media.test/video.mp4");
+      const opening = session.startWatch(roomId, { kind: "add", id: crypto.randomUUID() }, "https://media.test/video.mp4");
       for (const type of ["start_watch", "update_watch"]) {
         await vi.waitFor(() => expect(socket.sent.some(c => c.type === type && c.roomId === roomId)).toBe(true));
         const request = socket.sent.findLast(c => c.type === type && c.roomId === roomId)!;
@@ -5611,11 +5658,11 @@ test.each(["native", "obs", "refused"] as const)("committed %s capture retires o
     const captureId = crypto.randomUUID(), sessionId = crypto.randomUUID();
     let starting: Promise<unknown> | undefined;
     if (source === "native") {
-      starting = session.startNativeScreen("first", { target: { kind: "display", sourceId: "1", title: "Display" }, audio: false, showCaptureBorder: false }).catch(error => error);
+      starting = session.startNativeScreen("first", { kind: "watch", id: activities.get("first")! }, { target: { kind: "display", sourceId: "1", title: "Display" }, audio: false, showCaptureBorder: false }).catch(error => error);
       const prepare = await command(app, "prepare_capture");
       app.receive({ id: prepare.id, result: { captureId, sessionId, codec: "h264" } });
     } else {
-      const opening = session.startExternalScreen("first");
+      const opening = session.startExternalScreen("first", { kind: "watch", id: activities.get("first")! });
       const prepare = await command(app, "prepare_external_input");
       app.receive({ id: prepare.id, result: { endpoint: "http://127.0.0.1:8793/whip/screen", token: "test" } });
       await opening;
@@ -5632,14 +5679,14 @@ test.each(["native", "obs", "refused"] as const)("committed %s capture retires o
       const rollback = await command(app, "stop_capture");
       expect(rollback.publicationId).toBe(commit.publicationId);
       app.receive({ id: rollback.id, result: null });
-      await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
+      await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", { kind: "watch", id: activities.get("first")! }))).toBe(false));
       expect(session.getSnapshot().ownedScreens.has(commit.publicationId as string)).toBe(false);
       expect(session.getSnapshot().watchPlayers.has(activities.get("first")!)).toBe(true);
       return;
     }
     socket.receive({ type: "reply", roomId: "first", requestId: stop.requestId, result: { type: "done" } });
     if (source === "native") expect(await starting).toMatchObject({ message: "room_unavailable" });
-    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", { kind: "watch", id: activities.get("first")! }))).toBe(false));
     expect(session.getSnapshot().ownedScreens.has(commit.publicationId as string)).toBe(true);
     expect([...session.getSnapshot().watchPlayers.keys()]).toEqual([activities.get("second")]);
     expect(session.getSnapshot().error).toBe(source === "obs" ? "room_unavailable" : null);
@@ -5652,9 +5699,9 @@ test.each(["accepted", "rejected", "replaced"] as const)("successor stop follows
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const target = { kind: "display" as const, sourceId: "1", title: "Monitor" };
-  const capture = async () => {
+  const capture = async (targetShare: SourceTarget = fixtureAdd) => {
     const prepare = nextSocketCommand(app, "prepare_capture");
-    const running = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+    const running = session.startNativeScreen("first", targetShare, { target, audio: false, showCaptureBorder: false });
     const command = await prepare;
     const captureId = crypto.randomUUID();
     const commit = nextSocketCommand(app, "commit_retained_capture");
@@ -5675,12 +5722,12 @@ test.each(["accepted", "rejected", "replaced"] as const)("successor stop follows
     });
     const first = await capture();
     const successor = crypto.randomUUID();
-    const stopping = session.stopScreen(first.id, successor);
+    const stopping = session["retireOwnedScreen"](first.id, successor);
     const request = app.sent.at(-1)!;
     expect(request).toMatchObject({ type: "stop_capture", captureId: first.captureId, publicationId: first.id, successorWatchId: successor });
     expect(session.getSnapshot().ownedScreens.has(first.id)).toBe(true);
     const result = outcome === "accepted" ? stopping : expect(stopping).rejects.toThrow();
-    if (outcome === "replaced") expect((await capture()).id).toBe(first.id);
+    if (outcome === "replaced") expect((await capture(fixtureScreen)).id).toBe(first.id);
     app.receive({ id: request.id, ...(outcome === "rejected" ? { error: "watch_identity_conflict" } : { result: null }) });
     await result;
     expect(session.getSnapshot().ownedScreens.has(first.id)).toBe(outcome !== "accepted");
@@ -5700,17 +5747,17 @@ test.each([false, true])("switching to a room video retires waiting OBS with Bro
       const stream = remoteStream("browser", [remoteTrack("video")]);
       vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => stream } });
       const publishing = nextSocketCommand(socket, "publish");
-      const sharing = session.startScreen("first");
+      const sharing = session.startScreen("first", fixtureAdd);
       socket.receive({ type: "reply", requestId: (await publishing).requestId, result: { type: "done" } });
       await sharing;
     }
     const preparing = nextSocketCommand(app, "prepare_external_input");
-    const arming = session.startExternalScreen("first");
+    const arming = session.startExternalScreen("first", browser ? fixtureScreen : fixtureAdd);
     const permit = await preparing;
     app.receive({ id: permit.id, result: { endpoint: "http://127.0.0.1:8793/whip/test", token: "test" } });
     await arming;
     const announcing = nextSocketCommand(socket, "start_watch");
-    const watching = session.startWatch("first", "https://media.test/video.mp4");
+    const watching = session.startWatch("first", fixtureScreen, "https://media.test/video.mp4");
     void watching.catch(() => {});
     const start = await announcing;
     socket.receive({ type: "reply", requestId: start.requestId, result: { type: "watch_ready", serverTime: 1000 } });
@@ -5723,9 +5770,62 @@ test.each([false, true])("switching to a room video retires waiting OBS with Bro
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     socket.receive({ type: "reply", requestId: (await updating).requestId, result: { type: "done" } });
     await watching;
-    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
     expect(socket.sent.some(command => command.type === "stop_watch")).toBe(false);
+  } finally { session.close(); }
+});
+
+test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserves its same-room siblings on %s", async outcome => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const app = await startFixtureApp(session);
+  vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
+  vi.spyOn(session, "watch").mockResolvedValue();
+  const watch = (id: string, owner: boolean) => {
+    const player = new WatchPlayer("first", owner, new HTMLVideoMedia("https://media.test/film.mp4", "file"), () => {});
+    player.mode = "direct";
+    installWatchPlayer(session, id, player);
+    return player;
+  };
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const sibling = watch(secondShare.id, true);
+    const predecessor = watch(fixtureWatch.id, true);
+    const preparing = nextSocketCommand(app, "prepare_external_input");
+    const opening = session.startExternalScreen("first", fixtureWatch);
+    const prepare = await preparing;
+    app.receive({ id: prepare.id, result: { endpoint: "http://127.0.0.1:8793/whip/fixture", token: "synthetic" } });
+    await opening;
+    const remote = watch("remote-film", false);
+    const publicationId = prepare.publicationId as string;
+    const ready = { type: "external_input_state", state: "prepared", publicationId,
+      captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" };
+    if (outcome === "stop predecessor") {
+      const stopping = session.stopWatch(fixtureWatch.id);
+      const stop = socket.sent.findLast(command => command.type === "stop_watch")!;
+      expect(app.sent.at(-1)).toMatchObject({ type: "cancel_external_input", publicationId });
+      app.receive(ready);
+      app.receive({ id: app.sent.at(-1)!.id, result: null });
+      socket.receive({ type: "reply", requestId: stop.requestId, result: { type: "done" } });
+      await stopping;
+      expect(app.sent.some(command => command.type === "commit_capture")).toBe(false);
+    } else {
+      const committing = nextSocketCommand(app, "commit_capture");
+      app.receive(ready);
+      const stop = nextSocketCommand(socket, "stop_watch");
+      app.receive({ id: (await committing).id, result: null });
+      const retirement = await stop;
+      expect(retirement).toMatchObject({ id: fixtureWatch.id, successorScreenId: publicationId });
+      socket.receive({ type: "reply", requestId: retirement.requestId, result: { type: "done" } });
+      await vi.waitFor(() => expect(session.sourceSelectionCommitting("first", fixtureWatch)).toBe(false));
+      expect(session.shareTargets("first")).toContainEqual({ kind: "screen", id: publicationId });
+    }
+    expect(predecessor.signal.aborted).toBe(true);
+    expect(sibling.signal.aborted).toBe(false);
+    expect(remote.signal.aborted).toBe(false);
   } finally { session.close(); }
 });
 
@@ -5747,7 +5847,7 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const preparing = nextSocketCommand(app, "prepare_capture");
-    const capture = session.startNativeScreen("first", { target: { kind: "display", sourceId: "1", title: "Display" }, audio: false, showCaptureBorder: false });
+    const capture = session.startNativeScreen("first", fixtureAdd, { target: { kind: "display", sourceId: "1", title: "Display" }, audio: false, showCaptureBorder: false });
     const prepare = await preparing;
     const committing = nextSocketCommand(app, "commit_retained_capture");
     app.receive({ id: prepare.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
@@ -5757,14 +5857,14 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
     await capture;
     vi.spyOn(appLink.ChannelApp.prototype, "preparePage").mockResolvedValue(page);
     vi.spyOn(page, "prepareMedia").mockResolvedValue(resource);
-    await session.prepareWatchPage("first", page.url);
+    await session.prepareWatchPage("first", fixtureScreen, page.url);
     page.receive({ type: "page_candidates", pageId, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, title: "Film", url: null, duration: 60 }] });
-    await session.selectWatchPage("first", candidateId, undefined, "choose-source");
+    await session.selectWatchPage("first", fixtureScreen, candidateId, "choose-source");
     const announcing = nextSocketCommand(socket, "start_watch");
-    await session.selectWatchForwardSource("first", choice.id);
-    const preview = session.watchPreview("first")!;
+    await session.selectWatchForwardSource("first", fixtureScreen, choice.id);
+    const preview = session.watchPreview("first", fixtureScreen)!;
     expect(preview).toBeDefined();
-    const rejection = expect(session.confirmWatchPreview("first", preview)).rejects.toThrow("watch_identity_conflict");
+    const rejection = expect(session.confirmWatchPreview("first", fixtureScreen, preview)).rejects.toThrow("watch_identity_conflict");
     const start = await announcing;
     expect(start.byteSource).toEqual(resource);
     const retiring = nextSocketCommand(app, "stop_capture");
@@ -5788,7 +5888,7 @@ test.each(["supported", "unsupported", "capture_cancelled", "malformed"] as cons
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const target = { kind: "display" as const, sourceId: "1", title: "Test display" };
-    const starting = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     const captureId = crypto.randomUUID();
@@ -5844,21 +5944,21 @@ test("pending Native capture stays page-owned through same-page stop and close",
     app.receive({ id: app.sent.at(-1)!.id, result: sources });
     await capabilities;
     const rejectedExclusion = { kind: "window" as const, sourceId: "2", title: "Unavailable exclusion", pid: 42, creationTime: "1234" };
-    await expect(session.startNativeScreen("first", { target, audio: true, showCaptureBorder: false, excludeAudio: rejectedExclusion })).rejects.toThrow("audio exclusion unavailable");
+    await expect(session.startNativeScreen("first", fixtureAdd, { target, audio: true, showCaptureBorder: false, excludeAudio: rejectedExclusion })).rejects.toThrow("audio exclusion unavailable");
     expect(app.sent.some(command => command.type === "prepare_capture")).toBe(false);
     const activate = vi.spyOn(nativeActivation, "activateNativePicker").mockImplementation(() => {
       expect(app.sent.at(-1)?.type).toBe("prepare_capture");
     });
-    const starting = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const request = app.sent.at(-1)!;
     const publicationId = request.publicationId as string;
     expect(publicationId).toEqual(expect.any(String));
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
     const pendingCapture = crypto.randomUUID();
     app.receive({ type: "picker_ready", requestId: request.id, captureId: pendingCapture, picker: "system" });
-    expect(session.nativeCaptureRequest("first")).toEqual({ publicationId, activationURL: activationURL.replace("media#", `media/${pendingCapture}#`) });
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toEqual({ publicationId, activationURL: activationURL.replace("media#", `media/${pendingCapture}#`) });
     expect(activate).not.toHaveBeenCalled();
 
     const listing = session.nativeSources();
@@ -5872,38 +5972,38 @@ test("pending Native capture stays page-owned through same-page stop and close",
     await stopping;
     expect(await starting).toMatchObject({ name: "AbortError" });
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().error).toBeNull();
     expect(socket.sent.some(command => command.type === "subscribe")).toBe(false);
 
-    const failed = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    const failed = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const refusedRequest = app.sent.at(-1)!;
     app.receive({ id: refusedRequest.id, error: "room_unavailable" });
     expect((await failed).message).toBe("room_unavailable");
     app.receive({ type: "picker_ready", requestId: refusedRequest.id, captureId: crypto.randomUUID() });
     expect(app.sent.at(-1)).toBe(refusedRequest);
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
 
-    const closing = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    const closing = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.id).not.toBe(refusedRequest.id));
     const successor = app.sent.at(-1)!;
     expect(successor.type).toBe("prepare_capture");
     app.receive({ type: "picker_ready", requestId: request.id, captureId: pendingCapture });
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
     const nextCapture = crypto.randomUUID();
     app.receive({ type: "picker_ready", requestId: successor.id, captureId: nextCapture });
     const nextConfirmation = { publicationId: successor.publicationId, activationURL: activationURL.replace("media#", `media/${nextCapture}#`) };
-    expect(session.nativeCaptureRequest("first")).toEqual(nextConfirmation);
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toEqual(nextConfirmation);
     app.receive({ type: "picker_ready", requestId: request.id, captureId: pendingCapture });
-    expect(session.nativeCaptureRequest("first")).toEqual(nextConfirmation);
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toEqual(nextConfirmation);
     expect(activate).not.toHaveBeenCalled();
     expect(session.getSnapshot().ownedScreens.size).toBe(1);
     session.close();
     expect((await closing).message).toBe("app_disconnected");
     expect(app.readyState).toBe(3);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -5915,12 +6015,12 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
   try {
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     const request = app.sent.at(-1)!, publicationId = request.publicationId as string;
     app.receive({ id: request.id, result: { endpoint: "http://127.0.0.1:8793/whip/owned-input", token: "synthetic-input-token" } });
     await opening;
-    expect(session.externalInput("first")).toMatchObject({ publicationId, state: "waiting" });
+    expect(session.externalInput("first", fixtureAdd)).toMatchObject({ publicationId, state: "waiting" });
     expect(watch).not.toHaveBeenCalled();
     expect(socket.sent.some(command => command.type === "publish")).toBe(false);
     const captureId = crypto.randomUUID(), sessionId = crypto.randomUUID();
@@ -5931,7 +6031,7 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
       app.receive({ type: "external_input_state", publicationId, state: "closed" });
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       await vi.waitFor(() => expect(session.getSnapshot().error).toBe("capture_codec_unsupported"));
-      expect(session.externalInput("first")).toBeUndefined();
+      expect(session.externalInput("first", fixtureAdd)).toBeUndefined();
       expect(session.getSnapshot().appConnected).toBe(true);
       return;
     }
@@ -5940,15 +6040,15 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal)));
     app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "av1" });
-    expect(session.externalInput("first")?.state).toBe("live");
+    expect(session.externalInput("first", fixtureAdd)?.state).toBe("live");
     app.receive({ type: "external_input_state", publicationId, state: "waiting" });
-    expect(session.externalInput("first")?.state).toBe("waiting");
+    expect(session.externalInput("first", fixtureAdd)?.state).toBe("waiting");
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     const stopping = session.stopScreen(publicationId);
     expect(app.sent.at(-1)).toMatchObject({ type: "stop_capture", publicationId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await stopping;
-    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.externalInput("first", fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
   } finally { session.close(); }
 });
@@ -5968,7 +6068,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
   try {
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureAdd);
     const request = await command("prepare_external_input"), publicationId = request.publicationId as string;
     app.receive({ id: request.id, result: { endpoint: "http://127.0.0.1:8793/whip/owned-input", token: "synthetic-input-token" } });
     await opening;
@@ -5978,12 +6078,12 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       const committing = await command("commit_capture");
       app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "h264" });
       app.receive({ id: committing.id, result: null });
-      await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
+      await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
       app.receive({ type: "external_input_state", publicationId, state: "waiting" });
     }
     if (source === "native") {
       const target = { kind: "display" as const, sourceId: "1", title: "Replacement" };
-      const starting = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+      const starting = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false });
       const result = starting.catch(error => error);
       const preparing = await command("prepare_capture");
       app.receive({ id: preparing.id, result: { captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" } });
@@ -5992,24 +6092,24 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       app.receive({ type: "external_input_state", publicationId, state: "closed" });
       app.receive({ id: committing.id, result: null });
       expect(await result).toBeUndefined();
-      expect(session.nativeCaptureSelection("first")).toMatchObject({ target, current: true });
+      expect(session.nativeCaptureSelection("first", fixtureScreen)).toMatchObject({ target, current: true });
       expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal));
     } else {
       capture.mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"));
-      await expect(session.startScreen("first", source)).rejects.toMatchObject({ name: "NotAllowedError" });
-      expect(session.externalInput("first")?.state).toBe("waiting");
+      await expect(session.startScreen("first", fixtureScreen, source)).rejects.toMatchObject({ name: "NotAllowedError" });
+      expect(session.externalInput("first", fixtureScreen)?.state).toBe("waiting");
       expect(app.sent.some(value => value.type === "stop_capture")).toBe(false);
       if (source === "browser") {
         let grant!: (stream: MediaStream) => void;
         capture.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
-        const cancelled = expect(session.startScreen("first", source)).rejects.toMatchObject({ name: "AbortError" });
-        await session.cancelScreenSelection("first"); await cancelled;
+        const cancelled = expect(session.startScreen("first", fixtureScreen, source)).rejects.toMatchObject({ name: "AbortError" });
+        await session.cancelScreenSelection("first", fixtureScreen); await cancelled;
         const late = remoteTrack("video");
         grant(remoteStream("cancelled", [late]));
         await vi.waitFor(() => expect(late.stop).toHaveBeenCalledOnce());
-        expect(session.externalInput("first")?.state).toBe("waiting");
+        expect(session.externalInput("first", fixtureScreen)?.state).toBe("waiting");
       }
-      const starting = session.startScreen("first", source);
+      const starting = session.startScreen("first", fixtureScreen, source);
       const result = starting.catch(error => error);
       await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "publish", publication: { id: publicationId } }));
       socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
@@ -6020,12 +6120,12 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       expect(video.stop).not.toHaveBeenCalled();
       expect(session.getSnapshot().streams.get(publicationId)?.getVideoTracks()).toEqual([video]);
     }
-    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
     expect(session.screenQuality(publicationId)).toBeDefined();
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     expect([...app.sent, ...socket.sent].some(value => value.type === "transfer_source")).toBe(false);
     if (source === "browser") {
-      const arming = session.startExternalScreen("first");
+      const arming = session.startExternalScreen("first", fixtureScreen);
       const preparing = await command("prepare_external_input");
       app.receive({ id: preparing.id, result: { endpoint: "http://127.0.0.1:8793/whip/owned-input", token: "synthetic-input-token" } });
       await arming;
@@ -6037,9 +6137,9 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       const committing = await command("commit_capture");
       app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "h264" });
       app.receive({ id: committing.id, result: null });
-      await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
+      await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
       expect(video.stop).toHaveBeenCalledOnce();
-      expect(session.externalInput("first")?.state).toBe("live");
+      expect(session.externalInput("first", fixtureAdd)?.state).toBe("live");
       expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal));
     }
   } finally { session.close(); }
@@ -6054,7 +6154,7 @@ test("closing the App connection preserves a pending Browser source selection", 
   try {
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const starting = session.startScreen("first").catch(error => error);
+    const starting = session.startScreen("first", fixtureAdd).catch(error => error);
     app.close();
     expect(session.getSnapshot().appConnected).toBe(false);
     grant(remoteStream("browser-source", [video]));
@@ -6080,24 +6180,24 @@ test.each([false, true])("next capture uses current preferences with an OBS perm
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     session.setQuality(first); session.setVideoCodecMode("auto"); session.setEncodingExecution("auto");
     if (armed) {
-      const arming = session.startExternalScreen("first");
+      const arming = session.startExternalScreen("first", fixtureAdd);
       await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
       app.receive({ id: app.sent.at(-1)!.id, result: { endpoint: "http://127.0.0.1:8793/whip/owned-input", token: "synthetic-input-token" } });
       await arming;
-      expect(session.externalInput("first")?.state).toBe("waiting");
+      expect(session.externalInput("first", fixtureAdd)?.state).toBe("waiting");
     }
-    const permission = session.externalInput("first");
+    const permission = session.externalInput("first", fixtureAdd);
     session.setQuality(next); session.setVideoCodecMode("h264"); session.setEncodingExecution("software");
-    capture = session.startNativeScreen("first", { target: { kind: "display", sourceId: "1", title: "Owned capture" }, audio: false, showCaptureBorder: false });
+    capture = session.startNativeScreen("first", armed ? fixtureScreen : fixtureAdd, { target: { kind: "display", sourceId: "1", title: "Owned capture" }, audio: false, showCaptureBorder: false });
     void capture.catch(() => {});
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     expect(app.sent.at(-1)).toMatchObject({
       settings: { width: 1920, height: 1080, fps: 60, bitrate: 8_000_000, degradationPreference: "maintain-resolution" },
       codecMode: "h264", encodingExecution: "software", audioSettings: { bitrate: 128_000, gain: 1 },
     });
-    expect(session.externalInput("first")).toEqual(permission);
+    expect(session.externalInput("first", fixtureScreen)).toEqual(permission);
     expect(session.getSnapshot().state?.publications).toHaveLength(0);
-    expect(session.nativeCaptureSelection("first")).toBeUndefined();
+    expect(session.nativeCaptureSelection("first", fixtureScreen)).toBeUndefined();
     expect(app.sent.some(command => command.type === "commit_retained_capture")).toBe(false);
   } finally { session.close(); await capture?.catch(() => {}); }
 });
@@ -6112,7 +6212,7 @@ test("arming OBS preserves the current capture controls until the external sourc
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const profile = { ...QUALITY_PROFILES["720p30"], maxAudioBitrate: 64_000 };
     session.setQuality(profile);
-    const starting = session.startNativeScreen("first", { target: { kind: "display", sourceId: "1", title: "Owned capture" }, audio: false, showCaptureBorder: false });
+    const starting = session.startNativeScreen("first", fixtureAdd, { target: { kind: "display", sourceId: "1", title: "Owned capture" }, audio: false, showCaptureBorder: false });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const request = app.sent.at(-1)!, publicationId = request.publicationId as string;
     const sessionId = crypto.randomUUID(), original = crypto.randomUUID();
@@ -6123,7 +6223,7 @@ test("arming OBS preserves the current capture controls until the external sourc
       microphone: { enabled: true, deviceId: "owned-microphone", volume: 1 } } });
     expect(session.sourceMicrophone(publicationId)).toMatchObject({ enabled: true, available: true });
     session.setQuality(QUALITY_PROFILES["1080p60"]); session.setVideoCodecMode("vp8"); session.setEncodingExecution("software");
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     app.receive({ id: app.sent.at(-1)!.id, result: { endpoint: "http://127.0.0.1:8793/whip/owned-input", token: "synthetic-input-token" } });
     await opening;
@@ -6144,7 +6244,7 @@ test("arming OBS preserves the current capture controls until the external sourc
     expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: true, available: true, canMute: true });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.sourceMicrophone(publicationId)).toMatchObject({ enabled: false, available: false }));
-    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
     const replacement = session.setScreenQuality(publicationId, QUALITY_PROFILES["720p30"]);
     const replacementCommand = app.sent.at(-1)!;
     app.receive({ id: edit.id, error: "capture_unavailable" });
@@ -13574,7 +13674,7 @@ test("Browser capture titles use original metadata and confirmed overrides witho
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: acquire } });
   const bind = vi.spyOn(ChannelMedia.prototype, "setLocal");
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const request = socket.sent.at(-1)!;
     const publication = request.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
@@ -13621,7 +13721,7 @@ test("Browser capture titles use original metadata and confirmed overrides witho
     socket.receive({ type: "state", state }); socket.receive({ type: "reply", requestId: edit.requestId, result: { type: "done" } }); await editing;
     expect(bind.mock.calls).toHaveLength(bindings);
     expect(old.stop).not.toHaveBeenCalled();
-    const replacing = session.startScreen("first");
+    const replacing = session.startScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("transfer_source"));
     expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(1);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
@@ -14054,17 +14154,17 @@ test.each(["cancel", "replace"])("an opaque preview is retired on %s before publ
   vi.stubGlobal("document", { documentElement: {}, createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(replacement) });
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Cross-origin response cannot be read")));
   try {
-    expect(await session.watchTogether("first", "https://media.test/first")).toBe("choosing");
-    const preview = session.watchPreview("first")!;
-    if (action === "cancel") await session.cancelScreenSelection("first");
-    else expect(await session.watchTogether("first", "https://media.test/replacement")).toBe("choosing");
+    expect(await session.watchTogether("first", fixtureAdd, "https://media.test/first")).toBe("choosing");
+    const preview = session.watchPreview("first", fixtureAdd)!;
+    if (action === "cancel") await session.cancelScreenSelection("first", fixtureAdd);
+    else expect(await session.watchTogether("first", fixtureAdd, "https://media.test/replacement")).toBe("choosing");
     expect(first.src).toBe("");
     first.duration = 60;
     first.dispatchEvent(new Event("durationchange"));
-    await expect(session.confirmWatchPreview("first", preview)).rejects.toThrow("watch_source_unavailable");
+    await expect(session.confirmWatchPreview("first", fixtureAdd, preview)).rejects.toThrow("watch_source_unavailable");
     expect(socket.sent.some(command => command.type === "start_watch")).toBe(false);
-    if (action === "cancel") expect(session.watchPreview("first")).toBeUndefined();
-    else expect(session.watchPreview("first")?.presentation).toMatchObject({ element: replacement });
+    if (action === "cancel") expect(session.watchPreview("first", fixtureAdd)).toBeUndefined();
+    else expect(session.watchPreview("first", fixtureAdd)?.presentation).toMatchObject({ element: replacement });
   } finally {
     session.close();
     vi.unstubAllGlobals();
@@ -14084,24 +14184,24 @@ test.each(["known file", "opaque file", "known file initially unseekable"])('wat
     const opening = requiresPreview ? (async () => {
       video.duration = opaque ? Infinity : 60;
       video.seekable.end = () => 0;
-      expect(await session.watchTogether('first', url)).toBe("choosing");
-      const preview = session.watchPreview('first')!;
+      expect(await session.watchTogether('first', fixtureAdd, url)).toBe("choosing");
+      const preview = session.watchPreview('first', fixtureAdd)!;
       expect(preview.presentation).toMatchObject({ element: video });
       await preview.patch({ paused: false });
-      await expect(session.confirmWatchPreview('first', preview)).rejects.toThrow('watch_source_inspection_unavailable');
+      await expect(session.confirmWatchPreview('first', fixtureAdd, preview)).rejects.toThrow('watch_source_inspection_unavailable');
       expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
       video.duration = 60;
       video.currentTime = 1;
       video.dispatchEvent(new Event('durationchange'));
-      await expect(session.confirmWatchPreview('first', preview)).rejects.toThrow('watch_source_inspection_unavailable');
+      await expect(session.confirmWatchPreview('first', fixtureAdd, preview)).rejects.toThrow('watch_source_inspection_unavailable');
       expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
       video.seekable.end = () => 2;
       await preview.patch({ position: 59 });
       expect(video.currentTime).toBe(2);
       await preview.patch({ position: 1 });
       video.dispatchEvent(new Event('progress'));
-      await session.confirmWatchPreview('first', preview);
-    })() : session.watchTogether('first', url);
+      await session.confirmWatchPreview('first', fixtureAdd, preview);
+    })() : session.watchTogether('first', fixtureAdd, url);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(start.playback).toMatchObject({ paused: true, position: requiresPreview ? 1 : 0 });
@@ -14597,9 +14697,9 @@ test('watch candidate cancellation preserves an existing activity and creates no
     const join = socket.sent.findLast(command => command.type === 'join_watch')!;
     socket.receive({ type: 'reply', roomId: 'first', requestId: join.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
     await joining;
-    const opening = session.startWatch('first', 'https://media.test/new.mp4');
+    const opening = session.startWatch('first', fixtureAdd, 'https://media.test/new.mp4');
     const rejected = expect(opening).rejects.toMatchObject({ name: 'AbortError' });
-    await session.cancelScreenSelection('first');
+    await session.cancelScreenSelection('first', fixtureAdd);
     await rejected;
     expect(session.getSnapshot().watchPlayers.get(activity.id)?.video).toBe(first);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
@@ -14616,7 +14716,7 @@ test('program-time activity refuses an original-page App viewer before acquiring
     playback: { timeline: 'program' as const, position: 1794744006, paused: false, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
-    await expect(session.prepareWatchPage('first', activity.source.url, activity.id)).rejects.toThrow('watch_live_timeline_unsupported');
+    await expect(session.prepareWatchPage('first', activity.id, activity.source.url)).rejects.toThrow('watch_live_timeline_unsupported');
     expect(connect).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.has(activity.id)).toBe(false);
     expect(session.getSnapshot().state?.watchActivities[0]).toEqual(activity);
@@ -14802,12 +14902,12 @@ test.each(['activity', 'subscription'] as const)('watch authority %s removal ret
     await joining;
     const state = { ...session.getSnapshot().state!, watchSubscriptions: [{ id: activity.id, mode: 'direct' as const }] };
     socket.receive({ type: 'state', state });
-    const opening = session.startWatch('first', 'https://media.test/new.mp4');
+    const opening = session.startWatch('first', fixtureAdd, 'https://media.test/new.mp4');
     const cancelled = expect(opening).rejects.toMatchObject({ name: 'AbortError' });
     socket.receive({ type: 'state', state: { ...state, watchSubscriptions: [], watchActivities: removal === 'activity' ? [] : [activity] } });
     expect(session.getSnapshot().watchPlayers.has(activity.id)).toBe(false);
     expect(video.src).toBe('');
-    await session.cancelScreenSelection('first'); await cancelled;
+    await session.cancelScreenSelection('first', fixtureAdd); await cancelled;
   } finally { session.close(); }
 });
 
@@ -14928,22 +15028,22 @@ test.each(['cancel', 'stop'] as const)('watch replacement commit ignores %s canc
     id: command.id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint', userId: 'self', source: command.source, playback: command.playback,
   }] } });
   try {
-    const initial = session.startWatch('first', 'https://media.test/first.mp4');
+    const initial = session.startWatch('first', fixtureAdd, 'https://media.test/first.mp4');
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(1));
     const a = socket.sent.findLast(command => command.type === 'start_watch')!;
     authority(a); acknowledge(a, { type: 'watch_ready', serverTime: 100000 });
     await initial;
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'update_watch')).toBe(true));
     acknowledge(socket.sent.findLast(command => command.type === 'update_watch')!);
-    const opening = session.startWatch('first', 'https://media.test/replacement.mp4');
+    const opening = session.startWatch('first', fixtureWatch, 'https://media.test/replacement.mp4');
     const cancelled = operation === 'stop' ? expect(opening).rejects.toMatchObject({ name: 'AbortError' }) : undefined;
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(2));
     const b = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(b.replaceId).toBe(a.id);
     authority(b); // Core has atomically retired A; its confirmation is delayed.
     expect(first.src).toBe('');
-    expect(session.sourceSelectionCommitting('first')).toBe(true);
-    if (operation === 'cancel') await session.cancelScreenSelection('first');
+    expect(session.sourceSelectionCommitting('first', fixtureWatch)).toBe(true);
+    if (operation === 'cancel') await session.cancelScreenSelection('first', fixtureWatch);
     else {
       const stopping = session.stopWatch(b.id as string);
       acknowledge(socket.sent.findLast(command => command.type === 'stop_watch')!);
@@ -14961,7 +15061,7 @@ test.each(['cancel', 'stop'] as const)('watch replacement commit ignores %s canc
       expect(replacement.src).toBe('https://media.test/replacement.mp4');
       expect(socket.sent.some(command => command.type === 'stop_watch' && command.id === b.id)).toBe(false);
     }
-    expect(session.sourceSelectionCommitting('first')).toBe(false);
+    expect(session.sourceSelectionCommitting('first', fixtureWatch)).toBe(false);
   } finally { session.close(); }
 });
 
@@ -14977,21 +15077,21 @@ test('App viewer preparation has an independent lifetime from the same room shar
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp').mockImplementation(() => new Promise(resolve => { connected = resolve; }));
   try {
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
-    const source = session.startWatch('first', 'https://media.test/new.mp4');
+    const source = session.startWatch('first', fixtureAdd, 'https://media.test/new.mp4');
     const sourceCancelled = expect(source).rejects.toMatchObject({ name: 'AbortError' });
-    const viewing = session.prepareWatchPage('first', activity.source.url, activity.id);
+    const viewing = session.prepareWatchPage('first', activity.id, activity.source.url);
     const viewerCancelled = expect(viewing).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(connected).toBeDefined());
     expect(session.getSnapshot().pending.has(`watch-video:${activity.id}`)).toBe(true);
     expect(session.getSnapshot().watchPlayers.has(activity.id)).toBe(false);
     session.cancelWatchPage(activity.id);
     expect(socket.sent.some(command => command.type === 'join_watch' && command.id === activity.id)).toBe(false);
-    expect(session.getSnapshot().pending.has('screen:first')).toBe(true);
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(true);
     expect(video.src).toBe('https://media.test/new.mp4');
     connected({ preparePage } as unknown as appLink.ChannelApp);
     await viewerCancelled;
     expect(preparePage).not.toHaveBeenCalled();
-    await session.cancelScreenSelection('first'); await sourceCancelled;
+    await session.cancelScreenSelection('first', fixtureAdd); await sourceCancelled;
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
   } finally { session.close(); }
 });
@@ -15011,27 +15111,27 @@ test('webpage sharing commits the current top-level URL delivered before selecti
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp').mockResolvedValue(app);
   (session as unknown as { app: appLink.ChannelApp }).app = app;
   try {
-    await session.prepareWatchPage('first', 'https://video.test/landing');
+    await session.prepareWatchPage('first', fixtureAdd, 'https://video.test/landing');
     page.receive({ type: 'page_candidates', pageId, url: 'https://video.test/film', candidates: [
       { pageURL: 'https://video.test/film', id: candidateId, title: 'Film', url: null, duration: 60 },
     ] });
-    const selecting = session.selectWatchPage('first', candidateId);
+    const selecting = session.selectWatchPage('first', fixtureAdd, candidateId);
     expect(confirm).toBeDefined();
     page.receive({ type: 'page_candidates', pageId, url: 'https://video.test/film?chosen=1', candidates: [
       { pageURL: 'https://video.test/film?chosen=1', id: candidateId, title: 'Film', url: 'https://media.test/film.mp4', duration: 60 },
     ] });
     confirm({ position: 0, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] as [number, number][] });
     await expect(selecting).resolves.toBe(false);
-    const preview = session.watchPreview('first')!;
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    const publishing = session.confirmWatchPreview('first', preview);
+    const publishing = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(start.source).toEqual({ kind: 'website', url: 'https://video.test/film?chosen=1', mediaUrl: 'https://media.test/film.mp4' });
     socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
     await publishing;
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -15052,15 +15152,15 @@ test.each(['original-page', 'choose-source'] as const)('selecting a child webpag
   (session as unknown as { app: appLink.ChannelApp }).app = app;
   const commit = vi.spyOn(session as unknown as { commitWatch(roomId: string, source: unknown, media: unknown, selection: unknown): Promise<void> }, 'commitWatch').mockResolvedValue();
   try {
-    await session.prepareWatchPage('first', page.url);
+    await session.prepareWatchPage('first', fixtureAdd, page.url);
     const candidates = [
       { id: crypto.randomUUID(), pageURL: page.url, title: 'Homepage trailer', url: null, duration: 10 },
       { id: candidateId, pageURL: 'https://video.test/video/child', title: 'Child video', url: 'https://media.test/child.mp4', duration: 60 },
     ];
-    expect(session.watchPage('first')?.candidates).toHaveLength(0);
+    expect(session.watchPage('first', fixtureAdd)?.candidates).toHaveLength(0);
     page.receive({ type: 'page_candidates', pageId, url: page.url, candidates });
     expect(commit).not.toHaveBeenCalled();
-    const selecting = session.selectWatchPage('first', candidateId, undefined, mode);
+    const selecting = session.selectWatchPage('first', fixtureAdd, candidateId, mode);
     // Native resolves the selected view before confirming page_select; the homepage stays open.
     page.receive({ type: 'page_candidates', pageId, url: 'https://video.test/video/child', candidates });
     confirm(ready);
@@ -15070,9 +15170,9 @@ test.each(['original-page', 'choose-source'] as const)('selecting a child webpag
     if (mode === 'original-page') {
       expect(discover).not.toHaveBeenCalled();
     } else {
-      expect(session.watchPage('first')).toMatchObject({ url: 'https://video.test/video/child', watchSources: { candidateId, choices: [], indexed: [] } });
+      expect(session.watchPage('first', fixtureAdd)).toMatchObject({ url: 'https://video.test/video/child', watchSources: { candidateId, choices: [], indexed: [] } });
       expect(commit).not.toHaveBeenCalled();
-      const fallback = session.selectWatchBrowserSource('first', null);
+      const fallback = session.selectWatchBrowserSource('first', fixtureAdd, null);
       confirm(ready);
       await fallback;
     }
@@ -15096,10 +15196,43 @@ async function websiteSourceSelection(discover: () => Promise<unknown>) {
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp').mockResolvedValue(app);
   (session as unknown as { app: appLink.ChannelApp }).app = app;
   const commit = vi.spyOn(session as unknown as { commitWatch(roomId: string, source: unknown, media: unknown, selection: unknown): Promise<void> }, 'commitWatch').mockResolvedValue();
-  await session.prepareWatchPage('first', page.url);
+  await session.prepareWatchPage('first', fixtureAdd, page.url);
   page.receive({ type: 'page_candidates', pageId, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, title: 'Film', url: null, duration: 60 }] });
   return { ...setupResult, page, candidateId, commit, request, dispose };
 }
+
+test("two original-page shares retain separate windows, players and stop targets", async () => {
+  const { session, socket, page, candidateId, commit, request, dispose } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
+  commit.mockRestore();
+  const secondClosed = vi.fn();
+  const secondPage = new appLink.AppPage(crypto.randomUUID(), "https://video.test/second", request, secondClosed, () => {});
+  const secondCandidate = crypto.randomUUID();
+  const app = session["app"]!;
+  const send = socket.send.bind(socket);
+  vi.spyOn(socket, "send").mockImplementation(data => {
+    send(data);
+    const command = JSON.parse(data);
+    if (command.type === "start_watch" || command.type === "update_watch" || command.type === "stop_watch")
+      queueMicrotask(() => socket.receive({ type: "reply", roomId: "first", requestId: command.requestId,
+        result: command.type === "start_watch" ? { type: "watch_ready", serverTime: 1000 } : { type: "done" } }));
+  });
+  try {
+    await session.selectWatchPage("first", fixtureAdd, candidateId, "original-page");
+    vi.mocked(app.preparePage).mockResolvedValueOnce(secondPage);
+    await session.prepareWatchPage("first", secondShare, secondPage.url);
+    secondPage.receive({ type: "page_candidates", pageId: secondPage.id, url: secondPage.url,
+      candidates: [{ pageURL: secondPage.url, id: secondCandidate, title: "Second film", url: null, duration: 60 }] });
+    await session.selectWatchPage("first", secondShare, secondCandidate, "original-page");
+    expect(session.shareTargets("first")).toEqual([fixtureWatch, { kind: "watch", id: secondShare.id }]);
+    expect(session.getSnapshot().watchPlayers.get(fixtureWatch.id)?.media.page).toBe(page);
+    expect(session.getSnapshot().watchPlayers.get(secondShare.id)?.media.page).toBe(secondPage);
+    await session.stopWatch(secondShare.id);
+    expect(secondClosed).toHaveBeenCalledOnce();
+    expect(dispose).not.toHaveBeenCalled();
+    await session.focusWatch(fixtureWatch.id);
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ type: "page_focus", pageId: page.id }), expect.any(AbortSignal));
+  } finally { session.close(); }
+});
 
 function mpdSelectionFixture() {
   const candidate = { id: crypto.randomUUID(), order: 0, name: 'Whole film', hostname: 'media.test' };
@@ -15122,16 +15255,16 @@ test('MPD whole-track selection stays private until explicit confirmation and us
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'dash' as const };
   const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValue(source);
   try {
-    await session.selectWatchPage('first', candidateId);
-    expect(session.watchPage('first')?.watchSources?.mpd).toEqual([{ candidate }]);
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.mpd).toEqual([{ candidate }]);
     expect(inspect).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled();
-    await session.inspectWatchMpdSource('first', candidate.id, new AbortController().signal);
-    expect(session.watchPage('first')?.watchSources?.mpd).toEqual([{ candidate, catalog }]);
-    await session.selectWatchMpdSource('first', selected);
+    await session.inspectWatchMpdSource('first', fixtureAdd, candidate.id, new AbortController().signal);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.mpd).toEqual([{ candidate, catalog }]);
+    await session.selectWatchMpdSource('first', fixtureAdd, selected);
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    const preview = session.watchPreview('first')!;
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
-    const confirming = session.confirmWatchPreview('first', preview);
+    const confirming = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     expect(prepare).toHaveBeenCalledWith(selected, expect.any(AbortSignal), undefined);
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
@@ -15180,13 +15313,13 @@ test('MPD whole-track selection stays private until explicit confirmation and us
 
 async function openMpdPage(session: ChannelSession, app: ChannelSocket, candidate: ReturnType<typeof mpdSelectionFixture>['candidate']) {
   const url = 'https://video.test/' + candidate.id;
-  const preparing = session.prepareWatchPage('first', url);
+  const preparing = session.prepareWatchPage('first', fixtureAdd, url);
   await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: 'page_prepare', url }));
   const open = app.sent.at(-1)!;
   app.receive({ id: open.id, result: { pageId: open.pageId } });
   await preparing;
   app.receive({ type: 'page_candidates', pageId: open.pageId, url, candidates: [{ pageURL: url, id: candidate.id, title: 'Film', url: null, duration: 60 }] });
-  const selected = session.selectWatchPage('first', candidate.id);
+  const selected = session.selectWatchPage('first', fixtureAdd, candidate.id);
   const state = { position: 0, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] };
   for (const type of ['page_select', 'page_read', 'page_media_sources']) {
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe(type));
@@ -15209,22 +15342,22 @@ test('MPD preparation failure preserves the selected page and incumbent; cancell
   installWatchPlayer(session, 'old', incumbent);
   try {
     const pageId = await openMpdPage(session, app, candidate);
-    const inspecting = session.inspectWatchMpdSource('first', candidate.id, new AbortController().signal);
+    const inspecting = session.inspectWatchMpdSource('first', fixtureAdd, candidate.id, new AbortController().signal);
     await vi.waitFor(() => expect(app.sent.at(-1)?.action).toBe('inspect_mpd'));
     app.receive({ id: app.sent.at(-1)!.id, result: catalog }); await inspecting;
-    const failed = expect(session.selectWatchMpdSource('first', selected)).rejects.toThrow('watch_source_unavailable');
+    const failed = expect(session.selectWatchMpdSource('first', fixtureAdd, selected)).rejects.toThrow('watch_source_unavailable');
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe('page_media_prepare_mpd'));
     const first = app.sent.at(-1)!;
     app.receive({ id: first.id, error: 'watch_source_unavailable' }); await failed;
-    expect(session.watchPage('first')).toBeDefined(); expect(close).not.toHaveBeenCalled();
-    const cancelled = expect(session.selectWatchMpdSource('first', selected)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(session.watchPage('first', fixtureAdd)).toBeDefined(); expect(close).not.toHaveBeenCalled();
+    const cancelled = expect(session.selectWatchMpdSource('first', fixtureAdd, selected)).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: 'page_media_prepare_mpd', id: expect.not.stringMatching(String(first.id)) }));
     const old = app.sent.at(-1)!;
-    await session.cancelScreenSelection('first'); await cancelled;
+    await session.cancelScreenSelection('first', fixtureAdd); await cancelled;
     const next = mpdSelectionFixture();
     await openMpdPage(session, app, next.candidate);
     app.receive({ id: old.id, result: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'dash' } });
-    expect(session.watchPage('first')?.watchSources?.mpd).toEqual([{ candidate: next.candidate }]);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.mpd).toEqual([{ candidate: next.candidate }]);
     expect(app.sent.filter(c => c.type === 'page_close').map(c => c.pageId)).toEqual([pageId]);
     expect(close).not.toHaveBeenCalled();
     expect(socket.sent.some(c => c.type === 'start_watch')).toBe(false);
@@ -15239,17 +15372,17 @@ test('a late MPD inspection cannot replace a newer page selection catalog', asyn
   await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
   try {
     const pageId = await openMpdPage(session, app, candidate);
-    const cancelled = expect(session.inspectWatchMpdSource('first', candidate.id, new AbortController().signal)).rejects.toMatchObject({ name: 'AbortError' });
+    const cancelled = expect(session.inspectWatchMpdSource('first', fixtureAdd, candidate.id, new AbortController().signal)).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(app.sent.at(-1)?.action).toBe('inspect_mpd'));
     const old = app.sent.at(-1)!;
-    await session.cancelScreenSelection('first'); await cancelled;
+    await session.cancelScreenSelection('first', fixtureAdd); await cancelled;
     const next = mpdSelectionFixture();
     await openMpdPage(session, app, next.candidate);
-    const inspecting = session.inspectWatchMpdSource('first', next.candidate.id, new AbortController().signal);
+    const inspecting = session.inspectWatchMpdSource('first', fixtureAdd, next.candidate.id, new AbortController().signal);
     await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ action: 'inspect_mpd', choiceId: next.candidate.id }));
     app.receive({ id: app.sent.at(-1)!.id, result: next.catalog }); await inspecting;
     app.receive({ id: old.id, result: catalog });
-    expect(session.watchPage('first')?.watchSources?.mpd).toEqual([{ candidate: next.candidate, catalog: next.catalog }]);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.mpd).toEqual([{ candidate: next.candidate, catalog: next.catalog }]);
     expect(app.sent.filter(c => c.type === 'page_close').map(c => c.pageId)).toEqual([pageId]);
     expect(socket.sent.some(c => c.type === 'start_watch')).toBe(false);
   } finally { session.close(); }
@@ -15264,15 +15397,15 @@ test.each([true, false])('MPD inspection settles against the refreshed manifest 
   let finish!: (catalog: typeof first.catalog) => void;
   vi.spyOn(page, 'inspectMpd').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   try {
-    await session.selectWatchPage('first', candidateId);
-    const inspecting = session.inspectWatchMpdSource('first', first.candidate.id, new AbortController().signal);
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    const inspecting = session.inspectWatchMpdSource('first', fixtureAdd, first.candidate.id, new AbortController().signal);
     candidates = retained ? [first.candidate, other.candidate] : [other.candidate];
     page.receive({ type: 'page_media_changed', pageId: page.id });
-    await vi.waitFor(() => expect(session.watchPage('first')?.watchSources?.mpd.map(value => value.candidate)).toEqual(candidates));
+    await vi.waitFor(() => expect(session.watchPage('first', fixtureAdd)?.watchSources?.mpd.map(value => value.candidate)).toEqual(candidates));
     finish(first.catalog);
     if (retained) {
       await inspecting;
-      expect(session.watchPage('first')?.watchSources?.mpd[0].catalog).toEqual(first.catalog);
+      expect(session.watchPage('first', fixtureAdd)?.watchSources?.mpd[0].catalog).toEqual(first.catalog);
     } else await expect(inspecting).rejects.toThrow('watch_page_unavailable');
   } finally { session.close(); }
 });
@@ -15283,15 +15416,15 @@ test('MPD manifests are inspected explicitly and replacing the current catalog r
   const inspect = vi.spyOn(page, 'inspectMpd').mockImplementation(async id => id === first.candidate.id ? first.catalog : second.catalog);
   const prepare = vi.spyOn(page, 'prepareMedia');
   try {
-    await session.selectWatchPage('first', candidateId);
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
     expect(inspect).not.toHaveBeenCalled();
-    await session.inspectWatchMpdSource('first', first.candidate.id, new AbortController().signal);
+    await session.inspectWatchMpdSource('first', fixtureAdd, first.candidate.id, new AbortController().signal);
     expect(inspect).toHaveBeenCalledTimes(1);
-    await session.inspectWatchMpdSource('first', second.candidate.id, new AbortController().signal);
+    await session.inspectWatchMpdSource('first', fixtureAdd, second.candidate.id, new AbortController().signal);
     expect(inspect).toHaveBeenCalledTimes(2);
-    const sources = session.watchPage('first')!.watchSources!.mpd;
+    const sources = session.watchPage('first', fixtureAdd)!.watchSources!.mpd;
     expect(sources.filter(value => value.catalog)).toEqual([{ candidate: second.candidate, catalog: second.catalog }]);
-    await expect(session.selectWatchMpdSource('first', first.selected)).rejects.toThrow('watch_page_unavailable');
+    await expect(session.selectWatchMpdSource('first', fixtureAdd, first.selected)).rejects.toThrow('watch_page_unavailable');
     expect(prepare).not.toHaveBeenCalled();
   } finally { session.close(); }
 });
@@ -15306,25 +15439,25 @@ test('a rejected webpage candidate keeps the live page and the connection error'
   const select = vi.spyOn(page, 'select').mockRejectedValueOnce(new Error('page_candidate_unavailable'));
   try {
     socket.receive({ type: 'error', code: 'connection_lost' });
-    const selection = session.selectWatchPage('first', candidateId);
+    const selection = session.selectWatchPage('first', fixtureAdd, candidateId);
     expect(session.getSnapshot().error).toBe('connection_lost');
     await expect(selection).rejects.toThrow('page_candidate_unavailable');
-    expect(session.watchPage('first')?.candidates).toHaveLength(2);
+    expect(session.watchPage('first', fixtureAdd)?.candidates).toHaveLength(2);
     expect(session.getSnapshot().error).toBe('connection_lost');
     expect(dispose).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
     expect(request.mock.calls.some(([command]) => command.type === 'page_media_sources')).toBe(false);
 
-    await expect(session.selectWatchPage('first', secondId)).resolves.toBe(false);
+    await expect(session.selectWatchPage('first', fixtureAdd, secondId)).resolves.toBe(false);
     expect(select).toHaveBeenLastCalledWith(secondId, false);
     expect(session.getSnapshot().error).toBe('connection_lost');
-    expect(session.watchPage('first')?.watchSources).toMatchObject({ candidateId: secondId, choices: [], indexed: [] });
+    expect(session.watchPage('first', fixtureAdd)?.watchSources).toMatchObject({ candidateId: secondId, choices: [], indexed: [] });
     expect(dispose).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
 
-    await session.cancelScreenSelection('first');
+    await session.cancelScreenSelection('first', fixtureAdd);
     expect(dispose).toHaveBeenCalledOnce();
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -15335,8 +15468,8 @@ test('an actual page closure during rejected selection still retires its source 
     throw new Error('watch_page_closed');
   });
   try {
-    await expect(session.selectWatchPage('first', candidateId)).rejects.toThrow('watch_page_closed');
-    expect(session.watchPage('first')).toBeUndefined();
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).rejects.toThrow('watch_page_closed');
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
     expect(dispose).toHaveBeenCalledOnce();
     expect(commit).not.toHaveBeenCalled();
   } finally { session.close(); }
@@ -15377,11 +15510,11 @@ test.each(['portable', 'forward'] as const)('a live %s selection keeps the prepa
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'hls' as const };
   const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValue(source);
   try {
-    await session.selectWatchPage('first', candidateId);
-    await (mode === 'forward' ? session.selectWatchForwardSource('first', choice.id) : session.selectWatchBrowserSource('first', choice.id));
-    const preview = session.watchPreview('first')!;
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    await (mode === 'forward' ? session.selectWatchForwardSource('first', fixtureAdd, choice.id) : session.selectWatchBrowserSource('first', fixtureAdd, choice.id));
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
-    const confirming = session.confirmWatchPreview('first', preview);
+    const confirming = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(start.playback).toMatchObject({ timeline: 'program', position: epoch + 6 });
@@ -15408,10 +15541,10 @@ test('cancelling single-resource forwarding retains the incumbent and retires a 
   let release!: (value: WatchByteSource) => void;
   vi.spyOn(page, 'prepareMedia').mockImplementation(() => new Promise(resolve => { release = resolve; }));
   try {
-    await session.selectWatchPage('first', candidateId);
-    const confirming = session.selectWatchForwardSource('first', choice.id), rejected = expect(confirming).rejects.toMatchObject({ name: 'AbortError' });
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    const confirming = session.selectWatchForwardSource('first', fixtureAdd, choice.id), rejected = expect(confirming).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(release).toBeDefined());
-    await session.cancelScreenSelection('first');
+    await session.cancelScreenSelection('first', fixtureAdd);
     release({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'hls' });
     await rejected;
     expect(dispose).toHaveBeenCalledOnce(); expect(close).not.toHaveBeenCalled(); expect(commit).not.toHaveBeenCalled();
@@ -15439,18 +15572,18 @@ test('late clear tracks update the current selection and settings without rechec
   });
   const settings = new AbortController();
   try {
-    await expect(session.selectWatchPage('first', candidateId)).resolves.toBe(false);
-    expect(session.watchPage('first')?.watchSources?.indexed).toEqual([{ candidate: protectedAudio, error: 'watch_media_encryption_unsupported' }]);
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).resolves.toBe(false);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.indexed).toEqual([{ candidate: protectedAudio, error: 'watch_media_encryption_unsupported' }]);
     expect(prepare).not.toHaveBeenCalled();
     candidates = [protectedAudio, video.candidate, audio.candidate];
     page.receive({ type: 'page_media_changed', pageId: page.id });
-    await vi.waitFor(() => expect(session.watchPage('first')?.watchSources?.indexed).toHaveLength(3));
+    await vi.waitFor(() => expect(session.watchPage('first', fixtureAdd)?.watchSources?.indexed).toHaveLength(3));
     expect(inspect).toHaveBeenCalledTimes(3);
     expect(discover).toHaveBeenCalledTimes(2);
-    await session.selectWatchIndexedSource('first', video.candidate.id, audio.candidate.id);
-    const preview = session.watchPreview('first')!;
+    await session.selectWatchIndexedSource('first', fixtureAdd, video.candidate.id, audio.candidate.id);
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
-    const confirming = session.confirmWatchPreview('first', preview);
+    const confirming = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     expect(prepare).toHaveBeenCalledOnce();
     expect(discover).toHaveBeenCalledTimes(3); // Preparation still belongs to the open selection.
@@ -15486,10 +15619,10 @@ test('active original-page settings reuse discovery and retire it without closin
   const { session, page, socket, candidateId, commit, dispose, request } = await websiteSourceSelection(discover);
   const settings = new AbortController(), reopened = new AbortController(), published = vi.fn();
   try {
-    await session.selectWatchPage('first', candidateId);
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
     expect(inspect).toHaveBeenCalledOnce();
     commit.mockRestore();
-    const confirming = session.selectWatchBrowserSource('first', null);
+    const confirming = session.selectWatchBrowserSource('first', fixtureAdd, null);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
@@ -15521,12 +15654,12 @@ test('active original-page settings reuse discovery and retire it without closin
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [
       ...page.candidates, { pageURL: page.url, id: otherId, title: 'Next', url: null, duration: 60 },
     ] });
-    await session.selectWatchPage('first', otherId, undefined, 'choose-source');
+    await session.selectWatchPage('first', fixtureWatch, otherId, 'choose-source');
     await session.watchMediaChoices(id, reopened.signal, published);
     const manifest = mpdSelectionFixture();
     let reply!: (value: unknown) => void;
     request.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
-    const cancelled = expect(session.inspectWatchMpdSource('first', manifest.candidate.id, reopened.signal, id))
+    const cancelled = expect(session.inspectWatchMpdSource('first', id, manifest.candidate.id, reopened.signal))
       .rejects.toMatchObject({ name: 'AbortError' });
     expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'inspect_mpd',
       choiceId: manifest.candidate.id, candidateId: undefined }), expect.any(AbortSignal));
@@ -15558,7 +15691,7 @@ test('source notifications during the first read coalesce into one follow-up rea
   });
   const { session, page, candidateId, commit } = await websiteSourceSelection(discover);
   try {
-    const selecting = session.selectWatchPage('first', candidateId);
+    const selecting = session.selectWatchPage('first', fixtureAdd, candidateId);
     await vi.waitFor(() => expect(discover).toHaveBeenCalledOnce());
     for (let i = 0; i < 3; i++) page.receive({ type: 'page_media_changed', pageId: page.id });
     expect(discover).toHaveBeenCalledOnce();
@@ -15566,7 +15699,7 @@ test('source notifications during the first read coalesce into one follow-up rea
     await expect(selecting).resolves.toBe(false);
     expect(discover).toHaveBeenCalledTimes(2);
     expect(maximum).toBe(1);
-    expect(session.watchPage('first')?.watchSources?.indexed).toHaveLength(2);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.indexed).toHaveLength(2);
     expect(commit).not.toHaveBeenCalled();
   } finally { session.close(); }
 });
@@ -15603,9 +15736,9 @@ test('replaced audio metadata cancels only its obsolete inspection and prepares 
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'hls' as const };
   const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValue(source);
   const publications: string[][] = [];
-  const unlisten = session.subscribe(() => publications.push(session.watchPage('first')?.watchSources?.indexed.map(choice => choice.candidate.id) ?? []));
+  const unlisten = session.subscribe(() => publications.push(session.watchPage('first', fixtureAdd)?.watchSources?.indexed.map(choice => choice.candidate.id) ?? []));
   try {
-    const selecting = session.selectWatchPage('first', candidateId);
+    const selecting = session.selectWatchPage('first', fixtureAdd, candidateId);
     void selecting.catch(() => {});
     await vi.waitFor(() => expect(oldSignal).toBeDefined());
     candidates = [video.candidate, nextAudio.candidate];
@@ -15616,26 +15749,26 @@ test('replaced audio metadata cancels only its obsolete inspection and prepares 
     expect(dispose).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled();
     expect(closeIncumbent).not.toHaveBeenCalled(); expect(session.getSnapshot().watchPlayers.get('other-watch')).toBe(incumbent);
     expect(publications.some(ids => ids.includes(oldAudio.candidate.id))).toBe(false);
-    expect(session.watchPage('first')?.watchSources?.indexed.map(choice => choice.candidate.id)).toEqual([video.candidate.id, nextAudio.candidate.id]);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.indexed.map(choice => choice.candidate.id)).toEqual([video.candidate.id, nextAudio.candidate.id]);
     release(); await Promise.resolve();
-    expect(session.watchPage('first')?.watchSources?.indexed.some(choice => choice.candidate.id === oldAudio.candidate.id)).toBe(false);
-    await session.selectWatchIndexedSource('first', video.candidate.id, nextAudio.candidate.id);
-    const preview = session.watchPreview('first')!;
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.indexed.some(choice => choice.candidate.id === oldAudio.candidate.id)).toBe(false);
+    await session.selectWatchIndexedSource('first', fixtureAdd, video.candidate.id, nextAudio.candidate.id);
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeInstanceOf(PageSuppliedMedia);
-    await session.confirmWatchPreview('first', preview);
+    await session.confirmWatchPreview('first', fixtureAdd, preview);
     expect(prepare).toHaveBeenCalledWith({ video: video.recipe, audio: nextAudio.recipe }, expect.any(AbortSignal), undefined);
     expect(commit.mock.calls[0]?.[2]).toBeInstanceOf(PageSuppliedMedia);
     expect(dispose).not.toHaveBeenCalled();
-  } finally { unlisten(); await session.cancelScreenSelection('first'); session.close(); }
+  } finally { unlisten(); await session.cancelScreenSelection('first', fixtureAdd); session.close(); }
 });
 
 test('an empty first source list stays open for later sources or an explicit original-page share', async () => {
   const { session, candidateId, commit } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   try {
-    await expect(session.selectWatchPage('first', candidateId)).resolves.toBe(false);
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).resolves.toBe(false);
     expect(commit).not.toHaveBeenCalled();
-    expect(session.watchPage('first')?.watchSources).toEqual({ candidateId, choices: [], indexed: [], mpd: [] });
-    await session.selectWatchBrowserSource('first', null);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources).toEqual({ candidateId, choices: [], indexed: [], mpd: [] });
+    await session.selectWatchBrowserSource('first', fixtureAdd, null);
     expect(commit).toHaveBeenCalledOnce();
   } finally { session.close(); }
 });
@@ -15654,20 +15787,20 @@ test("frame tracks remain available for an explicit private preview", async () =
   }));
   const prepare = vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" });
   try {
-    await session.startPageWatch("first", candidateId);
+    await session.startPageWatch("first", fixtureAdd, candidateId);
     expect(prepare).not.toHaveBeenCalled();
-    await session.selectWatchIndexedSource("first", tracks[1].candidate.id, tracks[3].candidate.id);
+    await session.selectWatchIndexedSource("first", fixtureAdd, tracks[1].candidate.id, tracks[3].candidate.id);
     expect(prepare).toHaveBeenCalledWith({ video: tracks[1].recipe, audio: tracks[3].recipe }, expect.any(AbortSignal), undefined);
-    expect(session.watchPreview("first")).toBeDefined();
+    expect(session.watchPreview("first", fixtureAdd)).toBeDefined();
     expect(socket.sent.some(command => command.type === "start_watch")).toBe(false);
-    await session.discardWatchPreview("first", session.watchPreview("first")!);
+    await session.discardWatchPreview("first", fixtureAdd, session.watchPreview("first", fixtureAdd)!);
     prepare.mockRejectedValueOnce(new Error("watch_media_unsupported"));
-    await expect(session.selectWatchIndexedSource("first", tracks[0].candidate.id)).rejects.toThrow("watch_media_unsupported");
+    await expect(session.selectWatchIndexedSource("first", fixtureAdd, tracks[0].candidate.id)).rejects.toThrow("watch_media_unsupported");
     expect(prepare.mock.lastCall?.[0]).toEqual({ video: tracks[0].recipe });
     vi.stubGlobal("MediaSource", { isTypeSupported: () => false });
-    await session.startPageWatch("first", candidateId);
-    expect(session.watchPreview("first")).toBeUndefined();
-    expect(session.watchPage("first")?.watchSources?.indexed).toHaveLength(4);
+    await session.startPageWatch("first", fixtureAdd, candidateId);
+    expect(session.watchPreview("first", fixtureAdd)).toBeUndefined();
+    expect(session.watchPage("first", fixtureAdd)?.watchSources?.indexed).toHaveLength(4);
   } finally { session.close(); }
 });
 
@@ -15683,14 +15816,14 @@ test.each([false, true])('indexed sharing explicitly prepares video with optiona
   const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValue(byteSource);
   const hide = vi.spyOn(page, 'hide').mockImplementation(async () => { if (audioSelected) throw new Error('hide_refused'); });
   try {
-    await expect(session.selectWatchPage('first', candidateId)).resolves.toBe(false);
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).resolves.toBe(false);
     expect(prepare).not.toHaveBeenCalled();
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    await session.selectWatchIndexedSource('first', video.candidate.id, audioSelected ? audio.candidate.id : undefined);
+    await session.selectWatchIndexedSource('first', fixtureAdd, video.candidate.id, audioSelected ? audio.candidate.id : undefined);
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    const preview = session.watchPreview('first')!;
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
-    const confirming = session.confirmWatchPreview('first', preview);
+    const confirming = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     expect(prepare.mock.calls[0]?.[0]).toEqual({ video: video.recipe, ...(audioSelected ? { audio: audio.recipe } : {}) });
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
@@ -15706,7 +15839,7 @@ test.each([false, true])('indexed sharing explicitly prepares video with optiona
     await confirming;
     expect(hide).toHaveBeenCalledOnce();
     expect(socket.sent.some(command => command.type === 'set_watch_byte_source')).toBe(false);
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
     expect(dispose).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media).toBeInstanceOf(PageSuppliedMedia);
@@ -15727,11 +15860,11 @@ test('rejected indexed start releases its reader and keeps the page open for ret
   const stop = vi.spyOn(page, 'stopMedia');
   vi.spyOn(page, 'prepareMedia').mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'hls' });
   try {
-    await session.selectWatchPage('first', candidateId);
-    await session.selectWatchIndexedSource('first', video.candidate.id);
-    const preview = session.watchPreview('first')!;
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    await session.selectWatchIndexedSource('first', fixtureAdd, video.candidate.id);
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
-    const rejected = expect(session.confirmWatchPreview('first', preview)).rejects.toThrow('watch_source_unavailable');
+    const rejected = expect(session.confirmWatchPreview('first', fixtureAdd, preview)).rejects.toThrow('watch_source_unavailable');
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'error', code: 'watch_source_unavailable' } });
@@ -15740,14 +15873,14 @@ test('rejected indexed start releases its reader and keeps the page open for ret
     expect(stop).toHaveBeenCalledExactlyOnceWith(undefined);
     expect(dispose).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
-    expect(session.watchPage('first')?.watchSources?.candidateId).toBe(candidateId);
-    expect(session.sourceSelectionCommitting('first')).toBe(false);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.candidateId).toBe(candidateId);
+    expect(session.sourceSelectionCommitting('first', fixtureAdd)).toBe(false);
     expect(socket.sent.some(command => command.type === 'stop_watch' && command.id === start.id)).toBe(false);
     expect(socket.sent.some(command => command.type === 'update_watch')).toBe(false);
     expect(socket.sent.some(command => command.type === 'set_watch_byte_source')).toBe(false);
-    await session.cancelScreenSelection('first');
+    await session.cancelScreenSelection('first', fixtureAdd);
     expect(dispose).toHaveBeenCalledOnce();
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -15765,10 +15898,10 @@ test('local provider preparation failure releases only its reader and candidate,
   const close=vi.spyOn(incumbent,'close');
   installWatchPlayer(session, 'old',incumbent);
   try{
-    await session.selectWatchPage('first',candidateId);
-    await expect(session.selectWatchIndexedSource('first',video.candidate.id)).rejects.toThrow('watch_media_unavailable');
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    await expect(session.selectWatchIndexedSource('first', fixtureAdd, video.candidate.id)).rejects.toThrow('watch_media_unavailable');
     expect(stop).toHaveBeenCalledOnce();expect(dispose).not.toHaveBeenCalled();expect(commit).not.toHaveBeenCalled();
-    expect(close).not.toHaveBeenCalled();expect(session.watchPage('first')).toBeDefined();
+    expect(close).not.toHaveBeenCalled();expect(session.watchPage('first', fixtureAdd)).toBeDefined();
     expect(socket.sent.some(command=>command.type==='start_watch'||command.type==='join_watch')).toBe(false);
     expect(local.src).toBe('');
   }finally{session.close();}
@@ -15829,7 +15962,7 @@ test.each(["preparation", "withdrawal"] as const)("a retired forwarding %s canno
     } });
   }
   try {
-    const opening = session.selectWatchPage("first", candidateId, undefined, "original-page");
+    const opening = session.selectWatchPage("first", fixtureAdd, candidateId, "original-page");
     const old = await confirmStart(1);
     await opening;
 
@@ -15851,11 +15984,11 @@ test.each(["preparation", "withdrawal"] as const)("a retired forwarding %s canno
       { pageURL: page.url, id: candidateId, title: "Current", url: null, duration: 60 },
       { pageURL: page.url, id: nextId, title: "Next", url: null, duration: 60 },
     ] });
-    expect(await session.selectWatchPage("first", nextId, undefined, "choose-source")).toBe(false);
-    await session.selectWatchForwardSource("first", choice.id);
-    const preview = session.watchPreview("first")!;
+    expect(await session.selectWatchPage("first", fixtureWatch, nextId, "choose-source")).toBe(false);
+    await session.selectWatchForwardSource("first", fixtureWatch, choice.id);
+    const preview = session.watchPreview("first", fixtureWatch)!;
     expect(preview).toBeDefined();
-    const switching = session.confirmWatchPreview("first", preview);
+    const switching = session.confirmWatchPreview("first", fixtureWatch, preview);
     if (phase === "withdrawal") {
       // The old request reaches the same writer after the replacement starts.
       await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(2));
@@ -16064,17 +16197,17 @@ test('cancelling indexed preparation closes its page and prevents late preparati
   let answer!: (value: { sessionId: string; resourceId: string; format: 'hls' }) => void;
   const prepare = vi.spyOn(page, 'prepareMedia').mockImplementation(() => new Promise(resolve => { answer = resolve; }));
   try {
-    await session.selectWatchPage('first', candidateId);
-    const confirming = session.selectWatchIndexedSource('first', video.candidate.id);
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    const confirming = session.selectWatchIndexedSource('first', fixtureAdd, video.candidate.id);
     const rejected = expect(confirming).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
-    await session.cancelScreenSelection('first');
+    await session.cancelScreenSelection('first', fixtureAdd);
     expect(prepare.mock.calls[0]?.[1].aborted).toBe(true);
     answer({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'hls' });
     await rejected;
     expect(hide).not.toHaveBeenCalled();
     expect(dispose).toHaveBeenCalledOnce();
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(socket.sent.some(command => command.type === 'start_watch' || command.type === 'set_watch_byte_source')).toBe(false);
   } finally { session.close(); }
@@ -16106,12 +16239,12 @@ test.each(["read failure", "cancel read", "cancel pause", "presentation"] as con
       return String(start.id);
     };
     try {
-      const initial = session.startWatch("first", "https://fixture.test/incumbent.mp4");
+      const initial = session.startWatch("first", fixtureAdd, "https://fixture.test/incumbent.mp4");
       const incumbentId = await confirmStart(1);
       await initial;
       const incumbent = session.getSnapshot().watchPlayers.get(incumbentId)!;
-      await session.prepareWatchEmbed("first", url);
-      const media = session.watchPreview("first")!, surface = media.presentation!;
+      await session.prepareWatchEmbed("first", fixtureWatch, url);
+      const media = session.watchPreview("first", fixtureWatch)!, surface = media.presentation!;
       if (surface.kind !== "embed") throw new Error("Expected embed preview");
       surface.setVisible(true);
       await vi.waitFor(() => expect(element.append).toHaveBeenCalledWith(frame));
@@ -16149,11 +16282,11 @@ test.each(["read failure", "cancel read", "cancel pause", "presentation"] as con
         });
       }
       expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(1);
-      const confirm = session.confirmWatchPreview("first", media);
+      const confirm = session.confirmWatchPreview("first", fixtureWatch, media);
       if (outcome === "presentation") {
         const id = await confirmStart(2);
-        expect(session.sourceSelectionCommitting("first")).toBe(true);
-        expect(session.watchPreview("first")).toBe(media);
+        expect(session.sourceSelectionCommitting("first", fixtureWatch)).toBe(true);
+        expect(session.watchPreview("first", fixtureWatch)).toBe(media);
         const player = session.getSnapshot().watchPlayers.get(id)!;
         expect(socket.sent.findLast(command => command.type === "start_watch")?.source).toEqual({ kind: "website", url: peerTubeOrigin + "/videos/embed/" + uuid });
         expect(player.media).toBe(media);
@@ -16164,7 +16297,7 @@ test.each(["read failure", "cancel read", "cancel pause", "presentation"] as con
         await confirm;
         // The person pressed start once: the embed plays without a second press.
         await vi.waitFor(() => expect(playing).toBe(true));
-        expect(session.watchPreview("first")).toBeUndefined();
+        expect(session.watchPreview("first", fixtureWatch)).toBeUndefined();
         expect(player.signal.aborted).toBe(false);
         expect(close).not.toHaveBeenCalled();
         expect(element.append).toHaveBeenCalledOnce();
@@ -16178,14 +16311,14 @@ test.each(["read failure", "cancel read", "cancel pause", "presentation"] as con
           : expect(confirm).rejects.toMatchObject({ name: "AbortError" });
         if (outcome === "cancel read") {
           await snapshotRequested;
-          await session.cancelScreenSelection("first");
+          await session.cancelScreenSelection("first", fixtureWatch);
         } else if (outcome === "cancel pause") {
           await pauseRequested;
-          await session.cancelScreenSelection("first");
+          await session.cancelScreenSelection("first", fixtureWatch);
           returnPause();
         }
         await rejected;
-        expect(session.watchPreview("first")).toBeUndefined();
+        expect(session.watchPreview("first", fixtureWatch)).toBeUndefined();
         expect(session.getSnapshot().watchPlayers.get(incumbentId)).toBe(incumbent);
         expect(incumbent.signal.aborted).toBe(false);
         expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(1);
@@ -16223,11 +16356,11 @@ test.each([true, false])("App to browser embed handoff with moveBefore support %
       expect(session.getSnapshot().watchPlayers.get(id)?.presentation.kind).toBe("embed");
       expect(session.watchEmbedPreparation(id)).toBeUndefined();
     }
-    await session.prepareWatchPage("first", url, id);
+    await session.prepareWatchPage("first", id, url);
     const candidate = crypto.randomUUID();
     page.receive({ type: "page_candidates", pageId: page.id, url, candidates: [{ pageURL: url, id: candidate, title: "Video", url: null, duration: 60 }] });
     const sentBeforeSelection = socket.sent.length;
-    const selecting = session.selectWatchPage("first", candidate, id);
+    const selecting = session.selectWatchPage("first", id, candidate);
     const join = await vi.waitFor(() => {
       const request = socket.sent.slice(sentBeforeSelection).find(c => c.type === "join_watch");
       expect(request).toBeDefined();
@@ -16297,11 +16430,11 @@ test.each(["cancel", "select", "stopped"])("opening an original webpage preserve
     await joining;
     video.volume = .37;
     video.muted = true;
-    await session.prepareWatchPage("first", url, id);
+    await session.prepareWatchPage("first", id, url);
     expect(session.getSnapshot().watchPlayers.get(id)?.video).toBe(video);
     if (outcome === "select") {
       page.receive({ type: "page_candidates", pageId: page.id, url, candidates: [{ pageURL: url, id: candidateId, title: "Film", url: null, duration: 60 }] });
-      const selecting = session.selectWatchPage("first", candidateId, id);
+      const selecting = session.selectWatchPage("first", id, candidateId);
       await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "join_watch")).toHaveLength(2));
       expect(session.getSnapshot().watchPlayers.get(id)?.video).toBe(video);
       const nextJoin = socket.sent.findLast(command => command.type === "join_watch")!;
@@ -16356,7 +16489,7 @@ test.each(['select', 'select-ack-first', 'cancel'] as const)('an unselected view
   }] };
   try {
     socket.receive({ type: 'state', state });
-    await session.prepareWatchPage('first', url, id);
+    await session.prepareWatchPage('first', id, url);
     page.receive({ type: 'page_candidates', pageId: page.id, url, candidates: [{ pageURL: url, id: candidateId, title: 'Film', url: null, duration: 60 }] });
     const foreground = session.resumeWatches();
     expect(socket.sent.filter(command => command.type === 'join_watch')).toEqual([]);
@@ -16367,7 +16500,7 @@ test.each(['select', 'select-ack-first', 'cancel'] as const)('an unselected view
     resumed.receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'credential', sessionId: 'endpoint', state });
     expect(resumed.sent.filter(command => command.type === 'join_watch')).toEqual([]);
     if (outcome !== 'cancel') {
-      const selected = session.selectWatchPage('first', candidateId, id);
+      const selected = session.selectWatchPage('first', id, candidateId);
       await vi.waitFor(() => expect(resumed.sent.filter(command => command.type === 'join_watch')).toHaveLength(1));
       const join = resumed.sent.findLast(command => command.type === 'join_watch')!;
       expect(join).toMatchObject({ id, mode: 'direct' });
@@ -16401,7 +16534,7 @@ test.each(['creator', 'viewer'] as const)('the %s focuses and retires its acquir
   let pageId = page.id;
   try {
     if (activityId) {
-      await session.cancelScreenSelection('first');
+      await session.cancelScreenSelection('first', fixtureAdd);
       const viewerPage = new appLink.AppPage(crypto.randomUUID(), page.url, request, dispose, () => {});
       pageId = viewerPage.id;
       vi.mocked((session as unknown as { connectApp(): Promise<appLink.ChannelApp> }).connectApp).mockResolvedValue({
@@ -16412,15 +16545,15 @@ test.each(['creator', 'viewer'] as const)('the %s focuses and retires its acquir
         id: activityId, roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'website', url: page.url },
         playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 },
       }] } });
-      await session.prepareWatchPage('first', page.url, activityId);
+      await session.prepareWatchPage('first', activityId ?? fixtureAdd, page.url);
     }
-    expect(session.watchPage('first', activityId)?.pageId).toBe(pageId);
+    expect(session.watchPage('first', activityId ?? fixtureAdd)?.pageId).toBe(pageId);
     (session as unknown as { app: appLink.ChannelApp }).app = { stopCaptures: vi.fn(), close: vi.fn() } as unknown as appLink.ChannelApp;
-    await session.focusWatchPage('first', activityId);
+    await session.focusWatchPage('first', activityId ?? fixtureAdd);
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: 'page_focus' }), expect.any(AbortSignal));
-    if (activityId) session.cancelWatchPage(activityId); else await session.cancelScreenSelection('first');
+    if (activityId) session.cancelWatchPage(activityId); else await session.cancelScreenSelection('first', fixtureAdd);
     expect(dispose).toHaveBeenCalledOnce();
-    expect(session.watchPage('first', activityId)).toBeUndefined();
+    expect(session.watchPage('first', activityId ?? fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -16432,11 +16565,11 @@ test('committing a portable webpage source retires its original page only after 
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ pageURL: page.url, id: candidateId, title: 'Film', url: 'https://media.test/film.mp4', duration: 60 }] });
-    await session.selectWatchPage('first', candidateId);
-    const preview = session.watchPreview('first')!;
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    const publishing = session.confirmWatchPreview('first', preview);
+    const publishing = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(dispose).not.toHaveBeenCalled();
@@ -16445,7 +16578,7 @@ test('committing a portable webpage source retires its original page only after 
     const update = socket.sent.findLast(command => command.type === 'update_watch')!;
     socket.receive({ type: 'reply', roomId: 'first', requestId: update.requestId, result: { type: 'done' } });
     await publishing;
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
     expect(dispose).toHaveBeenCalledOnce();
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
@@ -16468,12 +16601,12 @@ test.each(['media readiness', 'room confirmation'] as const)('portable failure a
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ pageURL: page.url, id: candidateId, title: 'Film', url: 'https://media.test/new.mp4', duration: 60 }] });
-    await expect(session.selectWatchPage('first', candidateId)).resolves.toBe(false);
-    const preview = session.watchPreview('first')!;
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).resolves.toBe(false);
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
     if (failure === 'media readiness') vi.spyOn(WatchPlayer.prototype, 'ready').mockRejectedValueOnce(new Error('watch_media_failed'));
-    const rejected = expect(session.confirmWatchPreview('first', preview)).rejects.toThrow(failure === 'media readiness' ? 'watch_media_failed' : 'room_host_unavailable');
+    const rejected = expect(session.confirmWatchPreview('first', fixtureAdd, preview)).rejects.toThrow(failure === 'media readiness' ? 'watch_media_failed' : 'room_host_unavailable');
     let activityId: unknown;
     if (failure === 'room confirmation') {
       await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
@@ -16489,16 +16622,16 @@ test.each(['media readiness', 'room confirmation'] as const)('portable failure a
     expect(releasePage).not.toHaveBeenCalled();
     expect(dispose).not.toHaveBeenCalled();
     expect(candidateVideo.src).toBe('');
-    expect(session.watchPage('first')?.candidates.map(candidate => candidate.id)).toContain(candidateId);
-    expect(session.sourceSelectionCommitting('first')).toBe(false);
+    expect(session.watchPage('first', fixtureAdd)?.candidates.map(candidate => candidate.id)).toContain(candidateId);
+    expect(session.sourceSelectionCommitting('first', fixtureAdd)).toBe(false);
     expect(session.getSnapshot().watchPlayers.get('retained-watch')).toBe(incumbent);
     expect(incumbentClose).not.toHaveBeenCalled();
     expect(originalVideo.src).toBe('https://media.test/current.mp4');
     expect(socket.sent.filter(command => command.type === 'stop_watch').map(command => command.id)).toEqual(activityId ? [activityId] : []);
-    await session.cancelScreenSelection('first');
+    await session.cancelScreenSelection('first', fixtureAdd);
     expect(releasePage).toHaveBeenCalledOnce();
     expect(dispose).toHaveBeenCalledOnce();
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -16511,7 +16644,7 @@ test('an initiating watch survives snapshots before publication and retires when
   vi.stubGlobal('document', { createElement: () => video });
   try {
     const empty = session.getSnapshot().state!;
-    const opening = session.startWatch('first', 'https://media.test/video.mp4');
+    const opening = session.startWatch('first', fixtureAdd, 'https://media.test/video.mp4');
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     const id = start.id as string;
@@ -16534,29 +16667,42 @@ test('an initiating watch survives snapshots before publication and retires when
   } finally { finishPlayback(); session.close(); }
 });
 
-test('recovery cancels a disconnected watch candidate once using its Welcome activity', async () => {
+test.each(["Welcome", "the following room state"])("an interrupted Add retires its orphan once when it arrives in %s", async arrival => {
   const { session, socket } = await setup(1000, false);
-  const video = new WatchTestVideo();
-  vi.stubGlobal('document', { createElement: () => video });
+  vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
   try {
-    const opening = session.startWatch('first', 'https://media.test/video.mp4');
-    const rejected = expect(opening).rejects.toThrow('disconnected');
+    const opening = session.startWatch('first', fixtureAdd, 'https://media.test/video.mp4');
+    const interrupted = opening.catch(error => error);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     const state = session.getSnapshot().state!;
     socket.close();
-    await rejected;
+    const failure = await interrupted;
+    expect(failure).toBeInstanceOf(WatchAddInterrupted);
+    expect(failure).toMatchObject({ target: fixtureAdd, cause: { message: "disconnected" }, message: "disconnected" });
     session.reconnect();
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
+    const projected = { ...state, watchActivities: [{ id: start.id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint',
+      userId: 'self', source: start.source, playback: start.playback }] };
     resumed.receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'credential', sessionId: 'endpoint',
-      state: { ...state, watchActivities: [{ id: start.id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint',
-        userId: 'self', source: start.source, playback: start.playback }] } });
+      state: arrival === "Welcome" ? projected : state });
+    const retry = session.startWatch("first", secondShare, "https://media.test/another.mp4").catch(error => error);
+    await vi.waitFor(() => expect(resumed.sent.some(command => command.type === "start_watch")).toBe(true));
+    const next = resumed.sent.findLast(command => command.type === "start_watch")!;
+    expect(next.id).toBe(secondShare.id);
+    resumed.receive({ type: "state", state: projected });
+    resumed.receive({ type: "state", state: projected });
+    expect(session.getSnapshot().watchPlayers.has(secondShare.id)).toBe(true);
     expect(socket.sent.filter(command => command.type === 'stop_watch')).toEqual([]);
     expect(resumed.sent.filter(command => command.type === 'stop_watch')).toEqual([
       { type: 'stop_watch', roomId: 'first', id: start.id },
     ]);
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(false);
+    resumed.receive({ type: "reply", roomId: "first", requestId: next.requestId, result: { type: "error", code: "permission_denied" } });
+    const denied = await retry;
+    expect(denied).toMatchObject({ message: "permission_denied" });
+    expect(denied).not.toBeInstanceOf(WatchAddInterrupted);
   } finally { session.close(); }
 });
 
@@ -16574,17 +16720,17 @@ test.each([false, true])('webpage discovery requires an explicit source choice (
     if (portable) page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [
       { pageURL: page.url, id: candidateId, title: 'Film', url: 'https://video.test/film.mp4', duration: 60 },
     ] });
-    await expect(session.selectWatchPage('first', candidateId, undefined, portable ? 'choose-source' : undefined)).resolves.toBe(false);
-    expect(session.watchPage('first')?.watchSources?.choices).toEqual(choices);
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId, portable ? 'choose-source' : undefined)).resolves.toBe(false);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.choices).toEqual(choices);
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(commit).not.toHaveBeenCalled();
-    await expect(session.selectWatchBrowserSource('first', crypto.randomUUID())).rejects.toThrow('watch_page_unavailable');
-    await expect(session.selectWatchBrowserSource('first', indexed.id)).rejects.toThrow('watch_page_unavailable');
+    await expect(session.selectWatchBrowserSource('first', fixtureAdd, crypto.randomUUID())).rejects.toThrow('watch_page_unavailable');
+    await expect(session.selectWatchBrowserSource('first', fixtureAdd, indexed.id)).rejects.toThrow('watch_page_unavailable');
     expect(commit).not.toHaveBeenCalled();
-    await session.selectWatchBrowserSource('first', choices[0].id);
-    const preview = session.watchPreview('first')!;
+    await session.selectWatchBrowserSource('first', fixtureAdd, choices[0].id);
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
-    await session.confirmWatchPreview('first', preview);
+    await session.confirmWatchPreview('first', fixtureAdd, preview);
     expect(commit.mock.calls[0]?.[1]).toEqual({ kind: 'website', url: 'https://video.test/film', mediaUrl: choices[0].displayURL });
     expect(commit.mock.calls[0]?.[2]).toBeInstanceOf(HTMLVideoMedia);
     expect(request.mock.calls.some(([command]) => command.type === 'page_media_prepare')).toBe(false);
@@ -16595,11 +16741,11 @@ test.each([false, true])('webpage discovery requires an explicit source choice (
 test('failed webpage discovery keeps its selected page for an explicit original-page share', async () => {
   const { session, candidateId, commit, dispose } = await websiteSourceSelection(async () => { throw new Error('page_player_timeout'); });
   try {
-    await expect(session.selectWatchPage('first', candidateId)).resolves.toBe(false);
-    expect(session.watchPage('first')?.watchSources).toEqual({ candidateId, choices: [], indexed: [], mpd: [], error: 'page_player_timeout' });
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).resolves.toBe(false);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources).toEqual({ candidateId, choices: [], indexed: [], mpd: [], error: 'page_player_timeout' });
     expect(dispose).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
-    await session.selectWatchBrowserSource('first', null);
+    await session.selectWatchBrowserSource('first', fixtureAdd, null);
     expect(commit.mock.calls[0]?.[1]).toEqual({ kind: 'website', url: 'https://video.test/film' });
   } finally { session.close(); }
 });
@@ -16618,17 +16764,17 @@ test.each(['direct', 'choice'] as const)('portable %s preparation failure retain
   try {
     if (path === 'direct') page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ pageURL: page.url, id: candidateId, title: 'Film', url: choice.displayURL, duration: 60 }] });
-    else await expect(session.selectWatchPage('first', candidateId)).resolves.toBe(false);
-    const selecting = path === 'direct' ? session.selectWatchPage('first', candidateId) : session.selectWatchBrowserSource('first', choice.id);
+    else await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).resolves.toBe(false);
+    const selecting = path === 'direct' ? session.selectWatchPage('first', fixtureAdd, candidateId) : session.selectWatchBrowserSource('first', fixtureAdd, choice.id);
     await expect(selecting).rejects.toThrow('watch_media_network_failed');
     expect(close).toHaveBeenCalledOnce();
     expect(dispose).not.toHaveBeenCalled();
-    expect(session.watchPage('first')?.watchSources).toMatchObject({ candidateId });
+    expect(session.watchPage('first', fixtureAdd)?.watchSources).toMatchObject({ candidateId });
     expect(session.getSnapshot().watchPlayers.get('retained-watch')).toBe(incumbent);
     expect(originalVideo.src).toBe('https://media.test/current.mp4');
     expect(socket.sent.some(command => command.type === 'start_watch' || command.type === 'stop_watch')).toBe(false);
     expect(commit).not.toHaveBeenCalled();
-    await session.selectWatchBrowserSource('first', null);
+    await session.selectWatchBrowserSource('first', fixtureAdd, null);
     expect(commit.mock.calls[0]?.[2]).toBeInstanceOf(AppPageMedia);
     expect(dispose).not.toHaveBeenCalled();
   } finally { session.close(); }
@@ -16651,17 +16797,17 @@ test('explicit file forwarding publishes the selected direct URL and retains the
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ pageURL: page.url, id: candidateId, title: 'Direct video', url: choice.displayURL, duration: 60 }] });
-    await expect(session.selectWatchPage('first', candidateId)).rejects.toThrow('watch_source_inspection_unavailable');
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).rejects.toThrow('watch_source_inspection_unavailable');
     expect(discover).toHaveBeenCalledOnce();
-    expect(session.watchPage('first')?.watchSources?.choices).toEqual([choice]);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.choices).toEqual([choice]);
     expect(prepare).not.toHaveBeenCalled(); expect(dispose).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.get('old')).toBe(incumbent);
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    await session.selectWatchForwardSource('first', choice.id);
-    const preview = session.watchPreview('first')!;
+    await session.selectWatchForwardSource('first', fixtureAdd, choice.id);
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    const forwarding = session.confirmWatchPreview('first', preview);
+    const forwarding = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(prepare).toHaveBeenCalledWith(choice.id, expect.any(AbortSignal), undefined);
@@ -16674,7 +16820,7 @@ test('explicit file forwarding publishes the selected direct URL and retains the
     await forwarding;
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media).toBeInstanceOf(PageSuppliedMedia);
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media.retainedByteSource).toEqual(byteSource);
-    expect(dispose).not.toHaveBeenCalled(); expect(session.watchPage('first')).toBeUndefined();
+    expect(dispose).not.toHaveBeenCalled(); expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -16688,13 +16834,13 @@ test.each(['file', 'hls'] as const)('portable %s choice prepares main playback b
   vi.spyOn(HTMLVideoMedia.prototype, 'ready').mockImplementationOnce(() => new Promise(resolve => { loaded = resolve; }));
   vi.spyOn(page, 'read').mockResolvedValue({ position: 17, paused: false, rate: 1.5, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] });
   try {
-    await session.selectWatchPage('first', candidateId);
-    const selecting = session.selectWatchBrowserSource('first', choice.id);
+    await session.selectWatchPage('first', fixtureAdd, candidateId);
+    const selecting = session.selectWatchBrowserSource('first', fixtureAdd, choice.id);
     expect(commit).not.toHaveBeenCalled(); expect(dispose).not.toHaveBeenCalled();
     loaded(); await selecting;
-    const preview = session.watchPreview('first')!;
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
-    await session.confirmWatchPreview('first', preview);
+    await session.confirmWatchPreview('first', fixtureAdd, preview);
     expect(commit.mock.calls[0]?.[2]).toBe(preview);
     expect(video.currentTime).toBe(17); expect(video.playbackRate).toBe(1.5); expect(video.paused).toBe(true);
   } finally { session.close(); }
@@ -16708,7 +16854,7 @@ test('webpage source discovery waits for loaded media and cancellation releases 
   const read = vi.spyOn(page, 'read').mockImplementation(async () => ({ position: 0, paused: true, rate: 1, duration: 60,
     readyState, ended: false, buffered: [] }));
   try {
-    const selecting = session.selectWatchPage('first', candidateId);
+    const selecting = session.selectWatchPage('first', fixtureAdd, candidateId);
     await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
     expect(discover).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
@@ -16716,14 +16862,14 @@ test('webpage source discovery waits for loaded media and cancellation releases 
     page.receive({ type: 'page_sample', pageId: page.id, candidateId, event: 'loadeddata' });
     await expect(selecting).resolves.toBe(false);
     expect(discover).toHaveBeenCalledOnce();
-    expect(session.watchPage('first')?.watchSources?.choices).toEqual(choices);
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.choices).toEqual(choices);
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
 
     readyState = 0; read.mockClear(); discover.mockClear();
-    const preparing = session.selectWatchPage('first', candidateId);
+    const preparing = session.selectWatchPage('first', fixtureAdd, candidateId);
     const cancelled = expect(preparing).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
-    await session.cancelScreenSelection('first');
+    await session.cancelScreenSelection('first', fixtureAdd);
     await cancelled;
     readyState = 2;
     page.receive({ type: 'page_sample', pageId: page.id, candidateId, event: 'loadeddata' });
@@ -16731,7 +16877,7 @@ test('webpage source discovery waits for loaded media and cancellation releases 
     expect(discover).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
     expect(dispose).toHaveBeenCalledOnce();
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -16753,14 +16899,14 @@ test.each([false, true])('cancelled source discovery cannot restore the candidat
       page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
         candidates: [{ pageURL: page.url, id: candidateId, title: 'Direct video', url: 'https://media.test/no-cors.mp4', duration: 60 }] });
     }
-    const selecting = session.selectWatchPage('first', candidateId);
+    const selecting = session.selectWatchPage('first', fixtureAdd, candidateId);
     const cancelled = expect(selecting).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(answer).toBeDefined());
-    expect(session.watchPage('first')?.watchSources).toBeDefined();
-    await session.cancelScreenSelection('first');
+    expect(session.watchPage('first', fixtureAdd)?.watchSources).toBeDefined();
+    await session.cancelScreenSelection('first', fixtureAdd);
     answer({ choices: [{ id: crypto.randomUUID(), order: 0, displayURL: 'https://media.test/late.m3u8', name: 'Late', format: 'hls' }], indexedCandidates: [], byteSource: null });
     await cancelled;
-    expect(session.watchPage('first')).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
     expect(commit).not.toHaveBeenCalled();
     expect(dispose).toHaveBeenCalledOnce();
     expect(session.getSnapshot().watchPlayers.get(activity.id)).toBe(existing);
@@ -16776,16 +16922,16 @@ test.each(['cancel', 'page-close'] as const)('failed direct-source discovery ret
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ pageURL: page.url, id: candidateId, title: 'Direct video', url: choice.displayURL, duration: 60 }] });
-    await expect(session.selectWatchPage('first', candidateId)).rejects.toThrow('watch_source_inspection_unavailable');
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId)).rejects.toThrow('watch_source_inspection_unavailable');
     expect(discover).toHaveBeenCalledOnce();
     page.receive({ type: 'page_media_changed', pageId: page.id });
     await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
-    if (retirement === 'cancel') await session.cancelScreenSelection('first');
+    if (retirement === 'cancel') await session.cancelScreenSelection('first', fixtureAdd);
     else page.receive({ type: 'page_closed', pageId: page.id });
     page.receive({ type: 'page_media_changed', pageId: page.id });
     await Promise.resolve(); await Promise.resolve();
     expect(discover).toHaveBeenCalledTimes(2); expect(commit).not.toHaveBeenCalled();
-    expect(dispose).toHaveBeenCalledOnce(); expect(session.watchPage('first')).toBeUndefined();
+    expect(dispose).toHaveBeenCalledOnce(); expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -16931,13 +17077,13 @@ test("review capability downgrade retains active Native source and resets a diff
     await rejection;
     expect(session.getSnapshot().externalScreenInputAvailable).toBe(true);
     await expect(list(app, strong)).resolves.toEqual(strong); session.setEncodingExecution("software");
-    const starting = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture")); const publicationId=app.sent.at(-1)!.publicationId;
     app.receive({id:app.sent.at(-1)!.id,result:{captureId:crypto.randomUUID(),sessionId:crypto.randomUUID(),codec:"h264"}});
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture")); app.receive({id:app.sent.at(-1)!.id,result:null}); await starting;
-    const selection=session.nativeCaptureSelection("first"); expect(selection?.current).toBe(true);
+    const selection=session.nativeCaptureSelection("first", fixtureAdd); expect(selection?.current).toBe(true);
     await expect(list(app,{...weak,sources:[],codecs:[]})).resolves.toEqual({...weak,sources:[],codecs:[]});
-    expect(session.nativeCaptureSelection("first")).toEqual(selection); expect(app.sent.some(c=>c.type==="stop_capture")).toBe(false);
+    expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual(selection); expect(app.sent.some(c=>c.type==="stop_capture")).toBe(false);
     expect(session.getSnapshot().encodingExecution).toBe("auto");
     expect(session.screenEncodingExecution(publicationId as string)).toBe("software");
     expect(session.getSnapshot().appConnected).toBe(true); expect(session.getSnapshot().error).toBeNull();
@@ -16948,12 +17094,12 @@ test("review capability downgrade retains active Native source and resets a diff
     await next.onopen?.(); next.receive({id:next.sent.at(-1)!.id,result:null}); await connecting;
     expect(session.getSnapshot().pagePlayer).toBe(false); expect(session.getSnapshot().externalScreenInputAvailable).toBe(false);
     await expect(list(next,weak)).resolves.toEqual(weak);
-    const selecting=session.startNativeScreen("first",{ target: weak.sources[0]!, audio: false, showCaptureBorder: false }).catch(e=>e);
+    const selecting=session.startNativeScreen("first", secondShare, { target: weak.sources[0]!, audio: false, showCaptureBorder: false }).catch(e=>e);
     await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("prepare_capture"));
     expect(next.sent.at(-1)?.encodingExecution).toBe("auto");
-    expect(session.nativeCaptureRequest("first")).toBeUndefined(); // Old App's activation URL did not leak.
+    expect(session.nativeCaptureRequest("first", secondShare)).toBeUndefined(); // Old App's activation URL did not leak.
     next.close(); expect(await selecting).toMatchObject({message:"app_disconnected"});
-    await vi.waitFor(()=>expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
+    await vi.waitFor(()=>expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
     expect(session.getSnapshot().appConnected).toBe(false);
   } finally { session.close(); }
 });
@@ -16965,17 +17111,17 @@ test("review pending Native picker disconnect retires only that attempt and a ne
   const catalog={sources:[target],codecs:["h264"],softwareEncodingCodecs:[],videoAdaptation:true,processAudio:false,processAudioExclusion:false,systemAudio:true,captureBorderControl:false,activationURL:"intent://media#Intent;scheme=piik;package=tv.piik.android.test;end"};
   async function connect(socket:ChannelSocket){await socket.onopen?.();socket.receive({id:socket.sent.at(-1)!.id,result:null});await vi.waitFor(()=>expect(session.getSnapshot().appConnected).toBe(true));}
   try {await connect(app);const listing=session.nativeSources();await vi.waitFor(()=>expect(app.sent.at(-1)?.type).toBe("targets"));app.receive({id:app.sent.at(-1)!.id,result:catalog});await listing;
-    const pending=session.startNativeScreen("first",{ target, audio: false, showCaptureBorder: false }).catch(e=>e);await vi.waitFor(()=>expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
+    const pending=session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(e=>e);await vi.waitFor(()=>expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const captureId = crypto.randomUUID();
     app.receive({ type: "picker_ready", requestId: app.sent.at(-1)!.id, captureId });
-    expect(session.nativeCaptureRequest("first")?.activationURL).toContain(`media/${captureId}#Intent`);app.close();expect(await pending).toMatchObject({message:"app_disconnected"});
-    expect(session.nativeCaptureRequest("first")).toBeUndefined();expect(session.nativeCaptureSelection("first")).toBeUndefined();
-    await vi.waitFor(()=>expect(session.getSnapshot().pending.has("screen:first")).toBe(false));session.clearError();
+    expect(session.nativeCaptureRequest("first", fixtureAdd)?.activationURL).toContain(`media/${captureId}#Intent`);app.close();expect(await pending).toMatchObject({message:"app_disconnected"});
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();expect(session.nativeCaptureSelection("first", fixtureAdd)).toBeUndefined();
+    await vi.waitFor(()=>expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(false));session.clearError();
     const reconnect=session.activateApp();await vi.waitFor(()=>expect(ChannelSocket.current).not.toBe(app));const next=ChannelSocket.current;await connect(next);await reconnect;
     const listing2=session.nativeSources();await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("targets"));next.receive({id:next.sent.at(-1)!.id,result:catalog});await listing2;
-    const retry=session.startNativeScreen("first",{ target, audio: false, showCaptureBorder: false });await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("prepare_capture"));next.receive({id:next.sent.at(-1)!.id,result:{captureId:crypto.randomUUID(),sessionId:crypto.randomUUID(),codec:"h264"}});
+    const retry=session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false });await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("prepare_capture"));next.receive({id:next.sent.at(-1)!.id,result:{captureId:crypto.randomUUID(),sessionId:crypto.randomUUID(),codec:"h264"}});
     await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("commit_retained_capture"));next.receive({id:next.sent.at(-1)!.id,result:null});await retry;
-    expect(session.nativeCaptureSelection("first")).toMatchObject({target,current:true});expect(session.getSnapshot().error).toBeNull();
+    expect(session.nativeCaptureSelection("first", fixtureAdd)).toMatchObject({target,current:true});expect(session.getSnapshot().error).toBeNull();
   } finally{session.close();}
 });
 
@@ -17384,10 +17530,10 @@ test.each(["sources", "share-page", "watch-page", "external", "capture"] as cons
   socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
   const begin = {
     sources: () => session.nativeSources(reader.signal),
-    "share-page": () => session.prepareWatchPage("first", activity.source.url),
-    "watch-page": () => session.prepareWatchPage("first", activity.source.url, activity.id),
-    external: () => session.startExternalScreen("first"),
-    capture: () => session.startNativeScreen("first", { target: { kind: "display", sourceId: "1", title: "Owned fixture" }, audio: false, showCaptureBorder: false }),
+    "share-page": () => session.prepareWatchPage("first", fixtureAdd, activity.source.url),
+    "watch-page": () => session.prepareWatchPage("first", activity.id, activity.source.url),
+    external: () => session.startExternalScreen("first", fixtureAdd),
+    capture: () => session.startNativeScreen("first", fixtureAdd, { target: { kind: "display", sourceId: "1", title: "Owned fixture" }, audio: false, showCaptureBorder: false }),
   };
   const result = begin[kind]().catch(error => error);
   try {
@@ -17396,11 +17542,11 @@ test.each(["sources", "share-page", "watch-page", "external", "capture"] as cons
     await first.onopen?.();
     const hello = first.sent.at(-1)!.id;
     expect(first.sent.map(command => command.type)).toEqual(["hello"]);
-    const pendingKey = kind === "watch-page" ? `watch-video:${activity.id}` : kind === "sources" ? undefined : "screen:first";
+    const pendingKey = kind === "watch-page" ? `watch-video:${activity.id}` : kind === "sources" ? undefined : sourceActionKey("first", fixtureAdd);
     if (pendingKey) expect(session.getSnapshot().pending.has(pendingKey)).toBe(true);
     if (kind === "sources") reader.abort();
     else if (kind === "watch-page") session.cancelWatchPage(activity.id);
-    else await session.cancelScreenSelection("first");
+    else await session.cancelScreenSelection("first", fixtureAdd);
     await vi.waitFor(() => expect(first.readyState).toBe(3), { timeout: 200 });
     expect(await result).toMatchObject({ name: "AbortError" });
     if (pendingKey) expect(session.getSnapshot().pending.has(pendingKey)).toBe(false);
@@ -17467,18 +17613,18 @@ test("cancelling the picker releases its gesture-activated audio context", async
     createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
   });
   session.setVideoCodecMode("vp8");
-  const starting = session.startScreen("first").catch(error => error);
+  const starting = session.startScreen("first", fixtureAdd).catch(error => error);
   try {
-    expect(session.browserCapturePreparation("first")).toBe("picker");
+    expect(session.browserCapturePreparation("first", fixtureAdd)).toBe("picker");
     expect(resume).toHaveBeenCalledOnce();
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", fixtureAdd);
     grant(source);
     await vi.waitFor(() => expect(video.stop).toHaveBeenCalledOnce(), { timeout: 150 });
     expect(await starting).toMatchObject({ name: "AbortError" });
     expect(audio.stop).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledOnce();
-    expect(session.getSnapshot().pending.has("screen:first")).toBe(false);
-    expect(session.browserCapturePreparation("first")).toBeUndefined();
+    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(false);
+    expect(session.browserCapturePreparation("first", fixtureAdd)).toBeUndefined();
     expect(socket.sent.some(command => command.type === "publish")).toBe(false);
   } finally { session.close(); }
 });
@@ -17491,7 +17637,7 @@ test("revoked access retires a Browser capture awaiting its first publish confir
   session.setVideoCodecMode("vp8");
   try {
     const issued = nextSocketCommand(socket, "publish");
-    const result = session.startScreen("first").catch(error => error);
+    const result = session.startScreen("first", fixtureAdd).catch(error => error);
     const publish = await issued;
     const id = (publish.publication as { id: string }).id;
     const snapshot = session.getSnapshot().state!;
@@ -17518,10 +17664,10 @@ test("capture stage diagnostics distinguish an unanswered picker and stop a late
   const getDisplayMedia = vi.fn(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
   const codec = vi.spyOn(codecPreflight, "preferredVideoCodecForTrack");
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
-  const starting = session.startScreen("first").catch(error => error);
+  const starting = session.startScreen("first", fixtureAdd).catch(error => error);
   try {
     expect(events).toEqual([{ stage: "display", outcome: "started" }]);
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", fixtureAdd);
     expect(await starting).toMatchObject({ name: "AbortError" });
     expect(events.map(({ stage, outcome }) => [stage, outcome])).toEqual([["display", "started"], ["display", "cancelled"]]);
     grant(source); await vi.waitFor(() => expect(video.stop).toHaveBeenCalledOnce());
@@ -17554,9 +17700,9 @@ test.each([true, false])("capture publishes after the picker answers (mixer resu
     createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
   });
   session.setVideoCodecMode("auto");
-  const starting = session.startScreen("first").catch(error => error);
+  const starting = session.startScreen("first", fixtureAdd).catch(error => error);
   try {
-    expect(session.browserCapturePreparation("first")).toBe("picker");
+    expect(session.browserCapturePreparation("first", fixtureAdd)).toBe("picker");
     expect(resume).toHaveBeenCalledOnce();
     expect(close).not.toHaveBeenCalled();
     if (mixerResumed) finishResume();
@@ -17686,14 +17832,14 @@ test.each([
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const sharing = session.startScreen("first");
+    const sharing = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as {
       id: string;
     };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await sharing;
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     app.receive({
       id: app.sent.at(-1)!.id,
@@ -17707,14 +17853,14 @@ test.each([
       error: value.error,
       ...(value.format ? { unsupportedVideoFormat: value.format } : {}),
     });
-    expect(session.externalInput("first")).toMatchObject({ state: "error", error: value.error });
+    expect(session.externalInput("first", fixtureScreen)).toMatchObject({ state: "error", error: value.error });
     expect(session.getSnapshot().streams.get(publication.id)).toBe(stream);
     expect(video.stop).not.toHaveBeenCalled();
     expect(session.getSnapshot().appConnected).toBe(true);
     expect(session.getSnapshot().connection).toBe("connected");
     expect(session.getSnapshot().error).toBeNull();
     expect(socket.sent.some((c) => c.type === "unpublish")).toBe(false);
-    const input = session.externalInput("first")!;
+    const input = session.externalInput("first", fixtureScreen)!;
     const presentation = channelErrorPresentation(
       input.error ?? null,
       (key) => key,
@@ -17747,18 +17893,18 @@ test("cancelled pending OBS prepare ignores its late acknowledgement and Native 
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const sharing = session.startScreen("first");
+    const sharing = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as {
       id: string;
     };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await sharing;
-    const opening = session.startExternalScreen("first"),
+    const opening = session.startExternalScreen("first", fixtureScreen),
       cancelled = expect(opening).rejects.toMatchObject({ name: "AbortError" });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     const preparing = app.sent.at(-1)!;
-    const cancel = session.cancelScreenSelection("first");
+    const cancel = session.cancelScreenSelection("first", fixtureScreen);
     expect(app.sent.at(-1)?.type).toBe("cancel_external_input");
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await cancel;
@@ -17775,7 +17921,7 @@ test("cancelled pending OBS prepare ignores its late acknowledgement and Native 
       sessionId: crypto.randomUUID(),
       codec: "h264",
     });
-    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
     expect(video.stop).not.toHaveBeenCalled();
     expect(session.getSnapshot().streams.get(publication.id)).toBe(stream);
     expect(socket.sent.some((c) => c.type === "unpublish")).toBe(false);
@@ -17801,25 +17947,25 @@ test("stopping an uncommitted OBS permit must leave its incumbent Browser pictur
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const sharing = session.startScreen("first");
+    const sharing = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as {
       id: string;
     };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await sharing;
-    expect(session.browserCapturePreparation("first")).toBeUndefined();
-    const opening = session.startExternalScreen("first");
-    expect(session.browserCapturePreparation("first")).toBeUndefined();
+    expect(session.browserCapturePreparation("first", fixtureAdd)).toBeUndefined();
+    const opening = session.startExternalScreen("first", fixtureScreen);
+    expect(session.browserCapturePreparation("first", fixtureScreen)).toBeUndefined();
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     app.receive({
       id: app.sent.at(-1)!.id,
       result: { endpoint: "http://127.0.0.1:8793/whip/owned", token: "synthetic-whip-token" },
     });
     await opening;
-    expect(session.browserCapturePreparation("first")).toBeUndefined();
+    expect(session.browserCapturePreparation("first", fixtureScreen)).toBeUndefined();
     // ChannelShareControl passes this exact onStop callback to the actual OBS card.
-    const stopping = session.cancelExternalScreen("first");
+    const stopping = session.cancelExternalScreen("first", fixtureScreen);
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     const unpublish = socket.sent.findLast((c) => c.type === "unpublish");
     if (unpublish) socket.receive({ type: "reply", requestId: unpublish.requestId, result: { type: "done" } });
@@ -17836,7 +17982,7 @@ test("stopping an uncommitted OBS permit must leave its incumbent Browser pictur
       sessionId: crypto.randomUUID(),
       codec: "h264",
     });
-    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
     expect(video.stop).not.toHaveBeenCalled();
     const end = session.stopScreen(publication.id);
     const stopped = socket.sent.findLast((c) => c.type === "unpublish")!;
@@ -17861,7 +18007,7 @@ test("cancelling an armed OBS B retains the exact active Native capture A", asyn
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const sharing = session.startNativeScreen("first", { target: {
+    const sharing = session.startNativeScreen("first", fixtureAdd, { target: {
       kind: "display",
       sourceId: "owned-display",
       title: "Owned A",
@@ -17875,19 +18021,19 @@ test("cancelling an armed OBS B retains the exact active Native capture A", asyn
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await sharing;
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     app.receive({
       id: app.sent.at(-1)!.id,
       result: { endpoint: "http://127.0.0.1:8793/whip/owned", token: "synthetic-whip-token" },
     });
     await opening;
-    const stopping = session.cancelExternalScreen("first");
+    const stopping = session.cancelExternalScreen("first", fixtureScreen);
     expect(app.sent.at(-1)?.type).toBe("cancel_external_input");
     app.receive({ type: "external_input_state", publicationId, state: "closed" });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await stopping;
-    expect(session.nativeCaptureSelection("first")?.current).toBe(true);
+    expect(session.nativeCaptureSelection("first", fixtureScreen)?.current).toBe(true);
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     const linked = (
       session as unknown as {
@@ -17899,7 +18045,7 @@ test("cancelling an armed OBS B retains the exact active Native capture A", asyn
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await controls;
     expect(app.sent.some((c) => c.type === "stop_capture")).toBe(false);
-    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
     expect(session.getSnapshot().appConnected).toBe(true);
   } finally {
     session.close();
@@ -17919,7 +18065,7 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({
@@ -17947,7 +18093,7 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
       sessionId: nativeSession,
       codec: "h264",
     });
-    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
     const b = crypto.randomUUID();
     app.receive({
       type: "external_input_state",
@@ -17960,7 +18106,7 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
     await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", captureId: b }));
     const committing = app.sent.at(-1)!;
     const commandCount = app.sent.length;
-    await session.cancelExternalScreen("first");
+    await session.cancelExternalScreen("first", fixtureScreen);
     expect(app.sent).toHaveLength(commandCount);
     app.receive({
       type: "external_input_state",
@@ -17972,8 +18118,8 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
     });
 
     app.receive({ id: committing.id, error: "capture_cancelled" });
-    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
-    expect(session.externalInput("first")).toMatchObject({ state: "live", captureId: a });
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
+    expect(session.externalInput("first", fixtureScreen)).toMatchObject({ state: "live", captureId: a });
     expect(app.sent.some((c) => c.type === "stop_capture")).toBe(false);
     expect(socket.sent.some((c) => c.type === "unpublish")).toBe(false);
     expect(session.getSnapshot().error).toBeNull();
@@ -18006,12 +18152,12 @@ test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
       await app.onopen?.();
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-      const arming = session.startExternalScreen("first");
+      const arming = session.startExternalScreen("first", fixtureAdd);
       await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
       const { publicationId, id } = app.sent.at(-1)!;
       app.receive({ id, result: { endpoint: "http://127.0.0.1:8793/whip/fixture", token: "fixture" } });
       await arming;
-      const selecting = session.startScreen("first").catch(error => error);
+      const selecting = session.startScreen("first", fixtureScreen).catch(error => error);
       await vi.waitFor(() => expect(picker).toHaveBeenCalled());
       const captureId = crypto.randomUUID(), sessionId = crypto.randomUUID();
       app.receive({ type: "external_input_state", publicationId, state: "prepared", captureId, sessionId, codec: "h264" });
@@ -18027,7 +18173,7 @@ test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
         await selecting;
         expect(session.getSnapshot().streams.get(publicationId as string)).toBe(stream);
       } else {
-        if (outcome === "cancel picker") await session.cancelScreenSelection("first");
+        if (outcome === "cancel picker") await session.cancelScreenSelection("first", fixtureScreen);
         if (outcome === "retire OBS") app.receive({ type: "external_input_state", publicationId, state: "closed" });
         dismiss(new DOMException("Cancelled", "NotAllowedError"));
         await selecting;
@@ -18035,12 +18181,12 @@ test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
           await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", captureId }));
           app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "h264" });
           app.receive({ id: app.sent.at(-1)!.id, result: null });
-          await vi.waitFor(() => expect(session.sourceSelectionCommitting("first")).toBe(false));
-          expect(session.externalInput("first")).toMatchObject({ state: "live", captureId });
+          await vi.waitFor(() => expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false));
+          expect(session.externalInput("first", fixtureScreen)).toMatchObject({ state: "live", captureId });
           return;
         }
       }
-      expect(session.externalInput("first")).toBeUndefined();
+      expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
       expect(app.sent.some(command => command.type === "commit_capture")).toBe(false);
     } finally { session.close(); }
   },
@@ -18061,7 +18207,7 @@ test.each(["cancel screen", "reject then OBS ready", "OBS ready then reject"] as
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({
@@ -18069,19 +18215,19 @@ test.each(["cancel screen", "reject then OBS ready", "OBS ready then reject"] as
       result: { endpoint: "http://127.0.0.1:8793/whip/owned", token: "synthetic-whip-token" },
     });
     await opening;
-    const original = session.externalInput("first");
-    const selecting = session.startNativeScreen("first", { target: { kind: "display", sourceId: "owned-native-B", title: "Owned Native B" }, audio: false, showCaptureBorder: false });
+    const original = session.externalInput("first", fixtureAdd);
+    const selecting = session.startNativeScreen("first", fixtureScreen, { target: { kind: "display", sourceId: "owned-native-B", title: "Owned Native B" }, audio: false, showCaptureBorder: false });
     const rejected = expect(selecting).rejects.toMatchObject(order === "cancel screen" ? { name: "AbortError" } : { message: "capture_pending" });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const preparing = app.sent.at(-1)!;
     if (order === "cancel screen") {
-      const cancel = session.cancelScreenSelection("first");
+      const cancel = session.cancelScreenSelection("first", fixtureScreen);
       expect(app.sent.at(-1)).toMatchObject({ type: "cancel_capture", publicationId });
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       await cancel;
       app.receive({ id: preparing.id, error: "capture_cancelled" });
       await rejected;
-      expect(session.externalInput("first")).toEqual(original);
+      expect(session.externalInput("first", fixtureScreen)).toEqual(original);
       expect(session.getSnapshot().error).toBeNull();
     } else {
       const ready = { type: "external_input_state", state: "prepared", publicationId, captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" };
@@ -18092,8 +18238,8 @@ test.each(["cancel screen", "reject then OBS ready", "OBS ready then reject"] as
       await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", captureId: ready.captureId }));
       app.receive({ ...ready, state: "live" });
       app.receive({ id: app.sent.at(-1)!.id, result: null });
-      await vi.waitFor(() => expect(session.sourceSelectionCommitting("first")).toBe(false));
-      expect(session.externalInput("first")).toMatchObject({ state: "live", captureId: ready.captureId });
+      await vi.waitFor(() => expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false));
+      expect(session.externalInput("first", fixtureScreen)).toMatchObject({ state: "live", captureId: ready.captureId });
       expect(app.sent.some(command => command.type === "cancel_capture")).toBe(false);
     }
     expect(app.sent.some((c) => c.type === "cancel_external_input")).toBe(false);
@@ -18116,7 +18262,7 @@ test("explicit OBS input cancellation leaves a different Native screen preparati
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({
@@ -18125,10 +18271,10 @@ test("explicit OBS input cancellation leaves a different Native screen preparati
     });
     await opening;
     const target = { kind: "display" as const, sourceId: "owned-native-B", title: "Owned Native B" },
-      selecting = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
+      selecting = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const preparing = app.sent.at(-1)!;
-    const cancelling = session.cancelExternalScreen("first");
+    const cancelling = session.cancelExternalScreen("first", fixtureScreen);
     expect(app.sent.at(-1)).toMatchObject({ type: "cancel_external_input", publicationId });
     app.receive({ type: "external_input_state", publicationId, state: "closed" });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
@@ -18138,8 +18284,8 @@ test("explicit OBS input cancellation leaves a different Native screen preparati
     await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_retained_capture", captureId }));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await selecting;
-    expect(session.nativeCaptureSelection("first")).toMatchObject({ target, current: true });
-    expect(session.externalInput("first")).toBeUndefined();
+    expect(session.nativeCaptureSelection("first", fixtureScreen)).toMatchObject({ target, current: true });
+    expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
     expect(app.sent.some((c) => c.type === "cancel_capture")).toBe(false);
     expect(app.sent.some((c) => c.type === "stop_capture")).toBe(false);
     expect(session.getSnapshot().error).toBeNull();
@@ -18165,14 +18311,14 @@ test("OBS commit blocks candidate cancellation across both source-transfer confi
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as {
       id: string;
     };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await starting;
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     app.receive({
       id: app.sent.at(-1)!.id,
@@ -18229,16 +18375,16 @@ test("OBS commit blocks candidate cancellation across both source-transfer confi
     const commit = app.sent.at(-1)!;
     const beforeCancel = {
       stage: "Core-confirmed-App-pending",
-      screenPending: session.getSnapshot().pending.has("screen:first"),
+      screenPending: session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen)),
       stopPending: session.getSnapshot().pending.has("stop:" + publication.id),
-      sourceSelectionCommitting: session.sourceSelectionCommitting("first"),
-      externalState: session.externalInput("first")?.state,
+      sourceSelectionCommitting: session.sourceSelectionCommitting("first", fixtureScreen),
+      externalState: session.externalInput("first", fixtureScreen)?.state,
       publishedOwnerIsB: session.getSnapshot().state!.publications[0].sessionId === native,
       oldAStreamRetained: session.getSnapshot().streams.get(publication.id) === stream,
       oldATrackStopped: vi.mocked(video.stop).mock.calls.length,
     };
     const commandCount = app.sent.length;
-    await session.cancelExternalScreen("first");
+    await session.cancelExternalScreen("first", fixtureScreen);
     expect(app.sent).toHaveLength(commandCount);
     app.receive({
       type: "external_input_state",
@@ -18249,11 +18395,11 @@ test("OBS commit blocks candidate cancellation across both source-transfer confi
       codec: "h264",
     });
     app.receive({ id: commit.id, result: null });
-    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
-    expect(session.sourceSelectionCommitting("first")).toBe(false);
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
+    expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false);
     const afterCancel = {
       stage: "committed-B-cancel-was-ignored",
-      externalPresent: !!session.externalInput("first"),
+      externalPresent: !!session.externalInput("first", fixtureScreen),
       publishedOwnerStillB: session.getSnapshot().state!.publications[0].sessionId === native,
       oldAStreamRetained: session.getSnapshot().streams.get(publication.id) === stream,
       oldATrackStopped: vi.mocked(video.stop).mock.calls.length,
@@ -18300,14 +18446,14 @@ test("external commit failure retires its committing selection while preserving 
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as {
       id: string;
     };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await starting;
-    const opening = session.startExternalScreen("first");
+    const opening = session.startExternalScreen("first", fixtureScreen);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_external_input"));
     app.receive({
       id: app.sent.at(-1)!.id,
@@ -18324,16 +18470,16 @@ test("external commit failure retires its committing selection while preserving 
     });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("transfer_source"));
     const transfer = socket.sent.at(-1)!;
-    expect(session.sourceSelectionCommitting("first")).toBe(true);
+    expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(true);
     const sent = app.sent.length;
-    await session.cancelExternalScreen("first");
+    await session.cancelExternalScreen("first", fixtureScreen);
     expect(app.sent).toHaveLength(sent);
     socket.receive({ type: "reply", requestId: transfer.requestId, result: { type: "error", code: "not_publication_owner" } });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("cancel_external_input"));
     app.receive({ type: "external_input_state", publicationId: publication.id, state: "closed" });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
-    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first")).toBe(false));
-    expect(session.sourceSelectionCommitting("first")).toBe(false);
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
+    expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false);
     expect(video.stop).not.toHaveBeenCalled();
     expect(session.getSnapshot().streams.get(publication.id)).toBe(stream);
     expect(app.sent.some((c) => c.type === "commit_capture")).toBe(false);
@@ -18376,19 +18522,19 @@ test("Browser capture feedback retires with the attempt while late grants leave 
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
   session.setVideoCodecMode("vp8");
   try {
-    const starting = session.startScreen("first");
+    const starting = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as { id: string };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await starting;
-    expect(session.browserCapturePreparation("first")).toBeUndefined();
-    const replacement = session.startScreen("first").catch(error => error);
-    expect(session.browserCapturePreparation("first")).toBe("picker");
-    await session.cancelScreenSelection("first");
+    expect(session.browserCapturePreparation("first", fixtureAdd)).toBeUndefined();
+    const replacement = session.startScreen("first", fixtureScreen).catch(error => error);
+    expect(session.browserCapturePreparation("first", fixtureScreen)).toBe("picker");
+    await session.cancelScreenSelection("first", fixtureScreen);
     expect(await replacement).toMatchObject({ name: "AbortError" });
-    expect(session.browserCapturePreparation("first")).toBeUndefined();
+    expect(session.browserCapturePreparation("first", fixtureScreen)).toBeUndefined();
     grant(remoteStream("owned-late", [late]));
     await vi.waitFor(() => expect(late.stop).toHaveBeenCalledOnce());
-    expect(session.browserCapturePreparation("first")).toBeUndefined();
+    expect(session.browserCapturePreparation("first", fixtureScreen)).toBeUndefined();
     expect(current.stop).not.toHaveBeenCalled();
     expect(session.getSnapshot().streams.get(publication.id)).toBe(original);
     expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(1);
@@ -18506,7 +18652,7 @@ test.each(['accepted', 'rejected'])('screen quality commits only after its poole
   session.setVideoCodecMode('vp8');
   session.setQuality(QUALITY_PROFILES['1080p30']);
   try {
-    const starting = session.startScreen('first');
+    const starting = session.startScreen('first', fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe('publish'));
     const request = socket.sent.at(-1)!;
     const publication = request.publication as { id: string; roomId: string; kind: 'screen'; source: ScreenSource; videoSettings: VideoSettings };
@@ -18938,21 +19084,21 @@ test.each(['direct', 'fallback'] as const)('late original-page confirmation afte
   const next = new appLink.AppPage(crypto.randomUUID(), 'https://video.test/new', async () => ({}), disposeNext, () => {});
   const app = (session as unknown as { app: appLink.ChannelApp }).app;
   try {
-    if (mode === 'fallback') await session.selectWatchPage('first', candidateId);
+    if (mode === 'fallback') await session.selectWatchPage('first', fixtureAdd, candidateId);
     let confirm!: () => void;
     vi.spyOn(page, 'select').mockImplementationOnce(() => new Promise<void>(resolve => { confirm = resolve; }));
-    const pending = mode === 'direct' ? session.selectWatchPage('first', candidateId, undefined, 'original-page')
-      : session.selectWatchBrowserSource('first', null);
-    await session.cancelScreenSelection('first');
+    const pending = mode === 'direct' ? session.selectWatchPage('first', fixtureAdd, candidateId, 'original-page')
+      : session.selectWatchBrowserSource('first', fixtureAdd, null);
+    await session.cancelScreenSelection('first', fixtureAdd);
     session.browse('second');
     vi.mocked(app.preparePage).mockResolvedValueOnce(next);
-    await session.prepareWatchPage('second', next.url);
+    await session.prepareWatchPage('second', secondShare, next.url);
     confirm();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(commit).not.toHaveBeenCalled();
     expect(dispose).toHaveBeenCalledOnce();
     expect(disposeNext).not.toHaveBeenCalled();
-    expect(session.watchPage('second')?.url).toBe(next.url);
+    expect(session.watchPage('second', secondShare)?.url).toBe(next.url);
   } finally { session.close(); }
 });
 
@@ -18962,14 +19108,14 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
   const { session, socket, page, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [choice], indexedCandidates: [], byteSource: null }));
   const bytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
   commit.mockRestore();
-  async function select(mode: "forward" | "original", current: appLink.AppPage, id: string) {
-    if (mode === "original") return session.selectWatchPage("first", id, undefined, "original-page");
+  async function select(target: SourceTarget, mode: "forward" | "original", current: appLink.AppPage, id: string) {
+    if (mode === "original") return session.selectWatchPage("first", target, id, "original-page");
     vi.spyOn(current, "prepareMedia").mockResolvedValue(bytes);
-    expect(await session.selectWatchPage("first", id, undefined, "choose-source")).toBe(false);
-    await session.selectWatchForwardSource("first", choice.id);
-    const preview = session.watchPreview("first")!;
+    expect(await session.selectWatchPage("first", target, id, "choose-source")).toBe(false);
+    await session.selectWatchForwardSource("first", target, choice.id);
+    const preview = session.watchPreview("first", target)!;
     expect(preview).toBeDefined();
-    return session.confirmWatchPreview("first", preview);
+    return session.confirmWatchPreview("first", target, preview);
   }
   async function confirm(count: number) {
     await vi.waitFor(() => expect(socket.sent.filter(c => c.type === "start_watch")).toHaveLength(count));
@@ -18983,7 +19129,7 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     return start;
   }
   try {
-    const initial = select(prior, page, candidateId);
+    const initial = select(fixtureAdd, prior, page, candidateId);
     const old = await confirm(1);
     await initial;
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, sessions: [...session.getSnapshot().state!.sessions, { ...session.getSnapshot().state!.sessions[0], id: bytes.sessionId }], watchActivities: [{
@@ -18996,11 +19142,11 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     const next = page;
     next.receive({ type: "page_share_requested", pageId: next.id });
     expect(opened).toHaveBeenCalledOnce();
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", fixtureWatch);
     expect(dispose).not.toHaveBeenCalled();
     next.receive({ type: "page_share_requested", pageId: next.id });
     expect(opened).toHaveBeenCalledTimes(2);
-    expect(session.watchPage("first")?.pageId).toBe(next.id);
+    expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(next.id);
     expect(session.watchPage("first", old.id as string)?.pageId).toBeUndefined();
     const otherId = crypto.randomUUID();
     const otherPageURL = "https://popup.test/next-video";
@@ -19009,14 +19155,14 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     ] });
     expect(page.selectedCandidateId).toBe(candidateId);
     vi.spyOn(page, "read").mockRejectedValueOnce(new Error("page_candidate_unavailable"));
-    await expect(session.selectWatchPage("first", otherId, undefined, "choose-source")).rejects.toThrow("page_candidate_unavailable");
-    expect(session.watchPage("first")?.pageId).toBe(next.id);
-    expect(session.watchPage("first")?.watchSources).toBeUndefined();
+    await expect(session.selectWatchPage("first", fixtureWatch, otherId, "choose-source")).rejects.toThrow("page_candidate_unavailable");
+    expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(next.id);
+    expect(session.watchPage("first", fixtureWatch)?.watchSources).toBeUndefined();
     expect(page.selectedCandidateId).toBe(candidateId);
     expect(session.getSnapshot().watchPlayers.has(old.id as string)).toBe(true);
-    expect(await session.selectWatchPage("first", otherId, undefined, "choose-source")).toBe(false);
+    expect(await session.selectWatchPage("first", fixtureWatch, otherId, "choose-source")).toBe(false);
     expect(page.selectedCandidateId).toBe(candidateId);
-    await session.cancelScreenSelection("first");
+    await session.cancelScreenSelection("first", fixtureWatch);
     expect(dispose).not.toHaveBeenCalled();
     next.receive({ type: "page_share_requested", pageId: next.id });
     await page.patch({ position: 5 }, page.selectedCandidateId);
@@ -19024,18 +19170,18 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "page_media_stop", candidateId: otherId }), expect.any(AbortSignal));
     expect(request.mock.calls.some(([cmd]) => cmd.type === "page_media_stop" && !("candidateId" in cmd))).toBe(false);
     const stage = (session as unknown as { stage(roomId: string): Stage }).stage("first");
-    const stale = stage.sourceSelection!;
-    await session.selectWatchPage("first", otherId, undefined, "choose-source");
-    await session.cancelScreenSelection("first");
+    const stale = stage.sourceSelection(fixtureWatch)!;
+    await session.selectWatchPage("first", fixtureWatch, otherId, "choose-source");
+    await session.cancelScreenSelection("first", fixtureWatch);
     next.receive({ type: "page_share_requested", pageId: next.id });
-    await session.selectWatchPage("first", otherId, undefined, "choose-source");
+    await session.selectWatchPage("first", fixtureWatch, otherId, "choose-source");
     const stops = () => request.mock.calls.filter(([cmd]) => cmd.type === "page_media_stop").length;
     const stopped = stops();
     stage.finishSelection(stale);
     expect(stops()).toBe(stopped);
-    expect(stage.sourceSelection?.pendingCandidateId).toBe(otherId);
+    expect(stage.sourceSelection(fixtureWatch)?.pendingCandidateId).toBe(otherId);
     const mode = prior === "forward" ? "original" : "forward";
-    const denied = select(mode, next, otherId);
+    const denied = select(fixtureWatch, mode, next, otherId);
     const failure = expect(denied).rejects.toThrow();
     await vi.waitFor(() => expect(socket.sent.filter(c => c.type === "start_watch")).toHaveLength(2));
     expect(page.selectedCandidateId).toBe(candidateId);
@@ -19044,12 +19190,12 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     await failure;
     expect(dispose).not.toHaveBeenCalled();
     expect(page.selectedCandidateId).toBe(candidateId);
-    expect(session.watchPage("first")?.pageId).toBe(next.id);
+    expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(next.id);
     expect(session.getSnapshot().watchPlayers.has(old.id as string)).toBe(true);
-    if (mode === "forward") await session.selectWatchForwardSource("first", session.watchPage("first")!.watchSources!.choices[0].id);
+    if (mode === "forward") await session.selectWatchForwardSource("first", fixtureWatch, session.watchPage("first", fixtureWatch)!.watchSources!.choices[0].id);
     const replacement = mode === "forward"
-      ? session.confirmWatchPreview("first", session.watchPreview("first")!)
-      : session.selectWatchBrowserSource("first", null);
+      ? session.confirmWatchPreview("first", fixtureWatch, session.watchPreview("first", fixtureWatch)!)
+      : session.selectWatchBrowserSource("first", fixtureWatch, null);
     const start = await confirm(3);
     await replacement;
     expect(start.replaceId).toBe(old.id);
@@ -19067,8 +19213,8 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     socket.receive({ type: "reply", roomId: "first", requestId: stop.requestId, result: { type: "done" } });
     await stopping;
     expect(dispose).not.toHaveBeenCalled();
-    expect(session.watchPage("first")?.pageId).toBe(next.id);
-    await session.cancelScreenSelection("first");
+    expect(session.watchPage("first", { kind: "watch", id: String(start.id) })?.pageId).toBe(next.id);
+    await session.cancelScreenSelection("first", { kind: "watch", id: String(start.id) });
     expect(dispose).toHaveBeenCalledOnce();
   } finally { session.close(); }
 });
@@ -19078,7 +19224,7 @@ test("stopping a borrowed-page replacement before confirmation keeps it retired"
   commit.mockRestore();
   let confirm!: (value: unknown) => void;
   try {
-    const initial = session.selectWatchPage("first", candidateId, undefined, "original-page");
+    const initial = session.selectWatchPage("first", fixtureAdd, candidateId, "original-page");
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "start_watch")).toBe(true));
     const old = socket.sent.findLast(command => command.type === "start_watch")!;
     socket.receive({ type: "reply", roomId: "first", requestId: old.requestId, result: { type: "watch_ready", serverTime: 1000 } });
@@ -19101,7 +19247,7 @@ test("stopping a borrowed-page replacement before confirmation keeps it retired"
     request.mockImplementation(command => command.type === "page_select"
       ? new Promise(resolve => { confirm = resolve; }) : respond(command));
     const listenSources = vi.spyOn(page, "listenMediaSources");
-    const replacing = session.selectWatchPage("first", nextId, undefined, "original-page");
+    const replacing = session.selectWatchPage("first", fixtureWatch, nextId, "original-page");
     const rejected = expect(replacing).rejects.toMatchObject({ name: "AbortError" });
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(2));
     const start = socket.sent.findLast(command => command.type === "start_watch")!;
@@ -19119,8 +19265,9 @@ test("stopping a borrowed-page replacement before confirmation keeps it retired"
     expect(listenSources).not.toHaveBeenCalled();
     expect(socket.sent.some(command => command.type === "update_watch" && command.id === start.id)).toBe(false);
     expect(socket.sent.filter(command => command.type === "stop_watch" && command.id === start.id)).toHaveLength(1);
-    expect(session.getSnapshot().watchPlayers.has(old.id as string)).toBe(true);
-    expect(dispose).not.toHaveBeenCalled();
+    // The room confirmed the replacement before local page selection finished.
+    expect(session.getSnapshot().watchPlayers.has(old.id as string)).toBe(false);
+    expect(dispose).toHaveBeenCalledOnce();
   } finally { session.close(); }
 });
 
@@ -19128,7 +19275,7 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
   const { session, socket, page, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
   const roomId = "first";
-  const select = (id: string) => session.selectWatchPage(roomId, id, undefined, "original-page");
+  const select = (target: SourceTarget, id: string) => session.selectWatchPage(roomId, target, id, "original-page");
   const waitForStart = async (count: number) => {
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(count));
     return socket.sent.findLast(command => command.type === "start_watch")!;
@@ -19150,7 +19297,7 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
     }] } });
   };
   try {
-    const starting = select(candidateId);
+    const starting = select(fixtureAdd, candidateId);
     const old = await waitForStart(1);
     confirm(old);
     await finishPlayback(old.id);
@@ -19180,7 +19327,7 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
         : respond(command));
 
     openPicker();
-    const selecting = select(nextId);
+    const selecting = select(fixtureWatch, nextId);
     const interrupted = failure === "page-closed" || failure === "host-signaling-loss";
     const lost = interrupted ? expect(selecting).rejects.toMatchObject({ name: "AbortError" })
       : expect(selecting).rejects.toThrow("watch_source_unavailable");
@@ -19197,7 +19344,7 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
       else {
         // An admitted participant keeps the last room activity while the writer's signaling recovers.
         snapshot(failed, false);
-        expect(session.sourceSelectionCommitting(roomId)).toBe(false);
+        expect(session.sourceSelectionCommitting(roomId, fixtureWatch)).toBe(false);
         expect(session.getSnapshot().state?.watchActivities.map(activity => activity.id)).toEqual([failed.id]);
         snapshot(failed);
         stopping = session.stopWatch(String(failed.id));
@@ -19209,7 +19356,7 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
       finishSelection(false);
       await lost;
       expect(session.getSnapshot().watchPlayers.has(String(failed.id))).toBe(false);
-      expect(session.watchPage(roomId)).toBeUndefined();
+      expect(session.watchPage(roomId, fixtureWatch)).toBeUndefined();
       expect(dispose).toHaveBeenCalledOnce();
       expect(socket.sent.filter(command => command.type === "stop_watch")).toHaveLength(1);
       return;
@@ -19230,8 +19377,9 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
     expect(socket.sent.some(command => command.type === "stop_watch" || command.type === "update_watch" && command.id === failed.id)).toBe(false);
 
     openPicker();
-    expect(session.watchPage(roomId)?.pageId).toBe(page.id);
-    const recovering = select(candidateId);
+    const failedWatch = { kind: "watch", id: String(failed.id) } as const;
+    expect(session.watchPage(roomId, failedWatch)?.pageId).toBe(page.id);
+    const recovering = select(failedWatch, candidateId);
     const next = await waitForStart(3);
     expect(next.replaceId).toBe(failed.id);
     confirm(next);
@@ -19280,7 +19428,7 @@ test('a watch that ends during source selection does not block the new share', a
   const readiness = new Promise<void>(resolve => { releaseReady = resolve; });
   const ready = vi.spyOn(HTMLVideoMedia.prototype, 'ready').mockImplementation(() => readiness);
   try {
-    const opening = session.startWatch('first', 'https://media.test/new.mp4').catch(error => error);
+    const opening = session.startWatch('first', fixtureAdd, 'https://media.test/new.mp4').catch(error => error);
     await vi.waitFor(() => expect(ready).toHaveBeenCalled());
     const stopping = session['stopWatchResource'](id, 'media-closed');
     const stop = socket.sent.findLast(command => command.type === 'stop_watch')!;
@@ -19443,7 +19591,7 @@ test('original-page navigation keeps the page and publishes its popup candidate 
     return start;
   };
   try {
-    const starting = session.selectWatchPage('first', candidateId, undefined, 'original-page');
+    const starting = session.selectWatchPage('first', fixtureAdd, candidateId, 'original-page');
     const old = await confirm(1); await starting;
     const base = structuredClone(session.getSnapshot().state!);
     base.sessions.push({ ...base.sessions[0], id: source.sessionId });
@@ -19470,12 +19618,12 @@ test('original-page navigation keeps the page and publishes its popup candidate 
     // Native's catalog still addresses root A until candidate B is selected after room confirmation.
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url, candidates: [nextCandidate] });
     page.receive({ type: 'page_share_requested', pageId: page.id });
-    await session.selectWatchPage('first', nextId, undefined, 'choose-source');
-    await session.cancelScreenSelection('first');
+    await session.selectWatchPage('first', fixtureWatch, nextId, 'choose-source');
+    await session.cancelScreenSelection('first', fixtureWatch);
     expect(dispose).not.toHaveBeenCalled();
     expect(session.getSnapshot().watchPlayers.get(String(old.id))).toBe(player);
     page.receive({ type: 'page_share_requested', pageId: page.id });
-    const changing = session.selectWatchPage('first', nextId, undefined, 'original-page');
+    const changing = session.selectWatchPage('first', fixtureWatch, nextId, 'original-page');
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(2));
     expect(page.url).not.toBe(nextURL);
     expect(page.selectedCandidateId).toBeUndefined();
@@ -19503,17 +19651,17 @@ test.each(['portable', 'forward'] as const)('a webpage without its own navigable
   try {
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ id: candidateId, pageURL: null, title: 'Local player', url: choice.displayURL, duration: 60 }] });
-    await expect(session.selectWatchPage('first', candidateId, undefined, 'original-page')).rejects.toThrow('watch_page_unavailable');
+    await expect(session.selectWatchPage('first', fixtureAdd, candidateId, 'original-page')).rejects.toThrow('watch_page_unavailable');
     expect(commit).not.toHaveBeenCalled(); expect(dispose).not.toHaveBeenCalled();
     expect(page.candidates).toHaveLength(1);
-    await session.selectWatchPage('first', candidateId, undefined, 'choose-source');
-    expect(session.watchPage('first')?.watchSources?.choices).toEqual([choice]);
+    await session.selectWatchPage('first', fixtureAdd, candidateId, 'choose-source');
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.choices).toEqual([choice]);
     commit.mockRestore();
-    await (mode === 'portable' ? session.selectWatchBrowserSource('first', choice.id) : session.selectWatchForwardSource('first', choice.id));
-    const preview = session.watchPreview('first')!;
+    await (mode === 'portable' ? session.selectWatchBrowserSource('first', fixtureAdd, choice.id) : session.selectWatchForwardSource('first', fixtureAdd, choice.id));
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
-    const publishing = session.confirmWatchPreview('first', preview);
+    const publishing = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(start.source).toEqual({ kind: 'website', mediaUrl: choice.displayURL });
@@ -19543,14 +19691,14 @@ test.each(['indexed', 'mpd'] as const)('opaque webpage forwarding does not requi
     // Its media URL stays private, while the App has an actual-shaped admitted byte grant.
     page.receive({ type: 'page_candidates', pageId: page.id, url: page.url,
       candidates: [{ id: candidateId, pageURL: null, title: 'Popup film', url: null, duration: 60 }] });
-    await session.selectWatchPage('first', candidateId, undefined, 'choose-source');
-    if (kind === 'mpd') await session.inspectWatchMpdSource('first', mpd.candidate.id, new AbortController().signal);
+    await session.selectWatchPage('first', fixtureAdd, candidateId, 'choose-source');
+    if (kind === 'mpd') await session.inspectWatchMpdSource('first', fixtureAdd, mpd.candidate.id, new AbortController().signal);
     let failure: unknown;
-    await (kind === 'indexed' ? session.selectWatchIndexedSource('first', video.candidate.id)
-      : session.selectWatchMpdSource('first', mpd.selected));
-    const preview = session.watchPreview('first')!;
+    await (kind === 'indexed' ? session.selectWatchIndexedSource('first', fixtureAdd, video.candidate.id)
+      : session.selectWatchMpdSource('first', fixtureAdd, mpd.selected));
+    const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
-    const publishing = session.confirmWatchPreview('first', preview).catch(error => { failure = error; });
+    const publishing = session.confirmWatchPreview('first', fixtureAdd, preview).catch(error => { failure = error; });
     await vi.waitFor(() => expect(failure !== undefined || socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     expect(failure).toBeUndefined();
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
@@ -19598,7 +19746,7 @@ test('an App viewer follows a locator-free successor through its byte grant and 
     confirmWatchJoinOrLeave(socket);
     socket.receive({ type: 'state', state: subscribed('peer', first) });
     await vi.waitFor(() => expect(session.getSnapshot().waitingWatchPages?.has(next.id)).toBe(false));
-    await expect(session.prepareWatchPage('first', 'https://ignored.test/', next.id)).rejects.toThrow('watch_page_unavailable');
+    await expect(session.prepareWatchPage('first', next.id, 'https://ignored.test/')).rejects.toThrow('watch_page_unavailable');
     expect(connect).not.toHaveBeenCalled(); expect(app.preparePage).not.toHaveBeenCalled();
     await expect(session.joinWatch(next.id, 'direct')).rejects.toThrow('watch_source_unavailable');
     const previous = session.getSnapshot().watchPlayers.get(next.id)!;
@@ -19632,7 +19780,7 @@ test.each(['while disconnected', 'before withdrawal confirmation'] as const)('or
   const ack = (connection: ChannelSocket, command: Record<string, unknown>, result: object = { type: 'done' }) =>
     connection.receive({ type: 'reply', roomId: 'first', requestId: command.requestId, result });
   try {
-    const starting = session.selectWatchPage('first', candidateId, undefined, 'original-page');
+    const starting = session.selectWatchPage('first', fixtureAdd, candidateId, 'original-page');
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     ack(socket, start, { type: 'watch_ready', serverTime: 1000 });
@@ -19750,19 +19898,19 @@ test("confirming an automatically prepared preview stops at the room's refusal a
   vi.spyOn(page, "prepareMedia").mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" });
   const starts = () => socket.sent.filter(command => command.type === "start_watch");
   try {
-    await session.startPageWatch("first", candidateId);
-    const preview = session.watchPreview("first")!;
+    await session.startPageWatch("first", fixtureAdd, candidateId);
+    const preview = session.watchPreview("first", fixtureAdd)!;
     expect(preview).toBeInstanceOf(PageSuppliedMedia);
     expect(starts()).toHaveLength(0);
-    const outcome = session.confirmWatchPreview("first", preview).catch(error => error);
+    const outcome = session.confirmWatchPreview("first", fixtureAdd, preview).catch(error => error);
     await vi.waitFor(() => expect(starts()).toHaveLength(1));
     socket.receive({ type: "reply", roomId: "first", requestId: starts()[0].requestId,
       result: { type: "error", code: "room_unavailable" } });
-    await vi.waitFor(() => expect(session.getSnapshot().pending.has("screen:first") && starts().length === 1).toBe(false));
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd)) && starts().length === 1).toBe(false));
     expect(starts()).toHaveLength(1);
     expect(await outcome).toMatchObject({message: "room_unavailable"});
     expect(socket.sent).not.toContainEqual(expect.objectContaining({ type: "stop_watch", id: starts()[0].id }));
-    expect(session.watchPage("first")?.pageId).toBe(page.id);
+    expect(session.watchPage("first", fixtureAdd)?.pageId).toBe(page.id);
   } finally { session.close(); }
 });
 test("a viewer explicitly switching automatic playback to the original App page retains that choice on media failure", async () => {
@@ -19780,8 +19928,8 @@ test("a viewer explicitly switching automatic playback to the original App page 
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
     const initial = session.joinWatch(activity.id);
     confirm(); await initial;
-    await session.prepareWatchPage("first", page.url, activity.id);
-    const selected = session.selectWatchPage("first", candidateId, activity.id);
+    await session.prepareWatchPage("first", activity.id, page.url);
+    const selected = session.selectWatchPage("first", activity.id, candidateId);
     await vi.waitFor(() => expect(joins()).toHaveLength(2));
     confirm(); await selected;
     const player = session.getSnapshot().watchPlayers.get(activity.id)!;
@@ -19802,15 +19950,15 @@ test('correcting an automatic source publishes only the previewed replacement', 
   const bytesB = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
   const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValueOnce({ ...bytesB, resourceId: crypto.randomUUID() }).mockResolvedValue(bytesB);
   try {
-    await session.startPageWatch('first', candidateId);
-    const original = session.watchPreview("first")!;
+    await session.startPageWatch('first', fixtureAdd, candidateId);
+    const original = session.watchPreview("first", fixtureAdd)!;
     expect(original.retainedByteSource?.resourceId).not.toBe(bytesB.resourceId);
-    await session.discardWatchPreview("first", original);
-    await session.selectWatchForwardSource("first", choice.id);
-    const preview = session.watchPreview("first")!;
+    await session.discardWatchPreview("first", fixtureAdd, original);
+    await session.selectWatchForwardSource("first", fixtureAdd, choice.id);
+    const preview = session.watchPreview("first", fixtureAdd)!;
     expect(preview.retainedByteSource).toEqual(bytesB);
     expect(socket.sent.some(c => c.type === 'start_watch')).toBe(false);
-    const started = session.confirmWatchPreview('first', preview);
+    const started = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(c => c.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(c => c.type === 'start_watch')!;
     expect(prepare).toHaveBeenCalledTimes(2);
@@ -19833,21 +19981,21 @@ test("switching a private reader waits for its stop before preparing the next re
   const { session, page, socket, candidateId } = await websiteSourceSelection(async () => ({ currentChoiceId: choices[0].id, choices, indexedCandidates: [], byteSource: null }));
   const prepare = vi.spyOn(page, "prepareMedia").mockImplementation(async () => ({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" }));
   try {
-    await session.startPageWatch("first", candidateId);
-    const original = session.watchPreview("first")!;
+    await session.startPageWatch("first", fixtureAdd, candidateId);
+    const original = session.watchPreview("first", fixtureAdd)!;
     let stopped!: () => void;
     const stop = vi.spyOn(page, "stopMedia").mockImplementationOnce(() => new Promise<void>(resolve => { stopped = resolve; }));
-    const replacing = session.selectWatchForwardSource("first", choices[1].id);
+    const replacing = session.selectWatchForwardSource("first", fixtureAdd, choices[1].id);
     await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
     expect(prepare).toHaveBeenCalledTimes(1);
     stopped();
     await replacing;
-    const current = session.watchPreview("first")!;
+    const current = session.watchPreview("first", fixtureAdd)!;
     expect(current.retainedByteSource?.resourceId).not.toBe(original.retainedByteSource?.resourceId);
-    await expect(session.confirmWatchPreview("first", original)).rejects.toThrow("watch_source_unavailable");
-    await session.discardWatchPreview("first", current);
+    await expect(session.confirmWatchPreview("first", fixtureAdd, original)).rejects.toThrow("watch_source_unavailable");
+    await session.discardWatchPreview("first", fixtureAdd, current);
     expect(stop).toHaveBeenCalledTimes(2);
-    expect(session.watchPreview("first")).toBeUndefined();
+    expect(session.watchPreview("first", fixtureAdd)).toBeUndefined();
     expect(socket.sent.some(command => command.type === "start_watch")).toBe(false);
   } finally { session.close(); }
 });
@@ -19863,7 +20011,7 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
   const starts = () => socket.sent.filter(command => command.type === "start_watch");
   const reply = (command: Record<string, unknown>, result: object) => socket.receive({ type: "reply", roomId: "first", requestId: command.requestId, result });
   try {
-    const opening = session.selectWatchPage("first", candidateId, undefined, "original-page");
+    const opening = session.selectWatchPage("first", fixtureAdd, candidateId, "original-page");
     await vi.waitFor(() => expect(starts()).toHaveLength(1));
     const old = starts()[0];
     const state = session.getSnapshot().state!;
@@ -19877,14 +20025,14 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
     vi.stubGlobal("window", new EventTarget());
     page.receive({ type: "page_share_requested", pageId: page.id });
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [candidateId,nextId].map(id => ({ id, title: id, pageURL: page.url, url: null, duration: 60 })) });
-    await session.startPageWatch("first", nextId);
-    const preview = session.watchPreview("first")!;
+    await session.startPageWatch("first", fixtureWatch, nextId);
+    const preview = session.watchPreview("first", fixtureWatch)!;
     expect(preview.retainedByteSource).toEqual(root);
     expect(starts()).toHaveLength(1);
     if (outcome === "cancel") {
-      await session.cancelScreenSelection("first");
+      await session.cancelScreenSelection("first", fixtureWatch);
     } else {
-      const refused = expect(session.confirmWatchPreview("first", preview)).rejects.toThrow("room_unavailable");
+      const refused = expect(session.confirmWatchPreview("first", fixtureWatch, preview)).rejects.toThrow("room_unavailable");
       await vi.waitFor(() => expect(starts()).toHaveLength(2));
       expect(starts()[1]).toMatchObject({ replaceId: old.id, byteSource: root });
       reply(starts()[1], { type: "error", code: "room_unavailable" });
@@ -19943,24 +20091,31 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const target = { kind: "display" as const, sourceId: "1", title: "Monitor" };
     const nativeSessionId = crypto.randomUUID();
-    const preparing = nextSocketCommand(app, "prepare_capture");
-    const sharing = session.startNativeScreen("first", { target, audio: false, showCaptureBorder: false });
-    const prepare = await preparing;
-    const publicationId = prepare.publicationId as string;
-    const captureId = crypto.randomUUID();
-    const committing = nextSocketCommand(app, "commit_retained_capture");
-    app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
-    const previewing = nextSocketCommand(socket, "subscribe");
-    app.receive({ id: (await committing).id, result: null });
-    const preview = await previewing;
-    socket.receive({ type: "reply", requestId: preview.requestId, result: { type: "done" } });
-    await sharing;
+    const startCapture = async (adding: SourceTarget, title: string) => {
+      const preparing = nextSocketCommand(app, "prepare_capture");
+      const sharing = session.startNativeScreen("first", adding, { target: { ...target, title }, audio: false, showCaptureBorder: false });
+      const prepare = await preparing;
+      expect(prepare.publicationId).toBe(adding.id);
+      const captureId = crypto.randomUUID();
+      const committing = nextSocketCommand(app, "commit_retained_capture");
+      app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
+      const previewing = nextSocketCommand(socket, "subscribe");
+      app.receive({ id: (await committing).id, result: null });
+      const preview = await previewing;
+      socket.receive({ type: "reply", requestId: preview.requestId, result: { type: "done" } });
+      await sharing;
+      return captureId;
+    };
+    const publicationId = fixtureAdd.id;
+    const captureId = await startCapture(fixtureAdd, "Monitor");
+    const hasSibling = outcome === "same publication";
+    if (hasSibling) await startCapture(secondShare, "Second monitor");
     const source = { audience: [], id: publicationId, roomId: "first", sessionId: nativeSessionId, userId: "self",
       kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false };
     socket.receive({ type: "state", ...PRODUCT_VERSION, state: { ...originalState,
       sessions: [...originalState.sessions, { ...originalState.sessions[0], id: nativeSessionId }],
-      publications: [source], subscriptions: [publicationId] } });
+      publications: hasSibling ? [source, { ...source, id: secondShare.id }] : [source], subscriptions: hasSibling ? [publicationId, secondShare.id] : [publicationId] } });
     vi.useFakeTimers();
     socket.close();
     await vi.advanceTimersByTimeAsync(elapsed);
@@ -19990,7 +20145,7 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
       const sourceSessionId = outcome === "rebound" ? nativeId : nativeSessionId;
       const state = { ...originalState, sessions: [
         { ...originalState.sessions[0], id: pageId }, { ...originalState.sessions[0], id: sourceSessionId },
-      ], publications: [{ ...source, id: activeId, sessionId: sourceSessionId }] };
+      ], publications: [{ ...source, id: activeId, sessionId: sourceSessionId }, ...(hasSibling ? [{ ...source, id: secondShare.id }] : [])] };
       replacement.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: pageId, state });
       if (outcome === "rebound") {
         app.receive(rebound);
@@ -20005,6 +20160,13 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
       replacement.receive({ type: "reply", requestId: previews[0].requestId, result: { type: "done" } });
       replacement.receive({ type: "state", ...PRODUCT_VERSION, state: { ...state, subscriptions: [activeId] } });
       expect(session.getSnapshot().state?.subscriptions).toContain(activeId);
+      if (hasSibling) {
+        expect(session.nativeCaptureSelection("first", { kind: "screen", id: secondShare.id })?.target.title).toBe("Second monitor");
+        expect(session.nativeCaptureSelection("first", fixtureScreen)?.target.title).toBe("Monitor");
+        const otherPreview = replacement.sent.filter(command => command.type === "subscribe" && command.publicationId === secondShare.id);
+        expect(otherPreview).toHaveLength(1);
+        replacement.receive({ type: "reply", requestId: otherPreview[0].requestId, result: { type: "done" } });
+      }
     }
     const rejected = session.stopScreen(activeId);
     app.receive({ id: app.sent.at(-1)!.id, error: "capture_unavailable" });
@@ -20020,7 +20182,8 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
     app.receive({ id: stop.id, result: null });
     await stopping;
     expect(session.getSnapshot().ownedScreens.has(activeId)).toBe(false);
-    expect(app.sent.filter(c => c.type === "prepare_capture")).toHaveLength(1);
+    expect(app.sent.filter(c => c.type === "prepare_capture")).toHaveLength(hasSibling ? 2 : 1);
+    if (hasSibling) expect(session.shareTargets("first")).toEqual([{ kind: "screen", id: secondShare.id }]);
   } finally { session.close(); }
 });
 
@@ -20046,7 +20209,7 @@ test("an idle App connection survives a site outage and starts a capture under a
       state: { ...original, sessions: [{ ...original.sessions[0], id: pageId }, { ...original.sessions[0], id: nativeId }] } });
 
     const preparing = nextSocketCommand(app, "prepare_capture");
-    const sharing = session.startNativeScreen("first", {
+    const sharing = session.startNativeScreen("first", fixtureAdd, {
       target: { kind: "display", sourceId: "1", title: "Monitor" }, audio: false, showCaptureBorder: false,
     });
     const prepare = await preparing;

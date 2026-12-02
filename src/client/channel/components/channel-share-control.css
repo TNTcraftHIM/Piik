@@ -7,6 +7,58 @@
 .c3-share-wait { max-width: 34ch; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .c3-share-failure { display: inline-flex; align-items: center; gap: 4px; }
 .c3-share-failure > .c3-settings-error { margin: 0; }
+.c3-share-dock, .c3-share-instance {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.c3-share-dock > .c3-share-feedback,
+.c3-share-dock > .c3-share-instance { max-width: 100%; }
+.c3-share-feedback[data-share-row] { gap: 2px 8px; }
+.c3-share-row-title {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+.c3-share-row-title strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--type-weight-strong);
+}
+:is(.c3-share-row-title, .c3-monitor-source, .c3-monitor-offer) strong.c3-numbered-share-title {
+  display: flex;
+  gap: .25em;
+  white-space: nowrap;
+}
+.c3-share-title-base { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.c3-share-feedback[data-share-row] .c3-share-actions .lr-btn.is-compact { --button-size: var(--control-dense-size); }
+.c3-share-dock[data-density="bar"] {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.c3-share-dock[data-density="bar"] > .c3-share-feedback[data-share-row] { max-inline-size: 12rem; }
+.c3-share-dock[data-density="bar"] > .c3-share-instance { max-inline-size: 16rem; }
+.c3-share-dock[data-density="rail"] { justify-items: center; max-width: 100%; }
+.c3-share-dock[data-density="rail"] > .c3-share-feedback[data-share-row] > .c3-share-row-title { text-align: center; }
+.c3-share-dock[data-density="rail"] > .c3-share-feedback[data-share-row] > .c3-share-actions { flex-direction: column; }
+.c3-share-dock[data-density="rail"] > .c3-share-list-trigger .lr-btn { width: var(--control-compact-size); padding: 0; }
+.c3-share-dock[data-density="rail"] > .c3-share-list-trigger svg { display: none; }
+.c3-share-list-trigger .lr-cap { font-variant-numeric: tabular-nums; }
+.c3-share-list {
+  width: min(320px, calc(100vw - 16px));
+  padding: 8px;
+  overflow: auto;
+}
+.c3-share-list:popover-open { display: grid; gap: 8px; }
+.c3-share-list .c3-share-actions { justify-content: start; }
+.c3-share-list > .c3-share-feedback[data-share-row] { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.c3-share-dock .c3-share-feedback[data-share-row] .c3-share-wait { margin: 0; }
 .c3-watch-forward-settings { padding: 16px 18px; }
 .c3-external-input, .c3-external-input-field { display: grid; gap: 10px; min-width: 0; }
 .c3-external-input p { margin: 0; font-size: 12px; line-height: 1.7; }

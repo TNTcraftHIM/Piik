@@ -7,7 +7,7 @@ import { participantColor } from "../components/living/participant-color";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
 import { screenVideoSettings } from "../media/quality";
-import type { ChannelController, ReceiveStage } from "../channel/types";
+import { sourceActionKey, WatchAddInterrupted, type ChannelController, type ReceiveStage, type SourceTarget } from "../channel/types";
 import { LONG_WAIT_MS } from "../ui/long-wait";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../channel/watch-page-media";
 import { roomCreationPolicySchema, type ChannelRoom, type RoomCreationPolicy, type WatchActivity } from "../channel/protocol";
@@ -96,8 +96,14 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [createdRooms, setCreatedRooms] = useState<ChannelRoom[]>([]);
   const [removedRooms, setRemovedRooms] = useState(new Set<string>());
   const extraRoomId = query.has("managed-rooms") ? "a20d8954-55fd-4ef9-bc98-f9d50f955ef7" : null;
-  const [sharingRoom, setSharingRoom] = useState<string | null>(nativePauseRejected ? "friday" : null);
+  const longShareTitle = zh ? "周五和朋友一起看电影的共享画面" : "A shared evening with friends and a very long source name";
+  const [startedScreens, setStartedScreens] = useState<{ id: string; roomId: string; source: { kind: string; name: string | null } }[]>(() =>
+    query.has("multi-share") ? [
+      { id: "sample-share-1", roomId: "friday", source: { kind: "screen", name: longShareTitle } },
+      { id: "sample-share-2", roomId: "friday", source: { kind: "window", name: longShareTitle } },
+    ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
   const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
+  const interruptedWatchId = useRef<string>(undefined);
   const watchOnly = query.has("watch-only");
   const [watchActivity, setWatchActivity] = useState<WatchActivity | null>(() => {
     const activity = sampleWatch(watchMode);
@@ -115,7 +121,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   };
   const [pageSample, setPageSample] = useState<ReturnType<ChannelController["watchPage"]>>();
   const [capturePendingSample, setCapturePendingSample] = useState(() => query.has("share-pending"));
-  const [browserSourcePending, setBrowserSourcePending] = useState<string | null>(null);
+  const [browserSourcePending, setBrowserSourcePending] = useState<{ roomId: string; target: SourceTarget } | null>(null);
+  const sampleCaptureTarget = { kind: "add", id: "sample-pending-screen" } as const;
   const optionsId = useId(), optionsTrigger = useRef<HTMLSpanElement>(null), optionsPanel = useRef<HTMLDivElement>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsPanelRef = useAnchoredPopover(optionsTrigger, optionsPanel);
@@ -132,7 +139,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const siteForwarding = hasSamplePeer && picturePeer === "site";
   const samplePictureId = "sample-screen-0";
   const sampleFlowsShown = picture === "candidate" || picture === "handoff";
-  const omitSamplePicture = !sharingRoom && (sampleFlowsShown || picture === "paused" || pictureSamples.some(([mode]) => mode !== "playing" && mode === picture));
+  const omitSamplePicture = !startedScreens.length && (sampleFlowsShown || picture === "paused" || pictureSamples.some(([mode]) => mode !== "playing" && mode === picture));
   const watchFailure = async (name: string) => {
     if (query.get("fails") !== name) return;
     await new Promise(resolve => setTimeout(resolve, 900));
@@ -162,12 +169,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     query.has("hosted") && query.get("fails") === "room-data-removal" ? [...removedRooms].map(id => ({ id })) : []);
   // A sample this person is not admitted to: the site's owner may still remove it.
   const lockedCan = guestPreview ? [] : ["remove"];
-  const publications = (sharingRoom ? [{ audience: [], id: "sample-screen-2", roomId: sharingRoom,
-    sessionId: sample.channel.sessionId!, userId: users[0].id, kind: "screen" as const, paused: false,
-    source: { kind: "screen" as const, name: "A little place to stay" }, title: null,
-    videoSettings: screenVideoSettings(sample.channel.quality) }] : Array.from({ length: count }, (_, index) => ({ audience: [], id: `sample-screen-${index}`, roomId: "friday",
+  const publications = [...startedScreens.map(screen => ({ ...screen, audience: [], sessionId: sample.channel.sessionId!,
+    userId: users[0].id, kind: "screen" as const, paused: false, title: null, videoSettings: screenVideoSettings(sample.channel.quality) })),
+    ...Array.from({ length: count }, (_, index) => ({ audience: [], id: `sample-screen-${index}`, roomId: "friday",
     sessionId: `${screenUsers[index].id}-session`, userId: screenUsers[index].id,
-    kind: "screen" as const, source: { kind: index === 1 ? "camera" as const : "screen" as const, name: longNames ? "A shared evening with friends and a very long source name" : ["A little place to stay", "Studio camera", "Drawing together"][index % 3] }, title: null, paused: index === 0 && picture === "paused", videoSettings: screenVideoSettings(sample.channel.quality) })))
+      kind: "screen" as const, source: { kind: index === 1 ? "camera" as const : "screen" as const, name: longNames ? longShareTitle : ["A little place to stay", "Studio camera", "Drawing together"][index % 3] }, title: null,
+      paused: index === 0 && picture === "paused", videoSettings: screenVideoSettings(sample.channel.quality) }))
+      .filter(screen => !startedScreens.some(started => started.id === screen.id))]
     .filter(publication => roomIds.has(publication.roomId) && !stopped.has(publication.id))
     .map(publication => {
       const audience = audienceSample ? users.filter(user => user.id !== publication.userId).slice(0, 5)
@@ -178,6 +186,17 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ? [...audience.filter(viewer => viewer.sessionId !== sample.channel.sessionId), { sessionId: sample.channel.sessionId!, state: "failed" as const }] : audience };
     });
   const ownedScreens = new Set(publications.filter(publication => publication.userId === "sample-ada").map(publication => publication.id));
+  function startPreviewScreen(roomId: string, target: SourceTarget, kind: string, name: string) {
+    actionFails("share");
+    if (target.kind === "watch") setWatchActivity(current => current?.id === target.id ? null : current);
+    const id = target.kind === "watch" ? crypto.randomUUID() : target.id;
+    setStartedScreens(previous => {
+      const screen = { id, roomId, source: { kind, name } };
+      return previous.some(value => value.id === id)
+        ? previous.map(value => value.id === id ? screen : value)
+        : [...previous, screen];
+    });
+  }
   // voice-step=routing|connecting puts a friend's voice on its way; voice-peer=friend sends it through another person.
   const voiceStep = query.get("voice-step"), sampleVoiceId = "sample-voice-bo";
   const sampleVoice = voiceStep && roomIds.has("friday") ? [{ audience: [], id: sampleVoiceId, kind: "voice" as const, roomId: "friday",
@@ -397,13 +416,26 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     samplePreview.current = { roomId, media, mediaUrl };
     setPageSample(current => current && { ...current });
   };
-  const pendingScreenRoom = capturePendingSample ? "friday" : browserSourcePending;
+  const pendingSource = capturePendingSample ? { roomId: "friday", target: sampleCaptureTarget } : browserSourcePending;
   const pending = new Set(sample.channel.pending);
-  if (pendingScreenRoom) pending.add(`screen:${pendingScreenRoom}`);
+  if (pendingSource) pending.add(sourceActionKey(pendingSource.roomId, pendingSource.target));
   if (requesting) pending.add(`watch:${samplePictureId}`);
+  const previewStreams = new Map(streams);
+  startedScreens.forEach(({ id }, index) => {
+    const stream = streams.get(`sample-screen-${index % screenUsers.length}`);
+    if (stream && !previewStreams.has(id)) previewStreams.set(id, stream);
+  });
   const channel = { ...sample.channel, state, self: profiles.get(users[0].id)!, profiles, streams: omitSamplePicture ? new Map([...[...streams].filter(([id]) => id !== samplePictureId),
-      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : streams, siteURL: "https://friends.example/",
+      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : previewStreams, siteURL: "https://friends.example/",
     pending,
+    shareTargets: roomId => [
+      ...publications.filter(screen => screen.roomId === roomId && ownedScreens.has(screen.id)).map(screen => ({ kind: "screen" as const, id: screen.id })),
+      ...(watchActivity?.roomId === roomId && watchActivity.sessionId === sample.channel.sessionId ? [{ kind: "watch" as const, id: watchActivity.id }] : []),
+      ...(pendingSource?.roomId === roomId && pendingSource.target.kind === "add" ? [pendingSource.target] : []),
+    ],
+    soundCarrier: (roomId, target, source) => query.has("computer-sound") && source?.kind !== "window" &&
+      publications.some(screen => screen.roomId === roomId && screen.id === "sample-share-1") && target.id !== "sample-share-1"
+      ? "sample-share-1" : undefined,
     watchPlayers, roomOpenFailures: unopened && hostOffline ? new Map([["friday", unopened]]) : sample.channel.roomOpenFailures,
     watchMediaChoices: async () => query.has("mpd-tracks") ? { choices: [], indexed: [], mpd: mpdSample.map(({ candidate }) => ({ candidate })) }
       : query.has("indexed-tracks") ? { choices: [], indexed: indexedTracks, mpd: [] }
@@ -411,15 +443,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ...(query.has("many-choices") ? [{ id: "sample-hls", order: 1, name: "Evening playlist", displayURL: "https://media.example/master.m3u8", format: "hls" as const }] : [])], indexed: [], mpd: [] },
     setWatchByteSource: async (_id, choiceId) => setForwarding(choiceId !== null),
     pagePlayer: query.has("page-player"),
-    watchPage: (_roomId, activityId) => pageSample && pageSample.activityId === activityId
+    watchPage: (_roomId, target) => pageSample && pageSample.activityId === (typeof target === "string" ? target : undefined)
       ? { ...pageSample, sharesVideoLink: !!samplePreview.current?.mediaUrl } : undefined,
     watchPreview: roomId => samplePreview.current?.roomId === roomId ? samplePreview.current.media : undefined,
-    confirmWatchPreview: async (roomId, media) => {
+    confirmWatchPreview: async (roomId, target, media) => {
       const pending = samplePreview.current;
       if (!pending || pending.roomId !== roomId || pending.media !== media || !pageSample) throw new Error("watch_source_unavailable");
       await media.patch({ paused: true });
       if (samplePreview.current !== pending) throw new DOMException("Cancelled", "AbortError");
-      const id = `sample-watch-${crypto.randomUUID()}`;
+      const id = target.kind === "add" ? target.id : `sample-watch-${crypto.randomUUID()}`;
       publishedPreview.current = { activityId: id, media: pending.media };
       samplePreview.current = undefined;
       setWatchMode("owner");
@@ -427,22 +459,21 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media", position: media.presentation?.kind === "video" ? media.presentation.element.currentTime : 0, paused: true, rate: 1, anchorTime: 0 } });
       setPageSample(undefined);
     },
-    discardWatchPreview: async (roomId, media) => {
+    discardWatchPreview: async (roomId, _target, media) => {
       if (samplePreview.current?.roomId !== roomId || samplePreview.current.media !== media) throw new Error("watch_source_unavailable");
       releasePreview();
       setPageSample(current => current && { ...current });
     },
-    prepareWatchPage: async (_roomId, url, activityId) => setPageSample({ pageId: crypto.randomUUID(), url, activityId, candidates: sampleCandidates(url) }),
-    watchTogether: async (roomId, url) => {
+    prepareWatchPage: async (_roomId, target, url) => setPageSample({ pageId: crypto.randomUUID(), url,
+      activityId: typeof target === "string" ? target : undefined, candidates: sampleCandidates(url) }),
+    watchTogether: async (roomId, target, url) => {
       if (query.has("page-player") && !/\.(?:mp4|webm|ogv|m3u8|mpd)$/i.test(new URL(url).pathname)) {
         setPageSample({ pageId: crypto.randomUUID(), url, candidates: sampleCandidates(url) });
         return "choosing";
       }
-      setWatchMode("owner"); setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "media", url },
-        userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 } });
-      return "started";
+      return channel.startWatch(roomId, target, url);
     },
-    startPageWatch: async (roomId, candidateId) => {
+    startPageWatch: async (roomId, _target, candidateId) => {
       setPageSample({ ...pageSample!, watchSources: { candidateId, choices: browserSourceChoices, indexed: [], mpd: [] } });
       if (query.has("browser-source-failed")) {
         throw new Error("watch_media_unplayable");
@@ -451,7 +482,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     },
     focusWatchPage: async () => sample.received(), focusWatch: async () => { actionFails("watch-focus"); sample.received(); },
     cancelScreenSelection: async () => { releasePreview(); setCapturePendingSample(false); setBrowserSourcePending(null); setPageSample(undefined); },
-    selectWatchPage: async (roomId, candidateId, activityId, mode) => {
+    selectWatchPage: async (roomId, target, candidateId, mode) => {
+      const activityId = typeof target === "string" ? target : undefined;
       if (!activityId && mode === "choose-source") {
         releasePreview();
         if (query.has("mpd-tracks")) {
@@ -464,7 +496,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         }
         if (query.has("browser-source-pending")) {
           setPageSample({ ...pageSample!, watchSources: { candidateId, choices: [], indexed: [], mpd: [] } });
-          setBrowserSourcePending(roomId);
+          if (typeof target !== "string") setBrowserSourcePending({ roomId, target });
           return false;
         }
         if (query.has("browser-source-failed")) {
@@ -481,7 +513,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       commitPageSelection(roomId, activityId);
       return true;
     },
-    inspectWatchMpdSource: async (_roomId, choiceId) => {
+    inspectWatchMpdSource: async (_roomId, _target, choiceId) => {
       const choice = mpdSample.find(value => value.candidate.id === choiceId)!;
       if (!choice.catalog) throw new Error("watch_source_unavailable");
       setPageSample(page => page?.watchSources ? { ...page, watchSources: { ...page.watchSources,
@@ -490,19 +522,29 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     },
     selectWatchMpdSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
     selectWatchIndexedSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
-    selectWatchForwardSource: async (roomId, choiceId) => {
+    selectWatchForwardSource: async (roomId, _target, choiceId) => {
       const choice = browserSourceChoices.find(choice => choice.id === choiceId);
       if (!choice) throw new Error("watch_source_unavailable");
       setForwarding(true); preparePageSample(roomId, choice.displayURL);
     },
-    selectWatchBrowserSource: async (roomId, choiceId) => {
+    selectWatchBrowserSource: async (roomId, _target, choiceId) => {
       if (choiceId && typeof choiceId === "object") { preparePageSample(roomId, choiceId.url); return; }
       const choice = browserSourceChoices.find(choice => choice.id === choiceId);
       if (choice) preparePageSample(roomId, choice.displayURL);
       else commitPageSelection(roomId);
     },
-    startWatch: async (roomId, url) => {
-      setWatchMode("owner"); setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "media", url },
+    startWatch: async (roomId, target, url) => {
+      if (query.get("fails") === "watch-add-interrupted" && target.kind === "add") {
+        const path = new URL(url).pathname;
+        if (target.id === interruptedWatchId.current || path === "/refused.mp4") throw new Error("watch_source_unavailable");
+        if (path === "/interrupted.mp4") {
+          interruptedWatchId.current = target.id;
+          throw new WatchAddInterrupted(target, new Error("request_timeout"));
+        }
+      }
+      if (target.kind === "screen") setStopped(previous => new Set(previous).add(target.id));
+      const id = target.kind === "add" ? target.id : `sample-watch-${crypto.randomUUID()}`;
+      setWatchMode("owner"); setWatchActivity({ id, roomId, viewerSessionIds: [], source: { kind: "media", url },
         userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 } });
       return "started";
     },
@@ -565,8 +607,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     retryPicture: async () => { sample.received(); actionFails("picture"); },
     watch: async id => { actionFails("picture"); setUnwatched(previous => { const next = new Set(previous); next.delete(id); return next; }); },
     unwatch: async id => setUnwatched(previous => new Set(previous).add(id)), stopScreen: async id => { setStopped(previous => new Set(previous).add(id)); setTitles(previous => { const next = { ...previous }; delete next[id]; return next; }); sample.received(); },
-    startScreen: async roomId => { actionFails("share"); setStopped(new Set()); setTitles({}); setDirectLimits({}); setSharingRoom(roomId); },
-    startNativeScreen: async roomId => { actionFails("share"); setStopped(new Set()); setTitles({}); setDirectLimits({}); setSharingRoom(roomId); },
+    startScreen: async (roomId, target, source) => startPreviewScreen(roomId, target, source ?? "screen", longNames ? longShareTitle : "A little place to stay"),
+    startNativeScreen: async (roomId, target, selection) => startPreviewScreen(roomId, target, selection.target.kind, selection.target.title),
     setScreenPaused: async () => {
       if (nativePauseRejected) throw new Error("capture_unavailable");
       sample.received();
@@ -609,7 +651,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     }, enterRoom: async () => sample.received(), revokeRoomAccess: async () => sample.received(),
     restoreDomainBackup: async () => { sample.received(); throw new Error("preview_storage_unavailable"); },
     restoreRoomBackup: async () => { sample.received(); throw new Error("preview_storage_unavailable"); },
-    browserCapturePreparation: roomId => capturePendingSample && roomId === "friday" ? "preparing" : undefined,
+    browserCapturePreparation: (roomId, target) => capturePendingSample && roomId === "friday" && target.id === sampleCaptureTarget.id ? "preparing" : undefined,
   } satisfies Partial<ChannelController> as unknown as ChannelController;
   const optionsLabel = { text: zh ? "预览选项" : "Preview options" };
   const previewOptions = <>
@@ -624,20 +666,20 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           <p>{zh ? "画面为本地合成样本，没有实际网络连接。" : "Pictures are local synthetic samples, without network connections."}</p>
           <fieldset><legend>{zh ? "界面入口" : "Interface entry"}</legend><div className="c3-room-preview-tools">
             <Btn icon="sidebar" quiet size="compact" cap={{ text: zh ? "首次使用提示" : "First-use suggestion" }}
-              title={{ text: zh ? "首次使用提示" : "First-use suggestion" }} onClick={() => { optionsPanel.current?.hidePopover(); setRoomCount(0); setCreatedRooms([]); setCount(0); setSharingRoom(null); setSelected(""); setLayout("full"); setOfferLayout(true); }} />
+              title={{ text: zh ? "首次使用提示" : "First-use suggestion" }} onClick={() => { optionsPanel.current?.hidePopover(); setRoomCount(0); setCreatedRooms([]); setCount(0); setStartedScreens([]); setSelected(""); setLayout("full"); setOfferLayout(true); }} />
             {rooms.some(room => room.id === "studio") && <Btn icon="link" quiet size="compact" cap={{ text: zh ? "模拟邀请到创作小屋" : "Preview studio invitation" }}
               title={{ text: zh ? "模拟邀请到创作小屋" : "Preview studio invitation" }} onClick={() => { optionsPanel.current?.hidePopover(); setSelected("studio"); }} />}
           </div></fieldset>
           <fieldset><legend>{zh ? "画面数量" : "Screens"}</legend><div className="c3-room-preview-tools">
             {screenCounts.map(value => <Chip key={value} title={zh ? `${value} 个画面` : `${value} screen${value === 1 ? "" : "s"}`} selected={count === value}
-              onClick={() => { setCount(value); setSharingRoom(null); setStopped(new Set()); setUnwatched(new Set()); }}>{value}</Chip>)}
+              onClick={() => { setCount(value); setStartedScreens([]); setStopped(new Set()); setUnwatched(new Set()); }}>{value}</Chip>)}
           </div></fieldset>
           <fieldset><legend>{zh ? "观看的画面" : "Watched screen"}</legend><div className="c3-room-preview-tools">
             {pictureSamples.map(([mode, chinese, english]) => <Chip key={mode} title={zh ? chinese : english} selected={picture === mode}
               onClick={() => {
                 setPicture(mode); setSelected("friday"); setRoomCount(Math.max(1, roomCount)); setHostOffline(false);
                 setRemovedRooms(previous => { const next = new Set(previous); next.delete("friday"); return next; });
-                setCount(1); setSharingRoom(null); setStopped(new Set()); setUnwatched(new Set());
+                setCount(1); setStartedScreens([]); setStopped(new Set()); setUnwatched(new Set());
               }}>{zh ? chinese : english}</Chip>)}
             {hasSamplePeer && <label>{zh ? "直接相连的端点" : "Immediate peer"} <select className="lr-select" value={picturePeer} onChange={event => setPicturePeer(event.target.value)}>
               <option value="sharer">{zh ? "分享者" : "Sharer"}</option>
@@ -651,7 +693,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
               selected={watchMode === mode} onClick={() => {
                 setWatchMode(mode); setWatchActivity(sampleWatch(mode));
                 if (mode === "native-owner-thumbnail") {
-                  setCount(1); setSharingRoom(null); setStopped(new Set()); setUnwatched(new Set());
+                  setCount(1); setStartedScreens([]); setStopped(new Set()); setUnwatched(new Set());
                 }
               }}>{zh ? chinese : english}</Chip>)}
           </div></fieldset>
@@ -661,7 +703,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
               canvases.current.forEach((canvas, index) => { canvas.width = next && index % 2 === 0 ? 540 : 960; canvas.height = next && index % 2 === 0 ? 960 : 540; });
             }}>{zh ? "横竖混合" : "Mixed orientation"}</Chip>
             <Chip title={zh ? "长名字" : "Long names"} selected={longNames} onClick={() => setLongNames(!longNames)}>{zh ? "长名字" : "Long names"}</Chip>
-            <Chip title={zh ? "没有房间" : "No rooms"} selected={!rooms.length} onClick={() => { setRoomCount(rooms.length ? 0 : 2); setSelected(rooms.length ? "" : "friday"); setCreatedRooms([]); setCount(0); setSharingRoom(null); }}>{zh ? "没有房间" : "No rooms"}</Chip>
+            <Chip title={zh ? "没有房间" : "No rooms"} selected={!rooms.length} onClick={() => { setRoomCount(rooms.length ? 0 : 2); setSelected(rooms.length ? "" : "friday"); setCreatedRooms([]); setCount(0); setStartedScreens([]); }}>{zh ? "没有房间" : "No rooms"}</Chip>
             <Chip title={zh ? "托管端离线" : "Host offline"} selected={hostOffline} onClick={() => setHostOffline(!hostOffline)}>{zh ? "托管端离线" : "Host offline"}</Chip>
             <Chip title={zh ? "空聊天" : "Empty chat"} selected={emptyChat} onClick={() => setEmptyChat(!emptyChat)}>{zh ? "空聊天" : "Empty chat"}</Chip>
             <Chip title={zh ? "附件样本" : "File sample"} selected={fileSample} onClick={() => setFileSample(!fileSample)}>{zh ? "附件样本" : "File sample"}</Chip>

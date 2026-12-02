@@ -27,7 +27,8 @@ import { ChannelRemovableRoom } from "../channel/components/ChannelRemovableRoom
 import { can, type ChannelPublication } from "../channel/protocol";
 import { useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
-import { ChannelShareControl, type PublicationActions, WatchSourceDialog, type WatchReplacement } from "../channel/components/ChannelShareControl";
+import { ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, WatchSourceDialog } from "../channel/components/ChannelShareControl";
+import { ChannelExternalInput } from "../channel/components/ChannelExternalInput";
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
@@ -51,7 +52,7 @@ import { ChannelCouch } from "../channel/components/ChannelCouch";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, screenTitle, userProfile, watchAudience } from "../channel/presentation";
+import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -60,7 +61,7 @@ import { channelAppDiscovery } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { useElementWidthLayout } from "../lib/use-element-width";
-import type { ChannelController } from "../channel/types";
+import { sourceActionKey, type ChannelController, type SourceTarget } from "../channel/types";
 import { peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
 import "../channel/bootstrap";
 import "./channel-living.css";
@@ -111,12 +112,16 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   if (channel.appPort !== undefined && channel.appPort !== lastAppPort) setLastAppPort(channel.appPort);
   const [pickerRoom, setPickerRoom] = useState<string | null>(null);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
-  const [watchSource, setWatchSource] = useState<{ roomId: string; replacingActivityId?: string; onOtherSources?(): void } | null>(null);
+  const [watchSource, setWatchSource] = useState<{ roomId: string; target: SourceTarget; onOtherSources?(): void } | null>(null);
+  const [externalSource, setExternalSource] = useState<{ roomId: string; target: SourceTarget } | null>(null);
   const watchRoomId = watchSource?.roomId;
-  const watchCommitting = !!watchRoomId && channel.sourceSelectionCommitting(watchRoomId);
-  const openWatchSource = (roomId: string, replacement?: WatchReplacement) => setWatchSource({
-    roomId, replacingActivityId: replacement?.activityId, onOtherSources: replacement?.onOtherSources,
-  });
+  const watchTarget = watchSource?.target;
+  const watchCommitting = !!watchRoomId && !!watchTarget && channel.sourceSelectionCommitting(watchRoomId, watchTarget);
+  const openWatchSource = (roomId: string, target: SourceTarget, onOtherSources?: () => void) => setWatchSource({ roomId, target, onOtherSources });
+  const openExternalSource = (roomId: string, target: SourceTarget) => {
+    const input = channel.externalInput(roomId, target);
+    if (input) setExternalSource({ roomId, target: { kind: "screen", id: input.publicationId } });
+  };
   const preparingShare = useRef<object | null>(null);
   const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
   const selectRoom = useCallback((id: string) => {
@@ -127,7 +132,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const open = (event: Event) => {
       const { roomId, activityId } = (event as CustomEvent<{ roomId: string; activityId: string }>).detail;
       selectRoom(roomId);
-      setWatchSource({ roomId, replacingActivityId: activityId });
+      setWatchSource({ roomId, target: { kind: "watch", id: activityId } });
     };
     window.addEventListener("piik-watch-source-picker", open);
     return () => window.removeEventListener("piik-watch-source-picker", open);
@@ -135,13 +140,16 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   useEffect(() => { preparingShare.current = null; }, [selected]);
   useEffect(() => { if (pickerRoom && pickerRoom !== selected) setPickerRoom(null); }, [selected, pickerRoom]);
   useEffect(() => {
-    if (watchRoomId && watchRoomId !== selected && !watchCommitting) {
-      void channel.cancelScreenSelection(watchRoomId).catch(() => {});
+    if (watchRoomId && watchTarget && watchRoomId !== selected && !watchCommitting) {
+      void channel.cancelScreenSelection(watchRoomId, watchTarget).catch(() => {});
       setWatchSource(null);
     }
-  }, [selected, watchRoomId, watchCommitting, channel.cancelScreenSelection]);
+  }, [selected, watchRoomId, watchTarget, watchCommitting, channel.cancelScreenSelection]);
+  useEffect(() => { setExternalSource(null); }, [selected]);
   useEffect(() => () => { preparingShare.current = null; }, []);
   const { state, self, sessionId, connection, pending, streams } = channel;
+  const titles = shareTitles(state, t);
+  const screenTitleFor = (id: string) => titles.get(shareTitleKey("screen", id))?.text;
   const roomRemoval = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId]));
   const [removalRoom, setRemovalRoom] = useState<{ id: string; name: string } | null>(null);
   const roomRemovalPending = !!removalRoom && pending.has(`delete:${removalRoom.id}`);
@@ -204,6 +212,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       && !(state.publications.some(live => live.id === source.id && live.roomId === source.roomId) && state.subscriptions.includes(source.id))
       && !(state.watchActivities.some(live => live.id === source.id && live.roomId === source.roomId) && (state.watchSubscriptions.some(sub => sub.id === source.id) || channel.waitingWatchPages?.has(source.id)))) : [];
     if (sameSession) {
+      const previousTitles = shareTitles(old, t);
       const viewed = [...old.publications.filter(p => p.kind === "screen").filter(p => old.subscriptions.includes(p.id) && !sourceView.ownedPreviews.includes(p)),
         ...old.watchActivities.filter(w => sourceView.waitingWatches?.has(w.id) || old.watchSubscriptions.some(s => s.id === w.id))];
       for (const source of viewed) {
@@ -211,9 +220,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         if (!room || source.sessionId === sessionId || [...state.publications, ...state.watchActivities].some(live => live.id === source.id)) continue;
         const next = successorOf(room.id, source.id);
         if (next && (channel.waitingWatchPages?.has(next.id) || state.watchSubscriptions.some(sub => sub.id === next.id) || state.subscriptions.includes(next.id))) continue;
+        const displayTitle = previousTitles.get(shareTitleKey("playback" in source ? "watch" : "screen", source.id))!;
         waiting.push({ kind: "waiting", id: next?.id ?? source.id, userId: source.userId, roomId: room.id, roomName: room.name,
           name: memberName(source.userId, old.users.find(u => u.id === source.userId)?.name),
-          title: "playback" in source ? watchTitle(source.source.url) : screenTitle(source, t),
+          title: displayTitle.text, displayTitle,
           avatar: userProfile(old, channel.profiles, source.userId)?.avatar ?? undefined });
       }
     }
@@ -465,23 +475,35 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     void sourceAction.run(`watch:${id}`, operation);
   }
   // A share start reports here: the picker closes first, and the room's share control moves to the tile once sharing starts.
-  const shareStart = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId, roomId, connected]));
+  const shareStart = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId]));
+  const shareStartAction = (origin: string, target?: SourceTarget): ShareStartAction => ({
+    error: target ? shareStart.errors.get(sourceActionKey(origin, target))?.code : undefined,
+    run: (target, operation, onSuccess, candidateTitle) => {
+      void shareStart.run(sourceActionKey(origin, target), async () => {
+        await operation();
+        onSuccess?.();
+      }, candidateTitle);
+    },
+    clearError: target => shareStart.clearError(sourceActionKey(origin, target)),
+  });
   const attemptPicture = (id: string, operation: () => Promise<void>) => {
     void sourceAction.run(`picture:${id}`, operation);
   };
   const stopped = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId]));
   const stopScreen = (origin: string, publicationId: string) =>
-    stopped.run(publicationId, () => channel.stopScreen(publicationId), nameOfRoom(origin));
+    stopped.run(shareTitleKey("screen", publicationId), () => channel.stopScreen(publicationId), screenTitleFor(publicationId) ?? nameOfRoom(origin));
   const stopWatch = (origin: string, id: string) =>
-    stopped.run(id, () => channel.stopWatch(id), nameOfRoom(origin));
+    stopped.run(shareTitleKey("watch", id), () => channel.stopWatch(id), titles.get(shareTitleKey("watch", id))?.text ?? nameOfRoom(origin));
   const stageWatches = watches.filter(activity => activity.roomId === roomId || activeWatches.includes(activity));
   const [, refreshPeerSupport] = useReducer(value => value + 1, 0);
   const inspectHls = stageWatches.some(activity => activity.sessionId !== sessionId && needsPeerWatchProbe(activity.byteSource?.format));
   useEffect(() => {
     if (inspectHls) void probeWatchHls().then(refreshPeerSupport, () => {});
   }, [inspectHls]);
-  function watchTitle(url?: string) { if (!url) return t("watch.video"); const source = new URL(url); return source.host + source.pathname; };
   const watchSources: WatchStageSource[] = stageWatches.map(activity => {
+    const displayTitle = titles.get(shareTitleKey("watch", activity.id))!;
+    const title = displayTitle.text;
+    const target = { kind: "watch", id: activity.id } as const;
     const player = channel.watchPlayers.get(activity.id);
     const browserSource = canWatchInBrowser(activity.source, player);
     const originalPage = originalWatchURL(activity.source);
@@ -489,7 +511,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const subscription = state?.watchSubscriptions.find(value => value.id === activity.id);
     const available = connected && !!rooms.find(room => room.id === activity.roomId)?.available;
     return {
-      kind: "watch", id: activity.id, roomId: activity.roomId, predecessor: activity.predecessor, pictureAdmitted: rooms.some(room => room.id === activity.roomId && can(room, "read")), userId: activity.userId, name: nameOfUser(activity.userId), title: watchTitle(activity.source.url),
+      kind: "watch", id: activity.id, roomId: activity.roomId, predecessor: activity.predecessor, pictureAdmitted: rooms.some(room => room.id === activity.roomId && can(room, "read")), userId: activity.userId, name: nameOfUser(activity.userId), title, displayTitle,
       website: activity.source.kind === "website", originalPageAvailable: !!originalPage && activity.playback.timeline === "media" && (!channel.appConnected || channel.pagePlayer), onFocusWindow: () => channel.focusWatch(activity.id),
       originalPageUnavailable: originalPage && activity.source.kind === "website" && activity.playback.timeline === "media" && channel.appConnected && !channel.pagePlayer
         ? t("watch.pageUnsupported") : undefined,
@@ -508,8 +530,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         browserSource, pending: busy("watch-video", activity.id), disabled: !connected,
         onPeer: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "peer")); },
         onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "direct")); } } : undefined,
-      shareControls: owned && <ChannelShareControl channel={channel} roomId={activity.roomId} watchActivityId={activity.id}
-        onWatch={replacement => openWatchSource(activity.roomId, replacement)} compact disabled={!available} startAction={shareStart} onStopScreen={stopScreen} />,
+      shareControls: owned && <ChannelShareControl channel={channel} roomId={activity.roomId} target={target} title={title}
+        onWatch={(target, onOtherSources) => openWatchSource(activity.roomId, target, onOtherSources)} compact disabled={!available}
+        onExternal={target => openExternalSource(activity.roomId, target)}
+        startAction={shareStartAction(activity.roomId, target)} screenTitleFor={screenTitleFor} />,
       actionFailure: sourceAction.errors.get(`watch:${activity.id}`)?.code, clearActionFailure: () => sourceAction.clearError(`watch:${activity.id}`),
       hidden: activity.roomId !== roomId,
       paused: activity.playback.paused, player, available,
@@ -560,11 +584,43 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     diagnosticControl={<DiagnosticsButton appPort={channel.appPort ?? lastAppPort} size="compact" quiet />}
     maintenanceControls={(open, restoreFocus) => <ChannelHostMediaCleanup channel={channel} moreOpen={open} restoreFocus={restoreFocus} />} /></div></div>
 </div>;
-  const ownShare = mine.find(source => source.roomId === roomId);
-  const ownWatch = activeWatches.find(source => source.roomId === roomId && ownsWatch(source.id));
-  const stopOwnShare = ownShare ? () => stopScreen(ownShare.roomId, ownShare.id)
-    : ownWatch ? () => stopWatch(ownWatch.roomId, ownWatch.id) : undefined;
-  const ownShareId = ownShare?.id ?? ownWatch?.id;
+  const shareTargets = channel.shareTargets(roomId);
+  const startPrefix = sourceActionKey(roomId, { kind: "add", id: "" });
+  const failedAdds = Array.from(shareStart.errors).flatMap(([key, error]) => {
+    if (!key.startsWith(startPrefix)) return [];
+    const id = key.slice(startPrefix.length);
+    return shareTargets.some(target => target.id === id) ? [] : [{ id, title: error.label }];
+  });
+  const shareControl = (target: SourceTarget | undefined, compact: boolean, failed?: { title?: string }) => {
+    const displayTitle = target && target.kind !== "add" ? titles.get(shareTitleKey(target.kind, target.id)) : undefined;
+    const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target) ? "OBS" : t("screen.preparingShare")));
+    const ownScreen = target?.kind === "screen" && channel.ownedScreens.has(target.id);
+    const ownWatch = target?.kind === "watch" && ownsWatch(target.id);
+    const canStop = target && (ownScreen || ownWatch);
+    return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
+      target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
+      variant="split" another={!target && shareTargets.length > 0} compact={compact} disabled={!connected || !room?.available}
+      stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
+        busy: busy("stop", target.id), disabled: !connected && !nativeShares.some(share => share.id === target.id) } : undefined}
+      openRequested={!target && pickerRoom === roomId} onPickerRequestHandled={() => setPickerRoom(null)}
+      onWatch={(target, onOtherSources) => openWatchSource(roomId, target, onOtherSources)}
+      onExternal={target => openExternalSource(roomId, target)} startAction={shareStartAction(roomId, target)}
+      screenTitleFor={screenTitleFor} />;
+  };
+  const compactShareDock = bar || roomListCompact;
+  const additionalShares = shareTargets.slice(1);
+  const shareActions = room && can(room, "read") && <div className="c3-share-dock"
+    data-density={roomListCompact ? "rail" : bar ? "bar" : "rows"}>
+    {(compactShareDock ? shareTargets.slice(0, 1) : shareTargets).map(target => shareControl(target, phone || roomListCompact))}
+    {compactShareDock && additionalShares.length > 0
+      ? <ChannelShareListDisclosure count={additionalShares.length}>
+        {additionalShares.map(target => shareControl(target, true))}
+        {shareControl(undefined, false)}
+      </ChannelShareListDisclosure>
+      : shareControl(undefined, phone || roomListCompact)}
+    {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
+  </div>;
+  const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
   const identity = self && <div className="c3-identity">
       {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
       {!minimal && <div className="c3-identity-copy">
@@ -581,9 +637,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {bar && identity}
     <div className="c3-living-actions">
       <div ref={voiceSlot} className="c3-room-slot" />
-      {room && can(room, "read") && <ChannelShareControl variant="split" publicationId={ownShare?.id} watchActivityId={ownShare ? undefined : ownWatch?.id}
-            stopAction={stopOwnShare && { run: stopOwnShare, busy: busy("stop", ownShareId), disabled: !connected && !nativeShares.some(share => share.id === ownShareId) }} compact={phone || roomListCompact} channel={channel} roomId={roomId} onWatch={() => openWatchSource(roomId)}
-            disabled={!connected || !room.available} openRequested={pickerRoom === roomId} onPickerRequestHandled={() => setPickerRoom(null)} startAction={shareStart} onStopScreen={stopScreen} />}
+      {shareActions}
       {chatInBar && (chatToggle || <span className="c3-action-space" aria-hidden="true" />)}
     </div>
     {!bar && identity}
@@ -597,11 +651,25 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <WatchEmbedPreview media={media} busy={false} onCancel={cancel} />
       </ChannelSettingsDialog>;
     })}
-    {watchSource && <WatchSourceDialog key={`source:${watchSource.roomId}:${watchSource.replacingActivityId ?? ""}`}
-      channel={channel} roomId={watchSource.roomId} replacing={!!watchSource.replacingActivityId}
-      onOtherSources={watchSource.onOtherSources} onClose={() => setWatchSource(null)} />}
+    {external && externalSource && <ChannelExternalInput input={external} key={external.publicationId}
+      busy={busy("stop", external.publicationId) || channel.sourceSelectionCommitting(roomId, externalSource.target)}
+      onStop={() => {
+        if (external.state === "live") { setExternalSource(null); void stopScreen(roomId, external.publicationId); }
+        else void channel.cancelExternalScreen(roomId, { kind: "screen", id: external.publicationId })
+          .then(() => setExternalSource(null)).catch(() => {});
+      }} onClose={() => setExternalSource(null)} />}
+    {watchSource && <WatchSourceDialog key={sourceActionKey(watchSource.roomId, watchSource.target)}
+      channel={channel} roomId={watchSource.roomId} target={watchSource.target}
+      onOtherSources={watchSource.onOtherSources}
+      onAddInterrupted={error => {
+        const key = sourceActionKey(watchSource.roomId, watchSource.target);
+        if (watchSource.target.kind !== "add" || key !== sourceActionKey(watchSource.roomId, error.target)) return;
+        void shareStart.run(key, () => Promise.reject(error), t("watch.start"));
+        setWatchSource(current => current === watchSource ? null : current);
+      }}
+      onClose={() => setWatchSource(current => current === watchSource ? null : current)} />}
     {watches.filter(activity => activity.id === appWatchId).map(activity => <WatchSourceDialog key={activity.id} channel={channel}
-      roomId={activity.roomId} activityId={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
+      roomId={activity.roomId} target={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
     {channel.hostingRestoreFailure && <div className="c3-notice is-error"><Glyph name="alert" size={20} />
       <div className="c3-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
     </div>}
@@ -717,18 +785,19 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           {otherScreens.map(source => {
             const watch = "playback" in source;
             const ended = !("source" in source);
-            const owned = watch ? ownsWatch(source.id) : channel.ownedScreens.has(source.id), title = ended ? source.title : watch ? watchTitle(source.source.url) : screenTitle(source, t);
+            const owned = watch ? ownsWatch(source.id) : channel.ownedScreens.has(source.id);
+            const title = ended ? source.title : titles.get(shareTitleKey(watch ? "watch" : "screen", source.id))!.text;
             const viewing = !ended && !owned ? roomSessionViewing(watch ? [] : [source], watch ? [source] : [], state?.subscriptions ?? [], channel) : undefined;
             const appearance = viewingAppearance[viewing ?? "preparing"];
             const failure = sourceAction.errors.get(`${watch ? "watch" : "picture"}:${source.id}`);
             return <div key={source.id} className="c3-other-activity"><Glyph name={owned ? "cast" : ended ? "eye" : appearance.icon} size={17} />
-              <div className="c3-activity-description"><small>{ended ? t("screen.shareEnded", { name: source.name }) : owned ? t("channel.previewPage.stillSharing") : t(appearance.label)}</small>
+              <div className="c3-activity-description"><small>{ended ? t("screen.namedShareEnded", { name: source.name, title }) : owned ? t("channel.previewPage.stillSharing") : t(appearance.label)}</small>
                 <strong>{title}</strong><span className="c3-activity-room">{nameOfRoom(source.roomId)}</span>
                 {failure && <ChannelSettingsError error={failure.code} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
               <Btn icon={owned ? "stop" : "x"} quiet size="dense" tone={owned ? "danger" : undefined}
-                title={{ text: owned ? t("channel.previewPage.stopSharingSource", { title: title }) : t("channel.previewPage.stopWatchingSource", { title: title }) }}
+                title={{ text: owned ? t("screen.stopSharing", { title }) : t("screen.stopWatching", { title }) }}
                 busy={busy(owned ? "stop" : "watch", source.id)} disabled={busy(owned ? "stop" : "watch", source.id)}
                 onClick={() => ended ? closeWaiting(source.id) : watch
                   ? owned ? stopWatch(source.roomId, source.id) : watchAction(source.id, () => channel.leaveWatch(source.id))
@@ -773,13 +842,17 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <ChannelStage companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode} buffering={{ target: channel.screenBufferTargetMs, status: channel.screenBufferStatus, onChange: channel.setScreenBufferTarget }} sources={[...[...activeScreens, ...availableScreens].map(publication => ({
             kind: "screen" as const, id: publication.id, roomId: publication.roomId, predecessor: publication.predecessor, pictureAdmitted: rooms.some(room => room.id === publication.roomId && can(room, "read")), userId: publication.userId, name: nameOfUser(publication.userId),
             hidden: !displayedSources.has(publication.id),
-            source: publication.source, title: publication.title, onRoom: () => openRoomChat(publication.roomId),
+            source: publication.source, title: screenTitleFor(publication.id) ?? publication.title,
+            displayTitle: titles.get(shareTitleKey("screen", publication.id)), onRoom: () => openRoomChat(publication.roomId),
             avatar: userProfile(state, channel.profiles, publication.userId)?.avatar ?? undefined,
             audience: state ? screenAudience(state, publication, channel.profiles, channel.nativePreparation) : [],
             roomName: nameOfRoom(publication.roomId), owned: channel.ownedScreens.has(publication.id), localSource: channel.localScreens.has(publication.id),
             shareControls: channel.ownedScreens.has(publication.id) ? (publicationActions: PublicationActions, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
-              roomId={publication.roomId} publicationId={publication.id} onWatch={() => openWatchSource(publication.roomId)} compact
-              disabled={!connected || !rooms.find(room => room.id === publication.roomId)?.available} startAction={shareStart} onStopScreen={stopScreen} /> : undefined,
+              roomId={publication.roomId} target={{ kind: "screen", id: publication.id }} title={screenTitleFor(publication.id)}
+              onWatch={(target, onOtherSources) => openWatchSource(publication.roomId, target, onOtherSources)}
+              onExternal={target => openExternalSource(publication.roomId, target)} compact
+              disabled={!connected || !rooms.find(room => room.id === publication.roomId)?.available}
+              startAction={shareStartAction(publication.roomId, { kind: "screen", id: publication.id })} screenTitleFor={screenTitleFor} /> : undefined,
             paused: publication.paused, pausePending: publication.sessionId !== sessionId && busy("pause", publication.id),
             pauseAvailable: publication.sessionId === sessionId || connected,
             deliveryFailed: screenDeliveryFailed(publication, sessionId),
@@ -796,13 +869,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             input: channel.inputChannels.get(publication.id),
             sourceAudio: (() => {
               const sound = channel.sourceAudio(publication.id);
-              return sound && { ...sound, busy: sound.busy || busy("screen", publication.roomId),
+              return sound && { ...sound, busy: sound.busy || pending.has(sourceActionKey(publication.roomId, { kind: "screen", id: publication.id })),
                 onChange: (settings: { level?: number; muted?: boolean }) => channel.setSourceAudio(publication.id, settings) };
             })(),
             sourceMicrophone: (() => {
               const microphone = channel.sourceMicrophone(publication.id);
               return microphone?.available ? { enabled: microphone.enabled, busy: busy("source-microphone", publication.id), canDisable: microphone.canDisable,
-                disabled: !connected || busy("screen", publication.roomId),
+                disabled: !connected || pending.has(sourceActionKey(publication.roomId, { kind: "screen", id: publication.id })),
                 error: sourceAction.errors.get(`microphone:${publication.id}`)?.code,
                 onEnabled: (enabled: boolean) => { void sourceAction.run(`microphone:${publication.id}`, () => channel.setSourceMicrophone(publication.id, { enabled })); } } : undefined;
             })(),

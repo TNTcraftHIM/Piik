@@ -69,6 +69,7 @@ test("Creator late first-decode failure never publishes or stops its current sou
   const oldState: WatchMediaState = { position: 1, duration: 6, paused: false, rate: 1, readyState: 4, ended: false, buffered: [[0, 6]] };
   const oldMedia: WatchMedia = { read: async () => oldState, ready: async () => {}, patch: async () => {}, listen: () => () => {}, close: oldClose };
   const incumbent = new WatchPlayer("owned", true, oldMedia, () => {});
+  incumbent.mode = "direct";
   const request = vi.fn(async () => {}), stopScreen = vi.fn(async () => {});
   const view = session.getSnapshot();
   Object.assign(session, { request, stopScreen,
@@ -76,15 +77,16 @@ test("Creator late first-decode failure never publishes or stops its current sou
     local: new Map([["old-screen", { stream: { getTracks: () => [{ stop: stopTrack }] } }]]) });
   const stage = (session as unknown as { stage(roomId: string): Stage }).stage("owned");
   stage.useWatch("old-watch", incumbent);
-  stage.selectScreen({ id: "old-screen", profile: view.quality, codecMode: view.videoCodecMode,
+  stage.restoreScreen({ id: "old-screen", order: stage.allocateOrder(), profile: view.quality, codecMode: view.videoCodecMode,
     encodingExecution: view.encodingExecution, volume: { level: 1, muted: false },
     microphone: { deviceId: "", volume: 1, voiceProcessing: true } });
-  const opening = session.startWatch("owned", "https://owned.test/new.mp4");
+  const target = { kind: "watch" as const, id: "old-watch" };
+  const opening = session.startWatch("owned", target, "https://owned.test/new.mp4");
   const rejected = expect(opening).rejects.toThrow("watch_media_decode_failed");
   try {
     await vi.advanceTimersByTimeAsync(0);
     expect(request).not.toHaveBeenCalled();
-    expect(stage.sourceSelection?.committing).toBe(false);
+    expect(stage.sourceSelection(target)?.committing).toBe(false);
     video.error = { code: 3, message: "owned first-frame decode failure" } as MediaError;
     video.dispatchEvent(new Event("error"));
     await rejected;

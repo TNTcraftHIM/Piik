@@ -424,12 +424,11 @@ export class ChannelApp {
     return pending?.kind === "capture" ? pending : undefined;
   }
 
-  captureRequest(roomId: string): NativeCaptureRequest | undefined {
+  captureRequest(publicationId: string): NativeCaptureRequest | undefined {
     if (!this.activationURL) return;
     let microphone: NativeCaptureRequest | undefined;
     for (const [requestId, { command, pickerURL }] of this.requests) {
-      const { publicationId } = command;
-      if (command.roomId !== roomId || !publicationId) continue;
+      if (command.publicationId !== publicationId) continue;
       if (command.type === "prepare_capture" && pickerURL && this.screenPreparation(publicationId)?.requestId === requestId) {
         return { publicationId, activationURL: pickerURL };
       }
