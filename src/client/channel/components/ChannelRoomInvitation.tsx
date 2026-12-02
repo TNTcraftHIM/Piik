@@ -2,6 +2,9 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Btn } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy } from "../../ui/copy";
+import { Glyph } from "../../ui/icons";
+import { currentThemePreference } from "../../ui/theme";
+import { clientLaunchURL } from "../../lib/app-launch";
 import { channelErrorPresentation } from "../../ui/error-presentation";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
 import type { ChannelController } from "../types";
@@ -44,7 +47,7 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess }: {
 function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   channel: ChannelController; room: ChannelRoom; onClose(): void; onManageAccess?(): void;
 }) {
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   const { error, run } = useSettingsAction();
   const [invitation, setInvitation] = useState<RoomInvitationState | { state: "loading" | "failed" }>({ state: "loading" });
   const [retry, setRetry] = useState(0);
@@ -69,6 +72,22 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   const invite = room.access === "public" || passwordLink ? roomURL?.href ?? ""
     : can(room, "manage") && available && !busy && invitation.state === "available" ? invitation.url : "";
   const { message } = channelErrorPresentation(error, t);
+  let manageAddress;
+  if (channel.canManageSiteAddress && channel.appPort) {
+    const url = new URL(`http://127.0.0.1:${channel.appPort}/client`);
+    url.searchParams.set("address", window.location.origin);
+    manageAddress = <a className="lr-btn is-compact is-quiet" target="_blank" rel="noopener noreferrer"
+      href={clientLaunchURL(url.href, { lang, theme: currentThemePreference() })}
+      onClick={event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const width = Math.min(520, window.screen.availWidth);
+        const height = Math.min(500, window.screen.availHeight);
+        window.open(event.currentTarget.href, "_blank", `popup,noopener,noreferrer,width=${width},height=${height}`);
+      }}>
+      <Glyph name="globe" size={16} /><span className="lr-cap">{t("invite.room.manageSiteAddress")}</span>
+    </a>;
+  }
   const generate = (reset = false) => <ChannelAction icon="link" label={reset ? t("invite.room.confirmReset")
     : t("invite.room.generate")} hint="hint-rotate-invite" danger={reset}
     busy={busy} disabled={!available || busy || invitation.state === "loading"}
@@ -76,9 +95,9 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   // A site whose public address is gone has nothing to hand out until it has one again.
   if (!roomURL) {
     const status = channel.state?.invitationStatus;
-    return <p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
-      : status === "unavailable" ? "invite.room.addressUnavailable" : "invite.room.noAddress",
-    { management: t("client.launcher.manageSites"), action: t("client.launch.address.acquire") })}</p>;
+    return <><p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
+      : status === "unavailable" && manageAddress ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>
+      {manageAddress}</>;
   }
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")
@@ -107,6 +126,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
       <details className="c3-settings-details"><summary>{t("invite.room.reset")}</summary>
         <p>{t("invite.room.resetNote")}</p>{generate(true)}
       </details>}
+    {manageAddress}
     {can(room, "manage") && onManageAccess && <ChannelAction icon="lock" quiet
       label={t("invite.room.accessSettings")} disabled={!available || busy}
       onClick={() => { onClose(); onManageAccess(); }} />}

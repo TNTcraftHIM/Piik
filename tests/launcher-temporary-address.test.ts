@@ -110,3 +110,37 @@ test("a request the App did not take is said beside the address, until the next 
     await act(() => dom.root.unmount());
   }
 });
+
+test.each([true, false])("the address window matches the requested site to the running App site (%s)", async matches => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const localSite = "http://127.0.0.1:8787";
+  const page = new URL("http://127.0.0.1:39731/client");
+  page.searchParams.set("address", matches ? localSite : "https://friend.example");
+  Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal("location", page);
+  const fetch = vi.fn(async () => Response.json({
+    sites: ["https://friend.example"], startupSite: "", localSite, siteAddress: localSite,
+    sitePort: 8787, revision: "test", invitation: { state: "published", origin, reachable: true },
+  }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
+    await act(async () => dom.root.render(createElement(AppLauncherPage)));
+    const content = dom.container.textContent;
+    expect(content).toContain(t("en", "client.launch.publicAddress"));
+    if (matches) {
+      expect(content).toContain(localSite);
+      expect(content).toContain(origin);
+      expect(content).toContain(t("en", "client.launch.address.replace"));
+    } else {
+      expect(content).toContain(t("en", "client.launch.address.notHostedHere"));
+      expect(content).not.toContain(origin);
+      expect(content).not.toContain(t("en", "client.launch.address.replace"));
+    }
+    expect(fetch.mock.calls).toHaveLength(1);
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

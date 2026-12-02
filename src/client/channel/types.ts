@@ -83,6 +83,7 @@ export interface ChannelView {
   waitingWatchPages?: ReadonlySet<string>;
   watchPlayers: ReadonlyMap<string, WatchPlayer>;
   pagePlayer: boolean;
+  canManageSiteAddress?: boolean;
   externalScreenInputAvailable: boolean;
   screenBufferTargetMs: number | null;
   screenBufferStatus: ScreenBufferStatus;

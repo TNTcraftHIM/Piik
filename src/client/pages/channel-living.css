@@ -40,8 +40,6 @@
 .c3-first-room p { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-wrap: pretty; }
 .c3-overview-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px; }
 .c3-overview-rooms .c3-room-item { border: 1px solid var(--line); border-radius: var(--c3-surface-radius); padding: 12px; }
-.c3-global-tools.lr-top { flex: none; margin-inline-start: auto; padding: 0; }
-.c3-global-tools .lr-header-controls { flex: 1; min-width: 0; margin-inline-start: 0; gap: 4px; justify-content: flex-end; }
 .c3-site-identity .lr-leds-label { display: none; }
 .c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
 .c3-room-navigation > .c3-section-label { min-height: var(--c3-heading-height); padding-inline: 4px; }
@@ -71,7 +69,7 @@
 .c3-room-tool-entry > .c3-settings-error { text-align: center; }
 .c3-main { display: contents; }
 /* Heading items share one control height and align at the top, so a status line under one control leaves the others in place. */
-.c3-room-heading { grid-column: 2 / 4; grid-row: 2; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; min-width: 0; min-height: var(--c3-heading-height); padding: 11px 20px; }
+.c3-room-heading { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; min-width: 0; min-height: var(--c3-heading-height); padding: 11px 20px; }
 .c3-room-name { min-width: 0; min-height: var(--control-compact-size); display: flex; align-items: center; gap: 10px; flex: 1 1 16ch; }
 .c3-room-name .c3-room-title { min-width: 0; }
 .c3-room-name h2 { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -195,9 +193,6 @@
   transition: --room-list-edge var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
   --room-inset: 16px;
   --room-companion: 320px;
-  --room-toggle-inset: 0px;
-  --room-toggle-size: var(--control-dense-size);
-  --room-toggle-column: calc(var(--room-toggle-inset) + var(--room-toggle-size));
   --room-rail: 72px;
   --rail-action-inset: calc((var(--room-rail) - var(--control-dense-size)) / 2);
   font-size: var(--type-label-size);
@@ -224,6 +219,7 @@
   overscroll-behavior-y: contain;
 }
 .c3-shell[data-layout="living"][data-sidebars="rail"] { --room-nav: var(--room-rail); }
+.c3-shell[data-layout="living"][data-room-list-open]:not([data-sidebars="phone"]) { --room-list-edge: var(--room-list); }
 .c3-shell[data-layout="living"]:not([data-companion="none"]) {
   grid-template-columns: var(--room-nav) minmax(0, 1fr) var(--room-companion);
 }
@@ -234,7 +230,7 @@
   /* Polyfilled popovers stay in the bar's stacking context. */
   z-index: 4;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: var(--room-list-edge) minmax(0, 1fr) max-content;
   align-items: stretch;
   gap: 0;
   padding: 0;
@@ -251,43 +247,37 @@
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { grid-template-columns: max-content; gap: 0; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-name { display: none; }
-[data-layout="living"][data-sidebars="rail"][data-room-list-open] .c3-site-identity {
-  z-index: 3;
-}
-[data-layout="living"] .c3-heading-column { grid-column: 2; grid-row: 1; min-width: 0; container: room-heading / inline-size; }
 [data-layout="living"] .c3-room-heading {
+  grid-area: 1 / 2;
   display: flex;
+  container-type: inline-size;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0 4px;
   min-height: var(--heading-line);
-  padding: 0 calc(var(--heading-end-inset) + var(--heading-caption, 0px)) 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 0;
 }
-[data-layout="living"] .c3-room-name { flex: 1 0 0; min-width: calc(25px + 5 * 20px + var(--control-compact-size) + 2 * 8px); }
-[data-layout="living"] .c3-room-name { gap: 8px; }
+[data-layout="living"] .c3-room-name { flex: 1 0 calc(25px + 5ch + var(--control-compact-size)); gap: 8px; }
 [data-layout="living"] .c3-room-name > .c3-room-invitation-entry { padding-inline-start: 0; border-inline-start: 0; }
-[data-layout="living"] .c3-room-toolbar { gap: 0; }
-.c3-heading-actions { display: contents; }
+[data-layout="living"] .c3-room-toolbar,
+[data-layout="living"] .c3-room-tools { max-width: 100%; gap: 0; }
+[data-layout="living"] .c3-room-tools { flex-wrap: wrap; justify-content: flex-end; }
 .c3-living-stage-view:empty { display: none; }
 
 [data-layout="living"] .c3-pane-navigation {
-  grid-area: 1 / 1;
   display: flex;
+  flex: none;
   align-items: center;
-  padding-inline-start: var(--room-toggle-inset);
 }
 [data-layout="living"] .c3-site-identity { grid-area: 1 / 1; border-inline-end: 1px solid var(--line); }
 [data-layout="living"] .c3-site-identity { height: var(--heading-line); }
 
-html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="living"] .c3-room-name { min-height: var(--heading-line); }
-
-/* A narrow room column uses the space under the window buttons for both tool groups. */
-@container room-heading (max-width: 38rem) {
-  html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="living"] .c3-room-heading { padding-inline-end: var(--heading-end-inset); }
-  html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="living"] .c3-room-name {
-    flex-basis: 100%;
-    padding-inline-end: var(--heading-caption);
+/* The right header track stays put when its companion joins or leaves the body. */
+@container channel-living (min-width: 50rem) {
+  [data-layout="living"] > .c3-site-bar {
+    grid-template-columns: var(--room-list-edge) minmax(0, 1fr) var(--room-companion);
   }
 }
 
@@ -295,35 +285,31 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 /* The list starts below the site's first line and the personal dock sizes from its own controls. */
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) > .c3-room-sidebar {
   grid-area: rooms;
-  grid-row-start: top-start;
   display: flex;
   flex-direction: column;
   min-height: 0;
   width: var(--room-list-edge);
-  margin-block-start: var(--heading-line);
   z-index: 3;
 }
-/* The stage takes its final column immediately. The header and sidebar share the animated edge. */
-.c3-shell[data-layout="living"][data-sidebars="rail"][data-room-list-open] { --room-list-edge: var(--room-list); }
-[data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-site-identity {
+[data-layout="living"]:not([data-sidebars="phone"]) .c3-site-identity {
   /* Keep the site controls on the first heading line when the room toolbar wraps. */
   height: auto;
   grid-template-rows: var(--heading-line);
   align-content: start;
   overflow: clip;
-  width: var(--room-list-edge);
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity {
   padding-inline-end: 0;
 }
-/* The status remains readable beside the two rail controls when a connection is interrupted. */
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity:has(> [role="status"]) { width: max-content; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity:has(> [role="status"]) {
+  padding-inline-start: 0;
+}
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-room-sidebar > :is(.c3-sidebar, .c3-personal) {
   overflow-x: clip;
 }
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-sidebar { flex: 1; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-personal > :is(.c3-living-actions, .c3-identity) { width: calc(var(--room-rail) - 9px); }
-[data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-sidebar-browse { width: var(--room-list); }
+[data-layout="living"]:not([data-sidebars="phone"]) .c3-sidebar-browse { width: var(--room-list); }
 /* The open rail casts a shadow along the drawer edge below the site cell. */
 [data-layout="living"][data-sidebars="rail"][data-room-list-open] > .c3-room-sidebar {
   box-shadow: 10px 0 22px -15px var(--ink);
@@ -341,17 +327,12 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
   position: relative;
   padding-inline: var(--room-text-start) calc(var(--room-end-inset) + (var(--room-line) - var(--control-dense-size)) / 2);
 }
-[data-layout="living"] .c3-room-navigation > .c3-section-label > .c3-pane-navigation {
-  position: absolute;
-  inset-inline-start: calc(var(--rail-action-inset) - var(--room-list-inset));
-}
 [data-layout="living"] :is(.c3-rooms > .c3-room-group-heading, .c3-room-list-empty) { padding-inline-start: var(--room-text-start); }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-room-navigation > .c3-section-label {
   flex-direction: column;
   gap: 2px;
   min-height: 0;
   padding: calc((var(--room-list-heading) - var(--control-dense-size)) / 2) 0 0;
-  & > .c3-pane-navigation { position: static; }
 }
 
 .c3-shell[data-layout="living"] .c3-main-body { grid-area: stage; container-type: inline-size; }
@@ -425,6 +406,8 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-identity { justify-content: center; padding-inline: 0; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-share-dock > .c3-share-feedback > .c3-share-actions { justify-content: center; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-living-actions .c3-voice-entry {
+  flex-direction: column;
+  gap: 4px;
   > div:has(> small), .lr-btn > .lr-cap { display: none; }
 }
 /* In the rail the split stands on end: the action over its options, one shape with the same chevron. */
@@ -437,7 +420,6 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-identity { flex-direction: column; }
 [data-layout="living"][data-sidebars="rail"] .c3-voice-room-row[data-direct] { width: calc(var(--room-rail) - 9px); }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-identity > .c3-identity-copy { display: none; }
-[data-layout="living"][data-companion="people"] { --room-companion: 280px; }
 [data-layout="living"] .c3-message { position: relative; width: auto; margin-top: 8px; padding-block: 4px; }
 [data-layout="living"] .c3-message.is-continuation { margin-top: 0; }
 [data-layout="living"] .c3-message-date + .c3-message { margin-top: 10px; }
@@ -459,8 +441,6 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
   .c3-living-app-frame { --c3-content-width: 100%; padding: 0; }
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"] {
-  --room-toggle-inset: 4px;
-  --room-toggle-size: var(--control-compact-size);
   --room-inset: 12px;
   --heading-end-inset: 4px;
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
@@ -489,18 +469,15 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
   z-index: 3;
 }
 [data-layout="living"][data-sidebars="phone"] .c3-site-identity { display: none; }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) auto; padding-inline-end: var(--heading-caption, 0px); }
+[data-layout="living"][data-sidebars="phone"] > .c3-site-bar { grid-template-columns: auto minmax(0, 1fr) max-content; }
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) auto max-content; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: 0; border: 0; }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-heading-column { container-type: normal; }
-[data-layout="living"][data-sidebars="phone"] .c3-heading-actions { display: flex; align-items: center; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; padding-inline-start: 4px; }
-[data-layout="living"][data-sidebars="phone"] .c3-room-name { min-width: calc(5 * 16px + var(--control-compact-size) + 4px); min-height: var(--heading-line); gap: 4px; }
+[data-layout="living"][data-sidebars="phone"] .c3-room-name { gap: 4px; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-name > .c3-identity-mark { display: none; }
-[data-layout="living"][data-sidebars="phone"] .c3-room-tools { gap: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-pane-back { display: inline-flex; }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { padding-inline: 0 var(--heading-end-inset); }
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { padding-inline: 0; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] :is(.c3-room-name, .c3-room-toolbar) { display: none; }
-[data-layout="living"][data-sidebars="phone"] .c3-global-tools { align-self: center; gap: 4px; padding-inline-start: 2px; }
 /* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn) .lr-cap { display: none; }
 [data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel) { border-inline-start: 0; }
@@ -539,16 +516,16 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 
 /* Side panels leave grid sizing at once and travel over the settled room. */
 .c3-shell[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel),
-.c3-shell:is([data-sidebars="phone"], [data-minimal]) .c3-sidebar,
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-site-identity {
+.c3-shell[data-sidebars="phone"] .c3-sidebar {
   translate: 0;
   transition: translate var(--motion-surface) cubic-bezier(.2, 0, 0, 1), display var(--motion-surface) allow-discrete;
 }
-.c3-shell:is([data-sidebars="phone"], [data-minimal]) .c3-sidebar[hidden],
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-site-identity[hidden] { translate: -100% 0; pointer-events: none; }
+.c3-shell[data-sidebars="phone"] .c3-sidebar[hidden] { translate: -100% 0; pointer-events: none; }
 .c3-shell[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel) { z-index: 2; }
-.c3-shell[data-layout="living"]:not([data-sidebars="phone"]) > .c3-chat-panel { width: 320px; justify-self: end; }
-.c3-shell[data-layout="living"]:not([data-sidebars="phone"]) > .c3-people-panel { width: 280px; justify-self: end; }
+.c3-shell[data-layout="living"]:not([data-sidebars="phone"]) > :is(.c3-chat-panel, .c3-people-panel) {
+  width: var(--room-companion);
+  justify-self: end;
+}
 .c3-shell[data-layout="living"]:not([data-main-chat], [data-companion="chat"]) > .c3-chat-panel,
 .c3-shell[data-layout="living"]:not([data-companion="people"]) > .c3-people-panel {
   position: absolute;
@@ -577,22 +554,45 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 [data-layout="living"][data-main-chat] .c3-chat-panel .c3-conversation { gap: 12px; }
 [data-layout="living"][data-main-chat] .c3-chat-panel .c3-composer { margin-block: 0; padding: 10px; background: transparent; }
 @starting-style {
-  .c3-shell:is([data-sidebars="phone"], [data-minimal]) .c3-sidebar,
-  .c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-site-identity { translate: -100% 0; }
+  .c3-shell[data-sidebars="phone"] .c3-sidebar { translate: -100% 0; }
   .c3-shell[data-layout="living"]:not([data-main-chat]) > .c3-chat-panel,
   .c3-shell[data-layout="living"] > .c3-people-panel { translate: 100% 0; }
   .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-main-chat]) > .c3-chat-panel { translate: 0 100%; }
 }
 
 
-/* The row ends with what is always there, in every form: this room's standing tools, then the App and More,
-     which are the site's and this device's. A rule parts them from the tools that follow the room's state, and
-     a wider gap parts the room's from the site's. */
-[data-layout="living"] .c3-standing-room-tools:not([hidden]) { display: flex; align-items: center; gap: 2px; }
-[data-layout="living"] .c3-global-tools { position: relative; display: flex; flex: none; align-self: center; align-items: center; gap: 10px; margin: 0; padding-inline-start: 6px; }
-/* The two groups of the top row are parted by a short rule, which cannot be taken for a column's edge. */
+[data-layout="living"] .c3-standing-room-tools:not(:empty) { display: flex; align-items: center; gap: 2px; }
+[data-layout="living"] .c3-global-tools.lr-top {
+  grid-area: 1 / 3;
+  position: relative;
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  align-self: start;
+  align-items: center;
+  min-height: var(--heading-line);
+  margin: 0;
+  padding-block: 0;
+  padding-inline: 6px calc(var(--heading-end-inset) + var(--heading-caption, 0px));
+}
 [data-layout="living"] .c3-global-tools::before { content: ""; position: absolute; inset-inline-start: 0; inset-block: calc(50% - 10px); width: 1px; background: var(--line); }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
+
+/* With a narrow native caption, put the complete tool groups below the title line. */
+@container channel-living (width < 50rem) {
+  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) [data-layout="living"] > .c3-site-bar {
+    grid-template-columns: var(--room-list-edge) max-content minmax(0, 1fr) max-content;
+    & .c3-room-heading { display: contents; }
+    & .c3-pane-navigation { grid-area: 1 / 2; min-height: var(--heading-line); }
+    & .c3-room-name { grid-area: 1 / 3 / 2 / -1; padding-inline-end: var(--heading-caption); }
+    & .c3-room-toolbar { grid-area: 2 / 2 / 3 / 4; justify-self: end; align-self: center; }
+    & .c3-global-tools.lr-top { grid-area: 2 / 4; padding-inline-end: var(--heading-end-inset); }
+  }
+  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) [data-layout="living"][data-sidebars="phone"] > .c3-site-bar {
+    grid-template-columns: 0 max-content minmax(0, 1fr) max-content;
+    & .c3-site-identity { grid-area: 1 / 3 / 2 / -1; padding-inline-end: var(--heading-caption); }
+  }
+}
 [data-layout="living"] .c3-living-tv { flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--room-inset); }
 [data-layout="living"] .c3-living-tv .lr-tv { width: min(100%, 880px); max-height: 100%; }
 [data-layout="living"] .c3-living-tv p { max-width: 28em; text-align: center; text-wrap: balance; }
@@ -602,19 +602,13 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "self self side";
 }
-/* The site's controls form the drawer's heading below the room toolbar. */
-[data-minimal]:not([data-sidebars="phone"]) .c3-site-identity {
-  position: absolute;
-  grid-area: auto;
-  inset-block-start: 100%;
-  inset-inline-start: 0;
-  width: var(--room-list);
-  border-block-end: 1px solid var(--line);
+.c3-shell[data-minimal]:not([data-sidebars="phone"]) :is(.c3-sidebar, .c3-site-identity) {
+  transition: display var(--motion-surface) allow-discrete;
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
-  width: var(--room-list);
+  width: var(--room-list-edge);
   z-index: 3;
-  padding-block-start: var(--heading-line);
+  overflow-x: clip;
 }
 /* The bar has three places: who I am at its start, my controls at its centre, and an equal place at its end
    that keeps them centred. They are tracks, so a narrow window moves the centre and overlaps nothing. */
@@ -657,24 +651,10 @@ html[data-piik-native-window="integrated"]:not(:has(:fullscreen)) [data-layout="
 }
 
 .c3-shell[data-main-chat]:not([data-minimal], [data-sidebars="phone"]) > .c3-room-sidebar {
-  display: grid; grid-template-rows: subgrid; grid-row: 2 / -1; margin-block-start: 0;
+  display: grid; grid-template-rows: subgrid; grid-row: 2 / -1;
   & > :is(.c3-sidebar, .c3-personal) { grid-column: 1; }
   & > .c3-sidebar { grid-row: 1 / 3; }
   & > .c3-personal { grid-row: 3 / -1; justify-content: flex-end; }
 }
 [data-layout="living"] .c3-room-group-heading { color: var(--muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 [data-layout="living"] .c3-section-caption { font-size: var(--type-body-size); font-weight: var(--type-weight-strong); }
-@media (min-width: 701px) {
-  .c3-shell:not([data-companion="none"], [data-sidebars="phone"]) > .c3-site-bar {
-    grid-template-columns: var(--room-nav) minmax(0, 1fr) var(--room-companion);
-    & .c3-heading-column { grid-column: 2 / 4; display: contents; }
-    & .c3-room-heading { grid-area: 1 / 2 / 2 / 4; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto var(--room-companion); column-gap: 0; padding-inline: 0; }
-    & .c3-room-name { grid-area: 1 / 2; min-width: 0; margin-inline-start: 8px; }
-    & .c3-room-toolbar { grid-area: 1 / 4; justify-self: end; }
-    & .c3-global-tools { display: contents; }
-    & .c3-global-tools::before { content: none; }
-    & .c3-standing-room-tools { grid-area: 1 / 3; justify-self: end; }
-    & .c3-global-tools > .lr-top-right { grid-area: 1 / 5; justify-self: end; margin-inline-end: calc(var(--heading-end-inset) + var(--heading-caption, 0px)); }
-    & .c3-pane-navigation { grid-area: 1 / 1; justify-self: start; }
-  }
-}

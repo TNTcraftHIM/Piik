@@ -13,6 +13,8 @@ import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { voiceShortcutLabel, type VoiceShortcutBinding } from "../voice-shortcut-binding";
 import { ChannelVoiceShortcutSettings } from "./ChannelVoiceShortcutSettings";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { ChannelFeedbackSounds } from "./ChannelFeedbackSounds";
+import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import "./channel-voice-settings.css";
 
@@ -20,8 +22,8 @@ type VoiceSettingsProps = {
   channel: ChannelController; available: boolean; shortcuts: ReturnType<typeof useVoiceShortcuts>;
 };
 
-export function ChannelVoiceSettings({ triggerDocument, renderTrigger, ...props }: VoiceSettingsProps & {
-  triggerDocument?: Document; renderTrigger?: (trigger: ReactNode) => ReactNode;
+export function ChannelVoiceSettings({ joined, triggerDocument, renderTrigger, ...props }: VoiceSettingsProps & {
+  joined: boolean; triggerDocument?: Document; renderTrigger?: (trigger: ReactNode) => ReactNode;
 }) {
   const { t } = useCopy();
   const triggerId = useId();
@@ -48,7 +50,11 @@ export function ChannelVoiceSettings({ triggerDocument, renderTrigger, ...props 
           if (currentTrigger?.getClientRects().length) currentTrigger.focus({ preventScroll: true });
         });
       }}>
-        <ChannelVoiceSettingsForm {...props} run={run} />
+        <div className="c3-settings-panels c3-voice-settings">
+          <section className="lr-audio-settings" aria-label={t("voice.output.device")}><PlaybackDeviceSelect /></section>
+          <ChannelFeedbackSounds channel={props.channel} />
+          {joined && <ChannelVoiceSettingsForm {...props} run={run} />}
+        </div>
       </ChannelSettingsDialog>
     </SurfaceDocument.Provider>}
   </>;
@@ -63,7 +69,7 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run }:
   const configure = (settings: Parameters<ChannelController["configureVoiceInput"]>[0]) => {
     void run(() => channel.configureVoiceInput(settings, false));
   };
-  return <div className="c3-settings-panels c3-voice-settings">
+  return <>
     <section aria-labelledby={id}>
       <h3 id={id}>{t("host.device.microphone")}</h3>
       <MicrophoneModeSettings channel={channel} disabled={busy} captured={enabled}
@@ -83,7 +89,7 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run }:
       <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
     </div>
     <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />
-  </div>;
+  </>;
 }
 
 /** How the shared microphone transmits. Mute still overrides every mode. */

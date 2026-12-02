@@ -1,5 +1,5 @@
 import { memberName } from "./member-name";
-import type { Copy, CopyKey } from "../ui/copy";
+import { say, type Copy, type CopyKey } from "../ui/copy";
 import type { GlyphName } from "../ui/icons";
 import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
@@ -138,6 +138,7 @@ export type ParticipantViewing = "preparing" | "active" | "failed" | "joined";
 export interface ParticipantActivity {
   sharing: boolean;
   viewing?: ParticipantViewing;
+  failedPictures?: { name: string; title: string }[];
   sendingFiles: boolean;
   receivingFiles: boolean;
 }
@@ -202,9 +203,24 @@ type VoiceAppearance = { microphone: boolean; deafened: boolean; level?: number 
 type RoomActivity = ParticipantActivity & { voice?: VoiceAppearance };
 const idleActivity = (): RoomActivity => ({ sharing: false, sendingFiles: false, receivingFiles: false });
 
+type AudienceEntry = { sessionId: string; state: string; helperSessionId?: string };
+
+/** Each person's best receiving endpoint describes this source only. */
+function sourceViewers(endpoints: ReadonlyMap<string, string>, entries: readonly AudienceEntry[]) {
+  const viewers = new Map<string, { receivingSessionId: string; viewing: ParticipantViewing }>();
+  for (const entry of entries) {
+    const userId = endpoints.get(entry.sessionId);
+    if (userId === undefined) continue;
+    const viewing = screenAudienceViewing(entry.state);
+    if (takesViewingPriority(viewing, viewers.get(userId)?.viewing)) viewers.set(userId, { receivingSessionId: entry.helperSessionId ?? entry.sessionId, viewing });
+  }
+  return viewers;
+}
+
 function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWatchPresentation) {
   const people = new Map<string, RoomActivity>();
-  let endpoints: Map<string, string> | undefined;
+  const endpoints = new Map(state.sessions.map(session => [session.id, session.userId]));
+  let titles: ReturnType<typeof shareTitles> | undefined;
   function person(id: string) {
     let row = people.get(id);
     if (!row) {
@@ -214,23 +230,31 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
     return row;
   }
   function endpoint(id: string) {
-    endpoints ??= new Map(state.sessions.map(session => [session.id, session.userId]));
     const user = endpoints.get(id);
     return user === undefined ? undefined : person(user);
   }
-  function view(sessionId: string, status: ParticipantViewing) {
-    const row = endpoint(sessionId);
-    if (row && takesViewingPriority(status, row.viewing)) row.viewing = status;
+  function view(source: ShareMetadata, entries: readonly AudienceEntry[]) {
+    for (const [userId, { viewing }] of sourceViewers(endpoints, entries)) {
+      const row = person(userId);
+      if (takesViewingPriority(viewing, row.viewing)) row.viewing = viewing;
+      if (viewing === "failed") {
+        titles ??= shareTitles(state, say);
+        const key = shareTitleKey("playback" in source ? "watch" : "screen", source.id);
+        const title = titles.get(key)!.text;
+        const name = memberName(source.userId, state.users.find(user => user.id === source.userId)?.name);
+        (row.failedPictures ??= []).push({ name, title });
+      }
+    }
   }
   for (const publication of state.publications) {
     if (publication.roomId !== roomId || publication.kind !== "screen") continue;
     person(publication.userId).sharing = true;
-    for (const viewer of publication.audience) view(viewer.sessionId, screenAudienceViewing(viewer.state));
+    view(publication, publication.audience);
   }
   for (const watch of state.watchActivities) {
     if (watch.roomId !== roomId) continue;
     person(watch.userId).sharing = true;
-    for (const id of watch.viewerSessionIds) view(id, watchViewerState(watch, id, local));
+    view(watch, watch.viewerSessionIds.map(sessionId => ({ sessionId, state: watchViewerState(watch, sessionId, local) })));
   }
   for (const file of state.channel.rooms.find(room => room.id === roomId)?.fileActivity ?? []) {
     if (!file.sending && !file.receiving) continue;
@@ -249,16 +273,11 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
 }
 
 function sourceAudience(state: ChannelSnapshot, source: { roomId: string; userId: string },
-  entries: readonly { sessionId: string; state: string; helperSessionId?: string }[], profiles: ReadonlyMap<string, ChannelUser>,
+  entries: readonly AudienceEntry[], profiles: ReadonlyMap<string, ChannelUser>,
   preparation?: ReadonlyMap<string, NonNullable<AudiencePerson["udpPreparation"]>>): AudiencePerson[] {
   const endpoints = new Map(state.sessions.map(session => [session.id, session.userId]));
-  const viewers = new Map<string, { receivingSessionId: string; viewing: ParticipantViewing }>();
-  for (const entry of entries) {
-    const userId = endpoints.get(entry.sessionId);
-    if (userId === undefined || userId === source.userId) continue;
-    const viewing = screenAudienceViewing(entry.state);
-    if (takesViewingPriority(viewing, viewers.get(userId)?.viewing)) viewers.set(userId, { receivingSessionId: entry.helperSessionId ?? entry.sessionId, viewing });
-  }
+  const viewers = sourceViewers(endpoints, entries);
+  viewers.delete(source.userId);
   const people: AudiencePerson[] = [];
   // An established watch can outlive signaling presence.
   for (const [userId, { receivingSessionId, viewing }] of viewers) {

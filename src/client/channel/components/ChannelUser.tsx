@@ -34,7 +34,7 @@ interface ActivityBadge {
 }
 
 /** Room activity in display order. The couch wears the first badge after the headset. */
-export function personActivityBadges({ voice, sharing, viewing, sendingFiles, receivingFiles }: PersonActivity, copy: Copy) {
+export function personActivityBadges({ voice, sharing, viewing, failedPictures, sendingFiles, receivingFiles }: PersonActivity, copy: Copy) {
   const { t } = copy;
   const badges: ActivityBadge[] = [];
   if (voice) badges.push({
@@ -44,10 +44,16 @@ export function personActivityBadges({ voice, sharing, viewing, sendingFiles, re
   if (sharing) badges.push({ icon: "cast", label: t("channel.roomParticipants.sharing") });
   const file = sendingFiles && receivingFiles ? fileBadges.both : sendingFiles ? fileBadges.sending : receivingFiles ? fileBadges.receiving : undefined;
   if (file) badges.push({ icon: file.icon, label: t(file.label) });
-  if (viewing) {
+  if (viewing && viewing !== "failed") {
     const appearance = viewingAppearance[viewing];
-    const status = viewing === "preparing" || viewing === "failed" ? appearance.icon : undefined;
+    const status = viewing === "preparing" ? appearance.icon : undefined;
     badges.push({ icon: status ? "eye" : appearance.icon, label: participantViewingLabel(viewing, t), viewing, status });
+  }
+  if (viewing === "failed" || failedPictures?.length) {
+    const alert = viewingAppearance.failed.icon;
+    const label = failedPictures?.length ? joinSentences(copy.lang, failedPictures.map(picture => t("screen.namedPictureFailed", picture)))
+      : participantViewingLabel("failed", t);
+    badges.push({ icon: viewing === "failed" ? "eye" : alert, status: viewing === "failed" ? alert : undefined, viewing: "failed", label });
   }
   return badges;
 }
@@ -65,7 +71,7 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   return <Tooltip toggleOnClick text={labels.join("\n")}>
     <button type="button" className="c3-participant-status" aria-label={joinSentences(copy.lang, labels)}>
       <span className="c3-participant-activity" aria-hidden="true">
-        {badges.map(({ icon, viewing, status }) => <span key={icon} data-viewing={viewing}>
+        {badges.map(({ icon, viewing, status }) => <span key={viewing ?? icon} data-viewing={viewing}>
           <Glyph name={icon} size={14} />
           {status && viewing && <ViewingGlyph state={viewing} size={10} />}
         </span>)}

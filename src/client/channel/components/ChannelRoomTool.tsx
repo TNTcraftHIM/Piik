@@ -2,6 +2,7 @@ import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState
 import { createPortal } from "react-dom";
 import { VoiceOverlay, type OverlayMode } from "./voice-overlay";
 import { FloatingPanel, type PanelWindowControl } from "../../components/living/FloatingPanel";
+import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
@@ -42,7 +43,6 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
   const windowAvailable = panelWindowAPI(typeof window === "undefined" ? null : window);
   const inline = (surface.open && !detached) || !windowAvailable;
   const [available, setAvailable] = useState(!!window.piikVoiceOverlay);
-  const requested = useRef(false);
   useLayoutEffect(() => {
     const refresh = () => setAvailable(!!window.piikVoiceOverlay);
     refresh(); window.addEventListener("piik-overlay-available", refresh);
@@ -55,15 +55,6 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
     setMode(next);
     return true;
   };
-  const openRequestedOverlay = () => {
-    if (requested.current && presentation("editing")) requested.current = false;
-  };
-  const showOverlay = async () => {
-    requested.current = true;
-    if (detached) openRequestedOverlay();
-    else if (!await panel.current?.open()) requested.current = false;
-  };
-  useLayoutEffect(openRequestedOverlay, [readyDocument, surface.document]);
   useLayer(mode === "editing" && detached, () => presentation("pinned"), false, surface.document);
   const label = overlay ? t("channel.roomTool.roomPanel") : panelOpen ? t("channel.roomTool.returnRoomToPage")
     : inline ? t("channel.roomTool.roomPanel")
@@ -92,13 +83,16 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
       directWindow className={`c3-room-tool${overlay ? " is-voice-overlay" : ""}`}
       onOpenChange={(open, owner) => {
         // Placement-dependent children must render against their new ancestry.
-        if (owner === document) { requested.current = false; setReadyDocument(null); }
+        if (owner === document) setReadyDocument(null);
         place(open && !overlay);
         onSurfaceChange({ open, document: owner, mode: open && owner !== document ? mode : "panel" });
       }}>
       <div ref={couchSlot} className="c3-room-slot" />
       <div ref={conversationSlot} className="c3-room-slot" />
       <div ref={voiceSlot} className="c3-room-slot" />
+      {panelOpen && detached && available && readyDocument === surface.document && readyDocument?.defaultView?.piikSetVoiceOverlay && voiceRoomName &&
+        <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.speakersOverlay"
+          title={{ text: t("channel.voiceDock.openRoomOverlay", { name: voiceRoomName }) }} textTooltip onClick={() => presentation("editing")} />}
       <div ref={setOverlayTarget} className="c3-room-slot" />
     </FloatingPanel>
     <SurfaceDocument.Provider value={panelOpen ? surface.document : null}>
@@ -106,8 +100,8 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
     </SurfaceDocument.Provider>
     <SurfaceDocument.Provider value={panelOpen ? surface.document : null}>
       {createPortal(conversation, targets.conversation)}
-      <VoiceOverlay.Provider value={available && windowAvailable ? { mode, target: overlay && detached ? overlayTarget : null,
-        show: () => void showOverlay(), edit: () => presentation(mode === "editing" ? "pinned" : "editing"), close: () => panel.current?.close() } : null}>
+      <VoiceOverlay.Provider value={overlay && detached && overlayTarget ? { mode, target: overlayTarget,
+        edit: () => presentation(mode === "editing" ? "pinned" : "editing"), close: () => panel.current?.close() } : null}>
         {createPortal(voice, targets.voice)}
       </VoiceOverlay.Provider>
     </SurfaceDocument.Provider>

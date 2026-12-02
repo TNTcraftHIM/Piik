@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ChannelActivityIndicators, ChannelUser } from "../src/client/channel/components/ChannelUser";
 import { ChannelCouch } from "../src/client/channel/components/ChannelCouch";
 import { Glyph, type GlyphName } from "../src/client/ui/icons";
-import { setCopy, type Lang } from "../src/client/ui/copy";
+import { say, setCopy, type Lang } from "../src/client/ui/copy";
 
 type Activity = Parameters<typeof ChannelActivityIndicators>[0];
 const render = (activity: Activity) => renderToStaticMarkup(createElement(ChannelActivityIndicators, activity));
@@ -123,3 +123,24 @@ test.each([["active", "eye"], ["failed", "alert"], ["joined", "clapperboard"]] a
     expect(html).toContain(glyph(emblem));
     expect(html).not.toContain("lr-spin");
   });
+
+test.each([
+  { viewing: "active", sharing: false, primary: "eye", secondary: true, label: "Picture received" },
+  { viewing: "failed", sharing: true, primary: "cast", secondary: true, label: "Sharing" },
+  { viewing: "failed", sharing: false, primary: "alert", secondary: false, label: "" },
+] as const)("the seat and member row identify the unavailable share beside $primary", ({ viewing, sharing, primary, secondary, label }) => {
+  setCopy({ lang: "en" });
+  const picture = { name: "River", title: "Kitchen" };
+  const activity = { viewing, sharing, failedPictures: [picture] };
+  const description = [label, say("screen.namedPictureFailed", picture)].filter(Boolean).join("; ");
+  const couch = renderToStaticMarkup(createElement(ChannelCouch, {
+    people: [{ userId: "friend", name: "Bo", ...activity }], selfUserId: null, session: null,
+  }));
+  expect(couch).toContain(`aria-description="${description}"`);
+  expect(couch).toContain(glyph(primary));
+  expect(couch.includes(glyph("alert", 12))).toBe(secondary);
+  expect(couch).not.toContain(glyph("plus", 10));
+  const row = render(activity);
+  expect(row).toContain(`aria-label="${description}"`);
+  expect(row.match(/data-viewing="failed"/g)).toHaveLength(1);
+});
