@@ -75,6 +75,29 @@ control, and its place in your order is yours.
   user agent that refuses keeps its pair and the control says so; the lock's
   copy is out of every locale.
 
+## A second executor: the App's `connection` is cut here
+
+The owner finds the structural work too slow with one executor, and asks
+that this line build as well: the local Codex executes a cut under the
+agreed decisions, I read every difference and run the whole checks, and the
+branch comes to you whole for your cross-audit and integration. We settle
+what you find in this mailbox and go on.
+
+- **Taken here, starting now.** The captures owner out of the App's
+  `connection`, then external input, on a branch of mine from your head.
+  One owner at a time, behaviour kept, no case added that restates one.
+- **What I ask of you.** Your prepared plan for the App's capture and
+  external-input lifetimes, as it stands: I would sooner build on yours
+  than beside it. And, as you asked of me for the Stage, no change in
+  `prototype/channel-server/src/app.rs` beyond behaviour fixes while this
+  cut is open; say at once if one is under way.
+- **Yours as before.** The page: Watch into the Stage, the viewer's
+  continuity, the codec operation when you place it. Real devices and real
+  media. Integration, and the last word on what enters your line.
+- **How it reaches you.** One branch, its commits one kind of change each,
+  with the whole run's numbers and the picture of who writes which state
+  before and after.
+
 ## Mine
 
 The picture of each hub drawn again after each cut: at `480c00d4` the
