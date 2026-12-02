@@ -30,7 +30,7 @@ import { userProfile } from "./presentation";
 import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
-import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
+import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneSettings } from "./types";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { BrowserHosting, browserRoomStorage } from "./browser-hosting";
 import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../prototype/channel-browser/src/hosting-contract";
@@ -2577,14 +2577,14 @@ export class ChannelSession {
   private stage(roomId: string): Stage {
     let stage = this.stages.get(roomId);
     if (!stage) {
-      stage = new Stage(roomId, id => this.local.has(id) || !!this.app?.screens.has(id), () => this.patch({}), {
+      stage = new Stage(roomId, () => this.patch({}), {
         local: id => this.local.get(id), app: () => this.app,
-        configure: (id, profile, current) => this.media.configureLocal(id, profile, async () => {
+        configureQuality: (id, profile, current) => this.media.configureLocal(id, profile, async () => {
           if (!current()) throw new DOMException("Capture cancelled", "AbortError");
           await this.request({ type: "publish", publication: { id, roomId, kind: "screen", videoSettings: screenVideoSettings(profile) } });
         }),
         retire: id => this.retireScreenPublication(id),
-        remember: profile => this.setQuality({ ...profile, maxAudioBitrate: this.view.quality.maxAudioBitrate }),
+        rememberQuality: profile => this.setQuality({ ...profile, maxAudioBitrate: this.view.quality.maxAudioBitrate }),
       });
       this.stages.set(roomId, stage);
     }
@@ -2648,17 +2648,8 @@ export class ChannelSession {
     const granted = selection?.browserCaptureGranted;
     return selection?.committing || granted === undefined ? undefined : granted ? "preparing" : "picker";
   };
-  cancelScreenSelection = async (roomId: string, target: SourceTarget): Promise<void> => {
-    const share = this.stages.get(roomId)?.screenFor(target);
-    const selection = this.stages.get(roomId)?.sourceSelection(target);
-    if (selection?.committing) return;
-    if (selection) { this.finishSourceSelection(roomId, selection); this.patch({}); }
-    if (!share || !selection && (!share.microphoneChange?.current() || this.local.has(share.id))) return;
-    if (!selection) share.microphoneChange!.requested = undefined;
-    // A ready OBS input may be waiting for this independent picker to close.
-    if (!selection || this.app?.externalInput(share.id)?.state !== "prepared") await this.app?.cancelCapture(share.id);
-    this.patch({});
-  };
+  cancelScreenSelection = (roomId: string, target: SourceTarget): Promise<void> =>
+    this.stages.get(roomId)?.cancelScreenSelection(target) ?? Promise.resolve();
 
   startScreen = (roomId: string, target: SourceTarget, source: BrowserCaptureSource = "browser", deviceId = ""): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
     if (source === "camera" ? !navigator.mediaDevices?.getUserMedia : !navigator.mediaDevices?.getDisplayMedia) throw new Error("capture_unavailable");
@@ -3841,93 +3832,12 @@ export class ChannelSession {
     return share?.native && { ...share.native, current: !this.local.has(share.id) && !!this.app?.screens.has(share.id) };
   };
 
-  sourceMicrophone = (publicationId: string) => {
-    const share = this.screenStage(publicationId)?.screens.get(publicationId);
-    if (!share) return undefined;
-    const local = this.local.get(publicationId);
-    const browser = local?.kind === "screen";
-    const actual = browser ? { ...share.microphone, enabled: !!local.audio?.microphoneEnabled }
-      : this.app?.sourceMicrophone(publicationId) ?? { enabled: false, deviceId: "", volume: 1 };
-    return { ...actual, browser, canDisable: browser ? !!local.audio : !!this.app?.hasSourceAudioControl(publicationId),
-      available: browser ? !!local.audio?.outputGainAvailable : !!this.app?.hasSourceAudioControl(publicationId),
-      requested: share.microphoneChange?.current() ? share.microphoneChange.requested?.settings ?? actual : actual };
-  };
-
+  sourceMicrophone = (publicationId: string) => this.screenStage(publicationId)?.sourceMicrophone(publicationId);
   sourceMicrophones = (publicationId: string, signal?: AbortSignal) => this.local.get(publicationId)?.kind === "screen"
     ? browserCaptureDevices("audioinput") : this.app?.hasSourceAudioControl(publicationId) ? this.app.sourceMicrophones(signal) : Promise.resolve([]);
 
-  setSourceMicrophone = (publicationId: string, settings: SourceMicrophoneSettings): Promise<void> => {
-    const stage = this.screenStage(publicationId);
-    const share = stage?.screens.get(publicationId);
-    const actual = this.sourceMicrophone(publicationId);
-    const local = this.local.get(publicationId), app = this.app;
-    const stopping = settings.enabled === false && actual?.canDisable;
-    if (!stage || !share || stage.selectionFor({ kind: "screen", id: publicationId }) && !stopping || !actual?.available) return Promise.reject(new Error("microphone_unavailable"));
-    const running = share.microphoneChange?.current() ? share.microphoneChange : undefined;
-    if (running && !running.requested && !stopping) return running.promise;
-    const next = { ...actual.requested, ...settings };
-    if (!Number.isFinite(next.volume) || next.volume < 0 || next.volume > 2) return Promise.reject(new Error("invalid_audio_settings"));
-    type Edit = NonNullable<ScreenShare["microphoneChange"]>;
-    const request: NonNullable<Edit["requested"]> = { settings: next };
-    const applyNative = ({ enabled, deviceId, volume }: SourceMicrophoneConfiguration) =>
-      app!.setSourceMicrophone(publicationId, stage.roomId, { enabled, deviceId, volume });
-    if (running) {
-      running.requested = request;
-      if (stopping && local?.audio) void local.audio.setMicrophone(false, share.microphone);
-      else if (stopping && app) {
-        // Start immediately to cancel Native preparation. The loop awaits this same request.
-        request.started = applyNative(next);
-        void request.started.catch(() => {});
-      }
-      this.patch({});
-      return running.promise;
-    }
-    const captureId = app?.captureId(publicationId);
-    if (!local && !captureId) return Promise.reject(new Error("microphone_unavailable"));
-    const current = (): boolean => share.microphoneChange === edit && stage.screens.get(publicationId) === share
-      && (local ? this.local.get(publicationId) === local : this.app === app && app?.captureId(publicationId) === captureId);
-    let settle!: (work: Promise<void>) => void;
-    const promise = new Promise<void>(resolve => { settle = resolve; });
-    const edit: Edit = share.microphoneChange = { current, requested: request, promise };
-    const apply = async () => {
-      try {
-        while (current()) {
-          const requested = edit.requested;
-          if (!requested) throw new DOMException("Capture cancelled", "AbortError");
-          const wanted = requested.settings;
-          try {
-            if (local?.kind === "screen" && local.audio) {
-              const input = { deviceId: wanted.deviceId, volume: wanted.volume,
-                voiceProcessing: wanted.voiceProcessing ?? share.microphone.voiceProcessing };
-              if (wanted.enabled !== local.audio.microphoneEnabled || wanted.enabled && (input.deviceId !== share.microphone.deviceId
-                || input.voiceProcessing !== share.microphone.voiceProcessing)) await local.audio.setMicrophone(wanted.enabled, input);
-              else {
-                local.audio.microphoneVolume(input.volume);
-                await Promise.resolve(); // Gain edits share the same latest-wanted operation.
-              }
-              if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-              share.microphone = input;
-            } else {
-              await (requested.started ?? applyNative(wanted));
-              if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-            }
-          } catch (error) {
-            if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-            if (edit.requested && requested !== edit.requested) continue;
-            throw error;
-          }
-          if (requested === edit.requested) return;
-          this.patch({});
-        }
-        throw new DOMException("Capture cancelled", "AbortError");
-      } finally {
-        if (share.microphoneChange === edit) share.microphoneChange = undefined;
-        this.patch({});
-      }
-    };
-    settle(apply());
-    return promise;
-  };
+  setSourceMicrophone = (publicationId: string, settings: SourceMicrophoneSettings): Promise<void> =>
+    this.screenStage(publicationId)?.setSourceMicrophone(publicationId, settings) ?? Promise.reject(new Error("microphone_unavailable"));
 
   screenEncodingExecution = (publicationId: string) => this.screenStage(publicationId)?.screens.get(publicationId)?.encodingExecution;
 
