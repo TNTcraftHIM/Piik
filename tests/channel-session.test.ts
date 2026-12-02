@@ -16690,9 +16690,13 @@ test('committing a portable webpage source retires its original page only after 
     const preview = session.watchPreview('first', fixtureAdd)!;
     expect(preview).toBeDefined();
     expect(socket.sent.some(command => command.type === 'start_watch')).toBe(false);
+    const closeMedia = vi.spyOn(preview, 'close');
     const publishing = session.confirmWatchPreview('first', fixtureAdd, preview);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
+    expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media).toBe(preview);
+    expect(session.watchPreview('first', fixtureAdd)).toBe(preview);
+    expect(closeMedia).not.toHaveBeenCalled();
     expect(dispose).not.toHaveBeenCalled();
     socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'update_watch')).toBe(true));
@@ -16704,7 +16708,9 @@ test('committing a portable webpage source retires its original page only after 
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media).toBe(preview);
+    expect(closeMedia).not.toHaveBeenCalled();
     session.close();
+    expect(closeMedia).toHaveBeenCalledOnce();
     expect(dispose).toHaveBeenCalledOnce();
   } finally { session.close(); }
 });

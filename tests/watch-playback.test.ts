@@ -624,6 +624,53 @@ test("periodic correction waits for its target to be buffered; explicit host see
   } finally { player.close(); }
 });
 
+test.each([true, false])("after a wait, rejoin respects known buffer ranges (%s)", async knownRanges => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  let emit!: (event: WatchMediaEvent) => void;
+  const state: WatchMediaState = {
+    position: 0, paused: false, rate: 1, duration: 120, readyState: 4, ended: false,
+    buffered: knownRanges ? [[0, 4]] : null,
+  };
+  const patch = vi.fn(async (value: object) => { Object.assign(state, value); });
+  const media = new AppPageMedia({
+    read: async () => ({ ...state }), patch: value => patch(value), focus: async () => {}, close() {},
+    listen: listener => { emit = listener; return () => {}; },
+  });
+  const viewer = new WatchPlayer("room", false, media, vi.fn());
+  try {
+    viewer.calibrate(0, 0, 0);
+    viewer.update({ timeline: "media", position: 0, paused: false, rate: 1, anchorTime: 0 });
+    await viewer.ready();
+    viewer.update({ timeline: "media", position: 20, paused: false, rate: 1, anchorTime: 0 });
+    await viewer.serialize(async () => {});
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ position: 20 });
+
+    now = 2700;
+    state.readyState = 2;
+    emit("playing");
+    emit("waiting");
+    state.readyState = 4;
+    if (knownRanges) state.buffered = [[20, 22]];
+    emit("playing");
+    await viewer.serialize(async () => {});
+
+    if (!knownRanges) {
+      expect(patch).toHaveBeenLastCalledWith({ position: 22.7 });
+      return;
+    }
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(state.position).toBe(20);
+    now = 3000;
+    state.position = 20.3;
+    state.buffered = [[20, 24]];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(patch).toHaveBeenLastCalledWith({ position: 23 });
+    expect(patch).toHaveBeenCalledTimes(2);
+  } finally { viewer.close(); }
+});
+
 test("media parse errors survive readiness and late error events, while retirement ignores late failures", async () => {
   vi.useFakeTimers();
   const video = new Video();

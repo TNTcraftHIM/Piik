@@ -2690,7 +2690,7 @@ export class ChannelSession {
       : media instanceof PageSuppliedMedia ? "app-resource" : mode });
     return player;
   }
-  watchPreview = (roomId: string, target: SourceTarget): WatchMedia | undefined => this.stages.get(roomId)?.sourceSelection(target)?.prepared?.media;
+  watchPreview = (roomId: string, target: SourceTarget): WatchMedia | undefined => this.stages.get(roomId)?.watchPreview(target)?.media;
   prepareWatchEmbed = (roomId: string, target: SourceTarget, rawURL: string): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
     if (!canMoveWatchEmbed()) throw new Error("watch_media_unsupported");
     const embed = watchEmbed(rawURL);
@@ -2767,7 +2767,7 @@ export class ChannelSession {
       return page instanceof AppPage ? { pageId: page.id, url: page.url, candidates: page.candidates, activityId } : undefined;
     }
     const selection = this.stages.get(roomId)?.sourceSelection(target), page = selection?.page;
-    const source = selection?.prepared?.source;
+    const source = this.stages.get(roomId)?.watchPreview(target)?.source;
     return page ? { pageId: page.id, url: page.url, candidates: page.candidates, watchSources: selection?.watchSources,
       sharesVideoLink: source?.kind === "website" && !!source.mediaUrl } : undefined;
   };
@@ -3108,21 +3108,24 @@ export class ChannelSession {
     }, false);
   }
   private async commitWatch(roomId: string, source: WatchSource, media: WatchMedia, selection: SourceSelection, byteSource?: WatchByteSource, confirmPage?: () => Promise<void>): Promise<void> {
-    const current = () => this.stages.get(roomId)?.current(selection);
-    const id = selection.watchId = selection.target.kind === "add" ? selection.target.id : crypto.randomUUID();
+    const stage = this.stages.get(roomId);
+    if (!stage) {
+      media.close();
+      throw new DOMException("Cancelled", "AbortError");
+    }
+    const current = () => stage.current(selection);
+    const id = selection.target.kind === "add" ? selection.target.id : crypto.randomUUID();
     const player = this.makeWatchPlayer(id, roomId, true, media, source.kind, "direct");
-    selection.watchCandidate = player;
     let canRetry = true;
     let committed = false;
     let startSocket: WebSocket | null = null;
     try {
+      stage.adoptHostWatch(selection, id, player);
       await player.ready(selection.controller.signal);
       const initial = await media.read();
       if (media instanceof HTMLVideoMedia && media.needsFinitePreview && !media.hasSeekableTimeline(initial.position))
         throw new Error("watch_source_inspection_unavailable");
-      if (!current()) throw new DOMException("Cancelled", "AbortError");
-      this.stage(player.roomId).useWatch(id, player, selection.order);
-      selection.committing = true;
+      stage.installHostWatch(selection, id, player);
       this.patch({});
       const start = performance.now();
       const replaceId = selection.target.kind === "watch" ? selection.target.id : undefined;
@@ -3162,9 +3165,8 @@ export class ChannelSession {
         player.sourceUnavailable({ ...initial, paused: true });
         sourceUnavailable = true;
       }
-      if (!current() || this.watchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
+      stage.confirmHostWatch(selection, id, player);
       committed = true;
-      player.mode = "direct";
       if (media instanceof PageSuppliedMedia) void media.page.hide().catch(() => {});
       this.activateWatchOwner(id, player);
       this.patch({});
@@ -3191,24 +3193,14 @@ export class ChannelSession {
         throw new WatchAddInterrupted(selection.target, error);
       throw error;
     } finally {
-      if (!committed) {
-        if (this.watchPlayer(id) === player) this.retireWatchPlayer(id, "start-cancelled");
-        else player.close();
+      if (committed) stage.finishSelection(selection);
+      else {
+        const release = stage.releaseHostWatch(selection, id, player, canRetry);
         // Once submitted, this selection owns rollback. A replacement socket
         // reconciles orphaned activities when the room projects them.
         if (!player.stopRequested && startSocket && this.socket === startSocket) this.send({ type: "stop_watch", roomId, id });
+        await release;
       }
-      if (canRetry && current() && selection.page) {
-        delete selection.prepared;
-        delete selection.watchCandidate;
-        delete selection.watchId;
-        if (media instanceof PageSuppliedMedia) {
-          await selection.page.stopMedia(selection.pendingCandidateId).catch(() => {});
-          await selection.discovery?.refresh().catch(() => {});
-        }
-        selection.committing = false;
-        this.patch({});
-      } else this.finishSourceSelection(roomId, selection);
     }
   }
   private async watchRoutesOf(activity: WatchActivity): Promise<WatchMode[]> {

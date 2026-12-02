@@ -53,13 +53,22 @@ found two incomplete video fixtures; their callback contract was corrected and
 both affected files passed separately. The other files' passing results are
 unchanged, and actual Chrome covered normal composition and the local update result.
 
-## Next ownership cut
+## Host Watch ownership and buffering recovery
 
-The host Watch candidate is still assigned and released by both Session and
-Stage. Stage should own provisional installation, confirmation and release;
-Session keeps the room request, uncertain outcome and cross-kind coordination.
+Stage now owns the host Watch candidate's transfer, provisional installation,
+confirmation and release. Session keeps the room request, uncertain outcome and
+cross-kind coordination. The candidate retains its preview projection until
+handoff completes; cancellation and retry release the exact player once.
 Do not move the whole ScreenShare into ChannelApp: it carries Browser resources
 and pending edits whose lifetimes are shorter than a retained Native capture.
+
+A controlled slow-HLS trial reproduced three additional seeks beyond buffered
+data after one host seek. Recovery alignment now follows the ordinary known-buffer
+rule; explicit host seeks and unknown-range adapters retain their existing
+semantics. The repeated trial had no extra correction seeks. It still waited for
+segments that arrived slower than playback, so it is not a claim of stall-free
+delivery. The combined owner/seek change passed 2,789 Web tests and all three
+TypeScript checks against the unchanged WASM, plus the direct Vite emit.
 
 ## Forwarding settings and R018
 
@@ -92,7 +101,13 @@ is not authenticated completion within the deadline. The stated probabilities
 also assume 256 distinct uniform mappings independent of the guesses. A local
 Node scheduling control observed all 256 tuples after drain and more sub-ms
 receive gaps at 2 ms, but it measures neither production Tokio nor NAT admission.
-No production interval changes on that evidence.
+No production interval changes on that evidence. A subsequent instrumented trial
+used the actual Tokio check_plan and an independent receive thread. All 256
+loopback tuples arrived before Ready. A 40 ms sender pause produced 23 receives
+within the first 5 ms after resumption at 2 ms spacing, and eight at 5 ms. The
+regular path's eight second-round packets arrived within 0.448 ms after idle.
+This verifies catch-up/batching, not NAT mapping yield; a constant alone does not
+establish a minimum inter-packet interval.
 
 One admitted native pair lease starts preparation once; replay creates no new
 pool. Two pool permits bound simultaneous work, not pools over two minutes.

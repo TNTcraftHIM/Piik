@@ -92,9 +92,8 @@ maintenance line.
   history ownership, operation feedback, capture, embed
   and source-setting operations. Move screen and Watch operations to the Stage
   instances before cutting the App's capture and external-input owners. Review
-  acquisition and release at the actual resource owner. Next, give Stage the
-  host Watch candidate's provisional installation, confirmation and retirement;
-  Session retains room-request coordination and uncertain outcomes.
+  acquisition and release at the actual resource owner. Keep room-request
+  coordination and uncertain outcomes separate from Stage-owned players.
 - [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
   under the same byte budget, including completed bytes awaiting local writes.
   Verify direct and relayed downloads, cancellation and a slow destination.

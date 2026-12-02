@@ -52,12 +52,10 @@ export interface SourceSelection {
   readonly target: SourceTarget;
   readonly order: number;
   screenId?: string;
-  watchId?: string;
   soundScope?: string;
   controller: AbortController;
   committing: boolean;
   prepared?: { source: WatchSource; media: WatchMedia };
-  watchCandidate?: WatchPlayer;
   browserCaptureGranted?: boolean;
   releaseBrowserCandidate?: () => void;
   readonly borrowed: boolean;
@@ -71,6 +69,7 @@ export interface SourceSelection {
 interface ActiveSourceSelection extends SourceSelection {
   page?: AppPage;
   releasePage?: () => void;
+  watchCandidate?: { id: string; player: WatchPlayer; preview?: SourceSelection["prepared"] };
 }
 
 export interface BrowserPublication {
@@ -158,12 +157,12 @@ export class Stage {
     const granted = selection?.browserCaptureGranted;
     return selection?.committing || granted === undefined ? undefined : granted ? "preparing" : "picker";
   }
-  current(selection: SourceSelection): boolean { return this.sourceSelection(selection.target) === selection; }
+  current(selection: SourceSelection): boolean { return !!this.activeSelection(selection); }
   get empty(): boolean { return !this.selections.size && !this.screens.size && !this.players.size && !this.preparations.size; }
 
   selectionFor(target: SourceTarget): SourceSelection | undefined {
     return this.sourceSelection(target) ?? [...this.selections.values()].find(selection =>
-      target.kind === "screen" && selection.screenId === target.id || target.kind === "watch" && selection.watchId === target.id);
+      target.kind === "screen" && selection.screenId === target.id || target.kind === "watch" && selection.watchCandidate?.id === target.id);
   }
 
   screenFor(target: SourceTarget): ScreenShare | undefined {
@@ -182,7 +181,7 @@ export class Stage {
       put(share.armedTarget?.kind === "watch" ? share.armedTarget : { kind: "screen", id: share.id }, share.order);
     for (const selection of this.selections.values()) {
       if (selection.screenId) rows.delete(sourceActionKey(this.roomId, { kind: "screen", id: selection.screenId }));
-      if (selection.watchId) rows.delete(sourceActionKey(this.roomId, { kind: "watch", id: selection.watchId }));
+      if (selection.watchCandidate) rows.delete(sourceActionKey(this.roomId, { kind: "watch", id: selection.watchCandidate.id }));
       put(selection.target, selection.order);
     }
     return [...rows.values()].sort((a, b) => a.order - b.order).map(row => row.target);
@@ -713,21 +712,23 @@ export class Stage {
   }
 
   finishSelection(selection: SourceSelection): void {
-    const current = this.selections.get(sourceActionKey(this.roomId, selection.target));
-    if (current !== selection) return;
+    const current = this.activeSelection(selection);
+    if (!current) return;
     this.selections.delete(sourceActionKey(this.roomId, selection.target));
     const candidateId = selection.pendingCandidateId;
     delete selection.pendingCandidateId;
     const prepared = selection.prepared;
     delete selection.prepared;
-    if (!selection.watchCandidate) prepared?.media.close();
-    if (candidateId || !selection.watchCandidate && prepared?.media.retainedByteSource) void selection.page?.stopMedia(candidateId).catch(() => {});
+    prepared?.media.close();
+    const candidate = current.watchCandidate;
+    if (candidateId || prepared?.media.retainedByteSource || (!selection.committing && candidate?.player.media.retainedByteSource))
+      void selection.page?.stopMedia(candidateId).catch(() => {});
     selection.controller.abort();
     selection.releaseBrowserCandidate?.();
     current.releasePage?.();
-    if (!selection.committing) {
-      if (selection.watchCandidate) selection.watchCandidate.close();
-    }
+    // An installed player remains addressable for an explicit Room stop while its request unwinds.
+    if (candidate && this.players.get(candidate.id) !== candidate.player && !candidate.player.signal.aborted)
+      candidate.player.close();
     if (selection.screenId) this.forgetInactiveScreen(selection.screenId);
   }
 
@@ -741,6 +742,63 @@ export class Stage {
   }
 
   screenRemoved(id: string): void { if (!this.screens.get(id)?.browser) this.screens.delete(id); }
+
+  watchPreview(target: SourceTarget): SourceSelection["prepared"] {
+    const selection = this.selections.get(sourceActionKey(this.roomId, target));
+    return selection?.prepared ?? selection?.watchCandidate?.preview;
+  }
+
+  adoptHostWatch(selection: SourceSelection, id: string, player: WatchPlayer): void {
+    const current = this.activeSelection(selection);
+    if (!current) {
+      player.close();
+      throw new DOMException("Cancelled", "AbortError");
+    }
+    const preview = selection.prepared?.media === player.media ? selection.prepared : undefined;
+    if (preview) delete selection.prepared;
+    current.watchCandidate = { id, player, preview };
+  }
+
+  installHostWatch(selection: SourceSelection, id: string, player: WatchPlayer): void {
+    const candidate = this.activeSelection(selection)?.watchCandidate;
+    if (candidate?.id !== id || candidate.player !== player || player.signal.aborted)
+      throw new DOMException("Cancelled", "AbortError");
+    this.useWatch(id, player, selection.order);
+    selection.committing = true;
+  }
+
+  confirmHostWatch(selection: SourceSelection, id: string, player: WatchPlayer): void {
+    const candidate = this.activeSelection(selection)?.watchCandidate;
+    if (candidate?.id !== id || candidate.player !== player || this.players.get(id) !== player || player.signal.aborted)
+      throw new DOMException("Cancelled", "AbortError");
+    // Keep the preview projected until the operation finishes moving its presentation into the stage.
+    player.mode = "direct";
+  }
+
+  async releaseHostWatch(selection: SourceSelection, id: string, player: WatchPlayer, retry: boolean): Promise<void> {
+    const current = this.activeSelection(selection);
+    if (this.players.get(id) === player) this.retireWatch(id, "start-cancelled");
+    else if (!player.signal.aborted) player.close();
+    if (!current || current.watchCandidate?.id !== id || current.watchCandidate.player !== player) return;
+    if (!retry || !selection.page) {
+      this.finishSelection(selection);
+      return;
+    }
+    delete current.watchCandidate;
+    if (player.media.retainedByteSource) {
+      await selection.page.stopMedia(selection.pendingCandidateId).catch(() => {});
+      await selection.discovery?.refresh().catch(() => {});
+    }
+    if (this.current(selection)) {
+      selection.committing = false;
+      this.changed();
+    }
+  }
+
+  private activeSelection(selection: SourceSelection): ActiveSourceSelection | undefined {
+    const current = this.selections.get(sourceActionKey(this.roomId, selection.target));
+    return current === selection ? current : undefined;
+  }
 
   prepareWatch(id: string, player: WatchPlayer): void {
     const previous = this.preparations.get(id);
@@ -795,7 +853,7 @@ export class Stage {
     for (const [id, player] of this.players) {
       const activity = state.watchActivities.find(value => value.id === id);
       const previousActivity = previous?.watchActivities.find(value => value.id === id);
-      if (!can(room, "read") || (!activity && (!available || previousActivity || ![...this.selections.values()].some(selection => selection.watchCandidate === player)))) {
+      if (!can(room, "read") || (!activity && (!available || previousActivity || ![...this.selections.values()].some(selection => selection.watchCandidate?.player === player)))) {
         this.retireWatch(id, "activity-removed");
       } else if (!player.owner && (!restoring || player.signal.aborted) && !state.watchSubscriptions.some(value => value.id === id)
         && previous?.watchSubscriptions.some(value => value.id === id)) this.retireWatch(id);

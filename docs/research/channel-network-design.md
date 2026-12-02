@@ -230,10 +230,11 @@ Autoplay refusal leaves the viewer a local play action.
 When the sharer's player waits for data, the room clock pauses at its measured
 position. Actual playback resumes the clock. A viewer's local buffering affects
 only that viewer. Joining applies the initial position once for a given anchor.
-When a viewer resumes after buffering, it rejoins the current shared position
-once. A manual local seek leaves the viewer a Sync action. Ordinary drift
-correction waits until its target is locally buffered and the player can
-continue playback. An explicit sharer seek may select a new range.
+Automatic drift correction, including recovery after buffering, waits until
+its target is locally buffered and the player can continue playback. Players
+that cannot report buffer ranges retain their one-shot recovery alignment.
+A manual local seek leaves the viewer a Sync action. An explicit sharer seek
+may select a new range.
 
 Standard live HLS uses the source's unambiguous Program Date Time as its shared
 position coordinate. The activity retains that coordinate after the playlist
