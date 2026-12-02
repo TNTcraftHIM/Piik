@@ -219,8 +219,7 @@ Apply each pattern where its condition occurs in the affected flow.
   no ceremonial constants. Follow
   [ES.45](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Res-magic).
   When removing a limit, trace its input to the consuming allocation or
-  scheduled work. Retain a bound only for an external requirement or a
-  demonstrated failure.
+  scheduled work.
 - Keep simple logic at its call site. Extract a helper for actual reuse, a
   substantial boundary, or a distinct concept whose name makes the caller clearer.
   In longer orchestration, keep the main flow readable and move substantial

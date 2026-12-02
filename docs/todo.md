@@ -394,14 +394,12 @@ maintenance line.
   Compare hardware and software
   execution under CPU/GPU contention, separating capture/copy, encoding and
   network cost. Include compatible H.264 forwarding cost and sustained runtime
-  adaptation. Actual GPU-contention measurements are still needed to establish
-  hardware/software switching benefit. Review the
+  adaptation. Compare current encoders under matched GPU contention before
+  choosing automatic execution changes. Review the
   [codec interoperability proposal](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
   before extending codec or conversion implementations.
-  The page clamps size and rate independently of the codec: validate Native
-  H.264 size/rate limits at encoder creation and resize before removing that
-  clamp. Compare reversible manual codec changes through the actual sender
-  before proposing live automatic selection.
+  Compare reversible manual codec changes through the actual sender and shared
+  encoding pool before implementing automatic selection.
 - [ ] **Browser content and pool tradeoffs.** Compare text/motion hints through
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
