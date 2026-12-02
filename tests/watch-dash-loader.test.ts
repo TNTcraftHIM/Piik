@@ -37,7 +37,7 @@ function sdk() {
           RequestType: { MANIFEST: 0, SEGMENT: 1 },
           AdvancedRequestType: { XLINK: 14, LINKED_MPD: 15 },
           PluginPriority: { APPLICATION: 3 },
-          registerScheme: (s: string, p: any) => schemes.set(s, p),
+          registerScheme: vi.fn((s: string, p: any, _priority: number, _progress: boolean) => schemes.set(s, p)),
           unregisterScheme: (s: string) => schemes.delete(s),
         },
       },
@@ -65,6 +65,7 @@ const request = (url: string, headers = {}) => ({
   body: null,
   allowCrossSiteCredentials: false,
   headers,
+  retryParameters: { timeout: 0 },
 });
 test("DASH uses exact range windows and admits only its own opaque media graph", async () => {
   const s = sdk(),
@@ -83,13 +84,15 @@ test("DASH uses exact range windows and admits only its own opaque media graph",
         eof: offset + length >= data.length,
       };
     },
-    "player",
     life.signal,
   );
   const url = bridge.url(resource),
     plugin = [...s.schemes.values()][0],
     req = request(url, { Range: "bytes=7-70006" });
-  const out = await plugin(url, req, 1, () => {}).promise;
+  expect(s.library.net.NetworkingEngine.registerScheme).toHaveBeenCalledWith(new URL(url).protocol.slice(0, -1), plugin, 3, true);
+  const progress = vi.fn();
+  const out = await plugin(url, req, 1, progress).promise;
+  expect(progress.mock.calls.map(([, bytes, remaining]) => [bytes, remaining])).toEqual([[0, 70000], [65536, 4464], [4464, 0]]);
   expect(new Uint8Array(out.data)).toEqual(data.slice(7, 70007));
   expect(calls.every((c) => c.length <= 65536)).toBe(true);
   const filter = [...s.filters][0];
@@ -126,7 +129,6 @@ test("retiring DASH aborts an in-flight existing Reader without returning late b
         ),
       );
     },
-    "player",
     life.signal,
   );
   const url = bridge.url(resource),
@@ -148,12 +150,17 @@ test("SegmentBase ranges remain readable from a large selected file without down
       offset: number;
       length: number;
     }[] = [];
+  vi.useFakeTimers();
   const size = 128 * 1024 * 1024;
   const bridge = attachWatchDashReader(
     s.library as any,
     s.player as any,
-    async (_id, offset, length) => {
+    async (_id, offset, length, signal) => {
       calls.push({ offset, length });
+      if (length === 1) await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 6000);
+        signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+      });
       return {
         mimeType: "video/webm",
         totalSize: size,
@@ -161,13 +168,14 @@ test("SegmentBase ranges remain readable from a large selected file without down
         eof: offset + length === size,
       };
     },
-    "player",
     life.signal,
   );
   const url = bridge.url(resource),
     plugin = [...s.schemes.values()][0],
     range = request(url, { Range: "bytes=310-552" });
-  const result = await plugin(url, range, 1, () => {}).promise;
+  const pending = plugin(url, range, 1, () => {}).promise;
+  const [result] = await Promise.all([pending, vi.advanceTimersByTimeAsync(6000)])
+    .finally(() => vi.useRealTimers());
   expect(new Uint8Array(result.data)).toEqual(
     Uint8Array.from({ length: 243 }, (_, i) => (310 + i) % 251),
   );
@@ -194,7 +202,6 @@ test("DASH rejects an oversized requested allocation before reading its body", a
         eof: false,
       };
     },
-    "player",
     life.signal,
   );
   const url = bridge.url(resource),
@@ -244,7 +251,7 @@ test.each([
   }
   vi.doMock("shaka-player", () => ({ default: { ...s.library, Player } }));
   const read = error ? vi.fn().mockRejectedValue(error) : vi.fn().mockResolvedValue({ totalSize: 60_000_001 });
-  const source = mode === "reader" ? { resourceId: resource, read, deadline: "player" as const } : "https://example.invalid/movie.mpd";
+  const source = mode === "reader" ? { resourceId: resource, read } : "https://example.invalid/movie.mpd";
   const media = new WatchDashMedia({} as HTMLVideoElement, source, new AbortController().signal, failed);
   try {
     await expect(media.open()).rejects.toMatchObject({ message });
@@ -257,7 +264,7 @@ test.each([
   ["watch_read_busy", { severity: 1, category: 1, code: 1001, data: [expect.any(String), 503, "watch_read_busy", {}, 1, expect.any(String)] }],
 ] as const)("a reader's %s rejects as a RECOVERABLE network error Shaka retries by retryParameters", async (code, shape) => {
   const s = sdk(), life = new AbortController();
-  const bridge = attachWatchDashReader(s.library as never, s.player as never, vi.fn().mockRejectedValue(new Error(code)), "player", life.signal);
+  const bridge = attachWatchDashReader(s.library as never, s.player as never, vi.fn().mockRejectedValue(new Error(code)), life.signal);
   const plugin = [...s.schemes.values()][0], url = bridge.url(resource);
   const rejected = await plugin(url, request(url), 1, () => {}).promise.catch((error: unknown) => error);
   expect(rejected).toBeInstanceOf(ShakaError);
@@ -267,7 +274,7 @@ test.each([
 
 test("another reader outcome still ends the DASH request as itself", async () => {
   const s = sdk(), life = new AbortController();
-  const bridge = attachWatchDashReader(s.library as never, s.player as never, vi.fn().mockRejectedValue(new Error("watch_source_failed")), "player", life.signal);
+  const bridge = attachWatchDashReader(s.library as never, s.player as never, vi.fn().mockRejectedValue(new Error("watch_source_failed")), life.signal);
   const plugin = [...s.schemes.values()][0], url = bridge.url(resource);
   const rejected = await plugin(url, request(url), 1, () => {}).promise.catch((error: unknown) => error);
   expect(rejected).not.toBeInstanceOf(ShakaError);
