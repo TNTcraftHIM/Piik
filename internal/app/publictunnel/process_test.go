@@ -79,7 +79,11 @@ func TestMain(tests *testing.M) {
 				}
 			}
 		}
-		if mode == "ready" || mode == "fail-after-ready" || mode == "tcp-only" {
+		if mode == "oversized-output" {
+			fmt.Fprintln(os.Stdout, strings.Repeat("x", maxLogLineBytes*2)+"https://wrong.trycloudflare.com")
+			fmt.Fprintln(os.Stderr, strings.Repeat("y", maxLogLineBytes*2))
+		}
+		if mode == "ready" || mode == "fail-after-ready" || mode == "tcp-only" || mode == "oversized-output" {
 			fmt.Println(`{"message":"https://test-room.trycloudflare.com"}`)
 			fmt.Println(`{"message":"Registered tunnel connection"}`)
 		}
@@ -98,6 +102,24 @@ func TestMain(tests *testing.M) {
 		}
 	}
 	os.Exit(tests.Run())
+}
+
+func TestStartupReadsRegistrationAfterOversizedOutput(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PIIK_TUNNEL_FIXTURE", "oversized-output")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	process, err := startAttempt(ctx, executable, "http://127.0.0.1:8787", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer process.Close()
+	if process.origin != "https://test-room.trycloudflare.com" {
+		t.Fatalf("unexpected origin: %s", process.origin)
+	}
 }
 
 func TestStartupRetainsPlainDependencyFailure(t *testing.T) {

@@ -177,7 +177,7 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 	var outputDone sync.WaitGroup
 	outputDone.Add(2)
 	recordDetail := func(text string) {
-		// One line is bounded by the scanner. Redact before UI truncation.
+		// The reader bounds each record. Redact before UI truncation.
 		if text = diagnostics.SafeText(strings.TrimSpace(text)); text != "" {
 			process.mu.Lock()
 			process.lastDetail = text
@@ -186,10 +186,27 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 	}
 	readOutput := func(reader io.Reader, stderr bool) {
 		defer outputDone.Done()
-		scanner := bufio.NewScanner(reader)
-		scanner.Buffer(make([]byte, 4096), maxLogLineBytes)
-		for scanner.Scan() {
-			line := scanner.Text()
+		output := bufio.NewReaderSize(reader, maxLogLineBytes)
+		for {
+			record, err := output.ReadSlice('\n')
+			if err == bufio.ErrBufferFull {
+				// Discard the whole record, including any marker in its suffix.
+				for err == bufio.ErrBufferFull {
+					_, err = output.ReadSlice('\n')
+				}
+				if err == nil {
+					continue
+				}
+				record = nil
+			}
+			if err != nil && err != io.EOF {
+				slog.Debug("public-tunnel", "event", "output-read-failed", diagnostics.Error(err))
+				return
+			}
+			if len(record) == 0 {
+				return
+			}
+			line := strings.TrimSuffix(strings.TrimSuffix(string(record), "\n"), "\r")
 			var entry struct {
 				Level   string `json:"level"`
 				Message string `json:"message"`
@@ -215,9 +232,6 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 			if connectionRegistered(line) {
 				connectOnce.Do(func() { connected <- struct{}{} })
 			}
-		}
-		if err := scanner.Err(); err != nil {
-			slog.Debug("public-tunnel", "event", "output-read-failed", diagnostics.Error(err))
 		}
 	}
 	go readOutput(stdout, false)

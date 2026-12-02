@@ -417,6 +417,28 @@ describe("native App private wire", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each([false, true])("lets the caller own selected App discovery (cancel: %s)", async cancel => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
+    vi.stubGlobal("navigator", { permissions: { query: vi.fn().mockResolvedValue({ state: "granted" }) } });
+    const controller = new AbortController();
+    let respond!: (response: Response) => void;
+    const fetchApp = vi.fn((_url: string, options: RequestInit) => new Promise<Response>((resolve, reject) => {
+      respond = resolve;
+      options.signal!.addEventListener("abort", () => reject(options.signal!.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetchApp);
+    const discovery = discoverNativeHealth({ port: health.port, signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(fetchApp).toHaveBeenCalledTimes(1);
+    expect(new URL(fetchApp.mock.calls[0][0]).port).toBe(String(health.port));
+    expect(fetchApp.mock.calls[0][1].signal?.aborted).toBe(false);
+    if (cancel) controller.abort();
+    else respond(Response.json(health));
+    await expect(discovery).resolves.toEqual(cancel ? null : expect.objectContaining({ port: health.port }));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("finds a later App without waiting for a silent port and aborts the unused probe", async () => {
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
     let silentSignal: AbortSignal | undefined;
