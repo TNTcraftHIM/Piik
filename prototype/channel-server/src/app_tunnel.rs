@@ -1,6 +1,6 @@
 //! A Quick Tunnel is one owned cloudflared child; cloudflared owns reconnection.
 //! A site's public address is a [`Link`]: the site outlives the child that carries it.
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -394,8 +394,7 @@ pub async fn start(
         let _job = job;
         let _config = config;
         let result = supervise(&mut child, stdout, stderr, ready, stopped).await;
-        // Every exit (including malformed output and a dropped startup future)
-        // joins the child before releasing its temporary configuration.
+        // Join the child before releasing its temporary configuration.
         if child.try_wait()?.is_none() {
             child.kill().await.context("public tunnel could not stop")?;
         }
@@ -434,8 +433,8 @@ async fn supervise(
     mut stopped: oneshot::Receiver<()>,
 ) -> Result<Ended> {
     let (mut stdout, mut stderr) = (BufReader::new(stdout), BufReader::new(stderr));
-    // The other pipe winning select must not discard a partly read line.
-    let (mut stdout_line, mut stderr_line) = (Vec::new(), Vec::new());
+    // Each pipe keeps its partial line, or None while skipping an oversized one.
+    let (mut stdout_line, mut stderr_line) = (Some(Vec::new()), Some(Vec::new()));
     let (mut stdout_closed, mut stderr_closed) = (false, false);
     let mut ready = Some(ready);
     let mut origin = None;
@@ -506,33 +505,31 @@ async fn supervise(
 
 async fn log_line(
     reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
-    line: &mut Vec<u8>,
+    line: &mut Option<Vec<u8>>,
 ) -> Result<Option<String>> {
     loop {
         let buffer = reader.fill_buf().await?;
         if buffer.is_empty() {
-            return if line.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(
-                    String::from_utf8_lossy(&std::mem::take(line)).into_owned(),
-                ))
-            };
+            return Ok(line.take().filter(|bytes| !bytes.is_empty())
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()));
         }
         let end = buffer
             .iter()
             .position(|byte| *byte == b'\n')
             .map(|end| end + 1);
         let length = end.unwrap_or(buffer.len());
-        if line.len() + length > MAX_LOG_LINE {
-            bail!("public tunnel output line exceeds limit");
+        if let Some(bytes) = line {
+            if length <= MAX_LOG_LINE - bytes.len() {
+                bytes.extend_from_slice(&buffer[..length]);
+            } else {
+                *line = None;
+            }
         }
-        line.extend_from_slice(&buffer[..length]);
         reader.consume(length);
         if end.is_some() {
-            return Ok(Some(
-                String::from_utf8_lossy(&std::mem::take(line)).into_owned(),
-            ));
+            if let Some(bytes) = line.replace(Vec::new()) {
+                return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+            }
         }
     }
 }
@@ -593,9 +590,11 @@ pub(super) mod stand_in {
         waitfor /t 1 piik-tunnel-stand-in >nul 2>nul\r\n\
         goto registration\r\n\
         :publish\r\n\
+        if exist \"%~dp0diagnostic.txt\" type \"%~dp0diagnostic.txt\"\r\n\
         set /p origin=<\"%~dp0origin.txt\"\r\n\
         echo {\"message\":\"%origin%\"}\r\n\
         echo {\"message\":\"Registered tunnel connection\"}\r\n\
+        if exist \"%~dp0diagnostic.txt\" type \"%~dp0diagnostic.txt\"\r\n\
         :wait\r\n\
         if exist \"%~dp0end.txt\" goto end\r\n\
         waitfor /t 1 piik-tunnel-stand-in >nul 2>nul\r\n\
@@ -610,7 +609,9 @@ pub(super) mod stand_in {
         dir=$(dirname \"$0\")\n\
         echo start >> \"$dir/starts.txt\"\n\
         while [ -e \"$dir/hold.txt\" ]; do sleep 0.05; done\n\
+        if [ -f \"$dir/diagnostic.txt\" ]; then cat \"$dir/diagnostic.txt\"; fi\n\
         printf '{\"message\":\"%s\"}\\n{\"message\":\"Registered tunnel connection\"}\\n' \"$(cat \"$dir/origin.txt\")\"\n\
+        if [ -f \"$dir/diagnostic.txt\" ]; then cat \"$dir/diagnostic.txt\"; fi\n\
         while [ ! -e \"$dir/end.txt\" ]; do sleep 0.05; done\n\
         rm \"$dir/end.txt\"\n\
         exit 3\n";
@@ -696,6 +697,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn partial_and_oversized_records_survive_the_other_pipe_winning_select() {
+        use tokio::io::AsyncWriteExt;
+
+        for prefix in [b"partial ".to_vec(), vec![b'x'; MAX_LOG_LINE + 1]] {
+            let (mut writer, stream) = tokio::io::duplex(MAX_LOG_LINE + 1);
+            writer.write_all(&prefix).await.unwrap();
+            let mut stdout = BufReader::new(stream);
+            let mut stdout_line = Some(Vec::new());
+            let mut stderr = &b"other pipe\n"[..];
+            let mut stderr_line = Some(Vec::new());
+            tokio::select! {
+                biased;
+                result = log_line(&mut stdout, &mut stdout_line) => panic!("unfinished line: {result:?}"),
+                result = log_line(&mut stderr, &mut stderr_line) => assert_eq!(result.unwrap().as_deref(), Some("other pipe\n")),
+            }
+            writer.write_all(b"suffix\nreal final line").await.unwrap();
+            drop(writer);
+            if prefix.len() <= MAX_LOG_LINE {
+                assert_eq!(log_line(&mut stdout, &mut stdout_line).await.unwrap().as_deref(), Some("partial suffix\n"));
+            }
+            assert_eq!(log_line(&mut stdout, &mut stdout_line).await.unwrap().as_deref(), Some("real final line"));
+            assert!(log_line(&mut stdout, &mut stdout_line).await.unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn an_early_exit_keeps_only_the_provider_status_and_drain_is_cancellable() {
         use tokio::io::AsyncWriteExt;
 
@@ -764,6 +791,9 @@ mod tests {
     async fn a_lost_address_stays_lost_until_its_person_asks() {
         let directory = tempfile::tempdir().unwrap();
         let program = stand_in::create(directory.path(), "first-address");
+        let mut diagnostic = vec![b'x'; MAX_LOG_LINE + 1];
+        diagnostic.push(b'\n');
+        std::fs::write(directory.path().join("diagnostic.txt"), diagnostic).unwrap();
         let (probe, asked) = probe(0);
         let mut link = Link::acquiring(program, LOCAL.into(), probe);
         assert_eq!(link.address(), Address::Acquiring);

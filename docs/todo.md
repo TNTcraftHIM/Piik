@@ -35,6 +35,11 @@ maintenance line.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
   preparation feedback through App-assisted viewing and Native voice relay paths.
   Correlate the displayed result with the selected path and actual playback.
+- [ ] **Native preparation resource policy.** Derive socket allowance from the
+  process's actual resources and validate aggregate probe pacing. Establish the
+  active-phase deadline separately from queue wait; the current two-permit
+  policies and five-second active deadline still need their basis. Verify three
+  simultaneous App viewers in both irregular-NAT directions.
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand. Identify proxies and tunnels in regional reachability
@@ -285,6 +290,9 @@ maintenance line.
 
 ## Next
 
+- [ ] **Push-to-talk release behavior.** Compare the existing post-release
+  transmission tail and click ramp with immediate gating before changing what
+  speech is sent after key-up or focus loss.
 - [ ] **Desktop background presentation.** Verify packaged Windows tray use during
   active sharing and voice, including background playback. Evaluate translucent
   floating surfaces with readable text; Browser picture-in-picture cannot

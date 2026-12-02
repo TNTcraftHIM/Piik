@@ -42,8 +42,7 @@ impl Repair {
                     }
                 }
             }
-            // Protect the delivery path, or just the confirmed prefix leading
-            // to this trial. Other branches can yield their slots to demand.
+            // Retain the delivery path or the confirmed prefix leading to this trial.
             let target = if parent.contains_key(&other) {
                 Some(other)
             } else {
@@ -112,14 +111,12 @@ impl DiscoveryPlan {
             .or_insert(interest);
     }
 
-    fn finish_admission<'a>(
+    fn finish_repairs<'a>(
         &self,
         book: &mut TransportBook,
         identity: &Identity,
         repairs: &mut Repairs,
-        protected: &mut BTreeSet<Pair>,
         now: u64,
-        can_prepare: &impl Fn(Uuid, Uuid) -> bool,
         room: impl Fn(&str) -> Option<(&'a RoomProjection, BTreeSet<Uuid>)>,
     ) {
         for key @ (room_id, direct) in &self.advised {
@@ -175,7 +172,7 @@ impl DiscoveryPlan {
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
                 let prefix = path_segments(&prefix, to, &tails[index]);
-                if book.try_completion(&edge, &prefix, protected, now, can_prepare(edge.endpoints.0, edge.endpoints.1)) {
+                if book.try_completion(&edge, &prefix, now) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
                         .into_iter()
@@ -185,7 +182,7 @@ impl DiscoveryPlan {
                 }
             }
         }
-        book.finish_completions(&self.temporary, protected);
+        book.finish_completions(&self.temporary);
     }
 
     fn retain_direct(&mut self, discovery: &Discovery<'_>, pair: Pair, waiting: bool) {
@@ -512,8 +509,6 @@ impl Discovery<'_> {
                         || (f.source == viewer && f.waiting.contains(&source))
                 });
             if !self.transports.rejected(&direct) && !confirmed_gap {
-                // Let admission skip a capacity-blocked request when another
-                // waiting delivery in this room can start on different peers.
                 if !self.confirmed.contains(&pair) {
                     if request.waiting_route {
                         if let Some((missing, segments)) = suggestions.remove(&pair) {
@@ -754,8 +749,7 @@ impl Channel {
             .filter(|room| room.is_bound())
             .filter_map(|room| room.projection());
         let service = self.service_endpoint;
-        let can_prepare = Self::preparation_for(&self.identity, &self.ice_servers);
-        self.transports.reconcile_with_fallback(
+        self.transports.reconcile_with_standby(
             bound_projections
                 .clone()
                 .flat_map(|projection| projection.flows.iter().cloned()),
@@ -765,37 +759,19 @@ impl Channel {
             &plan.required_retries,
             &self.transports.recovering_pairs(&self.identity),
             now,
-            |(a, b)| can_prepare(a, b),
-            |book, protected| {
-                plan.finish_admission(
-                    book,
-                    &self.identity,
-                    &mut self.repairs,
-                    protected,
-                    now,
-                    &can_prepare,
-                    |id| {
-                        let room = self.remote.get(id)?;
-                        Some((
-                            room.projection()?,
-                            room.planning_sessions(service, None).intersection(&online).copied().collect(),
-                        ))
-                    },
-                )
-            },
         );
+        plan.finish_repairs(&mut self.transports, &self.identity, &mut self.repairs, now, |id| {
+            let room = self.remote.get(id)?;
+            Some((
+                room.projection()?,
+                room.planning_sessions(service, None).intersection(&online).copied().collect(),
+            ))
+        });
         for (direct, missing, segments) in plan.spare {
             if self.transports.pending(&direct) && !self.transports.has_pair(missing.endpoints) {
                 let confirmed = self.transports.confirmed_pairs(&self.identity).collect();
                 if segments.is_subset(&confirmed) {
-                    let mut occupied = self.transports.admitted_pairs().collect();
-                    self.transports.try_completion(
-                        &missing,
-                        &segments,
-                        &mut occupied,
-                        now,
-                        can_prepare(missing.endpoints.0, missing.endpoints.1),
-                    );
+                    self.transports.try_completion(&missing, &segments, now);
                 }
             }
         }
@@ -919,12 +895,8 @@ mod tests {
             room.subscribe(ep[&display].member, display, second, true, Some((helper, &ep[&helper]))).unwrap();
             turn(&mut ch, &mut room, 3);
             let required_id = row(&ch, required).expect("necessary display connection admitted");
-            if can_prepare_udp {
-                assert!(row(&ch, spare).is_none());
-            } else {
-                assert_eq!(row(&ch, spare), Some(spare_id));
-                assert!(ch.transports.pending(&spare_edge));
-            }
+            assert_eq!(row(&ch, spare), Some(spare_id));
+            assert!(ch.transports.pending(&spare_edge));
             let (a, b) = DiscoveryEdge::current(required, &ch.identity).unwrap().sockets;
             assert!(!ch.transports.connected(required.0, a, Some(b), required_id));
             assert!(ch.transports.connected(required.1, b, Some(a), required_id));

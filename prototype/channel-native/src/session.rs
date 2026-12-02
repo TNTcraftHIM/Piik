@@ -1974,6 +1974,11 @@ impl Session {
                     live.forwarding_budget.reconnected();
                 }
                 self.admit(self.turn.clone());
+                if resumed {
+                    // Before the state: the Driver's pairs are still those the lost connection carried.
+                    let live = self.live.as_mut().unwrap();
+                    live.await_peer(&self.pending_captures, socket, |peers| peers.resumed()).await?;
+                }
                 self.state(state, socket, retired).await?;
                 if let Some(admission) = &self.service_admission {
                     let (ack, registered) = oneshot::channel();

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import * as coreLimits from "../src/shared/core-limits";
 import { CHANNEL_EVENT_BYTES } from "../src/shared/core-limits";
-import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, messageSchema, signalSchema } from "../src/client/channel/protocol";
+import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, messageSchema, sharableWatchURL, signalSchema, snapshotSchema, watchSourceSchema } from "../src/client/channel/protocol";
 
 const picture = "data:image/png;base64,YWJj";
 const version = "a".repeat(64);
@@ -143,6 +143,8 @@ it("ignores extra members in watch state while validating known values", () => {
   expect(event).toHaveProperty("state.watchActivities", [activity]);
   expect(event).toHaveProperty("state.watchSubscriptions", [subscription]);
   expect(event).toHaveProperty("state.watchBytes", [plan]);
+  expect(read({ ...activity, playback: { ...activity.playback, rate: coreLimits.MAX_WATCH_RATE + 1 } }))
+    .toHaveProperty("state.watchActivities.0.playback.rate", coreLimits.MAX_WATCH_RATE + 1);
   expect(() => read({ ...activity, playback: { ...activity.playback, rate: "fast" } })).toThrow();
   expect(() => read({ ...activity, source: { ...activity.source, kind: "playlist" } })).toThrow();
   expect(() => read({ ...activity, predecessor: { ...activity.predecessor, kind: "playlist" } })).toThrow();
@@ -220,7 +222,7 @@ describe("physical socket site and room pictures", () => {
 
   it("keeps the previous cache when another field fails validation", () => {
     const decoder = new ChannelEventDecoder(); decode(decoder, welcome());
-    const invalid = snapshot(); invalid.channel.icon = "data:image/png;base64,ZGVm"; invalid.users[0].name = "x".repeat(41);
+    const invalid = snapshot(); invalid.channel.icon = "data:image/png;base64,ZGVm"; Object.assign(invalid.users[0], { name: 41 });
     expect(() => decode(decoder, { type: "state", state: invalid })).toThrow();
     decode(decoder, { type: "reply", requestId: "request", result: { type: "done" } });
     expect(decode(decoder, omitted())).toMatchObject({ state: { channel: { icon: picture } } });
@@ -247,23 +249,45 @@ describe("physical socket site and room pictures", () => {
   });
 });
 
-it("enforces Core's code point limits for attachment names and message text", () => {
+// The owner of a fact checks it when it is written. A page that reads it later keeps types and
+// required members, so a later release can raise an owner's limit without losing this reader.
+it("reads what an owner stored beyond today's limits, and still refuses a wrong type", () => {
   const supplementary = "\u{1F642}";
   const attachment = { id: crypto.randomUUID(), size: 3, mediaType: "application/octet-stream", sha256: "a".repeat(64) };
-  expect(attachmentSchema.safeParse({ ...attachment, name: supplementary.repeat(240) }).success).toBe(true);
-  expect(attachmentSchema.safeParse({ ...attachment, name: supplementary.repeat(241) }).success).toBe(false);
+  expect(attachmentSchema.safeParse({ ...attachment, name: supplementary.repeat(coreLimits.MAX_ATTACHMENT_NAME_CODE_POINTS + 1) }).success).toBe(true);
+  expect(attachmentSchema.safeParse({ ...attachment, name: "" }).success).toBe(false);
 
   const message = { id: "message", userId: "user", time: 0, seq: 1, attachments: [{ ...attachment, name: "sample.bin" }] };
-  expect(messageSchema.safeParse({ ...message, text: "" }).success).toBe(true);
-  expect(messageSchema.safeParse({ ...message, text: supplementary.repeat(2000) }).success).toBe(true);
-  expect(messageSchema.safeParse({ ...message, text: "a".repeat(2001) }).success).toBe(false);
+  expect(messageSchema.safeParse({ ...message, text: "a".repeat(coreLimits.MAX_MESSAGE_CODE_POINTS + 1) }).success).toBe(true);
+  expect(messageSchema.safeParse({ ...message, text: 1 }).success).toBe(false);
+
+  const state = snapshot(), room = state.channel.rooms[0];
+  state.channel.name = "n".repeat(coreLimits.MAX_NAME_UNITS + 1);
+  state.users[0].name = "u".repeat(coreLimits.MAX_USER_NAME_UNITS + 1);
+  Object.assign(room, { name: state.channel.name, relayCapacity: coreLimits.MAX_RELAY_CAPACITY + 1,
+    voiceBitrate: coreLimits.MAX_AUDIO_SEND_BITRATE + 1 });
+  expect(snapshotSchema.safeParse(state).success).toBe(true);
+  const reserved = { ...room, voiceBitrate: 1, relayCapacity: 0 };
+  expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
+    .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity: 0 }] } });
+  expect(decode(new ChannelEventDecoder(), { type: "reply", requestId: "create", result: { type: "room_created", room: reserved } }))
+    .toHaveProperty("result.room.relayCapacity", 0);
+  expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: "many" }] } }).success).toBe(false);
 });
 
-it("enforces Core's UTF-8 byte limits for SDP and ICE candidates", () => {
+it("bounds a received signal by its event and not by its parts", () => {
   const description = (sdp: string) => ({ exchangeId: crypto.randomUUID(), description: { type: "offer", sdp } });
   const candidate = (value: string) => ({ candidate: { candidate: value } });
-  expect(signalSchema.safeParse(description("a".repeat(149_998) + "\u00e9")).success).toBe(true);
-  expect(signalSchema.safeParse(description("a".repeat(149_999) + "\u00e9")).success).toBe(false);
-  expect(signalSchema.safeParse(candidate("a".repeat(4094) + "\u00e9")).success).toBe(true);
-  expect(signalSchema.safeParse(candidate("a".repeat(4095) + "\u00e9")).success).toBe(false);
+  expect(signalSchema.safeParse(description("a".repeat(150_001))).success).toBe(true);
+  expect(signalSchema.safeParse(candidate("a".repeat(4_097))).success).toBe(true);
+  expect(signalSchema.safeParse({ description: { type: "offer", sdp: "v=0" } }).success).toBe(false);
+});
+
+it("says before it asks that an address is longer than a room's writer takes, and reads one that was stored", () => {
+  const long = `https://media.test/v.mp4?token=${"a".repeat(coreLimits.MAX_WATCH_URL_BYTES)}`;
+  expect(sharableWatchURL("https://media.test/v.mp4")).toBe(true);
+  expect(sharableWatchURL(long)).toBe(false);
+  expect(watchSourceSchema.safeParse({ kind: "media", url: long }).success).toBe(true);
+  expect(watchSourceSchema.safeParse({ kind: "media", url: "https://user:secret@media.test/v.mp4" }).success).toBe(false);
+  expect(watchSourceSchema.safeParse({ kind: "media", url: "file:///c:/v.mp4" }).success).toBe(false);
 });

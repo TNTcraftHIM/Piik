@@ -15,7 +15,7 @@ import { z } from "zod";
 import { WatchPlayer } from "./watch-playback";
 import { Stage, type SourceSelection, type ScreenShare } from "./stage";
 import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, needsPeerWatchProbe, probeWatchHls, waitForWatchMedia, type WatchMedia } from "./watch-media";
-import { can, watchSourceSchema, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
+import { can, sharableWatchURL, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
 import { candidateGeneration } from "../webrtc/linear-ice-candidate";
 import type { ReplayCandidates } from "./transport";
@@ -2865,8 +2865,9 @@ export class ChannelSession {
       : this.startWatch(roomId, url);
   };
   private watchSource(rawURL: string): Extract<WatchSource, { kind: "media" }> {
-    try { return watchSourceSchema.parse({ kind: "media", url: new URL(rawURL).href }) as Extract<WatchSource, { kind: "media" }>; }
-    catch { throw new Error("invalid_watch_url"); }
+    const url = URL.canParse(rawURL) ? new URL(rawURL).href : "";
+    if (!sharableWatchURL(url)) throw new Error("invalid_watch_url");
+    return { kind: "media", url };
   }
   prepareWatchPage = (roomId: string, rawURL: string, activityId?: string): Promise<void> => {
     if (activityId) return this.prepareWatchingPage(activityId);

@@ -7,6 +7,7 @@ use piik_channel_core::{
     history::{
         ConfirmationInput, HistoryRequest, HistoryResult, MessageDraft, HISTORY_PAGE,
     },
+    input::{InputBinding, InputFrame},
     host::{HostInput, NewRoom, RoomHost as SharedRoomHost},
     wire::Command,
     RoomState,
@@ -228,40 +229,41 @@ pub fn verify_conversation(packet: &str, local: &str, state: &str) -> Result<Str
 }
 
 #[wasm_bindgen]
-pub fn route_input(
-    frame: &str,
-    local: &str,
-    state: &str,
-    from: Option<String>,
-    binding: Option<String>,
-) -> Result<String, JsValue> {
-    let mut frame = parse::<piik_channel_core::input::InputFrame>(frame)?;
-    let local = Uuid::parse_str(local).map_err(|_| error("invalid_request"))?;
-    let from = from
-        .map(|id| Uuid::parse_str(&id))
-        .transpose()
-        .map_err(|_| error("invalid_request"))?;
-    let binding = binding
-        .map(|value| parse::<piik_channel_core::input::InputBinding>(&value))
-        .transpose()?;
-    let route =
-        piik_channel_core::input::route(&mut frame, local, &parse(state)?, from, binding.as_ref())
-            .map_err(error)?;
-    encode(&serde_json::json!({ "frame": frame, "route": route }))
+pub struct InputRouting {
+    local: Uuid,
+    state: piik_channel_core::wire::Snapshot,
 }
 
 #[wasm_bindgen]
-pub fn input_binding_current(binding: &str, local: &str, state: &str) -> bool {
-    let Ok(binding) = parse::<piik_channel_core::input::InputBinding>(binding) else {
-        return false;
-    };
-    let Ok(local) = Uuid::parse_str(local) else {
-        return false;
-    };
-    let Ok(state) = parse(state) else {
-        return false;
-    };
-    binding.current(local, &state)
+impl InputRouting {
+    pub fn from_snapshot(local: &str, state: &str) -> Option<InputRouting> {
+        Some(Self {
+            local: Uuid::parse_str(local).ok()?,
+            state: parse(state).ok()?,
+        })
+    }
+
+    pub fn route(
+        &self,
+        frame: &str,
+        from: Option<String>,
+        binding: Option<String>,
+    ) -> Result<String, JsValue> {
+        let mut frame = parse::<InputFrame>(frame)?;
+        let from = from
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| error("invalid_request"))?;
+        let binding = binding.as_deref().map(parse::<InputBinding>).transpose()?;
+        let route = piik_channel_core::input::route(&mut frame, self.local, &self.state, from, binding.as_ref())
+            .map_err(error)?;
+        encode(&serde_json::json!({ "frame": frame, "route": route }))
+    }
+
+    pub fn binding_current(&self, binding: &str) -> bool {
+        parse::<InputBinding>(binding).is_ok_and(|binding| binding.current(self.local, &self.state))
+    }
 }
 
 #[wasm_bindgen]
@@ -422,8 +424,6 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "MESSAGE_MENTION_LIMIT": history::MESSAGE_MENTION_LIMIT,
         "MAX_WATCH_URL_BYTES": wire::WATCH_URL_BYTES,
         "MAX_WATCH_RATE": wire::WATCH_RATE_LIMIT,
-        "MAX_SIGNAL_SDP_BYTES": wire::SIGNAL_SDP_BYTES,
-        "MAX_SIGNAL_CANDIDATE_BYTES": wire::SIGNAL_CANDIDATE_BYTES,
         "INTERACTION_INTERVAL_MS": conversation::INTERACTION_INTERVAL_MS,
         "INPUT_FRAME_BYTES": input::INPUT_FRAME_BYTES,
         "REMOTE_INPUT_COMMAND_BYTES": input::INPUT_COMMAND_BYTES,

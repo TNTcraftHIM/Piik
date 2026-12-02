@@ -637,6 +637,7 @@ enum Input {
     ),
     Signal(Uuid, Signal, oneshot::Sender<()>),
     Resync(Vec<(Uuid, Signal)>, oneshot::Sender<()>),
+    Resumed(oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
     ConnectionMetrics(
         String,
@@ -747,7 +748,8 @@ fn preparation_result(outcome: PreparationOutcome) -> Option<PreparationState> {
         PreparationOutcome::Succeeded => Some(PreparationState::Prepared),
         PreparationOutcome::Superseded => None,
         PreparationOutcome::Failed | PreparationOutcome::TimedOut | PreparationOutcome::PeerRefused
-        | PreparationOutcome::TaskFailed | PreparationOutcome::CommitFailed => Some(PreparationState::Unsuccessful),
+        | PreparationOutcome::TaskFailed | PreparationOutcome::CommitFailed
+            => Some(PreparationState::Unsuccessful),
     }
 }
 
@@ -970,7 +972,7 @@ impl NativePeers {
                     _=tick.tick()=>Turn::Tick,
                 };
                 let refresh_preparation = matches!(&turn,
-                    Turn::Input(Input::Update(..) | Input::ObservePreparation(_) | Input::Signal(..))
+                    Turn::Input(Input::Update(..) | Input::ObservePreparation(_) | Input::Signal(..) | Input::Resumed(_))
                     | Turn::Event(Event::PreparedPath(..) | Event::State(..)) | Turn::Prepared(..) | Turn::Authority);
                 let refresh_keyframes = matches!(turn, Turn::Tick);
                 let work = async {
@@ -1005,6 +1007,10 @@ impl NativePeers {
                         #[cfg(feature = "capture")]
                         Turn::Input(Input::AttachRetained(retained, id, scope, done)) => {
                             let _ = done.send(d.attach_retained(retained, id, scope).await);
+                        }
+                        Turn::Input(Input::Resumed(done)) => {
+                            d.resumed().await;
+                            let _ = done.send(());
                         }
                         Turn::Input(Input::Resync(candidates, done)) => {
                             d.resync().await;
@@ -1210,6 +1216,12 @@ impl NativePeers {
     pub async fn resync(&self, candidates: Vec<(Uuid, Signal)>) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.input.send(Input::Resync(candidates, tx)).await?;
+        Ok(rx.await?)
+    }
+    /// The session resumed: call before its first state is applied.
+    pub async fn resumed(&self) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.input.send(Input::Resumed(tx)).await?;
         Ok(rx.await?)
     }
     pub async fn prepare_capture(
@@ -2310,13 +2322,38 @@ impl Driver {
     }
 
     async fn stop_preparation(&mut self, id: Uuid, outcome: PreparationOutcome) {
-        if let Some(pending) = self.preparings.remove(&id) {
-            let instance = pending.instance;
-            let outcome = pending.close(outcome).await;
-            if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance) {
-                pair.preparation_result = preparation_result(outcome);
-            }
-            let _ = self.commands.try_send(preparation::signal(id, UdpSignal::Unavailable {}));
+        if self.close_preparation(id, outcome).await {
+            self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
+        }
+    }
+
+    /// Closes the pair's pending preparation, if it has one, and records its outcome.
+    async fn close_preparation(&mut self, id: Uuid, outcome: PreparationOutcome) -> bool {
+        let Some(pending) = self.preparings.remove(&id) else { return false };
+        let instance = pending.instance;
+        let outcome = pending.close(outcome).await;
+        if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance) {
+            pair.preparation_result = preparation_result(outcome);
+        }
+        true
+    }
+
+    /// Taken when the session resumes, before the site's state is applied, so the
+    /// pairs here are those the lost connection carried. A preparation's signals
+    /// travel through the site: while offline the session dropped every UDP signal,
+    /// and a notice written to a socket that was already dead was lost too. So a
+    /// preparation that ended here shortly before or during the outage may still be
+    /// open on the other side, and one still pending here cannot complete. Each
+    /// granted pair ends its own and tells the peer; a peer with nothing pending
+    /// ignores the notice, and the site ignores a pair it no longer has.
+    async fn resumed(&mut self) {
+        let granted: Vec<_> = self.pairs.iter()
+            .filter(|(_, pair)| pair.plan.udp_preparation.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in granted {
+            self.close_preparation(id, PreparationOutcome::Superseded).await;
+            self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
         }
     }
 
@@ -2326,10 +2363,15 @@ impl Driver {
         result: std::result::Result<Result<preparation::Prepared>, tokio::task::JoinError>,
     ) {
         let id = pending.pair;
+        let refused = matches!(pending.outcome, PreparationOutcome::PeerRefused);
+        if !refused && !matches!(result, Ok(Ok(_))) {
+            // The task has ended, so its sockets and permits are already back.
+            self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
+        }
         let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == pending.instance) else {
             return;
         };
-        if matches!(pending.outcome, PreparationOutcome::PeerRefused) {
+        if refused {
             pair.preparation_result = preparation_result(pending.outcome);
             return;
         }

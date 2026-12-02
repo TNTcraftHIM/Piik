@@ -173,19 +173,14 @@ impl crate::host::RoomProjection {
 
 impl Channel {
     fn can_prepare_udp(&self, first: Uuid, second: Uuid) -> bool {
-        Self::preparation_for(&self.identity, &self.ice_servers)(first, second)
-    }
-
-    fn preparation_for<'a>(identity: &'a Identity, servers: &[Value]) -> impl Fn(Uuid, Uuid) -> bool + 'a {
-        let configured = crate::udp::stun_servers(servers).is_some();
-        move |first, second| configured && [first, second].into_iter().all(|id| {
-                identity.sessions
-                    .get(&id)
-                    .is_some_and(|session| {
-                        session.connection.is_some() && session.capabilities.can_prepare_udp
-                    })
+        crate::udp::stun_servers(&self.ice_servers).is_some()
+            && [first, second].into_iter().all(|id| {
+                self.identity.sessions.get(&id).is_some_and(|session| {
+                    session.connection.is_some() && session.capabilities.can_prepare_udp
+                })
             })
     }
+
     pub(crate) fn identity(&self) -> (Uuid, Uuid) {
         (self.id, self.identity.owner_id)
     }
@@ -864,7 +859,7 @@ impl Channel {
         if !assigned {
             return Err("forbidden");
         }
-        self.validate_room_summary(&summary)?;
+        self.check_room_policy(&summary)?;
         let room_id = summary.id.clone();
         let remote = self.remote.get_mut(&room_id).ok_or("room_not_in_domain")?;
         if remote.summary().creator_id != summary.creator_id {
@@ -967,7 +962,7 @@ impl Channel {
         &mut self,
         creation: &crate::RoomCreation,
     ) -> Result<(), &'static str> {
-        self.validate_room_summary(&creation.summary)?;
+        self.check_room_policy(&creation.summary)?;
         self.insert_validated_room(creation.summary.clone())?;
         self.remote.get_mut(&creation.summary.id).unwrap().reserve_for(creation.session);
         Ok(())
@@ -984,7 +979,10 @@ impl Channel {
         if room.creator_id != member.user_id {
             return Err("forbidden");
         }
-        self.validate_room_summary(&room)?;
+        if !valid_id(&room.id) {
+            return Err("invalid_room_id");
+        }
+        self.check_room_policy(&room)?;
         if let Some(current) = self.remote.get(&room.id) {
             return if current.summary().creator_id == room.creator_id {
                 Ok(())
@@ -998,11 +996,6 @@ impl Channel {
             return Err("room_not_in_domain");
         }
         self.insert_validated_room(room)
-    }
-
-    pub(crate) fn validate_room_summary(&self, room: &RoomSummary) -> Result<(), &'static str> {
-        room.validate()?;
-        self.check_room_policy(room)
     }
 
     fn insert_validated_room(&mut self, room: RoomSummary) -> Result<(), &'static str> {
@@ -1032,7 +1025,7 @@ impl Channel {
         replies
     }
 
-    fn check_room_policy(&self, summary: &RoomSummary) -> Result<(), &'static str> {
+    pub(crate) fn check_room_policy(&self, summary: &RoomSummary) -> Result<(), &'static str> {
         if self
             .room_creation_policy
             .permits(Some(self.identity.owner_id), summary)
@@ -1485,8 +1478,7 @@ impl Channel {
         }
         let projection = &output.projection;
         self.check_room_policy(&projection.summary)?;
-        if projection.summary.validate().is_err()
-            || projection.history_lineage.is_nil()
+        if projection.history_lineage.is_nil()
             || projection.last_message_seq > i64::MAX as u64
             || projection.summary.id != id
             || projection.summary.creator_id != room.summary().creator_id
@@ -1535,10 +1527,6 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         let mut watch_ids = BTreeSet::new();
-        let mut watch_owners = BTreeSet::new();
-        if projection.watch_activities.len() > sessions {
-            return Err("invalid_room_projection");
-        }
         for activity in &projection.watch_activities {
             let viewers: BTreeSet<_> = activity.viewer_session_ids.iter().copied().collect();
             let subscribed: BTreeSet<_> = projection
@@ -1554,7 +1542,6 @@ impl Channel {
                 })
                 .collect();
             if !watch_ids.insert(activity.id)
-                || !watch_owners.insert(activity.session_id)
                 || activity.room_id != id
                 || activity.playback.validate().is_err()
                 || activity.source.validate().is_err()
@@ -1617,7 +1604,6 @@ impl Channel {
                     crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),
                     crate::wire::ViewSource::Watch(id) => !watch_ids.contains(&id),
                 })
-                || view.watch_subscriptions.len() > sessions
                 || view
                     .watch_subscriptions
                     .iter()
@@ -1625,7 +1611,6 @@ impl Channel {
                     .collect::<BTreeSet<_>>()
                     .len()
                     != view.watch_subscriptions.len()
-                || view.watch_bytes.len() > sessions
                 || view
                     .watch_subscriptions
                     .iter()
@@ -2305,7 +2290,7 @@ impl Channel {
                 history_window: HISTORY_WINDOW,
                 id: self.id,
                 name: self.name.clone(),
-                icon: self.icon.clone(),
+                icon: self.icon.clone().into(),
                 owner_id: Some(self.identity.owner_id),
                 rooms,
             },
@@ -2420,7 +2405,7 @@ impl DomainStateHeader {
             || self
                 .hosted_rooms
                 .iter()
-                .any(|(id, room)| id != &room.id || room.validate().is_err())
+                .any(|(id, room)| id != &room.id || !valid_id(id) || room.creator_id.is_nil())
         {
             return Err("invalid_state");
         }

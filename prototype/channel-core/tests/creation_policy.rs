@@ -6,9 +6,10 @@ use piik_channel_core::wire::ReplyResult;
 use piik_channel_core::{
     host::RoomSummary,
     wire::{Event, Request, RoomAccess, RoomCreationPolicy},
-    Effects,
+    Effects, StoredRoomHost,
 };
 use serde_json::json;
+use std::path::Path;
 use support::RoomNetwork;
 use uuid::Uuid;
 
@@ -49,7 +50,9 @@ fn creation_chooses_defaults_but_stored_policy_and_summary_state_them() {
     for (field, code) in [("voiceBitrate", "invalid_audio_bitrate"), ("relayCapacity", "invalid_relay_capacity")] {
         let mut invalid = custom.clone();
         invalid[field] = json!(0);
-        denied(create(&mut site, invalid), code);
+        let pending = assigned(create(&mut site, invalid));
+        assert_eq!(pending.new_policy(None, None, None).err(), Some(code));
+        site.command(creator, json!({"type":"cancel_room_creation","roomId":pending.id}));
     }
     let stored = serde_json::to_value(&policy).unwrap();
     let summary = serde_json::to_value(summary).unwrap();
@@ -61,6 +64,56 @@ fn creation_chooses_defaults_but_stored_policy_and_summary_state_them() {
         incomplete.as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<RoomSummary>(incomplete).is_err());
     }
+}
+
+#[test]
+fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
+    let mut site = RoomNetwork::new();
+    let connection = Uuid::new_v4();
+    site.command(connection, json!({"type":"join","name":"Operator","ownerKey":"owner"}));
+    let room_id = site.create(connection, RoomAccess::Public, false);
+    let policy = site.policy(&room_id);
+    let mut advertised = RoomSummary::from_policy(&policy);
+    advertised.name = "x".repeat(piik_channel_core::wire::NAME_UTF16_LIMIT + 1);
+    advertised.voice_bitrate = piik_channel_core::MAX_AUDIO_SEND_BITRATE + 1;
+    advertised.relay_capacity = piik_channel_core::MAX_RELAY_CAPACITY + 1;
+    assert_eq!(advertised.new_policy(None, None, None).err(), Some("invalid_room_name"));
+
+    let mut host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
+    let registered = site.authority.handle(
+        connection,
+        Request::parse(&json!({"type":"host_register","room":advertised}).to_string()).unwrap(),
+        100,
+    );
+    let input = registered
+        .events
+        .into_iter()
+        .find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        })
+        .expect("registered writer receives a sync");
+    let mut output = host.dispatch(input).unwrap();
+    // Keep the real writer's binding and scope while emulating newer settings.
+    advertised.name.push('!');
+    output.projection.summary = advertised.clone();
+    site.command(connection, json!({"type":"host_output","roomId":room_id,"output":output}));
+    let shown = site
+        .state(connection)
+        .channel
+        .rooms
+        .iter()
+        .find(|room| room.id == room_id)
+        .unwrap();
+    assert!(shown.available);
+    assert_eq!(shown.name, advertised.name);
+    assert_eq!(shown.voice_bitrate, advertised.voice_bitrate);
+    assert_eq!(shown.relay_capacity, advertised.relay_capacity);
+
+    let checkpoint = serde_json::to_string(&site.authority.export_state()).unwrap();
+    let mut restored = RoomNetwork::new();
+    restored.authority.import_state(serde_json::from_str(&checkpoint).unwrap()).unwrap();
+    assert_eq!(serde_json::to_string(&restored.authority.export_state()).unwrap(), checkpoint);
 }
 
 #[test]

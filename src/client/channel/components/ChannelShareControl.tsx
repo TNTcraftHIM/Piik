@@ -29,7 +29,7 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelExternalInput } from "./ChannelExternalInput";
 import { ChannelAction } from "./ChannelAction";
-import { can, watchSourceSchema, type ChannelPublication } from "../protocol";
+import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
 import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_RELAY_CAPACITY, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
 import "./channel-interface-control.css";
@@ -524,7 +524,7 @@ export function WatchSourceDialog({ channel, roomId, activityId, replacing = fal
   const closeAfterPublish = () => { if (!channel.watchPreview(roomId) && !channel.watchPage(roomId)?.watchSources) onClose(); };
   const portableEmbed = canMoveWatchEmbed() && !!watchEmbed(url.trim());
   const mediaURL = URL.canParse(url.trim()) ? new URL(url.trim()) : null;
-  const validURL = mediaURL !== null && watchSourceSchema.safeParse({ kind: "media", url: mediaURL.href }).success;
+  const validURL = mediaURL !== null && sharableWatchURL(mediaURL.href);
   const directFile = validURL && directWatchFormat(mediaURL) !== undefined;
   const addressAction = channel.pagePlayer && validURL && !portableEmbed && !directFile ? "watch.openPage" : confirmLabel;
   const appPageAvailable = channel.appConnected && channel.pagePlayer;

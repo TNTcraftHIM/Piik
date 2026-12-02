@@ -81,6 +81,7 @@ impl NewRoom {
         )?;
         policy.relay_capacity = settings.relay_capacity;
         policy.voice_bitrate = settings.voice_bitrate;
+        policy.validate_media_settings()?;
         policy.appearance.picture = self.picture;
         if let Some(allowed) = self.allow_service_relay {
             policy.allow_service_relay = allowed;
@@ -108,21 +109,6 @@ impl RoomSummary {
             .into_policy(self.creator_id)
     }
 
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        if !crate::wire::valid_id(&self.id)
-            || self.name.trim().is_empty()
-            || self.name.encode_utf16().count() > crate::wire::NAME_UTF16_LIMIT
-        {
-            return Err("invalid_room_name");
-        }
-        if !crate::supports_audio_send_bitrate(self.voice_bitrate) {
-            return Err("invalid_audio_bitrate");
-        }
-        if !(1..=crate::MAX_RELAY_CAPACITY).contains(&self.relay_capacity) {
-            return Err("invalid_relay_capacity");
-        }
-        Ok(())
-    }
     pub fn from_policy(policy: &RoomState) -> Self {
         Self {
             id: policy.id.clone(),
@@ -301,7 +287,7 @@ pub struct RoomProjection {
     pub summary: RoomSummary,
     #[serde(
         default,
-        deserialize_with = "crate::wire::avatar",
+        deserialize_with = "crate::wire::projected_picture",
         skip_serializing_if = "Option::is_none"
     )]
     pub picture: Option<String>,

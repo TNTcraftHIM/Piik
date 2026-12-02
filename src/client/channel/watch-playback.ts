@@ -1,4 +1,5 @@
 import { debugEvent } from "../lib/debug";
+import { MAX_WATCH_RATE } from "../../shared/core-limits";
 import { watchPlaybackSchema, type WatchPlayback, type WatchMode } from "./protocol";
 import { watchSeekPosition, type WatchListening, type WatchMedia, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
 
@@ -10,7 +11,6 @@ const DRIFT_TOLERANCE_SECONDS = 0.35;
 // https://github.com/VideoTogether/VideoTogether/blob/3c61f12/source/extension/vt.js#L3488-L3497
 const PLAYING_DRIFT_TOLERANCE_SECONDS = 1;
 const FORCED_SEEK_TOLERANCE_SECONDS = 0.12;
-const unsupportedRate = Symbol("unsupported playback rate");
 const retiredSource = Symbol("selected source retired");
 
 export function watchPosition(playback: Omit<WatchPlayback, "timeline">, now: number): number {
@@ -33,9 +33,10 @@ export class WatchPlayer {
     return this.displacedWithoutRange && this.offset !== null && this.alignedPlayback === this.playback &&
       (this.localState?.readyState ?? 0) >= HAVE_FUTURE_DATA && this.media.playbackAvailable?.() !== false;
   }
-  private failure: string | typeof unsupportedRate | typeof retiredSource | null = null;
+  // A numeric failure belongs only to the rate this player could not apply.
+  private failure: string | number | typeof retiredSource | null = null;
   private updateFailed = false;
-  get error(): string | null { return this.failure === unsupportedRate ? "watch_media_unsupported"
+  get error(): string | null { return typeof this.failure === "number" ? "watch_media_unsupported"
     : this.failure === retiredSource ? "watch_source_unavailable" : this.failure ?? (this.updateFailed ? "watch_update_failed" : null); }
   set error(value: string | null) { this.failure = value; }
   private localState: WatchMediaState | null = null;
@@ -379,12 +380,13 @@ export class WatchPlayer {
     if (seekChanged || displaced && (force || rejoin || ready && buffered)) patch.position = target;
     if (playback.paused && (!state.paused || pauseChanged)) patch.paused = true;
     const needsRate = state.rate !== playback.rate || force && prior && prior.rate !== playback.rate;
-    if (needsRate && this.media.playbackRates && !this.media.playbackRates().includes(playback.rate)) {
-      if (this.failure === null) { this.failure = unsupportedRate; this.changed(); }
+    const rates = this.media.playbackRates?.();
+    if (needsRate && (rates ? !rates.includes(playback.rate) : this.failure === playback.rate)) {
+      if (this.failure === null) { this.failure = playback.rate; this.changed(); }
       if ((force || playback.paused) && Object.keys(patch).length) await this.apply(patch);
       return false;
     }
-    if (this.failure === unsupportedRate) { this.failure = null; this.changed(); }
+    if (typeof this.failure === "number") { this.failure = null; this.changed(); }
     if (needsRate) patch.rate = playback.rate;
     if (!playback.paused && (state.paused || pauseChanged) && !this.blocked && !state.ended) patch.paused = false;
     // Rejoining while this patch is pending invalidates its clock alignment.
@@ -399,7 +401,8 @@ export class WatchPlayer {
   }
   /** Called within the player's serialized turn; explicit failures reject. */
   async editPlayback(patch: WatchMediaPatch): Promise<void> {
-    watchPlaybackSchema.parse({ ...await this.sample(), ...patch });
+    const playback = watchPlaybackSchema.parse({ ...await this.sample(), ...patch });
+    if (playback.rate > MAX_WATCH_RATE) throw new Error("invalid_watch_playback");
     const ranges = this.localState?.live?.seekable;
     await this.media.patch(patch.position !== undefined && ranges
       ? { ...patch, position: watchSeekPosition(patch.position, ranges) } : patch);
@@ -414,7 +417,11 @@ export class WatchPlayer {
         if (error instanceof Error && (error.name === "NotAllowedError" || error.message === "watch_autoplay_blocked")) {
           if (this.owner || !this.playback?.paused) this.blockedReason ??= "autoplay";
         }
-        else { this.failMedia(error); return; }
+        else if (!this.owner && patch.rate !== undefined && error instanceof Error &&
+          (error.name === "NotSupportedError" || error.message === "invalid_watch_playback")) {
+          // A media element rejects an unsupported rate; an App page refuses it in its patch reply.
+          if (this.failure === null) this.failure = patch.rate;
+        } else { this.failMedia(error); return; }
       }
     }
     if (!this.signal.aborted) this.changed();

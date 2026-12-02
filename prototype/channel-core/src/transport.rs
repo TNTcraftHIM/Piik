@@ -13,17 +13,7 @@ pub(crate) enum Interest {
     Delivery,
 }
 
-const ENDPOINT_ATTEMPT_LIMIT: usize = 2;
 type PairKey = (Uuid, Uuid);
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum DiscoveryRank {
-    Restoration,
-    Completion,
-    Activity,
-    Room,
-    Channel,
-}
 
 const REQUIRED_RETRY_MS: u64 = 5_000;
 
@@ -90,7 +80,6 @@ impl DiscoveryEdge {
 
 #[derive(Clone, PartialEq)]
 struct Pending {
-    can_prepare_udp: bool,
     edge: DiscoveryEdge,
     restoring: bool,
 }
@@ -193,7 +182,6 @@ impl TransportBook {
             .collect()
     }
 
-    #[cfg(test)]
     pub(crate) fn reconcile_with_standby(
         &mut self,
         flows: impl IntoIterator<Item = Flow>,
@@ -203,31 +191,6 @@ impl TransportBook {
         required_retries: &BTreeSet<DiscoveryEdge>,
         recovering: &BTreeSet<(Uuid, Uuid)>,
         now: u64,
-    ) {
-        self.reconcile_with_fallback(
-            flows,
-            room_grants,
-            interests,
-            completions,
-            required_retries,
-            recovering,
-            now,
-            |_| true,
-            |_, _| {},
-        );
-    }
-
-    pub(crate) fn reconcile_with_fallback(
-        &mut self,
-        flows: impl IntoIterator<Item = Flow>,
-        room_grants: impl IntoIterator<Item = ((Uuid, Uuid), String)>,
-        interests: &BTreeMap<DiscoveryEdge, Interest>,
-        completions: &[(DiscoveryEdge, BTreeSet<(Uuid, Uuid)>)],
-        required_retries: &BTreeSet<DiscoveryEdge>,
-        recovering: &BTreeSet<(Uuid, Uuid)>,
-        now: u64,
-        limit_endpoint_attempts: impl Fn(PairKey) -> bool,
-        alternatives: impl FnOnce(&mut Self, &mut BTreeSet<PairKey>),
     ) {
         let mut needed = BTreeMap::<_, Directions>::new();
         for flow in flows {
@@ -296,118 +259,46 @@ impl TransportBook {
                     .get(key)
                     .is_some_and(|(edge, _)| **edge == pending.edge)
         });
+        for (key, flows) in needed {
+            self.insert_pair(key, Interest::Activity, flows);
+        }
         let mut prefixes = BTreeMap::<_, Vec<_>>::new();
         for (edge, prefix) in completions {
             prefixes.entry(edge).or_default().push(prefix);
         }
-        let ready_prefixes = |book: &Self, edge: &DiscoveryEdge| {
-            prefixes
-                .get(edge)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|prefix| {
-                    prefix.iter().all(|key| {
-                        let Some((edge, _)) = requests.get(key) else {
-                            return false;
-                        };
-                        book.pairs.get(key).is_some_and(|p| {
-                            p.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]
-                        })
-                    })
-                })
-                .collect::<Vec<_>>()
-        };
-
-        // Protect all ready prefixes of each in-flight attempt, including
-        // multiple room requests that share a physical attempt.
-        let mut protected = BTreeSet::new();
-        for (&key, pending) in &self.discovery {
-            if pending.restoring && required_retries.contains(&pending.edge) {
-                protected.insert(key);
-            }
-            for prefix in ready_prefixes(self, &pending.edge) {
-                protected.insert(key);
-                protected.extend(prefix);
-            }
-        }
-        for (key, flows) in needed {
-            self.admit(
-                key,
-                Interest::Activity,
-                flows,
-                None,
-                &protected,
-            );
-        }
-
-        let mut candidates = Vec::new();
         for &(edge, interest) in requests.values() {
-            let rank = match interest {
-                Interest::Activity
-                    if required_retries.contains(edge) && self.previously_confirmed(edge) =>
-                {
-                    DiscoveryRank::Restoration
-                }
-                Interest::Activity if prefixes.contains_key(edge) => DiscoveryRank::Completion,
-                Interest::Activity => DiscoveryRank::Activity,
-                Interest::Room => DiscoveryRank::Room,
-                Interest::Channel => DiscoveryRank::Channel,
-                _ => continue,
-            };
-            candidates.push((rank, self.retry_after(edge), edge, interest));
-        }
-        // Requests enter in pair order. Keep that order within ties.
-        candidates.sort_by_key(|&(rank, retry, _, _)| (rank, retry));
-        let mut alternatives = Some(alternatives);
-        for (rank, _, edge, interest) in candidates {
-            if rank > DiscoveryRank::Completion {
-                if let Some(complete) = alternatives.take() {
-                    complete(self, &mut protected);
-                }
-            }
-            if self.has_pair(edge.endpoints) {
+            let pending = self.pending(edge);
+            if !pending && (self.has_pair(edge.endpoints)
+                || !matches!(interest, Interest::Activity | Interest::Room | Interest::Channel))
+            {
                 continue;
             }
-            let ready = ready_prefixes(self, edge);
-            let completes = !ready.is_empty();
-            if prefixes.contains_key(edge) && !completes {
-                continue;
-            }
-            let empty = BTreeSet::new();
-            let can_prepare_udp = limit_endpoint_attempts(edge.endpoints);
-            let admitted = ready
-                .into_iter()
-                .chain((!completes).then_some(&empty))
-                .any(|prefix| {
-                    let mut reserved = protected.clone();
-                    reserved.extend(prefix);
-                    self.admit(
-                        edge.endpoints,
-                        interest,
-                        Directions::default(),
-                        can_prepare_udp.then_some(rank),
-                        &reserved,
-                    )
-                });
-            if admitted {
-                self.start_discovery(edge, can_prepare_udp);
-                if completes || rank == DiscoveryRank::Restoration {
-                    protected.insert(edge.endpoints);
-                    protected.extend(ready_prefixes(self, edge).into_iter().flatten().copied());
+            if let Some(paths) = prefixes.get(edge) {
+                let mut ready = false;
+                for path in paths {
+                    if path.iter().all(|key| requests.get(key).is_some_and(|(edge, _)| {
+                        self.pairs.get(key).is_some_and(|pair|
+                            pair.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)])
+                    })) {
+                        ready = true;
+                        self.retain_path(path);
+                    }
+                }
+                if !ready {
+                    continue;
                 }
             }
-        }
-        if let Some(complete) = alternatives {
-            complete(self, &mut protected);
+            if !pending {
+                self.insert_pair(edge.endpoints, interest, Directions::default());
+                self.start_discovery(edge);
+            }
         }
     }
 
-    fn start_discovery(&mut self, edge: &DiscoveryEdge, can_prepare_udp: bool) {
+    fn start_discovery(&mut self, edge: &DiscoveryEdge) {
         self.discovery.insert(
             edge.endpoints,
             Pending {
-                can_prepare_udp,
                 edge: edge.clone(),
                 restoring: self
                     .rejected
@@ -421,9 +312,7 @@ impl TransportBook {
         &mut self,
         edge: &DiscoveryEdge,
         prefix: &BTreeSet<PairKey>,
-        protected: &mut BTreeSet<PairKey>,
         now: u64,
-        limit_endpoint_attempts: bool,
     ) -> bool {
         if let Some(deadline) = self.retry_after(edge).filter(|&deadline| deadline > now) {
             self.next_required_retry = Some(
@@ -436,43 +325,27 @@ impl TransportBook {
             if self.has_pair(edge.endpoints) {
                 return false;
             }
-            let mut reserved = protected.clone();
-            reserved.extend(prefix);
-            let rank = if self.previously_confirmed(edge) {
-                DiscoveryRank::Restoration
-            } else {
-                DiscoveryRank::Completion
-            };
-            if !self.admit(
-                edge.endpoints,
-                Interest::Activity,
-                Directions::default(),
-                limit_endpoint_attempts.then_some(rank),
-                &reserved,
-            ) {
-                return false;
-            }
-            self.start_discovery(edge, limit_endpoint_attempts);
+            self.insert_pair(edge.endpoints, Interest::Activity, Directions::default());
+            self.start_discovery(edge);
         }
         if let Some(pair) = self.pairs.get_mut(&edge.endpoints) {
             pair.interest = pair.interest.max(Interest::Activity);
         }
-        protected.insert(edge.endpoints);
-        protected.extend(prefix);
+        self.retain_path(prefix);
         true
     }
 
-    pub(crate) fn finish_completions(
-        &mut self,
-        temporary: &BTreeSet<PairKey>,
-        protected: &BTreeSet<PairKey>,
-    ) {
+    fn retain_path(&mut self, prefix: &BTreeSet<PairKey>) {
+        for key in prefix {
+            if let Some(pair) = self.pairs.get_mut(key) {
+                pair.interest = pair.interest.max(Interest::Activity);
+            }
+        }
+    }
+
+    pub(crate) fn finish_completions(&mut self, temporary: &BTreeSet<PairKey>) {
         for &key in temporary {
-            if protected.contains(&key) {
-                if let Some(pair) = self.pairs.get_mut(&key) {
-                    pair.interest = pair.interest.max(Interest::Activity);
-                }
-            } else if self
+            if self
                 .pairs
                 .get(&key)
                 .is_some_and(|p| p.interest == Interest::Recovering && !p.flows.has_lease())
@@ -487,48 +360,7 @@ impl TransportBook {
         self.discovery.remove(&key);
     }
 
-    // Reserve UDP preparation at both endpoints before displacing a lower-priority trial.
-    fn admit(
-        &mut self,
-        key: PairKey,
-        priority: Interest,
-        flows: Directions,
-        preparation: Option<DiscoveryRank>,
-        protected: &BTreeSet<PairKey>,
-    ) -> bool {
-        let mut victims = BTreeSet::new();
-        let incident = |key: PairKey, endpoint| key.0 == endpoint || key.1 == endpoint;
-        if let Some(rank) = preparation {
-            let reclaimable = |key: &PairKey, pair: &Pair| {
-                !protected.contains(key)
-                    && !pair.flows.has_lease()
-                    && (pair.interest < priority
-                        || (rank <= DiscoveryRank::Completion && pair.interest == Interest::Activity))
-            };
-            for endpoint in [key.0, key.1] {
-                let occupied = self
-                    .discovery
-                    .keys()
-                    .filter(|&&key| self.discovery[&key].can_prepare_udp && incident(key, endpoint) && !victims.contains(&key))
-                    .count();
-                for _ in ENDPOINT_ATTEMPT_LIMIT..=occupied {
-                    let Some((_, victim)) = self.discovery.iter()
-                        .filter(|(&key, pending)| pending.can_prepare_udp && incident(key, endpoint) && !victims.contains(&key))
-                        .filter_map(|(&key, _)| {
-                            let pair = &self.pairs[&key];
-                            reclaimable(&key, pair).then_some((pair.interest, key))
-                        })
-                        .min()
-                    else {
-                        return false;
-                    };
-                    victims.insert(victim);
-                }
-            }
-        }
-        for victim in victims {
-            self.release(victim);
-        }
+    fn insert_pair(&mut self, key: PairKey, priority: Interest, flows: Directions) {
         self.pairs.insert(
             key,
             Pair {
@@ -540,7 +372,6 @@ impl TransportBook {
                 was_confirmed: false,
             },
         );
-        true
     }
 
     pub fn peer(&self, endpoint: Uuid, id: Uuid) -> Option<Uuid> {
@@ -907,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn room_preparation_reuses_a_lower_priority_preparation_slot() {
+    fn room_and_channel_preparations_coexist() {
         let mut book = TransportBook::default();
         let neighbor = edge(1, 2);
         let channel = edge(1, 3);
@@ -946,7 +777,7 @@ mod tests {
         );
         assert!(book.pending(&room));
         assert_eq!(book.pairs[&neighbor.endpoints].id, retained);
-        assert!(!book.has_pair(channel.endpoints));
+        assert!(book.pending(&channel));
     }
 
     #[test]
@@ -995,7 +826,7 @@ mod tests {
     }
 
     #[test]
-    fn a_required_leg_remembers_prior_delivery_through_blackout_and_shares_the_trial_slot() {
+    fn a_required_leg_remembers_prior_delivery_through_blackout() {
         let mut book = TransportBook::default();
         let leg = edge(2, 3);
         let shortcut = edge(1, 2);
@@ -1176,7 +1007,7 @@ mod tests {
         update(&mut book, &interests, &completions, 1);
         assert!(book.pending(&first));
         assert!(book.pending(&sibling));
-        assert!(!book.has_pair(competitor.endpoints));
+        assert!(book.pending(&competitor));
         assert!(!book.rejected(&competitor));
         let sibling_id = book.pairs[&sibling.endpoints].id;
         interests.remove(&first);
@@ -1224,6 +1055,31 @@ mod tests {
         assert_eq!(book.pairs[&leased_prefix.endpoints].id, leased_id);
         assert!(book.serves_room(leased_id, "second room"));
         assert_eq!(book.failures().count(), 0);
+    }
+
+    #[test]
+    fn selected_completion_keeps_its_temporary_prefix_and_retires_unused_pairs() {
+        let mut book = TransportBook::default();
+        let prefix = edge(1, 2);
+        let unused = edge(1, 3);
+        let trial = edge(2, 4);
+        let mut interests = [
+            (prefix.clone(), Interest::Activity),
+            (unused.clone(), Interest::Activity),
+        ].into();
+        book.reconcile_with_standby([], [], &interests, &[], &Default::default(), &Default::default(), 0);
+        let prefix_id = confirm(&mut book, &prefix);
+        confirm(&mut book, &unused);
+        interests.insert(prefix.clone(), Interest::Recovering);
+        interests.insert(unused.clone(), Interest::Recovering);
+        interests.insert(trial.clone(), Interest::Activity);
+        let temporary = [prefix.endpoints, unused.endpoints].into();
+        book.reconcile_with_standby([], [], &interests,
+            &[(trial.clone(), [prefix.endpoints].into())], &Default::default(), &temporary, 1);
+        book.finish_completions(&temporary);
+        assert!(book.pending(&trial));
+        assert_eq!(book.pairs[&prefix.endpoints].id, prefix_id);
+        assert!(!book.has_pair(unused.endpoints));
     }
 
     #[test]
@@ -1357,7 +1213,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_activity_gets_a_freed_slot_ahead_of_an_eligible_retry() {
+    fn fresh_activity_and_eligible_retries_run_together() {
         let mut book = TransportBook::default();
         let first = edge(1, 2);
         let second = edge(1, 3);
@@ -1387,25 +1243,18 @@ mod tests {
         update(&mut book, &interests, REQUIRED_RETRY_MS + 1);
         interests.insert(fresh.clone(), Interest::Activity);
         update(&mut book, &interests, REQUIRED_RETRY_MS + 2);
-        assert!(!book.has_pair(fresh.endpoints));
+        let fresh_id = book.pairs[&fresh.endpoints].id;
         fail(&mut book, &first, 60_000);
-        update(
-            &mut book,
-            &interests,
-            60_000 + REQUIRED_RETRY_MS,
-        );
-        assert!(book.pending(&fresh));
+        update(&mut book, &interests, 60_000 + REQUIRED_RETRY_MS);
+        assert_eq!(book.pairs[&fresh.endpoints].id, fresh_id);
+        assert!(book.pending(&first));
         assert!(book.pending(&second));
-        assert!(!book.has_pair(first.endpoints));
-        assert!(book.rejected(&first));
         fail(&mut book, &second, 90_000);
         fail(&mut book, &fresh, 90_000);
+        assert!(book.pending(&first));
         assert!(book.rejected(&second));
         assert!(book.rejected(&fresh));
-        assert!(book.discovery.is_empty());
 
-        // When both retries are eligible and only one slot is available,
-        // the earlier deadline wins within the same priority.
         interests.remove(&fresh);
         let other = edge(1, 5);
         interests.insert(other.clone(), Interest::Activity);
@@ -1416,6 +1265,6 @@ mod tests {
         );
         assert!(book.pending(&other));
         assert!(book.pending(&first));
-        assert!(!book.has_pair(second.endpoints));
+        assert!(book.pending(&second));
     }
 }

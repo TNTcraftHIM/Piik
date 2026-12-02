@@ -122,9 +122,13 @@ rate. Production search order remains unchanged.
 ### Native NAT64 Assessment
 
 Native adds IPv6 aliases for numeric IPv4 UDP candidates through the SDK's public
-API. One connection-scoped lookup of `ipv4only.arpa` discovers the prefix under
+API. One connection-scoped lookup of `ipv4only.arpa` discovers prefixes under
 [RFC 7050](https://www.rfc-editor.org/rfc/rfc7050.html#section-3); synthesis follows
 the six [RFC 6052 layouts](https://www.rfc-editor.org/rfc/rfc6052.html#section-2.2).
+Distinct prefixes retain resolver order; an IPv4 endpoint may need a different
+translator from another endpoint. Synthesized endpoints are deduplicated. The
+SDK owns ICE checklist pruning and check pacing; those do not bound its retained
+remote-candidate records, which live until ICE restart or engine retirement.
 Initial ICE starts discovery once it has both a non-loopback IPv6 base and an
 IPv4 peer candidate. Desktop interface refresh watches both bound address
 families until ICE nomination, and can supply the first usable IPv6 base after

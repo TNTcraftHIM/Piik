@@ -1,4 +1,5 @@
 import { identityImageSchema } from "./protocol";
+import { IDENTITY_IMAGE_URL_BYTES } from "../../shared/core-limits";
 
 export const isIdentityImage = (icon: string): boolean => icon.startsWith("data:");
 
@@ -25,8 +26,9 @@ export async function prepareIdentityImage(file: Blob, signal?: AbortSignal): Pr
       context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2,
         side, side, 0, 0, canvas.width, canvas.height);
       // Canvas supplies PNG when this platform cannot encode WebP.
-      const result = identityImageSchema.safeParse(canvas.toDataURL("image/webp", .85));
-      if (result.success) return result.data;
+      const picture = canvas.toDataURL("image/webp", .85);
+      // Keep the encoded image within the upload budget.
+      if (picture.length <= IDENTITY_IMAGE_URL_BYTES && identityImageSchema.safeParse(picture).success) return picture;
     }
     throw new Error("identity_image_too_large");
   } finally {

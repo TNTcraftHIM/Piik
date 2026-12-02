@@ -179,7 +179,7 @@ fn unrelated_cold_rooms_get_connections_while_the_first_pair_is_silent() {
 }
 
 #[test]
-fn fresh_shared_source_demand_precedes_an_eligible_retry_after_failure() {
+fn fresh_shared_source_demand_and_due_retries_coexist() {
     let mut net = preparation_network(true);
     let source = join_with_preparation(&mut net, true);
     let rooms: Vec<_> = (0..4)
@@ -192,39 +192,28 @@ fn fresh_shared_source_demand_precedes_an_eligible_retry_after_failure() {
         room.subscribe(&mut net, true, 100);
     }
     let first = rooms[0].pair(&net).unwrap();
-    let second = rooms[1]
-        .pair(&net)
-        .expect("source has two independent trial slots");
-    assert_ne!(first, second);
-    assert!(rooms[2].pair(&net).is_none());
+    let second = rooms[1].pair(&net).unwrap();
+    let third = rooms[2].pair(&net).unwrap();
     command(
         &mut net,
         source.socket,
         json!({"type":"link_state","pairId":first,"state":"failed"}),
         1_000,
     );
-    let third = rooms[2]
-        .pair(&net)
-        .expect("first failure releases a source slot");
+    assert!(rooms[0].pair(&net).is_none());
     rooms[3].subscribe(&mut net, true, 1_000);
-
-    // The first edge can retry at 6 s. The second and third still own both slots.
+    let fourth = rooms[3].pair(&net).unwrap();
     let retry = net.authority.expire(6_000);
     net.deliver(retry);
-    assert!(rooms[0].pair(&net).is_none());
-    assert!(rooms[3].pair(&net).is_none());
-    let elapsed = net.authority.expire(20_100);
-    net.deliver(elapsed);
+    let replacement = rooms[0].pair(&net).unwrap();
+    assert_ne!(replacement, first);
+    let stale = net.command_at(source.socket,
+        json!({"type":"signal","pairId":first,"payload":{"udp":{"type":"complete"}}}), 6_001);
+    assert!(stale.events.is_empty());
+    assert_eq!(rooms[0].pair(&net), Some(replacement));
     assert_eq!(rooms[1].pair(&net), Some(second));
-    command(&mut net, source.socket,
-        json!({"type":"link_state","pairId":second,"state":"failed"}), 20_101);
-    assert!(rooms[0].pair(&net).is_none());
-    assert_ne!(rooms[1].pair(&net), Some(second));
     assert_eq!(rooms[2].pair(&net), Some(third));
-    assert!(
-        rooms[3].pair(&net).is_some(),
-        "fresh viewer gets the released slot"
-    );
+    assert_eq!(rooms[3].pair(&net), Some(fourth));
     rooms[3].confirm(&mut net, 20_200);
 }
 
@@ -238,12 +227,12 @@ fn preparation_network(configured: bool) -> RoomNetwork {
 }
 
 #[test]
-fn only_preparable_pairs_consume_preparation_slots() {
-    for (configured, capabilities, count) in [
-        (false, [true, true, true], 3),
-        (true, [true, true, false], 3),
-        (true, [false, false, true], 3),
-        (true, [true, true, true], 2),
+fn udp_grants_follow_endpoint_capabilities_and_server_configuration() {
+    for (configured, capabilities) in [
+        (false, [true, true, true]),
+        (true, [true, true, false]),
+        (true, [false, false, true]),
+        (true, [true, true, true]),
     ] {
         let mut net = preparation_network(configured);
         let source = join_with_preparation(&mut net, true);
@@ -252,8 +241,8 @@ fn only_preparable_pairs_consume_preparation_slots() {
             Viewing::new(&mut net, source, viewer)
         });
         for room in &rooms { room.subscribe(&mut net, true, 100); }
-        assert_eq!(rooms.iter().filter(|r| r.pair(&net).is_some()).count(), count);
-        for (room, capable) in rooms.iter().zip(capabilities).take(count) {
+        assert_eq!(rooms.iter().filter(|r| r.pair(&net).is_some()).count(), rooms.len());
+        for (room, capable) in rooms.iter().zip(capabilities) {
             let state = net.state(room.viewer.socket);
             let pair = state.pairs.iter().find(|p| p.peer_id == source.session).unwrap();
             assert_eq!(pair.udp_preparation.is_some(), configured && capable);

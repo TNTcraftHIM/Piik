@@ -1,3 +1,4 @@
+import type { InputRouting } from "../../../prototype/channel-browser/src/room-host";
 import { inputFrameFits } from "../remote-control/protocol";
 import { EncryptedInput, type InputPacket, type InputTransport } from "../remote-control/input-route";
 import { loadRoomHosting } from "./hosting";
@@ -19,7 +20,7 @@ interface Endpoint { pairId: string; flowId: string; channel: EncryptedInput }
 
 /** Page-owned encrypted endpoints; shared Rust owns every committed hop. */
 export class ChannelInput {
-  private serialized?: { state: ChannelSnapshot; sessionId: string; json: string };
+  private routing?: { state: ChannelSnapshot; sessionId: string; routes: InputRouting | undefined };
   private channels = new Map<string, { channel: RTCDataChannel; remove(): void }>();
   private endpoints = new Map<string, Endpoint>();
   private bindings = new Map<string, Binding>();
@@ -62,7 +63,7 @@ export class ChannelInput {
     for (const [key, binding] of this.bindings) {
       const hops = [binding.upstream, binding.downstream].filter((hop): hop is Hop => hop !== null);
       if (!hops.some(hop => hop.pairId === pairId)) continue;
-      if (sessionId && state && this.runtime?.input_binding_current(JSON.stringify(binding), sessionId, this.stateJson(state, sessionId))) {
+      if (sessionId && state && this.runtime && this.routes(this.runtime, state, sessionId)?.binding_current(JSON.stringify(binding))) {
         for (const hop of hops) if (hop.pairId !== pairId && this.channels.get(hop.pairId)?.channel.readyState === "open") {
           this.options.send(hop.peerId, JSON.stringify({ publicationId: binding.publicationId,
             controllerSessionId: binding.controllerSessionId, routeId: binding.routeId, flowId: hop.flowId, closed: true } satisfies Frame));
@@ -75,9 +76,7 @@ export class ChannelInput {
 
   update(): void {
     const { sessionId, state, connected } = this.options.context();
-    if (this.serialized && (this.serialized.state !== state || this.serialized.sessionId !== sessionId)) {
-      this.serialized = undefined;
-    }
+    this.retainRouting(state, sessionId);
     let changed = false;
     const selected = new Map<string, { pairId: string; flowId: string }>();
     if (sessionId && state) for (const pair of state.pairs) {
@@ -116,16 +115,22 @@ export class ChannelInput {
       changed = true;
     }
     if (sessionId && state && this.runtime) for (const [key, binding] of this.bindings) {
-      if (!this.runtime.input_binding_current(JSON.stringify(binding), sessionId, this.stateJson(state, sessionId))) this.bindings.delete(key);
+      if (!this.routes(this.runtime, state, sessionId)?.binding_current(JSON.stringify(binding))) this.bindings.delete(key);
     }
     if (changed) this.options.changed(new Map([...this.endpoints].map(([id, endpoint]) => [id, endpoint.channel])));
   }
 
-  private stateJson(state: ChannelSnapshot, sessionId: string): string {
-    if (this.serialized?.state !== state || this.serialized.sessionId !== sessionId) {
-      this.serialized = { state, sessionId, json: JSON.stringify(state) };
+  private retainRouting(state: ChannelSnapshot | null, sessionId: string | null): void {
+    if (this.routing && (this.routing.state !== state || this.routing.sessionId !== sessionId)) {
+      this.routing.routes?.free();
+      this.routing = undefined;
     }
-    return this.serialized.json;
+  }
+
+  private routes(runtime: Runtime, state: ChannelSnapshot, sessionId: string) {
+    this.retainRouting(state, sessionId);
+    this.routing ??= { state, sessionId, routes: runtime.InputRouting.from_snapshot(sessionId, JSON.stringify(state)) };
+    return this.routing.routes;
   }
 
   private async ready(): Promise<Runtime> {
@@ -139,7 +144,9 @@ export class ChannelInput {
     const { sessionId, state } = this.options.context();
     if (!sessionId || !state) return null;
     const key = this.key(frame), binding = this.bindings.get(key);
-    const routed = JSON.parse(runtime.route_input(JSON.stringify(frame), sessionId, this.stateJson(state, sessionId), from,
+    const routes = this.routes(runtime, state, sessionId);
+    if (!routes) return null;
+    const routed = JSON.parse(routes.route(JSON.stringify(frame), from,
       binding === undefined ? undefined : JSON.stringify(binding))) as Routed;
     if (routed.route.binding) this.bindings.set(key, routed.route.binding);
     if (frame.closed) this.bindings.delete(key);
@@ -191,7 +198,7 @@ export class ChannelInput {
     for (const channel of this.channels.values()) channel.remove();
     this.channels.clear();
     this.bindings.clear();
-    this.serialized = undefined;
+    this.retainRouting(null, null);
     this.options.changed(new Map());
   }
 }
