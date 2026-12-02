@@ -667,7 +667,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               title={orderingRooms ? "room.order.done" : "room.order.edit"} pressed={orderingRooms}
               onClick={() => { setOrderingRooms(!orderingRooms); setDraggedRoom(null); setOrderAnnouncement(""); }} />}
               {!roomListCompact && canCreateRoom && <Btn icon="plus" size="dense" quiet hint="hint-create-room"
-              title={{ text: t("channel.previewPage.createRoom") }} cap={!rooms.length ? { text: t("channel.previewPage.createRoom") } : undefined}
+              title={{ text: t("channel.previewPage.createRoom") }}
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom("")} />}
             </div>
           </SidebarHeading>

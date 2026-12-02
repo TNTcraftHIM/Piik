@@ -22,10 +22,10 @@ maintenance line.
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
   report: identify which live resource stopped.
-- [ ] **Native-window App connection.** Compare WebView2's reported loopback
-  permission with an actual request to the selected local App, before and after
-  site approval. An installed shell, an approved site and a ready Native link
-  are separate facts.
+- [ ] **Native-window App connection.** Verify first approval from a public HTTPS
+  site against actual health and control requests to the selected local App.
+  Keep the installed shell, site approval and ready Native link distinct from
+  the browser's informational permission query.
 - [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
   reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
   format, playback mode, reads and seek events. Check element-volume
@@ -53,8 +53,8 @@ maintenance line.
 - [ ] **Whole-site recovery.** Define the authority and activity lifetimes when
   the channel and all online peer witnesses are lost together. Individual
   endpoint recovery and a full site restart have different admission outcomes.
-- [ ] **App entry and invitation feedback.** Complete first approval without a
-  page reload, keep the App action label stable, and show pending link checks.
+- [ ] **App entry and invitation feedback.** Verify first approval without a
+  page reload and stable App feedback on the reporting public site.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. Mobile entry responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
@@ -149,11 +149,7 @@ maintenance line.
   semantics and the destination writer's validation when sharing their owners.
   Review SQLite single-row storage and a
   full byte-tree wire change only with their concrete ownership benefit and
-  regression cost; neither is a demonstrated runtime defect. The
-  [design review](./research/clean-room-design-review.md#implementation-findings)
-  finds that the five cursors on a writer binding
-  (`prototype/channel-core/src/remote.rs`) reduce to one applied position and
-  named barriers.
+  regression cost; neither is a demonstrated runtime defect.
 - [ ] **Calibrate 3.0 forwarding on independent networks.** Compare the
   [bounded probe and standby policy](./research/channel-forwarding-plan.md#route-planning-procedure)
   with on-demand routing on Browser/App combinations under matched workloads. Measure time to usable media,
