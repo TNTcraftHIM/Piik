@@ -2711,7 +2711,9 @@ export class ChannelSession {
     const selection = this.stage(roomId).selectSource(target);
     this.patch({});
     const format = directWatchFormat(new URL(source.url));
-    const media = new HTMLVideoMedia(source.url, format, undefined, true);
+    let media: HTMLVideoMedia;
+    try { media = new HTMLVideoMedia(source.url, format, undefined, true); }
+    catch (error) { this.finishSourceSelection(roomId, selection); throw error; }
     if (format === undefined || format === "file") {
       selection.prepared = { source, media };
       try {
@@ -2934,7 +2936,7 @@ export class ChannelSession {
     const candidateId = selection.pendingCandidateId;
     const source = this.watchPageSource(page, candidateId, mediaUrl);
     const media = await preparePageSuppliedWatchMedia(page, byteSource, selection.controller.signal, candidateId).catch(async error => {
-      await selection.discovery?.refresh().catch(() => {});
+      if (!(error instanceof BrowserUpdateRequired)) await selection.discovery?.refresh().catch(() => {});
       throw error;
     });
     selection.prepared = { source, media };
@@ -3223,7 +3225,10 @@ export class ChannelSession {
     const next = activity && (await this.watchRoutesOf(activity).catch(() => [])).find(route => !taken.has(route));
     if (!next || !failed()) return;
     const from = player.mode;
-    await this.action(key, () => this.joinWatchRoute(id, next, false, () => taken.add(next))).catch(() => {});
+    await this.action(key, () => {
+      taken.add(next);
+      return this.joinWatchRoute(id, next, false);
+    }).catch(() => {});
     const successor = this.watchPlayer(id);
     if (successor && successor !== player) { successor.fallbackFrom = from; this.patch({}); }
   }
@@ -3297,8 +3302,8 @@ export class ChannelSession {
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
     requireAbortSignalAny();
-    onAdmitted?.();
     const media = createMedia();
+    onAdmitted?.();
     const previous = this.watchPlayer(id);
     const player = this.makeWatchPlayer(id, activity.roomId, false, media, activity.source.kind, mode);
     player.inheritListening(previous);

@@ -8,7 +8,7 @@ import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { supportsWatchTrack } from "../src/client/channel/watch-plan";
 
 function video() {
-  return Object.assign(new EventTarget(), { src: "", readyState: 0, buffered: { length: 0, start: vi.fn(), end: vi.fn() }, error: null,
+  return Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, src: "", readyState: 0, buffered: { length: 0, start: vi.fn(), end: vi.fn() }, error: null,
     pause: vi.fn(), load: vi.fn(), remove: vi.fn(), removeAttribute: vi.fn() });
 }
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

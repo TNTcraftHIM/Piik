@@ -27,6 +27,8 @@ describe("Browser diagnostics", () => {
     const { preparePortableWatchMedia, preparePageSuppliedWatchMedia } = await import("../src/client/channel/watch-page-media");
     const resource = await import("../src/client/channel/watch-resource");
     class Video extends EventTarget {
+      requestVideoFrameCallback() { return 1; }
+      cancelVideoFrameCallback() {}
       currentTime = 0;
       duration: number;
       paused = true;
@@ -262,7 +264,7 @@ describe("Browser diagnostics", () => {
       for (const flow of [undefined, "flow-0"]) {
         let callback!: () => void;
         const video = Object.assign(new EventTarget(), { srcObject: stream, readyState: 4, currentTime: 0,
-          requestVideoFrameCallback: (fn: () => void) => { callback = fn; return 1; } });
+          requestVideoFrameCallback: (fn: () => void) => { callback = fn; return 1; }, cancelVideoFrameCallback: () => {} });
         const stop = media.observeChannelInputFrame(video as unknown as HTMLVideoElement, stream, flow, frame);
         callback();
         for (const event of ["resize", "enterpictureinpicture", "playing"]) video.dispatchEvent(new Event(event));

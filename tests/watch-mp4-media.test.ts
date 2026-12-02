@@ -68,6 +68,8 @@ class Source extends EventTarget {
   endOfStream = vi.fn(() => { this.readyState = "ended"; });
 }
 class Video extends EventTarget {
+  requestVideoFrameCallback() { return 1; }
+  cancelVideoFrameCallback() {}
   value = ""; position = 0; readyState = 2; error = null; duration = 24; paused = true; ended = false; playbackRate = 1;
   get src() { return this.value; }
   set src(value: string) { this.value = value; if (value.startsWith("blob:")) queueMicrotask(() => { Source.last.readyState = "open"; Source.last.dispatchEvent(new Event("sourceopen")); }); }

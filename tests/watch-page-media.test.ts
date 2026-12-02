@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 import { HTMLVideoMedia } from "../src/client/channel/watch-media";
 import * as watchResource from "../src/client/channel/watch-resource";
 class Video extends EventTarget {
+  requestVideoFrameCallback() { return 1; }
+  cancelVideoFrameCallback() {}
   currentTime = 12; duration = 30; paused = true; playbackRate = 1; readyState = 4; ended = false; error = null; src = "";
   buffered = { length: 1, start: () => 0, end: () => 30 };
   play = vi.fn(async () => { this.paused = false; }); pause() { this.paused = true; }

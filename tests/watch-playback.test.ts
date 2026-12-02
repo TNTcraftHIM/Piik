@@ -5,6 +5,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 
 class Video extends EventTarget {
+  requestVideoFrameCallback() { return 1; }
+  cancelVideoFrameCallback() {}
   currentTime = 0; duration = 120; playbackRate = 1; paused = true; ended = false; readyState = 0;
   ranges: [number, number][] = [[0, 120]];
   get buffered() { return { length: this.ranges.length, start: (index: number) => this.ranges[index][0], end: (index: number) => this.ranges[index][1] }; }

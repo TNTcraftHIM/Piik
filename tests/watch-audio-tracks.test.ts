@@ -8,7 +8,7 @@ import * as watchResource from "../src/client/channel/watch-resource";
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test("audio choices disclose display metadata only and a stale invalid choice does not change the player", () => {
-  const video = Object.assign(new EventTarget(), { pause() {}, load() {}, removeAttribute() {}, remove() {} });
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, pause() {}, load() {}, removeAttribute() {}, remove() {} });
   vi.stubGlobal("document", { createElement: () => video });
   const media = new HTMLVideoMedia("https://fixture.test/video", "file");
   const hls = { audioTracks: [{ name: "English", lang: "en", channels: "2", url: "https://private.test/audio?grant=secret", groupId: "changing-group" }], audioTrack: 0, setAudioOption: vi.fn(), destroy: vi.fn() };
@@ -24,7 +24,7 @@ test("audio choices disclose display metadata only and a stale invalid choice do
 });
 
 test("local audio changes refresh the owner UI without publishing shared playback or changing its page authority", async () => {
-  const video = Object.assign(new EventTarget(), { pause() {}, load() {}, removeAttribute() {}, remove() {} });
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, pause() {}, load() {}, removeAttribute() {}, remove() {} });
   vi.stubGlobal("document", { createElement: () => video });
   vi.spyOn(watchResource, "openWatchResource").mockResolvedValue({ url: "https://fixture.test/video", close: vi.fn() });
   const select = vi.fn(() => video.dispatchEvent(new Event("audiotracks")));

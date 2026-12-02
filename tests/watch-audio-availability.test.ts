@@ -56,7 +56,9 @@ test("DASH audio uses the active public variant and page playback preserves unkn
   expect(dash.audioAvailable()).toBe(false);
   variants.mockReturnValue([{ active: true, audioId: 0, audioCodec: "mp4a.40.2" }]); expect(dash.audioAvailable()).toBe(true);
   variants.mockReturnValue([{ active: true, audioId: null, audioCodec: "mp4a.40.2" }]); expect(dash.audioAvailable()).toBe(true);
-  const video = Object.assign(new EventTarget(), { pause() {}, load() {}, remove() {}, removeAttribute() {} });
+  const video = Object.assign(new EventTarget(), {
+    requestVideoFrameCallback() { return 1; }, cancelVideoFrameCallback() {}, pause() {}, load() {}, remove() {}, removeAttribute() {},
+  });
   vi.stubGlobal("document", { createElement: () => video });
   const page = new AppPage(crypto.randomUUID(), "https://fixture.test/page", vi.fn(), vi.fn(), vi.fn());
   const supplied = new PageSuppliedMedia(page, { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" });

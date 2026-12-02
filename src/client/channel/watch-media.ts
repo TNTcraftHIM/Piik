@@ -1,5 +1,6 @@
 import { anySignal } from "../lib/abort-signal";
 import { playbackOutput } from "../media/playback-output";
+import { requireVideoFrameCallbacks } from "../media/video-frame-proof";
 import type Hls from "hls.js";
 import type { WatchByteSource, WatchTimeline, WatchFormat } from "./protocol";
 import { watchResourceUnavailable, hasWatchMediaSource, windowWatchReads, openWatchResource, watchDashMediaSource, watchReaderFailures, WATCH_MEDIA_RESPONSE_MS, type WatchByteReader, type WatchReadDeadline, type WatchResourceLease } from "./watch-resource";
@@ -97,7 +98,7 @@ interface WatchResourceSource {
 }
 
 export class HTMLVideoMedia implements WatchMedia {
-  readonly video = document.createElement("video");
+  readonly video = requireVideoFrameCallbacks(document.createElement("video"));
   private pendingOutputPlay = false;
   private readonly detachOutput = playbackOutput.attach(this.video);
   readonly presentation = { kind: "video" as const, element: this.video, audio: this };

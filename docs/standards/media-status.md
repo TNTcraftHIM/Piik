@@ -115,8 +115,12 @@ sample inputs. They do not add quality facts absent from the real workflow.
 
 Each picture input has its own video element. A new input takes over the
 display, playback controls, sound and window modes after its first presented
-frame. Use `requestVideoFrameCallback()` where available and decoded progress
-otherwise. A handoff preserves local pause and volume. An audio track change
+frame. HTML video players require native frame request and cancellation callbacks
+before attaching media. Their [frame callback](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback)
+reports a frame submitted for composition; decoder counters and advancing time
+do not substitute for it. Missing support gives update-browser guidance at the
+player, preserving conversation and independent App-page or embedded playback.
+A handoff preserves local pause and volume. An audio track change
 updates only sound. Rotation is local to each player and starts at its
 original orientation.
 
