@@ -877,6 +877,13 @@ area follows the browsed room; other rooms' activities continue in the activity
 strip with return and explicit stop actions. Navigation changes presentation,
 not microphone targets, hosting or admitted activity/transfer/forwarding leases.
 
+The accepted multiple-share model gives each screen or synchronized-video share
+its own ID and lifetime. Starting adds a share; switching names and validates
+the source it replaces. Cancellation, failure and explicit stop affect that
+instance, leaving siblings and their viewers intact. Voice retains one
+publication per session in each room. Device and transport failures belong to
+their resource owners, rather than a product-wide share-count limit.
+
 Joining voice can be listen-only; opening a room never grants microphone capture.
 Each authorized screen view includes its room-owned audience: actual watch
 intent with current delivery readiness. Pure relays are not viewers. Browser
