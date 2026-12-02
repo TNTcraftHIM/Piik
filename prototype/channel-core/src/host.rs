@@ -171,7 +171,11 @@ pub enum HostAction {
 
 impl HostAction {
     pub fn is_unsupported(&self) -> bool {
-        matches!(self, Self::Unknown | Self::Command { command: Command::Unknown, .. })
+        match self {
+            Self::Unknown | Self::FlowState { state: FlowState::Unknown, .. } => true,
+            Self::Command { command, .. } => command.is_unsupported(),
+            _ => false,
+        }
     }
 }
 

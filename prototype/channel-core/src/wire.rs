@@ -285,6 +285,14 @@ pub enum Command {
     Unknown,
 }
 
+impl Command {
+    pub(crate) fn is_unsupported(&self) -> bool {
+        matches!(self, Self::Unknown
+            | Self::LinkState { state: LinkState::Unknown, .. }
+            | Self::FlowState { state: FlowState::Unknown, .. })
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -326,9 +334,9 @@ impl Request {
         {
             return Err((request_id, "control_frame_too_large"));
         }
-        let command =
+        let command: Command =
             serde_json::from_value(input).map_err(|_| (request_id.clone(), "invalid_request"))?;
-        if matches!(command, Command::Unknown) {
+        if command.is_unsupported() {
             return Err((request_id, "unsupported"));
         }
         Ok(Self {
@@ -651,11 +659,24 @@ fn video_settings_preserves_fractional_fps_and_rejects_invalid_source_facts() {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(from = "String", rename_all = "snake_case")]
 pub enum LinkState {
     Disconnected,
     Connected,
     Failed,
+    #[serde(skip_serializing)]
+    Unknown,
+}
+
+impl From<String> for LinkState {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "disconnected" => Self::Disconnected,
+            "connected" => Self::Connected,
+            "failed" => Self::Failed,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1172,12 +1193,32 @@ pub struct FlowBinding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(from = "String", rename_all = "snake_case")]
 pub enum FlowState {
     Failed,
     Forwardable,
     Decoded,
     SwitchReady,
+    #[serde(skip_serializing)]
+    Unknown,
+}
+
+impl From<String> for FlowState {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "failed" => Self::Failed,
+            "forwardable" => Self::Forwardable,
+            "decoded" => Self::Decoded,
+            "switch_ready" => Self::SwitchReady,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+impl FlowState {
+    pub(crate) fn read_proof<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        Ok(Option::<Self>::deserialize(d)?.filter(|state| *state != Self::Unknown))
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]

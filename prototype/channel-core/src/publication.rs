@@ -72,7 +72,7 @@ impl Shadow {
                 self.proof = Some(Readiness::Decoded);
                 self.presented_at = Some(now);
             }
-            FlowState::SwitchReady | FlowState::Failed => return false,
+            FlowState::SwitchReady | FlowState::Failed | FlowState::Unknown => return false,
         }
         true
     }
@@ -982,7 +982,7 @@ impl Publication {
                 self.plan.failed(sender, receiver);
                 true
             }
-            FlowState::SwitchReady => false,
+            FlowState::SwitchReady | FlowState::Unknown => false,
         }
     }
 }

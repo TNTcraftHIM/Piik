@@ -6864,7 +6864,7 @@ test("Domain extensions keep the active screen and settle only the matching topo
     expect(session.getSnapshot().state).toEqual(before);
 
     const response = topologyResponse();
-    response.screen.edges[0].proof = "future_observation";
+    response.screen.edges[0].proof = "future_observation".repeat(5);
     const reading = session.roomTopology("first", "screen");
     const requestId = socket.sent.at(-1)!.requestId;
     socket.receive({ type: "future_topology_notice", requestId });

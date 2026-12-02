@@ -381,7 +381,7 @@ impl Channel {
                         broadcast = true;
                         confirmed_peer = Some(peer);
                     }
-                } else {
+                } else if matches!(state, LinkState::Failed) {
                     self.transports.retire(pair_id, &self.identity, now);
                     let affected: Vec<_> = self
                         .remote

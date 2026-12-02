@@ -165,4 +165,13 @@ fn domain_reads_each_known_command_kind() {
         Command::RoomDataState { .. } => json!({"type":"room_data_state","roomId":room,"pairId":pair,"ready":true}),
         Command::Leave => json!({"type":"leave"}),
     }
+
+    for kind in ["link_state", "flow_state"] {
+        let mut report = json!({"type":kind, "requestId":"report", "pairId":pair, "flowId":resource});
+        for (state, code) in [(json!("later_state"), "unsupported"), (json!(5), "invalid_request"),
+            (json!({"later_state":null}), "invalid_request")] {
+            report["state"] = state;
+            assert_eq!(Request::parse(&report.to_string()).err(), Some((Some("report".into()), code)));
+        }
+    }
 }

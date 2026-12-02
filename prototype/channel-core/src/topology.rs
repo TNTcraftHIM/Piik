@@ -35,6 +35,7 @@ pub struct ScreenEdge {
     pub sender: Uuid,
     pub receiver: Uuid,
     pub selected: bool,
+    #[serde(default, deserialize_with = "FlowState::read_proof")]
     pub proof: Option<FlowState>,
     pub presentation: bool,
 }
