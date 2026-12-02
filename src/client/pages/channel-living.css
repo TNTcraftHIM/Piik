@@ -628,12 +628,28 @@
 }
 /* The bar has three places: who I am at its start, my controls at its centre, and an equal place at its end
    that keeps them centred. They are tracks, so a narrow window moves the centre and overlaps nothing. */
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal { display: grid; grid-template-columns: minmax(96px, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 12px; min-height: 64px; border-inline-end: 0; padding: 6px var(--room-inset); container: living-bar / inline-size; }
+.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) auto minmax(0, 1fr);
+  align-content: center;
+  align-items: end;
+  column-gap: 12px;
+  min-height: 64px;
+  border-inline-end: 0;
+  padding: 6px var(--room-inset);
+  container: living-bar / inline-size;
+}
 /* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
 @container living-bar (max-width: 860px) {
   .c3-voice-room-actions .lr-btn .lr-cap { display: none; }
 }
-[data-minimal]:not([data-sidebars="phone"]) .c3-identity { grid-column: 1; justify-self: start; max-width: 100%; padding: 0; }
+[data-minimal]:not([data-sidebars="phone"]) .c3-identity {
+  grid-column: 1;
+  justify-self: start;
+  max-width: 100%;
+  min-block-size: var(--control-compact-size);
+  padding: 0;
+}
 [data-minimal]:not([data-sidebars="phone"]) .c3-living-actions { grid-column: 2; flex-direction: row; }
 /* A desktop's bar has one line: the room my voice is in, my other voice rooms, then the controls. */
 [data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] { display: flex; align-items: center; gap: 8px; }

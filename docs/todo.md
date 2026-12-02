@@ -16,8 +16,7 @@ maintenance line.
 - [ ] **Several shares from one participant.** Validate independent share
   lifetimes under the
   [activity model](./research/channel-network-design.md#activity-and-lifecycle).
-  Verify simultaneous physical App captures and independent original-page
-  windows. An add or failed switch preserves unrelated shares.
+  Verify independent original-page windows.
 
 - [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
   one order while preserving each live control and operation. Compare ordering
@@ -297,10 +296,10 @@ maintenance line.
 
 ## Next
 
-- [ ] **Browser entry capabilities.** Record the primitives required before the
-  page loads, report missing requirements through the startup failure view,
-  and retain optional-feature outcomes. Retire a fallback only when the entry
-  requirements already exclude the browser it serves.
+- [ ] **Browser operation requirements.** Report missing native frame callbacks
+  or signal composition at their resource owners while preserving unrelated
+  work and confirmed messages. Remove the alternate frame proof with its
+  operation-level admission. Reuse the entry's update guidance.
 
 - [ ] **Native proxy routing.** Define how HTTP and signaling use supported
   system and environment proxy settings, including direct access to App-owned

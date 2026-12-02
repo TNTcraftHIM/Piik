@@ -17602,36 +17602,60 @@ test("a blocked bulk writer pulls frames on demand and keeps control available",
   } finally { media.reset(); session.close(); }
 });
 
-test("cancelling the picker releases its gesture-activated audio context", async () => {
-  const { session, socket } = await setup();
-  const video = remoteTrack("video"), audio = remoteTrack("audio");
-  const source = remoteStream("owned-granted-window", [video]);
-  const resume = vi.fn(() => new Promise<void>(() => {}));
-  const close = vi.fn(async () => {});
+test("cancelling the Stage picker releases its gesture-activated context and a late display grant", async () => {
+  const contexts = microphoneMixer([]);
+  const { stage, audio } = screenAudioStage(remoteStream("incumbent", [remoteTrack("video")]));
+  const video = remoteTrack("video");
   let grant!: (stream: MediaStream) => void;
-  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn(() => new Promise<MediaStream>(resolve => { grant = resolve; })) } });
-  vi.stubGlobal("AudioContext", class {
-    currentTime = 0;
-    resume = resume;
-    close = close;
-    createMediaStreamDestination() { return { stream: remoteStream("owned-mixed", [audio]) }; }
-    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
-  });
-  session.setVideoCodecMode("vp8");
-  const starting = session.startScreen("first", fixtureAdd).catch(error => error);
+  const getDisplayMedia = vi.fn(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
   try {
-    expect(session.browserCapturePreparation("first", fixtureAdd)).toBe("picker");
-    expect(resume).toHaveBeenCalledOnce();
-    await session.cancelScreenSelection("first", fixtureAdd);
-    grant(source);
-    await vi.waitFor(() => expect(video.stop).toHaveBeenCalledOnce(), { timeout: 150 });
+    const selected = stage.selectScreen(secondShare, { profile: QUALITY_PROFILES["720p30"], codecMode: "vp8", encodingExecution: "auto" });
+    const starting = stage.acquireBrowser(selected, "browser").catch(error => error);
+    expect(getDisplayMedia).toHaveBeenCalledOnce();
+    expect(contexts[1].resume).toHaveBeenCalledOnce();
+    expect(stage.browserCapturePreparation(secondShare)).toBe("picker");
+    await stage.cancelScreenSelection(secondShare);
     expect(await starting).toMatchObject({ name: "AbortError" });
-    expect(audio.stop).not.toHaveBeenCalled();
-    expect(close).toHaveBeenCalledOnce();
-    expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureAdd))).toBe(false);
-    expect(session.browserCapturePreparation("first", fixtureAdd)).toBeUndefined();
-    expect(socket.sent.some(command => command.type === "publish")).toBe(false);
-  } finally { session.close(); }
+    expect(contexts[1].close).toHaveBeenCalledOnce();
+    expect(stage.browserCapturePreparation(secondShare)).toBeUndefined();
+    grant(remoteStream("late-window", [video]));
+    await vi.waitFor(() => expect(video.stop).toHaveBeenCalledOnce());
+    expect(contexts[0].close).not.toHaveBeenCalled();
+  } finally { stage.close(); audio.dispose(); }
+});
+
+test.each(["new", "borrowed", "transferred"] as const)("room loss releases the Stage candidate's own resources (%s mixer)", async ownership => {
+  const contexts = microphoneMixer([]);
+  const incumbentSound = remoteTrack("audio");
+  const { stage, audio } = screenAudioStage(remoteStream("incumbent", [remoteTrack("video"), incumbentSound]));
+  const video = remoteTrack("video"), sound = remoteTrack("audio");
+  const source = remoteStream("candidate", [video, sound]);
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn(async () => source) } });
+  try {
+    const target = ownership === "borrowed" ? fixtureScreen : secondShare;
+    const selected = stage.selectScreen(target, { profile: QUALITY_PROFILES["720p30"], codecMode: "vp8", encodingExecution: "auto" });
+    const candidate = await stage.acquireBrowser(selected, "browser");
+    expect(stage.browserCapturePreparation(target)).toBe("preparing");
+    if (ownership === "transferred") candidate.take();
+    stage.updateAvailability(false);
+    expect(stage.browserCapturePreparation(target)).toBeUndefined();
+    expect(incumbentSound.stop).not.toHaveBeenCalled();
+    expect(contexts[0].close).not.toHaveBeenCalled();
+    if (ownership === "transferred") {
+      expect(video.stop).not.toHaveBeenCalled();
+      expect(sound.stop).not.toHaveBeenCalled();
+      expect(contexts[1].close).not.toHaveBeenCalled();
+      candidate.audio!.dispose();
+      video.stop();
+    } else {
+      expect(video.stop).toHaveBeenCalledOnce();
+      expect(sound.stop).toHaveBeenCalledOnce();
+      if (ownership === "borrowed") expect(contexts).toHaveLength(1);
+      else expect(contexts[1].close).toHaveBeenCalledOnce();
+      expect(() => candidate.take()).toThrow();
+    }
+  } finally { stage.close(); audio.dispose(); }
 });
 
 test("revoked access retires a Browser capture awaiting its first publish confirmation", async () => {

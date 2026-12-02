@@ -1107,6 +1107,8 @@ export const en: Record<CopyKey, string> = {
   "navigation.askInvitation": "To join a room, ask the room owner for a new invitation.",
   "startup.failed": "Page couldn’t load",
   "startup.retry": "Refresh the page to try again.",
+  "startup.missingCapability": "This browser is missing {capability}. Update your browser or open the site in another browser.",
+  "startup.secureAddress": "Joining requires a secure address. Open a trusted HTTPS link, or use localhost if the site runs on this device.",
 
   "join.title": "Join a room",
   "join.password": "Room password",

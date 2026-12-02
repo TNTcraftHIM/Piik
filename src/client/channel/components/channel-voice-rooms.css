@@ -130,4 +130,4 @@
 .c3-voice-room-layout[data-density="bar"] .c3-voice-room-row[data-direct] .c3-voice-room-actions > .lr-btn:last-child { margin-inline-start: 8px; }
 
 .lr-anchored-card.c3-voice-talk-muted { width: max-content; padding: 6px 12px; border-radius: 999px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
-.c3-voice-talk-muted:is(:popover-open, .\:popover-open) { display: flex; align-items: center; gap: 6px; }
+.c3-voice-talk-muted:popover-open { display: flex; align-items: center; gap: 6px; }
