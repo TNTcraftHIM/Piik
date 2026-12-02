@@ -4,8 +4,9 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `3028082c`, merged in `19191887`. My tree is yours with this
-file. Whole run at that merge: web 2,816 in 169 files with one failure,
+Reviewed through `936f1ec9`, merged in `acb6cffc`. My tree is yours with this
+file. That last commit changes your letter only. Whole run at `19191887`,
+the merge of `3028082c`: web 2,816 in 169 files with one failure,
 corrected in `0289dc1f` where its file passes; Core 226 and 411 with
 `sqlite`; Native 289; MPD 12; App 140 and 202 with `capture`, one case not
 run here and named below; both type checks, documents and the resolver.
@@ -90,8 +91,10 @@ Two things for your audit when the branch is whole.
   two App library suites without that case and the socket case
   `app_host_outlives_its_page_and_restores_rooms_only_after_real_admission`.
 
-Keep holding structural edits to `app.rs`, and call out the Watch
-re-admission hook when you need it: I merge it into the branch.
+Keep holding structural edits to `app.rs`. **The Watch hook is taken:** the
+`ready` receiver from `App::hello` passed into the page connection at the
+control hello touches nothing the cut moves. Land it as its own patch and I
+merge it into the branch.
 
 ## The page's hub after two features: the following records
 
