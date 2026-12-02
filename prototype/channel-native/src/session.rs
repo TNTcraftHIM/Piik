@@ -2410,6 +2410,7 @@ impl Session {
         } else {
             Command::Publish {
                 publication: PublicationInput {
+                    previous_id: None,
                     source: Some(Default::default()),
                     id: request.scope.publication_id,
                     room_id: request.scope.room_id.clone(),
@@ -2542,6 +2543,7 @@ impl Session {
         }
         let command = Command::Publish {
             publication: PublicationInput {
+                previous_id: None,
                 source: None,
                 id: request.scope.publication_id,
                 room_id: request.scope.room_id.clone(),
@@ -2597,6 +2599,7 @@ impl Session {
         if !request.retaining && request.video_settings != publication.video_settings {
             let command = Command::Publish {
                 publication: PublicationInput {
+                    previous_id: None,
                     source: None,
                     id: publication_id,
                     room_id: request.scope.room_id.clone(),
@@ -2621,6 +2624,7 @@ impl Session {
                 socket,
                 &Command::Publish {
                     publication: PublicationInput {
+                        previous_id: None,
                         id: publication_id,
                         room_id: request.scope.room_id,
                         kind: Kind::Screen,
@@ -3425,7 +3429,7 @@ impl Session {
         let candidates = self.retained.candidates(live.session);
         if candidates.is_empty() { return Ok(()); }
         let Some(state) = live.room.snapshot.borrow().clone() else { return Ok(()) };
-        for (producer, desired, entered, confirmed) in candidates {
+        for (producer, desired, previous_id, entered, confirmed) in candidates {
             if self.pending_captures.values().any(|r| r.publication_id() == desired.id) { continue; }
             let binding = capture_binding(&state, &desired.room_id);
             if entered && binding.is_none() { continue; }
@@ -3437,6 +3441,7 @@ impl Session {
             } else if current.is_none() {
                 if confirmed { continue; }
                 (RestoreCaptureStep::Publish, Command::Publish { publication: PublicationInput {
+                    previous_id,
                     id: desired.id, room_id: desired.room_id.clone(), kind: Kind::Screen,
                     source: Some(screen.source.clone()), video_settings: desired.video_settings,
                 } })

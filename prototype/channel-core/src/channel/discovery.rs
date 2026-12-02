@@ -863,7 +863,7 @@ mod tests {
                             resolution: crate::wire::VideoResolution { width: 640, height: 480 },
                             max_framerate: 30., max_bitrate: 1_000_000,
                         },
-                    }), Some(Default::default())).unwrap();
+                    }), Some(Default::default()), None).unwrap();
                 publication
             };
             let publication = publish(&mut room, source);

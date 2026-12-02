@@ -665,13 +665,15 @@ async fn run(
         let force = std::mem::take(&mut shared.state.lock().unwrap().force) || force;
         let restrictions = {
             let mut feedback = feedback.lock().unwrap();
-            feedback.policy.tick(
-                started.elapsed().as_millis() as u64,
-                Input {
-                    pixels: current.width * current.height,
-                    fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
-                },
-            );
+            if submitted.is_some() {
+                feedback.policy.tick(
+                    started.elapsed().as_millis() as u64,
+                    Input {
+                        pixels: current.width * current.height,
+                        fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
+                    },
+                );
+            }
             feedback.policy.restrictions()
         };
         let next = restrictions.apply(
@@ -851,22 +853,22 @@ mod tests {
         let frames = Frames::new(FrameTiming::Capture)?;
         let settings = Settings {
             degradation_preference: piik_channel_core::wire::DegradationPreference::Balanced,
-            width: 1920,
-            height: 1080,
+            width: 65_536,
+            height: 65_536,
             fps: 30,
             bitrate: 1_000_000,
         };
         let mut slow = Encoding::start_with_encoder(frames.clone(), settings, software_encoder()?)?;
         let mut healthy =
             Encoding::start_with_encoder(frames.clone(), settings, software_encoder()?)?;
-        let first_time = publish(&frames, 640, 360, 0)?;
+        let first_time = publish(&frames, 1920, 1080, 0)?;
         let first = next(&mut healthy).await.context("initial healthy AU")?;
         ensure!(
             first.keyframe && first.presentation_time == first_time,
             "first AU lost its capture clock"
         );
         ensure!(
-            dimensions(&first)? == (640, 360),
+            dimensions(&first)? == (1920, 1080),
             "small source was enlarged"
         );
         next(&mut slow).await.context("initial slow AU")?;

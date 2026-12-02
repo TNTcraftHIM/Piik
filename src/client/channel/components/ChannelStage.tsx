@@ -164,6 +164,7 @@ export interface WatchStageSource extends StagePictureSource {
   onPlayback(patch: Partial<Pick<import("../protocol").WatchPlayback, "paused" | "position" | "rate">>): Promise<void>;
 }
 export interface WaitingStageSource {
+  recovering?: boolean;
   roomId?: string;
   displayTitle?: ShareDisplayTitle;
   kind: "waiting"; id: string; userId: string; name: string; title: string; roomName: string; avatar?: string;
@@ -450,7 +451,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
             deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
           const retryable = failed || !waiting && !waitingForInput;
-          const comic: ComicKind | undefined = thumbnail || source.hidden ? undefined : waiting ? "share-ended"
+          const comic: ComicKind | undefined = thumbnail || source.hidden ? undefined : waiting ? (source.recovering ? "recovering" : "share-ended")
             : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
             : source.deliveryFailed ? "recovering" : !failed && source.stage ? screenStageComic(source.stage) : undefined;
           const help = diagnosis && canSubscribe && !waiting && !source.pending && !source.hidden;
@@ -471,7 +472,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t("screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}

@@ -52,11 +52,12 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Whole-site viewer continuity.** Match a projected successor against
-  the viewer's confirmed local intent before making a new subscription after
-  fresh admission. Keep the activity kind, old ID, room and author; retire the
-  intent on Unwatch, lost permission, room departure or identity change.
-  Preserve the current atomic replacement meaning of `replaceId`.
+- [ ] **Watch source re-admission.** Retain an active webpage source separately
+  from its room registration when the same site and person obtain a fresh
+  session. Re-establish any byte-provider grant under the new authority and
+  preserve local Stop. The confirmed viewer-intent path is shared with screens;
+  the current Watch producer still retires its player on fresh admission.
+  Preserve `replaceId` for atomic source changes.
   [Producer lifetime](./research/channel-network-design.md#synchronized-video-sources)
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
@@ -393,14 +394,12 @@ maintenance line.
   Compare hardware and software
   execution under CPU/GPU contention, separating capture/copy, encoding and
   network cost. Include compatible H.264 forwarding cost and sustained runtime
-  adaptation. Actual GPU-contention measurements are still needed to establish
-  hardware/software switching benefit. Review the
+  adaptation. Compare current encoders under matched GPU contention before
+  choosing automatic execution changes. Review the
   [codec interoperability proposal](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
   before extending codec or conversion implementations.
-  The page clamps size and rate independently of the codec: validate Native
-  H.264 size/rate limits at encoder creation and resize before removing that
-  clamp. Compare reversible manual codec changes through the actual sender
-  before proposing live automatic selection.
+  Compare reversible manual codec changes through the actual sender and shared
+  encoding pool before implementing automatic selection.
 - [ ] **Browser content and pool tradeoffs.** Compare text/motion hints through
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from

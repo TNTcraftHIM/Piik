@@ -2,6 +2,7 @@ import { MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE } from "../../shared/core-lim
 import {
   DEFAULT_QUALITY_SETTINGS,
   MAX_AUDIO_BITRATE,
+  qualityResolutionSchema,
   qualitySettingsSchema,
   type DegradationPreference,
   type QualityResolution,
@@ -77,24 +78,18 @@ export const STARTUP_VIDEO_ENCODED_FRAMES = 5;
 export const MIN_VIDEO_FRAMERATE = 1;
 export const MIN_VIDEO_BITRATE = 100_000;
 export interface VideoCaptureLimits {
-  maxVideoResolution: QualityResolution;
-  maxVideoPixels: number;
   maxVideoFramerate: number;
   maxVideoBitrate: number;
 }
 
 // Shared request bounds. The active capture and encoder own actual output.
 export const VIDEO_CAPTURE_LIMITS: VideoCaptureLimits = {
-  maxVideoResolution: { width: 8192, height: 8192 },
-  maxVideoPixels: 8192 * 8192,
   maxVideoFramerate: 240,
   maxVideoBitrate: 240_000_000,
 };
 
 export function captureFramerateCeiling(size: QualityResolution, limits = VIDEO_CAPTURE_LIMITS): number {
-  if (![size.width, size.height].every(value => Number.isInteger(value) && value >= 4 && value % 2 === 0)
-    || size.width > limits.maxVideoResolution.width || size.height > limits.maxVideoResolution.height
-    || size.width * size.height > limits.maxVideoPixels) return 0;
+  if (!qualityResolutionSchema.safeParse(size).success || size.width % 2 || size.height % 2) return 0;
   return Math.floor(limits.maxVideoFramerate);
 }
 

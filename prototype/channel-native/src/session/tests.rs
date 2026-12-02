@@ -1932,8 +1932,8 @@ async fn capture_ended_preserves_replacement_and_audio_only() -> Result<()> {
 #[cfg(all(feature = "capture", target_os = "windows"))]
 #[tokio::test]
 async fn retained_source_republishes_only_after_current_writer_confirmation() -> Result<()> {
-    for end in ["confirmed", "done_first", "lost_reply", "room_denied", "offline_stop"] {
-        let (mut session, mut socket, _remote, mut state) = capture_projection_session().await;
+    for end in ["confirmed", "done_first", "lost_reply", "room_denied", "offline_stop", "same_session"] {
+        let (mut session, mut socket, mut remote, mut state) = capture_projection_session().await;
         let old = session.live.as_ref().unwrap().session;
         let old_pub = Uuid::new_v4();
         let binding = capture_binding(&state, "target").unwrap();
@@ -1956,7 +1956,7 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
         assert!(session.live.is_none() && !fixture.control.is_stopped());
         assert!(baseline.control.is_stopped());
         if end == "offline_stop" { fixture.control.stop(); }
-        let fresh = Uuid::new_v4();
+        let fresh = if end == "same_session" { old } else { Uuid::new_v4() };
         state.sessions.iter_mut().find(|s| s.id == old).unwrap().id = fresh;
         state.publications.clear();
         state.channel.rooms[0].delivery.as_mut().unwrap().binding_id = Uuid::new_v4();
@@ -1978,7 +1978,22 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
                 let (request, pending) = session.pending_captures.iter().next().unwrap();
                 let request = request.clone();
                 let new_pub = pending.publication_id();
-                assert_ne!(new_pub, old_pub);
+                assert_eq!(new_pub == old_pub, end == "same_session");
+                time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        let frame = remote.next().await.ok_or_else(|| anyhow!("missing publish"))??;
+                        let value: serde_json::Value = serde_json::from_str(frame.to_text()?)?;
+                        if value["requestId"] != request { continue; }
+                        assert_eq!(value["type"], "publish");
+                        assert_eq!(value["publication"]["id"], new_pub.to_string());
+                        if end == "same_session" {
+                            assert!(value["publication"].get("previousId").is_none());
+                        } else {
+                            assert_eq!(value["publication"]["previousId"], old_pub.to_string());
+                        }
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }).await??;
                 state.publications.push(piik_channel_core::wire::PublicationInfo { id: new_pub, session_id: fresh, ..publication });
                 let epoch = std::time::Instant::now();
                 let frame = |byte: u8, keyframe| crate::EncodedFrame {

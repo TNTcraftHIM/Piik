@@ -123,7 +123,9 @@
 .c3-private-watch-content { display: grid; grid-auto-rows: max-content; gap: 8px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
 
-.c3-private-watch-picture { aspect-ratio: 16 / 9; width: 100%; max-height: 36dvh; overflow: hidden; border-radius: var(--c3-inset-radius); background: var(--stage); }
+.c3-private-watch-content:not(:has(details[open])) { display: flex; flex-direction: column; }
+.c3-private-watch-content:not(:has(details[open])) > :not(.c3-private-watch-picture) { flex-shrink: 0; }
+.c3-private-watch-picture { min-height: 0; aspect-ratio: 16 / 9; width: 100%; max-height: 36dvh; overflow: hidden; border-radius: var(--c3-inset-radius); background: var(--stage); }
 .c3-private-watch-picture video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .c3-private-watch-transport, .c3-private-watch-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .c3-private-watch-transport .c3-watch-time { margin-inline-start: auto; font-size: 12px; }

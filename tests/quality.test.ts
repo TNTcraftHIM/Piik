@@ -48,11 +48,12 @@ afterEach(() => {
 describe("realtime quality controls", () => {
   it("validates resolution separately from the requested frame rate", () => {
     for (const size of [QUALITY_RESOLUTIONS["2160p"], { width: 2160, height: 3840 },
-      { width: 5120, height: 1440 }, { width: 7680, height: 4320 }]) {
+      { width: 5120, height: 1440 }, { width: 7680, height: 4320 }, { width: 8194, height: 100 },
+      { width: 65536, height: 65536 }, { width: 2, height: 4 }]) {
       expect(captureFramerateCeiling(size)).toBe(240);
     }
-    for (const size of [{ width: 1921, height: 1080 }, { width: 8194, height: 100 },
-      { width: 4.5, height: 4 }, { width: Infinity, height: 4 }, { width: 2, height: 4 }]) {
+    for (const size of [{ width: 1921, height: 1080 }, { width: 0, height: 100 },
+      { width: 4.5, height: 4 }, { width: Infinity, height: 4 }, { width: 0x1_0000_0000, height: 4 }]) {
       expect(captureFramerateCeiling(size)).toBe(0);
     }
   });
@@ -60,7 +61,7 @@ describe("realtime quality controls", () => {
   it("rejects unsupported requests", () => {
     for (const change of [{ maxFramerate: 241 }, { maxFramerate: 30.5 }, { maxFramerate: 0 },
       { maxBitrate: 99_999 }, { maxBitrate: 240_000_001 },
-      { resolution: { width: 32768, height: 32768 } }, { maxAudioBitrate: 510_000 }]) {
+      { resolution: { width: -2, height: 32768 } }, { maxAudioBitrate: 510_000 }]) {
       const requested = { ...QUALITY_PROFILES["1080p30"], ...change };
       expect(supportsCaptureProfile(requested)).toBe(false);
     }

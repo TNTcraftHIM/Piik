@@ -7,8 +7,8 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { HTMLVideoMedia, watchSeekPosition, watchVolumeLocked, type WatchMedia } from "../watch-media";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 
-export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, children }: {
-  media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; sourceName?: string; children?: ReactNode; onConfirm(): void; onDiscard(): void;
+export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, otherVideos, children }: {
+  media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; sourceName?: string; otherVideos?: ReactNode; children?: ReactNode; onConfirm(): void; onDiscard(): void;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction(true, media);
@@ -60,9 +60,9 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
     ? Math.min(100, Math.max(0, 100 * (position - seekWindow.start) / (seekWindow.end - seekWindow.start))) : 0;
   return <div className="c3-settings-panels c3-private-watch-preview">
     <div className="c3-private-watch-content">
-      <h3 ref={heading} tabIndex={-1}>{t("screen.localPreview")}</h3>
-      {sourceName && <p className="lr-source-option-copy"><strong>{sourceName}</strong></p>}
-      <p>{t(waiting ? "watch.privatePreviewWaiting" : "watch.privatePreviewHelp")}</p>
+      <h3 ref={heading} tabIndex={-1}>{sourceName || t("screen.localPreview")}</h3>
+      {otherVideos}
+      {waiting && <p>{t("watch.privatePreviewWaiting")}</p>}
       {video && audio && <>
         <div className="c3-private-watch-picture" ref={container} />
         <div className="c3-watch-timeline">

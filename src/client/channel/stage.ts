@@ -86,6 +86,7 @@ export interface BrowserPublication {
   camera?: boolean;
   source?: ScreenSource;
   readmission?: AbortController;
+  previousId?: string;
   readmissionSettings?: { title: string | null; directLimit?: number };
   unobserve?: () => void;
 }
@@ -927,7 +928,8 @@ export class Stage {
         && publication.roomId === this.roomId && publication.sessionId === sessionId);
       const readmissionSettings = old.readmissionSettings ?? (previous?.kind === "screen"
         ? { title: previous.title, directLimit: previous.directLimit } : undefined);
-      const browser = { ...old, admitted: false, readmission: new AbortController(), readmissionSettings };
+      const previousId = old.admitted || previous ? id : old.previousId;
+      const browser = { ...old, admitted: false, readmission: new AbortController(), readmissionSettings, previousId };
       const next = { ...share, id: nextId, browser, armedTarget: undefined, qualityEdit: undefined,
         audioChange: undefined, requestedAudioBitrate: undefined, microphoneChange: undefined };
       this.screens.set(nextId, next);
@@ -944,6 +946,7 @@ export class Stage {
         await admit(signal, async current => {
           this.capture.media.setLocal(share.id, record.stream, share.profile, share.codec, share.paused);
           if (!confirmed(share.id)) await this.capture.request({ type: "publish", publication: { id: share.id, roomId: this.roomId, kind: "screen",
+            ...(record.previousId ? { previousId: record.previousId } : {}),
             source: record.source ?? captureSource(record.stream.getVideoTracks()[0], record.camera), videoSettings: screenVideoSettings(share.profile) } }, signal);
           signal.throwIfAborted();
           if (!current()) return;
@@ -960,6 +963,7 @@ export class Stage {
         record.admitted = true;
         delete record.readmission;
         delete record.readmissionSettings;
+        delete record.previousId;
       } catch (error) {
         if (share.browser === record) {
           void this.capture.retire(share.id, record).catch(() => {});

@@ -33,7 +33,7 @@ impl DecoderSps {
             let height = u64::from(sps.pic_height_in_map_units()) * fields;
             let limits = Level::L5_2.limits().unwrap();
             ensure!(
-                width.max(height) * 16 <= u64::from(super::MAX_H264_CODED_AXIS_PIXELS)
+                width.max(height) <= u64::from(super::h264_max_axis_macroblocks(limits.max_fs))
                     && width * height <= u64::from(limits.max_fs),
                 "H264 coded picture exceeds decoder storage limit"
             );

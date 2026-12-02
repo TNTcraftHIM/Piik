@@ -425,7 +425,7 @@ export type ChannelCommand =
   | { type: "get_room_invite"; roomId: string }
   | { type: "room_topology"; roomId: string; publicationId?: string }
   | { type: "revoke_room_access"; roomId: string; userId: string }
-  | { type: "publish"; publication: { id: string; roomId: string; kind: "screen" | "voice"; videoSettings?: VideoSettings; source?: ScreenSource } }
+  | { type: "publish"; publication: { id: string; roomId: string; kind: "screen" | "voice"; videoSettings?: VideoSettings; source?: ScreenSource; previousId?: string } }
   | { type: "set_screen_direct_limit"; publicationId: string; limit: number | null }
   | { type: "set_title"; publicationId: string; title: string | null }
   | { type: "unpublish"; successorWatchId?: string; publicationId: string }

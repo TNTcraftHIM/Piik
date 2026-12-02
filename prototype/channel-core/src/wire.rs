@@ -193,6 +193,8 @@ pub enum Command {
     },
     StartWatch {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_id: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         replace_id: Option<Uuid>,
         room_id: String,
         id: Uuid,
@@ -512,6 +514,8 @@ pub enum Kind {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicationInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<ScreenSource>,
     pub id: Uuid,
@@ -626,6 +630,7 @@ fn video_settings_preserves_fractional_fps_and_rejects_invalid_source_facts() {
     assert_eq!(validate_video_settings(Kind::Screen, None), Ok(()));
     assert!(validate_video_settings(Kind::Voice, Some(settings(valid))).is_err());
     let input = PublicationInput {
+        previous_id: None,
         source: None,
         id: Uuid::new_v4(),
         room_id: "room".into(),
