@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { beginHistoryPage, RoomHistory, type CompletedPage, type HistoryPage, type PageRead, type PendingPage } from "./room-history";
 import { memberName } from "./member-name";
 import { RoomInteractionSession, type Rejection, type RoomInteraction } from "../lib/room-interactions";
@@ -26,7 +27,7 @@ export class RoomReader {
 
   async readPage(read: PageRead, signal?: AbortSignal): Promise<void> {
     const controller = new AbortController();
-    const lifetime = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const lifetime = signal ? anySignal([signal, controller.signal]) : controller.signal;
     const finish = () => { if (this.page?.controller === controller) this.page = undefined; };
     lifetime.addEventListener("abort", finish, { once: true });
     try {

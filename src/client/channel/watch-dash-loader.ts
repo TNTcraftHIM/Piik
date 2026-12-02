@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 ﻿import type shaka from "shaka-player";
 import {
   mediaFragmentBytes,
@@ -62,7 +63,7 @@ export function attachWatchDashReader(
   };
   const plugin: shaka.extern.SchemePlugin = (uri, request, type, progress) => {
     const controller = new AbortController(),
-      signal = AbortSignal.any([lifetime, controller.signal]);
+      signal = anySignal([lifetime, controller.signal]);
     const work = (async (): Promise<shaka.extern.Response> => {
       const id = parse(uri, type, request);
       signal.throwIfAborted();

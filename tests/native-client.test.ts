@@ -131,7 +131,7 @@ describe("current App discovery", () => {
   const health = { service: "piik-channel-app", ...PRODUCT_VERSION, port: NATIVE_CLIENT_PORT_START, token: "fixture-token" };
 
   it("discovers with caller cancellation when AbortSignal.any is unavailable", async () => {
-    vi.spyOn(AbortSignal, "any").mockImplementation(() => { throw new TypeError("AbortSignal.any is not a function"); });
+    vi.stubGlobal("AbortSignal", class extends AbortSignal { static override any = undefined!; });
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("http://127.0.0.1:8787/") });
     const fetcher = vi.fn(async (url: string) => {
       if (new URL(url).port !== String(health.port)) throw new TypeError("No listener");
@@ -184,7 +184,7 @@ describe("current App discovery", () => {
   });
 
   it.each([false, true])("cancels the whole approval scan with its caller (permission prompt: %s)", async prompting => {
-    vi.spyOn(AbortSignal, "any").mockImplementation(() => { throw new TypeError("AbortSignal.any is not a function"); });
+    vi.stubGlobal("AbortSignal", class extends AbortSignal { static override any = undefined!; });
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
     if (prompting) vi.stubGlobal("navigator", { permissions: {
       query: vi.fn().mockResolvedValue(Object.assign(new EventTarget(), { state: "prompt" })),

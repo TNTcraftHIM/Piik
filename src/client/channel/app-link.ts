@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
 import { PRODUCT_VERSION, productVersionSchema } from "./product-version";
@@ -153,7 +154,7 @@ export class AppPage implements AppPagePort {
   constructor(readonly id: string, public url: string, private request: (command: AppCommand, signal: AbortSignal) => Promise<unknown>,
     private dispose: () => void, private changed: () => void) {}
   private command(type: string, values: Record<string, unknown> = {}, signal?: AbortSignal): Promise<unknown> {
-    return this.request({ type, pageId: this.id, ...values }, signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal);
+    return this.request({ type, pageId: this.id, ...values }, signal ? anySignal([this.lifetime.signal, signal]) : this.lifetime.signal);
   }
   async prepare(): Promise<void> { z.object({ pageId: z.literal(this.id) }).parse(await this.command("page_prepare", { url: this.url })); }
   private owners = 1;
@@ -204,7 +205,7 @@ export class AppPage implements AppPagePort {
     return { mimeType: result.mimeType, totalSize: result.totalSize, bytes };
   }
   async prepareMedia(selection: AppPageMediaSelection, signal: AbortSignal, candidateId?: string): Promise<WatchByteSource> {
-    const preparing = AbortSignal.any([this.lifetime.signal, signal]);
+    const preparing = anySignal([this.lifetime.signal, signal]);
     preparing.throwIfAborted();
     const page = { pageId: this.id, candidateId };
     let command: AppCommand;
@@ -242,7 +243,7 @@ export class AppPage implements AppPagePort {
     return { bytes, mimeType: result.mimeType, totalSize: result.totalSize, eof: result.eof };
   }
   private async mediaRead(action: "read" | "read_metadata" | "inspect_mpd", range: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-    const reading = AbortSignal.any([this.lifetime.signal, signal]);
+    const reading = anySignal([this.lifetime.signal, signal]);
     reading.throwIfAborted();
     const readId = crypto.randomUUID();
     const cancel = () => {
@@ -712,7 +713,7 @@ export class ChannelApp {
 
   async describeHosting(signal?: AbortSignal) {
     await this.ready;
-    return this.roomHosting.describe(signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal);
+    return this.roomHosting.describe(signal ? anySignal([signal, this.lifetime.signal]) : this.lifetime.signal);
   }
   async clearHostMedia() { await this.ready; return this.roomHosting.clearMedia(); }
   async snapshotRoom(roomId: string, signal?: AbortSignal): Promise<Blob> { await this.ready; return this.roomHosting.snapshot(roomId, signal); }

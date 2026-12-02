@@ -13,6 +13,15 @@ maintenance line.
 
 ### Active work
 
+- [ ] **Shared sidebar navigation.** Keep the same expanded list and collapsed
+  rail in Full, Minimal and the launcher. Put the toggle inside that rail and
+  the room-view choice in the expanded room heading. Verify native caption
+  alignment and the launcher's saved-site navigation at narrow widths.
+- [ ] **Personal forwarding withdrawal during signaling loss.** Apply a lowered
+  personal limit to already-admitted Browser and Native outputs immediately,
+  preserving local publications. Admit increases and report refusals after the
+  next Welcome; retain no stale room authority.
+
 - [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
   one order while preserving each live control and operation. Compare ordering
   existing IDs with time-ordered ID generation before changing identity policy.
@@ -292,9 +301,9 @@ maintenance line.
 ## Next
 
 - [ ] **Browser operation requirements.** Report missing native frame callbacks
-  or signal composition at their resource owners while preserving unrelated
-  work and confirmed messages. Remove the alternate frame proof with its
-  operation-level admission. Reuse the entry's update guidance.
+  at the playback owner and remove the alternate frame proof with its
+  operation-level admission. Keep entry requirements limited to independently
+  reachable failures, with an actionable explanation for each.
 
 - [ ] **Native proxy routing.** Define how HTTP and signaling use supported
   system and environment proxy settings, including direct access to App-owned

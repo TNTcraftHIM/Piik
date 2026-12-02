@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 
 export interface WatchByteResult {
@@ -32,7 +33,7 @@ export function windowWatchReads<L extends number | null>(read: WatchByteReader<
   const waiting = new Set<() => void>();
   return async (resourceId, offset, length, signal) => {
     signal.throwIfAborted();
-    const expiry = new AbortController(), reading = AbortSignal.any([signal, expiry.signal]);
+    const expiry = new AbortController(), reading = anySignal([signal, expiry.signal]);
     const timer = deadline === "reader" ? setTimeout(() => expiry.abort(), WATCH_MEDIA_RESPONSE_MS) : undefined;
     try {
       await new Promise<void>((resolve, reject) => {

@@ -15,7 +15,7 @@ export function mountReactDOM() {
   vi.stubGlobal("document", page);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(container as unknown as HTMLElement);
-  const dispatch = (type: "click" | "change", target: unknown) => {
+  const dispatch = (type: "click" | "change" | "submit", target: unknown) => {
     const listener = listen.mock.calls.find(([name, , capture]) => name === type && !capture)![1];
     listener({ type, target, button: 0 });
   };

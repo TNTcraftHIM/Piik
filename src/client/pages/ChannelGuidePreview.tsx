@@ -1,3 +1,4 @@
+import { anySignal } from "../lib/abort-signal";
 import { PRODUCT_VERSION } from "../channel/product-version";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
 import sampleThumbnail from "../../../public/favicon.png?url&inline";
@@ -107,7 +108,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const nextMessage = useRef(showSampleAttachment ? sampleAttachmentSeq + 1 : 3);
   useEffect(() => () => attachments.reset(), [attachments]);
   const onSend: ChannelController["sendMessage"] = async (roomId, text, files = [], signal, options = {}, preparation) => {
-    const preparationSignal = preparation && signal ? AbortSignal.any([preparation.signal, signal]) : preparation?.signal ?? signal;
+    const preparationSignal = preparation && signal ? anySignal([preparation.signal, signal]) : preparation?.signal ?? signal;
     const prepared = files.length ? await attachments.describe(files, preparationSignal, preparation?.progress) : [];
     preparationSignal?.throwIfAborted();
     preparation?.progress(null);

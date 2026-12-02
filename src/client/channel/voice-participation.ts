@@ -1,3 +1,4 @@
+import { anySignal, BrowserUpdateRequired } from "../lib/abort-signal";
 import { debugOperation } from "../lib/debug";
 import type { RoomPreferences } from "../lib/room-preferences";
 import { audioInputConstraints } from "../media/audio-capture";
@@ -29,11 +30,11 @@ interface MicrophoneRequest {
   promise?: Promise<MicrophoneInput>;
 }
 
-type LocalCapture = Readonly<{ admitted: boolean; roomId: string; kind: "screen" | "voice"; stream: MediaStream; microphone?: MicrophoneInput }>;
+export interface VoiceCapture { admitted: boolean; roomId: string; stream: MediaStream; microphone?: MicrophoneInput }
 
 /** What voice uses from the session, which keeps the connection, the local publications and the view. */
 export interface VoiceSession {
-  readonly local: ReadonlyMap<string, LocalCapture>;
+  readonly local: ReadonlyMap<string, Readonly<VoiceCapture>>;
   view(): ChannelView;
   /** The last authority snapshot, before local projection. */
   snapshot(): ChannelSnapshot | undefined;
@@ -134,7 +135,8 @@ export class VoiceParticipation {
       if (intent.publicationId) this.session.retire(intent.publicationId);
       this.release();
       if (left) throw new DOMException("Voice left", "AbortError");
-      await this.session.request({ type: "voice", roomId, joined: false, muted: true, deafened: false }).catch(() => {});
+      if (!(error instanceof BrowserUpdateRequired))
+        await this.session.request({ type: "voice", roomId, joined: false, muted: true, deafened: false }).catch(() => {});
       throw error;
     }
   }, reportError);
@@ -207,7 +209,7 @@ export class VoiceParticipation {
     for (const id of levels.keys()) if (id === sessionId || intent.deafened
       || !view.state.voice.some(voice => voice.roomId === roomId && voice.sessionId === id && !voice.muted)) levels.delete(id);
     const capture = intent.publicationId ? this.session.local.get(intent.publicationId) : undefined;
-    if (!intent.muted && capture?.roomId === roomId && capture.kind === "voice" && capture.microphone?.transmitting
+    if (!intent.muted && capture?.roomId === roomId && capture.microphone?.transmitting
       && capture.stream.getAudioTracks().some(track => track.readyState === "live" && track.enabled)) {
       levels.set(sessionId, capture.microphone.level());
     }
@@ -447,12 +449,12 @@ export class VoiceParticipation {
     if (this.microphone?.stream.active) return this.microphone;
     if (this.microphoneRequest) return this.microphoneRequest.promise!;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
-    const signal = this.session.lifetime();
+    const controller = new AbortController();
+    const requestSignal = anySignal([this.session.lifetime(), controller.signal]);
     // Resume during the gesture, before device permission consumes activation.
     const context = new AudioContext({ sampleRate: VOICE_INPUT_SAMPLE_RATE });
     const resumed = context.resume().then(() => true, () => false);
-    const request: MicrophoneRequest = { controller: new AbortController(), context, input: null };
-    const requestSignal = AbortSignal.any([signal, request.controller.signal]);
+    const request: MicrophoneRequest = { controller, context, input: null };
     request.promise = (async () => {
       let stream: MediaStream | undefined, input: MicrophoneInput | undefined;
       try {
