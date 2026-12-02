@@ -11,8 +11,12 @@ Delivery readiness and published 2.x verification have separate records.
   simultaneous H.264 pictures to an independent Browser. Replacing, cancelling
   a replacement and stopping one publication preserved the other's capture and
   receiver identity while decoded frames continued. The picker was restricted
-  to those generated windows, and sound was disabled. Independent original-page
-  windows and physical audio retain their separate acceptance work.
+  to those generated windows, and sound was disabled. Two isolated Windows Apps
+  also played two independent original-page activities from local silent videos,
+  without byte forwarding. Stopping one preserved the other page and native
+  window on both sides; closing the final source window retired that activity.
+  Stage focus and acknowledged page-focus commands were observed, not sustained
+  foreground-window focus. Physical audio and remote-site coverage remain open.
 - **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
   and 3.1 passed both pairing directions through real admission, chat
   and orderly leave. The standalone Server rejected a different major without
@@ -165,7 +169,9 @@ cancellation left no saved file. Simulated microphone voice continued between
 the panel and pinned overlay. Settings accepted pointer input and Escape
 dismissed them before pinning. The underlying window received clicks and
 scrolling through the pinned overlay. Focus return, title-bar dragging and
-dismissal also passed. Background opening preserved another owned window's foreground state.
+dismissal also passed. Native checks with synthetic speaking states confirmed
+80% opacity and restoration of the same window to an opaque, interactive panel.
+Background opening preserved another owned window's foreground state.
 Physical microphone/camera behavior, permission reset across process
 restart or active capture, protected/admin windows, manual source selection on
 the reporter's setup, window audio and production update distribution remain
