@@ -948,7 +948,8 @@ export class ChannelSession {
   private applyForwarding(sessionId: string, state: ChannelSnapshot, userId: string | undefined): void {
     const limit = this.view.forwardingLimit;
     const result = userId && this.forwardingBudget
-      ? JSON.parse(this.forwardingBudget.apply(limit < 0 ? undefined : limit, sessionId, userId, JSON.stringify(state))) as {
+      ? JSON.parse(this.forwardingBudget.apply(limit < 0 ? undefined : limit, sessionId, userId, JSON.stringify(state),
+        this.view.connection === "connected")) as {
         snapshot: Pick<ChannelSnapshot, "watchBytes" | "pairs" | "files">;
         commands: ChannelCommand[];
         capacity: (ChannelCommand & { requestId: string })[];
@@ -2324,28 +2325,27 @@ export class ChannelSession {
 
   updateRoom = (roomId: string, settings: Partial<RoomSettings>): Promise<void> => this.action(`room:${roomId}`, () => this.request({ type: "update_room", roomId, ...settings }), false);
   setForwardingLimit = (forwardingLimit: number): void => {
-    const { self, sessionId, connection } = this.view, state = this.roomSnapshot;
+    const { self, sessionId } = this.view, state = this.roomSnapshot;
     if (!self || !sessionId || !state || !Number.isInteger(forwardingLimit) || forwardingLimit < -1 || forwardingLimit > MAX_RELAY_CAPACITY) return;
     const key = JSON.stringify([state.channel.id, self.id]);
     saveRoomPreferences({ forwardingLimitByIdentity: { ...readRoomPreferences("forwardingLimitByIdentity"), [key]: forwardingLimit } });
     this.patch({ forwardingLimit });
-    if (connection === "connected") this.applyForwarding(sessionId, state, self.id);
+    this.applyForwarding(sessionId, state, self.id);
   };
   appRelayCapacity = async (signal?: AbortSignal): Promise<NativeRelayCapacity> => {
     signal?.throwIfAborted();
-    const current = this.sessionContext(), app = this.app;
+    const app = this.app;
     if (!app?.connected) throw new Error("app_disconnected");
     const result = await app.relayCapacity(signal);
-    current(); signal?.throwIfAborted();
+    signal?.throwIfAborted();
     if (this.app !== app || !app.connected) throw new Error("app_disconnected");
     return result;
   };
   setAppRelayOverride = (previous: NativeRelayCapacity, capacity: number | null): Promise<NativeRelayCapacity> =>
     this.action("app-relay", async () => {
-      const current = this.sessionContext(), app = this.app;
+      const app = this.app;
       if (!app?.connected) throw new Error("app_disconnected");
       const result = await app.setRelayCapacity(previous, capacity);
-      current();
       if (this.app !== app || !app.connected || result.sessionId !== previous.sessionId) throw new Error("app_disconnected");
       return result;
     }, false);

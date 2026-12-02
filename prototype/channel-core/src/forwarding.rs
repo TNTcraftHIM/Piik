@@ -26,6 +26,8 @@ pub struct ForwardingBudget {
 impl ForwardingBudget {
     pub fn reconnected(&mut self) {
         self.pending_capacity.clear();
+        self.refused.clear();
+        self.refused_bytes.clear();
     }
 
     pub fn capacity_reply(&mut self, request_id: &str) {
@@ -82,6 +84,21 @@ impl ForwardingBudget {
         user_id: Uuid,
         snapshot: &mut Snapshot,
     ) -> Vec<Command> {
+        self.apply_snapshot(limit, user_id, snapshot, true)
+    }
+
+    /// While signaling is recovering, only withdraw from the existing grants.
+    pub fn apply_retained(&mut self, limit: Option<u32>, user_id: Uuid, snapshot: &mut Snapshot) {
+        self.apply_snapshot(limit, user_id, snapshot, false);
+    }
+
+    fn apply_snapshot(
+        &mut self,
+        limit: Option<u32>,
+        user_id: Uuid,
+        snapshot: &mut Snapshot,
+        current: bool,
+    ) -> Vec<Command> {
         self.limited_rooms.retain(|(room, _)| {
             snapshot.channel.rooms.iter().any(|r| &r.id == room)
                 || snapshot.pairs.iter().any(|p| p.rooms.contains(room))
@@ -92,7 +109,9 @@ impl ForwardingBudget {
             .previous_limit
             .is_some_and(|old| limit.is_none_or(|value| value > old));
         let lowering = limit.is_some_and(|new| self.previous_limit.is_none_or(|old| new < old));
-        self.previous_limit = limit;
+        if current || lowering {
+            self.previous_limit = limit;
+        }
         let kinds: BTreeMap<_, _> = snapshot
             .publications
             .iter()
@@ -139,6 +158,9 @@ impl ForwardingBudget {
                 );
             }
         }
+        if !current {
+            requested.retain(|slot| self.admitted.contains(slot));
+        }
         let mut freed = BTreeSet::new();
         if let Some(limit) = limit {
             for kind in [
@@ -155,7 +177,7 @@ impl ForwardingBudget {
         }
         let mut wake = BTreeSet::new();
         self.limited_rooms.retain(|(room, kind)| {
-            if increased || freed.contains(kind) {
+            if current && (increased || freed.contains(kind)) {
                 wake.insert((room.clone(), if increased { None } else { Some(*kind) }));
                 false
             } else {
@@ -171,7 +193,7 @@ impl ForwardingBudget {
                     || kinds
                         .get(&flow.publication_id)
                         .is_some_and(|kind| admitted.contains(&(*kind, pair.peer_id)));
-                if !allowed {
+                if current && !allowed {
                     refused.insert((pair.id, flow.id));
                     if let Some(publication) = snapshot
                         .publications
@@ -190,8 +212,10 @@ impl ForwardingBudget {
             if admitted.contains(&(ForwardingKind::File, peer)) {
                 return true;
             }
-            self.limited_rooms.insert((room.to_owned(), ForwardingKind::File));
-            refused_bytes.insert((room.to_owned(), target.clone(), peer));
+            if current {
+                self.limited_rooms.insert((room.to_owned(), ForwardingKind::File));
+                refused_bytes.insert((room.to_owned(), target.clone(), peer));
+            }
             false
         };
         for plan in &mut snapshot.watch_bytes {
@@ -207,6 +231,9 @@ impl ForwardingBudget {
                     plan.downstream.retain(|peer| allow(&plan.room_id, &target, *peer));
                 }
             }
+        }
+        if !current {
+            return Vec::new();
         }
         let mut commands = Vec::new();
         commands.extend(

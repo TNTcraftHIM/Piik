@@ -302,6 +302,7 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
         forwarding_budget: Default::default(),
         session: previous,
         room: RoomTurns {
+            retained_forwarding: None,
             local: previous,
             rooms: BTreeMap::new().into(),
             snapshot: watch::channel(None).0,
@@ -386,6 +387,7 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
         forwarding_budget: Default::default(),
         session: previous,
         room: RoomTurns {
+            retained_forwarding: None,
             local: previous,
             rooms: BTreeMap::new().into(),
             snapshot: watch::channel(None).0,
@@ -474,6 +476,7 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
         forwarding_budget: Default::default(),
         session: previous,
         room: RoomTurns {
+            retained_forwarding: None,
             local: previous,
             rooms: BTreeMap::new().into(),
             snapshot: watch::channel(None).0,

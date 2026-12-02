@@ -20,14 +20,15 @@ one subsequent cut.
 ## Entry guidance
 
 **Take the removal of the four redundant entry checks and ResizeObserver check.**
-Move the integrated-window capability check before its native import so its
+The integrated-window capability check now precedes its native import so its
 observer cannot fail ahead of the intended explanation.
 
 **Change the proposed universal old-browser message to match the cause.** Missing
 Popover asks for a browser update or another browser; the secure-context failure
 asks for HTTPS; unavailable WebAssembly asks to enable it or use a browser that
 permits it. Those results have no Refresh action. Transient module-loading
-failures retain Refresh. This work is queued with the remaining entry boundary.
+failures retain Refresh. The entry change passed controlled browser checks and
+the integrated Web suite; frame-callback admission remains separate.
 
 ## Current feedback
 
@@ -47,11 +48,13 @@ the standalone voice, file-preparation, archive and release-check probes; keep
 the confirmed-message parameter. This focused test cleanup follows the current
 frozen integration run, rather than changing its inputs while it runs.
 
-A confirmed forwarding defect is also being corrected: while signaling is down,
+A confirmed forwarding defect is corrected: while signaling is down,
 existing relay outputs can keep running but the local personal limit was ignored.
 The correction withdraws existing outputs locally, admits no new work from a
 retained snapshot, and reports against fresh authority after Welcome. This does
-not change per-share route preparation policy.
+not change per-share route preparation policy. The combined Web/Core suite and
+production build passed with the matched WASM. Five Native controls include real
+relay RTP withdrawal while preserving its input and physical connection.
 
 Your pacing, codec, whole-site-loss, R018 and R030 work retain scope. The DTLS
 wrapper adoption and Native controls remain as reviewed; no further transport

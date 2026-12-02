@@ -938,6 +938,9 @@ export const ko = {
   "gate.checking": "사이트 접근 확인 중",
   "startup.failed": "페이지를 불러오지 못했어요",
   "startup.retry": "페이지를 새로고침하여 다시 시도하세요.",
+  "startup.updateBrowser": "브라우저를 업데이트하거나 다른 브라우저에서 사이트를 여세요.",
+  "startup.allowWebAssembly": "브라우저에서 WebAssembly를 활성화하거나 WebAssembly를 허용하는 브라우저에서 사이트를 여세요.",
+  "startup.secureAddress": "방에 참여하려면 보안 주소가 필요해요. 신뢰할 수 있는 HTTPS 링크로 사이트를 여세요. 이 기기에서 사이트를 실행 중이라면 localhost도 사용할 수 있어요.",
 
   "join.title": "방 참여",
   "join.password": "방 비밀번호",

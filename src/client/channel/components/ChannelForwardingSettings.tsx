@@ -38,16 +38,16 @@ export function ChannelForwardingSettings({ channel }: { channel: ChannelControl
   const [failed, setFailed] = useState(false);
   const { error, run } = useSettingsAction(open);
   const read = channel.appRelayCapacity;
-  const connected = channel.connection === "connected";
+  const siteConnected = channel.connection === "connected";
   useEffect(() => {
     setApp(null);
     setFailed(false);
-    if (!open || !connected || !channel.appConnected) return;
+    if (!open || !channel.appConnected) return;
     const lifetime = new AbortController();
     void read(lifetime.signal).then(value => { if (!lifetime.signal.aborted) setApp(value); },
       () => { if (!lifetime.signal.aborted) setFailed(true); });
     return () => lifetime.abort();
-  }, [open, connected, channel.appConnected, channel.sessionId, read]);
+  }, [open, siteConnected, channel.appConnected, channel.sessionId, read]);
   if (!channel.self) return null;
   return <details className="c3-forwarding-settings" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="lr-btn is-compact is-quiet"><Glyph name="chevron" size={16} /><span className="lr-cap">{t("channel.forwarding.title")}</span></summary>
@@ -56,9 +56,9 @@ export function ChannelForwardingSettings({ channel }: { channel: ChannelControl
       value={channel.forwardingLimit === -1 ? null : channel.forwardingLimit}
       onChange={value => channel.setForwardingLimit(value ?? -1)} />
     {channel.appConnected && (app ? <ForwardingLimit name="app-forwarding-limit" label={t("room.relay.app")} value={app.relayOverride}
-      disabled={!connected || channel.pending.has("app-relay")} onChange={value => {
+      disabled={channel.pending.has("app-relay")} onChange={value => {
         void run(() => channel.setAppRelayOverride(app, value), setApp);
-      }} /> : <p role="status">{t(failed || !connected ? "room.relay.appUnavailable" : "common.loading")}</p>)}
+      }} /> : <p role="status">{t(failed ? "room.relay.appUnavailable" : "common.loading")}</p>)}
     <ChannelSettingsError error={error} />
   </details>;
 }

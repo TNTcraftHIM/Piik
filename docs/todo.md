@@ -13,11 +13,6 @@ maintenance line.
 
 ### Active work
 
-- [ ] **Personal forwarding withdrawal during signaling loss.** Apply a lowered
-  personal limit to already-admitted Browser and Native outputs immediately,
-  preserving local publications. Admit increases and report refusals after the
-  next Welcome; retain no stale room authority.
-
 - [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
   one order while preserving each live control and operation. Compare ordering
   existing IDs with time-ordered ID generation before changing identity policy.
@@ -298,8 +293,7 @@ maintenance line.
 
 - [ ] **Browser operation requirements.** Report missing native frame callbacks
   at the playback owner and remove the alternate frame proof with its
-  operation-level admission. Keep entry requirements limited to independently
-  reachable failures, with an actionable explanation for each.
+  operation-level admission. Reuse the entry's browser-update guidance.
   Consolidate missing-function checks around the affected ownership boundaries,
   retaining confirmed-message and attachment-retry behavior.
 

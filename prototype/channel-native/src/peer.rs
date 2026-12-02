@@ -635,6 +635,7 @@ enum Input {
         Vec<piik_channel_core::wire::WatchBytePlan>,
         oneshot::Sender<()>,
     ),
+    WithdrawForwarding(Vec<PairInfo>, Vec<FilePlan>, Vec<piik_channel_core::wire::WatchBytePlan>, oneshot::Sender<()>),
     Signal(Uuid, Signal, oneshot::Sender<()>),
     Resync(Vec<(Uuid, Signal)>, oneshot::Sender<()>),
     Resumed(oneshot::Sender<()>),
@@ -1001,6 +1002,10 @@ impl NativePeers {
                             d.update(plans, info, files, watch_bytes).await;
                             let _ = done.send(());
                         }
+                        Turn::Input(Input::WithdrawForwarding(plans, files, watches, done)) => {
+                            d.withdraw_forwarding(plans, files, watches).await;
+                            let _ = done.send(());
+                        }
                         Turn::Input(Input::ConnectionMetrics(room, publication, done)) => {
                             let _ = done.send(d.connection_metrics(&room, publication).await);
                         }
@@ -1187,6 +1192,13 @@ impl NativePeers {
             .send(Input::Update(pairs, publications, files, watch_bytes, tx))
             .await?;
         Ok(rx.await?)
+    }
+    pub(crate) async fn withdraw_forwarding(
+        &self, plans: Vec<PairInfo>, files: Vec<FilePlan>, watches: Vec<piik_channel_core::wire::WatchBytePlan>,
+    ) -> Result<()> {
+        let (done, completed) = oneshot::channel();
+        self.input.send(Input::WithdrawForwarding(plans, files, watches, done)).await?;
+        Ok(completed.await?)
     }
     pub async fn register_watch_reader(
         &self,
@@ -2187,6 +2199,17 @@ impl Driver {
             self.report_room_data_ready(id).await;
         }
     }
+    async fn withdraw_forwarding(
+        &mut self, plans: Vec<PairInfo>, files: Vec<FilePlan>, watches: Vec<piik_channel_core::wire::WatchBytePlan>,
+    ) {
+        let outgoing: HashSet<_> = plans.iter().flat_map(|plan| plan.outgoing.iter().map(|flow| flow.id)).collect();
+        for pair in self.pairs.values_mut() {
+            pair.plan.outgoing.retain(|flow| outgoing.contains(&flow.id));
+        }
+        self.bytes.update(files, watches, &plans).await;
+        self.refresh_outputs().await;
+    }
+
     async fn create_pair(&mut self, plan: &PairInfo) -> Result<()> {
         let overflow = Arc::new(AtomicBool::new(false));
         let state = Arc::new(AtomicU8::new(PeerState::New as u8));

@@ -90,7 +90,9 @@ Delivery readiness and published 2.x verification have separate records.
   Closing its system window kept the viewer joined, and the next source played
   inside the page without reopening picture-in-picture.
   Local forwarding controls preserved room-writer and chat operation
-  while applying the configured media and file policy.
+  while applying the configured media and file policy. Browser and Native
+  controls also withdrew third-party media and bytes during signaling loss,
+  preserved own publications, and deferred new assignments until Welcome.
   Separate real RTC controls closed only an established bulk channel. Browser
   recovered the same waiting byte read without another room projection; Native
   reopened that lane while retaining the control channel and video track/SSRC.

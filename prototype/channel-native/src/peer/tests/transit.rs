@@ -347,6 +347,21 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
         (resumed.0, resumed.1) == (before.0, before.1),
         "pause replaced the receiver track/SSRC"
     );
+    // Signaling authority is absent in this fixture; verified RTP is still being relayed.
+    ensure!(f.driver.snapshot.borrow().is_none());
+    let mut retained = f.plans.clone();
+    retained.iter_mut().for_each(|pair| pair.outgoing.clear());
+    f.driver.withdraw_forwarding(retained, vec![], vec![]).await;
+    ensure!(f.driver.pairs[&sink].outputs.is_empty());
+    ensure!(source.same(f.driver.sources[&video_source].video().unwrap()));
+    let drained = f.frame + 10;
+    f.until(|f| f.frame >= drained).await?;
+    let last_video = f.observed(&video.1, MediaKind::Video);
+    let last_audio = f.observed(&audio.1, MediaKind::Audio);
+    let end = f.frame + 10;
+    f.until(|f| f.frame >= end).await?;
+    ensure!(f.observed(&video.1, MediaKind::Video) == last_video && f.observed(&audio.1, MediaKind::Audio) == last_audio);
+    ensure!(f.driver.pairs[&sink].connected());
     f.close().await;
     Ok(())
 }

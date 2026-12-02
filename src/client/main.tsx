@@ -4,17 +4,11 @@ import { PageNotFound, type StartupRequirement } from "./components/living/Start
 import "./channel/bootstrap";
 
 async function loadPage(): Promise<ComponentType | StartupRequirement> {
-  if (window.piikNativeWindow) {
-    if (window.piikNativeWindow === "integrated" && window.ipc && typeof ResizeObserver !== "function") {
-      return "ResizeObserver";
-    }
-    await import("./ui/native-window");
-  }
-  if (document.querySelector('meta[name="piik-page"][content="not-found"]')) {
-    return PageNotFound;
-  }
-  if (typeof HTMLElement.prototype.showPopover !== "function"
-    || typeof HTMLElement.prototype.hidePopover !== "function") return "Popover";
+  const notFound = document.querySelector('meta[name="piik-page"][content="not-found"]');
+  if (!notFound && (typeof HTMLElement.prototype.showPopover !== "function"
+    || typeof HTMLElement.prototype.hidePopover !== "function")) return "updateBrowser";
+  if (window.piikNativeWindow) await import("./ui/native-window");
+  if (notFound) return PageNotFound;
 
   if (import.meta.env.DEV) {
     switch (location.pathname) {
@@ -22,17 +16,13 @@ async function loadPage(): Promise<ComponentType | StartupRequirement> {
       case "/__status-preview": return (await import("./pages/StatusPreviewPage")).StatusPreviewPage;
     }
   }
-  if (typeof AbortController !== "function") return "AbortController";
-  if (typeof TextEncoder !== "function") return "TextEncoder";
   if (location.pathname === "/client" || location.pathname === "/client/") {
     return (await import("./pages/AppLauncherPage")).AppLauncherPage;
   }
-  if (typeof WebSocket !== "function") return "WebSocket";
-  if (typeof WebAssembly === "undefined") return "WebAssembly";
+  if (typeof WebAssembly === "undefined") return "allowWebAssembly";
   if (typeof globalThis.crypto?.randomUUID !== "function") {
-    return globalThis.isSecureContext ? "crypto.randomUUID" : "secure-address";
+    return globalThis.isSecureContext ? "updateBrowser" : "secureAddress";
   }
-  if (typeof TextDecoder !== "function") return "TextDecoder";
   return (await import("./pages/ChannelPage")).ChannelPage;
 }
 
