@@ -2,6 +2,7 @@
 .c3-action-space { inline-size: var(--control-compact-size); block-size: var(--control-compact-size); }
 .lr-btn-split > .c3-share-control { display: grid; }
 .lr-btn-split .is-split-main { width: 100%; }
+.c3-share-action-group, .c3-share-list-inline { display: contents; }
 .c3-share-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .c3-share-feedback { display: inline-flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
 .c3-share-wait { max-width: 34ch; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -13,6 +14,7 @@
   min-width: 0;
 }
 .c3-share-dock > .c3-share-feedback,
+.c3-share-list-inline > .c3-share-feedback,
 .c3-share-dock > .c3-share-instance { max-width: 100%; }
 .c3-share-feedback[data-share-row] { gap: 2px 8px; }
 .c3-share-row-title {
@@ -46,16 +48,20 @@
   flex-wrap: wrap;
   max-width: 100%;
 }
-.c3-share-dock[data-density="bar"] > .c3-share-feedback[data-share-row] {
+.c3-share-dock[data-density="bar"] > .c3-share-list-inline > .c3-share-feedback {
   max-inline-size: 12rem;
   > .c3-share-actions { min-block-size: var(--control-compact-size); }
 }
 .c3-share-dock[data-density="bar"] > .c3-share-instance { max-inline-size: 16rem; }
 .c3-share-dock[data-density="rail"] { justify-items: center; max-width: 100%; }
-.c3-share-dock[data-density="rail"] > .c3-share-feedback[data-share-row] > .c3-share-row-title { text-align: center; }
-.c3-share-dock[data-density="rail"] > .c3-share-feedback[data-share-row] > .c3-share-actions { flex-direction: column; }
-.c3-share-dock[data-density="rail"] > .c3-share-list-trigger .lr-btn { width: var(--control-compact-size); padding: 0; }
-.c3-share-dock[data-density="rail"] > .c3-share-list-trigger svg { display: none; }
+.c3-share-dock[data-density="rail"] > .c3-share-list-inline > .c3-share-feedback > .c3-share-row-title { display: none; }
+.c3-share-dock[data-density="rail"] > .c3-share-list-inline > .c3-share-feedback > .c3-share-actions { flex-direction: column; }
+.c3-share-dock[data-density="rail"] > .c3-share-list-trigger .lr-btn {
+  width: var(--control-compact-size);
+  gap: 2px;
+  padding: 0;
+}
+.c3-share-dock[data-density="rail"] > .c3-share-list-trigger .lr-cap { font-size: var(--type-badge-size); line-height: var(--type-badge-line); }
 .c3-share-list-trigger .lr-cap { font-variant-numeric: tabular-nums; }
 .c3-share-list {
   width: min(320px, calc(100vw - 16px));

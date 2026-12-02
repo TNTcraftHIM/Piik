@@ -50,7 +50,7 @@ import { ChannelCouch } from "../channel/components/ChannelCouch";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
+import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -601,16 +601,18 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   };
   const railDock = !bar && roomListCompact;
   const compactShareDock = bar || railDock;
-  const additionalShares = shareTargets.slice(1);
+  const orderedShareTargets = shareTargets.slice().sort((a, b) => {
+    // Pending Add rows still follow local operation order.
+    if (a.kind === "add") return b.kind === "add" ? 0 : 1;
+    if (b.kind === "add") return -1;
+    return compareShareKeys(shareTitleKey(a.kind, a.id), shareTitleKey(b.kind, b.id));
+  });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock"
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    {(compactShareDock ? shareTargets.slice(0, 1) : shareTargets).map(target => shareControl(target, phone || railDock))}
-    {compactShareDock && additionalShares.length > 0
-      ? <ChannelShareListDisclosure count={additionalShares.length}>
-        {additionalShares.map(target => shareControl(target, true))}
-        {shareControl(undefined, false)}
-      </ChannelShareListDisclosure>
-      : shareControl(undefined, phone || railDock)}
+    <ChannelShareListDisclosure count={shareTargets.length} compact={compactShareDock}>
+      {orderedShareTargets.map(target => shareControl(target, phone || railDock))}
+    </ChannelShareListDisclosure>
+    {shareControl(undefined, phone || railDock)}
     {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
   </div>;
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;

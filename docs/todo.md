@@ -13,10 +13,6 @@ maintenance line.
 
 ### Active work
 
-- [ ] **Share ordering.** Give the personal rows and duplicate-title suffixes
-  one order while preserving each live control and operation. Compare ordering
-  existing IDs with time-ordered ID generation before changing identity policy.
-
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
@@ -296,10 +292,10 @@ maintenance line.
 
 ## Next
 
-- [ ] **Native proxy routing.** Define how HTTP and signaling use supported
-  system and environment proxy settings, including direct access to App-owned
-  listeners. Validate the destination boundary before enabling additional
-  dependency proxy features.
+- [ ] **Native proxy platform acceptance.** Verify the supported environment
+  proxy routes on the matching Linux and Android packages. Windows signaling,
+  media reads and App-owned listener controls have passed; the
+  [runtime reference](../prototype/channel-server/README.md) owns supported settings.
 
 - [ ] **Push-to-talk release behavior.** Compare the existing post-release
   transmission tail and click ramp with immediate gating before changing what

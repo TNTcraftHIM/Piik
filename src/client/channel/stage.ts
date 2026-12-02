@@ -66,10 +66,17 @@ export interface SourceSelection {
   discovery?: ReturnType<typeof observeWatchSources>;
 }
 
+interface HostWatchCandidate {
+  readonly selection: SourceSelection;
+  readonly id: string;
+  readonly player: WatchPlayer;
+  readonly preview?: SourceSelection["prepared"];
+}
+
 interface ActiveSourceSelection extends SourceSelection {
   page?: AppPage;
   releasePage?: () => void;
-  watchCandidate?: { id: string; player: WatchPlayer; preview?: SourceSelection["prepared"] };
+  watchCandidate?: HostWatchCandidate;
 }
 
 export interface BrowserPublication {
@@ -748,7 +755,7 @@ export class Stage {
     return selection?.prepared ?? selection?.watchCandidate?.preview;
   }
 
-  adoptHostWatch(selection: SourceSelection, id: string, player: WatchPlayer): void {
+  adoptHostWatch(selection: SourceSelection, id: string, player: WatchPlayer): HostWatchCandidate {
     const current = this.activeSelection(selection);
     if (!current) {
       player.close();
@@ -756,30 +763,33 @@ export class Stage {
     }
     const preview = selection.prepared?.media === player.media ? selection.prepared : undefined;
     if (preview) delete selection.prepared;
-    current.watchCandidate = { id, player, preview };
+    const candidate = { selection, id, player, preview };
+    current.watchCandidate = candidate;
+    return candidate;
   }
 
-  installHostWatch(selection: SourceSelection, id: string, player: WatchPlayer): void {
-    const candidate = this.activeSelection(selection)?.watchCandidate;
-    if (candidate?.id !== id || candidate.player !== player || player.signal.aborted)
+  installHostWatch(candidate: HostWatchCandidate): void {
+    const { selection, id, player } = candidate;
+    if (!this.owningSelection(candidate) || player.signal.aborted)
       throw new DOMException("Cancelled", "AbortError");
     this.useWatch(id, player, selection.order);
     selection.committing = true;
   }
 
-  confirmHostWatch(selection: SourceSelection, id: string, player: WatchPlayer): void {
-    const candidate = this.activeSelection(selection)?.watchCandidate;
-    if (candidate?.id !== id || candidate.player !== player || this.players.get(id) !== player || player.signal.aborted)
+  confirmHostWatch(candidate: HostWatchCandidate): void {
+    const { id, player } = candidate;
+    if (!this.owningSelection(candidate) || this.players.get(id) !== player || player.signal.aborted)
       throw new DOMException("Cancelled", "AbortError");
     // Keep the preview projected until the operation finishes moving its presentation into the stage.
     player.mode = "direct";
   }
 
-  async releaseHostWatch(selection: SourceSelection, id: string, player: WatchPlayer, retry: boolean): Promise<void> {
-    const current = this.activeSelection(selection);
+  async releaseHostWatch(candidate: HostWatchCandidate, retry: boolean): Promise<void> {
+    const { selection, id, player } = candidate;
+    const current = this.owningSelection(candidate);
     if (this.players.get(id) === player) this.retireWatch(id, "start-cancelled");
     else if (!player.signal.aborted) player.close();
-    if (!current || current.watchCandidate?.id !== id || current.watchCandidate.player !== player) return;
+    if (!current) return;
     if (!retry || !selection.page) {
       this.finishSelection(selection);
       return;
@@ -793,6 +803,11 @@ export class Stage {
       selection.committing = false;
       this.changed();
     }
+  }
+
+  private owningSelection(candidate: HostWatchCandidate): ActiveSourceSelection | undefined {
+    const current = this.activeSelection(candidate.selection);
+    return current?.watchCandidate === candidate ? current : undefined;
   }
 
   private activeSelection(selection: SourceSelection): ActiveSourceSelection | undefined {

@@ -264,6 +264,7 @@ export const zhHant = {
   "screen.shareSettings": "分享設定",
   "screen.shareSettingsInRoom": "{room}的分享設定",
   "screen.switchRoomSource": "切換{room}的分享來源",
+  "screen.shares": "{count} 路分享",
   "screen.screenSharing": "分享畫面",
   "screen.obsWaiting": "等待 OBS",
   "screen.obsFailed": "OBS 輸入失敗",

@@ -218,7 +218,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   // The inner grid scrolls independently, so its clipped outer scrollHeight cannot size placement.
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
   const panelRef = useAnchoredPopover(trigger, panel, { maxHeight: 560, preferredHeight: 560, minVisibleHeight: 360, returnFocus: sourceButton });
-  const settingsPanelRef = useAnchoredPopover(variant === "split" ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
+  const split = variant === "split" && !row && !another && !target;
+  const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
   const refresh = useCallback(() => {
@@ -317,7 +318,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   if (target && !row && !sharing && !watching) return null;
   const hasSettings = !another && (!watching || !!sharing || pageWatch);
   const liveRow = row && switchSource;
-  const split = variant === "split" && !row && !another && !target;
   const actionTone = switchSource || another || target ? undefined : "primary";
   const tonal = split && !actionTone ? " is-tonal" : "";
   const cancelLabel = preparation ? "host.capture.cancelPreparation" : "common.cancel";
@@ -371,9 +371,13 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     <span className="c3-share-feedback" data-share-row={row || undefined} data-publication-actions={hasPublicationActions || undefined}>
     {row && <ShareRowTitle title={title} displayTitle={displayTitle} />}
     <span className="c3-share-actions" role="group" aria-label={title ?? t("screen.screenSharing")}>
-    {split ? <span ref={splitTrigger} className="lr-btn-split">{sourceControl}{captureRequest ? cancelButton : settingsControl || <span aria-hidden="true" className="c3-action-space" />}</span>
-      : <>{hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}
-        {row && captureRequest && cancelButton}{settingsControl}{!cancellable && stopButton}</>}
+    <span ref={splitTrigger} className={split ? "lr-btn-split" : "c3-share-action-group"}>
+      {hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}
+      {(row || split) && captureRequest && cancelButton}
+      {!(split && captureRequest) && settingsControl}
+      {split && !captureRequest && !settingsControl && <span aria-hidden="true" className="c3-action-space" />}
+      {!split && !cancellable && stopButton}
+    </span>
     {externalInput && target && onExternal && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
       label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
       quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
@@ -507,22 +511,60 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ count, children }: { count: number; children: ReactNode }) {
+export function ChannelShareListDisclosure({ count, compact, children }: { count: number; compact: boolean; children: ReactNode }) {
   const { t } = useCopy();
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "start", minVisibleHeight: 120 });
-  const label = t("screen.moreShares", { count: String(count) });
+  const [engaged, setEngaged] = useState(false);
+  // Inline controls can already own focus or a nested picker when space changes.
+  // Keep the list in its current presentation until that interaction ends.
+  const disclosed = open || compact && count > 1 && !engaged;
+  const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "start", minVisibleHeight: 120, enabled: disclosed });
+  useLayoutEffect(() => {
+    if (!count && panel.current?.matches(":popover-open")) panel.current.hidePopover();
+  }, [count]);
+  const label = t("screen.shares", { count: String(count) });
+  const updateEngagement = useCallback(() => {
+    const list = panel.current;
+    setEngaged(!!list && (list.contains(list.ownerDocument.activeElement)
+      || !!list.querySelector(":popover-open:not([role=tooltip])")));
+  }, []);
+  useLayoutEffect(() => {
+    const list = panel.current;
+    if (!list || disclosed) return;
+    list.addEventListener("toggle", updateEngagement, true);
+    return () => list.removeEventListener("toggle", updateEngagement, true);
+  }, [disclosed, updateEngagement]);
   return <>
-    <span ref={trigger} className="c3-share-list-trigger">
-      <Btn size="compact" quiet icon="cast" cap={{ text: "+" + count }} title={{ text: label }} textTooltip
+    {disclosed && <span ref={trigger} className="c3-share-list-trigger">
+      <Btn size="compact" quiet icon="cast" cap={{ text: String(count) }} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
-    </span>
-    <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={label}
-      className="lr-anchored-card c3-share-list" data-tooltip-controls
-      onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
+    </span>}
+    <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}
+      role={disclosed ? "dialog" : undefined} aria-label={disclosed ? label : undefined}
+      className={disclosed ? "lr-anchored-card c3-share-list" : "c3-share-list-inline"} data-tooltip-controls={disclosed || undefined}
+      onFocus={disclosed ? undefined : updateEngagement} onBlur={event => {
+        if (!disclosed && !event.currentTarget.contains(event.relatedTarget)) {
+          setEngaged(!!event.currentTarget.querySelector(":popover-open:not([role=tooltip])"));
+        }
+      }}
+      onToggle={event => {
+        if (event.target !== event.currentTarget) return;
+        setOpen(event.newState === "open");
+        if (event.newState === "open" || compact && count > 1) return;
+        const list = event.currentTarget;
+        const dock = list.closest(".c3-share-dock");
+        const doc = list.ownerDocument;
+        if (doc.activeElement !== doc.body && !trigger.current?.contains(doc.activeElement) && !list.contains(doc.activeElement)) return;
+        doc.defaultView?.requestAnimationFrame(() => {
+          if (doc.activeElement !== doc.body) return;
+          const button = Array.from(dock?.querySelectorAll<HTMLButtonElement>(".c3-share-actions button") ?? [])
+            .find(control => !control.matches(':disabled, [aria-disabled="true"]') && control.checkVisibility());
+          button?.focus({ preventScroll: true });
+        });
+      }}>
       {children}
     </div>
   </>;

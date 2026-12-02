@@ -244,9 +244,11 @@ releases that subscription. Explicitly ending screen assistance withdraws the
 associated outgoing delivery and prompts the room to find another parent for
 affected viewers. The withdrawal holds for the running activity. Voice and
 file uses have independent lifetimes. The physical pair can remain for another
-use or for standby. When the room default or a share’s direct limit reduces
-screen fanout, the publication can keep authorized branches until its screen
-preparation deadline. Pausing retains subscriptions and the original deadline.
+use or for standby. Effective capacity limits apply on the next room plan.
+It keeps eligible incumbent paths in demand order within those limits and
+places remaining demand where capacity allows. Screen preparation and switching
+fit within the limit alongside selected outputs. Pausing retains subscriptions
+and does not defer a capacity change.
 
 File, voice and screen admissions
 compete for their own kind's remaining slots. The runtime commits those

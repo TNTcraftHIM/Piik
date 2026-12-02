@@ -329,21 +329,10 @@ async fn check(
             webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
         ))
         .with_no_client_auth();
-    // This client is only for metadata; package downloads have their own
-    // redirect policy for provider/CDN delivery.
-    let Ok(client) = reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Piik-release-check")
-        .timeout(PROVIDER_TIMEOUT)
-        .build()
-    else {
-        return result;
-    };
-    let latest = match latest(&client, endpoint, token, false).await {
+    let latest = match latest(&tls, endpoint, token, false).await {
         Some(release) => Some(release),
         None => match mirror {
-            Some(mirror) => latest(&client, mirror, "", true).await,
+            Some(mirror) => latest(&tls, mirror, "", true).await,
             None => None,
         },
     };
@@ -376,12 +365,20 @@ async fn check(
 }
 
 async fn latest(
-    client: &reqwest::Client,
+    tls: &rustls::ClientConfig,
     endpoint: &str,
     token: &str,
     mirror: bool,
 ) -> Option<PublishedRelease> {
     let mut endpoint = Url::parse(endpoint).ok()?;
+    // Package downloads have their own redirect policy for provider/CDN delivery.
+    let client = piik_channel_prototype::outbound::client(&endpoint)
+        .tls_backend_preconfigured(tls.clone())
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("Piik-release-check")
+        .timeout(PROVIDER_TIMEOUT)
+        .build()
+        .ok()?;
     let deadline = Instant::now() + PROVIDER_TIMEOUT;
     let mut latest: Option<PublishedRelease> = None;
     for page in 1..=10 {

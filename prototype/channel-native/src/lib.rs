@@ -19,6 +19,7 @@ pub mod peer;
 mod process;
 #[cfg(all(feature = "capture", target_os = "linux"))]
 mod portal;
+pub mod proxy;
 pub mod session;
 mod shutdown;
 

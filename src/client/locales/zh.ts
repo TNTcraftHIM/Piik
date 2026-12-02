@@ -325,7 +325,7 @@ export const zh = {
   "screen.numberedTitle": "{title}（{number}）",
   "screen.switchNamedSource": "切换 {title} 的来源",
   "screen.namedShareSettings": "{title} 的分享设置",
-  "screen.moreShares": "另外 {count} 路分享",
+  "screen.shares": "{count} 路分享",
   "screen.preparingShare": "正在准备分享",
   "screen.computerSoundInUse": "{title} 正在分享这台电脑播放的声音。",
   "screen.stopWatching": "停止观看 {title}",

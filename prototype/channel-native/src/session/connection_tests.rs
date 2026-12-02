@@ -228,7 +228,7 @@ async fn stalled_handshake_can_be_stopped() {
     let mut session = connection_session(format!("ws://{}", listener.local_addr().unwrap()));
     let (stop, stopped) = oneshot::channel();
     let mut stopped = std::pin::pin!(async { stopped.await.unwrap() });
-    let mut drive = std::pin::pin!(session.drive(&mut stopped));
+    let mut drive = std::pin::pin!(session.drive(&mut stopped, Routing::Configured));
     let _tcp = tokio::select! {
         tcp = time::timeout(Duration::from_secs(2), listener.accept()) => tcp.unwrap().unwrap(),
         result = &mut drive => panic!("session ended before handshake: {result:?}"),
@@ -262,7 +262,7 @@ async fn join_advertises_udp_preparation_for_ordinary_native() -> Result<()> {
         let start = Instant::now();
         let request = tokio::select! {
             request = time::timeout(Duration::from_secs(2), server) => request?,
-            result = session.drive(&mut stopped) => panic!("session ended before Join: {result:?}"),
+            result = session.drive(&mut stopped, Routing::Configured) => panic!("session ended before Join: {result:?}"),
         };
         assert!(
             matches!(request.command, Command::Join { can_prepare_udp, .. } if can_prepare_udp != fixed)
@@ -327,7 +327,7 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
     });
     {
         let mut server = std::pin::pin!(server);
-        let mut drive = std::pin::pin!(session.drive(&mut stopped));
+        let mut drive = std::pin::pin!(session.drive(&mut stopped, Routing::Configured));
         tokio::select! {
             _ = async {
                 for _ in 0..2 {
@@ -497,7 +497,7 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
     };
     let mut stop = std::pin::pin!(std::future::pending());
     let (reply, result) = time::timeout(Duration::from_secs(3), async {
-        tokio::join!(server, session.drive(&mut stop))
+        tokio::join!(server, session.drive(&mut stop, Routing::Configured))
     }).await?;
     reply?;
     assert!(format!("{:#}", result.unwrap_err()).contains("admission failed: invalid_name"));

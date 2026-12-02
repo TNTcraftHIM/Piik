@@ -43,10 +43,6 @@ enum OperationKind {
         helper: Option<Uuid>,
         legs: BTreeMap<Uuid, Shadow>,
     },
-    Reduce {
-        root: Uuid,
-        legs: BTreeMap<Uuid, Shadow>,
-    },
 }
 
 #[derive(Clone)]
@@ -133,7 +129,6 @@ impl Publication {
         if paused {
             // A deliberate pause withdraws an unproved change, not the live tree.
             match self.operation.as_mut().map(|op| &mut op.kind) {
-                Some(OperationKind::Reduce { legs, .. }) => legs.clear(),
                 Some(OperationKind::Switch {
                     root, helper: None, ..
                 }) => {
@@ -183,28 +178,23 @@ impl Publication {
         }
     }
 
-    pub fn bound_screen_preparation(
-        &mut self,
+    fn switch_fits(
+        &self,
+        legs: &BTreeMap<Uuid, Shadow>,
         limits: &RelayLimits,
         helpers: &BTreeMap<Uuid, Uuid>,
-    ) {
-        if self.info.kind != Kind::Screen || self.operation.is_none() {
-            return;
-        }
-        let mut outputs = BTreeMap::<Uuid, (BTreeSet<Uuid>, bool)>::new();
-        for flow in self.relay_flows(helpers) {
-            let (peers, preparing) = outputs.entry(flow.sender).or_default();
-            peers.insert(flow.receiver);
-            *preparing |= !flow.selected;
-        }
-        if outputs.into_iter().any(|(sender, (mut peers, preparing))| {
-            if let Some(shared) = limits.shared.get(&sender) {
-                peers.extend(shared);
+    ) -> bool {
+        let mut outputs = limits.shared.clone();
+        for flow in self.leases.values().chain(legs.values().map(|leg| &leg.flow)) {
+            if helpers.get(&flow.receiver) != Some(&flow.sender) {
+                outputs.entry(flow.sender).or_default().insert(flow.receiver);
             }
-            preparing && peers.len() > limits.get(sender, self.plan.source)
-        }) {
-            self.operation = None;
         }
+        legs.values().all(|leg| {
+            let Flow { sender, receiver, .. } = leg.flow;
+            helpers.get(&receiver) == Some(&sender)
+                || outputs[&sender].len() <= limits.get(sender, self.plan.source)
+        })
     }
 
     pub fn relay_flows<'a>(
@@ -309,7 +299,8 @@ impl Publication {
                                 || relays.contains(&l.flow.sender))
                             && requested.contains(r) == l.viewing
                     })
-                    && proposed.capacity_children(helpers, limits).is_empty();
+                    && proposed.within_capacity(helpers, limits)
+                    && self.switch_fits(legs, limits, helpers);
                 if valid {
                     let mut remaining = requested.clone();
                     let mut available = relays.clone();
@@ -340,16 +331,14 @@ impl Publication {
             .as_ref()
             .map(|(d, r, l)| (d, r, l))
             .unwrap_or((requested, relays, limits));
-        if self.plan.capacity_children(helpers, limits).is_empty() {
-            self.plan.parents = self.plan.activity_parents(
-                placement_demand,
-                neighbors,
-                placement_relays,
-                placement_limits,
-                helpers,
-                &self.watch_order,
-            );
-        }
+        self.plan.parents = self.plan.activity_parents(
+            placement_demand,
+            neighbors,
+            placement_relays,
+            placement_limits,
+            helpers,
+            &self.watch_order,
+        );
         for (viewer, helper) in helpers {
             if !placement_demand.contains(viewer)
                 || !placement_relays.contains(helper) && recovery_placement.is_some()
@@ -395,26 +384,11 @@ impl Publication {
                     OperationKind::Switch { legs, .. } => {
                         self.current_switch(legs)
                             && Self::branch_inputs_current(&self.plan, &self.leases, legs)
+                            && self.switch_fits(legs, limits, helpers)
                     }
                     _ => false,
                 });
         if recovery_pending {
-            return;
-        }
-        if matches!(
-            self.operation.as_ref().map(|operation| &operation.kind),
-            Some(OperationKind::Reduce { .. })
-        ) {
-            self.prepare_reduction(
-                requested, connected, helpers, limits, neighbors, relays, now,
-            );
-            return;
-        }
-        if !self.plan.capacity_children(helpers, limits).is_empty() {
-            self.operation = None;
-            self.prepare_reduction(
-                requested, connected, helpers, limits, neighbors, relays, now,
-            );
             return;
         }
         if self.info.paused {
@@ -423,9 +397,9 @@ impl Publication {
         if let Some(operation) = &self.operation {
             let current = match &operation.kind {
                 OperationKind::Prepare { flow } => self.preparing_flows().any(|id| id == *flow),
-                OperationKind::Reduce { .. } => unreachable!(),
                 OperationKind::Switch { root, helper, legs } => {
                     self.current_switch(legs)
+                        && self.switch_fits(legs, limits, helpers)
                         && match helper {
                             Some(parent) if helpers.get(root) != Some(parent) => {
                                 alternate(&self.plan, *root, Some(*parent)).is_some()
@@ -455,6 +429,11 @@ impl Publication {
                 return;
             }
             if !current {
+                if let OperationKind::Switch { root, helper: None, legs } = &operation.kind {
+                    if !self.switch_fits(legs, limits, helpers) {
+                        self.shortcut_incumbents.remove(root);
+                    }
+                }
                 self.operation = None;
             }
         }
@@ -469,9 +448,8 @@ impl Publication {
                 let mut parents = self.plan.parents.clone();
                 parents.insert(root, parent);
                 let legs = self.branch(&parents, requested);
-                if legs
-                    .values()
-                    .all(|leg| confirmed(leg.flow.sender, leg.flow.receiver))
+                if self.switch_fits(&legs, limits, helpers)
+                    && legs.values().all(|leg| confirmed(leg.flow.sender, leg.flow.receiver))
                 {
                     self.operation = Some(RouteOperation {
                         deadline: now.saturating_add(SCREEN_PREPARE_MS),
@@ -491,6 +469,7 @@ impl Publication {
                 .through_relay(*viewer, *helper, connected, helpers, limits)?;
             let legs = self.branch(&parents, requested);
             (!legs.is_empty()
+                && self.switch_fits(&legs, limits, helpers)
                 && legs
                     .iter()
                     .all(|(&receiver, leg)| confirmed(leg.flow.sender, receiver)))
@@ -531,6 +510,9 @@ impl Publication {
         let mut parents = self.plan.parents.clone();
         parents.insert(root, self.plan.source);
         let legs = self.branch(&parents, requested);
+        if !self.switch_fits(&legs, limits, helpers) {
+            return;
+        }
         self.shortcut_incumbents.insert(root, self.plan.parents[&root]);
         self.operation = Some(RouteOperation {
             deadline: now.saturating_add(SCREEN_PREPARE_MS),
@@ -567,90 +549,6 @@ impl Publication {
                 ))
             })
             .collect()
-    }
-
-    fn prepare_reduction(
-        &mut self,
-        requested: &BTreeSet<Uuid>,
-        connected: &BTreeSet<Uuid>,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-        neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
-        relays: &BTreeSet<Uuid>,
-        now: u64,
-    ) {
-        let pending = self
-            .operation
-            .as_ref()
-            .and_then(|operation| match &operation.kind {
-                OperationKind::Reduce { root, .. } => Some((*root, operation.deadline)),
-                _ => None,
-            });
-        let excess = self.plan.capacity_children(helpers, limits);
-        let Some(first) = excess.first().copied() else {
-            self.operation = None;
-            return;
-        };
-        let candidate = |root| {
-            if self.info.paused {
-                return None;
-            }
-            let peers = neighbors.get(&root)?;
-            self.plan.candidate_parent_where(root, connected, helpers, limits, |parent| {
-                peers.contains(&parent) && (parent == self.plan.source || relays.contains(&parent))
-            })
-        };
-        let retained = pending.filter(|(root, _)| excess.contains(root));
-        let retained_root = retained.map(|(root, _)| root);
-        let feasible = retained_root
-            .and_then(|root| candidate(root).map(|parent| (root, parent)))
-            .or_else(|| {
-                excess
-                    .into_iter()
-                    .find_map(|root| candidate(root).map(|parent| (root, parent)))
-            });
-        let (root, parent) = feasible
-            .map(|(root, parent)| (root, Some(parent)))
-            .unwrap_or((retained_root.unwrap_or(first), None));
-        let deadline = retained.map_or(now.saturating_add(SCREEN_PREPARE_MS), |(_, deadline)| {
-            deadline
-        });
-        let Some(parent) = parent else {
-            self.operation = Some(RouteOperation {
-                deadline,
-                kind: OperationKind::Reduce {
-                    root,
-                    legs: BTreeMap::new(),
-                },
-            });
-            return;
-        };
-        if let Some(RouteOperation {
-            kind: OperationKind::Reduce { legs, .. },
-            ..
-        }) = &self.operation
-        {
-            if !legs.is_empty()
-                && self.current_switch(legs)
-                && legs.get(&root).is_some_and(|leg| leg.flow.sender == parent)
-                && legs.iter().all(|(receiver, leg)| {
-                    connected.contains(receiver)
-                        && (self.info.kind == Kind::Screen && requested.contains(receiver))
-                            == leg.viewing
-                })
-            {
-                return;
-            }
-        }
-        let mut parents = self.plan.parents.clone();
-        parents.insert(root, parent);
-        self.operation = Some(RouteOperation {
-            deadline,
-            kind: OperationKind::Reduce {
-                root,
-                legs: self.branch(&parents, requested),
-            },
-        });
     }
 
     fn adopt(&mut self, legs: BTreeMap<Uuid, Shadow>) {
@@ -749,13 +647,6 @@ impl Publication {
             return false;
         }
         match self.operation.take().unwrap().kind {
-            OperationKind::Reduce { root, .. } => {
-                self.fail_delivery(root);
-                if let Some(parent) = self.plan.parents.get(&root).copied() {
-                    self.plan.failed(parent, root);
-                }
-                true
-            }
             OperationKind::Switch { root, helper, .. } => {
                 if let Some(helper) = helper {
                     self.plan.reject_parent(root, helper);
@@ -790,7 +681,7 @@ impl Publication {
             })
             .chain(self.operation.iter().flat_map(|op| {
                 match &op.kind {
-                    OperationKind::Switch { legs, .. } | OperationKind::Reduce { legs, .. } => {
+                    OperationKind::Switch { legs, .. } => {
                         Some(legs.values())
                     }
                     OperationKind::Prepare { .. } => None,
@@ -815,7 +706,7 @@ impl Publication {
             self.shortcut_incumbents.remove(&first);
         }
         if self.operation.as_ref().is_some_and(|op| match &op.kind {
-            OperationKind::Switch { legs, .. } | OperationKind::Reduce { legs, .. } => {
+            OperationKind::Switch { legs, .. } => {
                 legs.values().any(|leg| {
                     (leg.flow.sender == first && leg.flow.receiver == second)
                         || (leg.flow.sender == second && leg.flow.receiver == first)
@@ -823,21 +714,7 @@ impl Publication {
             }
             OperationKind::Prepare { .. } => false,
         }) {
-            match self.operation.take().unwrap() {
-                RouteOperation {
-                    deadline,
-                    kind: OperationKind::Reduce { root, .. },
-                } => {
-                    self.operation = Some(RouteOperation {
-                        deadline,
-                        kind: OperationKind::Reduce {
-                            root,
-                            legs: BTreeMap::new(),
-                        },
-                    });
-                }
-                _ => {}
-            }
+            self.operation = None;
         }
         self.plan.failed_pair(first, second);
         if let Some(RouteOperation {
@@ -899,42 +776,6 @@ impl Publication {
             return false;
         }
         let expired = self.expire(now);
-        if let Some(RouteOperation {
-            kind: OperationKind::Reduce { root, legs },
-            ..
-        }) = &mut self.operation
-        {
-            if let Some(leg) = legs
-                .get_mut(&receiver)
-                .filter(|leg| leg.flow.id == id)
-            {
-                if state == FlowState::Failed {
-                    if let Some(candidate) = legs.get(root) {
-                        self.plan
-                            .reject_path(*root, candidate.flow.sender, (sender, receiver));
-                    }
-                    legs.clear();
-                    return true;
-                }
-                if !leg.record_proof(state, now) {
-                    return false;
-                }
-                if legs.iter().all(|(receiver, leg)| {
-                    leg.ready(
-                        self.plan.readiness(*receiver),
-                        leg.replaces.is_none() || self.plan.path_down(*receiver, down),
-                        now,
-                    )
-                }) {
-                    let OperationKind::Reduce { legs, .. } = self.operation.take().unwrap().kind
-                    else {
-                        unreachable!()
-                    };
-                    self.adopt(legs);
-                }
-                return true;
-            }
-        }
         if let Some(RouteOperation {
             kind: OperationKind::Switch { legs, .. },
             ..
@@ -1041,26 +882,19 @@ mod tests {
 
         let mut direct = publication.clone();
         publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 2);
-        let prepared = publication
-            .flows()
-            .find(|flow| !flow.selected)
-            .expect("confirmed relay should prepare a replacement");
-        assert_eq!((prepared.sender, prepared.receiver), (relay, viewer));
-        assert!(publication.flows().any(|flow| {
-            flow.selected && flow.receiver == viewer && flow.sender == incumbent
-        }));
-        assert!(publication.flow_state(prepared.id, viewer, relay, FlowState::SwitchReady, 3, &down));
+        let replacement = publication.flows().find(|flow| flow.receiver == viewer).unwrap();
+        assert_eq!(replacement.sender, relay);
+        assert!(replacement.selected && replacement.proof.is_none());
+        assert!(publication.flow_state(replacement.id, viewer, relay, FlowState::Decoded, 3, &down));
+        assert_eq!(publication.deadline(), Some(2 + SCREEN_PREPARE_MS));
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 3);
         assert_eq!(publication.deadline(), None);
-        let selected = publication
-            .flows()
-            .find(|flow| flow.receiver == viewer)
-            .unwrap();
-        assert!(selected.selected && selected.id == prepared.id);
 
         neighbors.get_mut(&source).unwrap().insert(viewer);
         neighbors.get_mut(&viewer).unwrap().insert(source);
         direct.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 2);
-        let prepared = direct.flows().find(|flow| !flow.selected).unwrap();
-        assert_eq!((prepared.sender, prepared.receiver), (source, viewer));
+        let replacement = direct.flows().find(|flow| flow.receiver == viewer).unwrap();
+        assert_eq!(replacement.sender, source);
+        assert!(replacement.selected && replacement.proof.is_none());
     }
 }

@@ -1010,7 +1010,12 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
     }
 }
 
-async fn capture_projection_session() -> (Session, Socket, WebSocketStream<TcpStream>, Snapshot) {
+async fn capture_projection_session() -> (
+    Session,
+    WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    WebSocketStream<tokio::net::TcpStream>,
+    Snapshot,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
     let (client, remote) = tokio::join!(tokio_tungstenite::connect_async(&url), async {
@@ -1127,7 +1132,7 @@ async fn dial_releases_stopped_driver_and_accepts_fresh_generation() -> Result<(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     session.config.url = format!("ws://{}", listener.local_addr()?);
     let mut stop = std::future::pending();
-    let terminal = time::timeout(Duration::from_secs(3), session.drive(&mut stop)).await?;
+    let terminal = time::timeout(Duration::from_secs(3), session.drive(&mut stop, Routing::Configured)).await?;
     assert!(terminal.unwrap_err().to_string().contains("native_peer_stopped"));
     // The run owner always finishes release after drive returns.
     let _ = session.release().await;
