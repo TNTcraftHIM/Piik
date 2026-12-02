@@ -90,21 +90,13 @@ During replacement the activity releases its old use after delivery on the
 new path is confirmed. The transport adapter owns the sockets used by Native
 preparation.
 
-A pair eligible for coordinated UDP preparation observes two pending preparation
-trials per endpoint. The same eligibility check grants preparation and accounts
-for these trials. Standby attempts can run concurrently within the same
-endpoint budgets. Each attempt
-keeps its current signaling sockets and recovery evidence in TransportBook.
-In-flight completions protect their confirmed prefixes
-together; withdrawing one use cannot remove another activity's path.
-
-Within each priority, try candidates without a current-generation failure first,
-then eligible retries in retry-deadline order. Required recovery of a previously
-confirmed active-demand connection comes first; a previously confirmed
-common-room or standby connection keeps its ordinary rank. An admitted completion keeps its
-attempt allowance. This order favors first connection under continuing arrivals.
-Per-peer and aggregate dialing limits are separate in
-[libp2p's dial limiter](https://github.com/libp2p/go-libp2p/blob/v0.41.1/p2p/net/swarm/limiter.go).
+The channel opens the pairs selected by room demand and sparse standby.
+Native UDP preparation requires support at both connected endpoints and the
+configured STUN servers. The adapter schedules preparation against its local
+resources. Each attempt keeps its current signaling sockets and recovery
+evidence in TransportBook. In-flight completions retain their confirmed
+prefixes together. Withdrawing one use preserves another activity's path.
+Required retries can start at their deadline alongside newly requested pairs.
 ICE check scheduling remains with the transport library.
 [RFC 8445 scheduling](https://www.rfc-editor.org/rfc/rfc8445.html#section-6.1.4.2)
 [Concurrent admission controls](./network-lab.md#concurrent-connection-admission)
@@ -272,7 +264,7 @@ priority. Healthy selected flows can continue under their existing grants.
 A new assignment requires confirmation on both current signaling connections.
 During a failure episode, the pool remembers prior reachability for the same
 endpoint generations across repeated unconfirmed attempts. That history guides
-restoration. An admitted attempt has its own physical preparation window.
+restoration.
 Completing a path retains its confirmed prefix and healthy uses.
 
 A owns one screen publication and B owns another. A's screen can go directly
@@ -377,12 +369,10 @@ runs for each source on the confirmed, authorized graph.
 
 The channel can hold confirmed segments reachable from a source or waiting
 receiver and complete a path through eligible room readers. While the direct
-attempt is pending, a missing relay link may use capacity left after necessary
-work. Such an optional attempt yields to later necessary work; another activity's
-use or an existing lease keeps its protection. The direct attempt continues.
+attempt is pending, a missing relay link can proceed along a confirmed prefix
+while the direct attempt continues.
 After direct failure, ordinary repair can try missing links in turn.
-Once a pair is confirmed, other waiting activities can use the trial slot. Ending the
-subscription or losing room access releases the segments held for that request.
+Ending the subscription or losing room access releases the segments held for that request.
 Any other authorized use of the same connection continues.
 [Four-browser comparison of on-demand and early relay preparation](./network-lab.md#slow-direct-signaling-and-early-relay-preparation)
 
