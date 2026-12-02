@@ -24,9 +24,9 @@ export const VOICE_STATUS_LABEL = {
   joined: "channel.voiceDock.voiceJoined",
 } as const;
 
-export function ChannelVoiceRooms({ channel, state, joined, browsingRoomId, onBrowse, renderingBySpeaker, shortcuts,
+export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsingRoomId, onBrowse, renderingBySpeaker, shortcuts,
   shortcutRoomId, density = "rows", directRoomId, toolsHome }: {
-  channel: ChannelController; state: ChannelSnapshot; joined: readonly VoiceActivity[];
+  channel: ChannelController; state: ChannelSnapshot; joined: readonly VoiceActivity[]; pending?: readonly string[];
   browsingRoomId: string; onBrowse: (roomId: string) => void;
   renderingBySpeaker: ReadonlyMap<string, VoiceRendering>;
   shortcuts: Shortcuts; shortcutRoomId?: string; density?: VoiceRoomDensity; directRoomId?: string;
@@ -37,29 +37,30 @@ export function ChannelVoiceRooms({ channel, state, joined, browsingRoomId, onBr
   const { t } = useCopy();
   const label = t("channel.voiceDock.voiceControls");
   const layout = useRef<HTMLDivElement>(null);
-  const direct = density === "rows" ? undefined : joined.find(activity => activity.roomId === directRoomId) ?? joined[0];
-  const listed = direct ? joined.filter(activity => activity.roomId !== direct.roomId) : joined;
-  const row = (activity: VoiceActivity, visible: boolean, direct = false, dismiss?: () => void, others?: ReactNode) => {
-    const { roomId } = activity;
+  const roomIds = [...new Set([...joined.map(activity => activity.roomId), ...pending])];
+  const direct = density === "rows" ? undefined : roomIds.find(id => id === directRoomId) ?? roomIds[0];
+  const listed = roomIds.filter(id => id !== direct);
+  const row = (roomId: string, visible: boolean, direct = false, dismiss?: () => void, others?: ReactNode) => {
+    const activity = joined.find(value => value.roomId === roomId);
     const name = state.channel.rooms.find(room => room.id === roomId)?.name ?? roomId;
     const current = roomId === browsingRoomId;
-    const status = roomVoiceStatus(state, channel.sessionId, roomId, renderingBySpeaker);
-    const showRoomInfo = !direct || !current || joined.length > 1 || status === "joining";
+    const status = !activity ? "joining" : roomVoiceStatus(state, channel.sessionId, roomId, renderingBySpeaker);
+    const showRoomInfo = !direct || !current || roomIds.length > 1 || status === "joining";
     // While a voice is on its way the line names the step it is at, as a watched picture does.
-    const waiting = status === "joining" ? waitingVoicePublication(state, channel.sessionId, roomId, renderingBySpeaker) : undefined;
+    const waiting = activity && status === "joining" ? waitingVoicePublication(state, channel.sessionId, roomId, renderingBySpeaker) : undefined;
     const stage = waiting && channel.receiveStage(waiting.id);
     const peer = waiting && stage?.peerId ? stagePeer(state, waiting, stage.peerId) : undefined;
     const udpPreparation = waiting && receivingUdpPreparation(state, waiting, channel.nativePreparation);
     const routeLabel = stage?.step !== "connecting" || !peer ? t(VOICE_STATUS_LABEL[status])
       : peer === "site" ? t("screen.stage.connectingSite")
       : t(peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: peer.name });
-    return <ChannelVoiceRoomRow key={roomId} channel={channel} activity={activity} name={name}
+    return <ChannelVoiceRoomRow key={roomId} channel={channel} roomId={roomId} activity={activity} name={name}
       current={current} visible={visible} direct={direct} labelled={direct && density === "bar"} status={status} statusLabel={routeLabel} preparationLabel={udpPreparation && !(direct && density !== "rows") ? t(udpPreparationCopy[udpPreparation]) : undefined} showRoomInfo={showRoomInfo}
       shortcuts={roomId === shortcutRoomId ? shortcuts : undefined} toolsHome={direct ? toolsHome : undefined} others={others}
       onBrowse={() => { dismiss?.(); onBrowse(roomId); }} />;
   };
   const rows = (visible: boolean, dismiss?: () => void) => <div className="c3-voice-rooms">
-    {listed.map(activity => row(activity, visible, false, dismiss))}
+    {listed.map(roomId => row(roomId, visible, false, dismiss))}
   </div>;
 
   const others = density !== "rows" && listed.length > 0 && <ChannelVoiceRoomDisclosure
@@ -93,18 +94,12 @@ function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
   </div>;
 }
 
-function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct, labelled, status, statusLabel, preparationLabel, showRoomInfo, shortcuts, toolsHome, others, onBrowse }: {
-  channel: ChannelController; activity: VoiceActivity; name: string; current: boolean; visible: boolean;
+function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible, direct, labelled, status, statusLabel, preparationLabel, showRoomInfo, shortcuts, toolsHome, others, onBrowse }: {
+  channel: ChannelController; roomId: string; activity?: VoiceActivity; name: string; current: boolean; visible: boolean;
   direct: boolean; labelled: boolean; showRoomInfo: boolean; status: keyof typeof VOICE_STATUS_LABEL; statusLabel: string; preparationLabel?: string; shortcuts?: Shortcuts; onBrowse: () => void;
   toolsHome?: (element: HTMLElement | null) => void; others?: ReactNode;
 }) {
   const id = useId();
-  const { roomId, sessionId, muted, deafened } = activity;
-  const read = useCallback(() => channel.voiceActivity(roomId, true), [channel.voiceActivity, roomId]);
-  const level = useVoiceLevels(read, visible && !muted).get(sessionId);
-  const { microphoneDisabled, microphonePending, toggle } = resolveRoomVoiceControls(channel, activity);
-  const microphone = microphoneDisabled ? undefined : shortcuts?.bindings.microphone;
-  const listening = shortcuts?.bindings.listening;
   return <div className="c3-voice-room-row" role="group" aria-labelledby={showRoomInfo ? id : undefined} aria-label={showRoomInfo ? undefined : name}
     data-current={current || undefined} data-direct={direct || undefined}>
     {showRoomInfo && <div className="c3-voice-room-info">
@@ -118,15 +113,29 @@ function ChannelVoiceRoomRow({ channel, activity, name, current, visible, direct
     </div>}
     {others}
     <div className="c3-voice-room-actions">
-      <VoiceMicrophoneButton cap={labelled ? "host.device.microphone" : undefined} active={!muted} level={level} disabled={microphoneDisabled} cancelPending={microphonePending} className="is-tonal"
-        keyShortcuts={voiceShortcutAria(microphone ?? null)} shortcutLabel={microphone && shortcuts ? voiceShortcutLabel(microphone, shortcuts.mac) : undefined}
-        onClick={() => toggle("microphone")} />
-      <VoiceListeningButton cap={labelled ? "voice.listening.short" : undefined} deafened={deafened} className="is-tonal" keyShortcuts={voiceShortcutAria(listening ?? null)}
-        shortcutLabel={listening && shortcuts ? voiceShortcutLabel(listening, shortcuts.mac) : undefined} onClick={() => toggle("listening")} />
+      {activity && <VoiceRoomAudioControls channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
       {/* Act, adjust, and leaving last: what adjusts my voice follows the two controls it adjusts. */}
       {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
       <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" hint="hint-voice-leave" size="compact" className="is-tonal"
         onClick={() => { void channel.leaveVoice(roomId).catch(() => {}); }} />
     </div>
   </div>;
+}
+
+function VoiceRoomAudioControls({ channel, activity, visible, labelled, shortcuts }: {
+  channel: ChannelController; activity: VoiceActivity; visible: boolean; labelled: boolean; shortcuts?: Shortcuts;
+}) {
+  const { roomId, sessionId, muted, deafened } = activity;
+  const read = useCallback(() => channel.voiceActivity(roomId, true), [channel.voiceActivity, roomId]);
+  const level = useVoiceLevels(read, visible && !muted).get(sessionId);
+  const { microphoneDisabled, microphonePending, toggle } = resolveRoomVoiceControls(channel, activity);
+  const microphone = microphoneDisabled ? undefined : shortcuts?.bindings.microphone;
+  const listening = shortcuts?.bindings.listening;
+  return <>
+      <VoiceMicrophoneButton cap={labelled ? "host.device.microphone" : undefined} active={!muted} level={level} disabled={microphoneDisabled} cancelPending={microphonePending} className="is-tonal"
+        keyShortcuts={voiceShortcutAria(microphone ?? null)} shortcutLabel={microphone && shortcuts ? voiceShortcutLabel(microphone, shortcuts.mac) : undefined}
+        onClick={() => toggle("microphone")} />
+      <VoiceListeningButton cap={labelled ? "voice.listening.short" : undefined} deafened={deafened} className="is-tonal" keyShortcuts={voiceShortcutAria(listening ?? null)}
+        shortcutLabel={listening && shortcuts ? voiceShortcutLabel(listening, shortcuts.mac) : undefined} onClick={() => toggle("listening")} />
+  </>;
 }

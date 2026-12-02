@@ -3198,7 +3198,7 @@ test("closing during microphone permission releases the pending context and late
   expect(raw.stop).toHaveBeenCalledOnce();
 });
 
-test.each(["stop offline", "replace identity"])("a signaling outage preserves the screen until %s", async ending => {
+test.each(["stop offline", "readmit the same identity", "replace identity"])("a signaling outage preserves the screen until %s", async ending => {
   const { session, socket } = await setup(1000, false);
   const oldTrack = remoteTrack("video"), newTrack = remoteTrack("video");
   const capture = vi.fn().mockResolvedValueOnce(remoteStream("old", [oldTrack])).mockResolvedValueOnce(remoteStream("new", [newTrack]));
@@ -3238,7 +3238,22 @@ test.each(["stop offline", "replace identity"])("a signaling outage preserves th
     state.sessions = state.sessions.map(value => value.id === "endpoint" ? { ...value, id: "new-endpoint" } : value);
     state.channel.rooms[0].participantSessionIds = ["new-endpoint"];
     state.publications = [];
-    fresh.receive({ ...welcome, sessionId: "new-endpoint", state });
+    if (ending === "readmit the same identity") {
+      const next = nextSocketCommand(fresh, "publish");
+      fresh.receive({ ...welcome, sessionId: "new-endpoint", state });
+      const command = await next;
+      expect(command.publication).toMatchObject({ roomId: "first", kind: "screen" });
+      expect((command.publication as { id: string }).id).not.toBe(first.id);
+      fresh.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.getSnapshot().sessionId).toBe("new-endpoint");
+      expect(oldTrack.stop).not.toHaveBeenCalled();
+      expect(capture).toHaveBeenCalledOnce();
+      return;
+    }
+    state.sessions = state.sessions.map(value => value.id === "new-endpoint" ? { ...value, userId: "replacement-user" } : value);
+    state.users = state.users.map(user => user.id === "self" ? { ...user, id: "replacement-user", name: "Replacement" } : user);
+    fresh.receive({ ...welcome, sessionId: "new-endpoint", credential: "replacement-credential", state });
     expect(session.getSnapshot().sessionId).toBe("new-endpoint");
     expect(oldTrack.stop).toHaveBeenCalledOnce();
     expect((await publish(fresh)).id).not.toBe(first.id);
@@ -20473,5 +20488,182 @@ test("missing frame cancellation rejects browser Watch before attaching output o
     expect(session.getSnapshot().watchPlayers.has(id)).toBe(false);
     expect(socket.sent.slice(start)).toEqual([]);
     expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); }
+});
+
+test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume absent", "settings"] as const)("fresh Browser screen re-entry waits for authority or can %s", async outcome => {
+  const { session, socket } = await setup(1000, false);
+  const track = remoteTrack("video");
+  const initial = session.getSnapshot().state!;
+  const publishing = session.publish("screen", "first", remoteStream("source", [track]));
+  const old = socket.sent.findLast(command => command.type === "publish")!;
+  socket.receive({ type: "reply", requestId: old.requestId, result: { type: "done" } });
+  const oldId = await publishing;
+  try {
+    if (outcome === "settings") {
+      initial.publications = [{ id: oldId, kind: "screen", roomId: "first", sessionId: "endpoint", userId: "self",
+        paused: false, source: { kind: "screen", name: null }, title: "Demo", directLimit: 0, audience: [] }];
+      socket.receive({ type: "state", state: initial });
+    }
+    const sessions = initial.sessions.map(endpoint => ({ ...endpoint, id: "fresh" }));
+    const rooms = initial.channel.rooms.map(room => room.id === "first"
+      ? { ...room, available: false, delivery: undefined } : room);
+    const state = { ...initial, publications: [], sessions, channel: { ...initial.channel, rooms } };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state });
+    const target = session.shareTargets("first")[0];
+    expect(target.id).not.toBe(oldId);
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(1);
+    if (outcome === "stop") {
+      const stopping = session.stopScreen(target.id);
+      const stop = socket.sent.findLast(command => command.type === "unpublish");
+      if (stop) socket.receive({ type: "reply", requestId: stop.requestId, result: { type: "done" } });
+      await stopping;
+    }
+    const active = { ...state, channel: { ...state.channel, rooms: initial.channel.rooms } };
+    socket.receive({ type: "state", state: active });
+    if (outcome !== "stop") {
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(2));
+      const next = socket.sent.findLast(command => command.type === "publish")!;
+      expect(next.publication).toMatchObject({ id: target.id });
+      if (outcome !== "second welcome" && !outcome.startsWith("resume")) socket.receive({ type: "reply", requestId: next.requestId,
+        result: outcome === "admit" || outcome === "settings" ? { type: "done" } : { type: "error", code: "forbidden" } });
+    }
+    if (outcome === "settings") {
+      for (const command of [
+        { type: "set_screen_direct_limit", publicationId: target.id, limit: 0 },
+        { type: "set_title", publicationId: target.id, title: "Demo" },
+      ]) {
+        await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject(command));
+        socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+      }
+      expect(track.stop).not.toHaveBeenCalled();
+    } else if (outcome === "resume present" || outcome === "resume absent") {
+      const issued = socket.sent.findLast(command => command.type === "publish")!;
+      session.reconnect();
+      const next = ChannelSocket.current;
+      await next.onopen?.();
+      expect(track.stop).not.toHaveBeenCalled();
+      const publications = outcome === "resume present" ? [{
+        ...(issued.publication as { id: string; roomId: string; kind: "screen"; source: { kind: "screen"; name: null } }),
+        userId: "self", sessionId: "fresh", paused: false, audience: [], title: null,
+      }] : [];
+      next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state: { ...active, publications } });
+      if (outcome === "resume absent") {
+        await vi.waitFor(() => expect(next.sent.find(command => command.type === "publish")).toMatchObject({ publication: { id: target.id } }));
+        const publish = next.sent.find(command => command.type === "publish")!;
+        next.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(next.sent.some(command => command.type === "publish")).toBe(false);
+      }
+      const stopped = session.stopScreen(target.id);
+      const stop = next.sent.findLast(command => command.type === "unpublish")!;
+      next.receive({ type: "reply", requestId: stop.requestId, result: { type: "done" } });
+      await stopped;
+      expect(track.stop).toHaveBeenCalledOnce();
+    } else if (outcome === "second welcome") {
+      const previous = socket.sent.findLast(command => command.type === "publish")!;
+      const nextState = { ...active, sessions: active.sessions.map(endpoint => ({ ...endpoint, id: "freshest" })) };
+      socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "freshest", state: nextState });
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(3));
+      const current = socket.sent.findLast(command => command.type === "publish")!;
+      socket.receive({ type: "reply", requestId: previous.requestId, result: { type: "done" } });
+      socket.receive({ type: "reply", requestId: current.requestId, result: { type: "done" } });
+      expect(track.stop).not.toHaveBeenCalled();
+      const stopping = session.stopScreen(session.shareTargets("first")[0].id);
+      const stop = socket.sent.findLast(command => command.type === "unpublish")!;
+      expect(stop.publicationId).toBe((current.publication as { id: string }).id);
+      socket.receive({ type: "reply", requestId: stop.requestId, result: { type: "done" } });
+      await stopping;
+      expect(track.stop).toHaveBeenCalledOnce();
+    } else if (outcome === "admit") expect(track.stop).not.toHaveBeenCalled();
+    else {
+      await vi.waitFor(() => expect(track.stop).toHaveBeenCalledOnce());
+      expect(session.shareTargets("first")).toEqual([]);
+    }
+  } finally { session.close(); }
+});
+
+test.each(["admit", "leave", "deny", "rebind"] as const)("fresh Browser microphone can %s after waiting for the writer", async outcome => {
+  const { session, socket } = await setup(1000, false);
+  const track = remoteTrack("audio");
+  const stream = remoteStream("microphone", [track]);
+  const sibling = remoteTrack("audio"), raw = remoteTrack("audio");
+  if (outcome === "rebind") {
+    microphoneMixer([stream, remoteStream("sibling", [sibling])]);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(async () => remoteStream("shared", [raw])) } });
+  }
+  const initial = session.getSnapshot().state!;
+  const reply = (command: Record<string, unknown>, result: unknown = { type: "done" }) =>
+    socket.receive({ type: "reply", requestId: command.requestId, result });
+  try {
+    const joining = session.joinVoice("first", false, false, outcome === "rebind" ? undefined : stream);
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "voice")).toBe(true));
+    reply(socket.sent.findLast(command => command.type === "voice")!);
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "publish")).toBe(true));
+    const old = socket.sent.findLast(command => command.type === "publish")!;
+    reply(old);
+    await joining;
+    if (outcome === "rebind") {
+      const joiningSibling = session.joinVoice("second");
+      await vi.waitFor(() => expect(socket.sent.some(command => command.type === "voice" && command.roomId === "second")).toBe(true));
+      reply(socket.sent.findLast(command => command.type === "voice")!);
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(2));
+      reply(socket.sent.findLast(command => command.type === "publish")!);
+      await joiningSibling;
+    }
+    const state = { ...initial, sessions: initial.sessions.map(endpoint => ({ ...endpoint, id: "fresh" })),
+      channel: { ...initial.channel, rooms: initial.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined })) } };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state });
+    expect(session.pendingVoiceReadmission()).toEqual(outcome === "rebind" ? ["first", "second"] : ["first"]);
+    expect(session.getSnapshot().state?.voice).toEqual([]);
+    expect(track.stop).not.toHaveBeenCalled();
+    if (outcome === "leave" || outcome === "rebind") {
+      const leaving = session.leaveVoice(outcome === "rebind" ? "second" : "first");
+      const leave = socket.sent.findLast(command => command.type === "voice" && command.joined === false);
+      if (leave) reply(leave);
+      await leaving;
+      if (outcome === "rebind") {
+        expect(sibling.stop).toHaveBeenCalledOnce();
+        expect(raw.stop).not.toHaveBeenCalled();
+      }
+    }
+    socket.receive({ type: "state", state: { ...state, channel: initial.channel } });
+    if (outcome !== "leave") {
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "voice" && command.joined === true)).toHaveLength(outcome === "rebind" ? 3 : 2));
+      const join = socket.sent.findLast(command => command.type === "voice" && command.joined === true)!;
+      reply(join, outcome === "deny" ? { type: "error", code: "forbidden" } : { type: "done" });
+    }
+    if (outcome === "rebind") {
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(3));
+      const rejected = socket.sent.findLast(command => command.type === "publish")!;
+      const rooms = initial.channel.rooms.map(room => ({ ...room, delivery: { hostSessionId: "new-writer", bindingId: "new-binding" } }));
+      socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, rooms } } });
+      reply(rejected);
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "voice" && command.joined === true)).toHaveLength(4));
+      expect(socket.sent.some(command => command.type === "voice" && command.joined === false)).toBe(false);
+      expect(track.stop).not.toHaveBeenCalled();
+      reply(socket.sent.findLast(command => command.type === "voice")!);
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(4));
+      reply(socket.sent.findLast(command => command.type === "publish")!);
+      await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
+      const leaving = session.leaveVoice("first");
+      reply(socket.sent.findLast(command => command.type === "voice")!);
+      await leaving;
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(raw.stop).toHaveBeenCalledOnce();
+    } else if (outcome === "admit") {
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(2));
+      const next = socket.sent.findLast(command => command.type === "publish")!;
+      expect(next.publication).not.toEqual(old.publication);
+      reply(next);
+      await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
+      expect(track.stop).not.toHaveBeenCalled();
+    } else {
+      await vi.waitFor(() => expect(track.stop).toHaveBeenCalledOnce());
+      expect(session.pendingVoiceReadmission()).toEqual([]);
+      expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(1);
+    }
   } finally { session.close(); }
 });

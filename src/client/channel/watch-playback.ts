@@ -61,6 +61,8 @@ export class WatchPlayer {
       readyState: this.video?.readyState ?? this.localState?.readyState ?? null };
   }
   private presented = false;
+  // Embedded and original-page players report samples instead of local frame callbacks.
+  private observedUsablePicture = false;
   get hasPresentedFrame(): boolean { return this.presented; }
   get waitingForPicture(): boolean {
     const video = this.video;
@@ -71,6 +73,9 @@ export class WatchPlayer {
   }
   get hasUsablePicture(): boolean {
     return !this.waitingForPicture && (!this.video || this.hasPresentedFrame);
+  }
+  get buffering(): boolean {
+    return this.waitingForPicture && (this.hasPresentedFrame || this.observedUsablePicture);
   }
   presentFrame(): void {
     if (this.signal.aborted || this.presented) return;
@@ -160,6 +165,7 @@ export class WatchPlayer {
   }
   sourceUnavailable(committedPause?: WatchMediaState): void {
     if (this.signal.aborted || (!committedPause && this.failure === retiredSource)) return;
+    this.observedUsablePicture = false;
     const state = committedPause ?? this.localState;
     if (state) {
       const position = state.ended || this.ownerWaiting ? state.position : watchPosition({ ...state, anchorTime: this.observedAt }, performance.now());
@@ -252,6 +258,7 @@ export class WatchPlayer {
     this.observedAt = now;
     if (!changed) return;
     this.localState = state;
+    if (!this.video && this.hasUsablePicture) this.observedUsablePicture = true;
     for (const listener of this.mediaListeners) listener();
     // The room also shows picture readiness. Timeline and buffer updates belong to the player.
     if (!previous || previous.readyState !== state.readyState || previous.paused !== state.paused || previous.ended !== state.ended)

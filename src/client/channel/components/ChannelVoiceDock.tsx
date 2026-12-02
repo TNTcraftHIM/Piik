@@ -38,6 +38,8 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const { t } = useCopy();
   const state = channel.state;
   const { joined, activity } = resolveVoiceDockControls(channel, props.directRoomId ?? "");
+  const pending = channel.pendingVoiceReadmission?.() ?? [];
+  const hasRooms = joined.length > 0 || pending.length > 0;
   const shortcutSession = joined.length || channel.voiceMicrophonePending() ? channel.sessionId ?? undefined : undefined;
   const shortcuts = useVoiceShortcuts(shortcutSession, channel.toggleVoiceShortcut,
     joined.length && channel.connection === "connected" ? channel.backgroundVoiceShortcuts : undefined,
@@ -94,17 +96,17 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
     && joined.some(value => value.roomId === room.id));
   // The rows, the rail and the bar each give the tools a place, and can replace it while settings are open.
   const renderTools = (settings: ReactNode) => <>
-    <section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
-      {props.joinRoom}{!joined.length && settings}
-    </section>
-    {joined.length > 0 && toolsHome && createPortal(
+    {(!pending.includes(props.browsingRoomId) || !hasRooms) && <section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
+      {!pending.includes(props.browsingRoomId) && props.joinRoom}{!hasRooms && settings}
+    </section>}
+    {hasRooms && toolsHome && createPortal(
       <SurfaceDocument.Provider value={toolsHome.ownerDocument}><div className="c3-voice-shared-tools">{settings}{overlayTools}</div></SurfaceDocument.Provider>, toolsHome)}
   </>;
   return <>
     <ChannelVoiceSettings channel={channel} joined={joined.length > 0} available={inputAvailable} shortcuts={shortcuts}
-      triggerDocument={joined.length ? toolsHome?.ownerDocument : undefined} renderTrigger={renderTools} />
-    {joined.length > 0 && <div ref={controls} className="c3-voice-dock-rooms">
-      <ChannelVoiceRooms key={props.density} channel={channel} state={state} joined={joined} browsingRoomId={props.browsingRoomId}
+      triggerDocument={hasRooms ? toolsHome?.ownerDocument : undefined} renderTrigger={renderTools} />
+    {hasRooms && <div ref={controls} className="c3-voice-dock-rooms">
+      <ChannelVoiceRooms key={props.density} channel={channel} state={state} joined={joined} pending={pending} browsingRoomId={props.browsingRoomId}
         onBrowse={onBrowse} renderingBySpeaker={renderingBySpeaker} shortcuts={shortcuts}
         shortcutRoomId={joined.length === 1 ? activity?.roomId : undefined} density={props.density}
         directRoomId={props.directRoomId} toolsHome={setToolsHome} />

@@ -13,6 +13,7 @@ html[data-piik-native-window] .lr-top-app-identity { display: inline-flex; align
 html[data-piik-native-window] [data-app-shell] .lr-launcher-identity { display: none; }
 html[data-piik-native-window="integrated"] :is(.c3-site-bar, .lr-app > .lr-top, .c3-monitor.is-theater > .c3-monitor-heading) {
   min-height: var(--native-caption-height);
+  touch-action: none;
   position: sticky;
   top: 0;
   user-select: none;

@@ -167,6 +167,10 @@ export class ChannelMedia {
     }
   }
 
+  hasLocal(id: string): boolean { return this.local.has(id); }
+
+  takeLocal(id: string): boolean { return this.local.delete(id); }
+
   removeLocal(id: string): void {
     const stream = this.local.get(id)?.stream;
     this.local.delete(id);

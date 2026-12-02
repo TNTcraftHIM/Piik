@@ -434,6 +434,17 @@ describe("Webpage watch presentation", () => {
     expect(render(false)).toContain(t("en", "watch.waiting"));
   });
 
+  it("shows buffering in the original-page placeholder after an observed picture", () => {
+    setCopy({ lang: "en" });
+    const player = { video: null, presentation: { kind: "external" }, media: {},
+      blocked: false, error: null, mediaState: null, waitingForPicture: true, buffering: true } as unknown as WatchPlayer;
+    const html = renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player, owned: false, paused: false, label: "Video", presentation: "full", disabled: false, website: true, originalPageAvailable: true,
+      theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
+    }));
+    expect(html).toContain(t("en", "watch.buffering"));
+  });
+
   it("offers peer reception only for an enabled source and a supported browser", () => {
     setCopy({ lang: "en" });
     const receiving = { peerAvailable: true, mode: "direct" as const, browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() };

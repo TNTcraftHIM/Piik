@@ -1,3 +1,4 @@
+import { installCaptionTouch } from "./caption-touch";
 import controls from "./window-controls.json";
 import { windowAppearance } from "./window-appearance";
 import { applyWindowTheme } from "./theme";
@@ -44,6 +45,8 @@ if (window.piikNativeWindow && window.ipc) {
   const ipc = window.ipc;
   const root = document.documentElement;
   const headers = ".c3-site-bar,.lr-app > .lr-top,.c3-monitor.is-theater > .c3-monitor-heading";
+  const barControls = "button,a,input,select,textarea,[role=button],[popover],dialog,.lr-comic-tip-wrap.is-disabled-trigger";
+  let removeTouch: (() => void) | undefined;
   let observed: Element | undefined;
   let previousAppearance = "";
   let previousHeader = "";
@@ -72,6 +75,8 @@ if (window.piikNativeWindow && window.ipc) {
     });
     if (header !== observed) {
       resize?.disconnect();
+      removeTouch?.();
+      removeTouch = header && installCaptionTouch(header, barControls);
       observed = header;
       if (header) resize?.observe(header);
     }
@@ -96,7 +101,6 @@ if (window.piikNativeWindow && window.ipc) {
     // The host moves the window. WebView2 recomputes a CSS drag region on the App's window
     // thread after each layout change and answers each pointer move over it there, which stalls
     // every window of the App; so the bar is ordinary content that asks on a press.
-    const barControls = "button,a,input,select,textarea,[role=button],[popover],dialog,.lr-comic-tip-wrap.is-disabled-trigger";
     const handleBar = (event: MouseEvent) => {
       const gesture = document.fullscreenElement ? null : barGesture(event, headers, barControls);
       if (!gesture) return;

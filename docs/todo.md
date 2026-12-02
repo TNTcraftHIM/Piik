@@ -52,9 +52,12 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Whole-site recovery.** Define the authority and activity lifetimes when
-  the channel and all online peer witnesses are lost together. Individual
-  endpoint recovery and a full site restart have different admission outcomes.
+- [ ] **Whole-site viewer continuity.** Match a projected successor against
+  the viewer's confirmed local intent before making a new subscription after
+  fresh admission. Keep the activity kind, old ID, room and author; retire the
+  intent on Unwatch, lost permission, room departure or identity change.
+  Preserve the current atomic replacement meaning of `replaceId`.
+  [Producer lifetime](./research/channel-network-design.md#synchronized-video-sources)
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
@@ -68,8 +71,6 @@ maintenance line.
   package, including modal surfaces and maximize/restore.
   Verify shared typography and the setup action
   through the actual Native windows.
-  Restore touch dragging with host-owned gestures. CSS drag regions are
-  disabled.
 - [ ] **Missing chat thumbnails.** On the reporting setup, trace the message
   through stored history, media clearing and rendering. Check whether the
   failure affects older history, new messages or both.

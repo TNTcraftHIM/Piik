@@ -1,9 +1,16 @@
 # Native MPD resources
 
-This crate resolves explicitly selected tracks from an immutable, clear static
+This crate resolves selected tracks from an immutable, clear static
 MPD. The approved page owns the input and opaque choice IDs. Public
 `mpd-parser` APIs own MPD inheritance, logical playlists and segment expansion;
 Piik maps the selected resources to IDs and serializes the selected manifest.
+
+Manual selection keeps the chosen video and audio tracks. Automatic selection
+also offers equivalent representations from the same adaptation group in every
+Period, within the chosen video's dimensions, for each viewer to select a
+compatible encoding. If the expanded projection exceeds the existing manifest
+or resource allowance, it discards that attempt and projects the original
+selection once. Cancellation and other failures keep their normal outcome.
 
 Each operation runs the fixed resolver bundle in a short-lived `rquickjs`
 context. The only host function resolves URLs through Rust's `url` crate.
