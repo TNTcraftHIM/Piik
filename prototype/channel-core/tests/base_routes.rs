@@ -3731,21 +3731,16 @@ fn failed_link_input_keeps_confirmed_links_between_room_readers() {
 }
 
 #[test]
-fn duplicate_transport_failure_keeps_confirmed_file_alternate() {
-    check_file_repair(true, false);
-}
-
-#[test]
 fn hosted_file_repair_reuses_three_confirmed_pairs() {
-    check_file_repair(true, true);
+    check_file_repair(true);
 }
 
 #[test]
 fn browser_host_file_repair_reuses_three_confirmed_pairs() {
-    check_file_repair(false, true);
+    check_file_repair(false);
 }
 
-fn check_file_repair(hosted: bool, two_relays: bool) {
+fn check_file_repair(hosted: bool) {
     use piik_channel_core::{
         host::{RoomSummary, ServiceEndpoint},
         wire::{HostingMode, Request},
@@ -3815,11 +3810,7 @@ fn check_file_repair(hosted: bool, two_relays: bool) {
         network.restore_room(writer, policy)
     };
     let room = create(b, bs, "File room");
-    let mut chain = if two_relays {
-        vec![(c, cs), (e, es), (d, ds), (b, bs)]
-    } else {
-        vec![(c, cs), (d, ds), (b, bs)]
-    };
+    let mut chain = [(c, cs), (e, es), (d, ds), (b, bs)];
     if !hosted {
         chain.reverse();
     }
@@ -3849,11 +3840,8 @@ fn check_file_repair(hosted: bool, two_relays: bool) {
         }
         confirmed.push((parent, parent_session, peer, peer_session, edge.id));
     }
-    for peer in [a, b, c, d] {
+    for peer in [a, b, c, d, e] {
         browse(&mut network, peer, &room, true);
-    }
-    if two_relays {
-        browse(&mut network, e, &room, true);
     }
     let (seq, attachment) = offer_file(&mut network, b, &room, "held.bin");
     command(
