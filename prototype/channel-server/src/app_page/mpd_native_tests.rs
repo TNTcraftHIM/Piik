@@ -112,13 +112,13 @@ async fn native_mpd_selected_graph_uses_actual_reader_context_ranges_and_retirem
             .id
     });
     assert!(reader
-        .admit_mpd(snapshot.clone(), vec![Uuid::new_v4()], stopped.clone())
+        .admit_mpd(snapshot.clone(), vec![Uuid::new_v4()], ids.to_vec(), stopped.clone())
         .await
         .is_err());
     assert_eq!(reader.resources.lock().await.len(), 1);
     let catalog = reader;
-    let reader = catalog.admit_mpd(snapshot.clone(), ids.to_vec(), stopped.clone()).await?;
-    let video = catalog.admit_mpd(snapshot.clone(), vec![ids[0]], stopped.clone()).await?;
+    let reader = catalog.admit_mpd(snapshot.clone(), ids.to_vec(), ids.to_vec(), stopped.clone()).await?;
+    let video = catalog.admit_mpd(snapshot.clone(), vec![ids[0]], vec![ids[0]], stopped.clone()).await?;
     assert_ne!(video.root, reader.root);
     assert_eq!(video.resources.lock().await.len(), 2);
     let admitted: BTreeMap<_, _> = reader

@@ -58,6 +58,7 @@ impl OriginReader {
         &self,
         snapshot: Arc<MpdSnapshot>,
         selected: Vec<Uuid>,
+        anchors: Vec<Uuid>,
         stopped: watch::Receiver<bool>,
     ) -> Result<Arc<Self>> {
         let reader = Arc::new(Self {
@@ -71,8 +72,8 @@ impl OriginReader {
         reader.source_operation(async {
             let cancelled = reader.mpd_cancelled();
             let (mut next, manifest) = tokio::task::spawn_blocking(move || -> Result<_> {
-                let mut next = BTreeMap::new();
-                let manifest = snapshot.prepare_selected(&selected, cancelled, |tracks| {
+                snapshot.project_for_playback(&selected, &anchors, cancelled, |tracks| {
+                    let mut next = BTreeMap::new();
                     let mut ids = BTreeMap::new();
                     for recipe in tracks.iter().flat_map(ResolvedTrack::resources) {
                         if ids.contains_key(&recipe.url) {
@@ -85,9 +86,8 @@ impl OriginReader {
                         ensure!(next.len() < MAX_RESOURCES, "watch_resource_limit");
                         ids.insert(recipe.url.clone(), id);
                     }
-                    Ok(ids)
-                })?;
-                Ok((next, manifest))
+                    Ok((ids, next))
+                })
             })
             .await
             .map_err(|_| anyhow!("watch_mpd_engine_unavailable"))??;

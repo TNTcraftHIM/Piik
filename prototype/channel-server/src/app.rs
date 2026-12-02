@@ -2336,12 +2336,14 @@ async fn connection(
                         source_id,
                         video_id,
                         audio_id,
+                        automatic,
                     }) => {
                         match pages.prepare_mpd_media(
                             page_id, candidate_id,
                             source_id,
                             video_id,
                             audio_id,
+                            automatic,
                             host.clone(),
                         ) {
                             Ok(work) => {
@@ -5563,7 +5565,8 @@ fn actual_browser_mpd_commands_deserialize_at_app_boundary() {
         let parsed = control_request(&command.to_string()).unwrap().unwrap();
         assert!(matches!(
             parsed.operation,
-            Operation::Page(page::Operation::PageMediaPrepareMpd { .. })
+            Operation::Page(page::Operation::PageMediaPrepareMpd { automatic, .. })
+                if automatic == (fixture["name"] == "prepare-automatic")
         ));
     }
 

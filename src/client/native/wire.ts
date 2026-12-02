@@ -52,7 +52,7 @@ const mpdCatalogTracksSchema = z.array(z.union([
 ])).transform(tracks => tracks.filter(track => track !== null)).refine(tracks => tracks.length > 0);
 export const nativePageMpdCatalogSchema = z.object({ sourceId: z.uuid(), tracks: mpdCatalogTracksSchema });
 export type NativePageMpdCatalog = z.infer<typeof nativePageMpdCatalogSchema>;
-export const nativePageMpdSelectionSchema = z.object({ sourceId: z.uuid(), videoId: z.uuid(), audioId: z.uuid().optional() })
+export const nativePageMpdSelectionSchema = z.object({ sourceId: z.uuid(), videoId: z.uuid(), audioId: z.uuid().optional(), automatic: z.literal(true).optional() })
   .strict().refine(value => value.videoId !== value.audioId);
 export type NativePageMpdSelection = z.infer<typeof nativePageMpdSelectionSchema>;
 export const NATIVE_PAGE_READ_BYTES = 64 * 1024;

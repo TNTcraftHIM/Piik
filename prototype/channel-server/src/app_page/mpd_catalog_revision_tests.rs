@@ -175,7 +175,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
         .await?;
     let (source_a, video_a, audio_a) = selection(&a);
     connection
-        .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), host.clone())?
+        .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), false, host.clone())?
         .await?;
     let root_a = connection.scoped_source(page, None).unwrap().resource_id;
     let ids_a = admitted_ids(&connection, page, root_a).await?;
@@ -186,7 +186,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
     let (source_b, video_b, audio_b) = selection(&b);
     assert_ne!(source_a, source_b);
     assert!(
-        matches!(connection.prepare_mpd_media(candidate_page, None, source_b, video_a, Some(audio_b), host.clone()), Err(e) if e.to_string() == "watch_source_changed")
+        matches!(connection.prepare_mpd_media(candidate_page, None, source_b, video_a, Some(audio_b), false, host.clone()), Err(e) if e.to_string() == "watch_source_changed")
     );
     // Old active grant reads its captured revision even after same-URL inspection returned a new body.
     for resource in &ids_a {
@@ -204,6 +204,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
             source_b,
             video_b,
             Some(audio_b),
+            false,
             host.clone(),
         )?
         .await?;

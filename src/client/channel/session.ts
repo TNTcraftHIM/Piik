@@ -2874,7 +2874,7 @@ export class ChannelSession {
         // The sharer's own picture plays first, so a track this browser cannot play is never the default.
         const tracks = defaultMpdTracks(catalog, supportsWatchTrack);
         if (!tracks) throw new Error("watch_media_unsupported");
-        return this.preparePageSuppliedWatch(page, selection, await page.prepareMedia(tracks, signal, candidateId));
+        return this.preparePageSuppliedWatch(page, selection, await page.prepareMedia({ ...tracks, automatic: true }, signal, candidateId));
       }
     }
   }

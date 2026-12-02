@@ -82,6 +82,7 @@ impl Connection {
         source: Uuid,
         video: Uuid,
         audio: Option<Uuid>,
+        automatic: bool,
         host: mpsc::Sender<HostCommand>,
     ) -> Result<BoxFuture<'static, Result<Value>>> {
         let catalog = self
@@ -92,26 +93,8 @@ impl Connection {
             .and_then(|slot| slot.mpd.clone())
             .ok_or_else(|| anyhow!("watch_source_changed"))?;
         ensure!(catalog.snapshot.source_id == source, "watch_source_changed");
-        ensure!(
-            catalog
-                .snapshot
-                .choices()
-                .iter()
-                .any(|c| c.id == video && c.info.kind == "video"),
-            "watch_source_changed"
-        );
-        if let Some(audio) = audio {
-            ensure!(
-                audio != video
-                    && catalog
-                        .snapshot
-                        .choices()
-                        .iter()
-                        .any(|c| c.id == audio && c.info.kind == "audio"),
-                "watch_source_changed"
-            );
-        }
-        let selected = std::iter::once(video).chain(audio).collect();
-        self.prepare_selection(page, candidate_id, MediaSelection::Mpd { catalog, selected }, host)
+        let selected = catalog.snapshot.select_tracks(video, audio, automatic)?;
+        let anchors = std::iter::once(video).chain(audio).collect();
+        self.prepare_selection(page, candidate_id, MediaSelection::Mpd { catalog, selected, anchors }, host)
     }
 }

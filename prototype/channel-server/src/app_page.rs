@@ -144,6 +144,8 @@ pub enum Operation {
         source_id: Uuid,
         video_id: Uuid,
         audio_id: Option<Uuid>,
+        #[serde(default)]
+        automatic: bool,
     },
     PageMediaResource(ResourceRequest),
     PageMediaStop {
@@ -313,6 +315,7 @@ enum MediaSelection {
     Mpd {
         catalog: Arc<mpd_selection::MpdCatalog>,
         selected: Vec<Uuid>,
+        anchors: Vec<Uuid>,
     },
     Direct(Uuid),
     Indexed {
@@ -455,9 +458,9 @@ impl Connection {
                     Arc<dyn piik_channel_native::byte_delivery::Reader>,
                     watch::Receiver<bool>,
                 ) = match selection {
-                    MediaSelection::Mpd { catalog, selected } => {
+                    MediaSelection::Mpd { catalog, selected, anchors } => {
                         let reader = catalog.reader.admit_mpd(
-                            catalog.snapshot.clone(), selected, cancel.subscribe(),
+                            catalog.snapshot.clone(), selected, anchors, cancel.subscribe(),
                         ).await?;
                         (reader.root, Format::Dash, reader, catalog.reader.context.retired.clone())
                     }

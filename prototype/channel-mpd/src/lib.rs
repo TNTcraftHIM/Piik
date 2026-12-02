@@ -19,6 +19,10 @@ pub struct Limits {
 pub struct ChoiceInfo {
     #[serde(skip_serializing)]
     indices: Vec<usize>,
+    #[serde(skip_serializing)]
+    groups: Vec<usize>,
+    #[serde(skip_serializing)]
+    heights: Vec<Option<u64>>,
     pub label: String,
     pub kind: String,
     pub role: String,
@@ -86,7 +90,7 @@ impl MpdSnapshot {
         limits: Limits,
         cancelled: Cancelled,
     ) -> Result<Self> {
-        let result = invoke("inspectMpd", limits, &cancelled, |inspect| {
+        let result: String = invoke("inspectMpd", limits, &cancelled, |inspect| {
             Ok(inspect.call((xml.as_str(), base.as_str()))?)
         })?;
         let infos: Vec<ChoiceInfo> =
@@ -110,12 +114,49 @@ impl MpdSnapshot {
     pub fn choices(&self) -> &[Choice] {
         &self.choices
     }
-    pub fn prepare_selected(
+    /// Resolve the selected logical tracks against the same source snapshot in every Period.
+    pub fn select_tracks(&self, video: Uuid, audio: Option<Uuid>, automatic: bool) -> Result<Vec<Uuid>> {
+        let mut selected = Vec::new();
+        for (id, kind) in std::iter::once((video, "video")).chain(audio.map(|id| (id, "audio"))) {
+            let anchor = self.choices.iter().find(|c| c.id == id && c.info.kind == kind)
+                .ok_or_else(|| anyhow!("watch_source_changed"))?;
+            selected.push(anchor.id);
+            if automatic {
+                selected.extend(self.choices.iter().filter(|c| {
+                    c.id != id && c.info.kind == kind && c.info.groups == anchor.info.groups
+                        && c.info.language == anchor.info.language && c.info.role == anchor.info.role
+                        && (kind != "video" || c.info.heights.iter().zip(&anchor.info.heights)
+                            .all(|(height, limit)| matches!((height, limit), (Some(h), Some(max)) if h <= max)))
+                }).map(|c| c.id));
+            }
+        }
+        Ok(selected)
+    }
+    /// A failed projection drops its private resource bindings before another can be admitted.
+    pub fn project_for_playback<T>(
+        &self,
+        selected: &[Uuid],
+        anchors: &[Uuid],
+        cancelled: Cancelled,
+        bind: impl Fn(&[ResolvedTrack]) -> Result<(BTreeMap<String, Uuid>, T)>,
+    ) -> Result<(T, String)> {
+        let project = |ids: &[Uuid]| self.project_selected(ids, cancelled.clone(), &bind);
+        match project(selected) {
+            Err(error) if selected != anchors && matches!(error.to_string().as_str(),
+                "watch_manifest_limit" | "watch_resource_limit") => {
+                ensure!(!cancelled(), "watch_source_retired");
+                project(anchors)
+            }
+            result => result,
+        }
+    }
+
+    fn project_selected<T>(
         &self,
         ids: &[Uuid],
         cancelled: Cancelled,
-        bind: impl FnOnce(&[ResolvedTrack]) -> Result<BTreeMap<String, Uuid>>,
-    ) -> Result<String> {
+        bind: impl FnOnce(&[ResolvedTrack]) -> Result<(BTreeMap<String, Uuid>, T)>,
+    ) -> Result<(T, String)> {
         let mut indices = Vec::new();
         for id in ids {
             let choice = self
@@ -126,27 +167,27 @@ impl MpdSnapshot {
             indices.extend_from_slice(&choice.info.indices);
         }
         let selected = serde_json::to_string(&indices)?;
-        let output = invoke("prepareMpd", self.limits, &cancelled, |prepare| {
+        let (resources, output): (T, String) = invoke("prepareMpd", self.limits, &cancelled, |prepare| {
             let List((recipes, project)): List<(String, Function)> =
                 prepare.call((self.xml.as_str(), self.base.as_str(), selected))?;
-            let bindings = {
+            let (bindings, resources) = {
                 let tracks: Vec<ResolvedTrack> =
                     serde_json::from_str(&recipes).map_err(|_| anyhow!("watch_mpd_invalid"))?;
                 drop(recipes);
                 validate_tracks(&tracks)?;
                 ensure!(!cancelled(), "watch_source_retired");
-                let ids = bind(&tracks)?;
+                let (ids, resources) = bind(&tracks)?;
                 drop(tracks);
                 ensure!(!cancelled(), "watch_source_retired");
-                serde_json::to_string(&ids)?
+                (serde_json::to_string(&ids)?, resources)
             };
-            Ok(project.call((bindings,))?)
+            Ok((resources, project.call((bindings,))?))
         })?;
         ensure!(
             output.len() <= self.limits.manifest_bytes,
             "watch_manifest_limit"
         );
-        Ok(output)
+        Ok((resources, output))
     }
 }
 fn validate_tracks(tracks: &[ResolvedTrack]) -> Result<()> {
@@ -176,12 +217,12 @@ fn validate_tracks(tracks: &[ResolvedTrack]) -> Result<()> {
     }
     Ok(())
 }
-fn invoke(
+fn invoke<T>(
     name: &str,
     limits: Limits,
     cancelled: &Cancelled,
-    run: impl FnOnce(Function<'_>) -> Result<String>,
-) -> Result<String> {
+    run: impl FnOnce(Function<'_>) -> Result<T>,
+) -> Result<T> {
     ensure!(!cancelled(), "watch_source_retired");
     let runtime = Runtime::new().map_err(|_| anyhow!("watch_mpd_engine_unavailable"))?;
     runtime.set_memory_limit(limits.heap_bytes);
