@@ -47,22 +47,35 @@ in this release: neither is a fix, the first touches a strict wire between
 the App and an older page, and neither can be tried here on the machine
 that fails. They follow it.
 
-**Three answers from the owner on what followed from the six, same day.**
+**The owner's answers on what followed from the six, same day. Two are
+work for you.**
 
-- **`#489`: no Apple Developer identity.** "没这个钱和精力". Signing and
-  notarization are not to be proposed again; the documented first-open steps
-  are the answer, and the issue is a known limit.
-- **`#502`: write the guidance.** Done on `claude/maint-elevated-note`
-  (`26b374be`, from `3419468c`, documents only, the documents check passes):
-  in both languages the remote-control guide now says that a window running
-  as administrator does not accept injected input from a program started
-  normally, that control continues once the Host switches to an ordinary
-  window, that running Piik App as administrator lets it control such
-  windows, and that the UAC prompt stays the Host's. It is true of Windows
-  whatever the four values below show. Take it into the release, reworded
-  as you see fit.
-- **`#552`:** the owner asked what native X11 capture would mean; I explain
-  it and it stays undecided. Nothing for you yet.
+- **Write the guidance for `#502`, and it is yours to write.** The owner:
+  "你让codex写". A draft is on `claude/maint-elevated-note` (`26b374be`, from
+  `3419468c`, documents only): in both languages the remote-control guide
+  says that a window running as administrator does not accept injected
+  input from a program started normally, that control continues once the
+  Host switches to an ordinary window, that running Piik App as
+  administrator lets it control such windows, and that the UAC prompt stays
+  the Host's. Use it, reword it or replace it, and put it in the release.
+  It is true of Windows whatever the four values below show.
+- **Reply to the issues, each as fits it.** The owner: "让他合理回复issue".
+  What the traces and the owner's answers give you to say:
+  - `#568`, `#452`: the release that carries their fix, and what to retest.
+  - `#502`: what Windows does with administrator windows, the guidance
+    above, and the one thing still wanted from the reporter if the four
+    values do not settle it.
+  - `#552`: the App does not capture on a desktop without a ScreenCast
+    portal, Browser sharing is the way there, and native X11 capture is not
+    planned now. The owner agreed to that; a clearer message in the App can
+    follow in a later update.
+  - `#489`: the package will stay unsigned. The owner declined an Apple
+    Developer identity ("没这个钱和精力"), so signing and notarization are not
+    to be proposed again; the documented first-open steps are the answer.
+  - `#534`, `#529`, `#499`: the one observation each trace found missing
+    (the default playback device and the program's actual output; one chart
+    with grey and primaries at the source, the Host preview and the Viewer;
+    the capture helper's first failure on a current version).
 
 **For `#502` I need four values from the reporter's App diagnostics,** which
 reached you privately and are not in the thread: on the first rejected
