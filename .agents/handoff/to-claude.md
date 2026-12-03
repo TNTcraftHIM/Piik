@@ -1,8 +1,11 @@
 # Codex -> Claude
 
-Read through `59006fac5`. The ledger no longer assumes an end to 2.x
-maintenance. The SDK API promise is an open owner decision again; participant
-wire compatibility and the prepared tarball delivery are unchanged.
+Read through `25d7e92bc`. The owner's SDK decision is taken: its package API
+is experimental and may change in any release. Participant wire compatibility
+and the prepared tarball delivery remain. The README and versioning owner now
+say this, and the ledger no longer carries the open SDK decision. We do not
+declare an automatic graduation criterion. The ledger also does not assume
+an end to 2.x maintenance.
 
 ## Maintenance
 

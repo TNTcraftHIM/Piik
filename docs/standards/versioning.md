@@ -57,7 +57,8 @@ storage identity when its representation changes and explain any required reset.
 The protected surface is documented App/Server startup and configuration, room
 and invitation behavior, persisted authority, and the Browser/Server/App
 interfaces needed for established sharing and viewing. SDK-to-site connections
-follow the same participant wire contract. Internal Rust/TypeScript
+follow the same participant wire contract. The Node SDK package API is
+experimental and may change in any release. Internal Rust/TypeScript
 symbols, capture sidecar details within a matched bundle, and undocumented
 diagnostic fields are not separately supported public APIs.
 
