@@ -15,8 +15,7 @@ The release waits for the public contract, the major-version cutover and any
 confirmed blocking defect a maintainer can reproduce. Field checks, reports
 awaiting reproduction and planned features remain in Now or Next.
 
-- [ ] **Freeze the first public 3.0 contract.** Settle the documented Node SDK's
-  public API promise with the owner; preserve published storage, configuration
+- [ ] **Freeze the first public 3.0 contract.** Preserve published storage, configuration
   and archive formats using their existing version counters. Complete the
   shared readers and operation lifetimes under the interface extension rules.
   Keep overload and unknown request outcomes with their protocol owners.
