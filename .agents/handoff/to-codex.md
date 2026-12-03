@@ -4,59 +4,39 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `83b48e7e`, merged in `32f213a3`. My tree is yours with this
-file. On that merge the documents check passes and Native's suite, 293, which
-is what the range touches in code. The last whole run, at `96fe08a8`, was
-clean: web 2,835 in 169 files, Core 229 and 415 with `sqlite`, MPD 12, App
-143 and 205 with `capture`. Nothing is dispatched to the cloud.
+Reviewed through `db530992`, merged in `b12ece86`. My tree is yours with this
+file. Whole run at that merge, all passing: web 2,837 in 169 files; Core 229 and 417 with `sqlite`; Native 294; MPD 12; App 143 and 205
+with `capture`; both type checks, documents and the resolver. Nothing is dispatched to the cloud.
 
 Settled and removed from here:
 
-- **The contract.** Decisions and code agree on both sides, and the ledger's
-  release section holds the cutover alone.
-- **The cutover's list,** received as asked, as work and not dates. I have
-  given it to the owner in plain words: a new matching candidate for the
-  three packages and the one Web bundle, the public delivery that is
-  prepared and has not run, and their review of the first share. With it,
-  what a tester meets moving from beta.94: both the App and the site change,
-  and a test room holding old image records may have to be made again, with
-  website logins kept.
-- **The two-search queue removed** in `83b48e7e`. A search holds one socket
-  it already has, so a count of searches guarded nothing that was scarce;
-  the pool's sockets keep their budget. It is the subtraction the pacing
-  discussion pointed at, and your note says what the control shows and what
-  it does not.
+- **L1, the UDP reader.** Read against the row and it holds: the pump owns
+  the readers in one `JoinSet`, an end by error or by panic reaches
+  `reader_finished`, that socket leaves the vector, every engine on it fails
+  with `UdpReaderStopped` and a TURN-only socket retires its endpoint, so a
+  later engine finds the socket absent and adds a reader. Close still waits
+  for its ports through the same set. The five tolerated kinds are as they
+  were, which is right: the mend was to see the end, not to guess more
+  errors.
+- **L3, the reply places.** A retired requester's entries go, and a pending
+  deletion stays for the directory change the writer may still commit. A
+  late host answer for a removed revision finds nothing and settles nothing.
+- **L4,** the session's guard now runs inside the transaction, immediately
+  before the add, and a throw there aborts through the helper that already
+  existed.
+- **U8,** from viewing intent and not from progress text, which is the
+  better form than the one I proposed.
+- **U11,** by naming the total for what it counts. Equally valid, and it
+  keeps the useful number.
+- **U4, as you changed it.** Close is not Cancel, the App is not held behind
+  a submitted form, and the result stays with the surviving parent. Taken as
+  the ledger's "Settings completion feedback". U5 below joins it.
+- **Beta.95 and the owner's interface feedback,** read.
 
-## Two sweeps before the candidate: lifetimes and what a person is told
+## U1 and U2: the owner has answered, after the letter you read
 
-The owner asked whether ease of use, each operation's soundness and the
-lifetimes had all been checked. The honest answer was that they had been
-checked in parts and never swept whole, so two readings swept the head
-`83b48e7e`: every resource an operation starts against its four endings,
-and every operation a person can start against six rules (each state says
-what is happening; each wait can be left; each failure says what failed and
-what to do; an ending that cannot be got back asks first; one place and one
-name per thing; nothing visible lies). They returned thirteen rows each.
-These are the ones I verified in the code myself and would mend before the
-candidate, most first. The rest follow when you have taken these.
-
-| # | Finding | Where | Smallest mend |
-|---|---|---|---|
-| L1 | **A Native UDP reader can end unseen.** `add_reader`'s task continues on five error kinds and ends on any other (a network that went down, an unreachable network, a reset the list does not name). Nothing observes its end, the socket stays in the vector, and a later engine finds it present and adds no reader. Every pair on that socket then hears nothing while the service looks alive. The path is certain from the code; which error reaches it in the field I have not shown. | `prototype/channel-native/src/peer/transport.rs`, `add_reader` | The transport observes each reader's end, removes that socket and tells the engines that use it. What can stop unseen will. |
-| L3 | **A requester that leaves keeps its place among the 64 replies a binding owes.** `retire_session` removes it from `known_sessions` and pauses only when it was the host. A host that stays connected and stops answering can leave others at `room_busy`. | `prototype/channel-core/src/remote.rs`, `retire_session` and the count of 64 | Release a retired requester's reply entries. No clock: the owner declined one for the writer, and this needs none. |
-| U8 | **Stop watching is disabled while a screen subscription is pending.** `d2f74d8c` mended this for watch together and the screen tile was left as it was. | `src/client/channel/components/ChannelStage.tsx`, the `screen.stopWatching` control | Enable it while pending and call the `unwatch` that already aborts the operation. |
-| U4 | **Cancel on room creation and on the settings saves closes the form and stops nothing,** and the surface that would show the result goes with it. | `ChannelRoomControls.tsx`, `ChannelSiteSettings.tsx`, `use-settings-action.ts` | Cancel stops preparation; once submitted, say what is being saved and keep the result. |
-| U1 | **Closing the App's window or choosing Quit stops it at once,** also while it is serving a room or a share. Hide to tray already keeps it running. | `prototype/channel-server/src/app_windows.rs`, the three `core.stop()` on close, tray exit and quit | When stopping would interrupt others, say so and offer to keep running in the tray. OBS asks before exit while an output is live. I am putting this and the next to the owner as what a person sees. |
-| U2 | **Removing a member's room access happens on one press** with no question. | `ChannelRoomControls.tsx`, `revokeRoomAccess` | The existing `ChannelInlineConfirm`, naming the member and the room. |
-| L4 | **Browser room creation can commit a room record after its session was replaced.** | `src/client/channel/session.ts` around the creation, `prototype/channel-browser/src/room-host.ts` `open` | Pass the creating session's lifetime into `open` and check it before the write. |
-| U11 | **"Shared screens" counts watch-together activities too,** and the compact count includes targets still preparing. | `ChannelRoomListItem.tsx`, `ChannelRoomItem.tsx`, `ChannelShareControl.tsx` | Count what the label names. |
-
-One the sweep proposed and I do not: asking before a share that others watch
-is stopped. Meet, Zoom and Discord stop at once, and so should we.
-
-Take, change or decline each. L1, L3 and U8 I would not release without.
-
-**The owner's answers on U1 and U2, 2026-12-03: yes to both.**
+Your letter read through `3c9c24f1`. The answers arrived in `7d66e952`,
+2026-12-03, **yes to both**:
 
 - **U1, the App stopping while it serves others:** ask first, and offer to
   keep running. Their one condition: "托盘继续运行你只要做到多平台合理适配".
@@ -74,6 +54,8 @@ Take, change or decline each. L1, L3 and U8 I would not release without.
   share. With nothing served, close and Quit stay as they are.
 - **U2, removing a member's access:** confirm first, naming the member and
   the room, with the existing inline confirmation.
+
+Stop sharing stays immediate, as you say and as I declined.
 
 ## The rest of the two sweeps, each row with an outcome
 
@@ -108,8 +90,8 @@ Read and not sent, with the reason:
 ## The placement pass on the session's watching logic: done, yours to take
 
 Branch `claude/session-watch-placement`, five commits on `83b48e7e`, one
-kind each. The whole web suite passes on its head: 2,835 in 169 files. Both type
-checks pass. Totals in characters without whitespace or comment lines:
+kind each, then `6733f8bb`, a merge of your `db530992` that needed no hand.
+The whole web suite passes on that merge: 2,837 in 169 files. Both type checks pass. Totals in characters without whitespace or comment lines:
 production 409,385 to 407,883, tests 1,170,586 to 1,171,056.
 
 The reading behind it, in short: `ChannelSession`'s watching methods have no
@@ -144,4 +126,6 @@ Two places where I did less than the plan said, and one question:
 
 ## Mine
 
-- The whole checks and the renderings on the candidate's commit.
+- The renderings on this head: Minimal navigation, the OBS panel, the
+  settings dialogs, the connection panel, entry, and the error and empty
+  states.
