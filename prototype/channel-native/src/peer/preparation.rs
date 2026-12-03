@@ -659,6 +659,9 @@ impl Survey {
         let mut replies_left = if random { RANDOM_REPLY_BUDGET } else { CHECK_PACKET_BUDGET };
         let mut triggered_left = if random { 8 } else { CHECK_PACKET_BUDGET };
         let mut outgoing = VecDeque::new();
+        // An authenticated off-plan pool request may trigger one fresh return-path check.
+        // Preserve the original target until its challenger proves the same socket and address.
+        let mut challengers = vec![None::<(SocketAddrV4, TransactionId, bool)>; if is_pool { sockets.len() } else { 0 }];
         let mut winner = None;
         let mut peer_complete = false;
         let run = async {
@@ -685,6 +688,11 @@ impl Survey {
                             (index, target, requests[index].raw.clone(), true)
                         };
                         sockets[index].send_to(&bytes, target).await?;
+                        if is_pool && is_check {
+                            if let Some((peer, _, sent)) = challengers[index].as_mut() {
+                                if *peer == target { *sent = true; }
+                            }
+                        }
                         checks.checks_sent += usize::from(is_check);
                         checks.search_targets_sent += usize::from(is_search && scheduled_probe);
                         next_send += if random { RANDOM_PACKET_INTERVAL } else { Duration::ZERO };
@@ -697,10 +705,21 @@ impl Survey {
                         let (index, bytes, peer) = received?;
                         reads.push(receive(index, &sockets[index]));
                         let SocketAddr::V4(peer) = peer else { continue; };
-                        if selected.map_or_else(|| !plan.targets.contains(&peer), |target| peer != target) { continue; }
-                        let mut message = Message { raw: bytes, ..Default::default() };
-                        if message.decode().is_err() || MessageIntegrity::check(&mut message, key.as_bytes(), provider.crypto()).is_err() { continue; }
-                        let valid_response = message.typ == BINDING_SUCCESS && message.transaction_id == requests[index].transaction_id;
+                        let off_plan = selected.map_or_else(|| !plan.targets.contains(&peer), |target| peer != target);
+                        if off_plan && (!is_pool || winner.is_some() ||
+                            !(Observation::Observed { address: *peer.ip(), port: peer.port() }).valid() ||
+                            challengers[index].as_ref().is_some_and(|(addr, _, _)| *addr != peer)) {
+                            continue;
+                        }
+                        let Some(message) = authenticated_binding(bytes, key.as_bytes(), provider.crypto()) else { continue; };
+                        let return_proven = off_plan && message.typ == BINDING_SUCCESS &&
+                            proves_return(&challengers[index], peer, message.transaction_id);
+                        if off_plan && !return_proven &&
+                            (message.typ != BINDING_REQUEST || challengers[index].is_some() ||
+                             replies_left == 0 || requests_left == 0 || triggered_left == 0) { continue; }
+                        if return_proven { selected = Some(peer); }
+                        let valid_response = return_proven || (!off_plan && message.typ == BINDING_SUCCESS &&
+                            message.transaction_id == requests[index].transaction_id);
                         if selected.is_none() && (message.typ == BINDING_REQUEST || valid_response) {
                             selected = Some(peer);
                             outgoing.retain(|(_, target, _, _)| *target == peer);
@@ -715,7 +734,14 @@ impl Survey {
                             outgoing.push_back((index, peer, response.raw, false));
                             if winner.is_none() && requests_left > 0 && triggered_left > 0 {
                                 requests_left -= 1; triggered_left -= 1;
-                                outgoing.push_back((index, peer, requests[index].raw.clone(), true));
+                                let probe = if off_plan {
+                                    let mut probe = Message::new();
+                                    probe.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
+                                    integrity.add_to(&mut probe)?; FINGERPRINT.add_to(&mut probe)?;
+                                    challengers[index] = Some((peer, probe.transaction_id, false));
+                                    probe.raw
+                                } else { requests[index].raw.clone() };
+                                outgoing.push_back((index, peer, probe, true));
                             }
                         } else if valid_response && winner.is_none() {
                             checks.authenticated_reply = true;
@@ -741,6 +767,16 @@ impl Survey {
             remote: selected.unwrap(),
         })
     }
+}
+fn authenticated_binding(bytes: Vec<u8>, key: &[u8], crypto: &dyn rtc_crypto::RTCCrypto) -> Option<Message> {
+    let mut message = Message { raw: bytes, ..Default::default() };
+    message.decode().ok()?;
+    MessageIntegrity::check(&mut message, key, crypto).ok()?;
+    Some(message)
+}
+
+fn proves_return(challenge: &Option<(SocketAddrV4, TransactionId, bool)>, peer: SocketAddrV4, tx: TransactionId) -> bool {
+    matches!(challenge, Some((addr, expected, true)) if *addr == peer && *expected == tx)
 }
 impl Prepared {
     /// Call only after mutual success on this still-current authorized pair.
@@ -850,6 +886,35 @@ mod tests {
     use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
 
 
+    #[test]
+    fn rebinding_requires_authenticated_return_on_the_challenged_socket() -> Result<()> {
+        let provider = rtc_crypto::default_provider()?;
+        let crypto = provider.crypto();
+        let key = "51".repeat(32);
+        let old = TransactionId::new();
+        let fresh = TransactionId::new();
+        let decoy = SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 51), 40001);
+        let peer = SocketAddrV4::new(*decoy.ip(), 40002);
+        let signed = |tx: TransactionId, password: String| -> Result<Vec<u8>> {
+            let mut response = Message::new();
+            response.build(&[Box::new(BINDING_SUCCESS), Box::new(tx)])?;
+            MessageIntegrity::new_short_term_integrity_with_provider(password, crypto).add_to(&mut response)?;
+            FINGERPRINT.add_to(&mut response)?;
+            Ok(response.raw)
+        };
+        let slots = [Some((decoy, TransactionId::new(), true)), Some((peer, fresh, true))];
+        let accepts = |index: usize, from: SocketAddrV4, packet: Vec<u8>| {
+            authenticated_binding(packet, key.as_bytes(), crypto).is_some_and(|response|
+                response.typ == BINDING_SUCCESS && proves_return(&slots[index], from, response.transaction_id))
+        };
+        assert!(!accepts(1, peer, signed(fresh, "52".repeat(32))?));
+        assert!(!accepts(1, peer, signed(old, key.clone())?));
+        assert!(!accepts(0, peer, signed(fresh, key.clone())?));
+        assert!(!accepts(1, decoy, signed(fresh, key.clone())?));
+        assert!(!proves_return(&Some((peer, fresh, false)), peer, fresh));
+        assert!(accepts(1, peer, signed(fresh, key.clone())?));
+        Ok(())
+    }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn initial_ice_exhaustion_with_queued_candidate_provider() -> Result<()> {
         use crate::peer::{tests::{driver, support::exchange}, Event, PeerState, server_udp::ServerUdp, transport::Runtime};

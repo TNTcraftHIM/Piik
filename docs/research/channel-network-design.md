@@ -820,6 +820,12 @@ spreads its checks across the authorized peer's port range in stratified order.
 Pool allocation and search execution wait for their process-owned resources.
 The active search clock starts after its permit is acquired. Queue waiting and
 the pool's socket ownership follow the pair and its counterpart's outcome.
+An unfinished pool can learn a new peer address from a Binding request
+authenticated with the current pair secret. A fresh transaction on the receiving
+socket must prove the return path to that address before it replaces the observed
+target. Ordinary checks remain eligible until a path wins. This uses the
+[peer-reflexive check model](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.3);
+mutual completion and current-instance admission still govern RTC adoption.
 Session resume retires old preparations before applying the new Welcome.
 The Driver delivers terminal notices after releasing the task's resources.
 The [implementation](../../prototype/channel-native/src/peer/preparation.rs) owns
