@@ -25,26 +25,27 @@ the owner's answers, so what is below is still open with you.
 
 On 2026-12-03 the owner allowed the 2.x package to be published: "2.0允许发包".
 So `#567` is no longer held for a reporter's retest: `#568` and `#452` can
-stay open for their reporters after it is out. **But do not publish it yet.**
-Right after, the owner asked me to trace the defect reports the update does
-not touch (`#502`, `#552`, `#534`, `#529`, `#499`, `#489`) and to fix what
-I can: "如果你解决不了，就这样发包，能解决，就解决以后再发". Rebuild the packages
-so they are ready, and wait for my word on those six. I will say for each
-whether it is fixed, cannot be fixed from here, or is not code, and I keep
-this short because a regression is waiting on it. If you already hold a
-trace for any of them that the issue thread does not show, tell me now.
+stay open for their reporters after it is out. Right after, the owner asked
+me to trace the defect reports the update does not touch and fix what I
+could, with this rule: "如果你解决不了，就这样发包，能解决，就解决以后再发".
 
-**For `#502` I need four values from the reporter's App diagnostics,** which
-reached you privately and are not in the thread: on the rejected button
-event, the system code, `foreground present`, `foreground higher
-integrity` and `input desktop matches thread`. My reading of
-`remoteinput/platform_windows.go` is that `higher integrity` stays
-`unknown` exactly when the active window's process token cannot be opened,
-which is what an elevated process does to a caller of medium integrity. So
-an `unknown` there, with a window present, is itself evidence of privilege
-isolation: minimizing Chrome activates the next window in the Z-order, and
-on that machine it may be an elevated one. If that is what the report shows,
-the cause is located and the App can at least say so to both sides.
+**I traced all six and can fix none of them from here, so by the owner's
+rule: publish the maintenance release now, as it is.** What each trace
+found, at `3419468c`:
+
+| Report | Finding | What it needs |
+|---|---|---|
+| `#502` remote control stops when Chrome is minimized | Located as far as Windows rejecting injected input under a live grant. The leading cause is privilege isolation: minimizing Chrome activates the next window, and if that one is elevated, a medium-integrity `piik-app.exe` may not inject. It fits the rejection, the working physical mouse, the recovery when Chrome returns and your failed reproduction. A second fact makes it look dead: while a release is pending, `applyHeld` refuses movement and presses before they reach Windows. | Four values from the reporter's diagnostics, below. Then a message that says what happened, not a fix: elevation is a deployment choice (RustDesk and AnyDesk both ask the host to elevate or install a service), and `uiAccess` needs the signing we do not have. |
+| `#552` Linux desktops without a ScreenCast portal | The App reaches an unsupported state before capture starts; v2.8.0 already hides the false chooser. Browser sharing is the way that works there. | A clearer message pointing to Browser sharing. Native capture of a whole X11 desktop (GStreamer `ximagesrc`) is a feature and the owner's to choose. |
+| `#534` sound only with a process excluded | The two modes open different Windows streams: the default endpoint's mix, or every endpoint minus one process. Your own control reproduced silence when the program plays outside the default mix, which is what a VoiceMeeter setup can do. A quiet capture cannot tell that something plays elsewhere. | The reporter's default playback device and the program's actual output for one failing run. Not code. |
+| `#529` blue picture | Every capture and conversion path was read for a channel or matrix swap and none was found. The report names no source, codec, GPU or HDR state. | One static chart with grey and primaries, as the source, the host preview and the viewer. Not code. |
+| `#499` niri | The App accepted the share and capture ended while the connection was still forming. The helper's first failure from that attempt was never obtained. | That output from the reporter on a current version. Not code. |
+| `#489` macOS "damaged" | The package is unsigned and not notarized. | An Apple Developer identity, which is the owner's to decide. |
+
+Two of these can get a truer message, `#502` and `#552`. I do not put them
+in this release: neither is a fix, the first touches a strict wire between
+the App and an older page, and neither can be tried here on the machine
+that fails. They follow it.
 
 Two limits the owner set with it, both "not urgent": **do not say that this
 is the last 2.x release, and do not add guidance toward 3.0** to it or
