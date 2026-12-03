@@ -542,6 +542,7 @@ export const en: Record<CopyKey, string> = {
   "host.sourcePicker.excludeAudioChoose": "To keep room voices out of your stream, choose the app playing them. If its window is missing, open it and refresh the list.",
   "host.sourcePicker.excludeAudioLifetime": "If the app exits, source audio stops. Refresh and select it again.",
   "host.sourcePicker.excludeAudioHint": "Share audio from all output devices except the selected process and its children. If it exits, source audio stops until you select again.",
+  "host.sourcePicker.showCursor": "Show mouse pointer",
   "host.sourcePicker.showCaptureBorder": "Show capture border",
   "host.sourcePicker.showCaptureBorderHint": "Turn off to hide the border when Windows allows it. Other captures may keep it visible.",
   "host.sourcePicker.empty": "No sources available; refresh the list",

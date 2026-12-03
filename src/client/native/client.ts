@@ -89,6 +89,7 @@ export interface NativeShareInput {
   audio: boolean;
   excludeAudio?: NativeCaptureTarget;
   showCaptureBorder?: boolean;
+  showCursor?: boolean;
   adapterIndex: number;
   encoderIndex: number;
   edgeCapacity: number;
@@ -349,7 +350,7 @@ export class NativeClient {
     onRequested?: () => void,
   ): Promise<{ audio: boolean; codec: NativeVideoCodec; sourceAudio?: boolean }> {
     // Older Apps reject unknown command fields.
-    const { showCaptureBorder = false, excludeAudio, ...shareInput } = input;
+    const { showCaptureBorder = false, showCursor, excludeAudio, ...shareInput } = input;
     this.validateAudioExclusion(excludeAudio);
     const response = await this.request(
       "start-share",
@@ -360,6 +361,7 @@ export class NativeClient {
         ...(this.supportsMixedAudio ? { microphoneMixing: true } : {}),
         ...(this.health.nativeMedia.remoteInput ? { remoteInput: true } : {}),
         ...(this.health.nativeMedia.captureBorderControl ? { showCaptureBorder } : {}),
+        ...(this.health.nativeMedia.captureCursorControl && showCursor !== undefined ? { showCursor } : {}),
         ...(this.health.nativeMedia.sourceCancellation ? { reportSourceCancellation: true } : {}),
         ...(this.health.nativeMedia.captureFailureDetails ? { reportCaptureFailure: true } : {}),
       },
@@ -402,6 +404,7 @@ export class NativeClient {
     path: NativeCapturePath,
     showCaptureBorder = false,
     excludeAudio?: NativeCaptureTarget,
+    showCursor?: boolean,
   ): Promise<void> {
     this.validateAudioExclusion(excludeAudio);
     const response = await this.request(
@@ -414,6 +417,7 @@ export class NativeClient {
         adapterIndex: path.adapterIndex,
         encoderIndex: path.encoderIndex,
         ...(this.health.nativeMedia.captureBorderControl ? { showCaptureBorder } : {}),
+        ...(this.health.nativeMedia.captureCursorControl && showCursor !== undefined ? { showCursor } : {}),
         ...(this.health.nativeMedia.sourceCancellation ? { reportSourceCancellation: true } : {}),
       },
       shareSourceReplacedResponseSchema,

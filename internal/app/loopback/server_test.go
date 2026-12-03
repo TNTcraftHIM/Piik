@@ -634,3 +634,36 @@ func (session *testControlSession) Close() error {
 	}
 	return nil
 }
+
+func TestControlDisconnectCancelsWaitingForNative(t *testing.T) {
+	entered := make(chan struct{})
+	retired := make(chan struct{})
+	origin := "https://native-ready.example"
+	server := startTestServerWithOptions(t, Options{AllowedOrigins: []string{origin}, MaxControlSessions: 1,
+		NativeReady: func(ctx context.Context) (NativeMediaCapabilities, func() ControlSession, bool) {
+			entered <- struct{}{}
+			<-ctx.Done()
+			retired <- struct{}{}
+			return NativeMediaCapabilities{}, nil, false
+		}})
+	for range 2 {
+		conn := dialControl(t, server.Endpoint(), server.Endpoint().InstanceToken, origin)
+		writeControl(t, conn, requestJSON("request_hello", "hello"))
+		var reply controlMessage
+		readControl(t, conn, &reply)
+		if reply.Type != "ready" {
+			t.Fatalf("unexpected response: %+v", reply)
+		}
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("control did not wait for Native")
+		}
+		_ = conn.CloseNow()
+		select {
+		case <-retired:
+		case <-time.After(time.Second):
+			t.Fatal("disconnected control retained its Native wait")
+		}
+	}
+}

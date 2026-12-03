@@ -485,6 +485,7 @@ export const ko: Partial<Record<CopyKey, string>> = {
   "host.sourcePicker.excludeAudioChoose": "제외할 앱 창을 선택하세요. 보이지 않으면 해당 창을 열고 새로고침하세요.",
   "host.sourcePicker.excludeAudioLifetime": "앱이 종료되면 소스 소리가 중지돼요. 새로고침하고 다시 선택하세요.",
   "host.sourcePicker.excludeAudioHint": "선택한 프로세스와 하위 프로세스를 제외한 모든 출력 장치의 소리를 공유해요. 프로세스가 종료되면 다시 선택할 때까지 소스 소리가 중지돼요.",
+  "host.sourcePicker.showCursor": "마우스 포인터 표시",
   "host.sourcePicker.showCaptureBorder": "캡처 테두리 표시",
   "host.sourcePicker.showCaptureBorderHint": "Windows에서 허용하는 경우 끄면 테두리가 숨겨져요. 다른 캡처에서는 계속 표시될 수 있어요.",
   "host.sourcePicker.empty": "사용 가능한 소스가 없어요. 목록을 새로고침하세요",

@@ -17,6 +17,7 @@ Share a game, a window, or your whole screen with friends. You can choose whethe
    | A camera | Choose **Camera**, allow access, and select a camera. |
 
 3. If you chose **Browser**, enable audio if offered and confirm in the browser chooser. For an App window or screen, set **Application sound** or **System sound** if available, then select **Start sharing** at the bottom of Piik's picker.
+   When sharing a window or screen with the Windows App, turn off **Show mouse pointer** in the picker if you want to hide it from viewers.
 4. Check your preview and keep the room page open while you share. If you want friends to hear you too, see [how to include your microphone](#include-your-microphone).
 
 For a missing chooser or a share that will not start, see [starting a share](./troubleshooting.md#starting-a-share). If friends see the picture but hear no game sound, see [picture but no source sound](./troubleshooting.md#picture-but-no-source-sound).
