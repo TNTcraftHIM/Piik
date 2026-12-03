@@ -667,7 +667,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           .then(() => setExternalSource(null)).catch(() => {});
       }} onClose={() => setExternalSource(null)} />}
     {watchSource && <WatchSourceDialog key={sourceActionKey(watchSource.roomId, watchSource.target)}
-      channel={channel} roomId={watchSource.roomId} target={watchSource.target}
+      channel={channel} roomId={watchSource.roomId} target={watchSource.target} operationOwner={watchSource}
       onOtherSources={watchSource.onOtherSources}
       onAddInterrupted={error => {
         const key = sourceActionKey(watchSource.roomId, watchSource.target);

@@ -1,5 +1,6 @@
 //! Response facts are intersected with the selected frame's observed resources.
 use crate::app::page::{self, Format};
+use crate::app::ControlEvent;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::{
@@ -1054,7 +1055,7 @@ pub fn observe(
                         {
                             let mut media = media.borrow_mut();
                             if media.observe_redirect(uri, target.to_string()) {
-                                events.send(json!({"type":"page_media_changed","pageId":page_id}));
+                                events.send(ControlEvent::PageMediaChanged { page_id });
                             }
                         }
                         return Ok(());
@@ -1102,7 +1103,7 @@ pub fn observe(
                         })();
                     let mut media = media.borrow_mut();
                     if media.observe_response(uri, (format, size, mime, request_context)) {
-                        events.send(json!({"type":"page_media_changed","pageId":page_id}));
+                        events.send(ControlEvent::PageMediaChanged { page_id });
                     }
                     Ok(())
                 })),

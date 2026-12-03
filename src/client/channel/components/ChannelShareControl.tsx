@@ -640,13 +640,14 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
   </div>;
 }
 
-export function WatchSourceDialog({ channel, roomId, target, initialURL = "", onOtherSources, onAddInterrupted, onClose }: {
+export function WatchSourceDialog({ channel, roomId, target, initialURL = "", operationOwner, onOtherSources, onAddInterrupted, onClose }: {
   channel: ChannelController; roomId: string; target: SourceTarget | string; initialURL?: string;
+  operationOwner?: object;
   onOtherSources?(): void; onAddInterrupted?(error: WatchAddInterrupted): void; onClose(): void;
 }) {
   const { t } = useCopy();
   const [url, setURL] = useState(initialURL);
-  const { error, run: runSettings, clearError } = useSettingsAction();
+  const { error, run: runSettings, clearError } = useSettingsAction(true, operationOwner);
   const activityId = typeof target === "string" ? target : undefined;
   const sourceTarget = typeof target === "string" ? undefined : target;
   const run: SettingsAction = (operation, onSuccess) => runSettings(async signal => {

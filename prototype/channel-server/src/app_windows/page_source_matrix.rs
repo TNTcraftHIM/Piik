@@ -171,7 +171,7 @@ async fn native_source_matrix() {
 
 async fn check_source(
     connection: &Arc<page::Connection>,
-    events: &mut mpsc::Receiver<Value>,
+    events: &mut mpsc::Receiver<ControlEvent>,
     page_id: Uuid,
     url: &str,
     base: &str,
@@ -182,14 +182,17 @@ async fn check_source(
             .recv()
             .await
             .ok_or_else(|| anyhow!("catalog stream ended"))?;
-        if event["type"] == "page_candidates" && event["url"] == url {
-            let candidates = event["candidates"].as_array().unwrap();
-            if let [candidate] = candidates.as_slice() {
-                break serde_json::from_value(candidate["id"].clone())?;
+        let ControlEvent::PageCandidates(catalog) = event else {
+            continue;
+        };
+        if catalog.url == url {
+            if let [candidate] = catalog.candidates.as_slice() {
+                break candidate.id;
             }
             assert!(
-                candidates.is_empty(),
-                "{url}: unexpected candidates {candidates:?}"
+                catalog.candidates.is_empty(),
+                "{url}: unexpected candidates {:?}",
+                json!(catalog.candidates)
             );
         }
     };

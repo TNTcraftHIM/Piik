@@ -18,6 +18,10 @@ mod sites;
 #[path = "app_tunnel.rs"]
 mod tunnel;
 
+#[path = "app_events.rs"]
+pub(crate) mod events;
+pub use events::ControlEvent;
+
 #[path = "app_voice_shortcuts.rs"]
 mod voice_shortcuts;
 #[path = "app_whip.rs"]
@@ -243,13 +247,11 @@ impl CaptureCatalogKind {
     }
 }
 
-fn control_event_message(pages: &page::Connection, event: Value) -> Message {
-    if event["type"] == "page_closed" {
-        if let Some(page_id) = event["pageId"].as_str().and_then(|id| Uuid::parse_str(id).ok()) {
-            pages.close_page(page_id);
-        }
+fn control_event_message(pages: &page::Connection, event: ControlEvent) -> Message {
+    if let ControlEvent::PageClosed { page_id } = event {
+        pages.close_page(page_id);
     }
-    Message::Text(event.to_string().into())
+    Message::Text(event.into_value().to_string().into())
 }
 
 fn null_reply(
@@ -264,6 +266,21 @@ fn control_reply(id: String, result: Result<Value>) -> Value {
         Ok(value) => json!({"id":id,"result":value}),
         Err(error) => json!({"id":id,"error":error.to_string()}),
     }
+}
+
+struct PendingReply<C> {
+    id: String,
+    cancel: C,
+    work: BoxFuture<'static, Result<Value>>,
+}
+
+async fn next_reply<C>(slot: &mut Option<PendingReply<C>>) -> Value {
+    let Some(call) = slot.as_mut() else {
+        return std::future::pending().await;
+    };
+    let result = (&mut call.work).await;
+    let call = slot.take().expect("completed call");
+    control_reply(call.id, result)
 }
 
 async fn catalog_reply(pending: &mut Option<(String, CaptureTargets)>) -> Value {
@@ -1453,45 +1470,45 @@ enum Operation {
 }
 
 fn external_input_event(
-    publication: Uuid,
+    publication_id: Uuid,
     active: Option<(Uuid, Uuid)>,
     prepared: Option<(Uuid, Uuid)>,
     closed: bool,
     error: Option<&str>,
-) -> Value {
-    let (state, source) = if closed {
-        ("closed", None)
-    } else if prepared.is_some() {
-        ("prepared", prepared)
-    } else if active.is_some() {
-        ("live", active)
-    } else {
-        (if error.is_some() { "error" } else { "waiting" }, None)
+    format: Option<piik_channel_native::peer::UnsupportedVideoFormat>,
+) -> ControlEvent {
+    use events::{ExternalFailure, ExternalSource, ExternalState};
+    let source = |(capture_id, session_id)| ExternalSource {
+        capture_id,
+        session_id,
+        codec: piik_channel_native::capture::VideoCodec::H264,
     };
-    let mut event =
-        json!({"type":"external_input_state","publicationId":publication,"state":state});
-    if let Some((capture, session)) = source {
-        event["captureId"] = json!(capture);
-        event["sessionId"] = json!(session);
-        event["codec"] = json!("h264");
+    let state = if closed {
+        ExternalState::Closed
+    } else if let Some(id) = prepared {
+        ExternalState::Prepared(source(id))
+    } else if let Some(id) = active {
+        ExternalState::Live(source(id))
+    } else if error.is_some() {
+        ExternalState::Error
+    } else {
+        ExternalState::Waiting
+    };
+    let failure = error.map(|reason| match reason {
+        "room_unavailable" => ExternalFailure::RoomUnavailable,
+        "external_video_format_unsupported" => {
+            ExternalFailure::ExternalVideoFormatUnsupported { format }
+        }
+        "external_video_offer_unsupported" => ExternalFailure::ExternalVideoOfferUnsupported,
+        _ => ExternalFailure::ExternalInputFailed,
+    });
+    ControlEvent::ExternalInputState {
+        publication_id,
+        state,
+        failure,
     }
-    if let Some(error) = error {
-        event["error"] = json!(match error {
-            "room_unavailable" | "external_video_format_unsupported" | "external_video_offer_unsupported" => error,
-            _ => "external_input_failed",
-        });
-    }
-    event
 }
 
-fn external_format_event(mut event: Value, format: Option<piik_channel_native::peer::UnsupportedVideoFormat>) -> Value {
-    if event["error"] == "external_video_format_unsupported" {
-        if let Some(format) = format {
-            event["unsupportedVideoFormat"] = json!(format);
-        }
-    }
-    event
-}
 async fn connection(
     socket: WebSocket,
     app: &App,
@@ -1553,27 +1570,28 @@ async fn connection(
                 }
             };
             pages.set_provider_ready(ready);
-            let initial = json!({"type":"native_preparation", "attempts": &*preparation.borrow_and_update()});
-            send_control(&mut writer, initial).await?;
+            let initial = ControlEvent::NativePreparation {
+                attempts: preparation.borrow_and_update().clone(),
+            };
+            send_control(&mut writer, initial.into_value()).await?;
             let mut voice_shortcuts = app.voice_shortcuts.connect();
             let mut captures = PageCaptures::new(host.clone(), &app.external_inputs, app.port);
             let mut operations = FuturesUnordered::new();
-            let mut opening: Option<BoxFuture<'static, Value>> = None;
-            let mut metrics: Option<BoxFuture<'static, Value>> = None;
+            let mut opening = None;
+            let mut metrics = None;
             let mut targets = None;
             let mut microphones = None;
-            let mut previews = FuturesUnordered::new();
-            let mut preview: Option<(String, Option<oneshot::Sender<()>>)> = None;
+            let mut preview = None;
             loop {
                 let message = tokio::select! {
                     _ = pages.overflowed() => return Ok::<_, anyhow::Error>("page_event_queue_full"),
                     Ok(()) = preparation.changed() => {
-                        let event = json!({"type":"native_preparation", "attempts": &*preparation.borrow_and_update()});
-                        send_control(&mut writer, event).await?;
+                        let event = ControlEvent::NativePreparation { attempts: preparation.borrow_and_update().clone() };
+                        send_control(&mut writer, event.into_value()).await?;
                         continue;
                     }
                     event = voice_shortcuts.next() => {
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
+                        send_control(&mut writer, event.into_value()).await?;
                         continue;
                     }
                     Some(event) = event_queue.recv() => {
@@ -1591,14 +1609,12 @@ async fn connection(
                         timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
                         continue;
                     }
-                    response = async { opening.as_mut().expect("room open pending").await }, if opening.is_some() => {
-                        opening = None;
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                    response = next_reply(&mut opening) => {
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
-                    response = async { metrics.as_mut().expect("metrics pending").await }, if metrics.is_some() => {
-                        metrics = None;
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                    response = next_reply(&mut metrics) => {
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
                     Some(response) = operations.next(), if !operations.is_empty() => {
@@ -1606,16 +1622,17 @@ async fn connection(
                         timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
                         continue;
                     }
-                    Some((id, result)) = previews.next(), if !previews.is_empty() => {
-                        let result: Result<Option<String>> = result;
-                        preview = None; // The capture has stopped and its worker has joined.
-                        let response = control_reply(id, result.map(|image| json!(image)));
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                    response = next_reply(&mut preview) => {
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
                     events = captures.next() => {
-                        for event in events {
-                            send_control(&mut writer, event).await?;
+                        for item in events {
+                            let frame = match item {
+                                captures::CaptureOutput::Event(event) => event.into_value(),
+                                captures::CaptureOutput::Reply(reply) => reply,
+                            };
+                            send_control(&mut writer, frame).await?;
                         }
                         continue;
                     }
@@ -1785,9 +1802,12 @@ async fn connection(
                             Err(anyhow!("request_pending"))
                         } else {
                             let commands = host.clone();
-                            opening = Some(async move {
-                                control_reply(request.id, open(&commands, room, creator_id).await)
-                            }.boxed());
+                            opening = Some(PendingReply {
+                                id: request.id,
+                                cancel: (),
+                                work: async move { open(&commands, room, creator_id).await }
+                                    .boxed(),
+                            });
                             continue;
                         }
                     }
@@ -1826,15 +1846,20 @@ async fn connection(
                             Err(anyhow!("request_pending"))
                         } else {
                             let commands = host.clone();
-                            metrics = Some(async move {
+                            let work = async move {
                                 let measured = timeout(IO_TIMEOUT, async {
                                     let measured = session::request(commands.reserve().await, |result| {
                                         HostCommand::ConnectionMetrics { room_id, publication_id, result }
                                     }).await?.map_err(anyhow::Error::msg)?;
                                     Ok::<_, anyhow::Error>(serde_json::to_value(measured)?)
                                 }).await;
-                                control_reply(request.id, measured.unwrap_or_else(|_| Err(anyhow!("request_timeout"))))
-                            }.boxed());
+                                measured.unwrap_or_else(|_| Err(anyhow!("request_timeout")))
+                            };
+                            metrics = Some(PendingReply {
+                                id: request.id,
+                                cancel: (),
+                                work: work.boxed(),
+                            });
                             continue;
                         }
                     }
@@ -1854,23 +1879,23 @@ async fn connection(
                             Err(anyhow!("preview_busy"))
                         } else {
                             let (cancel, cancelled) = oneshot::channel();
-                            preview = Some((request.id.clone(), Some(cancel)));
-                            previews.push(async move {
-                                (
-                                    request.id,
-                                    piik_channel_native::capture::preview(
-                                        target, cancelled,
-                                    )
-                                    .await,
-                                )
+                            preview = Some(PendingReply {
+                                id: request.id,
+                                cancel: Some(cancel),
+                                work: async move {
+                                    piik_channel_native::capture::preview(target, cancelled)
+                                        .await
+                                        .map(|image| json!(image))
+                                }
+                                .boxed(),
                             });
                             continue;
                         }
                     }
                     Operation::CancelPreview { request_id } => {
-                        if let Some((id, cancel)) = &mut preview {
-                            if *id == request_id {
-                                if let Some(cancel) = cancel.take() {
+                        if let Some(call) = &mut preview {
+                            if call.id == request_id {
+                                if let Some(cancel) = call.cancel.take() {
                                     let _ = cancel.send(());
                                 }
                             }
@@ -1935,7 +1960,7 @@ async fn connection(
                         match captures.cancel_external_input(publication_id) {
                             Ok(event) => {
                                 if let Some(event) = event {
-                                    timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
+                                    send_control(&mut writer, event.into_value()).await?;
                                 }
                                 Ok(Value::Null)
                             }
@@ -1982,13 +2007,13 @@ async fn connection(
                     }
                     Operation::StopCapture { publication_id, capture_id: None, successor_watch_id: None } => {
                         if let Some(event) = captures.retire_page_capture(publication_id) {
-                            send_control(&mut writer, event).await?;
+                            send_control(&mut writer, event.into_value()).await?;
                         }
                         Ok(Value::Null)
                     }
                     Operation::StopSelectedCapture { capture_id } => {
                         if let Some(event) = captures.stop_selected(capture_id) {
-                            send_control(&mut writer, event).await?;
+                            send_control(&mut writer, event.into_value()).await?;
                         }
                         Ok(Value::Null)
                     }
@@ -2043,7 +2068,10 @@ async fn connection(
                                     let result = tokio::select! {
                                         result = &mut update => result,
                                         Ok(id) = ready => {
-                                            let _ = events.send(json!({"type":"picker_ready","requestId":request.id,"captureId":id})).await;
+                                            let _ = events.send(ControlEvent::PickerReady {
+                                                request_id: request.id.clone(),
+                                                capture_id: id,
+                                            }).await;
                                             update.await
                                         }
                                     };
@@ -2238,6 +2266,35 @@ async fn capture_targets() -> Result<Value> {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pending_preview_survives_a_cancelled_reply_poll() {
+        let (cancel, cancelled) = oneshot::channel::<()>();
+        let (finish, finished) = oneshot::channel::<()>();
+        let mut preview = Some(PendingReply {
+            id: "preview".into(),
+            cancel: Some(cancel),
+            work: Box::pin(async move {
+                cancelled.await?;
+                finished.await?;
+                Ok(Value::Null)
+            }),
+        });
+
+        tokio::select! {
+            biased;
+            response = next_reply(&mut preview) => panic!("unexpected reply: {response}"),
+            () = std::future::ready(()) => {}
+        }
+
+        preview.as_mut().unwrap().cancel.take().unwrap().send(()).unwrap();
+        assert!(preview.as_ref().is_some_and(|call| call.cancel.is_none()));
+        finish.send(()).unwrap();
+
+        assert_eq!(next_reply(&mut preview).await, json!({"id": "preview", "result": null}));
+        assert!(preview.is_none());
+        assert!(futures_util::poll!(Box::pin(next_reply(&mut preview))).is_pending());
+    }
 
     /// A site for the App's record to hold: the record reads its invitation from the site.
     fn test_site(origin: &str, invitation: &str) -> crate::domain::Domain {
@@ -4259,19 +4316,27 @@ mod tests {
     fn external_candidate_failure_preserves_the_active_source_projection() {
         let publication = Uuid::new_v4();
         let active = (Uuid::new_v4(), Uuid::new_v4());
-        let event = external_input_event(
+        let event = json!(external_input_event(
             publication,
             Some(active),
             None,
             false,
             Some("external_input_failed"),
-        );
+            None,
+        ));
         assert_eq!(event["state"], "live");
         assert_eq!(event["captureId"], json!(active.0));
         assert_eq!(event["sessionId"], json!(active.1));
         assert_eq!(event["error"], "external_input_failed");
         assert_eq!(
-            external_input_event(publication, None, None, false, None)["state"],
+            json!(external_input_event(
+                publication,
+                None,
+                None,
+                false,
+                None,
+                None
+            ))["state"],
             "waiting"
         );
         for (reason, expected) in [
@@ -4282,11 +4347,19 @@ mod tests {
             ("external_video_offer_unsupported", "external_video_offer_unsupported"),
             ("private decoder detail", "external_input_failed"),
         ] {
-            let failed = external_input_event(publication, None, None, false, Some(reason));
+            let failed = json!(external_input_event(
+                publication,
+                None,
+                None,
+                false,
+                Some(reason),
+                None
+            ));
             assert_eq!(failed["state"], "error");
             assert_eq!(failed["error"], expected);
         }
-        let closed = external_input_event(publication, Some(active), None, true, None);
+        let closed =
+            json!(external_input_event(publication, Some(active), None, true, None, None));
         assert_eq!(closed["state"], "closed");
         assert!(closed.get("captureId").is_none());
     }
@@ -4298,13 +4371,25 @@ mod tests {
         let format = Some(piik_channel_native::peer::UnsupportedVideoFormat {
             codec: "h264", profile_idc: 110, constraint_flags: 0, level_idc: 52,
         });
-        let event = external_format_event(external_input_event(publication, Some(active), None, false,
-            Some("external_video_format_unsupported")), format);
+        let event = json!(external_input_event(
+            publication,
+            Some(active),
+            None,
+            false,
+            Some("external_video_format_unsupported"),
+            format,
+        ));
         assert_eq!(event["state"], "live");
         assert_eq!(event["captureId"], json!(active.0));
         assert_eq!(event["unsupportedVideoFormat"], json!({"codec":"h264","profileIdc":110,"constraintFlags":0,"levelIdc":52}));
-        let unrelated = external_format_event(external_input_event(publication, None, None, false,
-            Some("private decoder detail")), format);
+        let unrelated = json!(external_input_event(
+            publication,
+            None,
+            None,
+            false,
+            Some("private decoder detail"),
+            format,
+        ));
         assert_eq!(unrelated["error"], "external_input_failed");
         assert!(unrelated.get("unsupportedVideoFormat").is_none());
     }
