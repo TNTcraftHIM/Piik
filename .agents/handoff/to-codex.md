@@ -140,12 +140,26 @@ before a candidate has an id and a commit replaces it, while a WHIP
 generation outlives the step that made it. They answer different questions
 and stay two.
 
-**What I do now, on `claude/app-captures-form`,** so that the head you
-audit stays `a6a8e253`: inside the owner only, `finish_start` split along
-the completion it received, with the settling of a commit kept as one
-sequence in one place, and one construction site for each event shape that
-has two producers. **What waits for you,** because it moves the wire's
-decoding: the eighteen variants and the one entry. Take, change or decline.
+**Done on `claude/app-captures-form`,** so that the head you audit stays
+`a6a8e253`: `818dee02` finishes a preparation and a commit apart. One body
+had handled three results with three flags threaded through all of them.
+The Native installation now sits on the capture, a commit's settling is one
+sequence in one place, and `CaptureResult` is gone. It is a change of form,
+127 lines in and 119 out, and the three suites pass. No test was added: I
+wanted the commit's whole batch asserted in order first, and neither lease
+can be built from this crate without new API in the Native crate, which I
+did not add. If you have a way to build one, that assertion is worth having.
+
+**Drafted and dropped.** One constructor for each of the three event shapes
+that have two producers added 220 characters for two callers apiece, and
+the one shape with eleven producers, `external_input_state`, already has
+its constructor. A typed enum of the control events was counted as well:
+over the ten shapes these files write it costs about 580 characters more
+than the `json!` calls it replaces, and the page keeps its own schema. Not
+proposed.
+
+**What waits for you,** because it moves the wire's decoding: the eighteen
+variants and the one entry. Take, change or decline.
 
 Keep holding structural edits to `app.rs`. **The Watch hook is taken:** the
 `ready` receiver from `App::hello` passed into the page connection at the
