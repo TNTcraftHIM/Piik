@@ -355,7 +355,163 @@ fn retire_byte_branches(projection: &mut RoomProjection, first: Uuid, second: Uu
     true
 }
 
+pub(crate) fn screen_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap<Uuid, Endpoint>) -> bool {
+    viewer != helper && endpoints.get(&viewer).zip(endpoints.get(&helper)).is_some_and(|(v, h)| {
+        h.member == v.member && h.can_use_peer_transport && v.can_use_peer_transport
+    })
+}
+
 impl RemoteRoom {
+    pub(crate) fn prune_projection(
+        &mut self,
+        endpoints: &BTreeMap<Uuid, Endpoint>,
+        service_endpoint: Option<ServiceEndpoint>,
+        has_pair: impl Fn((Uuid, Uuid)) -> bool,
+    ) {
+        let host = self.binding().map(Binding::session);
+        let Some(projection) = self.projection.as_mut() else { return; };
+        projection
+            .views
+            .retain(|session, _| endpoints.contains_key(session));
+        let mut routable_sessions = BTreeSet::new();
+        for (session, view) in &mut projection.views {
+            let was_transit = view.transit_endpoint.is_some();
+            view.transit_endpoint = view.transit_endpoint.filter(|endpoint| {
+                Some(*endpoint) == service_endpoint
+                    && endpoint.session_id == *session
+                    && (projection.flows.iter().any(|flow| {
+                            flow.sender == *session || flow.receiver == *session
+                        })
+                        || view.transits_bytes())
+            });
+            let ordinary = !was_transit
+                || host == Some(*session)
+                || projection.participant_session_ids.contains(session)
+                || view.receives_or_supplies_bytes(*session);
+            if endpoints[session].can_use_peer_transport && (view.transit_endpoint.is_some() || (view.reads() && ordinary)) {
+                routable_sessions.insert(*session);
+            }
+        }
+        projection.relay_session_ids.retain(|id| routable_sessions.contains(id));
+        let readable_sessions: BTreeSet<_> = projection
+            .views
+            .iter()
+            .filter_map(|(session, view)| view.reads().then_some(*session))
+            .collect();
+        projection
+            .publications
+            .retain(|p| readable_sessions.contains(&p.session_id));
+        projection
+            .watch_activities
+            .retain(|a| readable_sessions.contains(&a.session_id));
+        for activity in &mut projection.watch_activities {
+            activity.viewer_session_ids.retain(|session| {
+                readable_sessions.contains(session)
+                    && projection.views[session]
+                        .watch_subscriptions
+                        .iter()
+                        .any(|subscription| subscription.id == activity.id)
+            });
+            if activity
+                .byte_source
+                .as_ref()
+                .is_some_and(|source| !readable_sessions.contains(&source.session_id))
+            {
+                activity.byte_source = None;
+            }
+        }
+        for publication in &mut projection.publications {
+            publication
+                .audience
+                .retain(|viewer| readable_sessions.contains(&viewer.session_id));
+        }
+        projection
+            .voice
+            .retain(|v| readable_sessions.contains(&v.session_id));
+        projection
+            .participant_session_ids
+            .retain(|session| readable_sessions.contains(session));
+        for (session, view) in &mut projection.views {
+            let current_byte_peer = |peer: &Uuid| {
+                routable_sessions.contains(peer)
+                    && has_pair(((*session).min(*peer), (*session).max(*peer)))
+            };
+            view.watch_bytes.retain_mut(|plan| {
+                if !routable_sessions.contains(session)
+                    || !projection.watch_activities.iter().any(|activity| {
+                        activity.id == plan.activity_id
+                            && activity.byte_source.as_ref() == Some(&plan.source)
+                    })
+                {
+                    return false;
+                }
+                if plan
+                    .upstream
+                    .is_some_and(|peer| !current_byte_peer(&peer))
+                {
+                    plan.upstream = None;
+                }
+                plan.downstream
+                    .retain(current_byte_peer);
+                true
+            });
+            if !routable_sessions.contains(session) {
+                view.files.clear();
+            }
+            for file in &mut view.files {
+                if file
+                    .source_id
+                    .is_some_and(|source| !readable_sessions.contains(&source))
+                {
+                    file.source_id = None;
+                    file.upstream = None;
+                    file.downstream.clear();
+                }
+                if file
+                    .upstream
+                    .is_some_and(|peer| !current_byte_peer(&peer))
+                {
+                    file.upstream = None;
+                }
+                file.downstream
+                    .retain(current_byte_peer);
+            }
+            if !view.reads() {
+                view.files
+                    .retain(|file| file.upstream.is_some() && !file.downstream.is_empty());
+                view.watch_bytes
+                    .retain(|plan| plan.upstream.is_some() && !plan.downstream.is_empty());
+            }
+            let reads = view.reads();
+            view.watch_subscriptions.retain(|subscription| {
+                reads
+                    && projection
+                        .watch_activities
+                        .iter()
+                        .any(|a| a.id == subscription.id)
+            });
+            view.subscriptions
+                .retain(|id| projection.publications.iter().any(|p| p.id == *id));
+            view.screen_helpers.retain(|id, &mut helper| {
+                reads && view.subscriptions.contains(id)
+                    && readable_sessions.contains(&helper)
+                    && screen_helper_pair(*session, helper, endpoints)
+            });
+        }
+        projection.flows.retain_mut(|flow| {
+            flow.presentation = projection.views.get(&flow.receiver)
+                .and_then(|view| view.screen_helpers.get(&flow.publication_id))
+                == Some(&flow.sender);
+            [flow.sender, flow.receiver]
+                .into_iter()
+                .all(|s| routable_sessions.contains(&s))
+                && projection
+                    .publications
+                    .iter()
+                    .any(|p| p.id == flow.publication_id)
+        });
+    }
+
     pub fn failed_pair(&mut self, first: Uuid, second: Uuid) -> bool {
         let (Some(binding), Some(projection)) = (&mut self.binding, &mut self.projection) else {
             return false;

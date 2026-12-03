@@ -2,7 +2,7 @@ use crate::{
     history::HISTORY_WINDOW,
     host::{HostAction, HostOutput, RequestContext, RoomReply, RoomResult, RoomSummary},
     identity::{Admission, Admitted, Identity, StoredUser},
-    remote::{Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
+    remote::{screen_helper_pair, Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
     transport::{Flow, TransportBook},
     wire::*,
 };
@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 mod discovery;
+mod media_proof;
 use discovery::Repairs;
 
 /// Domain admission, hosted-room directory and shared transport leases.
@@ -59,22 +60,6 @@ pub struct Outcome {
     pub replies: Vec<RetiredRoomReply>,
     pub broadcast: bool,
     pub leave: bool,
-}
-
-fn screen_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap<Uuid, crate::Endpoint>) -> bool {
-    viewer != helper && endpoints.get(&viewer).zip(endpoints.get(&helper)).is_some_and(|(v, h)| {
-        h.member == v.member && h.can_use_peer_transport && v.can_use_peer_transport
-    })
-}
-
-fn byte_transit(view: &crate::room::RoomRecipient) -> bool {
-    view.files
-        .iter()
-        .any(|file| file.upstream.is_some() && !file.downstream.is_empty())
-        || view
-            .watch_bytes
-            .iter()
-            .any(|plan| plan.upstream.is_some() && !plan.downstream.is_empty())
 }
 
 struct ByteBranch<'a> {
@@ -483,149 +468,7 @@ impl Channel {
         });
         let transports = &self.transports;
         for room in self.remote.values_mut() {
-            let host = room.binding().map(Binding::session);
-            if let Some(projection) = room.projection_mut() {
-                projection
-                    .views
-                    .retain(|session, _| endpoints.contains_key(session));
-                let mut routable_sessions = BTreeSet::new();
-                for (session, view) in &mut projection.views {
-                    let was_transit = view.transit_endpoint.is_some();
-                    view.transit_endpoint = view.transit_endpoint.filter(|endpoint| {
-                        Some(*endpoint) == self.service_endpoint
-                            && endpoint.session_id == *session
-                            && (projection.flows.iter().any(|flow| {
-                                    flow.sender == *session || flow.receiver == *session
-                                })
-                                || byte_transit(view))
-                    });
-                    let ordinary = !was_transit
-                        || host == Some(*session)
-                        || projection.participant_session_ids.contains(session)
-                        || view.receives_or_supplies_bytes(*session);
-                    if endpoints[session].can_use_peer_transport && (view.transit_endpoint.is_some() || (view.reads() && ordinary)) {
-                        routable_sessions.insert(*session);
-                    }
-                }
-                projection.relay_session_ids.retain(|id| routable_sessions.contains(id));
-                let readable_sessions: BTreeSet<_> = projection
-                    .views
-                    .iter()
-                    .filter_map(|(session, view)| view.reads().then_some(*session))
-                    .collect();
-                projection
-                    .publications
-                    .retain(|p| readable_sessions.contains(&p.session_id));
-                projection
-                    .watch_activities
-                    .retain(|a| readable_sessions.contains(&a.session_id));
-                for activity in &mut projection.watch_activities {
-                    activity.viewer_session_ids.retain(|session| {
-                        readable_sessions.contains(session)
-                            && projection.views[session]
-                                .watch_subscriptions
-                                .iter()
-                                .any(|subscription| subscription.id == activity.id)
-                    });
-                    if activity
-                        .byte_source
-                        .as_ref()
-                        .is_some_and(|source| !readable_sessions.contains(&source.session_id))
-                    {
-                        activity.byte_source = None;
-                    }
-                }
-                for publication in &mut projection.publications {
-                    publication
-                        .audience
-                        .retain(|viewer| readable_sessions.contains(&viewer.session_id));
-                }
-                projection
-                    .voice
-                    .retain(|v| readable_sessions.contains(&v.session_id));
-                projection
-                    .participant_session_ids
-                    .retain(|session| readable_sessions.contains(session));
-                for (session, view) in &mut projection.views {
-                    let current_byte_peer = |peer: &Uuid| {
-                        routable_sessions.contains(peer)
-                            && transports.has_pair(((*session).min(*peer), (*session).max(*peer)))
-                    };
-                    view.watch_bytes.retain_mut(|plan| {
-                        if !routable_sessions.contains(session)
-                            || !projection.watch_activities.iter().any(|activity| {
-                                activity.id == plan.activity_id
-                                    && activity.byte_source.as_ref() == Some(&plan.source)
-                            })
-                        {
-                            return false;
-                        }
-                        if plan
-                            .upstream
-                            .is_some_and(|peer| !current_byte_peer(&peer))
-                        {
-                            plan.upstream = None;
-                        }
-                        plan.downstream
-                            .retain(current_byte_peer);
-                        true
-                    });
-                    if !routable_sessions.contains(session) {
-                        view.files.clear();
-                    }
-                    for file in &mut view.files {
-                        if file
-                            .source_id
-                            .is_some_and(|source| !readable_sessions.contains(&source))
-                        {
-                            file.source_id = None;
-                            file.upstream = None;
-                            file.downstream.clear();
-                        }
-                        if file
-                            .upstream
-                            .is_some_and(|peer| !current_byte_peer(&peer))
-                        {
-                            file.upstream = None;
-                        }
-                        file.downstream
-                            .retain(current_byte_peer);
-                    }
-                    if !view.reads() {
-                        view.files
-                            .retain(|file| file.upstream.is_some() && !file.downstream.is_empty());
-                        view.watch_bytes
-                            .retain(|plan| plan.upstream.is_some() && !plan.downstream.is_empty());
-                    }
-                    let reads = view.reads();
-                    view.watch_subscriptions.retain(|subscription| {
-                        reads
-                            && projection
-                                .watch_activities
-                                .iter()
-                                .any(|a| a.id == subscription.id)
-                    });
-                    view.subscriptions
-                        .retain(|id| projection.publications.iter().any(|p| p.id == *id));
-                    view.screen_helpers.retain(|id, &mut helper| {
-                        reads && view.subscriptions.contains(id)
-                            && readable_sessions.contains(&helper)
-                            && screen_helper_pair(*session, helper, &endpoints)
-                    });
-                }
-                projection.flows.retain_mut(|flow| {
-                    flow.presentation = projection.views.get(&flow.receiver)
-                        .and_then(|view| view.screen_helpers.get(&flow.publication_id))
-                        == Some(&flow.sender);
-                    [flow.sender, flow.receiver]
-                        .into_iter()
-                        .all(|s| routable_sessions.contains(&s))
-                        && projection
-                            .publications
-                            .iter()
-                            .any(|p| p.id == flow.publication_id)
-                });
-            }
+            room.prune_projection(&endpoints, self.service_endpoint, |pair| transports.has_pair(pair));
         }
         self.reconcile_transports(&endpoints, now);
     }
@@ -1548,7 +1391,7 @@ impl Channel {
                 || view.transit_endpoint.is_some_and(|endpoint| {
                     !projection.allow_service_relay
                         || Some(endpoint) != self.service_endpoint
-                        || byte_transit(view) && !self.service_kinds.files
+                        || view.transits_bytes() && !self.service_kinds.files
                 })
             {
                 return Err("invalid_room_projection");
@@ -1559,7 +1402,7 @@ impl Channel {
                         || !(projection.flows.iter().any(|flow| {
                                 flow.sender == *recipient || flow.receiver == *recipient
                             })
-                            || byte_transit(view)))
+                            || view.transits_bytes()))
                 || !self.writer_may_say(view, endpoints[recipient].member.user_id, projection.summary.creator_id)
                 || view.members.is_some() && !view.manages()
                 || view.handoffs.iter().any(|p| !ordinary || match p.target {
@@ -1597,7 +1440,7 @@ impl Channel {
             {
                 return Err("invalid_room_projection");
             }
-            if byte_transit(view)
+            if view.transits_bytes()
                 && !(view.reading
                     || binding.session() == *recipient
                     || view.transit_endpoint.is_some()
@@ -1777,7 +1620,7 @@ impl Channel {
                 return Err("invalid_room_projection");
             }
         }
-        let mut flow_ids: BTreeSet<_> = self
+        let flow_ids: BTreeSet<_> = self
             .remote
             .iter()
             .filter(|(other, _)| other.as_str() != id)
@@ -1790,92 +1633,19 @@ impl Channel {
             .flat_map(|projection| &projection.flows)
             .map(|flow| (flow.id, flow))
             .collect();
-        let flows: BTreeMap<_, _> = projection
-            .flows
-            .iter()
-            .map(|flow| (flow.id, flow))
-            .collect();
-        let mut inputs = BTreeSet::new();
         let transit = |id| projection.views.get(&id).is_some_and(|v| v.transit_endpoint.is_some());
-        for flow in &projection.flows {
+        media_proof::validate(&projection.flows, &publications, &previous, flow_ids, |flow, retained| {
             let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
-            if !(confirmed_or_retired || (admitted && previous.contains_key(&flow.id)))
-                || !flow_ids.insert(flow.id)
-                || !inputs.insert((flow.publication_id, flow.receiver, flow.selected))
-                || !publications.contains_key(&flow.publication_id)
-                || flow.sender == flow.receiver
-                || !endpoints.contains_key(&flow.sender)
-                || !endpoints.contains_key(&flow.receiver)
-                || !(participant(&flow.sender) || transit(flow.sender))
-                || !(participant(&flow.receiver) || transit(flow.receiver))
-                || (transit(flow.sender) || transit(flow.receiver))
-                    && !publications
-                        .get(&flow.publication_id)
-                        .is_some_and(|publication| self.service_kinds.media(publication.kind))
-                || previous.get(&flow.id).is_some_and(|old| {
-                    old.publication_id != flow.publication_id
-                        || old.sender != flow.sender
-                        || old.receiver != flow.receiver
-                        || old.input_flow_id != flow.input_flow_id
-                })
-            {
-                return Err("invalid_room_projection");
-            }
-        }
-        let mut shadow_roots = BTreeMap::new();
-        for flow in &projection.flows {
-            let source = publications[&flow.publication_id].session_id;
-            if flow.receiver == source {
-                return Err("invalid_room_projection");
-            }
-            let root = match flow.input_flow_id {
-                None if flow.sender == source => true,
-                Some(input_id) => {
-                    let input = flows.get(&input_id).ok_or("invalid_room_projection")?;
-                    if input.publication_id != flow.publication_id
-                        || input.receiver != flow.sender
-                        || (flow.selected && !input.selected)
-                    {
-                        return Err("invalid_room_projection");
-                    }
-                    input.selected
-                }
-                None => return Err("invalid_room_projection"),
-            };
-            // One prepared branch may introduce transit without an incumbent.
-            // Its new leaves still replace selected inputs, and every root
-            // attaches to the same unchanged input (or the publication source).
-            if !flow.selected
-                && ((!inputs.contains(&(flow.publication_id, flow.receiver, true))
-                    // The lease pass refused a reused id whose lineage changed.
-                    && !previous.get(&flow.id).is_some_and(|old| !old.selected)
-                    && !projection
-                        .flows
-                        .iter()
-                        .any(|output| !output.selected && output.input_flow_id == Some(flow.id)))
-                    || (root
-                        && shadow_roots
-                            .insert(flow.publication_id, flow.input_flow_id)
-                            .is_some_and(|anchor| anchor != flow.input_flow_id)))
-            {
-                return Err("invalid_room_projection");
-            }
-        }
-        // Each flow has one input. Following that chain is enough to prove a
-        // source path and reject cycles, including a shadow through its own old branch.
-        for flow in &projection.flows {
-            let mut path = BTreeSet::new();
-            let mut current = flow;
-            loop {
-                if !path.insert(current.receiver) {
-                    return Err("invalid_room_projection");
-                }
-                let Some(input_id) = current.input_flow_id else {
-                    break;
-                };
-                current = flows[&input_id];
-            }
-        }
+            (confirmed_or_retired || admitted && retained)
+                && flow.sender != flow.receiver
+                && endpoints.contains_key(&flow.sender)
+                && endpoints.contains_key(&flow.receiver)
+                && (participant(&flow.sender) || transit(flow.sender))
+                && (participant(&flow.receiver) || transit(flow.receiver))
+                && (!(transit(flow.sender) || transit(flow.receiver))
+                    || publications.get(&flow.publication_id)
+                        .is_some_and(|publication| self.service_kinds.media(publication.kind)))
+        })?;
         if !projection.frontiers_valid(sessions, &relay_scope) {
             return Err("invalid_room_projection");
         }
@@ -1910,7 +1680,9 @@ impl Channel {
             .filter(|(a, b)| current_scope.contains(a) && current_scope.contains(b));
         let graph_changed = previous_pairs.ne(current_pairs);
         if invalidated || graph_changed {
-            accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)?);
+            // This synchronous turn preserves the live binding; Sync needs no reply slot.
+            accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)
+                .expect("the accepted host output retains its live binding"));
         }
         Ok(accepted)
     }
