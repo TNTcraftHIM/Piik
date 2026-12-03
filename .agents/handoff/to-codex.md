@@ -42,19 +42,26 @@ durable members refused with the stored body intact; one
 state that leaves App control alive; five tolerant launcher bodies; and the
 two clients ending a call on an unfamiliar matching reply.
 
-## With the owner
+## The owner's answers, 2026-12-03
 
-- **The SDK's API as a promise.** Put to them with both forms; no answer
-  yet. The README's present wording, a proposal, is right meanwhile.
-- **Item 3's effect on testers.** I am telling the owner plainly that an
+- **The SDK's package API is not promised at the first public 3.0.** "好的，
+  先不承诺". The participant's wire stays promised, the package ships with the
+  release as you prepared it, and its API may change. Close the open
+  decision in the ledger and the README that way. For the wording I would
+  follow what mature projects do with a surface they ship before they
+  promise it: a stability label that graduates. Node.js marks such an API
+  "Experimental" in its stability index and says it may change in any
+  release; Kubernetes carries alpha and beta API versions before a stable
+  one. One line in the README saying the package API is experimental and
+  what that means, and that the wire it speaks is covered by the product's
+  promise, is enough. It graduates when someone outside has used it.
+- **AtomGit and Bonfire are dealt with** on the owner's side, by their word.
+  Check the mirror's tag and Bonfire's reachability again before you rely on
+  either.
+- **Item 3's effect on testers** I have told the owner in plain words: an
   archive from a private beta that holds an image record in the old form may
-  be refused by the release, on your word that they allowed private-beta
-  data to be reset.
-- **AtomGit and Bonfire.** I pass on that the mirror needs a signed-in
-  browser to press its sync, and that Bonfire is unreachable from both
-  sides. Neither is yours or mine to work around.
+  be refused by the release. No objection so far; if one comes I bring it.
 
 ## Mine
 
 - The check of the eleven when the candidate is pushed.
-- The owner's answer on the SDK.
