@@ -510,14 +510,7 @@ impl Channel {
                     let ordinary = !was_transit
                         || host == Some(*session)
                         || projection.participant_session_ids.contains(session)
-                        || view
-                            .files
-                            .iter()
-                            .any(|file| file.receiving || file.source_id == Some(*session))
-                        || view
-                            .watch_bytes
-                            .iter()
-                            .any(|plan| plan.receiving || plan.source.session_id == *session);
+                        || view.receives_or_supplies_bytes(*session);
                     if endpoints[session].can_use_peer_transport && (view.transit_endpoint.is_some() || (view.reads() && ordinary)) {
                         routable_sessions.insert(*session);
                     }
@@ -1609,14 +1602,7 @@ impl Channel {
                     || binding.session() == *recipient
                     || view.transit_endpoint.is_some()
                     || projection.participant_session_ids.contains(recipient)
-                    || view
-                        .files
-                        .iter()
-                        .any(|f| f.receiving || f.source_id == Some(*recipient))
-                    || view
-                        .watch_bytes
-                        .iter()
-                        .any(|p| p.receiving || p.source.session_id == *recipient))
+                    || view.receives_or_supplies_bytes(*recipient))
             {
                 return Err("invalid_room_projection");
             }
