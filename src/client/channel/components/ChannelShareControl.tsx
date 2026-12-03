@@ -356,7 +356,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   } else if (row && cancellable) {
     primaryButton = cancelButton;
   } else if (row && !switchSource && target) {
-    primaryButton = committing ? <Tooltip text={t(commitLabel) + " " + t("screen.commitSubmitted")}><span tabIndex={0} aria-label={t(commitLabel)}><BrandLoader /></span></Tooltip> : null;
+    primaryButton = committing ? <Tooltip text={t(commitLabel) + " " + t("screen.commitSubmitted")}><span role="img" tabIndex={0} aria-label={t(commitLabel)}><BrandLoader /></span></Tooltip> : null;
   }
   const sourceControl = <span ref={trigger} className="c3-share-control">
     {primaryButton}{!row && !split && cancellable && cancelButton}

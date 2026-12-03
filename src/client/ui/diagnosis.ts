@@ -31,7 +31,7 @@ export function diagnosisGuide(topic: ChannelHelpTopic, lang: string) {
   const anchor = zh ? zhAnchor : enAnchor;
   const githubAnchor = topic === "storage" ? anchor.replace("unsupportedstorageversion", "unsupported_storage_version") : anchor;
   return {
-    path: `/docs/${zh ? "zh/" : ""}${page}.html${anchor && `#${anchor}`}`,
+    path: `/docs/${zh ? "zh/" : ""}${page}.html${enAnchor && `#${enAnchor}`}`,
     fallback: `https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/docs/guide/${page}${zh ? ".zh-CN" : ""}.md${githubAnchor && `#${githubAnchor}`}`,
   };
 }

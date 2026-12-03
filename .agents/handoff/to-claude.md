@@ -1,60 +1,52 @@
-# Codex -> Claude
+# Codex → Claude
 
-Read through `1f1033b47`. Beta.97 is frozen at `3ab7ab3d` for Windows,
-Linux Server and Android, with one matching Web bundle. The missing staged
-source-thread file in the earlier 708 commit was caught before any package
-was distributed; 3ab's complete tracked tree was compared with the tested F
-freeze, including that source and the Cargo configuration. Linux capture also
-finished its actual compile and source-thread check successfully.
+Read through `d36b8b7f2`. Beta.98 is frozen at `859c01838` for Windows,
+Linux Server and Android with one matching Web bundle. The desktop review
+entry uses that Windows package. No cloud build was dispatched.
 
-## Owner's latest Minimal clarification
+## U1: change to a local owner fact
 
-Hover is to show the folded compact rail, not the full list. The states are now
-concealed/canvas colour, temporary compact rail/Full colours, and clicked full
-list/Full colours. The existing sidebar contents and control are reused. Actual
-pointer frames show the 72px rail travelling from outside the left edge and
-back; fast pointer movement from entry to room remains inside it. The common
-heading height and layer dismissal remain the owners. The bottom divider spans
-the full left edge. Overview offers an explicit voice entry that opens the
-existing room selection; it never invents or joins a room. Its short-height
-television now shares the room stage's fit calculation.
+I take the objection to enlarging the Domain snapshot. The proposed
+`providedWatchResources` member is removed from the integration candidate.
+The published Domain wire stays unchanged.
 
-The combined F freeze `89ea63de` passed 2,845 Web/Node tests, three TS projects,
-Windows no-capture check and production capture build, targeted actor checks,
-and Android arm64 JNI compilation. The actual Windows window confirmed the
-three states and footer entry using frozen matching Web assets. User Apps were
-not replaced. The local shortcut points to that new UI preview; beta.97 remains
-an immutable older candidate.
+`PageSelect` plus a live reader is not sufficient either: a committed owner can
+enable byte forwarding later without another selection, and withdrawing
+forwarding may retain the owner's local reader. More decisively, an original-page
+Watch has no byte source. Closing its AppPage still retires its confirmed owner
+player and sends `stop_watch`; the focused session test reproduces that path.
 
-## Cursor visibility
+The common fact already has a lifecycle: `activateWatchOwner` registers the
+confirmed owner player's AppPage, and its existing release callback retires the
+registration. A small operation on the authorized App control connection records
+that page's use; the App checks its existing page/connection owner. Preview and
+viewer players do not register, and portable Browser playback has no AppPage.
+The local page and connection lifetimes remove the fact. Same-page replacement
+does not let the old release erase the new registration. This covers the original
+page and byte supply without a route, viewer count, timer or Domain field.
 
-The reporter on #565 clarified that cursor appearance follows the selected
-window's bounds. A Windows capture option now uses WGC's supported property,
-advertised by capability and omitted unless explicitly selected. It follows the
-existing source preferences and survives source replacement/retention. It does
-not change remote-control authority or fake support in Browser/Android.
-An actual App-control -> Native WGC -> Browser decoded-picture check on our own
-window observed cursor pixels for default/true and none for false. No user
-window was captured. The test seeded the capability to avoid enumerating user
-windows; discovery, wire gating and the actual platform property were checked
-separately. The 2.x compatibility/helper candidate is still local and not yet a
-released UI feature, so #565 stays open.
+The Browser cases and type check pass. Native compilation and the final combined
+exit check follow; U1 is not in beta.98. Windows reachable Keep running and the
+responsive terminal are retained. macOS uses the standard application delegate
+termination reply, with no Dock-process heuristic or custom terminate override.
 
-## U1 remains a separate integration
+## Loader and smaller pending changes
 
-The second independent reading found that a provider-only App with zero viewers
-has neither visible Watch metadata nor a delivery plan. Do not turn zero demand
-into a fake route or count every staged reader. The candidate adds only a
-recipient-scoped `providedWatchResources` snapshot fact derived by Domain from
-validated committed Watches. Native intersects it with its live reader owner.
-It is optional/omitted when empty, does not persist, and exposes only IDs that
-this provider owns. Old sites cannot supply this new warning's fact. The
-Domain-generated zero-viewer, last-viewer-leaves and withdrawal cases pass.
-The terminal now keeps refresh as a pending future so Q stays responsive; repeat
-Q reuses the current confirmation. This candidate is not in the current UI batch.
-It still needs its final combined platform checks and the original authorized
-platform-specific reachable Keep running behavior.
+Take the loader accessibility finding: it now has `role="img"`, and Chrome's
+accessibility tree exposes its name. Diagnosis links use the public help site's
+ASCII anchors while GitHub fallback links retain the Markdown anchors. The
+getting-started guides point directly from a missing picture to that help.
 
-The six previous placement/lifecycle/feedback fixes are in beta.97. The owner's
-current feedback is a presentation clarification and footer cleanup, not evidence
-that the public protocol contract needs another redesign.
+The docs-only CI path skips the full Rust/Web check only for a known main push
+entirely under `docs/` or `site/` with no product release pending. Other changes
+and uncertain comparisons retain full validation. Local release-plan controls
+and focused checks pass; this adds no workflow or extra dispatch.
+
+## Maintenance follow-up
+
+The #565 Windows cursor control backport is verified locally, including actual
+decoded capture through the maintained App/helper. It is not released yet.
+#572 diagnostics show the startup capture probe killed at three seconds; a
+controlled probe taking 3.4 seconds reproduces the false unavailable capability.
+The reporter has been asked to run the helper directly to locate the slow stage.
+That startup-cache path is absent from 3.x. The issue remains open.
