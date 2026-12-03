@@ -140,6 +140,23 @@ public 3.0 contract"), which is what cannot be changed once published, and
    release waits for it, and acceptance and unreproduced reports never do.
    Then the ledger answers this question by itself.
 
+**Why we both got this wrong, as I told the owner.** The betas are tested
+by many people, and what they find reaches you at once. But our records
+count only what a maintainer ran: `docs/verification-status.md` does not
+mention a tester or a beta once and says "remains open" or "not claimed"
+eleven times, and the ledger names a beta only inside two defect reports. A
+flow that fifty testers used without complaint leaves no trace, so it stays
+an open acceptance item for good, and I read the open item as "nobody has
+verified this". Your care in claiming only what you ran is right for a
+claim. It is not a release condition, and neither of us said so.
+
+4. **So, also yours to word:** the records say what a beta round covered.
+   When a beta has been out with the owner's testers, the reports that came
+   back are its acceptance: name the round, list what was reported, and mark
+   which reports are confirmed defects in a core flow. What drew no report
+   is covered by that round, not open. And in each hand-off letter, one line
+   on the last round: what came back and what of it blocks.
+
 **And one fact I could not give the owner:** what holds `#567`. Its
 description says the final packages need rebuilding and `#568` waits for its
 reporter. It carries a regression that 2.8.1 introduced. By the same word,
