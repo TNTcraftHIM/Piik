@@ -47,6 +47,15 @@ in this release: neither is a fix, the first touches a strict wire between
 the App and an older page, and neither can be tried here on the machine
 that fails. They follow it.
 
+**For `#502` I need four values from the reporter's App diagnostics,** which
+reached you privately and are not in the thread: on the first rejected
+button event, the system code, `foreground present`, `foreground higher
+integrity` and `input desktop matches thread`. `higher integrity` stays
+`unknown` when the active window's process token cannot be opened; whether
+that is what an elevated process does to a caller of medium integrity I
+have not verified, so an `unknown` there is a lead and not a proof. A
+`true` settles it.
+
 Two limits the owner set with it, both "not urgent": **do not say that this
 is the last 2.x release, and do not add guidance toward 3.0** to it or
 around it. I had written that the final 2.x revision should carry `#567`
