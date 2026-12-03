@@ -111,6 +111,16 @@ export class ChannelMedia {
     this.refresh();
   }
 
+  configureLocalCodec(id: string, codec: BrowserVideoCodecPreference): Promise<void> {
+    const local = this.local.get(id);
+    if (!local) throw new Error("capture_unavailable");
+    local.codec = codec;
+    const updates = [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
+      .filter(flow => flow.publicationId === id && flow.inputFlowId === null)
+      .map(flow => peer.transport.configureVideoCodec(flow.id, codec.primary)));
+    return Promise.all(updates).then(() => {});
+  }
+
   async configureLocal(id: string, profile: QualityProfile, publish?: () => Promise<void>): Promise<void> {
     const local = this.local.get(id);
     if (!local?.profile) throw new Error("capture_unavailable");

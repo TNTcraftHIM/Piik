@@ -3511,8 +3511,13 @@ test("camera and display shares use independent picture publications and the sam
     expect(second.publication).toEqual({ id: secondId, roomId: "first", kind: "screen", source: { kind: "camera", name: null },
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]) });
     expect(secondId).not.toBe(firstId);
+    await session.setScreenCodec(firstId, "vp8");
+    expect(session.screenCodec(firstId)).toMatchObject({ mode: "vp8", primary: "vp8" });
+    expect(session.getSnapshot().videoCodecMode).toBe("auto");
     session.setVideoCodecMode("vp8");
+    await session.setScreenCodec(firstId, "auto");
     expect(session.screenCodec(firstId)?.mode).toBe("auto");
+    expect(session.getSnapshot().videoCodecMode).toBe("vp8");
     expect(session.screenCodec(secondId)?.mode).toBe("auto");
     expect(getUserMedia).toHaveBeenCalledWith({ audio: false, video: {
       resizeMode: { exact: "none" }, deviceId: { exact: "rear" }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 },
@@ -5920,6 +5925,61 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
     expect(socket.sent.filter(c => c.type === "stop_watch").map(c => c.id)).toEqual([start.id]);
   } finally { session.close(); }
 });
+test("Native encoding edits report the exact App capture result and disregard a retired reply", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session } = await setup();
+  const app = await startFixtureApp(session);
+  vi.spyOn(session, "watch").mockResolvedValue();
+  const command = async (type: string) => {
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe(type));
+    return app.sent.at(-1)!;
+  };
+  const reply = (id: unknown, result: unknown = null) => app.receive({ id, result });
+  try {
+    await app.onopen?.();
+    reply(app.sent.at(-1)!.id);
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const target = { kind: "display" as const, sourceId: "1", title: "Test display" };
+    const captureId = crypto.randomUUID(), id = fixtureAdd.id;
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false });
+    reply((await command("prepare_capture")).id, { captureId, sessionId: crypto.randomUUID(), codec: "h264" });
+    reply((await command("commit_retained_capture")).id);
+    await starting;
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", editable: false });
+    await expect(session.setScreenCodec(id, "vp8")).rejects.toThrow("capture_unavailable");
+
+    const discovering = session.nativeSources();
+    reply((await command("targets")).id, { sources: [target], codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"],
+      liveEncoding: true, videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: true, captureBorderControl: false });
+    await discovering;
+    expect(session.screenCodec(id)?.editable).toBe(true);
+    const changing = session.setScreenCodec(id, "vp8");
+    const change = await command("capture_encoding");
+    expect(change).toMatchObject({ publicationId: id, captureId, codecMode: "vp8", encodingExecution: "auto" });
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", editable: true });
+    await expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("operation_pending");
+    reply(change.id, { codec: "vp8" });
+    await changing;
+    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", editable: true });
+
+    const refusing = expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("capture_unavailable");
+    const refused = await command("capture_encoding");
+    app.receive({ id: refused.id, error: "capture_unavailable" });
+    await refusing;
+    expect(session.screenEncodingExecution(id)).toBe("auto");
+
+    const late = expect(session.setScreenEncodingExecution(id, "software")).rejects.toMatchObject({ name: "AbortError" });
+    const pending = await command("capture_encoding");
+    expect(pending).toMatchObject({ publicationId: id, captureId, codecMode: "vp8", encodingExecution: "software" });
+    const stopping = session.stopScreen(id);
+    reply((await command("stop_selected_capture")).id);
+    await stopping;
+    reply(pending.id, { codec: "vp8" });
+    await late;
+    expect(session.screenCodec(id)).toBeUndefined();
+  } finally { session.close(); }
+});
+
 test.each(["supported", "unsupported", "capture_cancelled", "malformed"] as const)("Native capture commit (%s) preserves Stop and preview ownership", async outcome => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
@@ -8086,7 +8146,7 @@ class RoomPeerConnection extends EventTarget {
   }
   addTransceiver(track: MediaStreamTrack, init: RTCRtpTransceiverInit) {
     const sender = this.addTrack(track, init.streams![0]);
-    void sender.setParameters({ encodings: init.sendEncodings ?? [{}] } as RTCRtpSendParameters);
+    void sender.setParameters({ encodings: init.sendEncodings ?? [{}], codecs: RTCRtpSender.getCapabilities("video")?.codecs.map((codec, index) => ({ ...codec, payloadType: 96 + index })) ?? [] } as RTCRtpSendParameters);
     const transceiver = this.transceivers.find(value => value.sender === sender)!;
     transceiver.direction = init.direction ?? "sendrecv";
     return transceiver;
@@ -8566,7 +8626,7 @@ function channelEncodingFixture() {
   const members: Member[] = [];
   vi.spyOn(BrowserEncodingPool.prototype, "create").mockImplementation(function (this: BrowserEncodingPool, source, sender, _pc, profile, encoded, configure, requestKey, fatal) {
     const member: Member = { pool: this, source, sender, encoded, configure, requestKey, fatal, carrier: true,
-      handle: { updateProfile: vi.fn(async () => {}),
+      handle: { changeCodec: apply => apply(), updateProfile: vi.fn(async () => {}),
         carrierScale: () => member.carrier ? Math.max(1, (sender.track?.getSettings().width ?? profile.resolution.width) / 16) : undefined,
         setPaused: vi.fn(), metrics: (value => value), dispose: vi.fn(),
       } as BrowserPooledSender };
@@ -9496,7 +9556,7 @@ test.each([["screen", "detail"], ["camera", "motion"]] as const)("a relay probes
     signal = owner;
     return new Promise(done => { resolve = done; });
   });
-  const apply = vi.spyOn(videoCodec, "applyVideoCodecPreference").mockReturnValue(true);
+  const apply = vi.spyOn(videoCodec, "switchableCodecPreferences").mockReturnValue([{ mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }]);
   const publication = state.publications[0];
   if (publication.kind !== "screen") throw new Error("Expected screen publication");
   publication.source.kind = sourceKind;
@@ -9523,14 +9583,14 @@ test.each([["screen", "detail"], ["camera", "motion"]] as const)("a relay probes
     const sender = downstream.senders[0];
     expect(sender.track.contentHint).toBe(hint);
     expect(sender.track).toBe(lastClone(video));
-    expect(apply).toHaveBeenLastCalledWith(expect.anything(), { primary: "h264", vp8Fallback: true });
+    expect(apply).toHaveBeenLastCalledWith("h264");
     state.publications[0].paused = true; media.update("a", state);
     expect(downstream.senders).toEqual([sender]);
     expect(sender.track).toBe(lastClone(video));
     expect(apply).toHaveBeenCalledTimes(1);
     state.pairs.push({ id: "new-downstream", peerId: "z", canReceiveVideoLayers: false, rooms: ["first"], incoming: [], outgoing: [{ id: "new-relay", publicationId: "screen", selected: true, inputFlowId: "screen-flow" }] });
     media.update("a", state);
-    expect(apply).toHaveBeenLastCalledWith(expect.anything(), { primary: "h264", vp8Fallback: true });
+    expect(apply).toHaveBeenLastCalledWith("h264");
     expect(probe).toHaveBeenCalledOnce();
   } finally {
     media.reset(); session.close();
@@ -9545,7 +9605,7 @@ test.each(["pause", "retire"])("a %s fences a relay's late codec proof without s
   const pending: Array<{ signal: AbortSignal; resolve(codec: "h264"): void }> = [];
   vi.spyOn(codecPreflight, "preferredVideoCodecForTrack").mockImplementation((_track, signal) =>
     new Promise(resolve => { pending.push({ signal, resolve }); }));
-  vi.spyOn(videoCodec, "applyVideoCodecPreference").mockReturnValue(true);
+  vi.spyOn(videoCodec, "switchableCodecPreferences").mockReturnValue([{ mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }]);
   const video = remoteTrack("video"), stream = remoteStream("late-codec", [video]);
   let frames = 1;
   pc.receivers = [{ track: video, getStats: async () => decodedReport(frames++) } as RTCRtpReceiver];

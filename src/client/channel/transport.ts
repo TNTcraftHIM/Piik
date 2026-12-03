@@ -1,3 +1,4 @@
+import { changeSenderCodec, type SenderCodecOutcome } from "../webrtc/sender-codec";
 import type { LaneData } from "./byte-delivery";
 import { control_queue_frames, data_frame_bytes } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
 import { inputFrameFits } from "../remote-control/protocol";
@@ -7,7 +8,7 @@ import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccu
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
-import { applyVideoCodecPreference, normalizeVideoOfferSdp, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { applyVideoCodecPreference, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BrowserVideoCodec, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import type { ChannelPublication, ChannelSignal } from "./protocol";
 import { DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
 import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
@@ -34,6 +35,8 @@ export interface OutgoingMedia {
 interface SenderBinding {
   sender: RTCRtpSender;
   source: MediaStreamTrack;
+  initialCodec?: BrowserVideoCodecPreference;
+  codecSelection?: boolean;
   lifetime: AbortController;
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
@@ -54,6 +57,7 @@ interface OutgoingBinding {
 }
 
 interface MediaSlot {
+  codecSelection?: boolean;
   sender: RTCRtpSender;
   transceiver: RTCRtpTransceiver;
   encoded?: BrowserEncodingOutput | null;
@@ -594,7 +598,7 @@ export class ChannelTransport {
   }
 
   private addSender(id: string, owner: OutgoingBinding, source: MediaStreamTrack, codec?: BrowserVideoCodecPreference, allowPool = true): SenderBinding {
-    const key = JSON.stringify([owner.kind, codec?.primary ?? null, codec?.vp8Fallback ?? false,
+    const key = JSON.stringify([owner.kind, codec?.primary ?? null, codec?.vp8Fallback ?? false, allowPool,
       owner.kind === "screen" ? this.options.canReceiveVideoLayers ? ["q", "h"] : [null] : []]);
     if (!owner.slots || !owner.senders.length && owner.slots.key !== key) {
       const slots = [...this.mediaSlots].find(slots => slots.key === key
@@ -616,17 +620,26 @@ export class ChannelTransport {
     const profile = owner.profile;
     const layered = this.options.canReceiveVideoLayers, count = layered ? 2 : 1;
     const pooled = video && allowPool && !layered && profile && this.options.videoPool && supportsBrowserEncoding();
-    const track = video && !reused ? this.cloneVideo(id, owner, source) : source;
     const encodings = video && profile ? screenShareEncodings(profile, source.getSettings(), count, count)
       : layered ? [{ rid: "q", scaleResolutionDownBy: 2 }, { rid: "h", scaleResolutionDownBy: 1 }] : [{}];
     if (!layered) delete encodings[0].rid;
+    const switchable = video && codec
+      ? switchableCodecPreferences(codec.primary) : undefined;
+    if (switchable) for (const encoding of encodings) Object.assign(encoding, { codec: switchable[0] });
+    const track = video && !reused ? this.cloneVideo(id, owner, source) : source;
     let binding: SenderBinding | undefined;
     try {
       const transceiver = slot?.transceiver ?? this.pc.addTransceiver(track, { direction: "sendrecv", streams: [owner.stream],
         ...(video ? { sendEncodings: encodings } : {}) });
       if (!slot) { slot = { sender: transceiver.sender, transceiver }; slots.senders.push(slot); }
-      binding = { sender: transceiver.sender, source, lifetime: new AbortController() };
-      if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
+      if (switchable && codec && slot.codecSelection === undefined) {
+        const actual = slot.sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
+        slot.codecSelection = actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary));
+      }
+      binding = { sender: transceiver.sender, source, codecSelection: slot.codecSelection,
+        initialCodec: slot.codecSelection ? codec : undefined, lifetime: new AbortController() };
+      if (switchable && slot.codecSelection) transceiver.setCodecPreferences(switchable);
+      else if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
       if (pooled && slot.encoded === undefined) {
         // Attach synchronously while this sender's encoded stream is still claimable.
         // The physical PC also carries ordinary audio, receive tracks and Native flows.
@@ -811,6 +824,23 @@ export class ChannelTransport {
     });
   }
 
+  configureVideoCodec(id: string, family: BrowserVideoCodec): Promise<SenderCodecOutcome[]> {
+    const owner = this.sending.get(id);
+    if (!owner) return Promise.resolve([]);
+    return Promise.all(owner.senders.filter(binding => binding.source.kind === "video").map(async (binding): Promise<SenderCodecOutcome> => {
+      if (!binding.codecSelection) return "refused";
+      const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> =>
+        this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, family, binding.lifetime.signal) : "unavailable");
+      if (!binding.pooled) return apply();
+      try {
+        if (!binding.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, family))) return "not-negotiated";
+        return await binding.pooled.changeCodec(apply);
+      } catch {
+        return "unavailable";
+      }
+    }));
+  }
+
   configureAudio(id: string, bitrate: number): Promise<void> {
     const owner = this.sending.get(id);
     return this.senderOperation(async () => {
@@ -833,7 +863,7 @@ export class ChannelTransport {
     if (sender.track !== binding.source && sender.track !== encoded?.track) stopSenderVideoTrack(sender.track);
     this.stableSenders?.delete(sender);
     this.pendingOffer?.senders.delete(sender);
-    if (!this.closed) this.pc.removeTrack(sender);
+    if (!this.closed && this.pc.getSenders().includes(sender)) this.pc.removeTrack(sender);
   }
 
   private retryOffer(): void {
@@ -878,7 +908,25 @@ export class ChannelTransport {
       .filter(transceiver => ["sendonly", "sendrecv"].includes(transceiver.currentDirection ?? "")
         && senders.has(transceiver.sender) && senders.get(transceiver.sender) === transceiver.sender.track)
       .map(transceiver => [transceiver.sender, transceiver.sender.track]));
+    // An answer can stop and remove a rejected transceiver from getTransceivers().
+    // Its leased slot still identifies the exact sender included in this exchange.
+    for (const [id, owner] of this.sending) {
+      const rejected = owner.senders.filter(({ sender }) => senders.has(sender) && senders.get(sender) === sender.track
+        && owner.slots?.senders.some(slot => slot.sender === sender && slot.transceiver.currentDirection === "stopped"));
+      if (rejected.length) this.rejectSenders(id, owner, rejected);
+    }
     for (const [id, owner] of this.sending) for (const sender of owner.senders) if (this.stableSenders.has(sender.sender)) {
+      const initial = sender.initialCodec;
+      if (initial) {
+        sender.initialCodec = undefined;
+        this.enqueue(async () => {
+          if (!this.ownsSender(id, owner, sender)) return;
+          const result = await changeSenderCodec(sender.sender, initial.primary, sender.lifetime.signal);
+          if (result !== "applied" && !(result === "not-negotiated" && initial.vp8Fallback) && this.ownsSender(id, owner, sender)) {
+            this.rejectSenders(id, owner, [sender]);
+          }
+        });
+      }
       if (sender.source.kind === "audio") this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
       if (sender.source.kind === "video" && owner.profile) this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
       this.enqueue(() => this.applyPaused(id, owner, sender));

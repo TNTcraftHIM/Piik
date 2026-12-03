@@ -1,6 +1,7 @@
 import { debugError, debugEvent, debugSample } from "../lib/debug";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import { captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator } from "../webrtc/stats";
+import type { SenderCodecOutcome } from "../webrtc/sender-codec";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { BrowserEncodingProducer } from "./browser-encoding-producer";
 import { BROWSER_CARRIER_SIZE, type BrowserEncodingOutput } from "./browser-encoding-output";
@@ -9,6 +10,7 @@ import { codecIdentity, fits, nativeVideoBudget, negotiatedCodec, noRegression, 
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "./quality";
 
 export interface BrowserPooledSender {
+  changeCodec(apply: () => Promise<SenderCodecOutcome>): Promise<SenderCodecOutcome>;
   updateProfile(profile: VideoSenderProfile): Promise<void>;
   carrierScale(): number | undefined;
   setPaused(paused: boolean): void;
@@ -35,6 +37,10 @@ type Member = {
   output?: Output; previousOutput?: Output; replacement?: Promise<void>;
   profileChange?: { promise: Promise<void>; resolve(): void; reject(error: Error): void };
 };
+
+function selectedCodec(sender: RTCRtpSender): RTCRtpCodec | undefined {
+  return (sender.getParameters().encodings[0] as (RTCRtpEncodingParameters & { codec?: RTCRtpCodec }) | undefined)?.codec;
+}
 
 // M152 exposes BWE through getStats, not a bandwidth callback. The paired
 // weak-entry probe bounds observation lag at this cadence; it is not a retry.
@@ -68,6 +74,7 @@ export class BrowserEncodingPool {
         const width = member.sender.track?.getSettings().width ?? member.profile.resolution.width;
         return Math.max(1, width / BROWSER_CARRIER_SIZE);
       },
+      changeCodec: apply => this.changeCodec(member, apply),
       updateProfile: next => this.updateProfile(member, next),
       setPaused: (paused) => {
         if (member.disposed || member.paused === paused) return;
@@ -84,6 +91,52 @@ export class BrowserEncodingPool {
     this.disposed = true;
     for (const member of [...this.members]) this.remove(member);
     this.prune();
+  }
+
+  private async changeCodec(member: Member, apply: () => Promise<SenderCodecOutcome>): Promise<SenderCodecOutcome> {
+    const signal = member.abort.signal;
+    while (member.replacement) await waitForConnectionOperation(signal, () => member.replacement!);
+    signal.throwIfAborted();
+    if (member.profileChange) throw new Error("operation_pending");
+    if (member.pending && !member.encoded.cancelSelection(member.pending.group.producer.id)) {
+      throw new Error("operation_pending");
+    }
+    member.pending = undefined;
+    this.prune();
+    const change = async () => {
+      if (member.disabled) {
+        const previous = selectedCodec(member.sender);
+        const outcome = await apply();
+        const next = selectedCodec(member.sender);
+        if (outcome === "applied" && previous && next && codecIdentity(previous) !== codecIdentity(next) &&
+          !member.disposed && member.source.readyState === "live" && !this.failedSources.has(member.source)) {
+          member.disabled = false;
+          member.codec = undefined; member.codecKey = undefined; member.budget = undefined;
+        }
+        return outcome;
+      }
+      if (member.carrier) {
+        member.carrier = false;
+        try {
+          if (!await member.configureCarrier()) throw new Error("capture_quality_unsupported");
+        } catch (error) {
+          member.carrier = true;
+          throw error;
+        }
+      }
+      signal.throwIfAborted();
+      member.encoded.passthrough(member.requestKey);
+      member.current = undefined;
+      member.codec = undefined; member.codecKey = undefined; member.budget = undefined;
+      member.mixed = true; member.encoderStats = createStatsAccumulator(); member.previousOutput = undefined;
+      this.prune();
+      return apply();
+    };
+    const operation = waitForConnectionOperation(signal, change);
+    const replacement = operation.then(() => {}, () => {});
+    member.replacement = replacement;
+    try { return await operation; }
+    finally { if (member.replacement === replacement) member.replacement = undefined; }
   }
 
   private updateProfile(member: Member, next: VideoSenderProfile): Promise<void> {
@@ -174,15 +227,25 @@ export class BrowserEncodingPool {
       await Promise.allSettled([
         ...[...this.members].map(async (member) => {
           if (member.disposed || member.disabled || member.connection.connectionState !== "connected") { member.budget = undefined; return; }
+          if (member.replacement) return;
+          const accumulator = member.encoderStats;
           const report = await waitForConnectionOperation(member.abort.signal, () => member.sender.getStats()).catch(() => null);
-          if (member.disposed) return;
+          if (member.disposed || member.replacement || member.encoderStats !== accumulator) return;
           if (!report) { member.budget = undefined; return; }
           const codec = negotiatedCodec(report);
+          // A setter may already have accepted the new format while RTP stats
+          // still describe the previous encoder. Keep that member on raw input.
+          const selected = selectedCodec(member.sender);
+          if (selected && codec && codecIdentity(selected) !== codecIdentity(codec)) {
+            member.budget = undefined;
+            return;
+          }
           if (!codec) {
             if (member.current || member.pending) this.fallback(member);
             else {
               const outbound = videoOutbound(report);
-              if (outbound?.codecId && report.get(outbound.codecId)) this.fallback(member);
+              if (member.carrier && outbound?.codecId && report.get(outbound.codecId)) this.fallback(member);
+              member.codec = undefined; member.codecKey = undefined; member.budget = undefined;
             }
             return;
           }

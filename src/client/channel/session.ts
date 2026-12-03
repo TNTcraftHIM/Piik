@@ -3834,13 +3834,21 @@ export class ChannelSession {
     this.screenStage(publicationId)?.setSourceMicrophone(publicationId, settings) ?? Promise.reject(new Error("microphone_unavailable"));
 
   screenEncodingExecution = (publicationId: string) => this.screenStage(publicationId)?.screens.get(publicationId)?.encodingExecution;
+  screenEncodingExecutionEditable = (id: string): boolean => this.screenStage(id)?.screenEncodingExecutionEditable(id) ?? false;
+  setScreenEncodingExecution = (id: string, execution: EncodingExecution): Promise<void> => this.action(`codec:${id}`, () =>
+    this.screenStage(id)?.setScreenEncodingExecution(id, execution, this.captureLifetime.signal) ?? Promise.reject(new Error("capture_unavailable")), false);
 
   screenCodec = (publicationId: string) => {
     const share = this.screenStage(publicationId)?.screens.get(publicationId);
-    return share && { mode: share.codecMode, primary: share.codec?.primary };
+    return share && { mode: share.codecMode, primary: share.codec?.primary, editable: this.screenEncodingExecutionEditable(publicationId)
+      || !!share.browser?.admitted && typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function"
+        && typeof RTCRtpSender.prototype?.setParameters === "function" };
   };
 
   screenQuality = (publicationId: string) => this.screenStage(publicationId)?.screenQuality(publicationId);
+  setScreenCodec = (id: string, mode: BrowserVideoCodecMode): Promise<void> => this.action(`codec:${id}`, () =>
+    this.screenStage(id)?.setScreenCodec(id, mode, this.captureLifetime.signal) ?? Promise.reject(new Error("capture_unavailable")), false);
+
   setScreenQuality = (publicationId: string, profile: QualityProfile): Promise<void> =>
     this.screenStage(publicationId)?.setScreenQuality(publicationId, profile) ?? Promise.reject(new Error("capture_unavailable"));
 

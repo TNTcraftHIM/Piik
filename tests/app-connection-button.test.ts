@@ -265,7 +265,7 @@ describe("Native sharing capabilities", () => {
     const sources = { kind: "ready", codecs: ["h264"], softwareEncodingCodecs: ["h264"], processAudio: false, systemAudio: false,
       sources: [{ kind: "window", sourceId: "1", title: "Owned Native window", pid: 1, creationTime: "1" }] };
     const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: true, pending: new Set(),
-      videoCodecMode: "vp8", encodingExecution: "software", screenEncodingExecution: () => "software", browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
+      videoCodecMode: "vp8", encodingExecution: "software", screenEncodingExecution: () => "software", screenEncodingExecutionEditable: () => false, browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
       nativeCaptureSelection: (): ReturnType<ChannelController["nativeCaptureSelection"]> => undefined,
       externalInput: (): ReturnType<ChannelController["externalInput"]> => undefined, sourceSelectionCommitting: () => false, soundCarrier: () => undefined,
       screenQuality: () => undefined, screenCodec: () => ({ mode: "auto", primary: "h264" }), sourceAudio: () => ({ sourceAudioAvailable: false, hasAudio: true }), sourceMicrophone: () => undefined,
@@ -285,6 +285,8 @@ describe("Native sharing capabilities", () => {
     expect(render(true)).toContain('aria-label="Encoding method"');
     expect(render(true)).toContain('value="software" aria-pressed="true"');
     sources.softwareEncodingCodecs = ["vp8"];
+    expect(render(true)).toContain('aria-label="Encoding method"');
+    channel.videoCodecMode = "h264";
     expect(render(true)).not.toContain('aria-label="Encoding method"');
     sources.softwareEncodingCodecs = ["h264"];
     channel.videoCodecMode = "vp8";

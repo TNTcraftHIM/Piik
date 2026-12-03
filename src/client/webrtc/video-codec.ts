@@ -31,6 +31,19 @@ const REPAIR_CODEC_MIME_TYPES = new Set([
   "video/flexfec-03",
 ]);
 
+export function matchesVideoCodec(codec: RTCRtpCodec, family: BrowserVideoCodec): boolean {
+  return codec.mimeType.toLowerCase() === "video/" + family
+    && (family !== "h264" || /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? ""));
+}
+
+export function switchableCodecPreferences(primary: BrowserVideoCodec) {
+  const all = videoCapabilities();
+  const first = all.filter(codec => matchesVideoCodec(codec, primary));
+  if (!first.length) return;
+  return [...first, ...all.filter(codec => matchesVideoCodec(codec, primary === "h264" ? "vp8" : "h264")),
+    ...repairCodecs(all)];
+}
+
 function videoCapabilities(): RTCRtpCodec[] {
   return RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
 }

@@ -102,6 +102,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       { id: "sample-share-1", roomId: "friday", source: { kind: "screen", name: longShareTitle } },
       { id: "sample-share-2", roomId: "friday", source: { kind: "window", name: longShareTitle } },
     ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
+  const nativeEncodingSample = query.has("native-encoding");
+  const [screenExecutions, setScreenExecutions] = useState<Record<string, typeof sample.channel.encodingExecution>>({});
+  const [screenCodecs, setScreenCodecs] = useState<Record<string, typeof sample.channel.videoCodecMode>>({});
   const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
   const interruptedWatchId = useRef<string>(undefined);
   const watchOnly = query.has("watch-only");
@@ -595,7 +598,14 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         : query.get("udp-preparing") === "unsuccessful" ? "unsuccessful" : "running",
     }] : [],
     roomTopology: async (roomId, publicationId) => sampleRoomTopology(state, roomId, publicationId),
-    screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }), screenCodec: () => ({ mode: sample.channel.videoCodecMode }),
+    screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }), screenCodec: id => ({ mode: screenCodecs[id] ?? sample.channel.videoCodecMode, editable: ownedScreens.has(id) && !nativePauseRejected }),
+    screenEncodingExecution: id => screenExecutions[id] ?? sample.channel.encodingExecution,
+    screenEncodingExecutionEditable: id => nativeEncodingSample && ownedScreens.has(id),
+    nativeCaptureSelection: (roomId, target) => nativeEncodingSample && target.kind === "screen" && ownedScreens.has(target.id)
+      ? { current: true, target: { kind: "display", sourceId: "sample-display", title: "Display" }, audio: false, showCaptureBorder: false }
+      : sample.channel.nativeCaptureSelection(roomId, target),
+    setScreenEncodingExecution: async (id, execution) => setScreenExecutions(previous => ({ ...previous, [id]: execution })),
+    setScreenCodec: async (id, mode) => setScreenCodecs(previous => ({ ...previous, [id]: mode })),
     sourceAudio: id => ownedScreens.has(id) ? { level: 1, muted: false, bitrate: sample.channel.quality.maxAudioBitrate ?? 128_000,
       ...sourceSounds[id], sourceAudioAvailable: true, hasAudio: true, available: true, canMute: true, busy: query.has("quality-pending") } : undefined,
     sourceMicrophone: () => undefined,

@@ -172,10 +172,10 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const activeCodec = sharing ? channel.screenCodec(sharing.id) : undefined;
   const codecMode = activeCodec?.mode ?? channel.videoCodecMode;
   const sourceCodec = activeCodec?.primary ?? codecMode;
+  const encodingBusy = !!sharing && channel.pending.has(`codec:${sharing.id}`);
   const encoderLocked = sharing ? t("host.advanced.lockedWhileSharing") : undefined;
   const encodingExecution = (sharing ? channel.screenEncodingExecution(sharing.id) : undefined) ?? channel.encodingExecution;
-  const canChooseExecution = sources.kind === "ready" && sources.softwareEncodingCodecs.includes("h264")
-    && (sourceCodec === "auto" || sourceCodec === "h264")
+  const canChooseExecution = sources.kind === "ready" && (sourceCodec === "auto" ? sources.softwareEncodingCodecs.length > 0 : sources.softwareEncodingCodecs.includes(sourceCodec))
     && (sharing ? !!selectedNative?.current && !externalInput : sources.sources.length > 0 && !externalInput);
   const pickerSources: NativeSourceList = !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
     !(sourceCodec === "auto" ? sources.codecs.length > 0 : sources.codecs.includes(sourceCodec))
@@ -411,10 +411,12 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
           onChange={resolution => setQuality({ ...quality, resolution })} />
           <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={busy}
             onChange={next => setQuality({ ...quality, ...next })} />
-          <VideoCodecControl value={codecMode} lockedReason={encoderLocked}
-            disabled={disabled || busy || !!captureRequest} onChange={channel.setVideoCodecMode} />
-          {canChooseExecution && <EncodingExecutionControl value={encodingExecution} lockedReason={encoderLocked}
-            disabled={disabled || busy || !!captureRequest} onChange={channel.setEncodingExecution} />}</>}
+          <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
+            disabled={disabled || busy || !!captureRequest || encodingBusy}
+            onChange={mode => sharing ? void shareSettings.run(() => channel.setScreenCodec(sharing.id, mode)) : channel.setVideoCodecMode(mode)} />
+          {canChooseExecution && <EncodingExecutionControl value={encodingExecution} lockedReason={sharing && channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked}
+            disabled={disabled || busy || !!captureRequest || encodingBusy}
+            onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</>}
         audio={<>
           {sharing && actionTarget && selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio &&
             <div className="lr-door-group lr-source-audio-settings">
