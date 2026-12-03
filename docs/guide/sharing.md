@@ -1,6 +1,6 @@
 # Sharing and playback
 
-This guide covers the 3.0 internal test. For the published version, use the [stable documentation](https://piik.tv/docs/?lang=en).
+This guide covers the 3.0 internal test. For the published version, use the [stable documentation](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/README.md).
 
 English · [简体中文](./sharing.zh-CN.md) · [Documentation](./README.md)
 

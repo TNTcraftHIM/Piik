@@ -19,7 +19,7 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 从收到的 3.0 内测 App 或朋友的 3.0 链接开始。
 公开在线版与正式下载仍使用 2.x，对应的
-[正式版文档](https://piik.tv/docs/zh/)可单独查阅。
+[正式版文档](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/README.zh-CN.md)可单独查阅。
 
 </header>
 
@@ -75,7 +75,7 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 - [运行 3.0 测试站点](https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/prototype/channel-server/README.md#run)<br>
   为朋友搭建 3.0 内测站点。
-- [部署正式版 2.x](https://piik.tv/docs/zh/self-hosting.html)<br>
+- [部署正式版 2.x](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md)<br>
   在本机试用，或部署到局域网和公网。
 - [用 frp 给 Piik 设置固定公网地址](./frp.zh-CN.md)<br>
   通过已有的 frp 节点转发站点。

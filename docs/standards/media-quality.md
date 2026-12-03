@@ -1,7 +1,7 @@
 # Capture, Audio, And Media Quality
 
 This file owns the 3.0 Browser and App media contract; published 2.x follows
-its [media standard on main](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/media-quality.md).
+its [published media standard](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/media-quality.md).
 Detailed measurements and platform limits live in
 [realtime quality research](../research/realtime-quality-adaptation.md) and
 [screen-audio research](../research/browser-screen-audio-quality.md).
@@ -86,7 +86,7 @@ Piik does not automatically mute either microphone or switch between them.
   delivered 48 fps from a controlled 144 fps window, and sampling from the last
   emitted timestamp reduced that 48 fps input to 24 fps for a 30 fps profile;
   together the two changes delivered 29.99 and 60.00 fps from the same source
-  ([2.x measurement](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/native-client-media.md#current-boundary)).
+  ([2.x measurement](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/native-client-media.md#current-boundary)).
 - Windows native capture follows an explicitly stretched active display path
   for an entire display or a window covering that display, when the captured
   frame matches its desktop source dimensions. Other frames retain their own
@@ -202,7 +202,7 @@ Native H264 retains Constrained Baseline, which
 WebRTC endpoints. Main and High gave a small synthetic gain at equal bitrate on
 one hardware encoder, which does not justify coordinating profile fallback across
 one shared encoded source
-([comparison](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/native-client-media.md#profile-and-parameter-comparison)).
+([comparison](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/native-client-media.md#profile-and-parameter-comparison)).
 Capture validates the coding-tool subset under
 [RFC 6184 Table 5](https://www.rfc-editor.org/rfc/rfc6184.html#section-8.1),
 including equivalent Constrained Baseline constraint bytes, and reports

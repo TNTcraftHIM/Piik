@@ -437,7 +437,7 @@ The released [v2.8.0 NAT research](https://github.com/TNTcraftHIM/Piik/blob/81b4
 owns the Go/Pion/LiveKit measurements, including STUN destination redundancy,
 Browser candidate deduplication, same-socket Native preparation, coordinated Go
 punching, renomination, recovery ownership, mapping-cache lifetimes, virtual-LAN
-discovery and participant relays. [ADR-0009](https://github.com/TNTcraftHIM/Piik/blob/main/docs/adr/0009-optional-nat-prediction.md)
+discovery and participant relays. [ADR-0009](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/adr/0009-optional-nat-prediction.md)
 records the 2.x optional-prediction decision. The 3.0 process controls run
 prepared and ordinary media over kernel NAT:
 [Rust process controls](./network-lab.md#rust-process-controls).

@@ -1,6 +1,6 @@
 # Chat, voice and remote control
 
-This guide covers the 3.0 internal test. For the published version, use the [room tools guide](https://piik.tv/docs/room-tools.html?lang=en).
+This guide covers the 3.0 internal test. For the published version, use the [room tools guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/room-tools.md).
 
 English · [简体中文](./room-tools.zh-CN.md) · [Documentation](./README.md)
 

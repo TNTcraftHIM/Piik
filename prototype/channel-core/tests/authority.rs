@@ -141,12 +141,11 @@ fn unnamed_member_and_site_prompt_round_trip_through_the_domain_archive() {
             .name,
         ""
     );
-    let mut older = header;
-    older["state"]
-        .as_object_mut()
-        .unwrap()
-        .remove("askUnnamedMemberName");
-    assert!(!restore(older).channel.ask_unnamed_member_name);
+    for field in ["hostingMode", "roomCreationPolicy", "askUnnamedMemberName"] {
+        let mut incomplete = header.clone();
+        incomplete["state"].as_object_mut().unwrap().remove(field).unwrap();
+        assert!(serde_json::from_value::<piik_channel_core::backup::DomainArchiveMetadata>(incomplete).is_err(), "{field}");
+    }
 }
 
 #[test]

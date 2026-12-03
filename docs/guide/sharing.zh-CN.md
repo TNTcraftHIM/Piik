@@ -1,6 +1,6 @@
 # 分享与播放
 
-本页适用于 3.0 内测版；正式版请看 [正式版文档](https://piik.tv/docs/zh/)。
+本页适用于 3.0 内测版；正式版请看 [正式版文档](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/README.zh-CN.md)。
 
 [English](./sharing.md) · 简体中文 · [文档中心](./README.zh-CN.md)
 

@@ -36,7 +36,7 @@ async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = f
   socket.onopen?.(); socket.reply(null); await app.ready;
   return { app, socket };
 }
-test.each(["current", "baseline"])("explicit Native stop with a %s App retains controls through rejection and follows rebound", async peer => {
+test("explicit Native stop retains controls through rejection and follows rebound", async () => {
   const { app, socket } = await setup();
   const old = crypto.randomUUID(), next = crypto.randomUUID(), captureId = crypto.randomUUID();
   try {
@@ -52,18 +52,15 @@ test.each(["current", "baseline"])("explicit Native stop with a %s App retains c
     socket.receive({ ...event, captureId: crypto.randomUUID() });
     expect(app.captureId(old)).toBe(captureId);
     const rejected = app.stopCapture(old);
-    socket.receive({ id: socket.sent.at(-1)!.id, error: "capture_unavailable" });
-    await expect(rejected).rejects.toThrow("capture_unavailable");
+    socket.receive({ id: socket.sent.at(-1)!.id, error: "unsupported" });
+    await expect(rejected).rejects.toThrow("unsupported");
+    expect(socket.sent.some(command => command.type === "stop_capture")).toBe(false);
     expect(app.captureId(old)).toBe(captureId);
     const stop = app.stopCapture(old);
     expect(socket.sent.at(-1)).toEqual({ id: expect.any(String), type: "stop_selected_capture", captureId });
     socket.receive(event);
     expect(app.captureId(old)).toBeUndefined();
     expect(app.captureId(next)).toBe(captureId);
-    if (peer === "baseline") {
-      socket.receive({ id: socket.sent.at(-1)!.id, error: "unsupported" });
-      await vi.waitFor(() => expect(socket.sent.at(-1)).toEqual({ id: expect.any(String), type: "stop_capture", publicationId: next }));
-    }
     socket.reply(null);
     await expect(stop).resolves.toBe(next);
     expect(app.screens.size).toBe(0);

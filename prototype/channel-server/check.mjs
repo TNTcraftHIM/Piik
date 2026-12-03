@@ -109,7 +109,6 @@ test("the frontend accepts real cross-room publications and subscriptions", { ti
     const parsed = eventSchema.safeParse(event);
     assert(parsed.success, JSON.stringify(parsed.error?.issues));
     const negotiated = eventSchema.safeParse({ type: "signal", pairId: randomUUID(),
-      fromSessionId: reader.welcome.sessionId,
       payload: { tracks: event.state.pairs.flatMap(pair => pair.incoming).map(flow => ({ flowId: flow.id, streamId: randomUUID() })) } });
     assert(negotiated.success, JSON.stringify(negotiated.error?.issues));
   } finally {

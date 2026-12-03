@@ -560,7 +560,6 @@ fn portable_snapshot_restores_complete_rows_and_retry_identity_without_live_stat
                     piik_channel_core::attachment::ImageRendition {
                         data: "R0lGODlhZGVm".into(),
                         media_type: "image/gif".into(),
-                        original: false,
                         width: 32,
                         height: 32,
                     },

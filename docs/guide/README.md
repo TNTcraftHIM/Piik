@@ -19,7 +19,7 @@ Try searching for “can’t join”, “no sound”, or “remote control”.
 
 Start with the 3.0 test App you received or a friend's 3.0 link.
 Public online rooms and published downloads still use 2.x; their
-[stable documentation](https://piik.tv/docs/?lang=en)
+[stable documentation](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/README.md)
 remains available separately.
 
 </header>
@@ -76,7 +76,7 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
 - [Run a 3.0 test site](https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/prototype/channel-server/README.md#run)<br>
   Set up a site for your test group.
-- [Deploy published 2.x](https://piik.tv/docs/self-hosting.html?lang=en)<br>
+- [Deploy published 2.x](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md)<br>
   Try it locally or deploy to a LAN or the internet.
 - [Use frp for a fixed public Piik site address](./frp.md)<br>
   Forward your site through an existing frp server.

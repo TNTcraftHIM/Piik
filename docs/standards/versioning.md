@@ -66,7 +66,9 @@ diagnostic fields are not separately supported public APIs.
   feature needs the other end to know it; where it does not, the feature is
   unavailable there and nothing else breaks.
 - A Site serves its own Web build, but an already-open page or installed App
-  can be older. Compatibility is checked at their actual contracts, not by
+  can be older. A launcher page open in a browser can also outlive an App
+  restart and use its existing launcher HTTP operations across same-major
+  versions. Compatibility is checked at their actual contracts, not by
   requiring identical product versions or SHAs. New App with older Site keeps
   established compatible functionality; newly added features may be unavailable.
 - A patch/minor cannot remove a documented command, require a new field from an
@@ -134,6 +136,26 @@ The [references](#references) give the sources. The rule:
   waits for the next first number. That number also removes every branch
   written for an older peer.
 
+Within a public major, Browser, App and Server receivers preserve the byte
+range of valid envelopes accepted by released peers. The table lists the 3.0 capacities.
+
+| Receiver and unit | Capacity |
+| --- | ---: |
+| Domain WebSocket frame and complete message | 4 MiB each |
+| Conversation request on the Domain, including the complete outer UTF-8 JSON envelope | 1 MiB |
+| Encoded peer control frame | 32 KiB |
+| Inbound App control WebSocket frame and complete message | 256 KiB each |
+| Routed input frame / plaintext command / UTF-8 text field | 8 KiB / 4 KiB / 2 KiB |
+
+New fields must fit the published capacity of the receiving peer. Input text still
+has to fit the plaintext command after JSON escaping and wrapping. Field and
+permission checks still apply, and the room writer must be able to return the
+confirmed message in history.
+
+Oversize traffic may be rejected or end the affected transport. Under load,
+the operation or connection follows its existing busy and reconnect behavior.
+After a disconnect, callers may have an unknown outcome. Automatic retries and exactly-once execution are not guaranteed.
+
 A new required field or a new value in a set that released readers treat as
 closed changes the existing interface. Wire choices at every depth are open
 unless their owner identifies the invariant that closes them. Define the
@@ -154,6 +176,9 @@ delivery; and encoding degradation
 priorities, which select adaptation behavior. A change to playback semantics
 requires a distinct request and a requested state form. Capture preparation
 requires a supported codec before a source can transfer or commit.
+File and Watch are the closed source classes of the baseline byte envelope.
+An unfamiliar outer class is ignored without ending the channel; an additional
+source class requires a separately requested form.
 [Domain and Watch model](../research/channel-network-design.md)
 · [Media quality](./media-quality.md)
 
@@ -179,7 +204,7 @@ an active share just because an unrelated product/build label changed.
 ### Published 2.x
 
 The 2.x maintenance line owns its published compatibility baseline, wire
-identifiers and extension rules. See [2.x versioning](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/versioning.md).
+identifiers and extension rules. See [2.x versioning](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/versioning.md).
 
 ## Release And Recovery
 

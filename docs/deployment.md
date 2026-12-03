@@ -10,7 +10,7 @@ identity is owned by the immutable release descriptor, runtime `REVISION`, and
 deployment record.
 
 This branch packages the isolated Rust 3.0 runtime. The tracked
-`release-server.sh` updates an existing Rust deployment with bare-metal nginx,
+`release-server.sh` updates an existing Rust deployment with bare-metal nginx or Caddy,
 nftables, and application port 8787. The 2.x-to-3.0 cutover is a separate release
 phase. Another proxy, firewall owner, application port or first installation needs its own scoped
 bootstrap/updater; do not call this wrapper generic.
@@ -323,10 +323,15 @@ sudo env PIIK_PUBLIC_ORIGIN=https://share.example.com \
   /opt/piik3/uploads/piik-<revision>.release.json
 ```
 
+After the Demo is independently installed and serving through `piik3.service`,
+pass `--demo-caddy` before its descriptor. This checks Caddy as the proxy and
+checks that the retired asset is absent from the direct origin. The new asset
+and health checks still run through the public HTTPS origin.
+
 The wrapper:
 
 1. takes a deployment lock, so two cutovers cannot interleave, and validates the descriptor, revision, archive,
-   manifest, current process, Piik/nginx service state, and public origin;
+   manifest, current process, Piik and proxy service state, and public origin;
 2. rejects unexpected archive paths, links, file types, or duplicate inodes, so
    extraction writes only regular files inside the new release;
 3. extracts to a new release directory and verifies every file hash and size;

@@ -1,6 +1,6 @@
 # 聊天、语音与远程控制
 
-本页适用于 3.0 内测版；正式版请看[维护版指南](https://piik.tv/docs/zh/room-tools.html)。
+本页适用于 3.0 内测版；正式版请看[维护版指南](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/room-tools.zh-CN.md)。
 
 [English](./room-tools.md) · 简体中文 · [文档中心](./README.zh-CN.md)
 

@@ -14,7 +14,7 @@ This page indexes developer and maintainer references.
 | Find a module, interface, lifecycle or source entry point | [Engineering maps and source index](./standards/engineering.md#repository-layout) |
 | Find the shared product, design and lifecycle rules | [Standards and their owners](./standards/documentation.md#owners) |
 | Run or deploy the current 3.0 runtime | [Rust Server startup](../prototype/channel-server/README.md#run) · [Packaging and deployment](./deployment.md) |
-| Operate published 2.x | [Self-hosting](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/self-hosting.md) · [Configuration](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/configuration.md) · [Service management](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/service-management.md) |
+| Operate published 2.x | [Self-hosting](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md) · [Configuration](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/configuration.md) · [Service management](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/service-management.md) |
 | Build App packages and native capture | [Rust App](../prototype/channel-server/README.md#local-app-link) · [Packaging](./deployment.md#build-host) |
 | Build, publish or recover a maintained release | [Maintainer release tooling](./deployment.md) |
 | Send a useful 3.0 bug report | [Diagnostics and export](./guide/troubleshooting.md#reporting-a-problem) |
@@ -68,7 +68,7 @@ and [website preview and publishing](./operations/website.md).
 | Topic | Its reference |
 | --- | --- |
 | Piik’s product principles | [Canon](./canon.md) |
-| Published 2.x rooms, routing, Host and Viewer behavior | [2.x standards on main](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/README.md) |
+| Published 2.x rooms, routing, Host and Viewer behavior | [2.x standards](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/README.md) |
 | 3.0 screen capture, quality controls and sound | [Media quality](./standards/media-quality.md) |
 | Why a design was chosen | [Architecture decisions](./adr/) |
 | Measurements and platform limits | [Research](./research/) and [verification status](./verification-status.md) |

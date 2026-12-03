@@ -5,7 +5,7 @@ to a shared App window or screen. The [reader guide](../guide/remote-control.md)
 owns usage, shortcuts and gamepad driver setup;
 [interaction research](../research/room-interactions.md#remote-co-play) owns
 backend rationale and measurements. Published 2.x follows its
-[room access standard](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/rooms-access.md#remote-control).
+[room access standard](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/rooms-access.md#remote-control).
 
 ## Authorization
 

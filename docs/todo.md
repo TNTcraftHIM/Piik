@@ -474,7 +474,7 @@ A short room-code locator remains a separate product decision.
   physical game recognition. macOS virtual HID needs an entitled App and SDK/runtime
   checks. [Co-play assessment](./research/room-interactions.md#remote-co-play)
 - **Platform output.** A registered receiver may act as an ordinary Viewer after
-  the [platform-output gate](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/platform-output.md) passes.
+  the [platform-output gate](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/platform-output.md) passes.
 - **Additional languages.** Review community catalogs and rendered UI through
   the [translation guide](./guide/translating.md).
 - **Windows code signing.** Revisit when a trusted signing service is available;

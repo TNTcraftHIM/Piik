@@ -123,7 +123,7 @@ function captureProbe(name) {
         negotiation: event.type === 'signal' && (event.payload.description || event.payload.resync) ? {
           description: event.payload.description?.type, exchangeId: event.payload.exchangeId, resync: event.payload.resync,
           flows: event.payload.tracks?.map(track => track.flowId),
-          withheld: blockedPeers.has(direction === 'received' ? event.fromSessionId : pairPeers.get(event.pairId)),
+          withheld: blockedPeers.has(pairPeers.get(event.pairId)),
         } : undefined,
         pair:event.pairId, ready:event.ready, state: typeof event.state === 'string' ? event.state : event.input?.action?.state });
       if (protocol.length > 256) protocol.shift();
@@ -164,7 +164,7 @@ function captureProbe(name) {
     window.WebSocket = class extends NativeWS {
       constructor(...args) { super(...args); sockets.push(this); this.addEventListener('message', message => {
         const event = record('received', message.data);
-        if (event.type === 'signal' && blockedPeers.has(event.fromSessionId)) {
+        if (event.type === 'signal' && blockedPeers.has(pairPeers.get(event.pairId))) {
           if (event.payload?.description?.type === 'offer') blockedOffers++;
           message.stopImmediatePropagation();
         }

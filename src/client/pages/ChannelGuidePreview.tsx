@@ -145,7 +145,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       id: "sample-image", seq: sampleAttachmentSeq, userId: "sample-bo", text: "",
       time: new Date(2020, 0, 1, 20, 2).getTime(),
       attachments: [{ ...sampleAttachment, name: zh ? "皮克图标.png" : "Piik icon.png" }],
-      inlineImages: { [sampleAttachment.id]: { data: sampleThumbnail.split(",")[1], mediaType: "image/png" as const, original: false, width: 96, height: 96 } },
+      inlineImages: { [sampleAttachment.id]: { data: sampleThumbnail.split(",")[1], mediaType: "image/png" as const, width: 96, height: 96 } },
     }] : []),
     ...(messagesByRoom.friday ?? []),
   ]);

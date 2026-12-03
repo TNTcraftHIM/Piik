@@ -2,7 +2,7 @@
 
 [English](./remote-control.md) · 简体中文 · [文档中心](./README.zh-CN.md)
 
-本页适用于 3.0 内测版。使用正式版请看[远程控制指南](https://piik.tv/docs/zh/remote-control.html)。
+本页适用于 3.0 内测版。使用正式版请看[远程控制指南](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/remote-control.zh-CN.md)。
 
 让朋友操作共享的电脑，或一起玩本地多人游戏。每位分享者决定谁能控制自己的画面，
 与站点维护或房主身份无关。只有分享电脑的人需要安装 Piik App。朋友在自己设备的浏览器里观看并申请控制。
@@ -110,3 +110,7 @@ Linux 以远控面板显示的系统快捷键为准，桌面可能要求选择�
 
 macOS 需要允许「辅助功能」权限。Linux 需要桌面环境支持 Portal，只支持控制所选屏幕，
 不支持单个应用窗口。受系统保护的快捷键和部分游戏不接受模拟输入。
+
+Windows 上，远程点击和按键在以管理员身份运行的窗口中可能无效。
+确实需要远控这类窗口时，房主需要以相同权限运行 Piik App。控制普通窗口时，正常启动 Piik App 即可。
+如果出现用户账户控制（UAC）提示，请由房主在自己的电脑上确认。

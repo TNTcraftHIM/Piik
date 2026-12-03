@@ -62,7 +62,7 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
   const surfaceDocument = useSurfaceDocument();
   const downloadStatus = () => client.status(key, file);
   const savedStatus = () => client.hasSavedCopy(key, file);
-  const originalStatusSnapshot = () => client.originalAvailability(key, file, inlineImage?.original === true);
+  const originalStatusSnapshot = () => client.originalAvailability(key, file);
   const transferProgress = () => client.progress(key);
   const download = useSyncExternalStore(client.subscribe, downloadStatus, downloadStatus);
   const savedCopy = useSyncExternalStore(client.subscribe, savedStatus, savedStatus);
@@ -86,7 +86,7 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
   }, [observing, client, roomId, messageSeq, file.id]);
   const [originalUrl, setOriginalUrl] = useState<string | null>(null);
   const dialogUrl = originalUrl ?? preview;
-  const originalShown = !!originalUrl || inlineImage?.original === true;
+  const originalShown = !!originalUrl;
   const resource = useRef<{ request: AbortController; url: string | null } | null>(null);
   useEffect(() => {
     const current = { request: new AbortController(), url: null as string | null };
@@ -100,14 +100,14 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
       current.request.abort();
       if (current.url) URL.revokeObjectURL(current.url);
     };
-  }, [roomId, messageSeq, file.id, client, inlineImage?.data, inlineImage?.mediaType, inlineImage?.original]);
+  }, [roomId, messageSeq, file.id, client, inlineImage?.data, inlineImage?.mediaType]);
   async function showImage() {
     const current = resource.current;
     if (!current || previewBusy) return;
     setPreviewBusy(true); setPreviewError(null);
     const request = current.request;
     try {
-      const verified = await client.content(key, file, request.signal, inlineImage);
+      const verified = await client.content(key, file, request.signal);
       const runtime = await loadRoomHosting();
       const sniffed = runtime.attachment_media_type(new Uint8Array(await verified.slice(0, 12).arrayBuffer()));
       if (request.signal.aborted) return;
@@ -187,7 +187,7 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
             void client.revealSavedCopy(key, file, surface).catch(() => {}).finally(() => setRevealing(false));
             return;
           }
-          void client.download(key, file, inlineImage, surface ?? undefined).catch(() => {});
+          void client.download(key, file, surface ?? undefined).catch(() => {});
         }} />
     </div>
     {(download.busy || (previewBusy && !imageOpen)) && <TransferProgress label={progressLabel} accessibleLabel={labelForFile(progressLabel)} bytes={progressBytes} />}

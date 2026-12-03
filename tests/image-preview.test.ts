@@ -49,10 +49,9 @@ test("cancelling a pending decode retires its URL and ignores a late result", as
 });
 
 test("a preview file uses its rendition's format without claiming to be the original", async () => {
-  const image = { data: btoa("preview bytes"), mediaType: "image/webp" as const, original: false, width: 2048, height: 1024 };
+  const image = { data: btoa("preview bytes"), mediaType: "image/webp" as const, width: 2048, height: 1024 };
   const file = inlineImageFile(image, "original.png");
   expect(file.type).toBe("image/webp"); expect(await file.text()).toBe("preview bytes");
-  expect(image.original).toBe(false);
 });
 
 test("retiring an identity edit revokes the decode URL before a late result", async () => {

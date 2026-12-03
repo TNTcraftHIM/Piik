@@ -8,7 +8,7 @@ import type { ByteDelivery, FileOwner } from "./byte-delivery";
 import { can, attachmentMediaTypeSchema, attachmentSchema, canPreviewImage, fileKeyString, type ChannelAttachment, type ChannelCommand, type ChannelFileKey, type ChannelFilePlan, type ChannelMessage, type ChannelRoom, type ImageRendition } from "./protocol";
 import { VisibleFileAvailability } from "./file-availability";
 import { MAX_ATTACHMENT_NAME_CODE_POINTS } from "../../shared/core-limits";
-import { inlineImageFile, prepareInlineImage } from "./image-preview";
+import { prepareInlineImage } from "./image-preview";
 import { openTransferStorage, type TransferStorage } from "./transfer-storage";
 
 export const attachmentLimitsSchema = z.object({ maxFileBytes: z.number().positive(), maxRetainedBytes: z.number().positive(), maxRetainedFiles: z.number().positive(), maxInlineImageBytes: z.number().int().positive(), maxInlineImageEdge: z.number().int().positive() });
@@ -91,12 +91,12 @@ export class ChannelAttachments implements FileOwner {
   };
   observe(key: ChannelFileKey): () => void { return this.availability.observe(key); }
 
-  originalAvailability(key: ChannelFileKey, attachment: ChannelAttachment, inlineOriginal: boolean): boolean | undefined {
+  originalAvailability(key: ChannelFileKey, attachment: ChannelAttachment): boolean | undefined {
     if (this.messageRemoved(key) || !this.matchesRead(key, attachment)) return undefined;
     const room = this.rooms.find(room => room.id === key.roomId);
     if (room && !can(room, "read")) return undefined;
     const id = fileKeyString(key), source = this.sources.get(id);
-    if (inlineOriginal || (source && sameContent(source.attachment, attachment))) return true;
+    if (source && sameContent(source.attachment, attachment)) return true;
     return this.availability.current(key, room);
   }
 
@@ -541,7 +541,7 @@ export class ChannelAttachments implements FileOwner {
     const id = fileKeyString(key), local = this.sources.get(id) ?? this.sinks.get(id);
     return !local || sameContent(local.attachment, attachment);
   }
-  download(key: ChannelFileKey, attachment: ChannelAttachment, inlineImage?: ImageRendition, surface?: Element): Promise<void> {
+  download(key: ChannelFileKey, attachment: ChannelAttachment, surface?: Element): Promise<void> {
     if (!this.matchesRead(key, attachment)) return Promise.reject(new Error("attachment_unavailable"));
     const id = fileKeyString(key), previous = this.downloads.get(id), store = this.store, scope = this.scope;
     if (previous && sameContent(previous.attachment, attachment) && !previous.controller.signal.aborted
@@ -549,7 +549,7 @@ export class ChannelAttachments implements FileOwner {
     previous?.controller.abort();
     const download: Download = { key, attachment, controller: new AbortController(), promise: Promise.resolve(), status: { busy: true, error: null } };
     this.downloads.set(id, download); this.changed();
-    download.promise = this.content(key, attachment, download.controller.signal, inlineImage).then(file => {
+    download.promise = this.content(key, attachment, download.controller.signal).then(file => {
       download.controller.signal.throwIfAborted();
       const rememberSaved = store && scope ? (receipt: string) => {
         if (this.store !== store || this.downloads.get(id) !== download || download.controller.signal.aborted
@@ -585,12 +585,11 @@ export class ChannelAttachments implements FileOwner {
     download.controller.abort();
     this.changed();
   }
-  async content(key: ChannelFileKey, attachment: ChannelAttachment, signal: AbortSignal, inlineImage?: ImageRendition): Promise<File> {
+  async content(key: ChannelFileKey, attachment: ChannelAttachment, signal: AbortSignal): Promise<File> {
     signal.throwIfAborted();
     if (this.messageRemoved(key)) throw new Error("attachment_unavailable");
     if (this.sessionId && !this.rooms.some(room => room.id === key.roomId && can(room, "read"))) throw new Error("room_unavailable");
     if (!this.matchesRead(key, attachment)) throw new Error("attachment_unavailable");
-    if (inlineImage?.original) return inlineImageFile(inlineImage, attachment.name);
     const id = fileKeyString(key), source = this.sources.get(id);
     if (source && sameContent(source.attachment, attachment)) return source.file;
     if (!this.sessionId) throw new Error("disconnected");

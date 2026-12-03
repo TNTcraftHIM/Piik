@@ -324,7 +324,7 @@ window.runBrowserRoomCheck = async () => {
       const image = { id: crypto.randomUUID(), name: "image.gif", size: bytes.length, mediaType: "image/gif",
         sha256: Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("") };
       bytes[bytes.length - 1] = 1; // The message carries distinct display bytes.
-      const inline = { data: btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join("")), mediaType: "image/gif", original: false, width: 1, height: 1 };
+      const inline = { data: btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join("")), mediaType: "image/gif", width: 1, height: 1 };
       for (let seq = 1; seq <= 7; seq++) {
         const replies = (await imageHost.dispatchPeer(packet({ type: "chat", text: "", nonce: `image-${seq}`, attachments: [image], inlineImages: { [image.id]: inline } }), Date.now())).replies;
         check(replies[0].record.type === "confirmed" && replies[0].record.message.seq === seq, "full-budget image is confirmed by the real shared Core and IndexedDB producer");
@@ -385,7 +385,7 @@ window.runBrowserRoomCheck = async () => {
         sha256: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("") };
       const { maxInlineImageBytes, maxInlineImageEdge } = JSON.parse(attachment_limits());
       const thumbnail = await prepareInlineImage(gif, gif.type, maxInlineImageBytes, maxInlineImageEdge);
-      check(thumbnail && !thumbnail.original && thumbnail.data !== gifData && thumbnail.width === 1,
+      check(thumbnail && thumbnail.data !== gifData && thumbnail.width === 1,
         "a tiny GIF gets distinct message-owned thumbnail bytes from the real browser encoder");
       const chat = { type: "chat", text: "", nonce: "small-gif", attachments: [attachment] };
       const fake = (await imageHost.dispatchPeer(packet({ ...chat, inlineImages: {

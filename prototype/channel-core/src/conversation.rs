@@ -798,7 +798,6 @@ mod tests {
                     crate::attachment::ImageRendition {
                         data: Base64::encode_string(&image),
                         media_type: a.media_type.clone(),
-                        original: false,
                         width: 640,
                         height: 640,
                     },

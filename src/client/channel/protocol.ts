@@ -94,7 +94,7 @@ export const filePlanSchema = z.object({
 });
 const mentionSchema = z.object({ userId: id, start: z.number().int().nonnegative(), end: z.number().int().positive() });
 export const inlineImageSchema = z.object({ data: z.string(), mediaType: rasterMediaTypeSchema,
-  original: z.boolean(), width: z.number().int().positive(), height: z.number().int().positive() });
+  width: z.number().int().positive(), height: z.number().int().positive() });
 export type ImageRendition = z.infer<typeof inlineImageSchema>;
 export const messageSchema = z.object({
   id, userId: id, text: z.string(), time: z.number(), seq: z.number().int().positive(), attachments: z.array(attachmentSchema),
@@ -242,7 +242,7 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input_state"), registrations: z.array(z.object({ publicationId: id, controllerSessionId: id, flowId: id, secret: inputSecret })) }),
   z.object({ type: z.literal("host_bound"), roomId: id, bindingId: id }),
   z.object({ type: z.literal("host_input"), roomId: id, input: z.object({ bindingId: id, hostSessionId: id }).passthrough() }),
-  z.object({ type: z.literal("signal"), pairId: id, fromSessionId: id, payload: receivedSignalSchema }),
+  z.object({ type: z.literal("signal"), pairId: id, payload: receivedSignalSchema }),
   z.object({ type: z.literal("error"), code: z.string(), roomId: id.optional() }),
 ]);
 

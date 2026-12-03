@@ -2248,7 +2248,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
             reply: None,
             attachments: vec![image.clone()],
             inline_images: BTreeMap::from([(image.id, piik_channel_core::attachment::ImageRendition {
-                data: "R0lGODlh".into(), media_type: "image/gif".into(), original: false, width: 1, height: 1,
+                data: "R0lGODlh".into(), media_type: "image/gif".into(), width: 1, height: 1,
             })]),
         },
     )
@@ -3260,7 +3260,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
         "nonce":"source-retry",
         "id":message_id, "seq":1, "userId":source_author, "text":"Copied history", "time":1,
         "attachments":[{"id":image_id,"name":"image.png","size":1000,"mediaType":"image/png","sha256":"a".repeat(64)}],
-        "inlineImages":{(image_id.to_string()):{"data":thumbnail,"mediaType":"image/webp","original":false,"width":48,"height":32}},
+        "inlineImages":{(image_id.to_string()):{"data":thumbnail,"mediaType":"image/webp","width":48,"height":32}},
         "reactions":{"revision":1,"counts":{"wave":1}}
     });
     let pack = |history: &str, settings: &Value| {

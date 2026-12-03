@@ -4715,9 +4715,8 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         json!({"type":"offer","secret":vec![7u8;32],"observation":{"kind":"future_mapping","detail":42}}),
     ] {
         let effects = network.command(initiator, json!({"type":"signal","pairId":original.id,"payload":{"udp":udp}}));
-        let sender_session = host_session.min(viewer_session);
         assert!(effects.events.iter().any(|(to, event)| *to == responder && matches!(event,
-            Event::Signal { pair_id, from_session_id, payload } if *pair_id == original.id && *from_session_id == sender_session
+            Event::Signal { pair_id, payload } if *pair_id == original.id
                 && matches!(payload.udp, Some(piik_channel_core::wire::UdpSignal::Unavailable {})))));
     }
     assert!(piik_channel_core::wire::Request::parse(&json!({"type":"signal","pairId":original.id,
@@ -4844,7 +4843,7 @@ fn linear_ice_candidate_provenance_requires_its_generation() {
     let host = Uuid::new_v4();
     let viewer = Uuid::new_v4();
     let (host_session, _) = prepare_capable_join(&mut network, host);
-    let (viewer_session, _) = prepare_capable_join(&mut network, viewer);
+    prepare_capable_join(&mut network, viewer);
     let room = network.create(host, RoomAccess::Public, false);
     join_room_interests(&mut network, viewer, &room);
     let original = pair(&network, viewer, host_session);
@@ -4852,8 +4851,8 @@ fn linear_ice_candidate_provenance_requires_its_generation() {
     let send = |id| json!({"type":"signal","pairId":id,"payload":payload});
     let effects = network.command(viewer, send(original.id));
     assert!(effects.events.iter().any(|(to, event)| *to == host && matches!(event,
-        Event::Signal { pair_id, from_session_id, payload: delivered } if *pair_id == original.id
-            && *from_session_id == viewer_session && serde_json::to_value(delivered).unwrap() == payload)));
+        Event::Signal { pair_id, payload: delivered } if *pair_id == original.id
+            && serde_json::to_value(delivered).unwrap() == payload)));
     let rejected = network.command(viewer, send(Uuid::new_v4()));
     assert!(rejected.events.is_empty());
     assert!(rejected.close.is_empty());

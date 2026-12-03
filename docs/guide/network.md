@@ -1,6 +1,6 @@
 # Advanced network checks
 
-These instructions cover the 3.0 internal test. For the public release, see the [published guide](https://piik.tv/docs/network.html).
+These instructions cover the 3.0 internal test. For the public release, see the [published guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/network.md).
 
 English · [简体中文](./network.zh-CN.md) · [Troubleshooting](./troubleshooting.md)
 

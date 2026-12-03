@@ -2,7 +2,7 @@ use super::*;
 use futures_util::future::Aborted;
 use piik_channel_native::{
     capture::VideoCodec,
-    peer::CaptureScope,
+    peer::{CaptureLifetime, CaptureScope},
     session::{
         CaptureEdit, CommitCapture, EditCapture, PrepareCapture, PublishCaptureSettings,
         TransferSource,
@@ -404,7 +404,6 @@ impl<'a> PageCaptures<'a> {
         id: &str,
         publication_id: Uuid,
         capture_id: Uuid,
-        lifetime: CaptureLifetime,
     ) -> Result<()> {
         let capture = self
             .publications
@@ -435,7 +434,7 @@ impl<'a> PageCaptures<'a> {
         self.pending.push(
             async move {
                 let result = Abortable::new(
-                    commit_capture(&commands, lease, replacing, lifetime),
+                    commit_capture(&commands, lease, replacing),
                     registration,
                 )
                 .await
@@ -1093,7 +1092,6 @@ async fn commit_capture(
     commands: &mpsc::Sender<HostCommand>,
     mut lease: SourceLease,
     replacing: bool,
-    lifetime: CaptureLifetime,
 ) -> Result<SourceLease> {
     anyhow::ensure!(!lease.is_stopped(), "capture_cancelled");
     let capture = lease.capture();
@@ -1103,7 +1101,10 @@ async fn commit_capture(
         HostCommand::CommitCapture(CommitCapture {
             scope: lease.scope().clone(),
             capture_id: lease.id(),
-            lifetime,
+            lifetime: match &lease {
+                SourceLease::Capture { .. } => CaptureLifetime::PageControl,
+                SourceLease::External(_) => CaptureLifetime::NetworkSession,
+            },
             replacing,
             retaining,
             video_settings,

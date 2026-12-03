@@ -19,7 +19,7 @@ test("history tracks live profiles for each retained page and excludes archived 
 });
 
 test("history byte limits count image data and use the replacement row when its text changes", () => {
-  const preview = { mediaType: "image/png" as const, original: false, width: 1, height: 1 };
+  const preview = { mediaType: "image/png" as const, width: 1, height: 1 };
   const first = message(1), last = { ...message(2), inlineImages: {
     a: { ...preview, data: "Aa9+/w==" }, b: { ...preview, data: '🌙"\\\n' },
   } };

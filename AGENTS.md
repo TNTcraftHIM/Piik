@@ -45,8 +45,8 @@ before design work. This worktree develops isolated 3.0, whose architecture
 [ADR-0016](./docs/adr/0016-shared-rust-core.md) records, and
 [status](./docs/status.md#isolated-30-prototype) indexes its models and
 implementation. Published 2.x promises remain with the maintenance
-line's [standards](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/README.md)
-and [status](https://github.com/TNTcraftHIM/Piik/blob/main/docs/status.md).
+line's [standards](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/README.md)
+and [status](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md).
 
 One working default follows from the canon: media adaptation belongs to
 Browser WebRTC, the Native RTC SDK and accepted encoder policies, and a media

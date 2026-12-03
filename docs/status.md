@@ -39,8 +39,8 @@ The [Server/App reference](../prototype/channel-server/README.md),
 ## Accepted Release Contract
 
 Published 2.x compatibility is owned by the
-[maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/main/docs/status.md#accepted-release-contract)
-and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/versioning.md).
+[maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md#accepted-release-contract)
+and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/versioning.md).
 The 3.0 candidate uses the product-version handshake, and its first public
 contract is [open work](./todo.md#now).
 [3.0 versioning](./standards/versioning.md)
@@ -59,4 +59,4 @@ share one room layout and activity lifecycle. Full is the default.
 setup and [deployment](./deployment.md) owns packaging and rollout.
 
 Published Demo/private services, website delivery and mirrors remain on the
-maintenance line. [Published deployment index](https://github.com/TNTcraftHIM/Piik/blob/main/docs/status.md#deployment)
+maintenance line. [Published deployment index](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md#deployment)

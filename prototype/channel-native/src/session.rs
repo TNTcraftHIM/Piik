@@ -2200,9 +2200,7 @@ impl Session {
                     })?;
                 }
             }
-            Event::Signal {
-                pair_id, payload, ..
-            } => {
+            Event::Signal { pair_id, payload } => {
                 if let Some(live) = &mut self.live {
                     if live.pairs.contains(&pair_id) {
                         live.await_peer(&self.pending_captures, socket, |peers| {

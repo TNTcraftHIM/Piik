@@ -106,3 +106,40 @@ impl DomainStorage {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn load_refuses_incomplete_policy_and_unknown_directory_fields_without_rewriting() {
+        let store = DomainStorage::open(Path::new(":memory:")).unwrap();
+        let authority = Authority::new("owner".into(), vec![]).unwrap();
+        let mut header: Value = serde_json::from_str(&DomainStorage::header(&authority).unwrap()).unwrap();
+        let state = &mut header["state"];
+        state["roomCreationPolicy"] = json!("owner_only");
+        state["hostingMode"] = json!("hosted");
+        state["askUnnamedMemberName"] = json!(true);
+        state["hostedRooms"]["studio"] = json!({
+            "id":"studio", "name":"Studio", "icon":"couch", "creatorId":state["ownerId"],
+            "access":"private", "hidden":true, "hasPassword":false, "voiceBitrate":64000, "relayCapacity":2
+        });
+        store.connection.execute(HEADER, [header.to_string()]).unwrap();
+        assert_eq!(serde_json::to_value(store.load().unwrap().unwrap()).unwrap(), header);
+        for field in ["roomCreationPolicy", "hostingMode", "askUnnamedMemberName", "futurePolicy", "futureRoomPolicy"] {
+            let mut invalid = header.clone();
+            let state = &mut invalid["state"];
+            match field {
+                "futurePolicy" => state[field] = json!(true),
+                "futureRoomPolicy" => state["hostedRooms"]["studio"][field] = json!(true),
+                _ => { state.as_object_mut().unwrap().remove(field).unwrap(); }
+            }
+            let body = invalid.to_string();
+            store.connection.execute(HEADER, [&body]).unwrap();
+            assert_eq!(store.load().err().unwrap().to_string(), "unsupported_domain_checkpoint", "{field}");
+            let retained: String = store.connection.query_row("SELECT body FROM checkpoint", [], |row| row.get(0)).unwrap();
+            assert_eq!(retained, body);
+        }
+    }
+}

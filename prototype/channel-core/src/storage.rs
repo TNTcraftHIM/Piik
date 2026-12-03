@@ -962,7 +962,6 @@ mod tests {
                 crate::attachment::ImageRendition {
                     data: Base64::encode_string(&bytes),
                     media_type: image.media_type.clone(),
-                    original: false,
                     width: 256,
                     height: 256,
                 },
@@ -1086,7 +1085,7 @@ mod tests {
             author, "first".into(), "keep this".into(), vec![file.clone()],
             std::collections::BTreeMap::from([(file.id, crate::attachment::ImageRendition {
                 data: Base64::encode_string(&bytes), media_type: "image/gif".into(),
-                original: false, width: 1, height: 1,
+                width: 1, height: 1,
             })]), vec![], None, 1,
         ).unwrap();
         let (first, _) = confirmed(&mut store, "room", &draft);
@@ -1231,7 +1230,7 @@ mod tests {
         file.media_type = "image/gif".into();
         let id = file.id;
         let image = serde_json::json!({
-            "mediaType": "image/gif", "data": "R0lGODlhZGVm", "width": 1, "height": 1, "original": false
+            "mediaType": "image/gif", "data": "R0lGODlhZGVm", "width": 1, "height": 1
         });
         let draft = MessageDraft::new(
             user, "example".into(), "@Sam".into(), vec![file],

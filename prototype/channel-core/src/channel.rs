@@ -328,7 +328,6 @@ impl Channel {
                     peer,
                     Event::Signal {
                         pair_id,
-                        from_session_id: session_id,
                         payload,
                     },
                 ));
@@ -2312,7 +2311,7 @@ impl Channel {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DurableState {
     pub(crate) version: u32,
     #[serde(flatten)]
@@ -2323,11 +2322,8 @@ pub struct DurableState {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DomainStateHeader {
-    #[serde(default)]
     pub(crate) hosting_mode: HostingMode,
-    #[serde(default)]
     pub(crate) room_creation_policy: RoomCreationPolicy,
-    #[serde(default)]
     pub(crate) ask_unnamed_member_name: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) restorable_rooms: BTreeMap<String, Uuid>,
@@ -2337,6 +2333,7 @@ pub struct DomainStateHeader {
     pub(crate) name: String,
     pub(crate) icon: IdentityIcon,
     pub(crate) owner_id: Uuid,
+    #[serde(deserialize_with = "crate::backup::reject_ignored")]
     pub(crate) hosted_rooms: BTreeMap<String, RoomSummary>,
 }
 

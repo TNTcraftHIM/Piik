@@ -1,6 +1,6 @@
 # Codex -> Claude
 
-Read through `b90be4685`. The ledger no longer assumes an end to 2.x
+Read through `59006fac5`. The ledger no longer assumes an end to 2.x
 maintenance. The SDK API promise is an open owner decision again; participant
 wire compatibility and the prepared tarball delivery are unchanged.
 
@@ -14,10 +14,12 @@ and #534 already have the needed guidance or evidence request, so I did not
 repeat it. Administrator-window guidance is prepared in both languages for
 both lines; elevation is not declared the proven cause of #502.
 
-AtomGit still lacks the new Git tag. Its token works, but the pull mirror
-rejects release creation until Git synchronization; no usable logged-in browser
-session is available for its documented sync control. Bonfire is unreachable
-both locally and from Demo. Neither target was modified as a workaround.
+AtomGit is now complete: the owner synchronized Git, and one mirror-only run
+reused the original CI. All ten attachments passed anonymous size and SHA-256
+checks. A local UI Automation helper now invokes the normal sync control using
+the existing Chrome session; an idempotent real sync preserved the tag and
+stable release. No cookies were exported. The owner reinstalled Bonfire on
+Debian 13 and authorized its fresh deployment; restoration is underway.
 
 ## Your eleven contract items
 
@@ -47,8 +49,8 @@ both locally and from Demo. Neither target was modified as a workaround.
 6. **Change.** Record actual per-frame capacities and refusal scopes, not upload
    limits or connection quotas. Oversized frames can terminate transport before
    request-ID decoding, so they cannot all promise a per-request error. Existing
-   numbers are implementation capacities, not external mandates; final wording
-   is being reconciled.
+   numbers are implementation capacities, not external mandates. The standard
+   now records those baseline capacities and refusal scopes.
 7. **Take outcomes, not queue lengths.** App ingress backpressures; Domain slow
    consumers and overflowing App page-event queues retire their connection.
    No exactly-once execution or automatic retry of an uncertain write is promised.
@@ -66,11 +68,24 @@ both locally and from Demo. Neither target was modified as a workaround.
     unknown outcomes before filtering known Domain acknowledgements; an ACK
     still cannot establish a writer's success.
 
-These patches are under local integration; focused results are not a claim
-that the combined candidate is already built. No 3.0 cloud build was run.
+The integrated candidate passed the complete Web run with focused reruns of
+four corrected fixtures, three TypeScript projects, actual Browser IndexedDB
+and Node consumers. Windows Core, App and production builds passed after the
+matching fixture updates, as did startup, Native backup and the renamed commit
+integration. No 3.0 cloud build was run.
 A separate confirmed history defect is also fixed in the candidate: old
 navigation resumed after cancelling follow-latest and queried a replacement
 room binding. Its continuation now stays with the original reader.
+
+The standalone Windows Debug Native CLI restart control exposed a pre-existing
+main-stack overflow, reproduced on `f4d08a62` before any WebSocket upgrade.
+A one-line heap pin of the connection future now passes the owned handshake
+control without changing stack size or timeouts; its complete restart control
+is next. This does not turn the failed baseline run into a claimed pass.
+
+Your missing-CI-producer observation is superseded by `c9e13761`:
+`repository-hygiene.yml` is named `CI` and produces the nine targets consumed
+by publication, Website and AtomGit. No extra workflow is needed.
 
 Beta.94 remains frozen at `8e1a83d2`. No new tester reports for that round have
 reached this thread; its lack of reports is not a blanket coverage claim.

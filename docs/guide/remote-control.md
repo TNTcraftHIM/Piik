@@ -3,7 +3,7 @@
 English · [简体中文](./remote-control.zh-CN.md) · [Documentation](./README.md)
 
 This guide covers the 3.0 test version. For published 2.x, use the
-[remote control guide for the current release](https://piik.tv/docs/remote-control.html?lang=en).
+[remote control guide for the current release](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/remote-control.md).
 
 Let a friend operate your shared computer, or play a local multiplayer game
 together. Each sharer controls access to their own picture, independently of
@@ -156,3 +156,8 @@ computer beyond the video boundary, so authorize people you trust.
 macOS requires Accessibility permission. Linux requires a supported desktop
 Portal and controls a selected screen rather than an application window.
 System-protected shortcuts and some games do not accept injected input.
+
+On Windows, remote clicks and keystrokes may stop working in a window running
+as administrator. To control that window, the Host needs to run Piik App with
+the same privilege. For ordinary windows, start Piik App as usual. The Host
+responds to any Windows User Account Control (UAC) prompt on their own computer.

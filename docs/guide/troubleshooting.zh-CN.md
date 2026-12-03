@@ -4,7 +4,7 @@ outline: 2
 
 # 问题排查
 
-下文适用于 3.0 内测版。正式版请查阅[已发布的指南](https://piik.tv/docs/zh/troubleshooting.html)。
+下文适用于 3.0 内测版。正式版请查阅[已发布的指南](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/troubleshooting.zh-CN.md)。
 
 [English](./troubleshooting.md) · 简体中文 · [文档中心](./README.zh-CN.md)
 

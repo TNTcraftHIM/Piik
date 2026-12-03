@@ -65,7 +65,7 @@ On a stable origin, the same browser profile can reuse its saved credential if t
 
 ## Sending and storing an attachment
 
-The room records text, replies, reactions and the attachment's name, type, size, digest and an optional thumbnail of at most 1280 pixels on its longer edge; a message's thumbnails share one 512 KiB budget. The thumbnail is message metadata. It follows the message's access and history export in both modes, with separate removal through [room maintenance](#room-maintenance). Each room's existing writer persists it. The receiving device can display it with history even when the original is unavailable. Historical records that contain inline originals remain readable in supported room formats.
+The room records text, replies, reactions and the attachment's name, type, size, digest and an optional thumbnail of at most 1280 pixels on its longer edge; a message's thumbnails share one 512 KiB budget. The thumbnail is message metadata. It follows the message's access and history export in both modes, with separate removal through [room maintenance](#room-maintenance). Each room's existing writer persists it. The receiving device can display it with history even when the original is unavailable.
 
 The original's MIME essence describes its format independently of preview
 support. A thumbnail is validated by its own raster format, attachment binding

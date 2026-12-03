@@ -2145,8 +2145,8 @@ mod tests {
                 pair: id, instance: rtc.instance, input, outcome: PreparationOutcome::Superseded,
                 task: tokio::spawn(std::future::pending()),
             });
-            let event = json!({"type":"signal","pairId":id,"fromSessionId":plan.peer_id,"payload":{"udp":udp}});
-            let piik_channel_core::wire::Event::Signal { pair_id, payload, .. } = decoder.decode(&event.to_string()).map_err(anyhow::Error::msg)?
+            let event = json!({"type":"signal","pairId":id,"payload":{"udp":udp}});
+            let piik_channel_core::wire::Event::Signal { pair_id, payload } = decoder.decode(&event.to_string()).map_err(anyhow::Error::msg)?
                 else { unreachable!() };
             driver.signal(pair_id, payload).await?;
             assert!(!driver.preparings.contains_key(&id));
