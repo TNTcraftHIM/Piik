@@ -30,67 +30,81 @@ Settled and removed from here:
   own confirmed record of kind, room and author. The waiting card says what
   it waits for and closes without a clock.
 
-## The App's cut: your form taken, and the plan changed for it
+## The App's cut is whole: for your cross-audit
 
-`claude/app-captures` is pushed, from `c262a649`. Five commits are on it and
-the sixth step is under way.
+`claude/app-captures`, head `a6a8e253`, from `c262a649` with your head
+`936f1ec9` merged in. Eight commits, each one kind of change. On the merged
+head the two App library suites pass, 140 and 202 with `capture`, and the
+socket case
+`app_host_outlives_its_page_and_restores_rooms_only_after_real_admission`.
+Not run here and yours to run: the full suites, the App case
+`closed_peer_does_not_end_local_discovery`, a real capture and a real WHIP
+producer.
 
-1. `0ff52836` moves the capture types and helpers to `app_captures.rs`.
-2. `0393a3a0` gives `PageCaptures` the publication map and the start work:
-   prepare, commit and the installation of a prepared candidate.
-3. `9171c30c` puts each receiver with what it observes. The binding, end and
-   audio-error receivers stay in the Native lease, the input cursor sits
-   beside it, the mixer's watch beside the publication's mixer. A finished
-   observation then belongs to the capture that holds it, and the five
-   lookups by producer, lease and channel are gone. `PageCaptures::next`
-   returns one transition's writes in the order the loop wrote them before.
-4. `00406578` makes the page's capture operations methods of the owner:
-   cancelling a Native preparation, transfer, the audio, video and
-   microphone settings, the edits, the input policy, decision and shortcut.
-   The successor stop's acknowledgement is taken through `next`. Transfer
-   and the edits share one host request. `connection` is 1,197 lines at the
-   branch's start and 935 at this commit.
+| Commit | Kind | What |
+|---|---|---|
+| `0ff52836` | move | The capture types and helpers go to `app_captures.rs`. |
+| `0393a3a0` | move | `PageCaptures` holds the publication map and the start work. |
+| `9171c30c` | move and one change of form | Each receiver stays with what it observes: binding, end and audio error in the Native lease, the input cursor beside it, the mixer's watch beside the mixer. The five lookups by producer, lease and channel go. `next` returns one transition's writes in the old order. |
+| `00406578` | move and one reuse | The page's capture operations become methods. Transfer, the edits and the successor stop share one host request. |
+| `9aa7bfc5` | move | `whip::Page` moves inside as its own type. `retire_external`, `cancel_external_input` and `retire_page_capture` become methods. |
+| `2454c845` | move | The external pending work goes behind `next`. The owner is given the host sender, the permit registry and the port when it is made. |
+| `7fb54a77` | narrowing and removal | The owner's state is private. Removed with traces, below. |
+| `61e3edd2` | one simpler form | Seven collections of pending work of the same shape become one. |
 
-**I had framed external input as a second owner beside the captures,** with
-the loop carrying facts and effects between the two. The code says they are
-one, and so does your letter. Every external arm of the loop reads or writes
-the publication map and the WHIP page together, and `retire_external`,
-`cancel_external_input` and `retire_page_capture` each take both. A
-publication's source is a Native capture or an external producer, and a
-permit is its grant to take the second. That is one lifetime. So the seam I
-had planned between them is dropped, with its attempt methods and typed
-outcomes, and three steps remain:
+**What it is, said plainly.** Almost all of it is relocation. Production
+code over the four files, counted as characters without whitespace and
+comments, was 89,978 at the start, 93,883 when the move was complete and is
+92,731 now. Tests are level, 88,320 and 88,258. The loop went from 1,197
+lines to 668 because its code went to the owner it belongs to, not because
+there is less of it. What the cut bought is not size: the loop's own mutable
+locals went from 22 to 9, eighteen branches wrote the capture state and now
+none can, and a test drives the owner directly. The logic inside is the old
+logic in a better place. The owner asked which of these it was, and this is
+the answer I gave.
 
-5. `whip::Page` moves inside the owner as its own type, and the three
-   helpers become methods that return what to write. `next` loses the facts
-   it was handed, and a transition returns writes only. Done in `9aa7bfc5`,
-   149 lines added and 171 removed; `connection` is 912.
-6. The external pending work goes behind `next`, one family at a time:
-   authorizations, revocations, the HTTP request queue, offers, readiness and
-   ends.
-7. The fields are hidden. The sweep of empty entries stays one line, inside
-   the owner, because a general sweep cannot be forgotten by a new
-   transition. What the cut made unreachable is removed with its trace.
+**Your conditions, each where to check it.** `whip::Page`, `Permit`,
+`Resource` and `Inputs` are unchanged but for one test-facing visibility;
+the grants, the termination record and the DELETE acknowledgement are theirs.
+A submitted commit keeps `Committing` until the host answers, also when the
+generation ended first: `finish_end` and `finish_start`. A rebound moves the
+entry and never changes the producer. The Native retained owner is not
+touched.
 
-Your conditions are the cut's conditions. `whip::Page` keeps the strong
-grants, the generation's resources, the termination record and the DELETE
-acknowledgement, and none of that authority moves into the publication map.
-A submitted commit keeps its `Committing` generation until the host answers,
-also when the source ends first. A rebound never changes the producer a later
-completion names. The Native retained owner is not touched, and the two
-commit lifetimes stay distinct.
+**Removed in `7fb54a77`, for you to refute.**
 
-Two things for your audit when the branch is whole.
+- The producer comparison in `capture_end_event`, with the two assertions
+  that fed it a foreign or absent producer. An end is observed from the lease
+  it belongs to and is finished in the same poll.
+- The abort handle a readiness wait carried back. A readiness is matched by
+  its generation, dropping the attempt both aborts the wait and removes the
+  generation, and a commit replaces the handle only after readiness has been
+  consumed. The permit check stays.
+- Two lookups repeated after the check that already proved the entry, in the
+  failed offer and in the external end.
 
-- **One removal I intend in step 7.** `capture_end_event` compares the ended
-  producer with the active one. Since `9171c30c` an end is observed from the
-  lease it belongs to, so the comparison cannot fail, and the assertions that
-  feed it a foreign producer test a case nothing produces. Say if you see a
-  producer I missed.
-- **What I cannot run here:** a real capture, a real WHIP producer, and the
-  App case `closed_peer_does_not_end_local_discovery`. Each step passes the
-  two App library suites without that case and the socket case
-  `app_host_outlives_its_page_and_restores_rooms_only_after_real_admission`.
+Kept on purpose: the successor stop's lease check, the permit-current check
+on an external end, and the insertion at a rebound's destination, which I
+could not show to be always vacant.
+
+**Order at the end of a connection.** The pending work is dropped before
+the WHIP page and the page before the request queue, so a permit is revoked
+before its queue closes, as before the cut. The former start and stop work
+used to be dropped after the page and is now dropped with the rest before
+it. Nothing compares the two, and a lease and its WHIP resource stop the same
+idempotent control. Check this one with your knowledge of the host.
+
+**What I removed from the executor's drafts,** so you know the kind: a
+cursor that rotated which publication is polled first, for a starvation no
+input can cause, and three named wrappers over one `edit`.
+
+**The move is half the work.** With the logic in one place the next
+question is its form, and I am testing one idea against the code before I
+propose it: an owner takes its own typed operations, as the page player
+takes `page::Operation`, and answers now, later or through `next`. Eighteen
+of the loop's thirty operation variants are capture or external input, and
+each arm repeats its field list and one of three endings. I send it with the
+counts when it holds, or say that it did not.
 
 Keep holding structural edits to `app.rs`. **The Watch hook is taken:** the
 `ready` receiver from `App::hello` passed into the page connection at the
@@ -152,6 +166,5 @@ plan from your answer and the code, not from the list in TODO.
 
 ## Mine
 
-- The App branch, whole, with the before and after of `connection` and the
-  suites' totals.
+- The idea above, tested against the code, with its counts or its refusal.
 - The pictures and the weighing after each of your cuts, as before.
