@@ -418,17 +418,22 @@ impl<'a> PageCaptures<'a> {
         Ok(())
     }
 
-    pub(super) fn commit_submitted(&self, publication_id: Uuid) -> bool {
-        self.publications
+    /// A submitted commit is the host's to answer: neither cancellation takes it back.
+    fn refuse_while_committing(&self, publication_id: Uuid) -> Result<()> {
+        let committing = self
+            .publications
             .get(&publication_id)
             .and_then(|capture| capture.pending.as_ref())
-            .is_some_and(|pending| matches!(pending.phase, CapturePhase::Committing(_)))
+            .is_some_and(|pending| matches!(pending.phase, CapturePhase::Committing(_)));
+        anyhow::ensure!(!committing, "capture_pending");
+        Ok(())
     }
 
     pub(super) fn cancel_native(
         &mut self,
         publication_id: Uuid,
     ) -> Result<Option<impl Future<Output = Result<()>> + Send + 'static>> {
+        self.refuse_while_committing(publication_id)?;
         self.publications
             .get_mut(&publication_id)
             .and_then(|capture| {
@@ -586,7 +591,8 @@ impl<'a> PageCaptures<'a> {
         ))
     }
 
-    pub(super) fn cancel_external_input(&mut self, publication: Uuid) -> Option<Value> {
+    pub(super) fn cancel_external_input(&mut self, publication: Uuid) -> Result<Option<Value>> {
+        self.refuse_while_committing(publication)?;
         let active = self.publications.get_mut(&publication).and_then(|capture| {
             if capture
                 .pending
@@ -600,13 +606,13 @@ impl<'a> PageCaptures<'a> {
                 .as_ref()
                 .and_then(SourceLease::external_identity)
         });
-        if active.is_some() {
+        Ok(if active.is_some() {
             Some(external_input_event(publication, active, None, false, None))
         } else {
             self.external_page
                 .remove(publication)
                 .then(|| external_input_event(publication, None, None, true, None))
-        }
+        })
     }
 
     fn finish_stop(

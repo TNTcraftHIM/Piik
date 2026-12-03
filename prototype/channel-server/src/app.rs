@@ -1925,16 +1925,16 @@ async fn connection(
                             Err(error) => Err(error),
                         }
                     }
-                    Operation::CancelCapture { publication_id } | Operation::CancelExternalInput { publication_id }
-                        if captures.commit_submitted(publication_id) =>
-                    {
-                        Err(anyhow!("capture_pending"))
-                    }
                     Operation::CancelExternalInput { publication_id } => {
-                        if let Some(event) = captures.cancel_external_input(publication_id) {
-                            timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
+                        match captures.cancel_external_input(publication_id) {
+                            Ok(event) => {
+                                if let Some(event) = event {
+                                    timeout(IO_TIMEOUT, writer.send(Message::Text(event.to_string().into()))).await??;
+                                }
+                                Ok(Value::Null)
+                            }
+                            Err(error) => Err(error),
                         }
-                        Ok(Value::Null)
                     }
                     Operation::CancelCapture { publication_id } => {
                         match captures.cancel_native(publication_id) {

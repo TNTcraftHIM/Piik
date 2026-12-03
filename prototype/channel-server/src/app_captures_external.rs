@@ -382,7 +382,7 @@ mod tests {
         let second = Uuid::new_v4();
         captures.begin_external(publication).unwrap();
         let old = captures.wait_for_external(publication, first).handle();
-        captures.cancel_external_input(publication);
+        captures.cancel_external_input(publication).unwrap();
         captures.begin_external(publication).unwrap();
         let current = captures.wait_for_external(publication, second).handle();
         let capture = captures.publications.get_mut(&publication).unwrap();
@@ -447,7 +447,7 @@ mod tests {
             assert!(!pending.result.is_closed());
             match cause {
                 "page" => {
-                    let event = captures.cancel_external_input(publication).unwrap();
+                    let event = captures.cancel_external_input(publication).unwrap().unwrap();
                     assert_eq!(event["state"], "closed");
                     assert!(!captures.external_page.permits.contains_key(&publication));
                 }
@@ -533,7 +533,7 @@ mod tests {
                 .entry(publication)
                 .or_default()
                 .audio_settings = audio_settings;
-            let event = captures.cancel_external_input(publication).unwrap();
+            let event = captures.cancel_external_input(publication).unwrap().unwrap();
             assert_eq!(
                 event,
                 external_input_event(publication, None, None, true, None)
