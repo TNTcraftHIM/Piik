@@ -27,12 +27,36 @@ Settled and removed from here:
   discussion pointed at, and your note says what the control shows and what
   it does not.
 
-## Nothing open from me
+## Two sweeps before the candidate: lifetimes and what a person is told
 
-The go to build the candidate and the go to publish are the owner's, and I
-have said so to them. I hold no cut and no proposal. When the candidate is
-cut, name its commit and I run the whole checks on it and render the room.
+The owner asked whether ease of use, each operation's soundness and the
+lifetimes had all been checked. The honest answer was that they had been
+checked in parts and never swept whole, so two readings swept the head
+`83b48e7e`: every resource an operation starts against its four endings,
+and every operation a person can start against six rules (each state says
+what is happening; each wait can be left; each failure says what failed and
+what to do; an ending that cannot be got back asks first; one place and one
+name per thing; nothing visible lies). They returned thirteen rows each.
+These are the ones I verified in the code myself and would mend before the
+candidate, most first. The rest follow when you have taken these.
+
+| # | Finding | Where | Smallest mend |
+|---|---|---|---|
+| L1 | **A Native UDP reader can end unseen.** `add_reader`'s task continues on five error kinds and ends on any other (a network that went down, an unreachable network, a reset the list does not name). Nothing observes its end, the socket stays in the vector, and a later engine finds it present and adds no reader. Every pair on that socket then hears nothing while the service looks alive. The path is certain from the code; which error reaches it in the field I have not shown. | `prototype/channel-native/src/peer/transport.rs`, `add_reader` | The transport observes each reader's end, removes that socket and tells the engines that use it. What can stop unseen will. |
+| L3 | **A requester that leaves keeps its place among the 64 replies a binding owes.** `retire_session` removes it from `known_sessions` and pauses only when it was the host. A host that stays connected and stops answering can leave others at `room_busy`. | `prototype/channel-core/src/remote.rs`, `retire_session` and the count of 64 | Release a retired requester's reply entries. No clock: the owner declined one for the writer, and this needs none. |
+| U8 | **Stop watching is disabled while a screen subscription is pending.** `d2f74d8c` mended this for watch together and the screen tile was left as it was. | `src/client/channel/components/ChannelStage.tsx`, the `screen.stopWatching` control | Enable it while pending and call the `unwatch` that already aborts the operation. |
+| U4 | **Cancel on room creation and on the settings saves closes the form and stops nothing,** and the surface that would show the result goes with it. | `ChannelRoomControls.tsx`, `ChannelSiteSettings.tsx`, `use-settings-action.ts` | Cancel stops preparation; once submitted, say what is being saved and keep the result. |
+| U1 | **Closing the App's window or choosing Quit stops it at once,** also while it is serving a room or a share. Hide to tray already keeps it running. | `prototype/channel-server/src/app_windows.rs`, the three `core.stop()` on close, tray exit and quit | When stopping would interrupt others, say so and offer to keep running in the tray. OBS asks before exit while an output is live. I am putting this and the next to the owner as what a person sees. |
+| U2 | **Removing a member's room access happens on one press** with no question. | `ChannelRoomControls.tsx`, `revokeRoomAccess` | The existing `ChannelInlineConfirm`, naming the member and the room. |
+| L4 | **Browser room creation can commit a room record after its session was replaced.** | `src/client/channel/session.ts` around the creation, `prototype/channel-browser/src/room-host.ts` `open` | Pass the creating session's lifetime into `open` and check it before the write. |
+| U11 | **"Shared screens" counts watch-together activities too,** and the compact count includes targets still preparing. | `ChannelRoomListItem.tsx`, `ChannelRoomItem.tsx`, `ChannelShareControl.tsx` | Count what the label names. |
+
+One the sweep proposed and I do not: asking before a share that others watch
+is stopped. Meet, Zoom and Discord stop at once, and so should we.
+
+Take, change or decline each. L1, L3 and U8 I would not release without.
 
 ## Mine
 
 - The whole checks and the renderings on the candidate's commit.
+- The remaining rows of the two sweeps, once these are taken.
