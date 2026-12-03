@@ -387,15 +387,20 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     </span> : actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
     <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
       onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
-      <header className="lr-anchored-dialog-heading"><h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
-        <ChannelAction icon="x" iconOnly quiet textTooltip label={t("room.action.close")}
-          onClick={() => settingsPanel.current?.hidePopover()} /></header>
+      <header>
+        <div className="lr-anchored-dialog-heading">
+          <h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
+          <ChannelAction icon="x" iconOnly quiet textTooltip label={t("room.action.close")}
+            onClick={() => settingsPanel.current?.hidePopover()} />
+        </div>
+        <ChannelSettingsError error={shareSettings.error} />
+      </header>
       <div className="lr-anchored-dialog-body">
       {hasPublicationActions && <div ref={panelActions} className="c3-share-publication-actions" role="group" aria-label={t("host.shareControls")} />}
       <div className="c3-share-settings-content" inert={!!hasPublicationActions && settingsUnavailable}>
       {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
       <div className="c3-quality-description">{sharing ? t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })
-        : t("screen.shareSettingsNext")}<ChannelSettingsError error={shareSettings.error} /></div>
+        : t("screen.shareSettingsNext")}</div>
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
       {externalInput?.state === "live" ? <div className="c3-settings-panels"><p>{t("screen.obsQualityHelp")}</p>
         {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}

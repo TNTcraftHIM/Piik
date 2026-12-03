@@ -119,6 +119,19 @@ control's. DTLS roles also differed. Marker delivery was sampled on the existing
 benefit; it does not establish a general latency improvement or field success
 rate. Production search order remains unchanged.
 
+### Changed Mapping During Preparation
+
+In an owned Linux kernel-NAT control, a peer's mapping changed while pool work
+waited for admission. The original observed address failed in both trials;
+authenticated return-path checking reached the new address in both trials,
+and both unchanged-address controls still passed. A wrong key received no reply.
+An authenticated but unanswered challenge on one socket did not prevent another
+socket from winning. A follow-up transferred generated data in both directions
+over DTLS/SCTP on the original RTC identities and adopted sockets. This verifies
+the changed-address mechanism, not an Internet success rate or audio/video
+performance. The [network model](./channel-network-design.md#reachability-and-repair)
+owns its authentication and adoption rules.
+
 ### Native NAT64 Assessment
 
 Native adds IPv6 aliases for numeric IPv4 UDP candidates through the SDK's public

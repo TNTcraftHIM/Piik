@@ -57,10 +57,10 @@ export class SourceFollowing {
   }
   waitingIds() { return new Set([...this.waitingSources()].map(([id]) => id)); }
 
-  sourceGone(id: string): void {
+  /** Asked for a source nothing plays here. Once it is gone: a followed record ends, and one the page left stays until the room names neither it nor a successor, taking no routes further. */
+  retireIfGone(id: string, state: ChannelSnapshot): void {
+    if (state.watchActivities.some(activity => activity.id === id)) return;
     const follow = this.intents.get(id)!;
-    // The source is gone and nothing plays it: a followed record ends. One the page left stays until the room
-    // names neither it nor a successor, and takes no routes further.
     if (follow.state === "followed" && !follow.confirmed) this.intents.delete(id);
     else delete follow.routes;
   }
@@ -168,6 +168,17 @@ export class SourceFollowing {
       value.preference = mode;
       delete value.routes;
     } else if (roomId) this.intents.set(id, { roomId, state: "followed", preference: mode });
+  }
+  /**
+   * A wait ends when its activity is gone, its room can no longer be followed, the room took back a subscription this
+   * page had, or a browser successor is both joined and playing here. The caller passes what it has just read.
+   */
+  settleWait(id: string, waiting: WaitingSource, seen: { present: boolean; joined: boolean; playing: boolean },
+    state: ChannelSnapshot, previous: ChannelSnapshot | undefined): boolean {
+    if (seen.present && canFollowInRoom(state, waiting.roomId) && (seen.joined || !previous?.watchSubscriptions.some(sub => sub.id === id))
+      && !(waiting.browser && seen.joined && seen.playing)) return false;
+    this.stopWaiting(id, waiting);
+    return true;
   }
   /** A successor no longer waits: what the page or the person chose for it stays while it is followed. */
   stopWaiting(id: string, { roomId, preference, routes }: WaitingSource): void {
