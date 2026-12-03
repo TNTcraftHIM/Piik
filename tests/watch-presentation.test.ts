@@ -577,11 +577,13 @@ describe("Webpage watch presentation", () => {
     expect(render(offline)).toMatch(/<button[^>]*aria-label="Watch"[^>]*disabled/);
     for (const owned of [true, false]) {
       const label = owned ? t("en", "screen.stopSharing", { title: source.title }) : "Leave watch together";
-      const action = (pending: boolean) => render({ ...offline, owned, subscribed: !owned, pending })
+      const action = (state: Partial<WatchStageSource>) => render({ ...offline, owned, subscribed: !owned, ...state })
         .match(new RegExp('<button[^>]*aria-label="' + label + '"[^>]*>'))?.[0];
-      expect(action(false)).toBeDefined();
-      expect(action(false)).not.toContain("disabled");
-      expect(action(true)).toContain("disabled");
+      expect(action({})).toBeDefined();
+      expect(action({})).not.toContain("disabled");
+      // A viewer can leave while playback loads: only the leave itself disables its control.
+      expect(action(owned ? { pending: true } : { leaving: true })).toContain("disabled");
+      if (!owned) expect(action({ pending: true })).not.toContain("disabled");
     }
     const program = render({ ...source, onAppWatch: undefined, originalPageAvailable: false });
     expect(program).not.toContain("Connect Piik App");
