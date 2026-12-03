@@ -57,7 +57,7 @@ interface NativeDiscoveryOptions {
   port?: number;
 }
 
-export function isLoopbackPage(): boolean {
+function isLoopbackPage(): boolean {
   return ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 }
 
@@ -158,16 +158,19 @@ async function discoverNative<T>(
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
+  const selectedPort = port ?? clientRuntimePort();
+  const callerOwnsWait = selectedPort !== null && waitForPermission && signal !== undefined;
   // Permission waiting is user-owned; the parallel scan has one network deadline.
   let timer: number | undefined;
-  const startDeadline = () => { timer ??= window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS); };
+  const startDeadline = () => {
+    if (!callerOwnsWait) timer ??= window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  };
   const permissionChanged = () => { if (permission?.state !== "prompt") startDeadline(); };
-  const awaitingPermission = permission?.state === "prompt";
+  const awaitingPermission = !callerOwnsWait && permission?.state === "prompt";
   try {
     if (awaitingPermission) permission.addEventListener("change", permissionChanged);
     permissionChanged();
     // An explicit launch stays with its App even when another approved App is faster.
-    const selectedPort = port ?? clientRuntimePort();
     const ports = selectedPort === null ? Array.from({
       length: NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1,
     }, (_, index) => NATIVE_CLIENT_PORT_START + index) : [selectedPort];
@@ -175,8 +178,7 @@ async function discoverNative<T>(
       const response = await fetch(`http://127.0.0.1:${port}/${path}`, {
         cache: "no-store",
         signal: controller.signal,
-        ...(isLoopbackPage() ? {} : { targetAddressSpace: "loopback" }),
-      } as RequestInit);
+      });
       startDeadline();
       if (!response.ok) throw new Error("Piik App discovery was not accepted");
       const body: unknown = await response.json();
@@ -190,6 +192,7 @@ async function discoverNative<T>(
       return read(body);
     }));
   } catch (error) {
+    if (signal?.aborted) return null;
     const incompatible = error instanceof AggregateError
       ? error.errors.find((failure) => failure instanceof NativeCompatibilityError)
       : undefined;
@@ -223,8 +226,7 @@ export async function notifyNativePresentation(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ language }),
     signal,
-    ...(isLoopbackPage() ? {} : { targetAddressSpace: "loopback" }),
-  } as RequestInit);
+  });
 }
 
 export class NativeClient {

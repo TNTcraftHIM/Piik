@@ -506,6 +506,8 @@ RunEvidence RunEncoder(const Adapter& adapter, const DeviceContext& device,
           SetU32(selected.codec.Get(), CODECAPI_AVEncCommonMeanBitRate,
                  kRateProbeBitRate, "codec-runtime-bitrate-low");
           profile.bit_rate = kRateProbeBitRate;
+          ValidateMediaTypes(selected.transform.Get(), profile);
+          ValidateCodecReadback(selected.codec.Get(), profile);
         } else if (frame == kRateProbeFrames * 2) {
           SetU32(selected.codec.Get(), CODECAPI_AVEncCommonMeanBitRate,
                  kBitRate, "codec-runtime-bitrate-high");

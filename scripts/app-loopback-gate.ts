@@ -67,7 +67,7 @@ async function browserHandshake(
           const probeTimer = setTimeout(() => probeController.abort(), 500);
           try {
             const response = await fetch("http://" + expected.host + ":" + port + "/health", {
-              cache: "no-store", signal: probeController.signal, targetAddressSpace: "loopback",
+              cache: "no-store", signal: probeController.signal,
             });
             if (!response.ok) continue;
             const health = await response.json();

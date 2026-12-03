@@ -5,7 +5,7 @@ import { discoverNativeHealth } from "../src/client/native/client";
 import { nativeHealthSchema, NATIVE_CLIENT_PROTOCOL } from "../src/client/native/wire";
 import { NATIVE_CLIENT_PORT_START } from "../src/client/native/discovery-ports";
 
-vi.mock("../src/client/native/client", () => ({ discoverNativeHealth: vi.fn(), isLoopbackPage: () => false }));
+vi.mock("../src/client/native/client", () => ({ discoverNativeHealth: vi.fn() }));
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 const health = nativeHealthSchema.parse({

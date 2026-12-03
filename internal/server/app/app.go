@@ -230,10 +230,10 @@ func (s *Server) Listen(ctx context.Context) (int, error) {
 	// Release the startup latch even when start panics, so a later Close
 	// cannot wait forever for startup to finish.
 	defer close(s.startupDone)
-	return s.start(ctx)
+	return s.start(ctx, net.ListenPacket)
 }
 
-func (s *Server) start(ctx context.Context) (int, error) {
+func (s *Server) start(ctx context.Context, listenPacket func(string, string) (net.PacketConn, error)) (int, error) {
 	if s.config.SFU != nil {
 		publicIP, err := resolveSFUPublicIP(ctx, s.config.SFU.PublicIP)
 		if err != nil {
@@ -266,13 +266,19 @@ func (s *Server) start(ctx context.Context) (int, error) {
 		}
 	}
 	if configuration := s.config.SFU; configuration != nil {
-		connection, listenErr := net.ListenPacket("udp4", net.JoinHostPort(configuration.ListenHost, strconv.Itoa(configuration.Port)))
+		connection, listenErr := listenPacket("udp4", net.JoinHostPort(configuration.ListenHost, strconv.Itoa(configuration.Port)))
 		if listenErr != nil {
 			_ = s.stopServing(ctx)
 			return 0, fmt.Errorf("Piik SFU listener failed: %w", listenErr)
 		}
 		factory := diagnostics.PionLoggerFactory()
-		s.mediaMux = forwarding.NewUDPMux(ice.UDPMuxParams{UDPConn: connection, Logger: factory.NewLogger("sfu-udp")})
+		mux, err := forwarding.NewUDPMux(ice.UDPMuxParams{UDPConn: connection, Logger: factory.NewLogger("sfu-udp")}, configuration.PublicIP)
+		if err != nil {
+			_ = connection.Close()
+			_ = s.stopServing(ctx)
+			return 0, fmt.Errorf("Piik SFU UDP mux: %w", err)
+		}
+		s.mediaMux = mux
 		settings := webrtc.SettingEngine{LoggerFactory: factory}
 		settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 		settings.SetICEUDPMux(s.mediaMux)

@@ -7,6 +7,10 @@ own behavior; research and Git/PRs own evidence and completed history.
 
 ## Now
 
+- [ ] **Native connection expiry with multiple local addresses (#568).** Confirm
+  the repaired App on the reporting setup. The local regression and Linux
+  socket controls passed; the issue remains open for the repaired package.
+  [#568](https://github.com/TNTcraftHIM/Piik/issues/568)
 - [ ] **Sharing-sound switch is disabled.** Trace the reported grey switch
   through source selection, Browser/App capability and approval state. The
   reporter's platform and capture source are unknown; distinguish unsupported
@@ -18,10 +22,6 @@ own behavior; research and Git/PRs own evidence and completed history.
 - [ ] **Release mirror platform integration.** Verify a supported way to create
   the platform's Release tag or trigger its immediate synchronization during
   publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
-- [ ] **Public invitation timeout feedback (#557).** Verify the App timeout
-  title and fixed public address guide link in the maintenance candidate, then
-  confirm both in the published build.
-  [#557](https://github.com/TNTcraftHIM/Piik/issues/557)
 - [ ] **Windows H.264 output negotiation (#452).** Verify the format-change
   handling on the reporter's Intel device, including startup and bitrate changes.
   The App diagnostic identifies `MF_E_TRANSFORM_STREAM_CHANGE`; preserve the

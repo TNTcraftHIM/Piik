@@ -26,7 +26,7 @@ export interface BrowserEncodingOutputSnapshot {
   timestamp: number;
 }
 
-type Queue = { producerId: string; frames: RTCEncodedVideoFrame[]; needKey: boolean; requestKey: () => Promise<void> };
+type Queue = { producerId: string; frames: RTCEncodedVideoFrame[]; needKey: boolean; requestKey: () => Promise<void>; onIncompatible: () => void };
 type Selection = { queue: Queue; onSelected: () => void; accept: (metadata: RTCEncodedVideoFrameMetadata) => boolean };
 // Bound pending encoded data; a lost dependency chain resumes on a fresh key.
 const MAX_QUEUED_FRAMES = 4;
@@ -82,11 +82,11 @@ export class BrowserEncodingOutput {
   }
 
   select(producerId: string, requestKey: () => Promise<void>, onSelected: () => void,
-    accept: Selection["accept"]): void {
+    accept: Selection["accept"], onIncompatible: () => void): void {
     if (this.abort.signal.aborted) return;
     this.epoch++;
     this.carrier = undefined;
-    this.pending = { queue: { producerId, frames: [], needKey: true, requestKey }, onSelected, accept };
+    this.pending = { queue: { producerId, frames: [], needKey: true, requestKey, onIncompatible }, onSelected, accept };
     debugEvent("encoding-pool", "selection-requested", { ...this.identity, producerId });
     if (!this.paused) this.request(this.pending.queue);
   }
@@ -194,6 +194,14 @@ export class BrowserEncodingOutput {
       const queue = selection?.queue ?? this.current, frame = queue?.frames.shift();
       if (!queue || !frame) return;
       this.carrier = undefined;
+      // The browser retains the producer's payload type on a copied frame.
+      const payloadType = frame.getMetadata().payloadType;
+      if (payloadType === undefined || payloadType !== own.getMetadata().payloadType) {
+        this.current = undefined;
+        this.pending = undefined;
+        queue.onIncompatible();
+        return;
+      }
       const copy = copyFrame(frame, own.timestamp);
       this.current = queue;
       this.raw = false;

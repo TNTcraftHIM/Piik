@@ -285,7 +285,7 @@ export class BrowserEncodingPool {
               member.pending = undefined;
               this.prune();
               return false;
-            });
+            }, () => this.fallback(member));
           }
         }
         continue;

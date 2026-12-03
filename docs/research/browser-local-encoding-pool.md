@@ -16,6 +16,11 @@ original producer. There is no ancestor cache or application quality ladder.
 
 The selected Chromium encoded-stream path copies the producer's payload, type
 and exposed codec metadata, assigning the outgoing carrier's RTP timestamp.
+This includes the producer's RTP payload type. Equal MIME, clock rate and fmtp
+do not establish that the child has the same payload mapping. Chrome 156 rejects
+payload-type changes through the frame-copy constructor. The output checks the
+actual producer and carrier frame at each shared write; an incompatible child
+returns to ordinary sending while healthy siblings retain their producer.
 Native scaling on a source clone bootstraps each carrier. After the first real
 producer frame, its existing sender switches to a CPU-resident 16x16 Canvas
 track driven by producer events. It does not first warm another full-size
