@@ -1504,7 +1504,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
             ),
             (
                 "commit-missing",
-                json!({"type":"commit_capture","publicationId":publication,"captureId":Uuid::new_v4()}),
+                json!({"type":"commit_prepared_capture","publicationId":publication,"captureId":Uuid::new_v4()}),
             ),
             (
                 "transfer-foreign",

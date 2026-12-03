@@ -358,6 +358,25 @@ test.each(["delete_message", "clear_history"] as const)("a channel ack leaves %s
   } finally { session.close(); }
 });
 
+test("an unknown Domain outcome ends only the matching writer deletion", async () => {
+  const { session, socket, peer } = await setup();
+  try {
+    await peer.history([message(1)]);
+    const operation = session.deleteMessage("first", 1, message(1).id).catch(error => error);
+    const request = await peer.next();
+    const reply = (roomId: string, type: string) => socket.receive({ type: "reply", roomId, requestId: request.requestId, result: { type } });
+    const pending = Symbol("pending");
+    const observe = () => Promise.race([operation, new Promise(resolve => setTimeout(() => resolve(pending), 0))]);
+    reply("first", "done");
+    reply("second", "future_result");
+    expect(await observe()).toBe(pending);
+    reply("first", "future_result");
+    expect(await observe()).toEqual(new Error("unknown_outcome"));
+    expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
+    expect(session.getSnapshot().messagesByRoom.first.map(row => row.seq)).toEqual([1]);
+  } finally { session.close(); }
+});
+
 test("a contradictory writer result rejects the pending deletion", async () => {
   const { session, peer } = await setup();
   try {
@@ -372,7 +391,7 @@ test("a contradictory writer result rejects the pending deletion", async () => {
 test("media cleanup follows the writer binding and keeps room history and independent file holders", async () => {
   const { session, peer } = await setup();
   const remove = vi.spyOn(session.attachments, "removeMessages");
-  const inlineImages = { pic: { data: "AAAA", mediaType: "image/png" as const, original: false, width: 1, height: 1 } };
+  const inlineImages = { pic: { data: "AAAA", mediaType: "image/png" as const, width: 1, height: 1 } };
   const photo = { ...message(1), inlineImages };
   try {
     await peer.history([photo], true);
@@ -880,7 +899,7 @@ test("unsupported peer signals preserve the socket and its pending command throu
     let settled = false;
     const saving = session.updateProfile({ name: "Next", avatar: null }).finally(() => { settled = true; });
     const request = socket.sent.at(-1)!;
-    const signal = (payload: unknown) => socket.receive({ type: "signal", pairId: "pair", fromSessionId: "z", requestId: request.requestId, payload });
+    const signal = (payload: unknown) => socket.receive({ type: "signal", pairId: "pair", requestId: request.requestId, payload });
     const delivered = vi.spyOn(ChannelMedia.prototype, "signal");
     signal({ udp: { type: "ready" } });
     signal({ udp: null });
@@ -919,7 +938,7 @@ test.each([
 ])("mixed Native and RTC signals retain invalid-response recovery", async payload => {
   const { session, socket } = await setup();
   try {
-    socket.receive({ type: "signal", pairId: "pair", fromSessionId: "z", payload });
+    socket.receive({ type: "signal", pairId: "pair", payload });
     expect(socket.readyState).toBe(3);
     expect(session.getSnapshot().error).toBe("invalid_response");
   } finally { session.close(); }
@@ -1383,13 +1402,14 @@ test("an unknown outcome retires only the addressed room request", async () => {
     const loading = session.loadLatestHistory("first"), page = await peer.next();
     const terminal = { role: "unknown_record" as const, sender: "host", recipient: "endpoint",
       bindingId: "binding", roomId: "first", requestId: seek.requestId };
-    socket.receive({ type: "reply", roomId: "first", requestId: page.requestId, result: { type: "future_result" } });
+    socket.receive({ type: "reply", roomId: "first", requestId: "unrelated-request", result: { type: "future_result" } });
     peer.deliver({ ...terminal, requestId: page.requestId, bindingId: "retired" });
     peer.deliver(terminal);
     await expect(seeking).rejects.toThrow("unknown_outcome");
     peer.page(page, [message(2)]);
     await loading;
     expect(session.getSnapshot().messagesByRoom.first[0].seq).toBe(2);
+    expect(session.getSnapshot().connection).toBe("connected");
   } finally { session.close(); }
 });
 
@@ -3640,7 +3660,7 @@ test.each([
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(),
       codec: expected === "auto" ? "h264" : expected } });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
@@ -3694,7 +3714,7 @@ test("Native capability catalog retains known choices without echoing future des
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     expect(await selecting).toMatchObject({ message: "capture_codec_unsupported" });
     expect(session.getSnapshot().appConnected).toBe(true);
-    expect(app.sent.some(command => command.type === "commit_retained_capture")).toBe(false);
+    expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
   } finally { session.close(); }
 });
@@ -4396,7 +4416,7 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
     vi.spyOn(app, "send").mockImplementation(data => {
       appSend(data); const command = JSON.parse(data);
       if (command.type === "prepare_capture") prepared(command);
-      if (command.type === "commit_retained_capture") {
+      if (command.type === "commit_prepared_capture") {
         committed(command);
         if (stage === "transfer") queueMicrotask(() => app.receive({ id: command.id, result: null }));
       }
@@ -4504,7 +4524,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     expect(old.stop).not.toHaveBeenCalled();
     state = { ...state, publications: [{ ...state.publications[0], sessionId: nativeSessionId }] };
     socket.receive({ type: "state", state }); coreReply();
-    const committing = await appCommand("commit_retained_capture");
+    const committing = await appCommand("commit_prepared_capture");
     expect(committing).toMatchObject({ publicationId: publication.id, captureId: firstCaptureId });
     const remoteControl = { mode: "ask", platform: "windows", canSetStopShortcut: false, requests: [] };
     app.receive({ type: "input_state", publicationId: publication.id, state: remoteControl });
@@ -4591,7 +4611,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     expect(session.sourceAudio(publication.id)?.canMute).toBe(true);
     expect(app.sent.at(-1)?.codecMode).toBe("vp8");
     appReply({ captureId: secondCaptureId, sessionId: nativeSessionId, codec: "vp8" });
-    const replacementCommit = await appCommand("commit_retained_capture");
+    const replacementCommit = await appCommand("commit_prepared_capture");
     expect(replacementCommit).toMatchObject({ publicationId: publication.id, captureId: secondCaptureId });
     if (outcome === "live") {
       const stalePolicy = session.inputPolicy(publication.id, "room");
@@ -5127,7 +5147,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     const captureId = crypto.randomUUID(), nativeSessionId = crypto.randomUUID();
     expect(app.sent.at(-1)?.codecMode).toBe("auto");
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     expect(app.sent.at(-1)).toMatchObject({ publicationId, captureId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
@@ -5381,7 +5401,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(session.getSnapshot().quality).toEqual(liveProfile);
     expect(session.getSnapshot().remoteControls.get(publicationId)).toBe(inputState);
     expect(app.sent.filter(command => command.type === "prepare_capture")).toHaveLength(3);
-    expect(app.sent.filter(command => command.type === "commit_retained_capture")).toHaveLength(1);
+    expect(app.sent.filter(command => command.type === "commit_prepared_capture")).toHaveLength(1);
     session.clearError();
 
     app.receive({ type: "capture_audio_failed", publicationId });
@@ -5446,7 +5466,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
         : undefined;
       const offCommand = app.sent.at(-1)!;
       app.receive({ id: prepare.id, result: { captureId: audioToken, sessionId: nativeSessionId, codec: "h264" } });
-      await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
+      await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
       expect(app.sent.at(-1)?.captureId).toBe(audioToken);
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       app.receive({ type: "capture_audio_state", publicationId, state: { sourceAudio: audio, microphone: disabledMicrophone } });
@@ -5516,7 +5536,7 @@ test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committe
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId: crypto.randomUUID(), sessionId: nativeSessionId, codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     const committed = app.sent.at(-1)!;
     const state = structuredClone(session.getSnapshot().state!);
     state.publications = [{ audience: [], id: publicationId, roomId: "first", sessionId: nativeSessionId, userId: "self", kind: "screen", source: { kind: "screen", name: null }, title: null,
@@ -5551,7 +5571,7 @@ test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committe
       resumed.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
     }
     expect(app.sent.filter(command => command.type === "prepare_capture")).toHaveLength(1);
-    expect(app.sent.filter(command => command.type === "commit_retained_capture")).toHaveLength(1);
+    expect(app.sent.filter(command => command.type === "commit_prepared_capture")).toHaveLength(1);
     expect(app.sent.some(command => command.type === "stop_capture" || command.type === "cancel_capture")).toBe(false);
     expect(session.getSnapshot().error).toBeNull();
   } finally { session.close(); }
@@ -5578,7 +5598,7 @@ test.each([
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId: oldCaptureId, sessionId: nativeSessionId, codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
@@ -5597,7 +5617,7 @@ test.each([
     expect(session.nativeCaptureRequest("first", fixtureScreen)?.publicationId).toBe(publicationId);
     expect(app.sent.some(command => command.type === "stop_capture" || command.type === "cancel_capture")).toBe(false);
     app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_retained_capture", captureId }));
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId }));
     const previousWatch = socket.sent.findLast(command => command.type === "subscribe")!.requestId;
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => {
@@ -5714,7 +5734,7 @@ test.each(["native", "obs", "refused"] as const)("committed %s capture retires o
       await opening;
       app.receive({ type: "external_input_state", publicationId: prepare.publicationId, state: "prepared", captureId, sessionId, codec: "h264" });
     }
-    const commit = await command(app, source === "native" ? "commit_retained_capture" : "commit_capture");
+    const commit = await command(app, "commit_prepared_capture");
     app.receive({ id: commit.id, result: null });
     const preview = await command(socket, "subscribe");
     socket.receive({ type: "reply", requestId: preview.requestId, result: { type: "error", code: "room_unavailable" } });
@@ -5750,7 +5770,7 @@ test.each(["accepted", "rejected", "replaced"] as const)("successor stop follows
     const running = session.startNativeScreen("first", targetShare, { target, audio: false, showCaptureBorder: false });
     const command = await prepare;
     const captureId = crypto.randomUUID();
-    const commit = nextSocketCommand(app, "commit_retained_capture");
+    const commit = nextSocketCommand(app, "commit_prepared_capture");
     app.receive({ id: command.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
     app.receive({ id: (await commit).id, result: null });
     await running;
@@ -5857,9 +5877,9 @@ test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserve
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       socket.receive({ type: "reply", requestId: stop.requestId, result: { type: "done" } });
       await stopping;
-      expect(app.sent.some(command => command.type === "commit_capture")).toBe(false);
+      expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
     } else {
-      const committing = nextSocketCommand(app, "commit_capture");
+      const committing = nextSocketCommand(app, "commit_prepared_capture");
       app.receive(ready);
       const stop = nextSocketCommand(socket, "stop_watch");
       app.receive({ id: (await committing).id, result: null });
@@ -5895,7 +5915,7 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
     const preparing = nextSocketCommand(app, "prepare_capture");
     const capture = session.startNativeScreen("first", fixtureAdd, { target: { kind: "display", sourceId: "1", title: "Display" }, audio: false, showCaptureBorder: false });
     const prepare = await preparing;
-    const committing = nextSocketCommand(app, "commit_retained_capture");
+    const committing = nextSocketCommand(app, "commit_prepared_capture");
     app.receive({ id: prepare.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
     const nativePreview = nextSocketCommand(socket, "subscribe");
     app.receive({ id: (await committing).id, result: null });
@@ -5943,7 +5963,7 @@ test("Native encoding edits report the exact App capture result and disregard a 
     const captureId = crypto.randomUUID(), id = fixtureAdd.id;
     const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false });
     reply((await command("prepare_capture")).id, { captureId, sessionId: crypto.randomUUID(), codec: "h264" });
-    reply((await command("commit_retained_capture")).id);
+    reply((await command("commit_prepared_capture")).id);
     await starting;
     expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", editable: false });
     await expect(session.setScreenCodec(id, "vp8")).rejects.toThrow("capture_unavailable");
@@ -5994,18 +6014,15 @@ test.each(["supported", "unsupported", "capture_cancelled", "malformed"] as cons
     const publicationId = app.sent.at(-1)!.publicationId as string;
     const captureId = crypto.randomUUID();
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_retained_capture", publicationId, captureId }));
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", publicationId, captureId }));
     const commit = app.sent.at(-1)!;
     expect(socket.sent.some(command => command.type === "subscribe")).toBe(false);
-    if (outcome === "unsupported") {
-      app.receive({ id: commit.id, error: "unsupported" });
-      await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", publicationId, captureId }));
-    } else if (outcome !== "supported") {
+    if (outcome !== "supported") {
       app.receive(outcome === "malformed" ? { id: commit.id, result: {} } : { id: commit.id, error: outcome });
       await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("cancel_capture"));
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       expect(await starting).toBeInstanceOf(Error);
-      expect(app.sent.some(command => command.type === "commit_capture")).toBe(false);
+      expect(app.sent.filter(command => command.type === "commit_prepared_capture")).toHaveLength(1);
       expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(false);
       expect(socket.sent.some(command => command.type === "subscribe")).toBe(false);
       return;
@@ -6058,7 +6075,7 @@ test("cancelling Native selection allows a new preparation before the old App re
     app.receive({ id: first.id, result: { captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" } });
     const captureId = crypto.randomUUID();
     app.receive({ id: second.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_retained_capture", captureId }));
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId }));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
@@ -6197,7 +6214,7 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
     app.receive({ type: "external_input_state", publicationId, state: "prepared", captureId, sessionId, codec });
     if (codec === "av1") {
       await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("cancel_external_input"));
-      expect(app.sent.some(command => command.type === "commit_capture")).toBe(false);
+      expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
       app.receive({ type: "external_input_state", publicationId, state: "closed" });
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       await vi.waitFor(() => expect(session.getSnapshot().error).toBe("capture_codec_unsupported"));
@@ -6205,7 +6222,7 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
       expect(session.getSnapshot().appConnected).toBe(true);
       return;
     }
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     expect(app.sent.at(-1)).toMatchObject({ publicationId, captureId });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(watch).toHaveBeenCalledWith(publicationId, "first", expect.any(AbortSignal)));
@@ -6245,7 +6262,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
     if (source === "camera") {
       const captureId = crypto.randomUUID(), sessionId = crypto.randomUUID();
       app.receive({ type: "external_input_state", publicationId, state: "prepared", captureId, sessionId, codec: "h264" });
-      const committing = await command("commit_capture");
+      const committing = await command("commit_prepared_capture");
       app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "h264" });
       app.receive({ id: committing.id, result: null });
       await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
@@ -6257,7 +6274,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       const result = starting.catch(error => error);
       const preparing = await command("prepare_capture");
       app.receive({ id: preparing.id, result: { captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" } });
-      const committing = await command("commit_retained_capture");
+      const committing = await command("commit_prepared_capture");
       // Native retires the old OBS permit before replying to the committed capture.
       app.receive({ type: "external_input_state", publicationId, state: "closed" });
       app.receive({ id: committing.id, result: null });
@@ -6304,7 +6321,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
       app.receive({ type: "external_input_state", publicationId, state: "prepared", captureId, sessionId, codec: "h264" });
       await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "transfer_source", publicationId, toSessionId: sessionId }));
       socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
-      const committing = await command("commit_capture");
+      const committing = await command("commit_prepared_capture");
       app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "h264" });
       app.receive({ id: committing.id, result: null });
       await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
@@ -6368,7 +6385,7 @@ test.each([false, true])("next capture uses current preferences with an OBS perm
     expect(session.externalInput("first", fixtureScreen)).toEqual(permission);
     expect(session.getSnapshot().state?.publications).toHaveLength(0);
     expect(session.nativeCaptureSelection("first", fixtureScreen)).toBeUndefined();
-    expect(app.sent.some(command => command.type === "commit_retained_capture")).toBe(false);
+    expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
   } finally { session.close(); await capture?.catch(() => {}); }
 });
 
@@ -6387,7 +6404,7 @@ test("arming OBS preserves the current capture controls until the external sourc
     const request = app.sent.at(-1)!, publicationId = request.publicationId as string;
     const sessionId = crypto.randomUUID(), original = crypto.randomUUID();
     app.receive({ id: request.id, result: { captureId: original, sessionId, codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     app.receive({ id: app.sent.at(-1)!.id, result: null }); await starting;
     app.receive({ type: "capture_audio_state", publicationId, state: { sourceAudio: true,
       microphone: { enabled: true, deviceId: "owned-microphone", volume: 1 } } });
@@ -6410,7 +6427,7 @@ test("arming OBS preserves the current capture controls until the external sourc
     expect(session.setScreenQuality(publicationId, QUALITY_PROFILES["1080p60"])).toBe(editing);
     const external = crypto.randomUUID();
     app.receive({ type: "external_input_state", publicationId, state: "prepared", captureId: external, sessionId, codec: "h264" });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: true, available: true, canMute: true });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.sourceMicrophone(publicationId)).toMatchObject({ enabled: false, available: false }));
@@ -8081,7 +8098,7 @@ test("retained source content and availability follow the current authenticated 
     expect(remove).not.toHaveBeenCalledWith(key, attachment);
     expect(remove).toHaveBeenCalledWith(changedKey, { ...attachment, id: changedId });
     await peer.history([{ ...message(1), attachments: [{ ...attachment, sha256: "b".repeat(64) }] }]);
-    expect(session.attachments.originalAvailability(key, attachment, false)).toBeUndefined();
+    expect(session.attachments.originalAvailability(key, attachment)).toBeUndefined();
     await expect(session.attachments.content(key, attachment, new AbortController().signal)).rejects.toThrow("attachment_unavailable");
   } finally { session.close(); }
 });
@@ -8870,7 +8887,7 @@ test.each(["decoded", "shown"])("a watched screen follows the subscription, sele
     const video = remoteTrack("video"), stream = remoteStream("screen-stream", [video]);
     let frames = 0;
     pc.receivers = [{ track: video, getStats: async () => decodedReport(frames) } as RTCRtpReceiver];
-    socket.receive({ type: "signal", pairId: "pair", fromSessionId: "z", payload: { exchangeId: crypto.randomUUID(),
+    socket.receive({ type: "signal", pairId: "pair", payload: { exchangeId: crypto.randomUUID(),
       description: { type: "offer", sdp: stream.id }, tracks: [{ flowId: flow.id, streamId: stream.id }] } });
     await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe(stream.id));
     pc.ontrack?.({ streams: [stream] });
@@ -11072,7 +11089,7 @@ test.each(["offer", "answer"] as const)("resumed Welcome recovers offline ICE fo
     vi.spyOn(pc, "createAnswer").mockResolvedValue({ type: "answer", sdp });
   }
   const signals = (wire: ChannelSocket) => wire.sent.filter(c => c.type === "signal").map(c => c.payload as ChannelSignal);
-  const receive = (wire: ChannelSocket, payload: ChannelSignal) => wire.receive({ type: "signal", pairId, fromSessionId: peerId, payload });
+  const receive = (wire: ChannelSocket, payload: ChannelSignal) => wire.receive({ type: "signal", pairId, payload });
   const candidate = {candidate: "candidate:base 1 udp 1 192.0.2.1 50000 typ host", sdpMid: "data", usernameFragment: "current"};
   try {
     local.onnegotiationneeded!();
@@ -11656,7 +11673,7 @@ test.each([
     const [pc] = RoomPeerConnection.instances;
     pc.connected();
     const voice = remoteStream("voice-stream", [remoteTrack("audio")]);
-    socket.receive({ type: "signal", pairId: "pair", fromSessionId: "z-voice", payload: {
+    socket.receive({ type: "signal", pairId: "pair", payload: {
       exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "voice offer" }, tracks: [{ flowId: "voice-flow", streamId: voice.id }],
     } });
     await vi.waitFor(() => expect(pc.remoteDescription).not.toBeNull());
@@ -11731,7 +11748,7 @@ test("a pending room channel during a transient disconnect preserves voice on th
     const [pc] = RoomPeerConnection.instances;
     const audio = remoteTrack("audio"), voice = remoteStream("voice-stream", [audio]);
     pc.connected();
-    socket.receive({ type: "signal", pairId, fromSessionId: peerId, payload: {
+    socket.receive({ type: "signal", pairId, payload: {
       exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "voice offer" }, tracks: [{ flowId, streamId: voice.id }],
     } });
     await vi.advanceTimersByTimeAsync(2000);
@@ -13052,7 +13069,7 @@ test.each(["backup", "copy", "copy-with-settings"] as const)("%s without file or
   const hash = new core.AttachmentHash(); hash.update(new TextEncoder().encode("GIF89a"));
   const attachment = { id: crypto.randomUUID(), name: "owned.gif", size: 6, mediaType: "image/gif" as const, sha256: hash.finish() };
   Object.assign(row, { id: crypto.randomUUID(), userId: crypto.randomUUID(), archivedAuthorName: "Archived author", attachments: [attachment],
-    inlineImages: { [attachment.id]: { data: btoa("GIF89a"), mediaType: "image/gif", original: true, width: 1, height: 1 } } });
+    inlineImages: { [attachment.id]: { data: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", mediaType: "image/gif", width: 1, height: 1 } } });
   const rows = [row, { ...row, id: crypto.randomUUID(), seq: 2, nonce: "second-send", text: "Older and recent rows both remain" }];
   const readRows = vi.fn(() => (async function* () { yield* rows; })());
   Object.defineProperty(snapshot, "rows", { get: readRows });
@@ -14068,7 +14085,7 @@ test("history missing image coverage rejects the pending read and preserves the 
   const { session, peer } = await setup();
   try {
     const photo = { ...message(2), inlineImages: { image: {
-      data: btoa("GIF89a"), mediaType: "image/gif" as const, original: false, width: 1, height: 1,
+      data: btoa("GIF89a"), mediaType: "image/gif" as const, width: 1, height: 1,
     } } };
     await peer.history([message(1), photo]);
     const loading = session.loadLatestHistory("first");
@@ -14087,7 +14104,7 @@ test("image-heavy reading windows stay bounded while older records remain reacha
   const { session, peer } = await setup(1000);
   const bytes = Buffer.alloc(64 * 1024).toString("base64");
   const picture = (seq: number) => ({ ...message(seq), inlineImages: { image: {
-    data: bytes, mediaType: "image/png" as const, original: true, width: 640, height: 480,
+    data: bytes, mediaType: "image/png" as const, width: 640, height: 480,
   } } });
   try {
     for (let seq = 1; seq <= 60; seq++) peer.live(picture(seq));
@@ -17352,7 +17369,7 @@ test("review capability downgrade retains active Native source and resets a diff
     const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture")); const publicationId=app.sent.at(-1)!.publicationId;
     app.receive({id:app.sent.at(-1)!.id,result:{captureId:crypto.randomUUID(),sessionId:crypto.randomUUID(),codec:"h264"}});
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture")); app.receive({id:app.sent.at(-1)!.id,result:null}); await starting;
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture")); app.receive({id:app.sent.at(-1)!.id,result:null}); await starting;
     const selection=session.nativeCaptureSelection("first", fixtureAdd); expect(selection?.current).toBe(true);
     await expect(list(app,{...weak,sources:[],codecs:[]})).resolves.toEqual({...weak,sources:[],codecs:[]});
     expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual(selection); expect(app.sent.some(c=>c.type==="stop_capture")).toBe(false);
@@ -17392,7 +17409,7 @@ test("review pending Native picker disconnect retires only that attempt and a ne
     const reconnect=session.activateApp();await vi.waitFor(()=>expect(ChannelSocket.current).not.toBe(app));const next=ChannelSocket.current;await connect(next);await reconnect;
     const listing2=session.nativeSources();await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("targets"));next.receive({id:next.sent.at(-1)!.id,result:catalog});await listing2;
     const retry=session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false });await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("prepare_capture"));next.receive({id:next.sent.at(-1)!.id,result:{captureId:crypto.randomUUID(),sessionId:crypto.randomUUID(),codec:"h264"}});
-    await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("commit_retained_capture"));next.receive({id:next.sent.at(-1)!.id,result:null});await retry;
+    await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("commit_prepared_capture"));next.receive({id:next.sent.at(-1)!.id,result:null});await retry;
     expect(session.nativeCaptureSelection("first", fixtureAdd)).toMatchObject({target,current:true});expect(session.getSnapshot().error).toBeNull();
   } finally{session.close();}
 });
@@ -18034,7 +18051,7 @@ test.each(["remote-description", "local-answer", "room-channel", "input-channel"
     const [old, healthy] = RoomPeerConnection.instances;
     old.connected(); healthy.connected();
     const retained = remoteStream("healthy-voice-stream", [remoteTrack("audio")]);
-    socket.receive({ type: "signal", pairId: "healthy", fromSessionId: "z-healthy", payload: {
+    socket.receive({ type: "signal", pairId: "healthy", payload: {
       exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "owned healthy offer" }, tracks: [{ flowId: "healthy-flow", streamId: retained.id }],
     } });
     await vi.waitFor(() => expect(healthy.remoteDescription).not.toBeNull());
@@ -18074,7 +18091,7 @@ test.each(["remote-description", "local-answer", "room-channel", "input-channel"
     if (stage === "remote-description" || stage === "local-answer") {
       vi.spyOn(rejoined, stage === "remote-description" ? "setRemoteDescription" : "setLocalDescription")
         .mockRejectedValueOnce(new DOMException("SDP unavailable after rejoin", "OperationError"));
-      socket.receive({ type: "signal", pairId: "rejoined", fromSessionId: "z-rejoined", payload: {
+      socket.receive({ type: "signal", pairId: "rejoined", payload: {
         exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "owned rejoin offer" }, tracks: [],
       } });
     }
@@ -18314,7 +18331,7 @@ test("cancelling an armed OBS B retains the exact active Native capture A", asyn
       captureId = crypto.randomUUID(),
       nativeSession = crypto.randomUUID();
     app.receive({ id: request.id, result: { captureId, sessionId: nativeSession, codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_retained_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await sharing;
     const opening = session.startExternalScreen("first", fixtureScreen);
@@ -18379,7 +18396,7 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
       sessionId: nativeSession,
       codec: "h264",
     });
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_capture"));
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     app.receive({
       type: "external_input_state",
@@ -18399,7 +18416,7 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
       sessionId: nativeSession,
       codec: "h264",
     });
-    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", captureId: b }));
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId: b }));
     const committing = app.sent.at(-1)!;
     const commandCount = app.sent.length;
     await session.cancelExternalScreen("first", fixtureScreen);
@@ -18428,6 +18445,12 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
     expect(app.sent.at(-1)).toMatchObject({ type: "capture_paused", captureId: a });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await controls;
+    app.receive({ type: "external_input_state", publicationId, state: "future-input-phase", captureId: a });
+    expect(session.externalInput("first", fixtureScreen)).toMatchObject({ state: "error", error: "unknown_outcome", captureId: undefined });
+    expect(linked.captureId(publicationId)).toBeUndefined();
+    expect(session.getSnapshot().appConnected).toBe(true);
+    app.receive({ type: "external_input_state", publicationId, state: "live", captureId: a, sessionId: nativeSession, codec: "h264" });
+    expect(linked.captureId(publicationId)).toBe(a);
   } finally {
     session.close();
   }
@@ -18457,7 +18480,7 @@ test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
       await vi.waitFor(() => expect(picker).toHaveBeenCalled());
       const captureId = crypto.randomUUID(), sessionId = crypto.randomUUID();
       app.receive({ type: "external_input_state", publicationId, state: "prepared", captureId, sessionId, codec: "h264" });
-      expect(app.sent.some(command => command.type === "commit_capture")).toBe(false);
+      expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
       if (outcome === "use browser") {
         const stream = remoteStream("chosen", [remoteTrack("video")]);
         choose(stream);
@@ -18474,7 +18497,7 @@ test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
         dismiss(new DOMException("Cancelled", "NotAllowedError"));
         await selecting;
         if (outcome !== "retire OBS") {
-          await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", captureId }));
+          await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId }));
           app.receive({ type: "external_input_state", publicationId, state: "live", captureId, sessionId, codec: "h264" });
           app.receive({ id: app.sent.at(-1)!.id, result: null });
           await vi.waitFor(() => expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false));
@@ -18483,7 +18506,7 @@ test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
         }
       }
       expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
-      expect(app.sent.some(command => command.type === "commit_capture")).toBe(false);
+      expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
     } finally { session.close(); }
   },
 );
@@ -18531,7 +18554,7 @@ test.each(["cancel screen", "reject then OBS ready", "OBS ready then reject"] as
       app.receive({ id: preparing.id, error: "capture_pending" });
       await rejected;
       if (order === "reject then OBS ready") app.receive(ready);
-      await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", captureId: ready.captureId }));
+      await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId: ready.captureId }));
       app.receive({ ...ready, state: "live" });
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       await vi.waitFor(() => expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false));
@@ -18577,7 +18600,7 @@ test("explicit OBS input cancellation leaves a different Native screen preparati
     await cancelling;
     const captureId = crypto.randomUUID();
     app.receive({ id: preparing.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
-    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_retained_capture", captureId }));
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId }));
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await selecting;
     expect(session.nativeCaptureSelection("first", fixtureScreen)).toMatchObject({ target, current: true });
@@ -18667,7 +18690,7 @@ test("OBS commit blocks candidate cancellation across both source-transfer confi
         ],
       },
     });
-    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_capture", captureId: b }));
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId: b }));
     const commit = app.sent.at(-1)!;
     const beforeCancel = {
       stage: "Core-confirmed-App-pending",
@@ -18778,7 +18801,7 @@ test("external commit failure retires its committing selection while preserving 
     expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false);
     expect(video.stop).not.toHaveBeenCalled();
     expect(session.getSnapshot().streams.get(publication.id)).toBe(stream);
-    expect(app.sent.some((c) => c.type === "commit_capture")).toBe(false);
+    expect(app.sent.some((c) => c.type === "commit_prepared_capture")).toBe(false);
     expect(socket.sent.some((c) => c.type === "unpublish")).toBe(false);
     expect(session.getSnapshot().appConnected).toBe(true);
   } finally {
@@ -19270,7 +19293,7 @@ test("records flow reports and plan retirement with nothing switched on", async 
     pc.connected();
     const video = remoteTrack("video"), stream = remoteStream("private-stream", [video]);
     pc.receivers = [{ track: video, getStats: async () => decodedReport(1) } as RTCRtpReceiver];
-    socket.receive({ type: "signal", pairId, fromSessionId: source, payload: { exchangeId: crypto.randomUUID(),
+    socket.receive({ type: "signal", pairId, payload: { exchangeId: crypto.randomUUID(),
       description: { type: "offer", sdp: "private-sdp" }, tracks: [{ flowId, streamId: stream.id }] } });
     await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("private-sdp"));
     pc.ontrack?.({ streams: [stream] });
@@ -20397,7 +20420,7 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
       const prepare = await preparing;
       expect(prepare.publicationId).toBe(adding.id);
       const captureId = crypto.randomUUID();
-      const committing = nextSocketCommand(app, "commit_retained_capture");
+      const committing = nextSocketCommand(app, "commit_prepared_capture");
       app.receive({ id: prepare.id, result: { captureId, sessionId: nativeSessionId, codec: "h264" } });
       const previewing = nextSocketCommand(socket, "subscribe");
       app.receive({ id: (await committing).id, result: null });
@@ -20514,7 +20537,7 @@ test("an idle App connection survives a site outage and starts a capture under a
     });
     const prepare = await preparing;
     const captureId = crypto.randomUUID();
-    const committing = nextSocketCommand(app, "commit_retained_capture");
+    const committing = nextSocketCommand(app, "commit_prepared_capture");
     app.receive({ id: prepare.id, result: { captureId, sessionId: nativeId, codec: "h264" } });
     const previewing = nextSocketCommand(replacement, "subscribe");
     app.receive({ id: (await committing).id, result: null });
@@ -20943,5 +20966,30 @@ test("a player installed after automatic fallback keeps its own route provenance
     await vi.waitFor(() => expect(replacement).toBeDefined());
     await replacement;
     expect(session.getSnapshot().watchPlayers.get(activity.id)).toMatchObject({ mode: "direct", fallbackFrom: null });
+  } finally { session.close(); }
+});
+test.each(["reply", "older"])("a %s navigation waiting for cancelled automatic history cannot cross a room rebind", async kind => {
+  const { session, socket, peer } = await setup(1);
+  try {
+    await peer.history([message(5)], true);
+    await peer.history([message(4)], true, true);
+    const sending = session.sendMessage("first", "Hello 6"), chat = await peer.next();
+    peer.reply(chat, { type: "confirmed", message: message(6), inserted: true });
+    await sending;
+    await peer.next(); // The automatic latest read is in flight.
+
+    const navigating = (kind === "reply" ? session.loadMessage("first", 2) : session.loadHistory("first"))
+      .then(() => null, error => error);
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.rooms[0].delivery!.bindingId = "new-history-owner";
+    socket.receive({ type: "state", state });
+    const browse = socket.sent.findLast(command => command.type === "browse" && command.active)!;
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has("history:first")).toBe(false));
+    expect(await navigating).toMatchObject({ name: "AbortError" });
+    socket.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
+    const fresh = await peer.next();
+    expect(fresh).not.toHaveProperty("before");
+    peer.page(fresh, [message(9)], false, 9, "new-history-owner");
+    await vi.waitFor(() => expect(session.getSnapshot().messagesByRoom.first).toEqual([message(9)]));
   } finally { session.close(); }
 });

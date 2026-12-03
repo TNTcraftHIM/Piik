@@ -55,7 +55,7 @@ use piik_channel_native::{
     capture::{CaptureOptions, EncodingExecution, Settings, Target, VideoCodecMode},
     input::{Desktop, Mode, SourceView},
     peer::{
-        CaptureAudio, CaptureLease, CaptureLifetime, ExternalLease, SourceAudioSettings, SourceAudioState,
+        CaptureAudio, CaptureLease, ExternalLease, SourceAudioSettings, SourceAudioState,
         SourceMicrophoneSettings,
     },
     session::{self, CaptureEdit, HostCommand, Hosting, OpenRoom},
@@ -981,7 +981,6 @@ async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
     launcher_view(&app).await.map(Json).map_err(operation_failure)
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SaveBookmark {
     id: Option<Uuid>,
     origin: String,
@@ -1091,7 +1090,6 @@ async fn verify_site(origin: &str) -> std::result::Result<(), (StatusCode, Json<
     if expected.is_empty() { Ok(()) } else { Err(mismatch()) }
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct OpenWindow {
     url: String,
 }
@@ -1159,7 +1157,6 @@ async fn reset_website_permissions(
         .map_err(operation_failure)
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Approval {
     site: String,
     allowed: bool,
@@ -1217,7 +1214,6 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
     ))
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Startup {
     site: String,
 }
@@ -1386,11 +1382,7 @@ enum Operation {
         #[serde(default)]
         show_capture_border: bool,
     },
-    CommitRetainedCapture {
-        publication_id: Uuid,
-        capture_id: Uuid,
-    },
-    CommitCapture {
+    CommitPreparedCapture {
         publication_id: Uuid,
         capture_id: Uuid,
     },
@@ -1961,19 +1953,11 @@ async fn connection(
                             Err(error) => Err(error),
                         }
                     }
-                    Operation::CommitCapture {
-                        publication_id,
-                        capture_id,
-                    }
-                    | Operation::CommitRetainedCapture {
+                    Operation::CommitPreparedCapture {
                         publication_id,
                         capture_id,
                     } => {
-                        let lifetime = match request.operation {
-                            Operation::CommitRetainedCapture { .. } => CaptureLifetime::PageControl,
-                            _ => CaptureLifetime::NetworkSession,
-                        };
-                        match captures.commit(&request.id, publication_id, capture_id, lifetime) {
+                        match captures.commit(&request.id, publication_id, capture_id) {
                             Ok(()) => continue,
                             Err(error) => Err(error),
                         }
@@ -3430,7 +3414,7 @@ mod lifecycle_tests {
         let removed = client.delete(format!("{endpoint}/{old_id}")).header("Origin", &local)
             .send().await.unwrap();
         assert_eq!(removed.status(), StatusCode::OK);
-        let create = json!({"origin":remote,"name":"  Friend  "});
+        let create = json!({"origin":remote,"name":"  Friend  ","displayHint":"compact"});
         for method in [
             reqwest::Method::GET,
             reqwest::Method::POST,

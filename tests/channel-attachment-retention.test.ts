@@ -19,7 +19,6 @@ let delivery = fakeDelivery();
 
 const attachment: ChannelAttachment = { id: "image", name: "image.gif", size: 6, mediaType: "image/gif", sha256: "a".repeat(64) };
 const key = { roomId: "room", messageSeq: 1, attachmentId: attachment.id };
-const inlineImage = { data: btoa("GIF89a"), mediaType: "image/gif" as const, original: true, width: 1, height: 1 };
 const message: ChannelMessage = { id: "message", seq: 1, userId: "self", time: 1, text: "", attachments: [attachment] };
 
 test("retention cancels the source when permission is withdrawn while reading", async () => {
@@ -73,7 +72,7 @@ test("reader observations batch by room, match the current binding and clear the
   const { files, room, update, command, observations } = setupObservations();
   const retain = vi.spyOn(FileStore.prototype, "retain");
   const second = { ...key, messageSeq: 2 }, overflow = { ...key, messageSeq: 3 };
-  const availability = (fileKey = key) => files.originalAvailability(fileKey, attachment, false);
+  const availability = (fileKey = key) => files.originalAvailability(fileKey, attachment);
   try {
     const release = files.observe(key), releaseDuplicate = files.observe(key);
     const releaseSecond = files.observe(second), releaseOverflow = files.observe(overflow);
@@ -127,7 +126,7 @@ test("all 401 visible files share one observation and its last key follows the m
     expect(observations()).toHaveLength(1);
     expect(observation.keys).toEqual(keys.map(file => [file.messageSeq, file.attachmentId]));
     update({ fileAvailability: { observationId: observation.observationId, available: keys.map(file => file === keys.at(-1)) } });
-    expect(files.originalAvailability(keys[400], attachment, false)).toBe(true);
+    expect(files.originalAvailability(keys[400], attachment)).toBe(true);
     release.forEach(release => release());
     await Promise.resolve();
     expect(observations().map(observation => observation.keys.length)).toEqual([401, 0]);
@@ -145,7 +144,7 @@ test("a rejected replacement restores the previous file observation", async () =
     files.observe({ ...key, messageSeq: 2 });
     await vi.waitFor(() => {
       expect(observations()).toHaveLength(2);
-      expect(files.originalAvailability(key, attachment, false)).toBe(true);
+      expect(files.originalAvailability(key, attachment)).toBe(true);
     });
   } finally { files.reset(); }
 });
@@ -157,15 +156,15 @@ test("reader observations are unknown without a detailed room or online host and
     update({ historyLineage: undefined });
     await Promise.resolve();
     expect(observations()).toEqual([]);
-    expect(files.originalAvailability(key, attachment, false)).toBeUndefined();
+    expect(files.originalAvailability(key, attachment)).toBeUndefined();
     update();
     await Promise.resolve();
     const [request] = observations();
     const fileAvailability = { observationId: request.observationId, available: [false] };
     update({ fileAvailability });
-    expect(files.originalAvailability(key, attachment, false)).toBe(false);
+    expect(files.originalAvailability(key, attachment)).toBe(false);
     update({ available: false, fileAvailability });
-    expect(files.originalAvailability(key, attachment, false)).toBeUndefined();
+    expect(files.originalAvailability(key, attachment)).toBeUndefined();
 
     update({ reading: false });
     release();
@@ -196,21 +195,17 @@ test("reader observations resume with a fresh identity after reconnecting to the
 test("local originals remain available when the host is offline", async () => {
   const { files, update } = setupObservations();
   let visibleAvailability: boolean | undefined;
-  files.subscribe(() => { visibleAvailability = files.originalAvailability(key, attachment, false); });
+  files.subscribe(() => { visibleAvailability = files.originalAvailability(key, attachment); });
   const file = new File(["GIF89a"], attachment.name);
   const signal = new AbortController().signal;
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("quota"));
   try {
     files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file }]);
     update({ available: false });
-    expect(files.originalAvailability(key, attachment, false)).toBe(true);
-    expect(files.originalAvailability(key, { ...attachment, sha256: "b".repeat(64) }, false)).toBeUndefined();
+    expect(files.originalAvailability(key, attachment)).toBe(true);
+    expect(files.originalAvailability(key, { ...attachment, sha256: "b".repeat(64) })).toBeUndefined();
     await expect(files.content(key, attachment, signal)).resolves.toBe(file);
 
-    const inlineKey = { ...key, messageSeq: 2 };
-    expect(files.originalAvailability(inlineKey, attachment, true)).toBe(true);
-    const inline = await files.content(inlineKey, attachment, signal, inlineImage);
-    expect(await inline.text()).toBe("GIF89a");
     expect(visibleAvailability).toBe(true);
     update({ available: false, can: [] });
     expect(visibleAvailability).toBeUndefined();
@@ -238,7 +233,7 @@ test("a pending peer read follows the committed copy and withdraws an unreadable
   const command = vi.fn(async (_command: ChannelCommand) => {}), files = setup(command);
   const original = new File(["GIF89a"], attachment.name), copy = new File(["GIF89a"], attachment.name);
   let visibleAvailability: boolean | undefined;
-  files.subscribe(() => { visibleAvailability = files.originalAvailability(key, attachment, false); });
+  files.subscribe(() => { visibleAvailability = files.originalAvailability(key, attachment); });
   let rejectRead!: (reason: Error) => void, commit!: () => void;
   const slice = new Blob();
   const readOriginal = vi.spyOn(slice, "arrayBuffer").mockImplementation(() => new Promise((_, reject) => { rejectRead = reject; }));
@@ -278,11 +273,12 @@ test("confirmed message removal discards its retained copy and blocks stale atta
   files.update("endpoint", { domainId: "domain", userId: "self" }, [],
     [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[]);
   try {
-    await expect(files.content(key, attachment, new AbortController().signal, inlineImage)).resolves.toBeInstanceOf(File);
+    files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: entry.file }]);
+    await expect(files.content(key, attachment, new AbortController().signal)).resolves.toBeInstanceOf(File);
     removed.add(key.messageSeq);
     files.removeMessages(key.roomId, seq => removed.has(seq));
     expect(drop).toHaveBeenCalledOnce();
-    await expect(files.content(key, attachment, new AbortController().signal, inlineImage)).rejects.toThrow("attachment_unavailable");
+    await expect(files.content(key, attachment, new AbortController().signal)).rejects.toThrow("attachment_unavailable");
     await expect(files.retained(key.roomId)).resolves.toEqual([sibling]);
   } finally { files.reset(); }
 });
@@ -442,7 +438,7 @@ test("host cleanup switches a cached upload to the selected file and permits a l
     expect(await files.restoreRetained(key.roomId, [{ key, attachment, file: copy }])).toBe(true);
     expect(await files.content(key, attachment, signal)).toBe(copy);
     await files.clearRetainedFor(key.roomId, lineage, key.messageSeq);
-    expect(files.originalAvailability(key, attachment, false)).toBeUndefined();
+    expect(files.originalAvailability(key, attachment)).toBeUndefined();
   } finally { files.reset(); }
 });
 
@@ -481,22 +477,12 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
     expect(command.mock.calls.slice(afterFailure)).toContainEqual([{ type: "file_receive", ...key, enabled: false }]);
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
     expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]);
-    expect(files.originalAvailability(key, attachment, false)).toBeUndefined();
+    expect(files.originalAvailability(key, attachment)).toBeUndefined();
     command.mockClear();
     files.resume(key.roomId);
     expect(command).toHaveBeenCalledExactlyOnceWith({ type: "file_offer", ...selected, sha256: attachment.sha256, available: true });
     expect(await files.content(selected, attachment, signal)).toBe(upload);
   } finally { files.reset(); vi.unstubAllGlobals(); }
-});
-
-test("a legacy inline GIF remains readable without a live session, cache or transfer", async () => {
-  const command = vi.fn(), load = vi.spyOn(hosting, "loadRoomHosting");
-  const files = new ChannelAttachments(command, delivery = fakeDelivery());
-  const content = await files.content(key, attachment, new AbortController().signal, inlineImage);
-  expect(content.name).toBe(attachment.name);
-  expect(content.type).toBe("image/gif");
-  expect(await content.text()).toBe("GIF89a");
-  expect(command).not.toHaveBeenCalled(); expect(delivery.startDownload).not.toHaveBeenCalled(); expect(load).not.toHaveBeenCalled();
 });
 
 test("backup inventory includes confirmed and restored live files when optional retention fails", async () => {
@@ -521,7 +507,7 @@ test("backup inventory includes confirmed and restored live files when optional 
 test("an already cancelled inline read preserves cancellation without opening a transfer", async () => {
   const command = vi.fn(), files = new ChannelAttachments(command, delivery = fakeDelivery());
   const request = new AbortController(); request.abort();
-  await expect(files.content(key, attachment, request.signal, inlineImage)).rejects.toMatchObject({ name: "AbortError" });
+  await expect(files.content(key, attachment, request.signal)).rejects.toMatchObject({ name: "AbortError" });
   expect(command).not.toHaveBeenCalled(); expect(delivery.startDownload).not.toHaveBeenCalled();
 });
 
@@ -538,7 +524,8 @@ test.each(["resolve", "reject"])("cancelling while the download starts permits a
     expect(files.status(key)).toMatchObject({ busy: true });
     files.cancelDownload(key);
     expect(files.status(key)).toMatchObject({ busy: false, outcome: "cancelled", error: null });
-    const retry = files.download(key, attachment, inlineImage);
+    files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: new File(["GIF89a"], attachment.name) }]);
+    const retry = files.download(key, attachment);
     expect(retry).not.toBe(first);
     await expect(first).rejects.toMatchObject({ name: "AbortError" });
     await retry;
@@ -602,7 +589,7 @@ test("a rejection from the old room writer cannot discard a source offered to it
     await new Promise(resolve => setImmediate(resolve));
     expect(remove).not.toHaveBeenCalled();
     expect(offers).toBe(2);
-    expect(files.originalAvailability(key, attachment, false)).toBe(true);
+    expect(files.originalAvailability(key, attachment)).toBe(true);
     await expect(files.content(key, attachment, new AbortController().signal)).resolves.toBe(file);
   } finally { files.reset(); }
 });
@@ -639,16 +626,17 @@ test("a platform save follows its participant across room views and ignores resu
   const other = { ...room, id: "other", reading: false };
   try {
     files.update("endpoint", scope, [], [room, other]);
-    await files.download(key, attachment, inlineImage);
+    vi.spyOn(files, "content").mockResolvedValue(new File(["GIF89a"], attachment.name));
+    await files.download(key, attachment);
     files.update("endpoint", scope, [], [{ ...room, reading: false }, { ...other, reading: true }]);
     reports[0].progress?.({ received: 3, total: 6 });
     expect(files.status(key)).toMatchObject({ outcome: "started", saveProgress: { received: 3, total: 6 } });
     expect(files.status({ ...key, roomId: other.id }).outcome).toBeUndefined();
-    await files.download(key, attachment, inlineImage);
+    await files.download(key, attachment);
     expect(reports).toHaveLength(1);
 
     files.update("successor", { ...scope, userId: "successor" }, [], [room, other]);
-    await files.download(key, attachment, inlineImage);
+    await files.download(key, attachment);
     expect(reports).toHaveLength(2);
     expect(reports[0].signal?.aborted).toBe(true);
     reports[0].progress?.({ received: 6, total: 6 });
@@ -673,13 +661,14 @@ test("a restored attachment only reuses the platform save for matching content",
   vi.spyOn(downloads, "downloadBlob").mockImplementation((_file, _name, options) => {
     reports.push(options!); options!.outcome?.("requested");
   });
+  vi.spyOn(files, "content").mockImplementation(async (_, file) => new File([file.sha256], file.name));
   try {
     const replacement = { ...attachment, sha256: "b".repeat(64) };
-    const first = files.download(key, attachment, inlineImage);
+    const first = files.download(key, attachment);
     await first;
-    expect(files.download(key, { ...attachment, sha256: attachment.sha256.toUpperCase() }, inlineImage)).toBe(first);
+    expect(files.download(key, { ...attachment, sha256: attachment.sha256.toUpperCase() })).toBe(first);
     expect(files.status(key, replacement)).toEqual({ busy: false, error: null });
-    await files.download(key, replacement, { ...inlineImage, data: btoa("GIF87a") });
+    await files.download(key, replacement);
     expect(reports).toHaveLength(2);
     expect(reports[0].signal?.aborted).toBe(true);
     reports[0].rememberSaved?.("old"); reports[0].outcome?.("saved");
@@ -754,16 +743,6 @@ test("restoring new bytes retires a preview receiver before its old file can fin
     await expect(files.content(key, replacement, signal)).resolves.toBe(newFile);
     expect(removeEntry).toHaveBeenCalledOnce();
   } finally { files.reset(); vi.unstubAllGlobals(); }
-});
-
-test("a generated preview cannot replace the original in the download content path", async () => {
-  const files = setup(), original = new File(["GIF89a"], attachment.name, { type: attachment.mediaType });
-  vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("optional_cache_unavailable"));
-  try {
-    files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: original }]);
-    const preview = { data: btoa("preview"), mediaType: "image/webp" as const, original: false, width: 2048, height: 1024 };
-    expect(await files.content(key, attachment, new AbortController().signal, preview)).toBe(original);
-  } finally { files.reset(); }
 });
 
 test.each(["confirmed", "restored"])("a late %s source cannot retain over its successor", async origin => {
@@ -1073,7 +1052,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     expect(files.progress(key)).toBeNull();
     await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(retiredCancels));
     if (retirement === "revoke") {
-      await expect(files.content(key, attachment, new AbortController().signal, inlineImage)).rejects.toThrow("room_unavailable");
+      await expect(files.content(key, attachment, new AbortController().signal)).rejects.toThrow("room_unavailable");
       files.update("new-endpoint", scope, [alternate], [room]);
     }
     const retry = files.download(key, attachment);
@@ -1161,7 +1140,7 @@ test("small and animated images retain their original file and send a separate t
     for (const [i, image] of prepared.entries()) {
       expect(image.file).toBe(selected[i].file);
       expect(image.attachment.size).toBe(selected[i].file.size);
-      expect(image.inlineImage).toEqual({ original: false, mediaType: "image/webp", width: 1280, height: 640, data: btoa(await thumbnail.text()) });
+      expect(image.inlineImage).toEqual({ mediaType: "image/webp", width: 1280, height: 640, data: btoa(await thumbnail.text()) });
     }
     const generic = new File(["document"], "scan.bin", { type: "image/x-piik-test" });
     const [described] = await files.describe([{ id: crypto.randomUUID(), file: generic }]);

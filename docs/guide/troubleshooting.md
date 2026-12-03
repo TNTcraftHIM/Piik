@@ -4,7 +4,7 @@ outline: 2
 
 # Troubleshooting
 
-These instructions cover the 3.0 internal test. For the public release, see the [published guide](https://piik.tv/docs/troubleshooting.html).
+These instructions cover the 3.0 internal test. For the public release, see the [published guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/troubleshooting.md).
 
 English · [简体中文](./troubleshooting.zh-CN.md) · [Documentation](./README.md)
 

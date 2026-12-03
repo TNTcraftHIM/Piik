@@ -190,7 +190,7 @@ test("same-named saves keep their results across room switches, retries, and his
   const file = { id: "image", name: "same.gif", size: 6, mediaType: "image/gif" as const, sha256: "a".repeat(64) };
   const first = { roomId: "first", messageSeq: 1, attachmentId: file.id };
   const second = { ...first, roomId: "second" };
-  const inline = { data: btoa("GIF89a"), mediaType: file.mediaType, original: true, width: 1, height: 1 };
+  vi.spyOn(files, "content").mockImplementation(async (_, item) => new File([item.sha256], item.name));
   const scope = { domainId: "domain", userId: "reader" };
   const select = (roomId: string) => files.update("endpoint", scope, [], [first, second].map(key => ({
     id: key.roomId, can: ["read"], available: true, reading: key.roomId === roomId,
@@ -199,11 +199,11 @@ test("same-named saves keep their results across room switches, retries, and his
   vi.spyOn(FileStore.prototype, "removeMessages").mockResolvedValue();
   try {
     select(first.roomId);
-    await files.download(first, file, inline);
+    await files.download(first, file);
     const firstUrl = f.clicked[0].href;
     select(second.roomId);
     const otherFile = { ...file, sha256: "b".repeat(64) };
-    await files.download(second, otherFile, { ...inline, data: btoa("GIF87a") });
+    await files.download(second, otherFile);
     const secondUrl = f.clicked[1].href;
     expect(f.clicked.map(link => link.download)).toEqual([file.name, file.name]);
     expect(secondUrl).not.toBe(firstUrl);
@@ -213,7 +213,7 @@ test("same-named saves keep their results across room switches, retries, and his
     expect(files.status(second)).toMatchObject({ outcome: "started", error: null, saveProgress: { received: 3, total: 6 } });
 
     select(first.roomId);
-    await files.download(first, file, inline);
+    await files.download(first, file);
     const retryUrl = f.clicked[2].href;
     f.report(firstUrl, "cancelled");
     expect(files.status(first)).toMatchObject({ outcome: "requested", error: null });
@@ -245,7 +245,7 @@ test("closing a panel or revealing an obsolete receipt cannot release the room's
     await vi.waitFor(() => expect(files.hasSavedCopy(key, file)).toBe(true));
     const surface = { ownerDocument: panel.document } as Element;
     const locating = files.revealSavedCopy(key, file, surface);
-    const saving = files.download(key, file, undefined, surface);
+    const saving = files.download(key, file, surface);
     await saving;
     expect(files.status(key).outcome).toBe("requested");
 
@@ -254,7 +254,7 @@ test("closing a panel or revealing an obsolete receipt cannot release the room's
     expect(forget).toHaveBeenCalledOnce();
     expect(files.hasSavedCopy(key, file)).toBe(false);
     expect(files.status(key)).toMatchObject({ outcome: "requested", error: null });
-    expect(files.download(key, file, undefined, surface)).toBe(saving);
+    expect(files.download(key, file, surface)).toBe(saving);
     expect(home.clicked).toHaveLength(1);
     expect(panel.clicked).toHaveLength(0);
 
@@ -276,7 +276,7 @@ test("an adopted attachment uses its current document and window when bytes arri
   let finish!: (file: File) => void;
   vi.spyOn(files, "content").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   const surface = { ownerDocument: home.document };
-  const pending = files.download(key, file, undefined, surface as Element);
+  const pending = files.download(key, file, surface as Element);
   surface.ownerDocument = pip.document;
   finish(new File(["owned"], file.name)); await pending;
   expect(home.create).not.toHaveBeenCalled(); expect(pip.create).toHaveBeenCalledOnce();
@@ -295,7 +295,7 @@ test("a Browser download survives its unmounted card's panel closing before the 
   let finish!: (file: File) => void;
   vi.spyOn(files, "content").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   try {
-    const pending = files.download(key, file, undefined, { ownerDocument: panel.document } as Element);
+    const pending = files.download(key, file, { ownerDocument: panel.document } as Element);
     panel.view.closed = true;
     finish(new File(["owned"], file.name));
     await pending;

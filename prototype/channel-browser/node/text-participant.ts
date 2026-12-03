@@ -353,8 +353,8 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
       const pending = this.pending.get(requestId);
       if (!pending || (roomId !== undefined && pending.roomId !== roomId)) return;
       if (result.type === 'error') this.complete(requestId, undefined, Error(result.code));
-      else if (expectsWriterResult(pending.expects)) return;
       else if (result.type === 'unknown_outcome') this.complete(requestId, undefined, Error('unknown_outcome'));
+      else if (expectsWriterResult(pending.expects)) return;
       else if (pending.expects !== result.type) this.complete(requestId, undefined, Error('invalid_response'));
       else this.complete(requestId, result.type === 'room_created' ? result.room : undefined);
       return;

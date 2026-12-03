@@ -115,7 +115,7 @@ test("resetting the window keeps removal markers", () => {
   expect(history.visible(message(2))).toEqual(message(2));
 });
 
-const image = { data: "AAAA", mediaType: "image/png" as const, original: false, width: 1, height: 1 };
+const image = { data: "AAAA", mediaType: "image/png" as const, width: 1, height: 1 };
 const photo = (seq: number) => ({
   ...message(seq, "@reader"), mentions: [{ userId: "reader", start: 0, end: 7 }],
   attachments: [{ id: "pic", name: "photo.png", size: 3, sha256: "1".repeat(64), mediaType: image.mediaType }],

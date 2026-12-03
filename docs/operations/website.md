@@ -23,8 +23,8 @@ GitHub Pages hosts the website's
 The Demo runs the published 2.x room service, WebSocket signaling and UDP STUN
 on the separate US server. Its configuration, Caddy cache policy and updates
 belong to the maintenance line's
-[Demo runbook](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/website.md#public-demo-configuration);
-the nginx-specific 3.0 wrapper does not manage that host.
+[Demo runbook](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/website.md#public-demo-configuration).
+After a separate 3.0 installation, use the [Caddy mode of the 3.0 updater](../deployment.md#atomic-cutover).
 
 ### Managed Hosting Assessment
 

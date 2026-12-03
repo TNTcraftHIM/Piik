@@ -775,7 +775,6 @@ async fn media_cleanup_clears_saved_copy_without_notifying_its_other_writer() ->
             ImageRendition {
                 data: "R0lGODlh".into(),
                 media_type: "image/gif".into(),
-                original: false,
                 width: 1,
                 height: 1,
             },

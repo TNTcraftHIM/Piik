@@ -3,7 +3,7 @@
 This page states what the internal 3.0 evidence covers and where it stops.
 Delivery readiness and published 2.x verification have separate records.
 [3.0 status](./status.md#isolated-30-prototype) ·
-[2.x verification](https://github.com/TNTcraftHIM/Piik/blob/main/docs/verification-status.md)
+[2.x verification](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/verification-status.md)
 
 ## Beta tester feedback
 

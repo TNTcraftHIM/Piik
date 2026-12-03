@@ -263,7 +263,6 @@ mod tests {
                                 piik_channel_core::attachment::ImageRendition {
                                     data: "UklGRmFiY2RXRUJQcHJldmlldw==".into(),
                                     media_type: "image/webp".into(),
-                                    original: false,
                                     width: 1024,
                                     height: 768,
                                 },

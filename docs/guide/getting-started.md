@@ -4,7 +4,7 @@ English · [简体中文](./getting-started.zh-CN.md) · [Documentation](./READM
 
 This guide is for the **3.0 test App and 3.0 links** supplied to testers.
 The public online site and published downloads still belong to 2.x; use the
-[stable documentation](https://piik.tv/docs/?lang=en)
+[stable documentation](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/README.md)
 for those versions.
 
 | You have… | Start here |

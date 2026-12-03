@@ -135,7 +135,6 @@ fn native_reader_accepts_every_known_domain_event() {
         },
         Signal => &Event::Signal {
             pair_id: Uuid::from_u128(5),
-            from_session_id: peer_session,
             payload: Signal {
                 udp: Some(UdpSignal::Offer {
                     secret: [7; 32],

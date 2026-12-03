@@ -712,8 +712,8 @@ export class ChannelSession {
         return;
       }
       if (roomId !== undefined && request.roomId !== roomId) return;
-      // Only the writer confirms its conversation command.
-      if (request.writerResult && result.type !== "error") return;
+      // Only the writer confirms success; a terminal Domain failure can still end the wait.
+      if (request.writerResult && result.type !== "error" && result.type !== "unknown_outcome") return;
       this.retireRequest(requestId);
       if (result.type === "error") request.reject(new ChannelCommandRejected(result.code));
       else if (result.type === "unknown_outcome") request.reject(new Error("unknown_outcome"));
@@ -1609,16 +1609,21 @@ export class ChannelSession {
     this.action(`clear-local-cache:${roomId}`, () => this.attachments.clearLocalCache(roomId), false);
   loadHistory = (roomId: string): Promise<void> => this.navigateHistory(roomId, this.readers.get(roomId)?.history.paging?.before);
   loadLatestHistory = (roomId: string): Promise<void> => this.navigateHistory(roomId);
-  private async navigateHistory(roomId: string, before?: number): Promise<void> {
-    const retired = this.readings.get(roomId)?.reader.cancelFollow();
-    if (retired) await retired;
-    return this.requestHistory(roomId, before);
+  private async afterHistoryFollow<T>(roomId: string, read: () => Promise<T>): Promise<T> {
+    const reading = this.readings.get(roomId);
+    const retired = reading?.reader.cancelFollow();
+    if (retired) {
+      await retired;
+      if (this.readings.get(roomId) !== reading || reading?.socket !== this.socket)
+        throw new DOMException("Read cancelled", "AbortError");
+    }
+    return read();
   }
-  loadMessage = async (roomId: string, seq: number): Promise<void> => {
-    const retired = this.readings.get(roomId)?.reader.cancelFollow();
-    if (retired) await retired;
-    await this.ensureMessage(roomId, seq);
-  };
+  private navigateHistory(roomId: string, before?: number): Promise<void> {
+    return this.afterHistoryFollow(roomId, () => this.requestHistory(roomId, before));
+  }
+  loadMessage = (roomId: string, seq: number): Promise<void> =>
+    this.afterHistoryFollow(roomId, async () => { await this.ensureMessage(roomId, seq); });
 
   private async ensureMessage(roomId: string, seq: number, options: { signal?: AbortSignal; bindingId?: string } = {}): Promise<ChannelMessage> {
     if (!this.readers.get(roomId)?.history.messages?.some(message => message.seq === seq)) {

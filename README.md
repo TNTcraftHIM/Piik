@@ -77,7 +77,7 @@ languages or **Visual only**.
 The App can create a local room or temporary public invitation, and stays
 available to supply capture for an approved site. Keep it running while sharing.
 
-[Your first Piik room](https://piik.tv/docs/getting-started.html) · [Troubleshooting](https://piik.tv/docs/troubleshooting.html)
+[Your first Piik room](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/getting-started.md) · [Troubleshooting](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/troubleshooting.md)
 
 Choose a download beginning with **`piik-app`**. The guide covers installation,
 source selection and invitations.
@@ -85,14 +85,14 @@ source selection and invitations.
 Browser capture requires HTTPS or `localhost`.
 The App's temporary public link and the online version use P2P and need a usable
 UDP connection between participants. For campus
-networks, failed media connections or virtual LANs, see [Advanced network checks](https://piik.tv/docs/network.html).
+networks, failed media connections or virtual LANs, see [Advanced network checks](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/network.md).
 
 ## Self-hosting
 
 This branch develops the internal **3.0 Rust Server**. Use [its startup and
 deployment instructions](./prototype/channel-server/README.md#run) with a matching
 Server and Web package. Published 2.x users should follow the
-[2.x self-hosting guide](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/self-hosting.md).
+[2.x self-hosting guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md).
 
 <p><a href="./prototype/channel-server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="Deploy the 3.0 Rust Server with Docker Compose"></a></p>
 

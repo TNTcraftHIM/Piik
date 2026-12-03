@@ -98,11 +98,16 @@ export type NativeCaptureRequest = { publicationId: string; activationURL: strin
 const preparedCaptureSchema = z.object({ captureId: z.uuid(), sessionId: z.uuid(), codec: z.string().min(1) });
 export type PreparedNativeCapture = z.infer<typeof preparedCaptureSchema>;
 const externalInputSchema = z.object({ endpoint: z.string().url(), token: z.string().min(1).max(256) });
-const externalInputStateSchema = z.discriminatedUnion("state", [
+const knownExternalInputStateSchema = z.discriminatedUnion("state", [
   z.object({ type: z.literal("external_input_state"), publicationId: z.uuid(), state: z.enum(["prepared", "live"]), ...preparedCaptureSchema.shape, error: z.string().optional(), unsupportedVideoFormat: unsupportedVideoFormatSchema.optional() }),
   z.object({ type: z.literal("external_input_state"), publicationId: z.uuid(), state: z.enum(["waiting", "closed", "error"]), error: z.string().optional(), unsupportedVideoFormat: unsupportedVideoFormatSchema.optional() }),
 ]);
-export type NativeExternalInputState = z.infer<typeof externalInputStateSchema>;
+export type NativeExternalInputState = z.infer<typeof knownExternalInputStateSchema>;
+const externalInputStateSchema = knownExternalInputStateSchema.or(z.object({
+  type: z.literal("external_input_state"), publicationId: z.uuid(),
+  state: z.string().refine(state => !knownExternalInputStateSchema.options.some(option => option.shape.state.safeParse(state).success)),
+}).transform(({ type, publicationId }) => ({ type, publicationId, state: "error" as const, error: "unknown_outcome" })));
+
 export type NativeExternalInput = z.infer<typeof externalInputSchema> & { state: NativeExternalInputState["state"]; captureId?: string; error?: string; unsupportedVideoFormat?: UnsupportedVideoFormat };
 const previewSchema = z.string().max(23 + 4 * Math.ceil(64 * 1024 / 3))
   .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/).nullable();
@@ -135,7 +140,7 @@ type AppCommand = { type: string; publicationId?: string; roomId?: string; [key:
 const nullResultCommands = new Set([
   "hello", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
   "capture_audio_settings", "capture_video_settings", "capture_paused", "capture_direct_limit", "capture_title",
-  "commit_capture", "commit_retained_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "stop_selected_capture", "input_policy", "input_decide",
+  "commit_prepared_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "stop_selected_capture", "input_policy", "input_decide",
 ]);
 
 export type AppPageMediaSelection = string | NativePageMpdSelection | NativePageIndexedSelection;
@@ -586,7 +591,7 @@ export class ChannelApp {
           return;
         }
         if (reply.type === "external_input_state") {
-          const event = externalInputStateSchema.parse(reply);
+          const event: NativeExternalInputState = externalInputStateSchema.parse(reply);
           failure = "consumer";
           const input = this.externalInputs.get(event.publicationId);
           if (!input) return;
@@ -918,17 +923,7 @@ export class ChannelApp {
   async commitCapture(publicationId: string, captureId: string): Promise<void> {
     const prepared = this.prepared.get(publicationId);
     if (!prepared) throw new DOMException("Capture cancelled", "AbortError");
-    if (prepared.kind === "capture") {
-      try {
-        await this.request({ type: "commit_retained_capture", publicationId, captureId });
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== "unsupported") throw error;
-        if (this.prepared.get(publicationId) !== prepared) throw new DOMException("Capture cancelled", "AbortError");
-        await this.request({ type: "commit_capture", publicationId, captureId });
-      }
-    } else {
-      await this.request({ type: "commit_capture", publicationId, captureId });
-    }
+    await this.request({ type: "commit_prepared_capture", publicationId, captureId });
     if (this.prepared.get(publicationId) !== prepared) throw new DOMException("Capture cancelled", "AbortError");
     this.prepared.delete(publicationId);
     const kind = prepared.kind;
@@ -989,17 +984,8 @@ export class ChannelApp {
 
     let stopped = publicationId;
     if (capture?.kind === "capture") {
-      const currentPublication = () => [...this.captures].find(([, current]) => current === capture)?.[0];
-      try {
-        await this.request({ type: "stop_selected_capture", captureId: capture.id });
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== "unsupported") throw error;
-        const current = currentPublication();
-        if (!current) return;
-        await this.request({ type: "stop_capture", publicationId: current });
-        if (currentPublication() !== current) return;
-      }
-      const current = currentPublication();
+      await this.request({ type: "stop_selected_capture", captureId: capture.id });
+      const current = [...this.captures].find(([, value]) => value === capture)?.[0];
       if (!current) return;
       stopped = current;
     } else {

@@ -519,7 +519,7 @@ impl LiveHistoryRow {
             reply: None, // Stored references are validated above.
             time: message.time,
         }
-        .validate(true)?;
+        .validate()?;
         crate::conversation::admit_history_message(&self.message)
     }
 }

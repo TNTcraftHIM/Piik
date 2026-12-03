@@ -71,18 +71,18 @@ Piik 默认跟随浏览器语言，未提供相应界面语言时使用英文。
 顶部用 **中** 或 **EN** 切换，点旁边的下拉箭头可选其他语言或**纯视觉**。
 Piik App 可创建本地房间或临时公网邀请，也能在后台为已授权站点提供采集能力。分享期间需保持 App 运行。
 
-[第一次用 Piik](https://piik.tv/docs/zh/getting-started.html) · [疑难解答](https://piik.tv/docs/zh/troubleshooting.html)
+[第一次用 Piik](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/getting-started.zh-CN.md) · [疑难解答](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/troubleshooting.zh-CN.md)
 
 选择以 **`piik-app`** 开头的程序包；教程介绍安装、选择画面和邀请朋友的完整步骤。
 
 浏览器采集需要 HTTPS 或 `localhost`。Piik App 的公网邀请和在线版使用 P2P，
-参与者之间需要可用的 UDP 通路。校园网、画面连接失败或虚拟局域网的用法，见[进阶网络排查](https://piik.tv/docs/zh/network.html)。
+参与者之间需要可用的 UDP 通路。校园网、画面连接失败或虚拟局域网的用法，见[进阶网络排查](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/network.zh-CN.md)。
 
 ## 自行部署
 
 本分支开发内部测试的 **3.0 Rust Server**。请使用匹配的 Server 与网页程序包，
 按 [Rust 启动与部署说明](./prototype/channel-server/README.md#run)操作。
-已发布的 2.x 请继续使用 [2.x 部署指南](https://github.com/TNTcraftHIM/Piik/blob/main/docs/operations/self-hosting.zh-CN.md)。
+已发布的 2.x 请继续使用 [2.x 部署指南](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md)。
 
 <p><a href="./prototype/channel-server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="使用 Docker Compose 部署 3.0 Rust Server"></a></p>
 

@@ -5,7 +5,7 @@
   owns current behavior. Many runs used the 2.x Browser and LiveKit SDK
   composition that [ADR-0013](../adr/0013-embedded-node-local-media.md)
   replaced; each finding states its scope. The full 2.x record is the
-  [published copy](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/realtime-quality-adaptation.md).
+  [published copy](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/realtime-quality-adaptation.md).
 
 ## Findings
 
@@ -169,7 +169,7 @@ Host page visibility, captured-surface visibility, capture production, encode,
 transport, Viewer decode and local presentation are separate variables.
 Browser/OS capture muting, mobile suspension, page reclamation and relay
 survival are platform behavior described in
-[background capture research](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/browser-background-capture.md),
+[background capture research](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/browser-background-capture.md),
 not Web keepalive features.
 
 Web content has no supported API for raising capture, encoder, renderer-process,
@@ -243,7 +243,7 @@ and [encoder contract](https://webrtc.googlesource.com/src/+/6f37672d358475cd175
 explain these controls. Encoder backend options are not portable merely because
 they have similar names. Media Foundation does not expose every NVENC
 quality/cost control; Piik's limited
-[profile comparison](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/native-client-media.md#profile-and-parameter-comparison)
+[profile comparison](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/native-client-media.md#profile-and-parameter-comparison)
 does not establish parity with another native pipeline.
 
 The two encoder trials ran together and separately with 1080p30 synthetic

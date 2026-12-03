@@ -40,7 +40,7 @@ export async function prepareInlineImage(file: File, mediaType: string, budget: 
           signal?.throwIfAborted();
           if (output.every((byte, index) => byte === original[index])) continue;
         }
-        return { data: encoded(output), mediaType: blob.type as ImageRendition["mediaType"], original: false, width: canvas.width, height: canvas.height };
+        return { data: encoded(output), mediaType: blob.type as ImageRendition["mediaType"], width: canvas.width, height: canvas.height };
       }
     }
   };

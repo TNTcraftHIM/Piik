@@ -78,7 +78,7 @@ it("decodes a wire specimen for every declared Domain event kind", async () => {
       hostingMode: "lightweight", channelOwnerId: crypto.randomUUID(), now: 1000, bindingId,
       hostSessionId: host, revision: 1, endpoints: {}, serviceEndpoint: null, action: { type: "sync" },
     } },
-    { type: "signal", pairId: crypto.randomUUID(), fromSessionId: host, payload: { resync: true } },
+    { type: "signal", pairId: crypto.randomUUID(), payload: { resync: true } },
     { type: "error", roomId: "room", code: "storage_failed" },
   ];
 

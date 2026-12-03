@@ -47,7 +47,7 @@ fn live_messages_and_archived_history_share_fields_with_different_extension_rule
         "attachments": [{"id": image, "name": "pic.gif", "size": 10,
             "sha256": "a".repeat(64), "mediaType": "image/gif"}],
         "inlineImages": {(image.clone()): {"data": "R0lGODlhZGVm", "width": 1,
-            "height": 1, "mediaType": "image/gif", "original": false}}
+            "height": 1, "mediaType": "image/gif"}}
     });
     let archive = |mut message: Value| {
         message["nonce"] = json!("example");

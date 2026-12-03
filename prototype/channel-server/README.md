@@ -2,7 +2,7 @@
 
 This reference describes the internal Piik 3.0 runtime: a shared Rust authority,
 the shared React interface and Browser WebRTC. Published 2.x App and Server
-instructions remain with the [maintenance reference](https://github.com/TNTcraftHIM/Piik/blob/main/docs/deployment.md).
+instructions remain with the [maintenance reference](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/deployment.md).
 The [network design](../../docs/research/channel-network-design.md)
 owns the accepted routing foundation; this file describes what currently runs.
 The product hierarchy is **Site → Room / 站点 → 房间**. `Domain` names the site's

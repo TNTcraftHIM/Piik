@@ -6,7 +6,7 @@ and measured worker behavior. The [pinned libwebrtc review](#pinned-baseline)
 and the controls after it describe 2.x C++/Go work under
 [ADR-0013](../adr/0013-embedded-node-local-media.md) unless a control says it
 used the Rust path. The full 2.x record is the
-[published copy](https://github.com/TNTcraftHIM/Piik/blob/main/docs/research/webrtc-encoder-pool.md).
+[published copy](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/webrtc-encoder-pool.md).
 
 ## 3.0 H264 Profile Compatibility
 

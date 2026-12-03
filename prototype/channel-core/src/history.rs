@@ -243,11 +243,11 @@ impl MessageDraft {
             inline_images,
             time,
         };
-        draft.validate(false)?;
+        draft.validate()?;
         Ok(draft)
     }
 
-    pub(crate) fn validate(&self, allow_legacy_images: bool) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         validate_mentions(&self.text, &self.mentions)?;
         if self
             .reply
@@ -278,20 +278,11 @@ impl MessageDraft {
             if total > ATTACHMENT_LIMITS.max_inline_image_bytes
                 || image.media_type == "application/octet-stream"
                 || crate::attachment::sniff_media_type(&bytes) != image.media_type
-                || (!allow_legacy_images
-                    && (image.original
-                        || image.width.max(image.height) > ATTACHMENT_LIMITS.max_inline_image_edge))
+                || image.width.max(image.height) > ATTACHMENT_LIMITS.max_inline_image_edge
             {
                 return Err("invalid_inline_images");
             }
-            let same_digest =
-                crate::attachment::sha256_hex(&bytes).eq_ignore_ascii_case(&attachment.sha256);
-            if (image.original
-                && (!same_digest
-                    || bytes.len() as u64 != attachment.size
-                    || !image.media_type.eq_ignore_ascii_case(&attachment.media_type)))
-                || (!allow_legacy_images && same_digest)
-            {
+            if crate::attachment::sha256_hex(&bytes).eq_ignore_ascii_case(&attachment.sha256) {
                 return Err("invalid_inline_images");
             }
         }
@@ -608,25 +599,11 @@ mod inline_tests {
         let image = ImageRendition {
             data: Base64::encode_string(bytes),
             media_type: "image/gif".into(),
-            original: true,
             width: 32,
             height: 32,
         };
         let images = BTreeMap::from([(file.id, image.clone())]);
-        assert!(check(vec![file.clone()], images.clone()).is_err());
-        let mut legacy = check(vec![file.clone()], BTreeMap::new()).unwrap();
-        legacy.inline_images = images;
-        assert!(legacy.validate(true).is_ok());
-        legacy.attachments[0].size += 1;
-        assert!(
-            legacy.validate(true).is_err(),
-            "archive originals require their complete size"
-        );
-        legacy.inline_images.get_mut(&file.id).unwrap().original = false;
-        assert!(
-            legacy.validate(false).is_err(),
-            "relabelling the original must fail"
-        );
+        assert!(check(vec![file.clone()], images).is_err());
         assert!(check(
             vec![file.clone()],
             BTreeMap::from([(Uuid::new_v4(), image.clone())])
@@ -660,7 +637,6 @@ mod inline_tests {
                     a.id,
                     ImageRendition {
                         data: Base64::encode_string(&large),
-                        original: false,
                         ..image.clone()
                     },
                 )
@@ -670,7 +646,6 @@ mod inline_tests {
         let preview = ImageRendition {
             data: Base64::encode_string(b"RIFFabcdWEBPpreview"),
             media_type: "image/webp".into(),
-            original: false,
             width: ATTACHMENT_LIMITS.max_inline_image_edge,
             height: 640,
         };
@@ -698,10 +673,6 @@ mod inline_tests {
             "a document can carry an independently validated raster thumbnail"
         );
         for invalid in [
-            ImageRendition {
-                original: true,
-                ..preview.clone()
-            },
             ImageRendition {
                 width: ATTACHMENT_LIMITS.max_inline_image_edge + 1,
                 ..preview.clone()

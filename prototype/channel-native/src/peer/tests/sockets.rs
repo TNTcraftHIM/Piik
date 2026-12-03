@@ -144,8 +144,7 @@ async fn invalid_candidates_do_not_retire_an_established_channel() -> Result<()>
     let mut decoder = piik_channel_core::wire_images::StateImageDecoder::default();
     let mut hint = |origin: &str| -> Result<Signal> {
         let frame = serde_json::json!({
-            "type":"signal", "pairId":id, "fromSessionId":plan.peer_id,
-            "payload":{"candidate":{"origin":origin,"candidate":"candidate:hint 1 udp 100 127.0.0.1 40000 typ srflx","usernameFragment":"current"}}
+            "type":"signal", "pairId":id, "payload":{"candidate":{"origin":origin,"candidate":"candidate:hint 1 udp 100 127.0.0.1 40000 typ srflx","usernameFragment":"current"}}
         });
         let event = decoder.decode(&frame.to_string()).map_err(anyhow::Error::msg)?;
         let piik_channel_core::wire::Event::Signal { payload, .. } = event else {

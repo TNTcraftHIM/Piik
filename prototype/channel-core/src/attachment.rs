@@ -12,13 +12,12 @@ pub struct AttachmentDescriptor {
     pub sha256: String,
 }
 
-/// Message thumbnail. Historical rows can carry an authenticated inline original.
+/// Message thumbnail. Original file bytes belong to their attachment source.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageRendition {
     pub data: String,
     pub media_type: String,
-    pub original: bool,
     pub width: u32,
     pub height: u32,
 }

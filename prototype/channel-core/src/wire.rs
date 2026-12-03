@@ -1471,7 +1471,6 @@ pub enum Event {
     },
     Signal {
         pair_id: Uuid,
-        from_session_id: Uuid,
         payload: Signal,
     },
     Error {
