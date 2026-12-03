@@ -7,10 +7,6 @@ own behavior; research and Git/PRs own evidence and completed history.
 
 ## Now
 
-- [ ] **Native connection expiry with multiple local addresses (#568).** Confirm
-  the repaired App on the reporting setup. The local regression and Linux
-  socket controls passed; the issue remains open for the repaired package.
-  [#568](https://github.com/TNTcraftHIM/Piik/issues/568)
 - [ ] **Sharing-sound switch is disabled.** Trace the reported grey switch
   through source selection, Browser/App capability and approval state. The
   reporter's platform and capture source are unknown; distinguish unsupported
@@ -22,10 +18,6 @@ own behavior; research and Git/PRs own evidence and completed history.
 - [ ] **Release mirror platform integration.** Verify a supported way to create
   the platform's Release tag or trigger its immediate synchronization during
   publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
-- [ ] **Windows H.264 output negotiation (#452).** Verify the format-change
-  handling on the reporter's Intel device, including startup and bitrate changes.
-  The App diagnostic identifies `MF_E_TRANSFORM_STREAM_CHANGE`; preserve the
-  configured output and SPS requirements when accepting an updated media type.
 - [ ] **Windows sound only works with exclusion (#534).** Compare the affected
   application's playback endpoint with Piik's default-endpoint capture. The
   [audio scope control](./research/native-client-media.md#windows-audio-exclusion)
@@ -69,10 +61,6 @@ own behavior; research and Git/PRs own evidence and completed history.
   [#499](https://github.com/TNTcraftHIM/Piik/issues/499) on niri/Wayland with
   GStreamer NVENC. The Browser report records capture ending before connection
   cleanup; obtain the native capture failure to distinguish the encoder and Portal.
-- [ ] **Linux Cinnamon/X11 capture without a ScreenCast portal backend (#552).**
-  Verify the App source picker and Browser sharing on the affected setup before
-  deciding the native capture support scope.
-  [#552](https://github.com/TNTcraftHIM/Piik/issues/552)
 - [ ] **Mouse input stops when Host Chrome is minimized (#502).** Follow
   [#502](https://github.com/TNTcraftHIM/Piik/issues/502) on the original Windows
   host. The supplied v2.5.2 reports retain the grant and receive authorized mouse
@@ -164,3 +152,9 @@ own behavior; research and Git/PRs own evidence and completed history.
 - **Multiple simultaneous sharers.** Define publication/subscription ownership
   before prototyping. The [party-mode assessment](./research/room-interactions.md#multiple-sharers-assessment-not-implemented)
   owns the proposal; the current one-Host contract remains.
+
+## Optional field follow-up
+
+- [ ] **Windows H.264 on Intel hardware.** If the reporting setup is available,
+  check startup and live bitrate changes after an output format change.
+  [#452](https://github.com/TNTcraftHIM/Piik/issues/452)
