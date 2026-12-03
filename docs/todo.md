@@ -15,17 +15,13 @@ The release waits for the public contract, the major-version cutover and any
 confirmed blocking defect a maintainer can reproduce. Field checks, reports
 awaiting reproduction and planned features remain in Now or Next.
 
-- [ ] **Freeze the first public 3.0 contract.** Preserve published storage, configuration
-  and archive formats using their existing version counters. Complete the
-  shared readers and operation lifetimes under the interface extension rules.
-  Keep overload and unknown request outcomes with their protocol owners.
-  [Public compatibility](./standards/versioning.md#public-compatibility-promise)
 - [ ] **Cut over to 3.0.** Maintainers prepare a separate 3.0 deployment,
   refuse recognized incompatible configuration at startup and keep historical
   2.x references attached to a published 2.x revision.
   Connect the Rust release jobs and align the homepage, help, downloads and
-  Demo with the published packages. The owner reviews the first share on the
-  candidate. Ending 2.x maintenance or adding upgrade guidance is not decided.
+  Demo with the published packages. Build a matching App/Server/Web candidate
+  for the owner's review of the first share. Ending 2.x maintenance or adding
+  upgrade guidance is not decided.
 
 ## Now
 
@@ -55,8 +51,8 @@ awaiting reproduction and planned features remain in Now or Next.
   Correlate the displayed result with the selected path and actual playback.
 - [ ] **Native preparation resource policy.** Derive socket allowance from the
   process's actual resources and validate aggregate probe pacing. Establish the
-  active-phase deadline separately from queue wait; the current two-permit
-  policies and five-second active deadline still need their basis. Verify three
+  active-phase deadline separately from queue wait; the Pool socket budget
+  and five-second active deadline still need their basis. Verify three
   simultaneous App viewers in both irregular-NAT directions.
   Measure admitted external mappings and authenticated completion under the
   priming schedule on owned NATs. Keep transaction initiation distinct from

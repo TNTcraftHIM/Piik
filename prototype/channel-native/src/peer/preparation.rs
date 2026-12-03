@@ -47,23 +47,18 @@ const RANDOM_REPLY_BUDGET: usize = 16;
 const RANDOM_PACKET_INTERVAL: Duration = Duration::from_millis(2);
 // New mappings use the 5 ms baseline discussed in RFC 8445 Appendix B.1.
 const POOL_PRIMING_INTERVAL: Duration = Duration::from_millis(5);
-// Process-wide resources: pools reserve socket descriptors; searches reserve probe scheduling.
+// Pools reserve socket descriptors until their checks end.
 static POOL_SOCKETS: Semaphore = Semaphore::const_new(2 * RANDOM_PORTS);
-static SEARCHES: Semaphore = Semaphore::const_new(2);
 // Counts active observation/negotiation or search work, never a permit wait.
 const PHASE_BOUND: Duration = Duration::from_secs(5);
 // A ready pool follows peer outcomes and its pair/session grant rather than a queue deadline.
 
 /// Waits for a budget with no clock of its own. The wait ends with capacity, with
 /// whatever the peer says meanwhile or its input closing, or with the task.
-async fn capacity(
-    budget: &'static Semaphore,
-    permits: usize,
-    incoming: &mut mpsc::Receiver<UdpSignal>,
-) -> Result<SemaphorePermit<'static>> {
+async fn reserve_pool(incoming: &mut mpsc::Receiver<UdpSignal>) -> Result<SemaphorePermit<'static>> {
     Ok(tokio::select! {
         biased;
-        permit = budget.acquire_many(permits as u32) => permit?,
+        permit = POOL_SOCKETS.acquire_many(RANDOM_PORTS as u32) => permit?,
         _ = incoming.recv() => bail!("preparation ended waiting for capacity"),
     })
 }
@@ -600,7 +595,7 @@ impl Survey {
         // The bound of the phase this preparation is in. A pool has none.
         let mut deadline = (!is_pool).then_some(preparation.expires);
         if is_pool {
-            _budget = Some(capacity(&POOL_SOCKETS, RANDOM_PORTS, incoming).await?);
+            _budget = Some(reserve_pool(incoming).await?);
         }
         let random = plan.random.is_some();
         let mut selected = (plan.targets.len() == 1).then_some(plan.targets[0]);
@@ -645,13 +640,11 @@ impl Survey {
             // No clock here: the peer's pool may itself be waiting for its sockets.
             ensure!(matches!(incoming.recv().await, Some(UdpSignal::Ready {})), "expected peer pool readiness");
             checks.ready_received = true;
-            // Asked for only now: a search holds no place while its peer binds or waits.
-            _budget = Some(capacity(&SEARCHES, 1, incoming).await?);
             deadline = Some(Instant::now() + PHASE_BOUND);
         }
         let mut reads: FuturesUnordered<_> = sockets.iter().enumerate().map(|(i,s)| receive(i,s)).collect();
         let start = Instant::now();
-        // The waits for Ready and for a place are not time a schedule may catch up on.
+        // Start pacing after the peer is ready.
         let mut next_send = start;
         let mut round = 0;
         let mut probe = 0;
@@ -945,7 +938,6 @@ mod tests {
                 feeds.push(events);
                 signals.push((commands, stop));
             }
-            let places = SEARCHES.acquire_many(2).await?;
             let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             let (pool, sources) = open_pool(id, &socket).await?;
             // Exactly one authorized tuple can answer, independently of search ordering.
@@ -953,8 +945,6 @@ mod tests {
             let silent_target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             let SocketAddr::V4(miss) = silent_target.local_addr()? else { unreachable!() };
             let search = random_side(id, Some(socket), vec![known, miss])?;
-            search.2.send(UdpSignal::Ready {}).await?;
-            waits(&search).await?;
             let mut events = Vec::new();
             let mut jobs = Vec::new();
             for (index, (task, rx, input)) in [pool, search].into_iter().enumerate() {
@@ -1014,8 +1004,8 @@ mod tests {
                 if !useful {
                     for peer in &mut peers { peer.preparings.get_mut(&id).unwrap().signal(UdpSignal::Unavailable {})?; }
                 }
-                drop(places);
                 if useful {
+                    peers[1].preparings.get_mut(&id).unwrap().signal(UdpSignal::Ready {})?;
                     for i in [1, 0] {
                         let signal = udp(tokio::time::timeout(Duration::from_secs(6), events[i].recv()).await?)
                             .context("missing mutual proof")?;
@@ -1101,7 +1091,7 @@ mod tests {
         names.iter().map(|name| StunServer { host: name.to_string(), port: 3478 }).collect()
     }
 
-    /// The budgets are the process's: a test that fills or counts them runs alone.
+    /// Tests that occupy or count shared pool sockets run alone.
     static BUDGETS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn udp(event: Option<NativeEvent>) -> Option<UdpSignal> {
@@ -1227,39 +1217,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_third_search_waits_for_a_place_and_then_has_its_whole_run() -> Result<()> {
+    async fn a_search_waiting_for_ready_then_has_its_whole_run() -> Result<()> {
         let _alone = BUDGETS.lock().await;
         let pair = Uuid::new_v4();
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let (mut pool, sources) = open_pool(pair, &socket).await?;
-        let mut places = vec![SEARCHES.try_acquire()?, SEARCHES.try_acquire()?];
         let search = random_side(pair, Some(socket), sources)?;
-        search.2.send(UdpSignal::Ready {}).await?;
-        waits(&search).await?;
-        // The pool's probes are at the search's socket by now, and a search that ran
-        // would answer them. The wait is longer than a whole run: no clock counts it.
         tokio::time::sleep(PHASE_BOUND + Duration::from_millis(200)).await;
-        assert!(pool.1.try_recv().is_err(), "a third search ran without a place");
-        assert!(!search.0.is_finished(), "a clock ended the wait for a place");
-        // One of the two searches ends.
-        places.pop();
+        assert!(pool.1.try_recv().is_err(), "the search ran before Ready");
+        assert!(!search.0.is_finished(), "a clock ended the wait for Ready");
+        search.2.send(UdpSignal::Ready {}).await?;
         let [pool, search] = complete(pool, search).await?;
         assert!(pool.checks.ready_sent && pool.checks.authenticated_reply);
         assert!(search.checks.ready_received && search.checks.authenticated_reply);
-        assert_eq!(SEARCHES.available_permits(), 1);
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
         Ok(())
     }
 
     #[tokio::test]
-    async fn a_pool_and_a_search_do_not_compete() -> Result<()> {
+    async fn a_search_needs_no_pool_socket_permit() -> Result<()> {
         let _alone = BUDGETS.lock().await;
         let pair = Uuid::new_v4();
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        // With both search places taken, a pool still opens.
-        let places = [SEARCHES.try_acquire()?, SEARCHES.try_acquire()?];
         let (pool, sources) = open_pool(pair, &socket).await?;
-        drop(places);
         // With the socket budget taken, a search still runs.
         let _rest = POOL_SOCKETS.try_acquire_many(RANDOM_PORTS as u32)?;
         assert_eq!(POOL_SOCKETS.available_permits(), 0);
@@ -1271,21 +1251,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn three_ready_searches_can_probe_before_any_finishes() -> Result<()> {
+        let sink = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let alternate = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(first) = sink.local_addr()? else { unreachable!() };
+        let SocketAddr::V4(second) = alternate.local_addr()? else { unreachable!() };
+        let mut pending = Vec::new();
+        let mut expected = HashSet::new();
+        for _ in 0..3 {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            expected.insert(socket.local_addr()?);
+            let side = random_side(Uuid::new_v4(), Some(socket), vec![first, second])?;
+            side.2.send(UdpSignal::Ready {}).await?;
+            pending.push(side);
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut buf = [0; 1024];
+            while !expected.is_empty() {
+                expected.remove(&sink.recv_from(&mut buf).await?.1);
+            }
+            Ok::<_, std::io::Error>(())
+        }).await??;
+        for (task, _events, input) in pending {
+            drop(input);
+            ensure!(task.await?.is_err());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_waiting_search_ends_on_its_peers_word_without_a_probe() -> Result<()> {
-        let _alone = BUDGETS.lock().await;
-        let _places = [SEARCHES.try_acquire()?, SEARCHES.try_acquire()?];
         let target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let SocketAddr::V4(address) = target.local_addr()? else { unreachable!() };
         // The peer's refusal, then the peer's input closing.
         for refused in [true, false] {
             let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             let search = random_side(Uuid::new_v4(), Some(socket), vec![address])?;
-            search.2.send(UdpSignal::Ready {}).await?;
-            waits(&search).await?;
             let (task, _events, input) = search;
             if refused { input.send(UdpSignal::Unavailable {}).await?; } else { drop(input); }
             let error = task.await?.err().context("a waiting search completed")?;
-            assert_eq!(error.to_string(), "preparation ended waiting for capacity");
+            assert_eq!(error.to_string(), "expected peer pool readiness");
         }
         assert!(silent(&target), "a waiting search sent a probe");
         Ok(())
@@ -2531,7 +2536,6 @@ mod tests {
             }
         }
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
-        assert_eq!(SEARCHES.available_permits(), 2);
         drop((easy, hard));
         UdpSocket::bind(easy_address).await?;
         UdpSocket::bind(hard_address).await?;
@@ -2589,7 +2593,6 @@ mod tests {
         pending.signal(payload.udp.unwrap())?;
         assert!(matches!((&mut pending.task).await, Err(error) if error.is_cancelled()));
         assert!(matches!(pending.outcome, PreparationOutcome::PeerRefused));
-        assert_eq!(SEARCHES.available_permits(), 2);
         UdpSocket::bind(address).await?;
         assert!(
             events.try_recv().is_err(),
