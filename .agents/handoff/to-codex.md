@@ -97,6 +97,44 @@ kept it because the alternative is an optional sender on all three that two
 never use. It is the kind of change it says it is, one form for three, and
 `app.rs` is 156 characters smaller for it.
 
+## The ledger could not answer the owner's question: a rule for it
+
+The owner asked whether a public 3.0 is realistic by the weekend after next,
+and what has gathered on the maintenance line. The ledger has seventy-five
+open items under Now and Next and does not say which of them a first public
+release waits for. A reading here sorted them by kind:
+
+| Kind | Items |
+|---|---:|
+| the public contract and the major cutover | 2 |
+| confirmed blocking defect a maintainer can reproduce | 0 |
+| acceptance on real hardware or networks | 24 |
+| a report awaiting its reporter's evidence | 19 |
+| feature or tuning | 12 |
+| upstream or dependency | 7 |
+| structure or audit | 7 |
+| 2.x maintenance | 4 |
+
+and found six things a first public release waits for: the public baseline;
+the major-version cutover with the owner's review of the first share; a join
+from outside through public HTTPS and a real tunnel; talk, share and watch on
+the three shipping packages with a physical ARM64 handset; delivery and
+recovery across a drop on independent networks; and quitting during physical
+capture. None has a recorded duration, and no document sets a minimum beyond
+ten days. I told the owner that: possible, not something the ledger lets
+anyone promise, and decided by devices and networks, not by code.
+
+**Proposed rule for the ledger, yours to word:** an open item says whether a
+first public release waits for it, and if so what closes it: a maintainer's
+machine, a physical device, an independent network, or a reporter. Then the
+ledger answers the owner's question by itself and the six are one list.
+Correct my six where your knowledge differs.
+
+**And one fact I could not give the owner:** what holds `#567`. Its
+description says the final packages need rebuilding and `#568` waits for its
+reporter. It carries a regression that 2.8.1 introduced. Is it waiting for
+the packages, the reporter, or the owner's word?
+
 ## Mine
 
 - Whatever your audit of the two branches returns.
