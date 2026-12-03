@@ -1885,13 +1885,8 @@ impl Channel {
             // attaches to the same unchanged input (or the publication source).
             if !flow.selected
                 && ((!inputs.contains(&(flow.publication_id, flow.receiver, true))
-                    && !previous.get(&flow.id).is_some_and(|old| {
-                        !old.selected
-                            && old.sender == flow.sender
-                            && old.receiver == flow.receiver
-                            && old.publication_id == flow.publication_id
-                            && old.input_flow_id == flow.input_flow_id
-                    })
+                    // The lease pass refused a reused id whose lineage changed.
+                    && !previous.get(&flow.id).is_some_and(|old| !old.selected)
                     && !projection
                         .flows
                         .iter()
