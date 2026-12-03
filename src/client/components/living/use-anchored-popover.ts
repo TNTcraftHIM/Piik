@@ -5,13 +5,13 @@ import { surfaceViewport } from "../../ui/window-appearance";
 
 const roomWorkspace = (anchor: HTMLElement) => anchor.closest<HTMLElement>('[data-app-shell][data-layout="living"]');
 
-// Place the native popover beside its anchor. Nested callers can supply a
+// Place a native popover beside its anchor or within the viewport. Nested callers can supply a
 // return target for when the browser leaves focus behind in the closing layer.
 export function useAnchoredPopover(
   trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
   { side = "below", align = "end", maxHeight = Infinity, preferredHeight, minVisibleHeight = Infinity, enabled = true,
     closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
-    side?: "above" | "below"; align?: "start" | "end" | "center";
+    side?: "above" | "below" | "viewport"; align?: "start" | "end" | "center";
     maxHeight?: number; preferredHeight?: number; minVisibleHeight?: number; enabled?: boolean; closeWhenAnchorClipped?: boolean;
     returnFocus?: () => HTMLElement | null | undefined;
     /** A content wrapper whose parent is the popover's scrollport. */
@@ -37,7 +37,7 @@ export function useAnchoredPopover(
       if (!anchor || !menu.matches(":popover-open")) return;
       const rect = anchor.getBoundingClientRect();
       const bounds = surfaceViewport(menu.ownerDocument);
-      const workspace = roomWorkspace(anchor);
+      const workspace = side === "viewport" ? null : roomWorkspace(anchor);
       const room = workspace?.checkVisibility({ visibilityProperty: true }) ? workspace.getBoundingClientRect() : bounds;
       const left = Math.max(bounds.left, room.left) + 8, top = Math.max(bounds.top, room.top) + 8;
       const right = Math.min(bounds.right, room.right) - 8, bottom = Math.min(bounds.bottom, room.bottom) - 8;
@@ -50,9 +50,15 @@ export function useAnchoredPopover(
         menu.hidePopover();
         return;
       }
+      menu.style.maxWidth = `${right - left}px`;
+      if (side === "viewport") {
+        menu.style.maxHeight = `${Math.min(maxHeight, bottom - top)}px`;
+        menu.style.left = `${(left + right - menu.offsetWidth) / 2}px`;
+        menu.style.top = `${(top + bottom - menu.offsetHeight) / 2}px`;
+        return;
+      }
       const above = Math.max(0, rect.top - top - 8), below = Math.max(0, bottom - rect.bottom - 8);
       // Expanding the live scrollport to measure content would clamp its scroll offset.
-      menu.style.maxWidth = `${right - left}px`;
       // The body scrolls independently of its heading, so include its clipped content.
       const scrollport = scrollContent?.current?.parentElement;
       const bodyOverflow = scrollport ? scrollport.scrollHeight - scrollport.clientHeight : 0;
@@ -123,7 +129,7 @@ export function useAnchoredPopover(
       const anchor = trigger.current;
       if (anchor) {
         observer.observe(anchor);
-        const workspace = roomWorkspace(anchor);
+        const workspace = side === "viewport" ? null : roomWorkspace(anchor);
         if (workspace) observer.observe(workspace);
         visibility?.observe(anchor);
       }

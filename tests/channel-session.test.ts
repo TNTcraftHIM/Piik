@@ -7639,11 +7639,12 @@ test("pages beyond a full window without live messages interrupting reading, the
 test.each(["success", "failure"])("automatic browse history preserves another action's error until its own %s, and explicit retry clears it", async outcome => {
   const { session, socket, peer } = await setup();
   try {
-    const sending = session.sendMessage("first", "Failed message"), rejected = expect(sending).rejects.toThrow("storage_failed");
-    const chat = await peer.next();
+    location.hash = "room=first&invite=fixture";
+    const entering = session.acceptInvitation(), rejected = expect(entering).rejects.toThrow("storage_failed");
+    const entry = socket.sent.findLast(command => command.type === "enter_room")!;
     session.browse("second");
     const browse = socket.sent.findLast(command => command.type === "browse" && command.active && command.roomId === "second")!;
-    peer.reply(chat, { type: "error", code: "storage_failed" });
+    socket.receive({ type: "reply", requestId: entry.requestId, result: { type: "error", code: "storage_failed" } });
     await rejected;
     socket.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
     const history = await peer.next();

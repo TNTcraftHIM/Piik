@@ -437,7 +437,7 @@ export const ko = {
   "channel.invitationLink.copyInvitation": "초대 링크 복사",
   "channel.invitationLink.copyFailed": "위 링크를 직접 복사하세요.",
   "channel.invitationLink.qrCode": "QR 코드",
-  "channel.previewPage.screenSharing": "화면 공유",
+  "channel.previewPage.screenSharing": "{name}의 화면 공유",
   "channel.previewPage.connected": "사이트에 연결됨",
   "channel.previewPage.connecting": "연결 중",
   "channel.previewPage.reconnecting": "재연결 중",

@@ -547,7 +547,7 @@ export const zh = {
   "channel.invitationLink.copyInvitation": "复制邀请",
   "channel.invitationLink.copyFailed": "请手动复制上方链接。",
   "channel.invitationLink.qrCode": "二维码",
-  "channel.previewPage.screenSharing": "屏幕共享",
+  "channel.previewPage.screenSharing": "{name}的屏幕共享",
   "channel.previewPage.connected": "站点已连接",
   "channel.previewPage.connecting": "正在连接",
   "channel.previewPage.reconnecting": "正在重连",

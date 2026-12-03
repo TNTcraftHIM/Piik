@@ -27,6 +27,9 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
+- [ ] **Room-writer backpressure.** Test a normally slow-reading writer after
+  removing the pending-reply count refusal. Apply pressure at delivery without
+  taking a valid room offline because of an arbitrary event count.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file

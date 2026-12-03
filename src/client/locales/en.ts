@@ -549,7 +549,7 @@ export const en: Record<CopyKey, string> = {
   "channel.invitationLink.copyInvitation": "Copy invitation",
   "channel.invitationLink.copyFailed": "Copy the link above manually.",
   "channel.invitationLink.qrCode": "QR code",
-  "channel.previewPage.screenSharing": "Screen sharing",
+  "channel.previewPage.screenSharing": "{name}’s screen share",
   "channel.previewPage.connected": "Connected to site",
   "channel.previewPage.connecting": "Connecting",
   "channel.previewPage.reconnecting": "Reconnecting",
