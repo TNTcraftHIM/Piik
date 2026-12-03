@@ -1,6 +1,6 @@
 import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { VoiceOverlay, type OverlayMode } from "./voice-overlay";
+import { VoiceOverlay, isSpeakerOverlay, type OverlayMode } from "./voice-overlay";
 import { FloatingPanel, type PanelWindowControl } from "../../components/living/FloatingPanel";
 import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
@@ -48,7 +48,8 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
     refresh(); window.addEventListener("piik-overlay-available", refresh);
     return () => window.removeEventListener("piik-overlay-available", refresh);
   }, []);
-  const overlay = mode !== "panel";
+  const overlay = isSpeakerOverlay(mode);
+  const panelPinned = mode === "panel-pinned";
   const panelOpen = surface.open && !overlay;
   const presentation = (next: OverlayMode): boolean => {
     if (!detached || readyDocument !== surface.document || !readyDocument?.defaultView?.piikSetVoiceOverlay?.(next)) return false;
@@ -56,7 +57,7 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
     return true;
   };
   useLayer(mode === "editing" && detached, () => presentation("pinned"), false, surface.document);
-  const label = overlay ? t("channel.roomTool.roomPanel") : panelOpen ? t("channel.roomTool.returnRoomToPage")
+  const label = panelPinned ? t("channel.roomTool.unlock") : overlay ? t("channel.roomTool.roomPanel") : panelOpen ? t("channel.roomTool.returnRoomToPage")
     : inline ? t("channel.roomTool.roomPanel")
     : t("channel.roomTool.popOutRoom");
   // A stable home ref can point to a new layout slot; an open tool keeps its content.
@@ -78,9 +79,9 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
   </div>;
   return <>
     {triggerHome ? createPortal(entry, triggerHome) : entry}
-    <FloatingPanel onDetachedTrigger={overlay ? () => presentation("panel") : undefined} onNativeReady={setReadyDocument} closeOnReturn={overlay}
+    <FloatingPanel onDetachedTrigger={overlay || panelPinned ? () => presentation("panel") : undefined} onNativeReady={setReadyDocument} closeOnReturn={overlay}
       windowControl={panel} id={id} trigger={trigger} title={overlay ? voiceRoomName ?? title : title}
-      directWindow className={`c3-room-tool${overlay ? " is-voice-overlay" : ""}`}
+      directWindow className={`c3-room-tool${overlay ? " is-voice-overlay" : panelPinned ? " is-room-pinned" : ""}`}
       onOpenChange={(open, owner) => {
         // Placement-dependent children must render against their new ancestry.
         if (owner === document) setReadyDocument(null);
@@ -90,9 +91,11 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
       <div ref={couchSlot} className="c3-room-slot" />
       <div ref={conversationSlot} className="c3-room-slot" />
       <div ref={voiceSlot} className="c3-room-slot" />
-      {panelOpen && detached && available && readyDocument === surface.document && readyDocument?.defaultView?.piikSetVoiceOverlay && voiceRoomName &&
-        <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.speakersOverlay"
+      {panelOpen && detached && available && readyDocument === surface.document && readyDocument?.defaultView?.piikSetVoiceOverlay && <div className="c3-room-tool-modes">
+        <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.pinOverlay" title="channel.roomTool.pinHelp" textTooltip onClick={() => presentation("panel-pinned")} />
+        {voiceRoomName && <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.speakersOverlay"
           title={{ text: t("channel.voiceDock.openRoomOverlay", { name: voiceRoomName }) }} textTooltip onClick={() => presentation("editing")} />}
+      </div>}
       <div ref={setOverlayTarget} className="c3-room-slot" />
     </FloatingPanel>
     <SurfaceDocument.Provider value={panelOpen ? surface.document : null}>

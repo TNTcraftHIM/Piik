@@ -106,6 +106,7 @@ export interface ChannelView {
   nativePreparation?: readonly import("./app-link").NativePreparation[];
   appPort?: number;
   backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
+  browserScreenActive: boolean;
   ownedScreens: ReadonlySet<string>;
   nativeShares?: readonly { id: string; roomId: string; roomName: string; title: string }[];
   /** Local playback provenance, independent of this page's capture controls. */

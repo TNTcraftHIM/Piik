@@ -711,7 +711,14 @@ pub struct MediaClearReport {
     pub cache_failures: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QuitImpact {
+    pub rooms: bool,
+    pub sharing: bool,
+}
+
 pub enum HostCommand {
+    QuitImpact(oneshot::Sender<QuitImpact>),
     RelayCapacity {
         request: RelayCapacityRequest,
         result: oneshot::Sender<Result<RelayCapacityState, String>>,
@@ -776,6 +783,7 @@ impl HostCommand {
     async fn unavailable(self, session: &mut Session) -> Result<()> {
         let live = session.live.as_ref();
         match self {
+            Self::QuitImpact(result) => { let _ = result.send(session.quit_impact(false)); }
             Self::LocalEndpoint(result) => {
                 let _ = result.send(live.map(|live| live.session));
             }
@@ -1278,6 +1286,7 @@ impl Session {
                             let request = request.ok_or_else(|| anyhow!("hosting_control_closed"))?;
                             if !admitted { request.unavailable(self).await?; }
                             else { match request {
+                                HostCommand::QuitImpact(result) => { let _ = result.send(self.quit_impact(true)); }
                                 HostCommand::LocalEndpoint(result) => {
                                     let _ = result.send(self.live.as_ref().map(|live| live.session));
                                 },
@@ -2987,6 +2996,18 @@ impl Session {
             }
             let _ = result.send(Ok(report));
         });
+    }
+
+    fn quit_impact(&self, admitted: bool) -> QuitImpact {
+        let mut impact = QuitImpact::default();
+        if let Some(live) = self.live.as_ref().filter(|_| admitted) {
+            impact.rooms = live.room.rooms.values().any(|slot| slot.binding().is_some());
+            impact.sharing = live.room.snapshot.borrow().as_ref().is_some_and(|state|
+                state.publications.iter().any(|p| p.session_id == live.session && p.kind == Kind::Screen));
+        }
+        #[cfg(feature = "capture")]
+        { impact.sharing |= self.retained.is_sharing(); }
+        impact
     }
 
     fn hosting_description(&self) -> Result<HostingDescription, String> {

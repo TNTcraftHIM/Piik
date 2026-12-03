@@ -189,6 +189,7 @@ impl Drop for PageView {
     }
 }
 struct Page {
+    sharing: bool,
     root: Uuid,
     requested_url: String,
     views: Views,
@@ -301,6 +302,8 @@ pub(super) struct Pages {
     pages: BTreeMap<Uuid, Page>,
 }
 impl Pages {
+    pub(super) fn sharing(&self) -> bool { self.pages.values().any(|page| page.sharing) }
+
     pub fn new(path: std::path::PathBuf) -> Self {
         Self {
             context: WebContext::new(Some(path)),
@@ -697,6 +700,7 @@ impl Pages {
             | Operation::PageReadElement { page_id, .. }
             | Operation::PageRead { page_id, .. }
             | Operation::PagePatchCandidate { page_id, .. }
+            | Operation::PageShareUsage { page_id, .. }
             | Operation::PageFocus { page_id }
             | Operation::PageHide { page_id }
             | Operation::PageClose { page_id }
@@ -720,6 +724,10 @@ impl Pages {
             return;
         };
         match operation {
+            Operation::PageShareUsage { active, .. } => {
+                page.sharing = active;
+                let _ = reply.send(Ok(Value::Null));
+            }
             Operation::PageMediaStop { candidate_id: Some(id), .. } => {
                 for view in page.views.borrow().values() { view.media.borrow_mut().cancel_candidate(id); }
                 let _ = reply.send(Ok(Value::Null));
@@ -845,6 +853,7 @@ impl Pages {
         view.view.load_url(&url)?;
         views.borrow_mut().insert(key, view);
         Ok(Page {
+            sharing: false,
             root: key,
             requested_url: url,
             views,
@@ -1725,6 +1734,19 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     assert_eq!(page.selected, Some(candidate));
     let (child_frame, child_media) = (page.candidates[&candidate].frame, page.candidates[&candidate].source.media);
     let retired = page.views.borrow()[&child].media.borrow().retired.subscribe();
+    assert!(!pages.sharing());
+    let usage = || Operation::PageShareUsage { page_id, active: true };
+    let (unauthorized, denied) = oneshot::channel();
+    pages.operation(Command::Request {
+        owner: Uuid::new_v4(), operation: usage(), events: page.events.clone(), reply: unauthorized,
+    }, &target, target.create_proxy());
+    assert_eq!(denied.await.unwrap().unwrap_err(), "page_player_closed");
+    assert!(!pages.sharing());
+    let mut mark = Box::pin(connection.request(usage()));
+    assert!(futures_util::poll!(&mut mark).is_pending());
+    pages.operation(commands.try_recv().unwrap(), &target, target.create_proxy());
+    mark.await.unwrap();
+    assert!(pages.sharing());
     for (operation, visible) in [
         (Operation::PageHide { page_id }, false),
         (Operation::PageFocus { page_id }, true),

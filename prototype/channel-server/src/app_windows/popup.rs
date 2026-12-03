@@ -38,6 +38,8 @@ impl Message {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Mode {
+    #[serde(rename = "panel-pinned")]
+    PanelPinned,
     Pinned,
     Editing,
     Panel,
@@ -56,7 +58,7 @@ pub(super) fn overlay_script(token: uuid::Uuid) -> String {
 
       Object.defineProperty(window, 'piikSetVoiceOverlay', {{value(mode) {{
         if (window.opener?.documentPictureInPicture?.window !== window ||
-            !document.querySelector('.c3-room-tool') || !['pinned','editing','panel'].includes(mode)) return false;
+            !document.querySelector('.c3-room-tool') || !['pinned','editing','panel','panel-pinned'].includes(mode)) return false;
         window.opener.ipc.postMessage(JSON.stringify({{token:'{token}',voice_overlay:mode}}));
         return true;
       }} }});

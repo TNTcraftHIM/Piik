@@ -48,6 +48,7 @@ import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitati
 import { ChannelSiteEntry } from "../channel/components/ChannelSiteEntry";
 import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
 import { ChannelCouch } from "../channel/components/ChannelCouch";
+import { isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
@@ -93,6 +94,10 @@ export function ChannelPage() {
     return () => window.removeEventListener("hashchange", restore);
   }, []);
   const channel = useChannel();
+  const sharing = channel.browserScreenActive || !!channel.state?.watchActivities.some(w => w.sessionId === channel.sessionId);
+  useEffect(() => {
+    if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
+  }, [sharing]);
   return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
     appControl={<AppConnectionButton discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} connectedPort={channel.appPort} targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
@@ -117,9 +122,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const watchTarget = watchSource?.target;
   const watchCommitting = !!watchRoomId && !!watchTarget && channel.sourceSelectionCommitting(watchRoomId, watchTarget);
   const openWatchSource = (roomId: string, target: SourceTarget, onOtherSources?: () => void) => setWatchSource({ roomId, target, onOtherSources });
+  const externalSourceScope = useMemo(() => ({}), [selected, channel.sessionId]);
+  const currentExternalSourceScope = useRef(externalSourceScope);
+  useLayoutEffect(() => { currentExternalSourceScope.current = externalSourceScope; }, [externalSourceScope]);
   const openExternalSource = (roomId: string, target: SourceTarget) => {
     const input = channel.externalInput(roomId, target);
-    if (input) setExternalSource({ roomId, target: { kind: "screen", id: input.publicationId } });
+    if (input && currentExternalSourceScope.current === externalSourceScope)
+      setExternalSource(current => current === externalSource ? { roomId, target: { kind: "screen", id: input.publicationId } } : current);
   };
   const preparingShare = useRef<object | null>(null);
   const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
@@ -422,7 +431,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
   const baseCompanion = companionChoice ?? defaultCompanion;
   const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
-  const roomToolOpen = toolSurface.open && (!toolSurface.mode || toolSurface.mode === "panel");
+  const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
   const companionVisible = !overview && !roomToolOpen && !(phone && roomListOpen) && companionPane !== "none";
   const inlineChatOpen = companionVisible && companionPane === "chat";
   const chatAside = inlineChatOpen && chatHasToggle;
@@ -663,6 +672,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {shareControl(undefined, phone || railDock)}
     {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
   </div>;
+  const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
   const identity = self && <div className="c3-identity">
       {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
@@ -703,10 +713,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {external && externalSource && <ChannelExternalInput input={external} key={external.publicationId}
       busy={busy("stop", external.publicationId) || channel.sourceSelectionCommitting(roomId, externalSource.target)}
       onStop={() => {
-        if (external.state === "live") { setExternalSource(null); void stopScreen(roomId, external.publicationId); }
+        if (external.state === "live") { closeExternalSource(); void stopScreen(roomId, external.publicationId); }
         else void channel.cancelExternalScreen(roomId, { kind: "screen", id: external.publicationId })
-          .then(() => setExternalSource(null)).catch(() => {});
-      }} onClose={() => setExternalSource(null)} />}
+          .then(closeExternalSource).catch(() => {});
+      }} onClose={closeExternalSource} />}
     {watchSource && <WatchSourceDialog key={sourceActionKey(watchSource.roomId, watchSource.target)}
       channel={channel} roomId={watchSource.roomId} target={watchSource.target} operationOwner={watchSource}
       onOtherSources={watchSource.onOtherSources}

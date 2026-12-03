@@ -115,6 +115,7 @@ pub enum Operation {
         original_page: bool,
         patch: Patch,
     },
+    PageShareUsage { page_id: Uuid, active: bool },
     PageFocus {
         page_id: Uuid,
     },
@@ -1570,6 +1571,18 @@ mod tests {
             matches!(commands.recv().await,Some(Command::Retire{owner:actual}) if actual==owner)
         );
     }
+    #[test]
+    fn share_usage_requires_a_page_and_an_explicit_boolean() {
+        let page = Uuid::new_v4();
+        let value = serde_json::json!({"type":"page_share_usage","pageId":page,"active":true});
+        assert!(matches!(serde_json::from_value::<Operation>(value.clone()), Ok(Operation::PageShareUsage { page_id, active: true }) if page_id == page));
+        for missing in ["pageId", "active"] {
+            let mut invalid = value.clone();
+            invalid.as_object_mut().unwrap().remove(missing);
+            assert!(serde_json::from_value::<Operation>(invalid).is_err());
+        }
+    }
+
     #[tokio::test]
     async fn hide_is_a_page_owned_command_and_does_not_retire_the_connection() {
         let (sent, mut commands) = mpsc::unbounded_channel();

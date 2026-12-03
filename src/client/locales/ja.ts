@@ -383,6 +383,8 @@ export const ja = {
   "channel.roomStart.createHint": "ルーム一覧から最初のルームを作成してください。",
   "channel.roomStart.sayHello": "あいさつしてみよう。",
   "channel.roomTool.returnRoomToPage": "ルームをページに戻す",
+  "channel.roomTool.unlock": "ルームの小窓のロックを解除",
+  "channel.roomTool.pinHelp": "小窓を半透明で固定し、クリックを背後に通します。メインのルームで解除できます。",
   "channel.roomTool.roomPanel": "ルームパネル",
   "channel.roomTool.popOutRoom": "ルームを別ウィンドウで開く",
   "channel.siteEntry.connectionHelp": "接続のヘルプ",

@@ -64,6 +64,8 @@ pub(super) enum Command {
     Refresh,
     Diagnostics,
     Quit,
+    ConfirmQuit,
+    Continue,
 }
 
 fn command(input: &str) -> Option<Command> {
@@ -73,6 +75,8 @@ fn command(input: &str) -> Option<Command> {
         "r" => Some(Command::Refresh),
         "d" => Some(Command::Diagnostics),
         "q" | "quit" => Some(Command::Quit),
+        "y" => Some(Command::ConfirmQuit),
+        "" | "n" => Some(Command::Continue),
         _ => None,
     }
 }
@@ -189,6 +193,14 @@ impl Terminal {
             let _ = out.flush();
             self.last = frame;
         }
+    }
+    pub fn ask_quit(&self, impact: super::QuitImpact) {
+        let activity = match (impact.rooms, impact.sharing) {
+            (true, true) => "Rooms are online and sharing is active / 房间在线且正在分享",
+            (true, false) => "Rooms are online / 房间在线",
+            _ => "Sharing is active / 正在分享",
+        };
+        self.message(&format!("{activity}. Quit? Y + Enter: quit / 退出; Enter: keep running / 继续运行"));
     }
     pub fn message(&self, message: &str) {
         eprintln!("\n{}", clean(message));

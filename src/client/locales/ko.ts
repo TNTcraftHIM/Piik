@@ -384,6 +384,8 @@ export const ko = {
   "channel.roomStart.createHint": "방 목록에서 첫 방을 만들어 보세요.",
   "channel.roomStart.sayHello": "인사를 건네 보세요.",
   "channel.roomTool.returnRoomToPage": "방을 페이지로 되돌리기",
+  "channel.roomTool.unlock": "방 창 잠금 해제",
+  "channel.roomTool.pinHelp": "창을 반투명하게 고정하고 클릭을 뒤로 전달해요. 기본 방 화면에서 잠금을 해제할 수 있어요.",
   "channel.roomTool.roomPanel": "방 패널",
   "channel.roomTool.popOutRoom": "방을 별도 창으로 열기",
   "channel.siteEntry.connectionHelp": "연결 도움말",

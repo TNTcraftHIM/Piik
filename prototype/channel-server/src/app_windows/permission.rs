@@ -269,6 +269,7 @@ pub(super) fn permissions(
 
 // The request and WebView retire before the dialog, which retires before its owner.
 pub(super) enum Action {
+    Quit(crate::app::QuitImpact),
     Media(Permission),
     Reveal(super::reveal::Confirmation),
 }
@@ -311,10 +312,12 @@ impl Prompt {
         let id = window.id();
         let initial_document = Cell::new(true);
         let (origin, camera, filename) = match &request {
+            Action::Quit(_) => (None, false, None),
             Action::Media(request) => (Some(&request.origin), request.camera, None),
             Action::Reveal(request) => (None, false, Some(&request.filename)),
         };
         let data = serde_json::json!({
+            "quit": match &request { Action::Quit(i) => Some([i.rooms, i.sharing]), _ => None },
             "origin": origin,
             "camera": camera,
             "filename": filename,
@@ -375,6 +378,8 @@ impl Prompt {
         self.owner.id()
     }
 
+    pub(super) fn is_quit(&self) -> bool { matches!(&self.request, Action::Quit(_)) }
+
     pub(super) fn show(&self) {
         self.owner.set_enable(false);
         self.window.set_visible(true);
@@ -404,6 +409,7 @@ impl Prompt {
         pending: &PendingPermissions,
     ) {
         match &mut self.request {
+            Action::Quit(_) => {}
             Action::Media(request) => request.answer(allowed, pending),
             Action::Reveal(request) => {
                 if let Some(main) = main {
