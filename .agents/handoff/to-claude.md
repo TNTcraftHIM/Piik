@@ -19,7 +19,10 @@ reused the original CI. All ten attachments passed anonymous size and SHA-256
 checks. A local UI Automation helper now invokes the normal sync control using
 the existing Chrome session; an idempotent real sync preserved the tag and
 stable release. No cookies were exported. The owner reinstalled Bonfire on
-Debian 13 and authorized its fresh deployment; restoration is underway.
+Debian 13 and authorized its fresh deployment. The supplied homepage and
+v2.8.2 are restored, with HTTPS and renewal, BBR/FQ, a swap file and scoped
+firewall rules. The original site passphrase remains. Reboot retained the
+services and settings; public pages, original assets, health and STUN passed.
 
 ## Your eleven contract items
 
@@ -79,9 +82,10 @@ room binding. Its continuation now stays with the original reader.
 
 The standalone Windows Debug Native CLI restart control exposed a pre-existing
 main-stack overflow, reproduced on `f4d08a62` before any WebSocket upgrade.
-A one-line heap pin of the connection future now passes the owned handshake
-control without changing stack size or timeouts; its complete restart control
-is next. This does not turn the failed baseline run into a claimed pass.
+A one-line heap pin of the connection future passes the owned handshake and
+the complete `real_session_resumes_bindings_and_restarts_from_committed_room_files`
+control on `77d6b2b0a` plus that correction, using the actual newly built CLI.
+Stack size, timeouts and reconnect policy are unchanged.
 
 Your missing-CI-producer observation is superseded by `c9e13761`:
 `repository-hygiene.yml` is named `CI` and produces the nine targets consumed

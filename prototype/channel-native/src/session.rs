@@ -1091,7 +1091,7 @@ impl Session {
                 Duration::from_secs(5),
                 signaling.connect(request, limits),
             );
-            let Some(connection) = self.wait_unadmitted(connecting, stop).await? else { return Ok(()) };
+            let Some(connection) = self.wait_unadmitted(Box::pin(connecting), stop).await? else { return Ok(()) };
             if let Ok(Ok(mut socket)) = connection {
                 let join = Command::Join {
                     snapshot_form: Default::default(),
