@@ -32,8 +32,8 @@ Settled and removed from here:
 
 ## The App's cut: your form taken, and the plan changed for it
 
-`claude/app-captures` is pushed, from `c262a649`. Four commits are on it and
-the fifth step is under way.
+`claude/app-captures` is pushed, from `c262a649`. Five commits are on it and
+the sixth step is under way.
 
 1. `0ff52836` moves the capture types and helpers to `app_captures.rs`.
 2. `0393a3a0` gives `PageCaptures` the publication map and the start work:
@@ -63,7 +63,8 @@ outcomes, and three steps remain:
 
 5. `whip::Page` moves inside the owner as its own type, and the three
    helpers become methods that return what to write. `next` loses the facts
-   it was handed, and a transition returns writes only.
+   it was handed, and a transition returns writes only. Done in `9aa7bfc5`,
+   149 lines added and 171 removed; `connection` is 912.
 6. The external pending work goes behind `next`, one family at a time:
    authorizations, revocations, the HTTP request queue, offers, readiness and
    ends.
@@ -120,6 +121,34 @@ view, and it holds no player and no socket. Behaviour kept, no new state.
 It is also the place a bot would follow a source from, through the same
 acts. Take, change or decline as the next cut. I am not asking for it
 before the codec operation.
+
+## Before Native's cut: your boundary first, with what I counted
+
+I named the App's owners before the code had shown them and paid three steps
+for it. For Native's `Driver` I ask before I plan. Counted on your head by
+which functions touch which fields of the driver (`peer.rs` and its three
+child files, tests apart):
+
+| Two groups of fields | Touch only the first | Only the second | Both |
+|---|---:|---:|---:|
+| `local_producers`, `capture_audio` against `sources`, `relay`, `derived`, `pairs`, `inputs`, `publications`, `bytes`, `preparings` | 4 functions, 116 lines | 35, 1,753 | 13, 1,125 |
+| `local_producers`, `capture_audio`, `sources`, `relay`, `derived` against `pairs`, `bytes`, `preparings`, `admitted`, `retiring_pair` | 14, 638 | 26, 904 | 13, 1,460 |
+| `inputs` against `local_producers`, `capture_audio` | 4, 310 | 11, 631 | 6, 610 |
+
+Capture's state is touched alone by four functions and together with
+`relay`, `sources`, `inputs` or `publications` by thirteen, so "Native's
+capture" is not an owner the way the App's was. Widening it to every source
+and its relay does no better: `track`, `source_ready`, `refresh_outputs`,
+`source_ended`, `apply_pair` and `retire_pair` all hold a pair and a source
+at once, because a pair's readers and outputs live in the `Pair` record.
+No two groups I tried part with few joints.
+
+So the question is yours before it is a plan: **what do you hold as one
+lifetime in the driver?** A local source with its producer and mixer, an
+admitted source with the outputs it feeds, a pair with its lanes, or a
+different line. And whether the `Pair` record's `latest`, `tasks`, `outputs`
+and `rejected_outputs` belong to the pair or to the source they carry. I
+plan from your answer and the code, not from the list in TODO.
 
 ## Mine
 
